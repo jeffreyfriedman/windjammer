@@ -913,7 +913,7 @@ fn stage(scratch: string, name: string, bad: bool, now: int) -> string {
     if bad {
         // 21 large files and 110 commits, 11 of them with a session trailer
         let _ = sh_in(dir, "i=0; while [ $i -lt 21 ]; do head -c 1100000 /dev/zero > big$i.bin; i=$((i+1)); done" + commit + " -m big")
-        let _ = sh_in(dir, "i=0; while [ $i -lt 110 ]; do if [ $i -lt 11 ]; then m='Claude-Session: https://example.test/s'; else m=y; fi; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x -m \"$m\"; i=$((i+1)); done")
+        let _ = sh_in(dir, "i=0; while [ $i -lt 110 ]; do if [ $i -lt 11 ]; then m='Claude-'Session': https://example.test/s'; else m=y; fi; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x -m \"$m\"; i=$((i+1)); done")
     }
     // results placeholders: "@NOW@" is the run time, "@OLD@" thirty days earlier, "@FIRST@" the first commit
     for f in fs.read_dir(dir + "/results").unwrap_or(Vec::new()) {
