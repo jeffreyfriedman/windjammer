@@ -1,0 +1,150 @@
+// Comparisons and moves of f32 scalars in machine-code loops (docs/design/interp-soundness/f32-scalars.md): a NaN
+// compares false except `!=`, -0.0 equals 0.0, and a move, a negation or `abs` keeps a NaN's bits.
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn main() {
+    let nan = f32::from_bits(u(0x7fc00000))
+    let snan = f32::from_bits(u(0x7f800001))
+    let inf = f32::from_bits(u(0x7f800000))
+    let nz = f32::from_bits(u(0x80000000))
+    let zero: f32 = 0.0
+    let mut lt = 0
+    let mut le = 0
+    let mut gt = 0
+    let mut ge = 0
+    let mut eq = 0
+    let mut ne = 0
+    let mut nanlt = 0
+    let mut nangt = 0
+    let mut naneq = 0
+    let mut nanne = 0
+    let mut nanle = 0
+    let mut nange = 0
+    let mut selfeq = 0
+    let mut zeq = 0
+    let mut zlt = 0
+    let mut infgt = 0
+    let mut x: f32 = -2.0
+    let mut i = 0
+    while i < 400 {
+        if x < 0.1 {
+            lt += 1
+        }
+        if x <= nz {
+            le += 1
+        }
+        if x > 0.5 {
+            gt += 1
+        }
+        if x >= 1.0 {
+            ge += 1
+        }
+        if x == 0.25 {
+            eq += 1
+        }
+        if x != 0.25 {
+            ne += 1
+        }
+        if x < nan {
+            nanlt += 1
+        }
+        if x > snan {
+            nangt += 1
+        }
+        if x == nan {
+            naneq += 1
+        }
+        if x != nan {
+            nanne += 1
+        }
+        if nan <= x {
+            nanle += 1
+        }
+        if nan >= x {
+            nange += 1
+        }
+        if nan == nan {
+            selfeq += 1
+        }
+        if nz == zero {
+            zeq += 1
+        }
+        if nz < zero {
+            zlt += 1
+        }
+        if inf > x {
+            infgt += 1
+        }
+        x = x + 0.0078125
+        i += 1
+    }
+    println("cmp ${lt} ${le} ${gt} ${ge} ${eq} ${ne}")
+    println("nan ${nanlt} ${nangt} ${naneq} ${nanne} ${nanle} ${nange} ${selfeq}")
+    println("zero ${zeq} ${zlt} ${infgt}")
+    show("x", x)
+
+    // a literal one ulp from the value it is compared with
+    let near: f32 = f32::from_bits(u(0x3dcccccd))
+    let mut same = 0
+    let mut below = 0
+    let mut j = 0
+    while j < 50 {
+        if near == 0.1 {
+            same += 1
+        }
+        if near < 0.1 {
+            below += 1
+        }
+        j += 1
+    }
+    println("lit ${same} ${below}")
+
+    // moves, negation and abs of a signalling NaN keep its bits; a value kept in the loop comes back unchanged
+    let mut w: f32 = 0.0
+    let mut neg: f32 = 0.0
+    let mut ab: f32 = 0.0
+    let mut wide: f64 = 0.0
+    let mut held = snan
+    let mut k = 0
+    while k < 40 {
+        w = snan
+        let y: f32 = w
+        neg = -y
+        ab = neg.abs()
+        wide = nan as f64
+        let t = held
+        held = t
+        k += 1
+    }
+    show("move", w)
+    show("negnan", neg)
+    show("absnan", ab)
+    show("held", held)
+    println("wide ${wide.to_bits():016x}")
+
+    // a conditional on f32 values choosing what the loop carries
+    let mut lo: f32 = 0.0
+    let mut hi: f32 = 0.0
+    let mut c: f32 = 0.3
+    let mut m = 0
+    while m < 600 {
+        c = -c * 1.7 + 0.1
+        if c > 1.0 {
+            c = c - 1.0
+            hi = hi + c
+        } else if c < -1.0 {
+            c = c + 1.0
+            lo = lo - c
+        }
+        m += 1
+    }
+    show("c", c)
+    show("lo", lo)
+    show("hi", hi)
+}
