@@ -214,6 +214,7 @@ impl Lo<'_, '_> {
             let k = self.expr(key)?;
             let Ty::Int(_) = k.ty else { return None };
             let x = self.expr(x)?;
+            self.not_f32(x)?;
             let bits = self.to_bits(x.v, x.ty);
             let (s, kt, xt) = (self.k(slot as i64), self.k(code(k.ty)), self.k(code(x.ty)));
             self.call("map_insert", rt::map_insert as *const () as usize, &[s, k.v, kt, bits, xt], false, true);
