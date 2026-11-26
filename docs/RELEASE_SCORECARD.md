@@ -30,6 +30,8 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 | 2 | `interp_r7`: R7 stability over the last 20 commits | green >= 100, amber >= 90 | percent | file docs/generated/interp_readiness.json |
 | 2 | `interp_startup_ms`: Interpreter startup (CPU) | green <= 50, amber <= 200 | ms | file docs/generated/measured.json |
 | 2 | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | green <= 0, amber <= 3 | kernels | file bench/interp/compare.json |
+| 2 | `interp_kernels_slower_than_node`: Kernels where the interpreter is above 0.9x Node's total CPU time | green <= 0, amber <= 2 | kernels | file bench/interp/compare-node.json |
+| 2 | `interp_startup_vs_node`: Interpreter start-up CPU over Node's (hello kernel) | green <= 0.9, amber <= 1.1 | x | file bench/interp/compare-node.json |
 | 3 | `build_rss_growth`: Library build peak memory growth, N=200 over N=50 | green <= 4.5, amber <= 8 | x | results build-meter.json |
 | 3 | `build_wall_growth`: Library build wall-time growth, N=200 over N=50 | green <= 4.5, amber <= 8 | x | results build-meter.json |
 | 3 | `build_rss_n200_mb`: Library build peak memory at N=200 (8 GB laptop budget) | green <= 4096, amber <= 6144 | MB | results build-meter.json |
@@ -65,35 +67,37 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 ## Latest run
 
 <!-- scorecard:begin run -->
-Head `c39b447b9aae`, run at epoch 1794513798, results older than 8 days count as stale.
+Head `70956d0f970c`, run at epoch 1795657238, results older than 8 days count as stale.
 
-**9 green, 8 amber, 9 red, 0 stale, 20 missing** of 46 criteria.
+**10 green, 7 amber, 5 red, 4 stale, 22 missing** of 48 criteria.
 
 ### 1. Language and compiler correctness
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| RED | `known_test_failures`: Known failing tests (ledger lines) | 66 tests | green <= 0, amber <= 40 | .config/known-test-failures.txt |
-| RED | `drift_ledger`: Interpreter/compiled drift ledger lines | 80 lines | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
-| RED | `rustc_rejects`: Golden programs rustc rejects | 78 programs | green <= 0, amber <= 25 | tests/golden/rustc_rejects.txt |
+| RED | `known_test_failures`: Known failing tests (ledger lines) | 59 tests | green <= 0, amber <= 40 | .config/known-test-failures.txt |
+| RED | `drift_ledger`: Interpreter/compiled drift ledger lines | 86 lines | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
+| RED | `rustc_rejects`: Golden programs rustc rejects | 72 programs | green <= 0, amber <= 25 | tests/golden/rustc_rejects.txt |
 | RED | `friction_events_open`: Open agent-friction events | 9 events | green <= 0, amber <= 5 | measured.json cost.friction.events_open |
 | GREEN | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | 0 measures | green <= 0, amber <= 0 | ratchet.json against measured.json |
-| RED | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | 35 findings | green <= 0, amber <= 20 | tests/golden/explain_counts.txt |
+| AMBER | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | 19 findings | green <= 0, amber <= 20 | tests/golden/explain_counts.txt |
 | MISSING | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | n/a | green <= 0, amber <= 0 | missing: results/explain-counts.json (written by the PC verification flow) |
-| RED | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | 1780 sites | green <= 500, amber <= 1200 | docs/heuristic-allowlist.toml |
-| GREEN | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | 0 sites | green <= 0, amber <= 0 | published 1780 vs allow-list 1780 |
+| AMBER | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | 990 sites | green <= 500, amber <= 1200 | docs/heuristic-allowlist.toml |
+| GREEN | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | 0 sites | green <= 0, amber <= 0 | published 990 vs allow-list 990 |
 | AMBER | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | 7 tests | green <= 0, amber <= 10 | named in the burn-down C5 design-conflict section |
 
 ### 2. Interpreter
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| AMBER | `interp_r2`: R2 no silent divergence | 98.5 percent | green >= 100, amber >= 90 | interp_readiness.json, 7.45 days old |
-| AMBER | `interp_r4`: R4 fast enough | 94.7 percent | green >= 100, amber >= 90 | interp_readiness.json, 7.45 days old |
-| AMBER | `interp_r5`: R5 diagnostics agree | 95.1 percent | green >= 100, amber >= 90 | interp_readiness.json, 7.45 days old |
-| RED | `interp_r7`: R7 stability over the last 20 commits | 0 percent | green >= 100, amber >= 90 | interp_readiness.json, 7.45 days old |
+| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
+| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
+| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
+| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
 | GREEN | `interp_startup_ms`: Interpreter startup (CPU) | 20 ms | green <= 50, amber <= 200 | measured.json book.startup.interpret_cpu_ms |
-| AMBER | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | 2 kernels | green <= 0, amber <= 3 | resolved engine vs python3, bench/interp/compare.json |
+| GREEN | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | 0 kernels | green <= 0, amber <= 3 | resolved engine vs python3, bench/interp/compare.json |
+| MISSING | `interp_kernels_slower_than_node`: Kernels where the interpreter is above 0.9x Node's total CPU time | n/a | green <= 0, amber <= 2 | bench/interp/compare-node.json absent (the timed node pass has not been recorded) |
+| MISSING | `interp_startup_vs_node`: Interpreter start-up CPU over Node's (hello kernel) | n/a | green <= 0.9, amber <= 1.1 | bench/interp/compare-node.json absent (the timed node pass has not been recorded) |
 
 ### 3. Build cost
 
@@ -128,7 +132,7 @@ Head `c39b447b9aae`, run at epoch 1794513798, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| GREEN | `eco_packages`: Ecosystem packages | 64 packages | green >= 60, amber >= 40 | live: ecosystem packages/ |
+| GREEN | `eco_packages`: Ecosystem packages | 70 packages | green >= 60, amber >= 40 | live: ecosystem packages/ |
 | GREEN | `eco_without_tests`: Ecosystem packages without tests | 0 packages | green <= 0, amber <= 5 | live: ecosystem packages/ |
 | MISSING | `eco_sweep_failing`: Ecosystem sweep failures | n/a | green <= 0, amber <= 3 | missing: results/ecosystem.json (written by the PC verification flow) |
 | MISSING | `orphan_tests`: Orphan tests (no runner reaches them) | n/a | green <= 0, amber <= 3 | missing: results/docs.json (written by the PC verification flow) |
@@ -140,7 +144,7 @@ Head `c39b447b9aae`, run at epoch 1794513798, results older than 8 days count as
 | GREEN | `book_pages`: Book pages | 62 pages | green >= 60, amber >= 40 | metrics.json book.pages |
 | GREEN | `features_uncovered`: Registry features without a book page | 0 features | green <= 0, amber <= 3 | metrics.json book.features_uncovered |
 | MISSING | `docs_stale_numbers`: Stale or hand-typed numbers (docs-truth claims) | n/a | green <= 0, amber <= 5 | missing: results/docs.json (written by the PC verification flow) |
-| RED | `roadmap_open_gaps`: Open or partial gaps in the ranked known-gaps table | 13 gaps | green <= 0, amber <= 10 | docs/known-gaps.md ranked table |
+| AMBER | `roadmap_open_gaps`: Open or partial gaps in the ranked known-gaps table | 8 gaps | green <= 0, amber <= 10 | docs/known-gaps.md ranked table |
 
 ### 8. Public readiness
 
@@ -148,8 +152,8 @@ Head `c39b447b9aae`, run at epoch 1794513798, results older than 8 days count as
 |---|---|---|---|---|
 | MISSING | `fmt_failing_files`: Files failing cargo fmt --check | n/a | green <= 0, amber <= 20 | missing: results/fmt.json (written by the PC verification flow) |
 | GREEN | `hygiene_allowlist`: Public hygiene allowlist entries | 0 entries | green <= 0, amber <= 10 | docs/public-hygiene-allowlist.txt |
-| AMBER | `trailer_commits`: Commits carrying a session trailer in history | 3 commits | green <= 0, amber <= 10 | git log, session or attribution trailers |
-| GREEN | `governance_missing`: Governance files missing across the public repos | 0 files | green <= 0, amber <= 0 | checked: compiler, windjammer-ecosystem, windjammer-ui |
+| AMBER | `trailer_commits`: Commits carrying a session trailer in history | 9 commits | green <= 0, amber <= 10 | git log, session or attribution trailers |
+| GREEN | `governance_missing`: Governance files missing across the public repos | 0 files | green <= 0, amber <= 0 | checked: compiler, windjammer-ecosystem |
 | AMBER | `large_files`: Tracked files over 1 MB | 1 files | green <= 0, amber <= 20 | git ls-tree at HEAD |
 
 ### 9. Verification freshness

@@ -9,7 +9,9 @@
 # For every bench/interp/<k>.wj: `wj run --interpret` with the tree walker and the resolved engine,
 # the Rust the Windjammer compiler generates for the same file (`wj build --no-cargo`, then
 # `rustc -O`, or `cargo build --release --offline` when it needs the runtime crate), and the
-# hand-written twins bench/interp/twins/<k>.py (python3) and <k>.mjs (node). Every program must
+# hand-written twins bench/interp/twins/<k>.py (python3) and <k>.mjs (node); plus the start-up kernels `startup` (hello) and
+# `agent_loop` (bench/interp/startup/: the STARTUP column). The JSON also records `cpu_min_s` (minimum of the runs).
+# Every program must
 # print exactly what the walker prints (the oracle); a mismatch is reported instead of a time.
 # Times are child CPU seconds (user+sys), median of N runs (default 3), with the 1-minute load
 # average and tool versions recorded. Prints a Markdown table; --json also writes the raw numbers.
@@ -34,7 +36,13 @@ def opt(name, default=None):
 runs = int(opt("--runs", "3"))
 only = opt("--only")
 bench = "bench/interp"
-kernels = sorted(f[:-3] for f in os.listdir(bench) if f.endswith(".wj") and (only is None or f[:-3] == only))
+# name -> (program, python3 twin, node twin). The `startup` kernel (hello) and `agent_loop` live in bench/interp/startup:
+# their time is almost all process start-up (the STARTUP column of the node matrix); the other kernels are bench/interp/<k>.wj.
+progs = {f[:-3]: (f"{bench}/{f}", f"{bench}/twins/{f[:-3]}.py", f"{bench}/twins/{f[:-3]}.mjs")
+         for f in os.listdir(bench) if f.endswith(".wj")}
+progs["startup"] = (f"{bench}/startup/hello.wj", f"{bench}/startup/hello.py", f"{bench}/startup/hello.mjs")
+progs["agent_loop"] = (f"{bench}/startup/agent_loop.wj", f"{bench}/startup/agent_loop.py", f"{bench}/startup/agent_loop.mjs")
+kernels = sorted(k for k in progs if only is None or k == only)
 work = tempfile.mkdtemp(prefix="wj-interp-compare-")
 # Removed on normal exit, error exit and SIGINT/SIGTERM (WJ_KEEP_TMP=1 keeps it for debugging).
 def _cleanup():
@@ -96,8 +104,11 @@ def guard():
             f"Re-run when the machine is quiet.\n")
         sys.exit(3)
 
+last_min = [None]
+
 def cpu(cmd, cwd=None):
-    """Median child CPU seconds over `runs`, and the stdout of the first run (None on failure)."""
+    """Median child CPU seconds over `runs`, and the stdout of the first run (None on failure). The minimum of the
+    runs is left in `last_min` (recorded as cpu_min_s in the JSON)."""
     times, out = [], None
     for _ in range(runs):
         guard()
@@ -105,14 +116,16 @@ def cpu(cmd, cwd=None):
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL)
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         if p.returncode != 0:
+            last_min[0] = None
             return None, p.stderr.decode(errors="replace")[-300:]
         times.append((after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime))
         out = out if out is not None else p.stdout.decode()
+    last_min[0] = min(times)
     return statistics.median(times), out
 
 def rust_binary(k):
     d = os.path.join(work, "rs_" + k)
-    p = subprocess.run([wj, "build", f"{bench}/{k}.wj", "--no-cargo", "--no-lint", "-q", "-o", d], capture_output=True)
+    p = subprocess.run([wj, "build", progs[k][0], "--no-cargo", "--no-lint", "-q", "-o", d], capture_output=True)
     src = os.path.join(d, k + ".rs")
     if p.returncode != 0 or not os.path.exists(src):
         return None, "wj build: " + (p.stderr.decode(errors="replace").strip().splitlines() or ["no output"])[-1][:80]
@@ -139,17 +152,17 @@ def versions():
 res = {"load_avg_1m": round(os.getloadavg()[0], 1), "runs": runs, "versions": versions(), "kernels": {}}
 cols = ["walker", "resolved", "rust", "python3", "node"]
 for k in kernels:
-    row, notes = {}, []
-    base_t, oracle = cpu([wj, "run", "--interpret", "--no-lint", "--engine", "walker", f"{bench}/{k}.wj"])
-    row["walker"] = base_t
-    cmds = {"resolved": [wj, "run", "--interpret", "--no-lint", "--engine", "resolved", f"{bench}/{k}.wj"]}
+    row, mins, notes = {}, {}, []
+    src, py_twin, mjs_twin = progs[k]
+    base_t, oracle = cpu([wj, "run", "--interpret", "--no-lint", "--engine", "walker", src])
+    row["walker"], mins["walker"] = base_t, last_min[0]
+    cmds = {"resolved": [wj, "run", "--interpret", "--no-lint", "--engine", "resolved", src]}
     exe, why = rust_binary(k)
     if exe:
         cmds["rust"] = exe
     else:
         notes.append(why)
-    for lang, ext in [("python3", "py"), ("node", "mjs")]:
-        twin = f"{bench}/twins/{k}.{ext}"
+    for lang, twin in [("python3", py_twin), ("node", mjs_twin)]:
         if os.path.exists(twin) and shutil.which(lang):
             cmds[lang] = [lang, twin]
     for name, cmd in cmds.items():
@@ -159,8 +172,8 @@ for k in kernels:
         elif out != oracle:
             notes.append(f"{name} output differs")
             t = None
-        row[name] = t
-    res["kernels"][k] = {"cpu_s": row, "notes": notes}
+        row[name], mins[name] = t, last_min[0]
+    res["kernels"][k] = {"cpu_s": row, "cpu_min_s": mins, "notes": notes}
 
 def fmt(t):
     return "n/a" if t is None else f"{t:.4f}"
