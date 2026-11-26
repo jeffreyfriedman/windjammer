@@ -103,6 +103,9 @@ fn specs() -> Vec<Metric> {
     s.push(m("interp_r7", 2, "R7 stability over the last 20 commits", "percent", "min", 100.0, 90.0, "file docs/generated/interp_readiness.json"))
     s.push(m("interp_startup_ms", 2, "Interpreter startup (CPU)", "ms", "max", 50.0, 200.0, "file docs/generated/measured.json"))
     s.push(m("interp_kernels_slower", 2, "Kernels where the interpreter is slower than Python", "kernels", "max", 0.0, 3.0, "file bench/interp/compare.json"))
+    // DRAFT (owner bar "beat node"): bench/interp/compare-node.json, same format as compare.json (scripts/interp_compare.sh ... --json bench/interp/compare-node.json)
+    s.push(m("interp_kernels_slower_than_node", 2, "Kernels where the interpreter is above 0.9x Node's total CPU time", "kernels", "max", 0.0, 2.0, "file bench/interp/compare-node.json"))
+    s.push(m("interp_startup_vs_node", 2, "Interpreter start-up CPU over Node's (hello kernel)", "x", "max", 0.9, 1.1, "file bench/interp/compare-node.json"))
     // 3 build cost
     s.push(m("build_rss_growth", 3, "Library build peak memory growth, N=200 over N=50", "x", "max", 4.5, 8.0, "results build-meter.json"))
     s.push(m("build_wall_growth", 3, "Library build wall-time growth, N=200 over N=50", "x", "max", 4.5, 8.0, "results build-meter.json"))
@@ -584,6 +587,35 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
             r = set(r, "interp_kernels_slower", slower, "resolved engine vs python3, bench/interp/compare.json")
         }
         None => r = unavailable(r, "interp_kernels_slower", "missing", "bench/interp/compare.json absent"),
+    }
+
+    match json_file(c, "bench/interp/compare-node.json") {
+        Some(d) => {
+            let mut above = 0.0
+            let mut startup = -1.0
+            for k in members(get(d, "kernels").unwrap_or(object())) {
+                let cpu = get(k.value, "cpu_s").unwrap_or(object())
+                let res = num(get(cpu, "resolved").unwrap_or(from_int(0))).unwrap_or(0.0)
+                let nd = num(get(cpu, "node").unwrap_or(from_int(0))).unwrap_or(0.0)
+                if k.key == "startup" {
+                    if nd > 0.0 && res > 0.0 {
+                        startup = res / nd
+                    }
+                } else if nd > 0.0 && res > 0.9 * nd {
+                    above = above + 1.0
+                }
+            }
+            r = set(r, "interp_kernels_slower_than_node", above, "resolved vs node total CPU (above 0.9x counts), bench/interp/compare-node.json")
+            if startup >= 0.0 {
+                r = set(r, "interp_startup_vs_node", startup, "resolved over node CPU on the startup (hello) kernel, bench/interp/compare-node.json")
+            } else {
+                r = unavailable(r, "interp_startup_vs_node", "missing", "no startup kernel in bench/interp/compare-node.json")
+            }
+        }
+        None => {
+            r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)")
+            r = unavailable(r, "interp_startup_vs_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)")
+        }
     }
 
     match json_file(c, "docs/generated/metrics.json") {
