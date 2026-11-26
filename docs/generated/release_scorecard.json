@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "70956d0f970c",
- "generated_epoch": 1795657238,
+ "commit": "5c5ef68b9dcb",
+ "generated_epoch": 1795658217,
  "max_age_days": 8.0,
- "green": 10,
+ "green": 11,
  "amber": 7,
- "red": 5,
+ "red": 7,
  "stale": 4,
- "missing": 22,
+ "missing": 20,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -236,16 +236,30 @@
   {
    "id": "interp_kernels_slower_than_node",
    "criterion": 2,
-   "title": "Kernels where the interpreter is above 0.9x Node's total CPU time",
-   "unit": "kernels",
+   "title": "Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time",
+   "unit": "pairs",
    "dir": "max",
    "green": 0.0,
    "amber": 2.0,
-   "source": "file bench/interp/compare-node.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"
+   "source": "file bench/interp/compare-node.json + scaling-node.json",
+   "state": "ok",
+   "value": 12.0,
+   "status": "RED",
+   "note": "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json"
+  },
+  {
+   "id": "interp_f32_vs_python3",
+   "criterion": 2,
+   "title": "f32 kernel x size pairs where the interpreter's steady time is slower than python3",
+   "unit": "pairs",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 1.0,
+   "source": "file bench/interp/scaling-node.json",
+   "state": "ok",
+   "value": 4.0,
+   "status": "RED",
+   "note": "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json"
   },
   {
    "id": "interp_startup_vs_node",
@@ -256,10 +270,10 @@
    "green": 0.9,
    "amber": 1.1,
    "source": "file bench/interp/compare-node.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"
+   "state": "ok",
+   "value": 0.08346997140133537,
+   "status": "GREEN",
+   "note": "resolved over node CPU on the startup (hello) kernel, bench/interp/compare-node.json"
   },
   {
    "id": "build_rss_growth",
@@ -623,7 +637,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "checked: compiler, windjammer-ecosystem"
+   "note": "checked: compiler, eco-current"
   },
   {
    "id": "large_files",
