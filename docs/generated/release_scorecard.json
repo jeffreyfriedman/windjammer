@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "c39b447b9aae",
- "generated_epoch": 1794513798,
+ "commit": "70956d0f970c",
+ "generated_epoch": 1795657238,
  "max_age_days": 8.0,
- "green": 9,
- "amber": 8,
- "red": 9,
- "stale": 0,
- "missing": 20,
+ "green": 10,
+ "amber": 7,
+ "red": 5,
+ "stale": 4,
+ "missing": 22,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -19,7 +19,7 @@
    "amber": 40.0,
    "source": "file .config/known-test-failures.txt",
    "state": "ok",
-   "value": 66.0,
+   "value": 59.0,
    "status": "RED",
    "note": ".config/known-test-failures.txt"
   },
@@ -33,7 +33,7 @@
    "amber": 20.0,
    "source": "file tests/drift_corpus/known_divergences.txt",
    "state": "ok",
-   "value": 80.0,
+   "value": 86.0,
    "status": "RED",
    "note": "tests/drift_corpus/known_divergences.txt"
   },
@@ -47,7 +47,7 @@
    "amber": 25.0,
    "source": "file tests/golden/rustc_rejects.txt",
    "state": "ok",
-   "value": 78.0,
+   "value": 72.0,
    "status": "RED",
    "note": "tests/golden/rustc_rejects.txt"
   },
@@ -89,8 +89,8 @@
    "amber": 20.0,
    "source": "file tests/golden/explain_counts.txt",
    "state": "ok",
-   "value": 35.0,
-   "status": "RED",
+   "value": 19.0,
+   "status": "AMBER",
    "note": "tests/golden/explain_counts.txt"
   },
   {
@@ -117,8 +117,8 @@
    "amber": 1200.0,
    "source": "file docs/heuristic-allowlist.toml",
    "state": "ok",
-   "value": 1780.0,
-   "status": "RED",
+   "value": 990.0,
+   "status": "AMBER",
    "note": "docs/heuristic-allowlist.toml"
   },
   {
@@ -133,7 +133,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "published 1780 vs allow-list 1780"
+   "note": "published 990 vs allow-list 990"
   },
   {
    "id": "ownership_conflicts",
@@ -158,10 +158,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
-   "value": 98.5,
-   "status": "AMBER",
-   "note": "interp_readiness.json, 7.45 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -172,10 +172,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
-   "value": 94.7,
-   "status": "AMBER",
-   "note": "interp_readiness.json, 7.45 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -186,10 +186,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
-   "value": 95.1,
-   "status": "AMBER",
-   "note": "interp_readiness.json, 7.45 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -200,10 +200,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "RED",
-   "note": "interp_readiness.json, 7.45 days old"
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.69 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -229,9 +229,37 @@
    "amber": 3.0,
    "source": "file bench/interp/compare.json",
    "state": "ok",
-   "value": 2.0,
-   "status": "AMBER",
+   "value": 0.0,
+   "status": "GREEN",
    "note": "resolved engine vs python3, bench/interp/compare.json"
+  },
+  {
+   "id": "interp_kernels_slower_than_node",
+   "criterion": 2,
+   "title": "Kernels where the interpreter is above 0.9x Node's total CPU time",
+   "unit": "kernels",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 2.0,
+   "source": "file bench/interp/compare-node.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"
+  },
+  {
+   "id": "interp_startup_vs_node",
+   "criterion": 2,
+   "title": "Interpreter start-up CPU over Node's (hello kernel)",
+   "unit": "x",
+   "dir": "max",
+   "green": 0.9,
+   "amber": 1.1,
+   "source": "file bench/interp/compare-node.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"
   },
   {
    "id": "build_rss_growth",
@@ -439,7 +467,7 @@
    "amber": 40.0,
    "source": "file ecosystem packages/ (or results ecosystem.json)",
    "state": "ok",
-   "value": 64.0,
+   "value": 70.0,
    "status": "GREEN",
    "note": "live: ecosystem packages/"
   },
@@ -537,8 +565,8 @@
    "amber": 10.0,
    "source": "file docs/known-gaps.md",
    "state": "ok",
-   "value": 13.0,
-   "status": "RED",
+   "value": 8.0,
+   "status": "AMBER",
    "note": "docs/known-gaps.md ranked table"
   },
   {
@@ -579,7 +607,7 @@
    "amber": 10.0,
    "source": "git log",
    "state": "ok",
-   "value": 3.0,
+   "value": 9.0,
    "status": "AMBER",
    "note": "git log, session or attribution trailers"
   },
@@ -595,7 +623,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "checked: compiler, windjammer-ecosystem, windjammer-ui"
+   "note": "checked: compiler, windjammer-ecosystem"
   },
   {
    "id": "large_files",
