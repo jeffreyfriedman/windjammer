@@ -3,7 +3,7 @@
 /// This module defines Windjammer error codes (WJ0001, etc.) and provides
 /// detailed explanations for each error.
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// How confident the compiler is in a diagnostic.
 /// Agent-native tooling uses this to decide whether to trust, investigate, or ignore.
@@ -42,15 +42,15 @@ pub struct WjErrorCode {
 
 /// Error code registry
 pub struct ErrorCodeRegistry {
-    /// All Windjammer error codes
-    codes: HashMap<String, WjErrorCode>,
+    /// All Windjammer error codes, ordered by code so every listing and lookup is the same on every run
+    codes: BTreeMap<String, WjErrorCode>,
 }
 
 impl ErrorCodeRegistry {
     /// Create a new error code registry with all Windjammer error codes
     pub fn new() -> Self {
         let mut registry = Self {
-            codes: HashMap::new(),
+            codes: BTreeMap::new(),
         };
         registry.register_all_codes();
         registry
@@ -568,11 +568,28 @@ items.push(1)"#.to_string()),
         self.codes.values().collect()
     }
 
-    /// Map Rust error code to Windjammer error code
+    /// Every Windjammer code that lists `rust_code` among its related Rust codes, lowest code number first.
+    pub fn rust_code_candidates(&self, rust_code: &str) -> Vec<&WjErrorCode> {
+        let mut found: Vec<&WjErrorCode> =
+            self.codes.values().filter(|wj_code| wj_code.rust_codes.iter().any(|r| r == rust_code)).collect();
+        found.sort_by_key(|wj_code| (Self::code_number(&wj_code.code), wj_code.code.clone()));
+        found
+    }
+
+    /// Map a Rust error code to its primary Windjammer code.
+    ///
+    /// Several Windjammer codes may list the same Rust code (`E0425` is related to WJ0001, WJ0002 and
+    /// WJ0194). The primary one is the candidate with the lowest code number: the general code for the
+    /// Rust error is registered first, and later codes that list it are narrower diagnostics the
+    /// Windjammer checker reports itself. The choice never depends on registration or hash order.
     pub fn map_rust_code(&self, rust_code: &str) -> Option<&WjErrorCode> {
-        self.codes
-            .values()
-            .find(|wj_code| wj_code.rust_codes.contains(&rust_code.to_string()))
+        self.rust_code_candidates(rust_code).into_iter().next()
+    }
+
+    /// The number in a `WJ0194`-style code (`u32::MAX` when it has none, so such a code sorts last).
+    fn code_number(code: &str) -> u32 {
+        let digits: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+        digits.parse().unwrap_or(u32::MAX)
     }
 
     /// Format error explanation for display
@@ -661,7 +678,53 @@ mod tests {
     fn test_map_rust_code() {
         let registry = ErrorCodeRegistry::new();
         let wj_code = registry.map_rust_code("E0425").unwrap();
-        assert!(wj_code.code == "WJ0001" || wj_code.code == "WJ0002");
+        assert_eq!(wj_code.code, "WJ0001");
+        assert_eq!(registry.map_rust_code("E0433").unwrap().code, "WJ0006");
+        assert!(registry.map_rust_code("E9999").is_none());
+    }
+
+    /// A Rust code related to several Windjammer codes maps to the lowest-numbered one, on every run.
+    /// Each `ErrorCodeRegistry::new()` would get its own hash seed under a hash map, so building many
+    /// registries exercises many iteration orders.
+    #[test]
+    fn rust_code_with_several_candidates_maps_to_its_primary_code() {
+        let reference = ErrorCodeRegistry::new();
+        let mut rust_codes: Vec<String> =
+            reference.codes.values().flat_map(|c| c.rust_codes.iter().cloned()).collect();
+        rust_codes.sort();
+        rust_codes.dedup();
+        let mut collisions = Vec::new();
+        for rust in &rust_codes {
+            let mut candidates: Vec<String> = reference
+                .codes
+                .values()
+                .filter(|c| c.rust_codes.contains(rust))
+                .map(|c| c.code.clone())
+                .collect();
+            candidates.sort_by_key(|c| c[2..].parse::<u32>().expect("WJ code number"));
+            let primary = candidates[0].clone();
+            for _ in 0..64 {
+                let registry = ErrorCodeRegistry::new();
+                assert_eq!(registry.map_rust_code(rust).unwrap().code, primary, "{rust}: candidates {candidates:?}");
+                let listed: Vec<String> =
+                    registry.rust_code_candidates(rust).iter().map(|c| c.code.clone()).collect();
+                assert_eq!(listed, candidates, "{rust}");
+            }
+            if candidates.len() > 1 {
+                collisions.push(format!("{rust}->{primary} of {}", candidates.join("/")));
+            }
+        }
+        // The collisions are pinned: a new one must be looked at before it is accepted.
+        assert_eq!(collisions, ["E0425->WJ0001 of WJ0001/WJ0002/WJ0194", "E0433->WJ0006 of WJ0006/WJ0194"]);
+    }
+
+    #[test]
+    fn all_codes_are_listed_in_code_order() {
+        let registry = ErrorCodeRegistry::new();
+        let codes: Vec<&str> = registry.all_codes().iter().map(|c| c.code.as_str()).collect();
+        let mut sorted = codes.clone();
+        sorted.sort();
+        assert_eq!(codes, sorted);
     }
 
     #[test]
