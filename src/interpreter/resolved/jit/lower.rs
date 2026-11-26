@@ -152,6 +152,8 @@ pub(crate) struct Plan {
     pub(crate) live_structs: Vec<StructSpill>,
     /// The unit inlines method calls (entry checks the stack has room for the frames they stand for).
     pub(crate) inlines: bool,
+    /// The unit has f32 operations (the `f32units` counter).
+    pub(crate) f32ops: bool,
     /// A `for` unit: the spill buffer index of its counter (the end follows it), filled at entry.
     pub(crate) counter: Option<usize>,
     pub(crate) exits: Vec<Exit>,
@@ -177,17 +179,25 @@ pub(super) struct Var {
     fresh: bool,
 }
 
-/// A lowered value; `k` is its value when it is an integer constant.
+/// A lowered value; `k` is its value when it is an integer constant. `r32`: a float known to be unchanged by the
+/// f32 rounding `x as f32 as f64` (an f32 operation's result, a constant folded to f32), so an f32 operation does
+/// not round it again as an operand (docs/design/interp-soundness/f32-scalars.md).
 #[derive(Clone, Copy)]
 pub(super) struct Val {
     pub(super) v: V,
     pub(super) ty: Ty,
     pub(super) k: Option<i64>,
+    pub(super) r32: bool,
 }
 
 impl Val {
     pub(super) fn of(v: V, ty: Ty) -> Val {
-        Val { v, ty, k: None }
+        Val { v, ty, k: None, r32: false }
+    }
+
+    /// An f32 value whose carrier is known rounded.
+    pub(super) fn f32(v: V) -> Val {
+        Val { v, ty: Ty::Flt(crate::interpreter::value::FloatTy::F32), k: None, r32: true }
     }
 }
 
@@ -204,6 +214,8 @@ pub(super) struct Lo<'a, 'i> {
     /// Scope index where each inlined call's names begin (a callee sees only its own).
     pub(super) frames: Vec<usize>,
     pub(super) inlines: bool,
+    /// Some f32 operation was lowered (the `f32units` counter).
+    pub(super) f32ops: bool,
     path: Path,
     exits: Vec<Exit>,
     /// The exit block of each statement being lowered (innermost last), created on first use.
@@ -337,6 +349,7 @@ fn lower_pass(
         vstructs: Vec::new(),
         frames: Vec::new(),
         inlines: false,
+        f32ops: false,
         open_joins: 0,
         natives: 0,
         row_shapes: Vec::new(),
@@ -396,6 +409,10 @@ fn lower_pass(
     if !ok {
         return Err(lo.why.unwrap_or_default());
     }
+    // test-only switch `nofast-f32units` (debug builds): a unit with an f32 value is refused, as before the f32 stage
+    if lo.f32ops && lo.it.fast_off("f32units") {
+        return Err("f32 values are switched off".into());
+    }
     // every closure-run statement costs a spill and reload of the variables in scope around it: a loop
     // that is mostly such statements runs faster in the closure engine
     if !lo.stmts.is_empty() && lo.stmts.len() >= lo.natives {
@@ -407,7 +424,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, f32ops: lo.f32ops, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
@@ -861,6 +878,7 @@ impl Lo<'_, '_> {
                     }
                     v = self.coerce(v, t)?;
                 }
+                let v = self.stored32(v);
                 let id = self.new_var(slot, v.ty, true);
                 self.def(id, v.v);
                 self.scopes.last_mut()?.push((n.as_str(), Bind::Var(id)));
@@ -1111,6 +1129,7 @@ impl Lo<'_, '_> {
         if cty(v.ty) != cty(self.vars[id].ty) {
             return None;
         }
+        let v = self.stored32(v);
         self.def(id, v.v);
         self.vars[id].ty = v.ty;
         Some(())

@@ -675,6 +675,8 @@ pub(crate) struct FastHits {
     pub(crate) rowview: u64,
     /// Lowered `match` values known never to be references (a `let` of one gets a plain slot).
     pub(crate) matchval: u64,
+    /// Machine-code units compiled with at least one f32 operation (docs/design/interp-soundness/f32-scalars.md).
+    pub(crate) f32units: u64,
     /// Walker fallbacks of a method call given copies of the locals its other arguments only read.
     pub(crate) argcopy: u64,
     /// Compiled calls of a function that mutates a parameter, given the argument's place (compile time).

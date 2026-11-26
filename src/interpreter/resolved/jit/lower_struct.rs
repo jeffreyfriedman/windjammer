@@ -176,7 +176,10 @@ impl Lo<'_, '_> {
         for (i, (f, ty)) in decl.iter().enumerate() {
             let (_, ex) = fields.iter().find(|(n, _)| n == f)?;
             let v = self.expr(ex)?;
-            out.push((rc_fields[i].clone(), self.coerce(v, ty)?));
+            let v = self.coerce(v, ty)?;
+            // an f32 field is not a machine-code scalar yet (docs/design/interp-soundness/f32-scalars.md)
+            self.not_f32(v)?;
+            out.push((rc_fields[i].clone(), v));
         }
         Some(VVal { name: rc_name, copy, fields: out })
     }
