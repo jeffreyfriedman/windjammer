@@ -30,7 +30,8 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 | 2 | `interp_r7`: R7 stability over the last 20 commits | green >= 100, amber >= 90 | percent | file docs/generated/interp_readiness.json |
 | 2 | `interp_startup_ms`: Interpreter startup (CPU) | green <= 50, amber <= 200 | ms | file docs/generated/measured.json |
 | 2 | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | green <= 0, amber <= 3 | kernels | file bench/interp/compare.json |
-| 2 | `interp_kernels_slower_than_node`: Kernels where the interpreter is above 0.9x Node's total CPU time | green <= 0, amber <= 2 | kernels | file bench/interp/compare-node.json |
+| 2 | `interp_kernels_slower_than_node`: Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time | green <= 0, amber <= 2 | pairs | file bench/interp/compare-node.json + scaling-node.json |
+| 2 | `interp_f32_vs_python3`: f32 kernel x size pairs where the interpreter's steady time is slower than python3 | green <= 0, amber <= 1 | pairs | file bench/interp/scaling-node.json |
 | 2 | `interp_startup_vs_node`: Interpreter start-up CPU over Node's (hello kernel) | green <= 0.9, amber <= 1.1 | x | file bench/interp/compare-node.json |
 | 3 | `build_rss_growth`: Library build peak memory growth, N=200 over N=50 | green <= 4.5, amber <= 8 | x | results build-meter.json |
 | 3 | `build_wall_growth`: Library build wall-time growth, N=200 over N=50 | green <= 4.5, amber <= 8 | x | results build-meter.json |
@@ -67,9 +68,9 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 ## Latest run
 
 <!-- scorecard:begin run -->
-Head `70956d0f970c`, run at epoch 1795657238, results older than 8 days count as stale.
+Head `5c5ef68b9dcb`, run at epoch 1795658217, results older than 8 days count as stale.
 
-**10 green, 7 amber, 5 red, 4 stale, 22 missing** of 48 criteria.
+**11 green, 7 amber, 7 red, 4 stale, 20 missing** of 49 criteria.
 
 ### 1. Language and compiler correctness
 
@@ -90,14 +91,15 @@ Head `70956d0f970c`, run at epoch 1795657238, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
-| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
-| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
-| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.69 days ago (limit 14) |
+| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.7 days ago (limit 14) |
+| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.7 days ago (limit 14) |
+| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.7 days ago (limit 14) |
+| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 20.7 days ago (limit 14) |
 | GREEN | `interp_startup_ms`: Interpreter startup (CPU) | 20 ms | green <= 50, amber <= 200 | measured.json book.startup.interpret_cpu_ms |
 | GREEN | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | 0 kernels | green <= 0, amber <= 3 | resolved engine vs python3, bench/interp/compare.json |
-| MISSING | `interp_kernels_slower_than_node`: Kernels where the interpreter is above 0.9x Node's total CPU time | n/a | green <= 0, amber <= 2 | bench/interp/compare-node.json absent (the timed node pass has not been recorded) |
-| MISSING | `interp_startup_vs_node`: Interpreter start-up CPU over Node's (hello kernel) | n/a | green <= 0.9, amber <= 1.1 | bench/interp/compare-node.json absent (the timed node pass has not been recorded) |
+| RED | `interp_kernels_slower_than_node`: Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time | 12 pairs | green <= 0, amber <= 2 | kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json |
+| RED | `interp_f32_vs_python3`: f32 kernel x size pairs where the interpreter's steady time is slower than python3 | 4 pairs | green <= 0, amber <= 1 | nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json |
+| GREEN | `interp_startup_vs_node`: Interpreter start-up CPU over Node's (hello kernel) | 0.08 x | green <= 0.9, amber <= 1.1 | resolved over node CPU on the startup (hello) kernel, bench/interp/compare-node.json |
 
 ### 3. Build cost
 
@@ -153,7 +155,7 @@ Head `70956d0f970c`, run at epoch 1795657238, results older than 8 days count as
 | MISSING | `fmt_failing_files`: Files failing cargo fmt --check | n/a | green <= 0, amber <= 20 | missing: results/fmt.json (written by the PC verification flow) |
 | GREEN | `hygiene_allowlist`: Public hygiene allowlist entries | 0 entries | green <= 0, amber <= 10 | docs/public-hygiene-allowlist.txt |
 | AMBER | `trailer_commits`: Commits carrying a session trailer in history | 9 commits | green <= 0, amber <= 10 | git log, session or attribution trailers |
-| GREEN | `governance_missing`: Governance files missing across the public repos | 0 files | green <= 0, amber <= 0 | checked: compiler, windjammer-ecosystem |
+| GREEN | `governance_missing`: Governance files missing across the public repos | 0 files | green <= 0, amber <= 0 | checked: compiler, eco-current |
 | AMBER | `large_files`: Tracked files over 1 MB | 1 files | green <= 0, amber <= 20 | git ls-tree at HEAD |
 
 ### 9. Verification freshness
