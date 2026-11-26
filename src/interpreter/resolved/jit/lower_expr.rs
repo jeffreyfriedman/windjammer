@@ -2,6 +2,9 @@
 //! `ops::int_binary` (checked arithmetic in the result width, a literal adopting the other side's
 //! width), `float_binary`, `cast`, `coerce` and `retag`. Anything outside the inline paths either
 //! calls the walker's routine (`rt::int_op`) or refuses the loop.
+//!
+//! An `f32` value is the walker's carrier (an `f64` holding it) and every f32 operation is the walker's own
+//! sequence, rounding included (`round32`, `keep_nan_round32`): docs/design/interp-soundness/f32-scalars.md.
 
 use super::lower::{Bind, Lo, Val, E};
 use super::lower_rows::Row;
@@ -53,6 +56,10 @@ impl Lo<'_, '_> {
 
     pub(super) fn expr(&mut self, e: E) -> Option<Val> {
         let r = self.expr_in(e);
+        // a unit that computes any f32 value counts as an f32 unit (`f32units`; `lower_pass` holds its off switch)
+        if matches!(r, Some(Val { ty: Ty::Flt(FloatTy::F32), .. })) {
+            self.f32ops = true;
+        }
         if r.is_none() {
             self.refused(|| format!("{e:?}"));
         }
@@ -63,17 +70,21 @@ impl Lo<'_, '_> {
         Some(match e {
             Expression::Literal { value: Literal::Int(i), location } => match self.it.literal_width_at(location.as_ref()) {
                 // a literal the compiled program types (`2_usize`) has that width in machine code too
-                Some(t) if int_ok(t) => Val { v: self.k(*i), ty: Ty::Int(t), k: None },
+                Some(t) if int_ok(t) => Val::of(self.k(*i), Ty::Int(t)),
                 Some(_) => return None,
                 None => self.literal(&Literal::Int(*i))?,
             },
-            // a float literal the compiled program types `f32` is an f32 value: refused here (f32 values never enter machine code)
-            Expression::Literal { value: Literal::Float(f), location } => {
-                if !matches!(self.it.float_literal_at(location.as_ref(), *f), Value::Float(_, FloatTy::Lit)) {
-                    return None;
+            // a float literal the compiled program types `f32` is an f32 value (`Interpreter::float_literal` rounds it):
+            // the constant is the walker's own value, so it is known rounded
+            Expression::Literal { value: Literal::Float(f), location } => match self.it.float_literal_at(location.as_ref(), *f) {
+                Value::Float(_, FloatTy::Lit) => self.literal(&Literal::Float(*f))?,
+                Value::Float(c, FloatTy::F32) => {
+                    // test-only mutant `f32nofold` (debug builds): the literal's f64 value, not rounded to f32
+                    let c = if mutant(self.it, "f32nofold") { *f } else { c };
+                    Val::f32(self.b.ins().f64const(c))
                 }
-                self.literal(&Literal::Float(*f))?
-            }
+                _ => return None,
+            },
             Expression::Literal { value, .. } => self.literal(value)?,
             Expression::Identifier { name, .. } => match self.lookup(name)?.clone() {
                 Bind::Var(id) => Val::of(self.b.use_var(self.vars[id].var), self.vars[id].ty),
@@ -112,16 +123,17 @@ impl Lo<'_, '_> {
 
     fn literal(&mut self, l: &Literal) -> Option<Val> {
         Some(match l {
-            Literal::Int(i) => Val { v: self.k(*i), ty: Ty::Int(IntTy::Lit), k: Some(*i) },
+            Literal::Int(i) => Val { v: self.k(*i), ty: Ty::Int(IntTy::Lit), k: Some(*i), r32: false },
             Literal::IntSuffixed(i, suf) => match suf.as_str() {
                 "f64" => Val::of(self.b.ins().f64const(*i as f64), Ty::Flt(FloatTy::F64)),
-                "f32" => return None,
+                // the walker's `*i as f32 as f64`: one rounding, done here
+                "f32" => Val::f32(self.b.ins().f64const(*i as f32 as f64)),
                 s => {
                     let t = IntTy::from_name(s).unwrap_or(IntTy::Lit);
                     if !int_ok(t) {
                         return None;
                     }
-                    Val { v: self.k(*i), ty: Ty::Int(t), k: (t == IntTy::Lit).then_some(*i) }
+                    Val { v: self.k(*i), ty: Ty::Int(t), k: (t == IntTy::Lit).then_some(*i), r32: false }
                 }
             },
             Literal::Float(f) => Val::of(self.b.ins().f64const(*f), Ty::Flt(FloatTy::Lit)),
@@ -151,19 +163,28 @@ impl Lo<'_, '_> {
         Some(Val::of(self.b.block_params(join)[0], Ty::Bool))
     }
 
+    /// An f32 is a machine-code scalar only as a local: a store of one into a vector, a struct or a map stays in the
+    /// closure engine (docs/design/interp-soundness/f32-scalars.md, "What stays refused").
+    pub(super) fn not_f32(&self, x: Val) -> Option<()> {
+        (x.ty != Ty::Flt(FloatTy::F32)).then_some(())
+    }
+
     /// The walker's `binary` on two scalars.
     pub(super) fn binary(&mut self, op: BinaryOp, l: Val, r: Val) -> Option<Val> {
         match (l.ty, r.ty) {
             (Ty::Int(_), Ty::Int(_)) if is_cmp(op) => self.int_cmp(op, l, r),
             (Ty::Int(_), Ty::Int(_)) => self.int_arith(op, l, r),
-            (Ty::Flt(a), Ty::Flt(b)) => self.flt(op, l.v, r.v, if a == FloatTy::Lit { b } else { a }),
+            // an f32 beside an f64 is not a program rustc accepts: left to the closure engine
+            (Ty::Flt(FloatTy::F32), Ty::Flt(FloatTy::F64)) | (Ty::Flt(FloatTy::F64), Ty::Flt(FloatTy::F32)) => None,
+            (Ty::Flt(a), Ty::Flt(b)) => self.flt(op, l, r, if a == FloatTy::Lit { b } else { a }),
+            // an integer literal converts to f64 first, as `ops::binary` does (an f32 operation then rounds it as an operand)
             (Ty::Flt(a), Ty::Int(IntTy::Lit)) => {
-                let y = self.b.ins().fcvt_from_sint(types::F64, r.v);
-                self.flt(op, l.v, y, a)
+                let y = Val::of(self.b.ins().fcvt_from_sint(types::F64, r.v), Ty::Flt(FloatTy::Lit));
+                self.flt(op, l, y, a)
             }
             (Ty::Int(IntTy::Lit), Ty::Flt(b)) => {
-                let x = self.b.ins().fcvt_from_sint(types::F64, l.v);
-                self.flt(op, x, r.v, b)
+                let x = Val::of(self.b.ins().fcvt_from_sint(types::F64, l.v), Ty::Flt(FloatTy::Lit));
+                self.flt(op, x, r, b)
             }
             (Ty::Bool, Ty::Bool) => {
                 let v = match op {
@@ -178,7 +199,68 @@ impl Lo<'_, '_> {
         }
     }
 
-    fn flt(&mut self, op: BinaryOp, x: V, y: V, t: FloatTy) -> Option<Val> {
+    /// `x as f32 as f64`: the f32 rounding of a carrier (`cvtsd2ss` + `cvtss2sd` on x86_64, `fcvt` twice on aarch64:
+    /// the instructions rustc emits for the walker's own `as f32 as f64`).
+    fn round32(&mut self, x: V) -> V {
+        self.f32ops = true;
+        let n = self.b.ins().fdemote(types::F32, x);
+        self.b.ins().fpromote(types::F64, n)
+    }
+
+    /// An operand of an f32 operation, rounded as `ops::float_binary` rounds it (not again when it is known rounded).
+    fn operand32(&mut self, x: Val) -> V {
+        // test-only mutant `f32operand` (debug builds): operands are used as they are
+        if x.r32 || mutant(self.it, "f32operand") {
+            x.v
+        } else {
+            self.round32(x.v)
+        }
+    }
+
+    /// `value::round_f32_carrier`: the f32 rounding, with a NaN left as it is (a move or an exact method does not
+    /// quiet a signalling NaN).
+    fn keep_nan_round32(&mut self, x: V) -> V {
+        let r = self.round32(x);
+        let nan = self.b.ins().fcmp(FloatCC::Unordered, x, x);
+        self.b.ins().select(nan, x, r)
+    }
+
+    /// Test-only mutant `f32endround` (debug builds): the one rounding of a whole expression, where a variable takes
+    /// its value. Otherwise `v` as it is.
+    pub(super) fn stored32(&mut self, v: Val) -> Val {
+        if v.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32endround") {
+            return Val::f32(self.round32(v.v));
+        }
+        v
+    }
+
+    /// One integer-to-f32 conversion, then the exact widening to the carrier: the walker's `i as f32 as f64`, a single
+    /// rounding (never through f64, whose 53-bit rounding would come first).
+    fn int_to_f32(&mut self, v: Val) -> Val {
+        self.f32ops = true;
+        // test-only mutant `f32cast` (debug builds): through f64, which rounds twice
+        if mutant(self.it, "f32cast") {
+            let wide = match v.ty {
+                Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
+                _ => self.b.ins().fcvt_from_sint(types::F64, v.v),
+            };
+            return Val::f32(self.round32(wide));
+        }
+        let n = match v.ty {
+            Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F32, v.v),
+            _ => self.b.ins().fcvt_from_sint(types::F32, v.v),
+        };
+        Val::f32(self.b.ins().fpromote(types::F64, n))
+    }
+
+    /// `ops::float_binary` at result type `t`. An f32 operation rounds both operands to f32, computes in f64 and
+    /// rounds the result (docs/design/interp-soundness/f32-scalars.md).
+    fn flt(&mut self, op: BinaryOp, x: Val, y: Val, t: FloatTy) -> Option<Val> {
+        let narrow = t == FloatTy::F32;
+        // test-only mutants (debug builds): `f32litcmp` does not round a comparison's operands; `f32endround` rounds
+        // nothing inside an expression (only what a variable is given: `stored32`)
+        let raw = (is_cmp(op) && mutant(self.it, "f32litcmp")) || mutant(self.it, "f32endround");
+        let (x, y) = if narrow && !raw { (self.operand32(x), self.operand32(y)) } else { (x.v, y.v) };
         let cc = match op {
             BinaryOp::Eq => Some(FloatCC::Equal),
             BinaryOp::Ne if mutant(self.it, "nan") => Some(FloatCC::OrderedNotEqual),
@@ -200,6 +282,14 @@ impl Lo<'_, '_> {
             BinaryOp::Mod => self.call("fmod", rt::fmod as *const () as usize, &[x, y], true, false),
             _ => return None,
         };
+        if narrow {
+            self.f32ops = true;
+            // test-only mutants (debug builds): `f32noround` and `f32endround` leave the result unrounded
+            if mutant(self.it, "f32noround") || mutant(self.it, "f32endround") {
+                return Some(Val::of(v, Ty::Flt(t)));
+            }
+            return Some(Val::f32(self.round32(v)));
+        }
         Some(Val::of(v, Ty::Flt(t)))
     }
 
@@ -335,9 +425,10 @@ impl Lo<'_, '_> {
                         self.bail_if(m);
                         let r = self.b.ins().ineg(v.v);
                         self.range(r, t);
-                        Some(Val { v: r, ty: v.ty, k: v.k.and_then(i64::checked_neg) })
+                        Some(Val { v: r, ty: v.ty, k: v.k.and_then(i64::checked_neg), r32: false })
                     }
-                    Ty::Flt(_) => Some(Val::of(self.b.ins().fneg(v.v), v.ty)),
+                    // the walker's `-f`: no rounding; the sign flip of a rounded value is rounded
+                    Ty::Flt(_) => Some(Val { v: self.b.ins().fneg(v.v), ty: v.ty, k: None, r32: v.r32 }),
                     Ty::Bool => None,
                 }
             }
@@ -394,16 +485,36 @@ impl Lo<'_, '_> {
             };
             return Some(Val::of(r, Ty::Int(t)));
         }
-        if type_is_float(&ty) != Some(FloatTy::F64) {
-            return None;
+        match type_is_float(&ty) {
+            Some(FloatTy::F64) => {
+                let r = match v.ty {
+                    Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
+                    Ty::Int(_) => self.b.ins().fcvt_from_sint(types::F64, v.v),
+                    // `f32 as f64`: the carrier is the value; a NaN gets the quiet bit, as the hardware widening sets it
+                    Ty::Flt(FloatTy::F32) => {
+                        self.f32ops = true;
+                        let bits = self.b.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlags::new(), v.v);
+                        let quiet = self.b.ins().bor_imm(bits, 1i64 << 51);
+                        let quiet = self.b.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), quiet);
+                        let nan = self.b.ins().fcmp(FloatCC::Unordered, v.v, v.v);
+                        self.b.ins().select(nan, quiet, v.v)
+                    }
+                    Ty::Flt(_) => v.v,
+                    Ty::Bool => return None,
+                };
+                Some(Val::of(r, Ty::Flt(FloatTy::F64)))
+            }
+            Some(FloatTy::F32) => Some(match v.ty {
+                Ty::Int(_) => self.int_to_f32(v),
+                // `f32 as f32` is the identity on a NaN and rounds anything else
+                Ty::Flt(FloatTy::F32) if v.r32 => v,
+                Ty::Flt(FloatTy::F32) => Val::of(self.keep_nan_round32(v.v), Ty::Flt(FloatTy::F32)),
+                // an f64 or an open literal narrows with the hardware rounding (a NaN is quieted)
+                Ty::Flt(_) => Val::f32(self.round32(v.v)),
+                Ty::Bool => return None,
+            }),
+            _ => None,
         }
-        let r = match v.ty {
-            Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
-            Ty::Int(_) => self.b.ins().fcvt_from_sint(types::F64, v.v),
-            Ty::Flt(_) => v.v,
-            Ty::Bool => return None,
-        };
-        Some(Val::of(r, Ty::Flt(FloatTy::F64)))
     }
 
     /// The walker's `coerce` of a `let x: T = v`.
@@ -439,6 +550,13 @@ impl Lo<'_, '_> {
                 Ty::Flt(_) => Val::of(v.v, Ty::Flt(FloatTy::F64)),
                 _ => v,
             }),
+            // `coerce` to f32: an integer literal converts once; a float is rounded, a NaN kept (`round_f32_carrier`)
+            Some(FloatTy::F32) => Some(match v.ty {
+                Ty::Int(IntTy::Lit) => self.int_to_f32(v),
+                Ty::Flt(_) if v.r32 => Val::f32(v.v),
+                Ty::Flt(_) => Val::of(self.keep_nan_round32(v.v), Ty::Flt(FloatTy::F32)),
+                _ => v,
+            }),
             Some(_) => None,
             None if ty == Type::Bool => Some(v),
             None => None,
@@ -459,6 +577,9 @@ impl Lo<'_, '_> {
                 }
                 Val::of(v.v, Ty::Int(ot))
             }
+            // a literal assigned to an f32 place is rounded to f32 (`n as f32 as f64`); an integer literal converts once
+            (Ty::Flt(FloatTy::F32), Ty::Flt(FloatTy::Lit)) => Val::f32(self.round32(v.v)),
+            (Ty::Flt(FloatTy::F32), Ty::Int(IntTy::Lit)) => self.int_to_f32(v),
             (Ty::Flt(ot), Ty::Flt(FloatTy::Lit)) => Val::of(v.v, Ty::Flt(ot)),
             (Ty::Flt(ot), Ty::Int(IntTy::Lit)) => Val::of(self.b.ins().fcvt_from_sint(types::F64, v.v), Ty::Flt(ot)),
             _ => v,
@@ -475,16 +596,20 @@ impl Lo<'_, '_> {
             return Some(Val::of(r, Ty::Int(IntTy::Usize)));
         }
         let v = self.expr(object)?;
-        let Ty::Flt(_) = v.ty else { return None };
+        let Ty::Flt(t) = v.ty else { return None };
         let r = match method {
             "sqrt" => self.b.ins().sqrt(v.v),
             "abs" => self.b.ins().fabs(v.v),
             "floor" => self.b.ins().floor(v.v),
             "ceil" => self.b.ins().ceil(v.v),
             "trunc" => self.b.ins().trunc(v.v),
+            // test-only mutant `f32nearest` (debug builds): ties to even, where `round` is half away from zero
+            "round" if t == FloatTy::F32 && mutant(self.it, "f32nearest") => self.b.ins().nearest(v.v),
             "round" => self.call("round", rt::round as *const () as usize, &[v.v], true, false),
             _ => return None,
         };
+        // the walker's `fl`: the f64 function of the carrier, rounded to f32 with a NaN kept
+        let r = if t == FloatTy::F32 { self.keep_nan_round32(r) } else { r };
         Some(Val::of(r, v.ty))
     }
 
@@ -500,6 +625,7 @@ impl Lo<'_, '_> {
         }
         let Bind::Handle(slot, Class::Vec(_)) = self.lookup(name)?.clone() else { return None };
         let x = self.expr(arg)?;
+        self.not_f32(x)?;
         let bits = self.to_bits(x.v, x.ty);
         let inline = self.pushfunnel && self.loops.last().is_some_and(|l| l.push_ok) && !self.it.fast_off("pushinl");
         let size = if inline { rt::push_elem(x.ty) } else { None };
@@ -617,6 +743,7 @@ impl Lo<'_, '_> {
 
     /// `=` (the helper `retag`s) of `x` into a target.
     fn store(&mut self, t: &Target, x: Val) -> Option<()> {
+        self.not_f32(x)?;
         let bits = self.to_bits(x.v, x.ty);
         let xt = self.k(code(x.ty));
         match t {
