@@ -276,7 +276,7 @@ digraph deps {
   "compiler" -> "linter" [label="2"];
   "compiler" -> "mem_report" [label="10"];
   "compiler" -> "metadata" [label="52"];
-  "compiler" -> "module_system" [label="3"];
+  "compiler" -> "module_system" [label="9"];
   "compiler" -> "optimizer" [label="1"];
   "compiler" -> "package" [label="1"];
   "compiler" -> "parser" [label="118"];
