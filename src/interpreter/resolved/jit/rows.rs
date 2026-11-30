@@ -20,7 +20,7 @@
 //! the address of `a`'s field array, per element, for every nested field the unit reads or writes (`RowPlan::used`).
 //! The nested struct must be uniquely owned too; one shared nested struct and the vector gets no view.
 
-use super::kinds::{same_name, ty_is, Shape, Ty};
+use super::kinds::{cell_rounded, same_name, ty_is, Shape, Ty};
 use super::rt::Ctx;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::{FloatTy, Value};
@@ -120,7 +120,9 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     let credit = ctx.row_credit;
     // test-only mutant `rowshared` (debug builds): an element someone else also holds gets a view too
     let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "rowshared");
-    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl, shared_ok)) };
+    // test-only mutant `f32cellfill` (debug builds): a view over an f32 cell that does not hold an f32
+    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill");
+    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl, shared_ok, unrounded_ok)) };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
     if built {
@@ -131,18 +133,20 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     0
 }
 
-/// The field-array address of every element of the vector `v`, or `false` when it does not qualify.
-fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool) -> bool {
+/// The field-array address of every element of the vector `v`, or `false` when it does not qualify. An f32 field must
+/// hold an f32 (`cell_rounded`): loads through the view are used as rounded operands.
+fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool, unrounded_ok: bool) -> bool {
     let Value::Vec(xs) = v else { return false };
     if xs.len() as i64 > credit {
         return false;
     }
     let Some(crate::interpreter::vecbody::VecBody::Values(items)) = Rc::get_mut(xs) else { return false };
+    let rounding = shape.f32s && !unrounded_ok;
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
         if shared_ok && Rc::get_mut(s).is_none() {
             // the mutant's view of a shared element (the checks below, without the ownership one)
-            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t)) {
+            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (!rounding || cell_rounded(x, t))) {
                 return false;
             }
             tbl.push(s.fields.as_ptr() as i64);
@@ -152,7 +156,12 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;
         }
-        let same = s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t));
+        // two loops: a shape without f32 fields pays nothing for the rounding requirement
+        let same = if rounding {
+            s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && cell_rounded(x, t))
+        } else {
+            s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t))
+        };
         if !same {
             return false;
         }
@@ -171,7 +180,9 @@ unsafe fn row_build_nested(c: *mut Ctx, slot: i64, plan: &RowPlan, key: i64) -> 
     let credit = ctx.row_credit;
     // test-only mutant `nestshare` (debug builds): a nested struct someone else also holds is viewed too
     let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "nestshare");
-    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill_nested(v, plan, credit, &mut tbl, shared_ok)) };
+    // test-only mutant `f32cellfill` (debug builds): as in `row_build`
+    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill");
+    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill_nested(v, plan, credit, &mut tbl, shared_ok, unrounded_ok)) };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
     if built {
@@ -187,9 +198,9 @@ unsafe fn row_build_nested(c: *mut Ctx, slot: i64, plan: &RowPlan, key: i64) -> 
 }
 
 /// `fill` for a shape with nested structs: per element, the address of its field array, then of the field array of
-/// each nested struct the plan uses (0 for the others). The element conditions are `fill`'s; a used nested struct must
+/// each nested struct the plan uses (0 for the others). The element conditions are `fill`'s (f32 cells rounded included); a used nested struct must
 /// qualify too (`nested`).
-fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool) -> bool {
+fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool, unrounded_ok: bool) -> bool {
     let shape = &plan.shape;
     let Value::Vec(xs) = v else { return false };
     if xs.len() as i64 * (1 + plan.used.count_ones() as i64) > credit {
@@ -202,7 +213,10 @@ fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, s
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;
         }
-        if !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t)) {
+        // the element's own f32 cells must hold f32s, as in `fill` (loads of them are used as rounded operands; the
+        // nested structs' cells are not: a nested load is not marked rounded)
+        let rounding = shape.f32s && !unrounded_ok;
+        if !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (!rounding || cell_rounded(x, t))) {
             return false;
         }
         let at = tbl.len();

@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 8711327f6c59
+last_verified: d67a1ce6197d
 ---
 # Soundness: f32 in struct fields, vectors and maps (stage F2 of [interp-f32-units.md](../interp-f32-units.md))
 
@@ -35,7 +35,8 @@ A store through a view writes the bits of an `F32`-typed value; an open literal 
 whose `retag` rounds it. `packed_set` writes in place only when the value's type is the packing's.
 
 Nothing is rounded on a load, and nothing is rounded on a store of an `F32`-typed value: the walker does neither. An
-f32 read from a container is not marked as known rounded (`Val.r32`), so as an operand it is rounded like any variable.
+f32 read through a helper or a packed view is not marked as known rounded (`Val.r32`), so as an operand it is rounded
+like any variable. A field read through a row view is marked: [f32-cell-rounded.md](f32-cell-rounded.md).
 
 ## Step 2: f32 fields through row views
 
@@ -55,8 +56,8 @@ index in the unit's plan, so a unit compiled for `x: f32` never uses a view vali
 
 | access | walker | unit, through the view |
 |---|---|---|
-| read `v[i].f` | the value | load the 8 bytes; no rounding. The value is not marked known rounded, so as an operand of an f32 operation it is rounded like a variable |
-| `v[i].f = x`, `x` an f32 | `retag` keeps the value as it is | store `x`'s 8 bytes; no rounding (the tag in the cell is already `F32`) |
+| read `v[i].f` | the value | load the 8 bytes; no rounding. The value is known rounded, because a view covers only cells that hold an f32 ([f32-cell-rounded.md](f32-cell-rounded.md)), so an f32 operation does not round it again |
+| `v[i].f = x`, `x` an f32 | `retag` keeps the value as it is | store `x`'s 8 bytes; no rounding (the tag in the cell is already `F32`). An `x` not known rounded is stored in place only if it is an f32, else by the helper ([f32-cell-rounded.md](f32-cell-rounded.md)) |
 | `v[i].f = <open literal>` | `retag`: `n as f32 as f64`, tag `F32` | `R(x)` (`fdemote` + `fpromote`), then store (`row_cell` in `lower_expr.rs`); mutant `f32rowlit` stores the literal's f64 bits |
 | `v[i].f = 0.1` where the compiled program types the literal `f32` | the literal is an f32 value already (`Interpreter::float_literal`) | the row above for an f32 value: the folded constant's bits |
 | `v[i].f op= x` | read, the f32 operation, store | load, `flt` (which rounds operands and result), store |
@@ -67,7 +68,8 @@ unrounded literal and code 101, and the helper's `retag` rounds: both paths leav
 
 **View lifetime: unchanged.** The rules are the ones the f64 rows have; f32 adds none and removes none.
 
-- A view is built by `row_build` after a helper reached the vector, and only when the vector's body and every element
+- A view is built by `row_build` after a helper reached the vector, and only when every f32 field holds an f32
+  ([f32-cell-rounded.md](f32-cell-rounded.md)) and the vector's body and every element
   are uniquely owned (`Rc::get_mut` on the body and on each element in `fill`), so a store in place is the walker's
   copy-on-write store with nothing to copy. An element someone else also holds (the same struct value pushed twice, a
   copy of the vector taken earlier, an element copied out) gives no view: every access of the loop then calls the
@@ -99,7 +101,8 @@ engine runs the bailing statement again from its start (a statement's stores com
 bound check of a row store is taken before the store). A struct local held as field variables is written back at
 every exit and before every closure-run statement with `kinds::value`, which rebuilds `Value::Float(bits, F32)` per
 field, so the frame the walker continues in holds the struct it would have built itself. An f32 field adds no exit
-and no guard beyond the view's key and bound.
+and no guard beyond the view's key and bound, and the checks of [f32-cell-rounded.md](f32-cell-rounded.md), which sit
+where the bound check sits: before the store.
 
 ## What stays refused
 
@@ -114,8 +117,9 @@ and no guard beyond the view's key and bound.
 
 ## Decisions left open by the design
 
-- A value loaded from a cell is not marked known rounded, although every producer of an `F32` value rounds today.
-  Operand rounding of loads costs two conversions per operand; dropping it would rest on that producer invariant.
+- A value loaded from a cell was not marked known rounded at this stage. [f32-cell-rounded.md](f32-cell-rounded.md)
+  marks the row-view load. It does not rest on a producer invariant (there is none: some producers leave an unrounded
+  carrier under the `F32` tag); the view and the stores through it check the cells.
 - `f32rowwidth` is implemented as a 4-byte access (the cell's width); the design names the int payload offset, which
   in this layout is a neighbouring field of the same `Value` and gives a weaker mutant.
 
