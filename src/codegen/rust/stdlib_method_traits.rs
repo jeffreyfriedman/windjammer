@@ -78,7 +78,7 @@ fn is_closure_type(ty: &Type) -> bool {
 
 /// `FnOnce` / `FnMut` / `Fn` / fn-pointer formals (e.g. `thread::spawn`) — pass by value at Rust call sites.
 pub(crate) fn formal_is_rust_closure_trait(ty: &Type) -> bool {
-    matches!(ty, Type::Custom(n) if n == "Fn" || n == "FnMut" || n == "FnOnce")
+    matches!(ty, Type::Custom(n) if crate::type_classification::CallableTrait::of(n).is_some())
         || matches!(ty, Type::FunctionPointer { .. })
 }
 
@@ -86,7 +86,7 @@ pub(crate) fn formal_is_rust_closure_trait(ty: &Type) -> bool {
 /// `FnOnce` (e.g. `thread::spawn`) may move captures; multi-invoke must clone
 /// non-Copy owned captures (P3.580 `Server::serve`).
 pub(crate) fn formal_is_multi_invoke_closure_trait(ty: &Type) -> bool {
-    matches!(ty, Type::Custom(n) if n == "Fn" || n == "FnMut")
+    matches!(ty, Type::Custom(n) if crate::type_classification::CallableTrait::of(n).is_some_and(|c| c.may_run_again()))
         || matches!(ty, Type::FunctionPointer { .. })
 }
 
