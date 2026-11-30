@@ -1,0 +1,9 @@
+[package]
+name = "reg_cpu"
+version = "0.1.0"
+edition = "2025"
+
+[lib]
+
+[dependencies]
+reg_core = { path = "../reg_core" }

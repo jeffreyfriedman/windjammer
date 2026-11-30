@@ -1,0 +1,21 @@
+pub trait Plugin {
+    fn id(&self) -> string
+}
+
+pub struct Registry {
+    pub plugins: Vec<Box<dyn Plugin>>,
+}
+
+impl Registry {
+    pub fn new() -> Registry {
+        Registry { plugins: Vec::new() }
+    }
+
+    pub fn register(self, plugin: Box<dyn Plugin>) {
+        self.plugins.push(plugin)
+    }
+
+    pub fn len(self) -> usize {
+        self.plugins.len()
+    }
+}
