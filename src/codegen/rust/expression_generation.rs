@@ -854,11 +854,33 @@ impl<'ast> CodeGenerator<'ast> {
         let folded_expr = constant_folding::try_fold_constant(expr);
         let expr_to_generate = folded_expr.as_ref().unwrap_or(expr);
 
-        let result = self.generate_expression_impl(expr_to_generate);
+        let result = self
+            .folded_float_literal_with_solver_width(expr, folded_expr.as_ref())
+            .unwrap_or_else(|| self.generate_expression_impl(expr_to_generate));
         let result = self.apply_solver_conversion(expr, result);
         let result = self.wrap_durable_step(expr, result);
         self.exit_recursion();
         result
+    }
+
+    /// A float literal produced by folding (`2.0 / 32768.0`) is a fresh node, so the solver's width fact for the
+    /// source literals is keyed to a position the folded node does not have. Read it from the leftmost source literal.
+    fn folded_float_literal_with_solver_width(
+        &self,
+        original: &Expression<'ast>,
+        folded: Option<&Expression<'ast>>,
+    ) -> Option<String> {
+        let Some(Expression::Literal { value: Literal::Float(f), .. }) = folded else { return None };
+        let mut leaf = original;
+        loop {
+            match leaf {
+                Expression::Binary { left, .. } => leaf = left,
+                Expression::Unary { operand, .. } => leaf = operand,
+                Expression::Literal { .. } => break,
+                _ => return None,
+            }
+        }
+        self.solver_float_literal(leaf, *f)
     }
 
     fn generate_expression_impl(&mut self, expr_to_generate: &Expression<'ast>) -> String {
