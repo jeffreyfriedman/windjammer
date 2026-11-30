@@ -2,9 +2,11 @@
 //!
 //! An integer is 64 bits: the signed widths up to 64 bits, `u8`..`u32` and unsuffixed literals hold
 //! their value sign-extended; `u64`/`usize` hold it as an unsigned pattern. Every result the walker
-//! can produce in those widths fits, so machine code never needs a wider value (`i128`/`u128` and
-//! `f32` stay in the closure engine). A float is an `f64` (an `f64`- or literal-typed one); a bool
-//! is 0/1. Every value keeps the walker's width tag, statically.
+//! can produce in those widths fits, so machine code never needs a wider value (`i128`/`u128` stay
+//! in the closure engine). A float is an `f64`: an `f64`- or literal-typed one, or the walker's own
+//! carrier of an `f32` (`Value::Float(f64, F32)`, docs/design/interp-soundness/f32-scalars.md); a bool
+//! is 0/1. Every value keeps the walker's width tag, statically. An `f32` is a scalar as a
+//! local and inside a struct, a vector or a map (docs/design/interp-soundness/f32-rows.md): its carrier moves as its bits.
 
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::{FloatTy, Value};
@@ -162,6 +164,7 @@ pub(crate) fn from_code(c: i64) -> Option<Ty> {
     Some(match c {
         100 => Ty::Flt(FloatTy::F64),
         101 => Ty::Flt(FloatTy::Lit),
+        102 => Ty::Flt(FloatTy::F32),
         200 => Ty::Bool,
         c => Ty::Int(*INTS.get(usize::try_from(c).ok()?)?),
     })
@@ -171,7 +174,7 @@ pub(crate) fn from_code(c: i64) -> Option<Ty> {
 pub(crate) fn ty_of(v: &Value) -> Option<Ty> {
     match v {
         Value::Int(i, t) if int_ok(*t) && fits_repr(*i, *t) => Some(Ty::Int(*t)),
-        Value::Float(_, t) if *t != FloatTy::F32 => Some(Ty::Flt(*t)),
+        Value::Float(_, t) => Some(Ty::Flt(*t)),
         Value::Bool(_) => Some(Ty::Bool),
         _ => None,
     }
@@ -182,7 +185,7 @@ pub(crate) fn ty_of(v: &Value) -> Option<Ty> {
 pub(crate) fn ty_is(v: &Value, t: &Option<Ty>) -> bool {
     let Some(t) = t else { return true };
     let r = match (v, t) {
-        (Value::Float(_, vt), Ty::Flt(t)) => vt == t && *t != FloatTy::F32,
+        (Value::Float(_, vt), Ty::Flt(t)) => vt == t,
         (Value::Int(i, vt), Ty::Int(t)) => vt == t && int_ok(*t) && fits_repr(*i, *t),
         (Value::Bool(_), Ty::Bool) => true,
         _ => false,

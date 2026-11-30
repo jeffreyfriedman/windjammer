@@ -2,7 +2,7 @@
 //! reads or writes the field's payload itself; otherwise it calls the helper as before, then lets
 //! `row_build` build the view for the next access.
 
-use super::kinds::{Shape, Ty};
+use super::kinds::{mutant, Shape, Ty};
 use super::lower::{Lo, Mode, Val};
 use super::rows::{self, row_field, row_key, RowView, ROWS};
 use super::rt;
@@ -22,11 +22,13 @@ pub(super) struct Row<'s> {
 }
 
 impl Lo<'_, '_> {
-    /// Can `x` (of type `xt`) be stored into `row` as its bits (the walker's `retag` keeps the field's type)?
+    /// Can `x` (of type `xt`) be stored into `row` in place (the walker's `retag` keeps the field's type)? The cell takes
+    /// `x`'s bits, except an open literal stored into an `f32` field, which `retag` rounds (`row_cell`).
     pub(super) fn row_store_ok(&self, row: &Row, xt: Ty) -> bool {
         self.row_ok(row)
             && match row.ty {
                 Ty::Flt(FloatTy::F64) => matches!(xt, Ty::Flt(FloatTy::F64 | FloatTy::Lit)),
+                Ty::Flt(FloatTy::F32) => matches!(xt, Ty::Flt(FloatTy::F32 | FloatTy::Lit)),
                 Ty::Int(IntTy::I64) => matches!(xt, Ty::Int(IntTy::I64 | IntTy::Lit)),
                 _ => false,
             }
@@ -101,15 +103,39 @@ impl Lo<'_, '_> {
 
     /// Read `row`'s field of element `i` (its bits); `slow` calls the helper.
     pub(super) fn row_load(&mut self, row: &Row, i: &Val, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
-        // an `i64` field's low word is its value (it fits: the view checked the type)
-        self.row_access(row, i, |lo, addr| Some(lo.b.ins().load(types::I64, MemFlags::trusted(), addr, 0)), slow)
+        // test-only mutant `f32rowwidth` (debug builds): an f32 field read as a 4-byte single, where the cell holds the
+        // 8-byte carrier
+        let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32rowwidth");
+        // an `i64` field's low word is its value (it fits: the view checked the type); a float field's payload is its
+        // 64 bits, for an `f32` field too (the carrier)
+        self.row_access(
+            row,
+            i,
+            move |lo, addr| {
+                if narrow {
+                    let f = lo.b.ins().load(types::F32, MemFlags::trusted(), addr, 0);
+                    let d = lo.b.ins().fpromote(types::F64, f);
+                    return Some(lo.b.ins().bitcast(types::I64, MemFlags::new(), d));
+                }
+                Some(lo.b.ins().load(types::I64, MemFlags::trusted(), addr, 0))
+            },
+            slow,
+        )
     }
 
     /// Store `bits` into `row`'s field of element `i`; `slow` calls the helper.
     pub(super) fn row_store(&mut self, row: &Row, i: &Val, bits: V, slow: impl FnOnce(&mut Self)) -> Option<()> {
         let int = matches!(row.ty, Ty::Int(_));
+        // test-only mutant `f32rowwidth` (debug builds): an f32 field written as a 4-byte single
+        let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32rowwidth");
         let fast = |lo: &mut Self, addr: V| {
             let flags = MemFlags::trusted();
+            if narrow {
+                let d = lo.b.ins().bitcast(types::F64, MemFlags::new(), bits);
+                let f = lo.b.ins().fdemote(types::F32, d);
+                lo.b.ins().store(flags, f, addr, 0);
+                return Some(bits);
+            }
             lo.b.ins().store(flags, bits, addr, 0);
             if int {
                 // the `i128` payload's high word: the sign
