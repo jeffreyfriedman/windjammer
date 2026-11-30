@@ -69,6 +69,11 @@ reason = "proposed diagnostics design with a staged migration (D1-D5, R1-R3): th
 
 [[exclude]]
 check = "links"
+glob = "docs/adr/0044-sequences-return-lists-with-fusion.md"
+reason = "accepted sequence surface with a staged implementation: WJ0205, WJ0206, R108, R109, the fusion and allocation gates and the bench and oracle directories it names are the plan, not current behaviour"
+
+[[exclude]]
+check = "links"
 glob = "docs/spec/effects.md"
 reason = "rules marked [PLANNED] name commands, flags and acceptance tests that arrive with stages E1-E7"
 
