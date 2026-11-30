@@ -97,10 +97,8 @@ exact tag; another tag leaves the unit. Function units (`fnunit2.md`) read f32 p
 
 ## What stays refused
 
-- An f32 inside a struct, a vector or a map is not a scalar (`part_ty_of`): shapes carry no f32 field type, an f32
-  vector's element class is unknown, so reads of f32 fields and elements, row views, read views and struct locals with
-  f32 fields are refused as before. Stores of an f32 into a vector, a field or a map, and a struct literal with an f32
-  field, are refused too (`not_f32`). These are stages F2 and F3 of the design.
+- Nothing about containers any more: f32 values in struct fields, vectors and maps are stage F2, argued in
+  [f32-rows.md](f32-rows.md).
 - Methods other than `sqrt abs floor ceil trunc round`: `min max clamp`, the transcendentals, `to_bits`, `from_bits`
   (stages F4 and F5).
 - f32 mixed with f64 in one operation; `i128`/`u128` casts.
