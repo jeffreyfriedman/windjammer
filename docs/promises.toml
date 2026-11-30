@@ -517,7 +517,7 @@ statement = "Read standard input from this file (a plain way to give input witho
 
 [[promise]]
 id = "wj run --stdin-text"
-statement = "The program's standard input, as one shell-safe argument with C escapes (`\\n` `\\t` `\\\\` `\\'` `\\\"` `\\xNN` `\\NNN` `\\u{...}`); write a literal `=` `$` `<` `>` as `\\x3d` `\\x24` `\\x3c` `\\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file"
+statement = "The program's standard input, as one shell-safe argument with C escapes (`\\n` `\\t` `\\\\` `\\'` `\\\"` `\\xNN` `\\NNN` `\\u{...}`); write a literal `=` `$` `<` `>` as `\\x3d` `\\x24` `\\x3c` `\\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file. Repeat it to run the program once per input, in order: each run's output sits between `=== input N ===` and `=== input N: exit status K ===`, a last line lists every status, and wj exits with the first non-zero one; `--compiled` builds once. One value prints no headers"
 
 [[promise]]
 id = "wj run --interpret"
@@ -877,7 +877,7 @@ pending = "no acceptance cases yet"
 
 [[promise]]
 id = "wj run --no-lint"
-statement = "Interpreted runs: do not refuse the program for Rust-leakage lints (W####, such as `.unwrap()`); real compile errors still refuse it"
+statement = "Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it"
 
 [[promise]]
 id = "code WJ0160"
@@ -917,6 +917,9 @@ id = "code WJ0201"
 
 [[promise]]
 id = "code WJ0202"
+
+[[promise]]
+id = "code WJ0203"
 
 [[promise]]
 id = "code WJ0195"

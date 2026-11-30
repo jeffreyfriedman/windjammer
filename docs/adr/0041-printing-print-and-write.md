@@ -177,7 +177,7 @@ the build when they do not.
    rewrite it contains none, so a second run changes nothing.
 4. **A loose file with only the changed-meaning forms.** It contains `print(` or `stderr.print(` and no retired
    form, so its dialect cannot be read from its text. `wj fix` reports it and exits non-zero. 21 files are in this
-   state (windjammer 7, game-host 13, windjammer-ui 1). The one-time migration of existing sources passes
+   state (windjammer 7, the game engine repository 13, windjammer-ui 1). The one-time migration of existing sources passes
    `--from-edition 2025`, which asserts the tree is old-dialect and applies the table to them too.
 5. **`--from-edition 2025` cannot run twice.** It writes a stamp in the tree root it was given
    (`.wj/migrations.toml`: `print-line`, the commit, the file count) and refuses a tree that has the stamp or a
@@ -307,7 +307,7 @@ The first column is this repository; the total is across the Windjammer reposito
 
 Of these, the calls whose meaning changes (the ones the ordering rule protects) are 131: `print(` 126,
 `stderr.print(` 3, `stdout.print(` 1, `print!(` 1. `println()` / `println("")` empty-line calls: 322
-(windjammer 155, game-host 167).
+(windjammer 155, the game engine repository 167).
 
 Outside plain `.wj` sources, in this repository:
 
@@ -318,8 +318,8 @@ Outside plain `.wj` sources, in this repository:
 | `std/` | 33 | 1 | 0 |
 
 Files that need the dialect guard's explicit path (changed-meaning forms and no retired form): 21 (windjammer 7,
-game-host 13, windjammer-ui 1). User definitions that shadow a print name: `fn println` in 2 files (both are
-shadowing tests), one `pub fn print(self)` method in game-host.
+the game engine repository 13, windjammer-ui 1). User definitions that shadow a print name: `fn println` in 2 files (both are
+shadowing tests), one `pub fn print(self)` method in the game engine repository.
 
 Manifests to move to edition 2026: 270 `wj.toml` files across the Windjammer repositories, 101 of them here.
 
@@ -331,7 +331,7 @@ Manifests to move to edition 2026: 270 `wj.toml` files across the Windjammer rep
 3. Removal rows, WJ0203, W0019, edition 2026; T4.
 4. `wj fix` table, guard and stamp; T5-T7.
 5. Source migration, one commit per repository, with T8 as the gate: this repository first (sources, embedded
-   fixtures, docs), then the others. game-host takes the ADR-0014 macro migration in the same run (1,790 print
+   fixtures, docs), then the others. The game engine repository takes the ADR-0014 macro migration in the same run (1,790 print
    macros).
 6. Docs, agent sheet and index regenerated; T9, T13.
 

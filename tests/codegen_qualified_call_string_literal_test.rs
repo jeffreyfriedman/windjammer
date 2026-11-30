@@ -150,6 +150,7 @@ pub fn render() {
     let src_dir = temp_dir.path().join("src");
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(src_dir.join("game.wj"), game_source).unwrap();
+    fs::write(src_dir.join("draw.wj"), "pub fn draw_text(text: string, x: f32, y: f32) {\n    println!(\"{} at ({}, {})\", text, x, y)\n}\n").unwrap();
     // Place the conflicting metadata where the compiler reads analysis metadata: the project's cache
     // (a `*.wj.meta` beside a source is a legacy sidecar and is ignored).
     fs::write(temp_dir.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
