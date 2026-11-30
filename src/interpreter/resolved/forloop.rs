@@ -76,12 +76,15 @@ fn mutant(it: &Interpreter, name: &str) -> bool {
 }
 
 pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, iterable: E, body: &'static [S], label: Option<&'static str>) -> Option<Code> {
-    // a loop variable the body changes, over a place, writes through to its element
-    let writes = Interpreter::is_place_expr(iterable) && crate::interpreter::analysis::loop_var_mutated(cx.it, cx.module, pattern, body);
-    if writes && cx.it.fast_off("forwb") {
+    // ADR-0049: `for p in mut v` writes through to each element of `v`
+    let target = Interpreter::writing_loop_place(iterable);
+    if target.is_some() && cx.it.fast_off("forwb") {
         return None;
     }
-    let place = if writes { Some(super::place::resolver(cx, iterable)?) } else { None };
+    let place = match target {
+        Some(t) => Some(super::place::resolver(cx, t)?),
+        None => None,
+    };
     // a boxed local may hold a reference, which the walker iterates by reference (a `&mut` parameter)
     let boxed = match iterable {
         Expression::Identifier { name, .. } if cx.boxed_ident(iterable) => Some((name.as_str(), cx.local(name)?)),

@@ -17,7 +17,7 @@ fn main() {
         i += 1
     }
     let mut turns = 0
-    for mut p in v {
+    for p in mut v {
         turns += 1
         println("turn ${turns} id ${p.id}")
         p.hp += 1.0
