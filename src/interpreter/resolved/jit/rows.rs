@@ -203,6 +203,10 @@ unsafe fn row_build_nested(c: *mut Ctx, slot: i64, plan: &RowPlan, key: i64) -> 
 /// qualify too (`nested`).
 fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool, unrounded_ok: bool) -> bool {
     let shape = &plan.shape;
+    // `RowPlan::used` is a 64-bit set: a shape with more nested structs than it can name gets no view (closure-run)
+    if shape.nested.len() > 64 {
+        return false;
+    }
     let Value::Vec(xs) = v else { return false };
     if xs.len() as i64 * (1 + plan.used.count_ones() as i64) > credit {
         return false;
