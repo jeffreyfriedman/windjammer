@@ -325,11 +325,13 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
         (_, tail) => Body::V(poisoning(seq(init, tail.map(|(l, t)| (l, t.code()))), top)),
     };
     let scalar = cx.slot_ty.iter().all(|t| t.is_some());
+    let params_boxed: Vec<bool> = params.iter().map(|s| cx.is_boxed(*s)).collect();
     Some(CompiledFn {
         nslots: cx.nslots,
         params,
         param_int,
         param_typed,
+        param_boxed: params_boxed,
         ret_int,
         scalar,
         names: cx.all_locals(),

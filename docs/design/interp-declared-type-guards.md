@@ -1,10 +1,10 @@
 ---
 status: proposal
-last_verified: f4f053b7f26a
+last_verified: 091d4c34aa0b
 ---
 # Interpreter fast paths: guards decided by name, and what replaces them
 
-> **Proposal; guards 5 and 6 are fixed, the others are not implemented.** A review of the nested-rows, `for`-in-struct and `f32` work (stages N3/N4, see
+> **Proposal; guards 3, 5 and 6 are fixed, the others are not implemented.** A review of the nested-rows, `for`-in-struct and `f32` work (stages N3/N4, see
 > [interp-struct-loops-nested.md](interp-struct-loops-nested.md)) found six fast-path guards that key on a name where
 > a declaration or a resolved binding could decide. This note checks each one against the walker (the reference
 > semantics, `--engine=walker`): can a name collision make the fast path print something else? File and line
@@ -16,7 +16,7 @@ last_verified: f4f053b7f26a
 |---|---|---|---|---|
 | 1 | struct identity by `same_name` (first element, row views) | no: the name is not load-bearing | none needed; record the invariant, optional debug assertion | sonnet, small |
 | 2 | `Shape::nested_field` by field name | no: the walker also finds fields by name | none needed | none |
-| 3 | `boxed_ident` as "may hold a reference" | **yes**, for programs `wj check` rejects (W0004) but `wj run` runs | deopt a call whose unboxed parameter receives a reference | sonnet, small |
+| 3 | `boxed_ident` as "may hold a reference" | **yes**, for programs `wj check` rejects (W0004) but `wj run` runs | deopt a call whose unboxed parameter receives a reference | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
 | 4 | `loop_var_mutated` (syntactic) | no: walker and closure engine share the predicate | decide by the compiler's per-loop fact (iterate by `&mut` or not) | opus (compiler API) |
 | 5 | `read_boxed_raw` falls back to a lookup by name | **yes**, in programs `wj check` accepts | do not declare value-pattern names as locals | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
 | 6 | `as_iter` matches `type_name() == "Receiver"` | no engine divergence; the same code also overflows the stack on a non-iterable native | downcast instead of the name; error for a non-iterable native | **fixed** ([note](interp-soundness/declared-type-guards.md)) |

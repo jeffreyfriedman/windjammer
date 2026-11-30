@@ -204,6 +204,8 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("nestcellfill", "tests/engine_parity/jit_f32_cell_nested_unrounded.wj"),
     // a compound `let` declares a slot for a value-pattern name (`docs/design/interp-soundness/declared-type-guards.md`)
     ("letvalpat", "tests/engine_parity/let_value_pattern_shadow.wj"),
+    // a reference reaching an unboxed parameter deopts the call to the walker (guard 3)
+    ("refparamdeopt", "tests/engine_parity/param_ref_deopt.wj"),
 ];
 
 /// Loads of f32 cells are used as f32 operands without a second rounding
