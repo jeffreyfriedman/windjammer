@@ -48,6 +48,8 @@ pub(crate) struct Shape {
     pub(crate) name: Rc<str>,
     pub(crate) fields: Vec<(Rc<str>, Option<Ty>)>,
     pub(crate) copy: bool,
+    /// Has an `f32` field (derived from `fields`): a row view over it requires rounded f32 cells (`rows::fill`).
+    pub(crate) f32s: bool,
 }
 
 /// Two names are the same text; the values of one program share their name strings, so the pointer test
@@ -253,7 +255,11 @@ fn map_elem(m: &crate::interpreter::kmap::KMap) -> Elem {
 
 fn shape(v: &Value) -> Option<Shape> {
     match v {
-        Value::Struct(s) => Some(Shape { name: s.name.clone(), fields: s.fields.iter().map(|(n, v)| (n.clone(), ty_of(v))).collect(), copy: s.copy }),
+        Value::Struct(s) => {
+            let fields: Vec<(Rc<str>, Option<Ty>)> = s.fields.iter().map(|(n, v)| (n.clone(), ty_of(v))).collect();
+            let f32s = fields.iter().any(|(_, t)| *t == Some(Ty::Flt(FloatTy::F32)));
+            Some(Shape { name: s.name.clone(), fields, copy: s.copy, f32s })
+        }
         _ => None,
     }
 }
