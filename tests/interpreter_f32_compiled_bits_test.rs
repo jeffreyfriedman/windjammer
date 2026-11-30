@@ -115,6 +115,26 @@ fn f32_struct_fields_are_read_and_written_through_row_views() {
     }
 }
 
+/// Fields of a struct nested in the elements (`v[i].pos.x`) are read and written in place through nested row views
+/// (`docs/design/interp-soundness/nested-rows.md`): machine code takes every loop of `f32_nested_rows.wj` marked
+/// `in place`, builds views with nested paths and hoists them. Before nested row views every such loop was
+/// `outside the subset` (no nested form of a store target, no scalar type for a struct-typed field).
+#[test]
+fn nested_struct_fields_are_read_and_written_through_row_views() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_nested_rows.wj");
+    let (_, report) = eager_report(&p, None);
+    let src = std::fs::read_to_string(&p).unwrap();
+    let marked: Vec<usize> = src.lines().enumerate().filter(|(_, l)| l.ends_with("// in place")).map(|(i, _)| i + 1).collect();
+    assert!(marked.len() >= 6, "the `in place` loops are missing");
+    for line in marked {
+        let verdict = format!("f32_nested_rows.wj:{line}: compiled");
+        assert!(report.lines().any(|l| l.starts_with("[jit] loop") && l.ends_with(&verdict)), "the loop at line {line} is not machine code\n{report}");
+    }
+    assert!(counter(&report, "[fast] ", "nestview") > 0, "no row view with a nested path was built\n{report}");
+    assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted a nested row view\n{report}");
+    assert!(counter(&report, "[fast] ", "rowview") > 0, "nested fields were not reached through row views\n{report}");
+}
+
 /// Mutation gate (debug builds): each rounding rule of the f32 lowering left out changes the bits some program prints
 /// (`docs/design/interp-soundness/f32-scalars.md`).
 #[test]
@@ -147,4 +167,12 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("f32rowlit", "tests/engine_parity/jit_f32_row_open_literals.wj"),
     ("rowshared", "tests/f32_parity/f32_row_views.wj"),
     ("rowstale", "tests/f32_parity/f32_row_views.wj"),
+    // nested row views (`docs/design/interp-soundness/nested-rows.md`): the nested field's place in the view, the
+    // unique-owner precondition of a nested struct (in the view and in the helper's store), the clearing of the view
+    // when a nested struct is copied out or replaced, and the rounding of a literal stored into a nested f32 cell
+    ("nestpath", "tests/f32_parity/f32_nested_rows.wj"),
+    ("nestshare", "tests/f32_parity/f32_nested_rows.wj"),
+    ("nestwrite", "tests/f32_parity/f32_nested_rows.wj"),
+    ("rowstale", "tests/f32_parity/f32_nested_rows.wj"),
+    ("f32rowlit", "tests/engine_parity/jit_nested_row_open_literals.wj"),
 ];

@@ -1,0 +1,277 @@
+// Fields of a struct nested in the elements of a Vec of structs, read and written in place by machine-code loops
+// (`v[i].pos.x`: nested row views, docs/design/interp-soundness/nested-rows.md): f32, f64 and int leaves in one loop,
+// pair loops over two indices, a NaN payload, nested structs shared between elements and with a local (no write may
+// reach the other holder), a copy taken in the middle of a loop (`let a = v[i].pos`), a nested struct replaced while
+// the loop has a view, elements pushed while the loop runs, a Vec of structs inside the element and a path two
+// structs deep. The bits must be the walker's and compiled Rust's. Machine code takes every loop marked `in place`
+// (tests/interpreter_f32_compiled_bits_test.rs).
+struct P {
+    x: f32,
+    y: f32,
+}
+
+struct Q {
+    a: f64,
+    k: int,
+    w: f32,
+}
+
+struct E {
+    pos: P,
+    vel: P,
+    q: Q,
+    hp: f32,
+    id: int,
+}
+
+struct Bag {
+    items: Vec<P>,
+    tot: f32,
+}
+
+struct Outer {
+    e: E,
+    z: f32,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn make(n: int) -> Vec<E> {
+    let mut v: Vec<E> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let px = (i % 97) as f32
+        let vx = ((i % 7) as f32) * 0.25 - 0.75
+        v.push(E { pos: P { x: px, y: px * 0.5 }, vel: P { x: vx, y: 0.5 - vx }, q: Q { a: 0.1, k: i - 3, w: 0.3 }, hp: 100.0, id: i })
+        i += 1
+    }
+    v
+}
+
+fn bounce(v: Vec<E>) {
+    let n = v.len()
+    let mut i = 0
+    while i < n { // in place
+        v[i].pos.x += v[i].vel.x * 0.37
+        v[i].pos.y += v[i].vel.y * 0.37
+        if v[i].pos.x > 9.0 {
+            v[i].pos.x = 18.0 - v[i].pos.x
+            v[i].vel.x = -v[i].vel.x
+        }
+        if v[i].pos.x < 0.0 {
+            v[i].pos.x = -v[i].pos.x
+            v[i].vel.x = -v[i].vel.x
+        }
+        if v[i].pos.y < 0.0 {
+            v[i].pos.y = -v[i].pos.y
+            v[i].vel.y = -v[i].vel.y
+        }
+        v[i].hp = v[i].hp * 0.9999
+        i += 1
+    }
+}
+
+fn mixed(v: Vec<E>) {
+    let mut i = 0
+    while i < v.len() { // in place
+        v[i].q.a += (v[i].pos.x as f64) * 0.1
+        v[i].q.k = v[i].q.k % 1000003 * 3 + v[i].id
+        v[i].q.w = v[i].q.w * 0.5 + v[i].hp * 0.001
+        v[i].vel.y = v[i].vel.y + 0.1
+        v[i].id += 1
+        i += 1
+    }
+}
+
+fn pairs(v: Vec<E>, dt: f32) {
+    let n = v.len()
+    let mut i = 0
+    while i < n { // in place
+        let mut j = i + 1
+        while j < n { // in place
+            let d = v[i].pos.x - v[j].pos.x
+            let w = dt / (d * d + 0.5).sqrt()
+            v[i].vel.x -= d * v[j].q.w * w
+            v[j].vel.x += d * v[i].q.w * w
+            v[j].q.k -= 3
+            j += 1
+        }
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v = make(9)
+    let before = v
+    let mut s = 0
+    while s < 300 {
+        bounce(v)
+        mixed(v)
+        pairs(v, 0.001)
+        s += 1
+    }
+    show("px0", v[0].pos.x)
+    show("py1", v[1].pos.y)
+    show("vx2", v[2].vel.x)
+    show("vy3", v[3].vel.y)
+    show("qw4", v[4].q.w)
+    show("hp5", v[5].hp)
+    show("px8", v[8].pos.x)
+    println("${v[6].q.a.to_bits():016x} ${v[7].q.a.to_bits():016x} ${v[6].q.k} ${v[7].q.k} ${v[8].id}")
+    show("before", before[8].pos.x)
+    show("before2", before[2].vel.x)
+    println("${before[6].q.a.to_bits():016x} ${before[7].q.k} ${before[8].id}")
+
+    // a signalling NaN moved between nested fields keeps its bits
+    v[0].vel.y = f32::from_bits(u(0x7f800001))
+    let mut q = 0
+    while q < 40 { // in place
+        v[1 + q % 3].pos.x = v[0].vel.y
+        v[0].q.w = v[1 + q % 3].pos.x
+        q += 1
+    }
+    println("${v[1].pos.x.to_bits():08x} ${v[3].pos.x.to_bits():08x} ${v[0].q.w.to_bits():08x}")
+
+    // nested structs shared by several elements, by two fields of one element and by a local; and one element
+    // pushed twice: a store into one must not reach the others
+    let proto = P { x: 1.0, y: 0.5 }
+    let one = E { pos: proto, vel: proto, q: Q { a: 2.0, k: 1, w: 0.25 }, hp: 3.0, id: 0 }
+    let mut tw: Vec<E> = Vec::new()
+    tw.push(E { pos: proto, vel: proto, q: Q { a: 1.0, k: 1, w: 0.5 }, hp: 1.0, id: 1 })
+    tw.push(E { pos: proto, vel: proto, q: Q { a: 1.0, k: 1, w: 0.5 }, hp: 1.0, id: 2 })
+    tw.push(one)
+    tw.push(one)
+    let mut t = 0
+    while t < 60 { // in place
+        tw[1].pos.x = tw[1].pos.x + tw[0].vel.y * 0.25
+        tw[1].vel.y = tw[1].vel.y * 0.99
+        tw[2].pos.y = tw[2].pos.y - tw[3].pos.x * 0.001
+        tw[2].q.k += 2
+        tw[3].q.a = tw[3].q.a * 1.01
+        tw[0].vel.x -= 0.125
+        t += 1
+    }
+    let mut r = 0
+    while r < 4 {
+        show("twpx", tw[r].pos.x)
+        show("twpy", tw[r].pos.y)
+        show("twvx", tw[r].vel.x)
+        show("twvy", tw[r].vel.y)
+        println("${tw[r].q.a.to_bits():016x} ${tw[r].q.k}")
+        r += 1
+    }
+    show("proto", proto.x + proto.y)
+    show("one", one.pos.x + one.pos.y + one.vel.x + one.vel.y)
+    println("${one.q.a.to_bits():016x} ${one.q.k}")
+
+    // a nested struct copied out in the middle of a loop that has a view: the copy keeps what it saw
+    let mut cs = make(8)
+    let mut held: Vec<P> = Vec::new()
+    let mut sum: f32 = 0.0
+    let mut round = 0
+    while round < 3 {
+        let mut j = 0
+        while j < 8 {
+            cs[j].pos.x = cs[j].pos.x + 0.25
+            let a = cs[j].pos
+            cs[j].pos.x = cs[j].pos.x * 1.5
+            cs[j].pos.y -= 0.125
+            sum += a.x - a.y
+            if j == 2 {
+                held.push(cs[3].pos)
+            }
+            cs[j].vel.x = cs[j].vel.x + cs[j].pos.x
+            j += 1
+        }
+        round += 1
+    }
+    show("cs3px", cs[3].pos.x)
+    show("cs3py", cs[3].pos.y)
+    show("cs7vx", cs[7].vel.x)
+    show("sum", sum)
+    show("held0x", held[0].x)
+    show("held1y", held[1].y)
+    show("held2x", held[2].x)
+
+    // a nested struct replaced in the middle of a loop that has a view: later stores reach the new one, the old one
+    // (still held) keeps its values
+    let mut rs = make(6)
+    let mut olds: Vec<P> = Vec::new()
+    let mut k = 0
+    while k < 30 {
+        let j = k % 6
+        rs[j].pos.x = rs[j].pos.x + 1.0
+        rs[4].pos.y += 0.25
+        if k % 7 == 3 {
+            let old = rs[4].pos
+            rs[4].pos = P { x: 9.0 + k as f32, y: 8.0 }
+            olds.push(old)
+        }
+        rs[4].pos.x = rs[4].pos.x * 0.5
+        rs[j].vel.y -= rs[4].pos.y * 0.01
+        k += 1
+    }
+    show("rs4px", rs[4].pos.x)
+    show("rs4py", rs[4].pos.y)
+    show("rs1vy", rs[1].vel.y)
+    show("old0x", olds[0].x)
+    show("old0y", olds[0].y)
+    show("old3x", olds[3].x)
+    show("old3y", olds[3].y)
+
+    // elements pushed while the loop runs: the vector's storage moves and grows under the view
+    let mut g = make(2)
+    let mut m = 0
+    while m < 60 {
+        let at = m % g.len()
+        g[at].pos.x += 1.25
+        if m % 5 == 0 {
+            g.push(E { pos: P { x: m as f32, y: 0.0 }, vel: P { x: 0.0, y: 0.0 }, q: Q { a: 0.0, k: m, w: 0.0 }, hp: 1.0, id: m })
+        }
+        let last = g.len() - 1
+        g[last].vel.y -= 0.5
+        g[at].q.k += g[last].id
+        m += 1
+    }
+    println("${g.len()} ${g[0].q.k} ${g[13].q.k}")
+    show("g0px", g[0].pos.x)
+    show("g1px", g[1].pos.x)
+    show("g13vy", g[13].vel.y)
+    show("g13px", g[13].pos.x)
+
+    // a Vec of structs inside the element, and a path two structs deep
+    let mut bags: Vec<Bag> = Vec::new()
+    let mut b = 0
+    while b < 3 {
+        let mut items: Vec<P> = Vec::new()
+        items.push(P { x: b as f32, y: 1.0 })
+        items.push(P { x: 0.5, y: b as f32 })
+        bags.push(Bag { items: items, tot: 0.0 })
+        b += 1
+    }
+    let mut os: Vec<Outer> = Vec::new()
+    os.push(Outer { e: one, z: 0.5 })
+    os.push(Outer { e: one, z: 1.5 })
+    let mut w = 0
+    while w < 50 {
+        let i = w % 3
+        let j = w % 2
+        bags[i].items[j].x += 0.5
+        bags[i].tot += bags[i].items[j].x * bags[i].items[1 - j].y
+        os[j].e.pos.x += os[1 - j].z * 0.125
+        os[j].z = os[j].z + os[j].e.pos.x * 0.01
+        w += 1
+    }
+    show("bag0", bags[0].tot)
+    show("bag2", bags[2].tot)
+    show("bag1x", bags[1].items[1].x)
+    show("os0", os[0].e.pos.x)
+    show("os1z", os[1].z)
+    show("one2", one.pos.x)
+}
