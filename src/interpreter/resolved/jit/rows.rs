@@ -117,11 +117,12 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok
         return false;
     }
     let Some(crate::interpreter::vecbody::VecBody::Values(items)) = Rc::get_mut(xs) else { return false };
+    let rounding = shape.f32s && !unrounded_ok;
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
         if shared_ok && Rc::get_mut(s).is_none() {
             // the mutant's view of a shared element (the checks below, without the ownership one)
-            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (unrounded_ok || cell_rounded(x, t))) {
+            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (!rounding || cell_rounded(x, t))) {
                 return false;
             }
             tbl.push(s.fields.as_ptr() as i64);
@@ -131,7 +132,12 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;
         }
-        let same = s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (unrounded_ok || cell_rounded(x, t)));
+        // two loops: a shape without f32 fields pays nothing for the rounding requirement
+        let same = if rounding {
+            s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && cell_rounded(x, t))
+        } else {
+            s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t))
+        };
         if !same {
             return false;
         }
