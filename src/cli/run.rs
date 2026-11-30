@@ -173,6 +173,8 @@ pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -
 fn build_quietly(path: &Path, output_dir: &Path, target: crate::CompilationTarget, out: Output) -> Result<()> {
     let exe = std::env::current_exe().ok().filter(|e| e.file_stem().is_some_and(|s| s == "wj"));
     let (Some(exe), crate::CompilationTarget::Rust) = (exe, target) else {
+        // in-process (a `wj` copy under another name, a library caller): the same lint mode as the child build below
+        let _warn = RunLintsWarn::set();
         return crate::build_project(path, output_dir, target, true);
     };
     let status = Command::new(exe)
@@ -216,6 +218,28 @@ fn build_quietly(path: &Path, output_dir: &Path, target: crate::CompilationTarge
         bail!("build failed");
     }
     Ok(())
+}
+
+/// `RUN_LINTS_WARN` set for the scope of an in-process build of `wj run` / `wj run --verify`, then put back.
+struct RunLintsWarn {
+    was_set: bool,
+}
+
+impl RunLintsWarn {
+    fn set() -> Self {
+        let name = crate::linter::rust_leakage::RUN_LINTS_WARN;
+        let was_set = crate::compiler_config::env_flag(name);
+        std::env::set_var(name, "1");
+        RunLintsWarn { was_set }
+    }
+}
+
+impl Drop for RunLintsWarn {
+    fn drop(&mut self) {
+        if !self.was_set {
+            std::env::remove_var(crate::linter::rust_leakage::RUN_LINTS_WARN);
+        }
+    }
 }
 
 /// An incremental-compilation status line of `wj build` (not a diagnostic).
