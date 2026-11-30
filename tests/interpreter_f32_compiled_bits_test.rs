@@ -116,7 +116,7 @@ fn every_f32_rounding_rule_is_load_bearing() {
 /// Each f32 mutant of `src/interpreter/resolved/jit/lower_expr.rs` with a program whose output it changes.
 #[cfg(debug_assertions)]
 const F32_MUTANTS: &[(&str, &str)] = &[
-    ("f32noround", "tests/f32_parity/f32_jit_scalar_loops.wj"),
+    ("f32noround", "tests/f32_parity/f32_jit_casts.wj"),
     ("f32endround", "tests/f32_parity/f32_jit_scalar_loops.wj"),
     ("f32litcmp", "tests/engine_parity/jit_f32_open_literals.wj"),
     ("f32nearest", "tests/f32_parity/f32_jit_fn_units.wj"),
