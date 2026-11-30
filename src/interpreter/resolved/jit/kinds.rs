@@ -53,6 +53,8 @@ pub(crate) struct Shape {
     pub(crate) nested: Vec<(usize, Shape)>,
     /// Every field has a scalar type (so none is nested).
     pub(crate) scalars: bool,
+    /// Has an `f32` field (derived from `fields`): a row view over it requires rounded f32 cells (`rows::fill`).
+    pub(crate) f32s: bool,
 }
 
 /// Two names are the same text; the values of one program share their name strings, so the pointer test
@@ -230,6 +232,18 @@ pub(crate) fn ty_is(v: &Value, t: &Option<Ty>) -> bool {
     r
 }
 
+/// Is `v`, held in a cell of shape type `t`, a value machine code may use as that type's operand without rounding it?
+/// Only an f32 cell can fail: its carrier must be unchanged, bit for bit, by the f32 rounding `x as f32 as f64` (an
+/// f32-tagged value need not be one: docs/design/interp-soundness/f32-cell-rounded.md). A signalling NaN is changed by
+/// the rounding, so it does not pass.
+#[inline(always)]
+pub(crate) fn cell_rounded(v: &Value, t: &Option<Ty>) -> bool {
+    match (v, t) {
+        (Value::Float(x, _), Some(Ty::Flt(FloatTy::F32))) => (*x as f32 as f64).to_bits() == x.to_bits(),
+        _ => true,
+    }
+}
+
 fn fits_repr(i: i128, t: IntTy) -> bool {
     if unsigned_repr(t) {
         (0..=u64::MAX as i128).contains(&i)
@@ -284,7 +298,7 @@ fn shape(v: &Value) -> Option<Shape> {
 
 fn shape_of(s: &crate::interpreter::value::StructVal, nest: bool) -> Shape {
     let mut scalars = true;
-    let fields = s
+    let fields: Vec<(Rc<str>, Option<Ty>)> = s
         .fields
         .iter()
         .map(|(n, v)| {
@@ -299,7 +313,8 @@ fn shape_of(s: &crate::interpreter::value::StructVal, nest: bool) -> Shape {
     };
     // a struct of scalars has no nested ones: nothing more to look at
     let nested = if nest && !scalars { s.fields.iter().enumerate().filter_map(nested).collect() } else { Vec::new() };
-    Shape { name: s.name.clone(), fields, copy: s.copy, nested, scalars }
+    let f32s = fields.iter().any(|(_, t)| *t == Some(Ty::Flt(FloatTy::F32)));
+    Shape { name: s.name.clone(), fields, copy: s.copy, nested, scalars, f32s }
 }
 
 /// A struct held directly, all of whose fields are scalars (and no destructor identity).

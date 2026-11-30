@@ -1,0 +1,122 @@
+// f32 cells of a Vec of structs as operands: a value loaded from an f32 field through a row view is used by machine
+// code without rounding it again (docs/design/interp-soundness/f32-cell-rounded.md), because every cell a view covers
+// holds an f32. Every way this program puts a value into a cell gives one: results of f32 operations, literals,
+// integer casts, parameters and locals, struct literals, pushes, moves between cells, a quiet NaN. The bits must be
+// the walker's and compiled Rust's.
+struct P {
+    x: f32,
+    v: f32,
+    w: f32,
+    d: f64,
+    n: int,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+// a whole function body: loads feed f32 operations, a parameter is stored into a cell
+fn advance(ps: Vec<P>, dt: f32) {
+    let mut i = 0
+    while i < ps.len() {
+        ps[i].v = ps[i].v - 9.8 * ps[i].w * dt
+        ps[i].x = ps[i].x + ps[i].v * dt
+        if ps[i].x < 0.0 {
+            ps[i].x = 0.0 - ps[i].x
+            ps[i].v = 0.0 - ps[i].v * 0.5
+        }
+        ps[i].d = ps[i].d + (ps[i].x as f64) * 0.1
+        ps[i].w = dt + ps[i].w * 0.999
+        i += 1
+    }
+}
+
+// cells moved, cast and coerced: no arithmetic between the load and the store
+fn shuffle(ps: Vec<P>, k: f32) {
+    let mut i = 0
+    while i + 1 < ps.len() {
+        let a: f32 = ps[i].x
+        let b = ps[i + 1].v as f32
+        ps[i].x = b
+        ps[i + 1].v = a
+        ps[i].w = k
+        ps[i + 1].w = -ps[i].w
+        ps[i].n = (ps[i].n * 3 + 16777217) % 1000000007
+        ps[i].v = ps[i].n as f32
+        ps[i + 1].x = ps[i].v / 3.0
+        i += 2
+    }
+}
+
+fn main() {
+    let mut ps: Vec<P> = Vec::new()
+    let mut i = 0
+    while i < 12 {
+        ps.push(P { x: (i % 17) as f32 * 3.0, v: (i % 7) as f32 * 0.25, w: 1.0 + i as f32 * 0.1, d: 0.1, n: i })
+        i += 1
+    }
+    let mut s = 0
+    while s < 300 {
+        advance(ps, 0.016)
+        s += 1
+    }
+    show("x0", ps[0].x)
+    show("v0", ps[0].v)
+    show("w5", ps[5].w)
+    show("x11", ps[11].x)
+    println("${ps[3].d.to_bits():016x} ${ps[11].d.to_bits():016x}")
+
+    let mut r = 0
+    while r < 40 {
+        shuffle(ps, 0.1)
+        r += 1
+    }
+    show("sx0", ps[0].x)
+    show("sv0", ps[0].v)
+    show("sx1", ps[1].x)
+    show("sv1", ps[1].v)
+    show("sw1", ps[1].w)
+    println("${ps[0].n % 1000003} ${ps[10].n % 1000003}")
+
+    // comparisons and a sum of loaded cells, in the loop that pushes them
+    let mut qs: Vec<P> = Vec::new()
+    let mut lt = 0
+    let mut eq = 0
+    let mut sum: f32 = 0.0
+    let mut j = 0
+    while j < 200 {
+        qs.push(P { x: j as f32 * 0.1, v: 20.0 - j as f32 * 0.1, w: 0.1, d: 0.0, n: j })
+        let m = qs.len() - 1
+        if qs[m].x < qs[m].v {
+            lt += 1
+        }
+        if qs[m].x == qs[m / 2].x * 2.0 {
+            eq += 1
+        }
+        qs[m / 2].w = qs[m / 2].w * qs[m].w + 16777217.0
+        sum = sum + qs[m].x * qs[m / 2].w
+        j += 1
+    }
+    show("sum", sum)
+    show("qw", qs[57].w)
+    println("${lt} ${eq}")
+
+    // a quiet NaN in a cell: an operand, a moved value, a comparison
+    ps[0].x = f32::from_bits(u(0x7fc00000))
+    let mut nan_lt = 0
+    let mut q = 0
+    while q < 50 {
+        ps[1].w = ps[0].x + ps[2].w
+        ps[2 + q % 3].v = ps[0].x
+        if ps[0].x < ps[1].x {
+            nan_lt += 1
+        }
+        ps[3].w = ps[3].w * 1.5 + 0.25
+        q += 1
+    }
+    println("${ps[1].w.to_bits():08x} ${ps[4].v.to_bits():08x} ${ps[3].w.to_bits():08x} ${nan_lt}")
+}

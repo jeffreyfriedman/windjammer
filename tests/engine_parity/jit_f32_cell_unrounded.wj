@@ -1,0 +1,75 @@
+// An f32-typed value that is not an f32, held in a struct field of a Vec. `f32::from(16777217)` gives the carrier
+// 16777217.0 under the f32 tag (the interpreter does not round it; compiled Rust has no such value, so this is engines
+// only, like jit_f32_open_literals.wj), and a plain assignment moves it into a field as it is. An f32 operation rounds
+// its operands, so `cell - 16777216.0` is 0. Machine code that reads f32 cells through a row view skips that operand
+// rounding (docs/design/interp-soundness/f32-cell-rounded.md), which is only right for cells that hold an f32: with
+// the unrounded cell trusted the difference is 1. Each part is one way such a cell could reach a trusting load.
+struct C {
+    x: f32,
+    d: f64,
+}
+
+struct D {
+    k: f32,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn main() {
+    let wide = f32::from(16777217)
+    let big = f32::from_bits(u(0x4b800000))
+    let zero = f32::from_bits(u(0))
+    println("${(wide as f64).to_bits():016x} ${(big as f64).to_bits():016x}")
+
+    // A: the cell is unrounded before the loop starts (no view may cover it, and the helper's value is not trusted)
+    let mut cs = Vec::new()
+    let mut n = 0
+    while n < 8 {
+        cs.push(C { x: big, d: 0.1 })
+        n += 1
+    }
+    cs[3].x = wide
+    let mut t = zero
+    let mut i = 0
+    while i < 8 {
+        t = t + (cs[i].x - 16777216.0)
+        i += 1
+    }
+    println("${t.to_bits():08x} ${(cs[3].x as f64).to_bits():016x}")
+
+    // B: the loop itself stores the unrounded local into cells a view covers, then reads them
+    let mut ds = Vec::new()
+    n = 0
+    while n < 8 {
+        ds.push(D { k: big })
+        n += 1
+    }
+    let mut s = zero
+    let mut j = 0
+    while j < 8 {
+        s = s + (ds[j].k - 16777216.0)
+        ds[j].k = wide
+        s = s + (ds[j].k - 16777216.0)
+        j += 1
+    }
+    println("${s.to_bits():08x} ${(ds[5].k as f64).to_bits():016x}")
+
+    // C: an f64 cell beside an f32 one is not an f32: binding it to an f32 local rounds it
+    let mut es = Vec::new()
+    n = 0
+    while n < 8 {
+        es.push(C { x: big, d: 0.1 })
+        n += 1
+    }
+    let mut acc: f64 = 0.0
+    let mut m = 0
+    while m < 8 {
+        let y: f32 = es[m].d
+        es[m].x = es[m].x + y
+        acc = acc + (y as f64)
+        m += 1
+    }
+    println("${acc.to_bits():016x} ${es[7].x.to_bits():08x}")
+}

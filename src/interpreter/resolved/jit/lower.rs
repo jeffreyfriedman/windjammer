@@ -154,6 +154,8 @@ pub(crate) struct Plan {
     pub(crate) inlines: bool,
     /// The unit has f32 operations (the `f32units` counter).
     pub(crate) f32ops: bool,
+    /// The unit uses a loaded f32 cell as known rounded (the `f32cellround` counter).
+    pub(crate) f32cell: bool,
     /// A `for` unit: the spill buffer index of its counter (the end follows it), filled at entry.
     pub(crate) counter: Option<usize>,
     pub(crate) exits: Vec<Exit>,
@@ -180,8 +182,9 @@ pub(super) struct Var {
 }
 
 /// A lowered value; `k` is its value when it is an integer constant. `r32`: a float known to be unchanged by the
-/// f32 rounding `x as f32 as f64` (an f32 operation's result, a constant folded to f32), so an f32 operation does
-/// not round it again as an operand (docs/design/interp-soundness/f32-scalars.md).
+/// f32 rounding `x as f32 as f64`, bit for bit (an f32 operation's result, a constant folded to f32, an f32 cell read
+/// through a row view), so an f32 operation does not round it again as an operand
+/// (docs/design/interp-soundness/f32-scalars.md, f32-cell-rounded.md).
 #[derive(Clone, Copy)]
 pub(super) struct Val {
     pub(super) v: V,
@@ -216,6 +219,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) inlines: bool,
     /// Some f32 operation was lowered (the `f32units` counter).
     pub(super) f32ops: bool,
+    /// Some f32 row cell was loaded as known rounded (the `f32cellround` counter).
+    pub(super) f32cell: bool,
     path: Path,
     exits: Vec<Exit>,
     /// The exit block of each statement being lowered (innermost last), created on first use.
@@ -350,6 +355,7 @@ fn lower_pass(
         frames: Vec::new(),
         inlines: false,
         f32ops: false,
+        f32cell: false,
         open_joins: 0,
         natives: 0,
         row_shapes: Vec::new(),
@@ -424,7 +430,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, f32ops: lo.f32ops, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
