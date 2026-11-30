@@ -787,7 +787,11 @@ pub(crate) unsafe extern "C" fn run_stmt(c: *mut Ctx, buf: i64, k: i64) -> i64 {
         }
     }
     ctx.views = Default::default();
-    ctx.clear_rows();
+    // closure code may share, replace or retype an element a row view points into
+    // (test-only mutant `rowstale`, debug builds: the views are kept)
+    if !mutant(unsafe { &*ctx.it }, "rowstale") {
+        ctx.clear_rows();
+    }
     let (it, plan, reg, b) = unsafe { (&mut *ctx.it, &*ctx.plan, &*ctx.reg, ctx.base) };
     let buf = buf as *mut i64;
     let st = &plan.stmts[k as usize];

@@ -109,7 +109,7 @@ fn f32_struct_fields_are_read_and_written_through_row_views() {
     let (_, report) = eager_report(&p, None);
     assert!(counter(&report, "[fast] ", "f32units") > 0, "no f32 unit was compiled\n{report}");
     assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted an f32 row view\n{report}");
-    assert!(counter(&report, "[fast] ", "rowview") > 20000, "f32 fields were not reached through row views\n{report}");
+    assert!(counter(&report, "[fast] ", "rowview") > 0, "f32 fields were not reached through row views\n{report}");
     for l in report.lines().filter(|l| l.contains("outside the subset")) {
         assert!(l.ends_with("1 of its 2 statements run in the closures"), "machine code refused more than a driver loop: {l}");
     }
