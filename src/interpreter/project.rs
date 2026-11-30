@@ -105,17 +105,9 @@ fn private_struct_renames(files: &[LoadedFile]) -> Vec<HashMap<String, String>> 
 
 /// Files reachable from a loose script through `use` / `mod` (a script does not own its directory).
 pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<LoadedFile>, RuntimeError> {
-    let root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
-    // a module is found next to the script, else in the project root (the manifest's directory) or its `src/`, as `wj check`
-    // and the reference say: a runner in `tools/` or a test in `tests/` imports the root's modules (no folder name assumed)
-    let mut roots = vec![root.clone()];
-    if let Some(project) = crate::module_system::project::find_manifest_dir(entry) {
-        for r in [project.clone(), project.join("src")] {
-            if !roots.iter().any(|x| same_dir(x, &r)) {
-                roots.push(r);
-            }
-        }
-    }
+    // a module is found next to the script, else in its package (the manifest's directory) or the package's source
+    // directory: the rule compiled builds follow too (`module_system::project::script_module_roots`)
+    let roots = crate::module_system::project::script_module_roots(entry);
     let first = parse_files(&[SourceFile { module_path: Vec::new(), file: entry.to_path_buf() }], share)?;
     let mut out: Vec<LoadedFile> = first;
     let mut seen: HashSet<Vec<String>> = HashSet::from([Vec::new()]);
@@ -143,11 +135,6 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
         i += 1;
     }
     Ok(out)
-}
-
-fn same_dir(a: &Path, b: &Path) -> bool {
-    let c = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    c(a) == c(b)
 }
 
 fn module_file(root: &Path, path: &[String]) -> Option<PathBuf> {
