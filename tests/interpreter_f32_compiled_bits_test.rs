@@ -99,6 +99,22 @@ fn f32_scalar_programs_are_not_refused_by_machine_code() {
     }
 }
 
+/// f32 fields of a `Vec` of structs are read and written in place through row views
+/// (`docs/design/interp-soundness/f32-rows.md`): the pair loops of `f32_row_views.wj` hoist their views, and the only
+/// loops machine code declines are the drivers whose other statement is a call or a struct push. Before row views took
+/// f32 fields every such access was a helper call and no loop of the program could hoist a view.
+#[test]
+fn f32_struct_fields_are_read_and_written_through_row_views() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_row_views.wj");
+    let (_, report) = eager_report(&p, None);
+    assert!(counter(&report, "[fast] ", "f32units") > 0, "no f32 unit was compiled\n{report}");
+    assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted an f32 row view\n{report}");
+    assert!(counter(&report, "[fast] ", "rowview") > 20000, "f32 fields were not reached through row views\n{report}");
+    for l in report.lines().filter(|l| l.contains("outside the subset")) {
+        assert!(l.ends_with("1 of its 2 statements run in the closures"), "machine code refused more than a driver loop: {l}");
+    }
+}
+
 /// Mutation gate (debug builds): each rounding rule of the f32 lowering left out changes the bits some program prints
 /// (`docs/design/interp-soundness/f32-scalars.md`).
 #[test]
@@ -115,7 +131,7 @@ fn every_f32_rounding_rule_is_load_bearing() {
     }
 }
 
-/// Each f32 mutant of `src/interpreter/resolved/jit/lower_expr.rs` with a program whose output it changes.
+/// Each f32 mutant of `src/interpreter/resolved/jit` with a program whose output it changes.
 #[cfg(debug_assertions)]
 const F32_MUTANTS: &[(&str, &str)] = &[
     ("f32noround", "tests/f32_parity/f32_jit_casts.wj"),
@@ -125,4 +141,10 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("f32operand", "tests/engine_parity/jit_f32_open_literals.wj"),
     ("f32nofold", "tests/f32_parity/f32_jit_scalar_loops.wj"),
     ("f32cast", "tests/f32_parity/f32_jit_casts.wj"),
+    // row views of f32 fields (`rows.rs`, `lower_rows.rs`): the cell's width, the rounding of a stored literal, the
+    // unique-owner precondition of a view, and its clearing by a closure-run statement
+    ("f32rowwidth", "tests/f32_parity/f32_row_views.wj"),
+    ("f32rowlit", "tests/f32_parity/f32_row_views.wj"),
+    ("rowshared", "tests/f32_parity/f32_row_views.wj"),
+    ("rowstale", "tests/f32_parity/f32_row_views.wj"),
 ];
