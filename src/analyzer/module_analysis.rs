@@ -185,7 +185,7 @@ impl<'ast> Analyzer<'ast> {
         for item in &program.items {
             if let Item::Struct { decl, .. } = item {
                 let has_copy_derive = decl.decorators.iter().any(|decorator| {
-                    decorator.name == "derive"
+                    decorator.is(DecoratorKind::Derive)
                         && decorator.arguments.iter().any(|(_, arg)| {
                             if let crate::parser::ast::Expression::Identifier { name, .. } = arg {
                                 name == "Copy"
@@ -195,7 +195,7 @@ impl<'ast> Analyzer<'ast> {
                         })
                 });
                 let has_drop_derive = decl.decorators.iter().any(|decorator| {
-                    decorator.name == "derive"
+                    decorator.is(DecoratorKind::Derive)
                         && decorator.arguments.iter().any(|(_, arg)| {
                             if let crate::parser::ast::Expression::Identifier { name, .. } = arg {
                                 name == "Drop"
