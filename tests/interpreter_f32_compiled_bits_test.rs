@@ -200,6 +200,8 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("f32cellslow", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
     ("f32cellstore", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
     ("f32cellf64", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    // the same requirement in the view of a shape with nested structs (`fill_nested`): an element's own unrounded cell
+    ("nestcellfill", "tests/engine_parity/jit_f32_cell_nested_unrounded.wj"),
 ];
 
 /// Loads of f32 cells are used as f32 operands without a second rounding

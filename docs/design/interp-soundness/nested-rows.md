@@ -128,4 +128,5 @@ and is not used for nested rows.
   `tests/interpreter_fast_paths_test.rs`.
 - Mutants (debug builds, `every_f32_rounding_rule_is_load_bearing`): `nestpath`, `nestshare`, `nestwrite` and
   `rowstale` are each killed by `tests/f32_parity/f32_nested_rows.wj`; `f32rowlit` by
-  `tests/engine_parity/jit_nested_row_open_literals.wj`.
+  `tests/engine_parity/jit_nested_row_open_literals.wj`. `nestcellfill` (no `cell_rounded` requirement on the
+  element's own f32 cells in `fill_nested`) is killed by `tests/engine_parity/jit_f32_cell_nested_unrounded.wj`.
