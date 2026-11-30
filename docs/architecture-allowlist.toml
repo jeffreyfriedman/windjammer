@@ -175,7 +175,7 @@
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 2147
 "src/codegen/rust/self_analysis.rs" = 2025
 "src/codegen/rust/signature_promotion.rs" = 4337
-"src/codegen/rust/statement_generation.rs" = 2424
+"src/codegen/rust/statement_generation.rs" = 2418
 "src/codegen/rust/stdlib_method_traits.rs" = 2430
 "src/codegen/rust/string_utilities.rs" = 2032
 "src/compiler/multipass_bare_pass_demotion.rs" = 4050
@@ -194,7 +194,7 @@
 "src/cli_project_build.rs::build_project_single_crate" = 456
 "src/codegen/rust/assignment_statement_generation.rs::generate_assignment_statement" = 600
 "src/codegen/rust/binary_expression_generation.rs::generate_binary_expression" = 1210
-"src/codegen/rust/block_generation.rs::generate_block_expr" = 475
+"src/codegen/rust/block_generation.rs::generate_block_expr" = 465
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs::collect_regular_function_arguments" = 905
 "src/codegen/rust/call_expression_generation/function_call_generation.rs::generate_plain_function_call" = 670
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 667

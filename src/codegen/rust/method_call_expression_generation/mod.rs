@@ -37,7 +37,6 @@ impl<'ast> CodeGenerator<'ast> {
                 return format!("({obj}.{method})({})", args.join(", "));
             }
         }
-        if method == "find" && arguments.len() == 1 {}
         // WJ-LANG-04: `.string()` is the idiomatic Windjammer alias for string conversion.
         let method = if method == "string" {
             "to_string"
