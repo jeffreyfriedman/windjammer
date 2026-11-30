@@ -1,12 +1,12 @@
 {
  "schema_version": 1,
- "commit": "c39b447b9aae",
- "generated_epoch": 1794513798,
+ "commit": "5c5ef68b9dcb",
+ "generated_epoch": 1795658217,
  "max_age_days": 8.0,
- "green": 9,
- "amber": 8,
- "red": 9,
- "stale": 0,
+ "green": 11,
+ "amber": 7,
+ "red": 7,
+ "stale": 4,
  "missing": 20,
  "criteria": [
   {
@@ -19,7 +19,7 @@
    "amber": 40.0,
    "source": "file .config/known-test-failures.txt",
    "state": "ok",
-   "value": 66.0,
+   "value": 59.0,
    "status": "RED",
    "note": ".config/known-test-failures.txt"
   },
@@ -33,7 +33,7 @@
    "amber": 20.0,
    "source": "file tests/drift_corpus/known_divergences.txt",
    "state": "ok",
-   "value": 80.0,
+   "value": 86.0,
    "status": "RED",
    "note": "tests/drift_corpus/known_divergences.txt"
   },
@@ -47,7 +47,7 @@
    "amber": 25.0,
    "source": "file tests/golden/rustc_rejects.txt",
    "state": "ok",
-   "value": 78.0,
+   "value": 72.0,
    "status": "RED",
    "note": "tests/golden/rustc_rejects.txt"
   },
@@ -89,8 +89,8 @@
    "amber": 20.0,
    "source": "file tests/golden/explain_counts.txt",
    "state": "ok",
-   "value": 35.0,
-   "status": "RED",
+   "value": 19.0,
+   "status": "AMBER",
    "note": "tests/golden/explain_counts.txt"
   },
   {
@@ -117,8 +117,8 @@
    "amber": 1200.0,
    "source": "file docs/heuristic-allowlist.toml",
    "state": "ok",
-   "value": 1780.0,
-   "status": "RED",
+   "value": 990.0,
+   "status": "AMBER",
    "note": "docs/heuristic-allowlist.toml"
   },
   {
@@ -133,7 +133,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "published 1780 vs allow-list 1780"
+   "note": "published 990 vs allow-list 990"
   },
   {
    "id": "ownership_conflicts",
@@ -158,10 +158,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
-   "value": 98.5,
-   "status": "AMBER",
-   "note": "interp_readiness.json, 7.45 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -172,10 +172,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
-   "value": 94.7,
-   "status": "AMBER",
-   "note": "interp_readiness.json, 7.45 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -186,10 +186,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
-   "value": 95.1,
-   "status": "AMBER",
-   "note": "interp_readiness.json, 7.45 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -200,10 +200,10 @@
    "green": 100.0,
    "amber": 90.0,
    "source": "file docs/generated/interp_readiness.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "RED",
-   "note": "interp_readiness.json, 7.45 days old"
+   "status": "STALE",
+   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -229,9 +229,51 @@
    "amber": 3.0,
    "source": "file bench/interp/compare.json",
    "state": "ok",
-   "value": 2.0,
-   "status": "AMBER",
+   "value": 0.0,
+   "status": "GREEN",
    "note": "resolved engine vs python3, bench/interp/compare.json"
+  },
+  {
+   "id": "interp_kernels_slower_than_node",
+   "criterion": 2,
+   "title": "Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time",
+   "unit": "pairs",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 2.0,
+   "source": "file bench/interp/compare-node.json + scaling-node.json",
+   "state": "ok",
+   "value": 12.0,
+   "status": "RED",
+   "note": "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json"
+  },
+  {
+   "id": "interp_f32_vs_python3",
+   "criterion": 2,
+   "title": "f32 kernel x size pairs where the interpreter's steady time is slower than python3",
+   "unit": "pairs",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 1.0,
+   "source": "file bench/interp/scaling-node.json",
+   "state": "ok",
+   "value": 4.0,
+   "status": "RED",
+   "note": "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json"
+  },
+  {
+   "id": "interp_startup_vs_node",
+   "criterion": 2,
+   "title": "Interpreter start-up CPU over Node's (hello kernel)",
+   "unit": "x",
+   "dir": "max",
+   "green": 0.9,
+   "amber": 1.1,
+   "source": "file bench/interp/compare-node.json",
+   "state": "ok",
+   "value": 0.08346997140133537,
+   "status": "GREEN",
+   "note": "resolved over node CPU on the startup (hello) kernel, bench/interp/compare-node.json"
   },
   {
    "id": "build_rss_growth",
@@ -439,7 +481,7 @@
    "amber": 40.0,
    "source": "file ecosystem packages/ (or results ecosystem.json)",
    "state": "ok",
-   "value": 64.0,
+   "value": 70.0,
    "status": "GREEN",
    "note": "live: ecosystem packages/"
   },
@@ -537,8 +579,8 @@
    "amber": 10.0,
    "source": "file docs/known-gaps.md",
    "state": "ok",
-   "value": 13.0,
-   "status": "RED",
+   "value": 8.0,
+   "status": "AMBER",
    "note": "docs/known-gaps.md ranked table"
   },
   {
@@ -579,7 +621,7 @@
    "amber": 10.0,
    "source": "git log",
    "state": "ok",
-   "value": 3.0,
+   "value": 9.0,
    "status": "AMBER",
    "note": "git log, session or attribution trailers"
   },
@@ -595,7 +637,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "checked: compiler, windjammer-ecosystem, windjammer-ui"
+   "note": "checked: compiler, eco-current"
   },
   {
    "id": "large_files",

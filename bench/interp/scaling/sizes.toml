@@ -113,3 +113,29 @@ calls = 2000
 work = 100
 len = 100000
 calls = 20000
+
+# nbodyf32: the nbody kernel in f32 (node: Math.fround at every operation; python3: struct pack/unpack rounding,
+# about 8x slower than the f64 python twin, so the multipliers are capped lower)
+[nbodyf32.1x]
+work = 1
+steps = 5000
+[nbodyf32.10x]
+work = 10
+steps = 50000
+[nbodyf32.100x]
+work = 50
+steps = 250000
+
+# ecsf32: n entities (array of structs, f32 fields, nested Vec2), frames scale with the work; python3 capped at x30
+[ecsf32.1x]
+work = 1
+n = 1000
+frames = 50
+[ecsf32.10x]
+work = 10
+n = 1000
+frames = 500
+[ecsf32.100x]
+work = 30
+n = 1000
+frames = 1500

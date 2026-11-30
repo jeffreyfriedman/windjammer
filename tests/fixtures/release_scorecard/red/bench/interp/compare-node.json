@@ -1,0 +1,1 @@
+{"kernels": {"a": {"cpu_s": {"resolved": 2.0, "node": 1.0}}, "b": {"cpu_s": {"resolved": 2.0, "node": 1.0}}, "c": {"cpu_s": {"resolved": 2.0, "node": 1.0}}, "startup": {"cpu_s": {"resolved": 2.0, "node": 1.0}}}}
