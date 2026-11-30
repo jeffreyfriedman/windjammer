@@ -42,6 +42,14 @@ impl Parameter<'_> {
 }
 
 // ============================================================================
+// DESUGARED FORMS
+// ============================================================================
+
+/// The method the parser lowers a range index to: `x[a..b]` is the call `x.<this>(a, b)`. A receiver whose own type
+/// declares a method of this name is calling that method; the deciding layers ask the receiver's declaration.
+pub const SLICE_SUGAR_METHOD: &str = "slice";
+
+// ============================================================================
 // DECORATORS
 // ============================================================================
 
