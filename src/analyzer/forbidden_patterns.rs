@@ -253,7 +253,7 @@ const FORBIDDEN_DERIVE_TRAITS: &[(&str, &str)] = &[
 
 fn check_struct_decorators(struct_name: &str, decorators: &[Decorator<'_>]) -> Result<(), String> {
     for decorator in decorators {
-        if decorator.name != "derive" && decorator.name != "auto" {
+        if !decorator.is(DecoratorKind::Derive) && !decorator.is(DecoratorKind::Auto) {
             continue;
         }
         let deco_name = &decorator.name;
