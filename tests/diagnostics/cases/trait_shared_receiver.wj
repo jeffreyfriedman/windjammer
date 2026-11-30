@@ -1,0 +1,22 @@
+// expect: WJ0203
+// oracle: check
+pub trait Backend {
+    fn run(&self, n: int) -> int
+}
+
+struct Gpu {
+    calls: int,
+}
+
+impl Backend for Gpu {
+    fn run(self, n: int) -> int {
+        self.calls = self.calls + 1
+//~@9+4 ERROR WJ0203 `Gpu::run` changes `self`, but trait `Backend` declares `run(&self)`
+        n * 2
+    }
+}
+
+fn main() {
+    let mut g = Gpu { calls: 0 }
+    println("${g.run(3)} ${g.calls}")
+}

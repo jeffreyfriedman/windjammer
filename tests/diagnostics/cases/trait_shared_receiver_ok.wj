@@ -1,0 +1,43 @@
+// expect: none
+pub trait Backend {
+    fn run(&self, n: int) -> int
+    fn warm(&mut self, n: int)
+}
+
+struct Gpu {
+    calls: int,
+    items: Vec<int>,
+}
+
+impl Gpu {
+    fn bump(self) {
+        self.calls = self.calls + 1
+    }
+}
+
+impl Backend for Gpu {
+    // reads, a local copy, a new list and another value of the type: `self` is not changed
+    fn run(self, n: int) -> int {
+        let mut c = self.calls
+        c = c + n
+        let mut v = [self.items.len() as int]
+        v.push(c)
+        let mut other = Gpu { calls: 0, items: [] }
+        other.calls = c
+        other.bump()
+        v.len() as int + other.calls
+    }
+
+    // the trait declares `&mut self`: changes are the contract
+    fn warm(self, n: int) {
+        self.calls = n
+        self.items.push(n)
+        self.bump()
+    }
+}
+
+fn main() {
+    let mut g = Gpu { calls: 0, items: [1] }
+    g.warm(2)
+    println("${g.run(3)} ${g.calls}")
+}

@@ -116,7 +116,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     if parsed.iter().any(|p| has_bindings(p)) {
         let t = tables.get_or_init(|| std::sync::Arc::new(StdlibTables::load_or_compute())).clone();
         crate::debug_env::phase("check-tables");
-        out.extend(super::local_mut::run(parsed, t, &session));
+        out.extend(super::local_mut::run(parsed, t, &session, Some(root)));
     }
     crate::debug_env::phase("check-local-mut");
     for p in parsed {
