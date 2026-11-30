@@ -21,8 +21,70 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     let roots = module_roots(path);
     collect_declared_modules(path, path, &roots, config.entry_use_paths_name_sibling_modules, &mut modules, &mut Vec::new())?;
     modules.retain(|m| !wj_files.contains(m));
+    let mut modules = callees_first(modules, &roots);
     modules.extend(wj_files.iter().cloned());
     Ok(modules)
+}
+
+/// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
+/// order: the declared order otherwise). Each file is generated from the metadata of the files already generated, so
+/// a caller generated before its callee's module sees the callee's default signatures (`push2(g.clone(), ..)`,
+/// `chk("lit")`). Modules importing each other keep their declared order.
+fn callees_first(modules: Vec<PathBuf>, roots: &[PathBuf]) -> Vec<PathBuf> {
+    fn imports(file: &Path, roots: &[PathBuf]) -> Vec<PathBuf> {
+        let Ok(source) = std::fs::read_to_string(file) else { return Vec::new() };
+        let Ok((_parser, program)) = super::parse_wj_source(file, &source) else { return Vec::new() };
+        let mut out = Vec::new();
+        for item in &program.items {
+            let crate::parser::Item::Use { path, .. } = item else { continue };
+            let joined = path.join("::");
+            let Some(rest) = joined.strip_prefix("crate::") else { continue };
+            // `a::b::{c, d}`: the module `a::b`, or `a::b::c` when `c` is itself a module.
+            let (base, names) = match rest.split_once("::{") {
+                Some((base, group)) => (base, group.trim_end_matches('}').split(',').map(|n| n.trim().to_string()).collect::<Vec<_>>()),
+                None => (rest, Vec::new()),
+            };
+            let base: Vec<&str> = base.split("::").filter(|s| !s.is_empty()).collect();
+            let mut candidates = vec![base.iter().map(|s| s.to_string()).collect::<Vec<_>>()];
+            candidates.extend(names.into_iter().filter(|n| !n.is_empty() && n != "*").map(|n| base.iter().map(|s| s.to_string()).chain([n]).collect()));
+            for segs in candidates {
+                // The longest prefix naming a module file (`a::b::f` is the function `f` of module `a::b`).
+                let found = (1..=segs.len()).rev().find_map(|k| {
+                    roots.iter().find_map(|root| {
+                        let rel = segs[..k].join("/");
+                        [root.join(format!("{rel}.wj")), root.join(&rel).join("mod.wj")].into_iter().find(|p| p.is_file())
+                    })
+                });
+                if let Some(f) = found.filter(|f| !same_file(f, file)) {
+                    if !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        out
+    }
+    fn visit(i: usize, deps: &[Vec<usize>], state: &mut [u8], out: &mut Vec<usize>) {
+        if state[i] != 0 {
+            return;
+        }
+        state[i] = 1;
+        for &d in &deps[i] {
+            visit(d, deps, state, out);
+        }
+        state[i] = 2;
+        out.push(i);
+    }
+    let deps: Vec<Vec<usize>> = modules
+        .iter()
+        .map(|m| imports(m, roots).iter().filter_map(|d| modules.iter().position(|x| same_file(x, d))).collect())
+        .collect();
+    let mut state = vec![0u8; modules.len()];
+    let mut order = Vec::new();
+    for i in 0..modules.len() {
+        visit(i, &deps, &mut state, &mut order);
+    }
+    order.into_iter().map(|i| modules[i].clone()).collect()
 }
 
 /// The directories the modules of the single-file build of `entry` are looked up in, the entry's own first.
