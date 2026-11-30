@@ -180,8 +180,9 @@ unsafe fn row_build_nested(c: *mut Ctx, slot: i64, plan: &RowPlan, key: i64) -> 
     let credit = ctx.row_credit;
     // test-only mutant `nestshare` (debug builds): a nested struct someone else also holds is viewed too
     let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "nestshare");
-    // test-only mutant `f32cellfill` (debug builds): as in `row_build`
-    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill");
+    // test-only mutants (debug builds): `f32cellfill` as in `row_build`; `nestcellfill` leaves the requirement out of
+    // `fill_nested` alone
+    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill") || super::kinds::mutant(unsafe { &*ctx.it }, "nestcellfill");
     let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill_nested(v, plan, credit, &mut tbl, shared_ok, unrounded_ok)) };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
