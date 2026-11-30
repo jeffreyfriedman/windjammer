@@ -194,6 +194,18 @@ pub(crate) fn ty_is(v: &Value, t: &Option<Ty>) -> bool {
     r
 }
 
+/// Is `v`, held in a cell of shape type `t`, a value machine code may use as that type's operand without rounding it?
+/// Only an f32 cell can fail: its carrier must be unchanged, bit for bit, by the f32 rounding `x as f32 as f64` (an
+/// f32-tagged value need not be one: docs/design/interp-soundness/f32-cell-rounded.md). A signalling NaN is changed by
+/// the rounding, so it does not pass.
+#[inline(always)]
+pub(crate) fn cell_rounded(v: &Value, t: &Option<Ty>) -> bool {
+    match (v, t) {
+        (Value::Float(x, _), Some(Ty::Flt(FloatTy::F32))) => (*x as f32 as f64).to_bits() == x.to_bits(),
+        _ => true,
+    }
+}
+
 fn fits_repr(i: i128, t: IntTy) -> bool {
     if unsigned_repr(t) {
         (0..=u64::MAX as i128).contains(&i)
