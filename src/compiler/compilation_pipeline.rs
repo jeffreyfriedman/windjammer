@@ -369,6 +369,7 @@ pub fn build_project_with_config(
         )?;
 
         if library {
+            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), &external_paths);
             let local_struct_names: HashSet<String> = program
                 .items
                 .iter()

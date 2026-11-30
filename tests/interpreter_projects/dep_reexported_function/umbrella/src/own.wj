@@ -1,0 +1,5 @@
+use base::total
+
+pub fn own_total(xs: Vec<int>) -> int {
+    total(xs)
+}

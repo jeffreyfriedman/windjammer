@@ -35,6 +35,8 @@ pub use function_metadata::{
 pub use type_metadata::infer_copy_from_metadata_structs_pub;
 
 mod sidecar_policy;
+mod reexports;
+pub use reexports::carry_reexports;
 pub mod scan_stats;
 mod sorted_serde;
 
