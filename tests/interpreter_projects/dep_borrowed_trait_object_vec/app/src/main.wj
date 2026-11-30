@@ -1,0 +1,9 @@
+use lib::Shape
+use lib::Tri
+use lib::count
+
+fn main() {
+    let mut v: Vec<Box<dyn Shape>> = Vec::new()
+    v.push(Box::new(Tri {}))
+    println("${count(v)}")
+}
