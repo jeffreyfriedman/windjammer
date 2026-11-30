@@ -2993,6 +2993,15 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0203",
+    "signature": "Implementation changes `self` in a method its trait declares `&self`",
+    "source": "",
+    "summary": "A trait method's declared receiver is the contract of every implementation (ADR-0041). The trait declares `&self` and an implementation of the method changes `s",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",
