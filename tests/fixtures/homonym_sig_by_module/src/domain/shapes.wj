@@ -1,0 +1,8 @@
+pub struct V3 { pub x: float, pub y: float }
+pub struct Img { pub w: int }
+impl Img { pub fn sample(self, u: float) -> V3 { V3 { x: u, y: 2.0 } } }
+pub struct Mesh { pub n: int }
+pub fn subtract(a: Mesh, b: Mesh, tag: string) -> Mesh { Mesh { n: a.n - b.n } }
+pub fn clamp_u8(v: float) -> int { if v > 255.0 { 255 } else { v as int } }
+pub struct M { pub n: int }
+pub struct Node { pub mesh: Option<M> }

@@ -156,4 +156,17 @@ impl<'ast> CodeGenerator<'ast> {
         }
         self.signature_registry.own_definition(name).filter(|s| !s.has_self_receiver).cloned()
     }
+
+    /// The formals a numeric cast reads for a call whose receiver gave none: a bare call of a function this file
+    /// declares casts by that declaration, never by a same-named function of another module that a promoted
+    /// registry entry describes.
+    pub(crate) fn bare_call_formals(
+        &self,
+        callee_name: &str,
+        receiver_type_name: Option<&str>,
+        sig: &crate::analyzer::FunctionSignature,
+    ) -> crate::analyzer::FunctionSignature {
+        let own = receiver_type_name.is_none().then(|| self.own_file_definition(callee_name)).flatten();
+        own.filter(|o| !o.declares_same_function(sig)).unwrap_or_else(|| sig.clone())
+    }
 }
