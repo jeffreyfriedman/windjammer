@@ -283,6 +283,48 @@ method on it, no helper that takes the slot mutably, and **no closure-run statem
 snapshot equals `v` for the whole loop, and the ordinary uniqueness-checked view of `v` serves it. Everything else
 stays closure-run. That loses the loops that write `v` or contain a closure-run statement.
 
+### 5.4 Nested `Rc` sharing: a performance hazard, not a soundness hazard
+
+Source: `findings/interp-n0-audits.md`, section 3 (code-derived; the probe budget went to the island table).
+
+A nested struct is a `Value::Struct(Rc<StructVal>)` inside its parent's field array, and the interpreter shares that
+`Rc` wherever a value is copied. No deep copy exists. These constructs all leave one `StructVal` with a strong count of
+two or more:
+- `p.pos = q.pos`: `place.rs` `project` (`Place::read`) returns `v.clone()`, an `Rc` clone, and `Place::write` stores it
+  into `p.pos`'s slot.
+- A struct literal that reuses a local: `Body { pos: origin, vel: origin }` (`resolved/literal.rs` stores the evaluated
+  `Rc` clone; `coerce` does not rebuild a struct).
+- `vec![x; n]`, `fill(x)` (stores `x.clone()` in every slot), `resize(n, x)`, and the same value pushed twice.
+- A function argument and `let b = a`.
+
+**Effect.** `rows.rs` `fill` takes `Rc::get_mut` on each element, and N3 adds one `get_mut` per nested path. A shared
+element or nested `Rc` makes `get_mut` fail, so `fill` fails closed and **no view is built** for that vector. Every loop
+over it then runs the helper path, as today. The vector stays that way until copy-on-write has unshared every element
+and every used path, which happens one element at a time, only when a store touches it.
+
+**Why it is not a soundness problem.** By-value semantics stay correct because every write goes `descend` ->
+`Rc::make_mut` at every level (`place.rs`, audit row B1): `p.pos.x = 9.0` after `p.pos = q.pos` copies `pos` (count 2)
+and `q.pos` does not change. Physical sharing is unobservable (`strong_count` and `Drop` answer by reachability,
+T8). The failed build never reads or writes through a view.
+
+**Design consequences.**
+1. A view over nested paths is built only after an explicit **unshare pass**, or the build falls back. The pass runs
+   `Rc::make_mut` once on each element and each used nested `Rc` of `v` (the copy the first store would make anyway),
+   and it is bounded by the credit rule of `rows.rs` (it is charged like a scan, so a vector whose unshare keeps being
+   undone does not pay more than a constant factor of its helper work). An unshare pass may run only where the body is
+   uniquely held by the slot (`Rc::get_mut` on the body succeeds); on a pinned or aliased body it does not run and
+   the build falls back.
+2. The pass allocates (one `StructVal` copy per shared nested `Rc`): measure it in the N3 gate as a one-time cost per
+   vector, never per iteration.
+3. **The gate programs of N3 (and of F2 for nested paths) must include a shared-nested construction case.** One
+   program per sharing source above: a vector built by `vec![body; n]`, one built from a shared `Vec2` local, one built
+   by `fill`, one built by pushing the same value twice. Each asserts the counter (`rowview` or the nested counter fires
+   after the unshare pass), the output against the walker, and that a store through a view to one element does not
+   change the others. A mutant that skips the unshare pass must make the counter assertion fail. A mutant that
+   unshares but then reuses the pre-unshare table must corrupt the output.
+4. The N0 item M3 measurement (do real game programs hit the sharing patterns?) decides only how much the pass matters
+   for coverage, not whether it exists.
+
 ## 6. Interactions and sequencing
 
 - **f32 (F1/F2, `interp-f32-units.md`).** Every real game field is `f32` (E3 reading (3) in
