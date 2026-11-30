@@ -53,6 +53,7 @@ owner edits its status and adds the date and any amendments; until then its reco
 | [0041](0041-printing-print-and-write.md) | Printing: `print` ends the line, `write` is exact | Accepted |
 | [0042](0042-windjammer-owned-diagnostics.md) | Windjammer-owned diagnostics and run-time errors | Accepted |
 | [0043](0043-trait-receiver-contract.md) | A trait's declared receiver is a contract; an implementation that changes `self` under `&self` is an error | Accepted |
+| [0044](0044-sequences-return-lists-with-fusion.md) | Sequence methods return lists; `.lazy()` opts in; fusion ships with them | Accepted |
 <!-- wj:end -->
 
 ## Template
