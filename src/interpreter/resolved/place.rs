@@ -85,6 +85,13 @@ fn prepare(cx: &mut Cx, e: E, pc: &mut PlaceCode) -> Option<()> {
     Some(())
 }
 
+/// The place `e` resolves to at run time (`None`: an rvalue), with the walker's own resolution.
+pub(super) fn resolver(cx: &mut Cx, e: E) -> Option<impl Fn(&mut Interpreter, usize) -> R<Option<crate::interpreter::value::Place>>> {
+    let mut pc = PlaceCode::default();
+    prepare(cx, e, &mut pc)?;
+    Some(move |it: &mut Interpreter, b: usize| it.resolve_place_in(e, &mut pc.env(b)))
+}
+
 /// An argument the callee mutates (an inferred `&mut` parameter): the place the expression resolves to,
 /// or its value when it resolves to none -- the walker's `eval_args`, with the walker's own resolution.
 pub(super) fn arg(cx: &mut Cx, e: E) -> Option<Code> {
