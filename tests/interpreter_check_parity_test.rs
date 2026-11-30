@@ -22,7 +22,7 @@ const SEEDS: [u64; 2] = [7, 424242];
 
 struct Outcome {
     check_ok: bool,
-    /// Every check error is a strictness prediction (ADR-0033).
+    /// Every check error is a prediction: strictness (ADR-0033) or a Rust-leakage lint (W####).
     check_strictness_only: bool,
     run_ok: bool,
     run_stdout: String,
@@ -49,7 +49,9 @@ fn exercise(src: &str) -> Outcome {
         .unwrap();
     let check_out = String::from_utf8_lossy(&check.stdout).to_string();
     let errors: Vec<&str> = check_out.lines().filter(|l| l.starts_with("error[")).collect();
-    let strictness = !errors.is_empty() && errors.iter().all(|l| l.contains("the compiled build would reject this"));
+    // predictions: strictness (ADR-0033 (d)) and Rust-leakage lints (`error[W0002]`): a run warns and runs the program
+    let lint = |l: &str| l.len() > 11 && l.starts_with("error[W") && l[7..11].bytes().all(|b| b.is_ascii_digit()) && l.as_bytes()[11] == b']';
+    let strictness = !errors.is_empty() && errors.iter().all(|l| l.contains("the compiled build would reject this") || lint(l));
     Outcome {
         check_ok: check.status.success(),
         check_strictness_only: strictness,
@@ -64,7 +66,8 @@ fn judge(name: &str, o: &Outcome) -> Option<String> {
     let refused =
         o.run_stderr.contains("not running") && o.run_stderr.contains("`wj check` reports");
     if !o.check_ok && o.check_strictness_only {
-        let warned = o.run_stderr.contains("warning[WJ0003]: this runs interpreted, but the compiled build would reject it");
+        let warned = o.run_stderr.contains("warning[WJ0003]: this runs interpreted, but the compiled build would reject it")
+            || (o.run_stderr.contains("warning[W0") && o.run_stderr.contains("wj fix"));
         if refused || !warned {
             return Some(format!("{name}: a strictness prediction must warn and run, not refuse (refused={refused}, warned={warned})"));
         }
