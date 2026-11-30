@@ -26,6 +26,11 @@ fn env_lookup(key: &str) -> Option<String> {
     std::env::var(key).ok()
 }
 
+/// A switch read from the environment: set to anything but empty or `0` (the linter's `WJ_RUN_LINTS_WARN`).
+pub fn env_flag(name: &str) -> bool {
+    env_lookup(name).is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// The shared cache root from environment-style variables (pure): `WJ_CARGO_TARGET_ROOT`, else the platform cache
 /// directory (`LOCALAPPDATA` on Windows, `~/Library/Caches` on macOS, `XDG_CACHE_HOME` or `~/.cache` elsewhere) plus
 /// `windjammer`.
