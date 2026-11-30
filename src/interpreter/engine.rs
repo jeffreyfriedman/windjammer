@@ -684,6 +684,9 @@ pub(crate) struct FastHits {
     pub(crate) forwb: u64,
     /// `for` loops over a boxed local or a value that may be a reference, run as compiled code.
     pub(crate) forref: u64,
+    /// Machine-code units that use a loaded f32 row cell as a known rounded operand
+    /// (docs/design/interp-soundness/f32-cell-rounded.md).
+    pub(crate) f32cellround: u64,
     /// Walker fallbacks of a method call given copies of the locals its other arguments only read.
     pub(crate) argcopy: u64,
     /// Compiled calls of a function that mutates a parameter, given the argument's place (compile time).
