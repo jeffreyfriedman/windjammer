@@ -1,0 +1,15 @@
+// A function called once never hands its loop's compilation to its unit: the loop is compiled where it is hot
+// (the unit's next call would not come). The firing gate asserts `loopdefer` stays 0 here.
+fn work(xs: Vec<int>) {
+    let mut i = 0
+    while i < 200000 {
+        xs[0] = (xs[0] + i) % 1000003
+        i += 1
+    }
+}
+
+fn main() {
+    let mut xs: Vec<int> = [1]
+    work(xs)
+    println("${xs[0]}")
+}
