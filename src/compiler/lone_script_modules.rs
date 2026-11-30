@@ -19,7 +19,7 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     }
     let mut modules = Vec::new();
     let roots = module_roots(path);
-    collect_declared_modules(path, path, &roots, config.entry_use_paths_name_sibling_modules, &mut modules)?;
+    collect_declared_modules(path, path, &roots, config.entry_use_paths_name_sibling_modules, &mut modules, &mut Vec::new())?;
     modules.retain(|m| !wj_files.contains(m));
     modules.extend(wj_files.iter().cloned());
     Ok(modules)
@@ -166,7 +166,12 @@ pub(super) fn declared_module_output(
 /// `roots` are the directories `use crate::name` paths resolve against (`module_roots`), the entry's own first. A
 /// `use crate::name` path names a module only when `name.wj` or `name/mod.wj` exists in one (otherwise it is left as
 /// written). The entry's own `mod name` is found beside it, else in the other roots, as its `use crate::name` is.
-fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_paths: bool, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_paths: bool, out: &mut Vec<PathBuf>, in_progress: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    // Modules may name each other (`use crate::b` in a, `use crate::a` in b): a file being collected is not entered again.
+    if in_progress.iter().any(|p| same_file(p, file)) {
+        return Ok(());
+    }
+    in_progress.push(file.to_path_buf());
     let Ok(source) = std::fs::read_to_string(file) else { return Ok(()) };
     let Ok((_parser, program)) = super::parse_wj_source(file, &source) else { return Ok(()) };
     let entry_program_used = crate_root_modules_used(&program);
@@ -193,7 +198,7 @@ fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_pa
                 (file == entry).then(|| roots.iter().skip(1).find_map(|r| crate::module_system::project::module_file_in(r, &name))).flatten()
             });
         if let Some(module) = found.filter(|m| !out.contains(m)) {
-            collect_declared_modules(entry, &module, roots, use_paths, out)?;
+            collect_declared_modules(entry, &module, roots, use_paths, out, in_progress)?;
             out.push(module);
         }
     }
@@ -203,7 +208,7 @@ fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_pa
         }
         let found = roots.iter().find_map(|root| crate::module_system::project::module_file_in(root, &name));
         if let Some(module) = found.filter(|p| p.as_path() != file) {
-            collect_declared_modules(entry, &module, roots, use_paths, out)?;
+            collect_declared_modules(entry, &module, roots, use_paths, out, in_progress)?;
             if !out.contains(&module) {
                 out.push(module);
             }
