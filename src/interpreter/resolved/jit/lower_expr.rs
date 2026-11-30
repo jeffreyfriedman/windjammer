@@ -222,6 +222,15 @@ impl Lo<'_, '_> {
         self.b.ins().select(nan, x, r)
     }
 
+    /// Is the carrier `x` unchanged, bit for bit, by the f32 rounding (`kinds::cell_rounded`, in machine code)? A
+    /// signalling NaN is not: the rounding quiets it.
+    fn fixed32(&mut self, x: V) -> V {
+        let r = self.round32(x);
+        let flags = cranelift_codegen::ir::MemFlags::new();
+        let (a, b) = (self.b.ins().bitcast(types::I64, flags, r), self.b.ins().bitcast(types::I64, flags, x));
+        self.b.ins().icmp(IntCC::Equal, a, b)
+    }
+
     /// Test-only mutant `f32endround` (debug builds): the one rounding of a whole expression, where a variable takes
     /// its value. Otherwise `v` as it is.
     pub(super) fn stored32(&mut self, v: Val) -> Val {
@@ -716,6 +725,7 @@ impl Lo<'_, '_> {
 
     /// Read a target (its type is the one seen at entry; another one leaves the loop).
     fn load(&mut self, t: &Target) -> Option<Val> {
+        let mut rounded = false;
         let (r, ty) = match t {
             Target::Index(slot, Elem::Scalar(ty), i) => {
                 let a = [*slot as i64, code(i.ty), code(*ty)].map(|c| self.k(c));
@@ -731,7 +741,30 @@ impl Lo<'_, '_> {
                 let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id, code(ty)].map(|c| self.k(c));
                 let helper = |lo: &mut Self| Some(lo.call("index_field_get", rt::index_field_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]], false, true));
                 let row = Row { slot: *slot, shape, hint, ty, index: *var, nest: None };
-                (if self.row_ok(&row) { self.row_load(&row, i, helper)? } else { helper(self)? }, ty)
+                if !self.row_ok(&row) {
+                    (helper(self)?, ty)
+                } else {
+                    // An f32 cell read through a view holds an f32 (`rows::fill` built the view only over such cells,
+                    // and a store through it keeps them so: `store`), so the value is known rounded. The helper's
+                    // value is whatever the walker holds: checked here, and the loop is left when it is not an f32
+                    // (docs/design/interp-soundness/f32-cell-rounded.md). `nofast-f32cellround` (debug builds) marks
+                    // nothing; test-only mutants: `f32cellslow` trusts the helper's value, `f32cellf64` marks an f64
+                    // cell too.
+                    let trust = ty == Ty::Flt(FloatTy::F32) && !self.it.fast_off("f32cellround");
+                    let check = trust && !mutant(self.it, "f32cellslow");
+                    rounded = trust || (ty == Ty::Flt(FloatTy::F64) && mutant(self.it, "f32cellf64"));
+                    let slow = |lo: &mut Self| {
+                        let r = helper(lo)?;
+                        if check {
+                            let x = lo.from_bits(r, ty);
+                            let ok = lo.fixed32(x);
+                            let bad = lo.b.ins().icmp_imm(IntCC::Equal, ok, 0);
+                            lo.bail_if(bad);
+                        }
+                        Some(r)
+                    };
+                    (self.row_load(&row, i, slow)?, ty)
+                }
             }
             Target::Nested(slot, shape, i, outer, f) => {
                 let (j, hint, ty) = shape.nested_field(outer, f)?;
@@ -751,7 +784,9 @@ impl Lo<'_, '_> {
             _ => return None,
         };
         self.f32ops |= ty == Ty::Flt(FloatTy::F32);
-        Some(Val::of(self.from_bits(r, ty), ty))
+        let v = self.from_bits(r, ty);
+        self.f32cell |= rounded;
+        Some(Val { v, ty, k: None, r32: rounded })
     }
 
     /// The bits a store of `x` leaves in `row`'s cell: `x`'s own, except an open literal stored into an f32 field, which
@@ -802,7 +837,13 @@ impl Lo<'_, '_> {
                 match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var, nest: None }) {
                     Some(row) if self.row_store_ok(&row, x.ty) => {
                         let cell = self.row_cell(&row, x, bits);
-                        self.row_store(&row, i, cell, helper)?
+                        // An f32 value not known rounded (a variable) goes into the cell in place only when it is an
+                        // f32: loads through the view trust the cell. Otherwise the helper stores it, which drops
+                        // the views (docs/design/interp-soundness/f32-cell-rounded.md). Test-only mutant
+                        // `f32cellstore` (debug builds): stored unchecked.
+                        let unknown = row.ty == Ty::Flt(FloatTy::F32) && x.ty == Ty::Flt(FloatTy::F32) && !x.r32;
+                        let guard = (unknown && !mutant(self.it, "f32cellstore")).then(|| self.fixed32(x.v));
+                        self.row_store(&row, i, cell, guard, helper)?
                     }
                     _ => helper(self),
                 }
@@ -818,7 +859,8 @@ impl Lo<'_, '_> {
                 let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: None, nest: Some(j) };
                 if self.row_store_ok(&row, x.ty) {
                     let cell = self.row_cell(&row, x, bits);
-                    self.row_store(&row, i, cell, helper)?
+                    // a nested cell is never loaded as known rounded (`load`), so no guard
+                    self.row_store(&row, i, cell, None, helper)?
                 } else {
                     helper(self)
                 }

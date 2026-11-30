@@ -71,9 +71,17 @@ impl Lo<'_, '_> {
 
     /// Branch on the view: in the fast block the payload's address is passed on; `slow` runs the
     /// helper, after which the view is built. Returns the value both paths give (`load`: the bits read).
-    fn row_access(&mut self, row: &Row, i: &Val, fast: impl FnOnce(&mut Self, V) -> Option<V>, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
+    /// `guard`: a condition the fast block also needs (a stored f32 value is an f32); without it the access is the slow
+    /// one, and a fast copy, which has none, leaves the loop.
+    fn row_access(&mut self, row: &Row, i: &Val, guard: Option<V>, fast: impl FnOnce(&mut Self, V) -> Option<V>, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
         match self.mode {
-            Mode::Fast => return self.row_access_fast(row, i, fast),
+            Mode::Fast => {
+                if let Some(g) = guard {
+                    let bad = self.b.ins().icmp_imm(IntCC::Equal, g, 0);
+                    self.bail_if(bad);
+                }
+                return self.row_access_fast(row, i, fast);
+            }
             Mode::Analyze => self.note_row(row),
             _ => {}
         }
@@ -88,6 +96,10 @@ impl Lo<'_, '_> {
         // unsigned: a negative index is out of bounds
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i.v, len);
         let hit = self.b.ins().band(same, inside);
+        let hit = match guard {
+            Some(g) => self.b.ins().band(hit, g),
+            None => hit,
+        };
         let (fb, sb, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         let out = self.b.declare_var(types::I64);
         self.b.ins().brif(hit, fb, &[], sb, &[]);
@@ -131,6 +143,7 @@ impl Lo<'_, '_> {
         self.row_access(
             row,
             i,
+            None,
             move |lo, addr| {
                 if narrow {
                     let f = lo.b.ins().load(types::F32, MemFlags::trusted(), addr, 0);
@@ -143,8 +156,9 @@ impl Lo<'_, '_> {
         )
     }
 
-    /// Store `bits` into `row`'s field of element `i`; `slow` calls the helper.
-    pub(super) fn row_store(&mut self, row: &Row, i: &Val, bits: V, slow: impl FnOnce(&mut Self)) -> Option<()> {
+    /// Store `bits` into `row`'s field of element `i`; `slow` calls the helper. `guard`: the store goes through the
+    /// view only when it holds (`row_access`).
+    pub(super) fn row_store(&mut self, row: &Row, i: &Val, bits: V, guard: Option<V>, slow: impl FnOnce(&mut Self)) -> Option<()> {
         let int = matches!(row.ty, Ty::Int(_));
         // test-only mutant `f32rowwidth` (debug builds): an f32 field written as a 4-byte single
         let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32rowwidth");
@@ -167,6 +181,7 @@ impl Lo<'_, '_> {
         self.row_access(
             row,
             i,
+            guard,
             fast,
             |lo| {
                 slow(lo);
