@@ -677,6 +677,8 @@ pub(crate) struct FastHits {
     pub(crate) matchval: u64,
     /// Machine-code units compiled with at least one f32 operation (docs/design/interp-soundness/f32-scalars.md).
     pub(crate) f32units: u64,
+    /// Row views built with nested struct fields (`v[i].a.f` in place; docs/design/interp-soundness/nested-rows.md).
+    pub(crate) nestview: u64,
     /// Walker fallbacks of a method call given copies of the locals its other arguments only read.
     pub(crate) argcopy: u64,
     /// Compiled calls of a function that mutates a parameter, given the argument's place (compile time).

@@ -8,6 +8,7 @@
 
 use super::lower::{Bind, Lo, Val, E};
 use super::lower_rows::Row;
+use super::rows;
 use super::rt;
 use super::kinds::{code, full_i64, int_ok, mutant, unsigned_repr, Class, Elem, Shape, Ty};
 use crate::interpreter::int::IntTy;
@@ -42,6 +43,8 @@ enum Target {
     Index(usize, Elem, Val),
     IndexField(usize, Shape, Val, &'static str, Option<(usize, &'static str)>),
     Field(usize, Shape, &'static str),
+    /// `v[i].a.f`, `a` a struct field of the element: (slot, element shape, index, `a`, `f`).
+    Nested(usize, Shape, Val, &'static str, &'static str),
 }
 
 impl Lo<'_, '_> {
@@ -683,6 +686,13 @@ impl Lo<'_, '_> {
                 matches!(i.ty, Ty::Int(_)).then_some(())?;
                 Target::Index(slot, elem, i)
             }
+            Expression::FieldAccess { object: Expression::FieldAccess { object: Expression::Index { object, index, .. }, field: outer, .. }, field, .. } => {
+                let (slot, Class::Vec(Elem::Struct(shape))) = handle(self, object)? else { return None };
+                shape.nested_field(outer, field)?;
+                let i = self.expr(index)?;
+                matches!(i.ty, Ty::Int(_)).then_some(())?;
+                Target::Nested(slot, shape, i, outer.as_str(), field.as_str())
+            }
             Expression::FieldAccess { object: Expression::Index { object, index, .. }, field, .. } => {
                 let (slot, Class::Vec(Elem::Struct(shape))) = handle(self, object)? else { return None };
                 let i = self.expr(index)?;
@@ -720,7 +730,16 @@ impl Lo<'_, '_> {
                 let id = shape.fields[hint].0.as_ptr() as i64;
                 let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id, code(ty)].map(|c| self.k(c));
                 let helper = |lo: &mut Self| Some(lo.call("index_field_get", rt::index_field_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]], false, true));
-                let row = Row { slot: *slot, shape, hint, ty, index: *var };
+                let row = Row { slot: *slot, shape, hint, ty, index: *var, nest: None };
+                (if self.row_ok(&row) { self.row_load(&row, i, helper)? } else { helper(self)? }, ty)
+            }
+            Target::Nested(slot, shape, i, outer, f) => {
+                let (j, hint, ty) = shape.nested_field(outer, f)?;
+                let idx = self.row_shape(*slot, shape);
+                let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
+                let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64, code(ty)].map(|c| self.k(c));
+                let helper = |lo: &mut Self| Some(lo.call("index_nested_get", rt::index_nested_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5]], false, true));
+                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: None, nest: Some(j) };
                 (if self.row_ok(&row) { self.row_load(&row, i, helper)? } else { helper(self)? }, ty)
             }
             Target::Field(slot, shape, f) => {
@@ -751,6 +770,15 @@ impl Lo<'_, '_> {
         bits
     }
 
+    /// The position of `v[i].a.f`'s cell in `a`'s field array (`a` = `shape.nested[j]`).
+    fn nested_hint(&self, shape: &Shape, j: usize, hint: usize) -> usize {
+        // test-only mutant `nestpath` (debug builds): the view reaches the next field of the nested struct
+        if mutant(self.it, "nestpath") {
+            return (hint + 1) % shape.nested[j].1.fields.len();
+        }
+        hint
+    }
+
     /// `=` (the helper `retag`s) of `x` into a target.
     fn store(&mut self, t: &Target, x: Val) -> Option<()> {
         self.f32ops |= x.ty == Ty::Flt(FloatTy::F32);
@@ -771,12 +799,28 @@ impl Lo<'_, '_> {
                 let helper = |lo: &mut Self| {
                     lo.call("index_field_set", rt::index_field_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], bits, xt], false, true);
                 };
-                match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var }) {
+                match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var, nest: None }) {
                     Some(row) if self.row_store_ok(&row, x.ty) => {
                         let cell = self.row_cell(&row, x, bits);
                         self.row_store(&row, i, cell, helper)?
                     }
                     _ => helper(self),
+                }
+            }
+            Target::Nested(slot, shape, i, outer, f) => {
+                let (j, hint, ty) = shape.nested_field(outer, f)?;
+                let idx = self.row_shape(*slot, shape);
+                let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
+                let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64].map(|c| self.k(c));
+                let helper = |lo: &mut Self| {
+                    lo.call("index_nested_set", rt::index_nested_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], bits, xt], false, true);
+                };
+                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: None, nest: Some(j) };
+                if self.row_store_ok(&row, x.ty) {
+                    let cell = self.row_cell(&row, x, bits);
+                    self.row_store(&row, i, cell, helper)?
+                } else {
+                    helper(self)
                 }
             }
             Target::Field(slot, shape, f) => {
