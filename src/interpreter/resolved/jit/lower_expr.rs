@@ -163,12 +163,6 @@ impl Lo<'_, '_> {
         Some(Val::of(self.b.block_params(join)[0], Ty::Bool))
     }
 
-    /// An f32 is a machine-code scalar only as a local: a store of one into a vector, a struct or a map stays in the
-    /// closure engine (docs/design/interp-soundness/f32-scalars.md, "What stays refused").
-    pub(super) fn not_f32(&self, x: Val) -> Option<()> {
-        (x.ty != Ty::Flt(FloatTy::F32)).then_some(())
-    }
-
     /// The walker's `binary` on two scalars.
     pub(super) fn binary(&mut self, op: BinaryOp, l: Val, r: Val) -> Option<Val> {
         match (l.ty, r.ty) {
@@ -625,7 +619,6 @@ impl Lo<'_, '_> {
         }
         let Bind::Handle(slot, Class::Vec(_)) = self.lookup(name)?.clone() else { return None };
         let x = self.expr(arg)?;
-        self.not_f32(x)?;
         let bits = self.to_bits(x.v, x.ty);
         let inline = self.pushfunnel && self.loops.last().is_some_and(|l| l.push_ok) && !self.it.fast_off("pushinl");
         let size = if inline { rt::push_elem(x.ty) } else { None };
@@ -743,7 +736,6 @@ impl Lo<'_, '_> {
 
     /// `=` (the helper `retag`s) of `x` into a target.
     fn store(&mut self, t: &Target, x: Val) -> Option<()> {
-        self.not_f32(x)?;
         let bits = self.to_bits(x.v, x.ty);
         let xt = self.k(code(x.ty));
         match t {
