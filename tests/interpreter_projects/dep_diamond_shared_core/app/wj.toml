@@ -1,0 +1,8 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2025"
+
+[dependencies]
+shape_core = { path = "../shape_core" }
+circle_impl = { path = "../circle_impl" }

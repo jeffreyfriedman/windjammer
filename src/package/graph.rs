@@ -285,6 +285,51 @@ pub(crate) fn resolve_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<Stri
     resolve_table_in(cache_root, dir, lock, policy, dirty, "dependencies")
 }
 
+/// One Windjammer package of a build: its node, its package directory and the package directories of its own
+/// Windjammer dependencies. Directories are canonical, so one package has one spelling however it was reached
+/// (`app/../core` and `app/../adapter/../core` are the same step).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildStep {
+    pub node: DepNode,
+    pub dir: PathBuf,
+    pub depends_on: Vec<PathBuf>,
+}
+
+/// Every Windjammer package the project at `root` reaches (direct and transitive), dependencies before dependents.
+/// A package reached along several paths (a diamond) appears once, keyed by its canonical directory, so a compiled
+/// build generates one crate per package and every dependent links that one crate. Siblings are visited in name order.
+pub fn build_order(root: &Path) -> Result<Vec<BuildStep>, String> {
+    fn key(dir: &Path) -> PathBuf {
+        std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+    }
+    fn visit(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, LockEntry>, dirty: &mut bool, seen: &mut Vec<PathBuf>, stack: &mut Vec<PathBuf>, out: &mut Vec<BuildStep>) -> Result<Vec<PathBuf>, String> {
+        let mut direct = resolve_in(cache_root, dir, lock, Policy::Follow, dirty)?;
+        direct.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut roots = Vec::new();
+        for node in direct.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
+            let Some(dep_root) = node.root.clone() else { continue };
+            let k = key(&dep_root);
+            if stack.contains(&k) {
+                return Err(format!("dependency cycle through `{}` ({})", node.name, dep_root.display()));
+            }
+            roots.push(k.clone());
+            if seen.contains(&k) {
+                continue;
+            }
+            seen.push(k.clone());
+            stack.push(k.clone());
+            let depends_on = visit(cache_root, &dep_root, lock, dirty, seen, stack, out);
+            stack.pop();
+            out.push(BuildStep { node, dir: k, depends_on: depends_on? });
+        }
+        Ok(roots)
+    }
+    let mut lock = lock::read(root);
+    let mut out = Vec::new();
+    visit(root, root, &mut lock, &mut false, &mut Vec::new(), &mut vec![key(root)], &mut out)?;
+    Ok(out)
+}
+
 /// The project's `[dependencies]` and its `[dev-dependencies]` (what its tests see; a dependency's own
 /// dev-dependencies are never part of a build, so only the project being tested asks for them).
 pub fn resolve_with_dev(root: &Path) -> Result<Vec<DepNode>, String> {
