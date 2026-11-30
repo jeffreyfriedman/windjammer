@@ -13,7 +13,7 @@
 //! A project's `src/main.wj` built alone (`wj build src/main.wj --no-cargo -o out`) with `use crate::adapters::...` /
 //! `use crate::domain::...` paths into sibling directories (`adapters/mod.wj`, `domain/mod.wj`, no `mod` line in
 //! main.wj): the modules those paths name are generated next to `main.rs` and declared there (`mod adapters;`), so the
-//! output compiles. A `use crate::name` with no such file keeps its path as written, without an error.
+//! output compiles. A `use crate::name` with no such file is a build error (WJ0006).
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -72,15 +72,15 @@ fn entry_built_alone_generates_and_declares_the_sibling_modules_its_use_paths_na
 }
 
 #[test]
-fn a_used_crate_name_with_no_file_keeps_its_path_and_gives_no_error() {
+fn a_used_crate_name_with_no_file_is_a_build_error_wj0006() {
     let d = tempfile::tempdir().unwrap();
     write(d.path(), "src/main.wj", "use crate::ghost::boo\n\nfn main() {\n    println(\"hi\")\n}\n");
     write(d.path(), "wj.toml", "[package]\nname = \"ghosty\"\nversion = \"0.1.0\"\nedition = \"2025\"\n");
     let b = build(d.path());
     let t = text(&b);
-    assert!(b.status.success(), "a name with no file must not be an error:\n{t}");
-    let main = std::fs::read_to_string(d.path().join("out/main.rs")).unwrap();
-    assert!(main.contains("use crate::ghost::boo;") && !main.contains("mod ghost;"), "path not preserved as written:\n{main}");
+    assert!(!b.status.success(), "a crate module with no file must fail the build:\n{t}");
+    assert!(t.contains("WJ0006") && t.contains("`ghost`") && t.contains("looked"), "no WJ0006 naming the module and where it looked:\n{t}");
+    assert!(!t.contains("Success!"), "must not report success:\n{t}");
 }
 
 /// In a test file `use crate::name` names an item of the LIBRARY under test (here a function), never a sibling
