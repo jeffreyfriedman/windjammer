@@ -183,7 +183,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // `&v[a..b]`: the desugared slice already generates `&v[a..b]`.
         if matches!(op, crate::parser::UnaryOp::Ref)
-            && matches!(operand, Expression::MethodCall { method, arguments, .. } if method == "slice" && arguments.len() == 2)
+            && self.expr_is_slice_sugar(operand)
         {
             return self.generate_expression(operand);
         }
