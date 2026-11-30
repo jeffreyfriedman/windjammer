@@ -897,3 +897,74 @@ pub fn is_std_constants_module(module: &str) -> bool {
 pub fn is_iterator_position_adapter(method: &str) -> bool {
     method == "position"
 }
+
+// =============================================================================
+// Callable traits and the iterator type (one declaration each)
+// =============================================================================
+
+/// The callable traits a formal can be declared with (`F: Fn(int) -> int`, `impl FnOnce()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallableTrait {
+    Fn,
+    FnMut,
+    FnOnce,
+}
+
+impl CallableTrait {
+    /// The trait a type spelling names: `Fn`, `FnMut(int) -> int`, `FnOnce<..>`. The trait name is the whole leading
+    /// identifier, so a user type that merely begins with these letters (`FnCache`) is not a callable trait.
+    pub fn of(spelling: &str) -> Option<CallableTrait> {
+        let end = spelling.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(spelling.len());
+        match &spelling[..end] {
+            "Fn" => Some(CallableTrait::Fn),
+            "FnMut" => Some(CallableTrait::FnMut),
+            "FnOnce" => Some(CallableTrait::FnOnce),
+            _ => None,
+        }
+    }
+
+    /// May the callable run more than once? (`FnOnce` consumes itself on the call.)
+    pub fn may_run_again(self) -> bool {
+        !matches!(self, CallableTrait::FnOnce)
+    }
+}
+
+/// The item type `T` of a declared `Iterator<T>` (the return of a std method that yields an iterator).
+pub fn iterator_item(ty: &crate::parser::ast::types::Type) -> Option<&crate::parser::ast::types::Type> {
+    match ty {
+        crate::parser::ast::types::Type::Parameterized(base, params) if base == ITERATOR_TYPE_NAME && params.len() == 1 => Some(&params[0]),
+        _ => None,
+    }
+}
+
+/// `Iterator` declared without an item type.
+pub fn is_untyped_iterator(ty: &crate::parser::ast::types::Type) -> bool {
+    matches!(ty, crate::parser::ast::types::Type::Custom(n) if n == ITERATOR_TYPE_NAME)
+}
+
+#[cfg(test)]
+mod callable_and_iterator_tests {
+    use super::*;
+    use crate::parser::ast::types::Type;
+
+    #[test]
+    fn a_callable_trait_is_the_whole_leading_identifier() {
+        assert_eq!(CallableTrait::of("Fn"), Some(CallableTrait::Fn));
+        assert_eq!(CallableTrait::of("FnMut(int) -> int"), Some(CallableTrait::FnMut));
+        assert_eq!(CallableTrait::of("FnOnce<T>"), Some(CallableTrait::FnOnce));
+        // a user type that begins with the same letters is not callable
+        for user in ["FnCache", "Fnord", "FnOnceCell", "FnMutex", "fn", "", "Function"] {
+            assert_eq!(CallableTrait::of(user), None, "{user}");
+        }
+        assert!(CallableTrait::Fn.may_run_again() && CallableTrait::FnMut.may_run_again() && !CallableTrait::FnOnce.may_run_again());
+    }
+
+    #[test]
+    fn the_iterator_item_is_read_from_the_declared_type() {
+        let it = Type::Parameterized("Iterator".into(), vec![Type::Int]);
+        assert_eq!(iterator_item(&it), Some(&Type::Int));
+        assert_eq!(iterator_item(&Type::Parameterized("IteratorState".into(), vec![Type::Int])), None);
+        assert_eq!(iterator_item(&Type::Vec(Box::new(Type::Int))), None);
+        assert!(is_untyped_iterator(&Type::Custom("Iterator".into())) && !is_untyped_iterator(&it));
+    }
+}

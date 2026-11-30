@@ -319,7 +319,7 @@ impl Parser {
 
                         self.alloc_synthetic(Expression::MethodCall {
                             object: expr,
-                            method: "slice".to_string(),
+                            method: crate::parser::ast::SLICE_SUGAR_METHOD.to_string(),
                             type_args: None,
                             arguments: vec![
                                 (
@@ -363,7 +363,7 @@ impl Parser {
 
                             self.alloc_synthetic(Expression::MethodCall {
                                 object: expr,
-                                method: "slice".to_string(),
+                                method: crate::parser::ast::SLICE_SUGAR_METHOD.to_string(),
                                 type_args: None,
                                 arguments: vec![(None, start_or_index), (None, end_expr)],
                                 location: self.current_location(),

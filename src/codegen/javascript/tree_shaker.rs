@@ -2,7 +2,7 @@
 //!
 //! Removes unused functions, variables, and imports from JavaScript output.
 
-use crate::parser::{Expression, Item, Program, Statement};
+use crate::parser::{DecoratorKind, Expression, Item, Program, Statement};
 use std::collections::HashSet;
 
 /// Tree shaker for JavaScript code
@@ -189,7 +189,7 @@ impl TreeShaker {
             Item::Function { decl: func, .. } => {
                 // Keep if it's used or exported
                 self.used_functions.contains(&func.name)
-                    || func.decorators.iter().any(|d| d.name == "export")
+                    || func.decorators.iter().any(|d| d.is(DecoratorKind::Export))
             }
             Item::Struct { .. } => true, // Keep all structs for now (may be used in types)
             Item::Enum { .. } => true,   // Keep all enums for now

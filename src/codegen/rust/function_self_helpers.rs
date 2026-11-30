@@ -653,12 +653,12 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Never inline test functions
-        if func.decorators.iter().any(|d| d.name == "test") {
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::Test)) {
             return false;
         }
 
         // Don't inline async functions (they're already state machines)
-        if func.decorators.iter().any(|d| d.name == "async") {
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::Async)) {
             return false;
         }
 

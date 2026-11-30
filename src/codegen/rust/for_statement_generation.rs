@@ -95,21 +95,11 @@ impl<'ast> CodeGenerator<'ast> {
                         .or_else(|| self.infer_type_name(object));
                     if let Some(rt) = receiver.as_deref() {
                         self.lookup_method_signature(rt, method).and_then(|sig| {
-                            match sig.return_type.as_ref() {
-                                Some(Type::Parameterized(base, params))
-                                    if base == "Iterator" && params.len() == 1 =>
-                                {
-                                    // Unsubstituted `&V` must not replace inferred
-                                    // map values. Concrete tuples (`(usize, char)`) do.
-                                    match &params[0] {
-                                        Type::Tuple(_)
-                                            if Self::tuple_components_are_concrete(&params[0]) =>
-                                        {
-                                            Some(params[0].clone())
-                                        }
-                                        _ => None,
-                                    }
-                                }
+                            match sig.return_type.as_ref().and_then(crate::type_classification::iterator_item) {
+                                // Unsubstituted `&V` must not replace inferred
+                                // map values. Concrete tuples (`(usize, char)`) do.
+                                Some(item @ Type::Tuple(_)) if Self::tuple_components_are_concrete(item) => Some(item.clone()),
+                                Some(_) => None,
                                 _ => None,
                             }
                         })
@@ -233,17 +223,10 @@ impl<'ast> CodeGenerator<'ast> {
                     .or_else(|| self.infer_type_name(object));
                 if let Some(rt) = receiver.as_deref() {
                     self.lookup_method_signature(rt, method).is_some_and(|sig| {
-                        matches!(
-                            sig.return_type.as_ref(),
-                            Some(Type::Parameterized(base, params))
-                                if base == "Iterator"
-                                    && params.first().is_some_and(|item| {
-                                        matches!(
-                                            item,
-                                            Type::Reference(_) | Type::MutableReference(_)
-                                        )
-                                    })
-                        )
+                        sig.return_type
+                            .as_ref()
+                            .and_then(crate::type_classification::iterator_item)
+                            .is_some_and(|item| matches!(item, Type::Reference(_) | Type::MutableReference(_)))
                     })
                 } else {
                     super::stdlib_method_signatures::method_return_is_shared_ref_iterator(
@@ -618,15 +601,8 @@ impl<'ast> CodeGenerator<'ast> {
             .or_else(|| self.infer_type_name(object));
         let item = receiver.as_deref().and_then(|rt| {
             self.lookup_method_signature(rt, method).and_then(|sig| {
-                match sig.return_type.as_ref() {
-                    Some(Type::Parameterized(base, params))
-                        if base == "Iterator" && params.len() == 1 =>
-                    {
-                        match &params[0] {
-                            Type::Tuple(_) => Some(params[0].clone()),
-                            _ => None,
-                        }
-                    }
+                match sig.return_type.as_ref().and_then(crate::type_classification::iterator_item) {
+                    Some(item @ Type::Tuple(_)) => Some(item.clone()),
                     _ => None,
                 }
             })

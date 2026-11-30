@@ -216,7 +216,6 @@ impl<'ast> CodeGenerator<'ast> {
             {
                 false
             }
-            Type::Custom(n) if n == "Unit" => true,
             _ => true,
         }
     }
@@ -724,11 +723,6 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } => self.generate_if_statement(condition, then_block, else_block),
             Statement::Match { value, arms, .. } => {
-                if crate::debug_env::enabled("WJ_DEBUG_FIND_PATTERN") {
-                    if let Expression::MethodCall { method, .. } = value {
-                        if method == "find" {}
-                    }
-                }
                 let generated = self.generate_match_statement(value, arms);
                 // if-without-else / loop bodies are void (`()`). A value-producing
                 // `match` that unifies with the function return type must be an
