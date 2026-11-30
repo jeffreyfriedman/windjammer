@@ -731,11 +731,29 @@ impl Lo<'_, '_> {
             }
             _ => return None,
         };
+        self.f32ops |= ty == Ty::Flt(FloatTy::F32);
         Some(Val::of(self.from_bits(r, ty), ty))
+    }
+
+    /// The bits a store of `x` leaves in `row`'s cell: `x`'s own, except an open literal stored into an f32 field, which
+    /// the walker's `retag` rounds to f32 (`n as f32 as f64`; docs/design/interp-soundness/f32-rows.md). An f32 value is
+    /// stored as it is: the walker does not round it either.
+    fn row_cell(&mut self, row: &Row, x: Val, bits: V) -> V {
+        if row.ty != Ty::Flt(FloatTy::F32) {
+            return bits;
+        }
+        self.f32ops = true;
+        // test-only mutant `f32rowlit` (debug builds): the literal's f64 bits go into the cell unrounded
+        if x.ty == Ty::Flt(FloatTy::Lit) && !mutant(self.it, "f32rowlit") {
+            let r = self.round32(x.v);
+            return self.to_bits(r, row.ty);
+        }
+        bits
     }
 
     /// `=` (the helper `retag`s) of `x` into a target.
     fn store(&mut self, t: &Target, x: Val) -> Option<()> {
+        self.f32ops |= x.ty == Ty::Flt(FloatTy::F32);
         let bits = self.to_bits(x.v, x.ty);
         let xt = self.k(code(x.ty));
         match t {
@@ -754,7 +772,10 @@ impl Lo<'_, '_> {
                     lo.call("index_field_set", rt::index_field_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], bits, xt], false, true);
                 };
                 match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var }) {
-                    Some(row) if self.row_store_ok(&row, x.ty) => self.row_store(&row, i, bits, helper)?,
+                    Some(row) if self.row_store_ok(&row, x.ty) => {
+                        let cell = self.row_cell(&row, x, bits);
+                        self.row_store(&row, i, cell, helper)?
+                    }
                     _ => helper(self),
                 }
             }
