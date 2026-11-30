@@ -7,7 +7,7 @@
 use super::kinds::{Shape, Ty};
 use super::lower::{Bind, HIdx, HRow, Lo, Mode, S};
 use super::lower_rows::Row;
-use super::rows::{self, row_key, RowView, ROWS};
+use super::rows::{self, row_key, RowPlan, RowView, ROWS};
 use super::rt;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags, Value as V};
@@ -89,7 +89,7 @@ impl Lo<'_, '_> {
             .iter()
             .map(|(slot, shape)| {
                 let idx = self.row_shape(*slot, shape);
-                let shape_at = &*self.row_shapes[idx].1 as *const Shape as i64;
+                let shape_at = &*self.row_shapes[idx].1 as *const RowPlan as i64;
                 (*slot, idx, shape_at, rt::ROW_AT + (*slot % ROWS * std::mem::size_of::<RowView>()) as i32)
             })
             .collect();
@@ -190,7 +190,7 @@ impl Lo<'_, '_> {
             self.b.ins().brif(bad, no, &[], yes, &[]);
             self.b.switch_to_block(yes);
             self.b.seal_block(yes);
-            let k = self.b.ins().imul_imm(v, 8);
+            let k = self.b.ins().imul_imm(v, 8 * RowPlan::stride(&shape));
             let entry = self.b.ins().iadd(tbl, k);
             let fields = self.b.ins().load(types::I64, flags, entry, 0);
             self.b.def_var(out, fields);
@@ -209,13 +209,15 @@ impl Lo<'_, '_> {
 
     /// A row access in a fast copy: the preheader validated the view; the access checks the bound and loads the payload's address.
     pub(super) fn row_access_fast(&mut self, row: &Row, i: &super::lower::Val, fast: impl FnOnce(&mut Self, V) -> Option<V>) -> Option<V> {
-        let idx = self.row_shape(row.slot, row.shape);
+        let idx = self.row_plan(row);
         let Some((len, tbl)) = self.hrows.iter().find(|h| h.slot == row.slot && h.idx == idx).map(|h| (h.len, h.tbl)) else {
             self.broken = true;
             return None;
         };
         let flags = MemFlags::trusted();
-        let hoisted = row.index.map(|(v, _)| v).and_then(|v| self.hidx.iter().rev().find(|h| h.slot == row.slot && h.idx == idx && h.var == v)).map(|h| (h.bad, h.fields));
+        let (step, entry_off) = row.entry();
+        // a hoisted index holds the element's own field array: a nested row reads its table entry
+        let hoisted = row.index.filter(|_| row.nest.is_none()).map(|(v, _)| v).and_then(|v| self.hidx.iter().rev().find(|h| h.slot == row.slot && h.idx == idx && h.var == v)).map(|h| (h.bad, h.fields));
         let fields = match hoisted {
             Some((bad, fields)) => {
                 self.bail_if(bad);
@@ -225,9 +227,9 @@ impl Lo<'_, '_> {
                 // unsigned: a negative index is out of bounds
                 let oob = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i.v, len);
                 self.bail_if(oob);
-                let k = self.b.ins().imul_imm(i.v, 8);
+                let k = self.b.ins().imul_imm(i.v, step);
                 let entry = self.b.ins().iadd(tbl, k);
-                self.b.ins().load(types::I64, flags, entry, 0)
+                self.b.ins().load(types::I64, flags, entry, entry_off)
             }
         };
         let lay = rows::layout();

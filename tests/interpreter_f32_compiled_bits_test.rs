@@ -126,9 +126,20 @@ fn nested_struct_fields_are_read_and_written_through_row_views() {
     let src = std::fs::read_to_string(&p).unwrap();
     let marked: Vec<usize> = src.lines().enumerate().filter(|(_, l)| l.ends_with("// in place")).map(|(i, _)| i + 1).collect();
     assert!(marked.len() >= 6, "the `in place` loops are missing");
+    // every `[jit]` verdict of the file: (line, compiled). A marked loop has its own verdict, or is part of the unit
+    // (a whole function body, an enclosing loop) whose verdict is the nearest one above it
+    let verdicts: Vec<(usize, bool)> = report
+        .lines()
+        .filter(|l| l.starts_with("[jit] "))
+        .filter_map(|l| {
+            let rest = l.split("f32_nested_rows.wj:").nth(1)?;
+            let (n, what) = rest.split_once(": ")?;
+            Some((n.parse().ok()?, what == "compiled"))
+        })
+        .collect();
     for line in marked {
-        let verdict = format!("f32_nested_rows.wj:{line}: compiled");
-        assert!(report.lines().any(|l| l.starts_with("[jit] loop") && l.ends_with(&verdict)), "the loop at line {line} is not machine code\n{report}");
+        let unit = verdicts.iter().filter(|(n, _)| *n <= line).max_by_key(|(n, _)| *n);
+        assert!(matches!(unit, Some((_, true))), "the loop at line {line} is not machine code\n{report}");
     }
     assert!(counter(&report, "[fast] ", "nestview") > 0, "no row view with a nested path was built\n{report}");
     assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted a nested row view\n{report}");
