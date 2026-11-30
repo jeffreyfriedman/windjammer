@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "5c5ef68b9dcb",
- "generated_epoch": 1795658217,
+ "commit": "ad491e830218",
+ "generated_epoch": 1796002027,
  "max_age_days": 8.0,
- "green": 11,
+ "green": 25,
  "amber": 7,
- "red": 7,
+ "red": 11,
  "stale": 4,
- "missing": 20,
+ "missing": 2,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -102,10 +102,10 @@
    "green": 0.0,
    "amber": 0.0,
    "source": "results explain-counts.json",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/explain-counts.json (written by the PC verification flow)"
+   "status": "GREEN",
+   "note": "live 18 vs ratchet 19; results/explain-counts.json, 3.86 days old"
   },
   {
    "id": "heuristic_surface",
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 20.7 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -284,10 +284,10 @@
    "green": 4.5,
    "amber": 8.0,
    "source": "results build-meter.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/build-meter.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 2.3392857142857144,
+   "status": "GREEN",
+   "note": "n200_rss_mb/n50_rss_mb; results/build-meter.json, 3.86 days old"
   },
   {
    "id": "build_wall_growth",
@@ -298,10 +298,10 @@
    "green": 4.5,
    "amber": 8.0,
    "source": "results build-meter.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/build-meter.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 8.227272727272727,
+   "status": "RED",
+   "note": "n200_wall_s/n50_wall_s; results/build-meter.json, 3.86 days old"
   },
   {
    "id": "build_rss_n200_mb",
@@ -312,10 +312,10 @@
    "green": 4096.0,
    "amber": 6144.0,
    "source": "results build-meter.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/build-meter.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 131.0,
+   "status": "GREEN",
+   "note": "results/build-meter.json, 3.86 days old"
   },
   {
    "id": "build_wall_n200_s",
@@ -326,10 +326,10 @@
    "green": 120.0,
    "amber": 600.0,
    "source": "results build-meter.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/build-meter.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 18.1,
+   "status": "GREEN",
+   "note": "results/build-meter.json, 3.86 days old"
   },
   {
    "id": "engine_rss_mb",
@@ -340,10 +340,10 @@
    "green": 4096.0,
    "amber": 6144.0,
    "source": "results engine-transpile.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/engine-transpile.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 947.0,
+   "status": "GREEN",
+   "note": "results/engine-transpile.json, 3.85 days old"
   },
   {
    "id": "engine_wall_s",
@@ -354,10 +354,10 @@
    "green": 300.0,
    "amber": 900.0,
    "source": "results engine-transpile.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/engine-transpile.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 178.0,
+   "status": "GREEN",
+   "note": "results/engine-transpile.json, 3.85 days old"
   },
   {
    "id": "agent_cost_ratio",
@@ -368,10 +368,10 @@
    "green": 1.0,
    "amber": 1.5,
    "source": "results pilot7.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/pilot7.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 1.7232635060639472,
+   "status": "RED",
+   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json, 3.86 days old"
   },
   {
    "id": "agent_pass_rate",
@@ -382,10 +382,10 @@
    "green": 0.9,
    "amber": 0.7,
    "source": "results pilot7.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/pilot7.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 0.975,
+   "status": "GREEN",
+   "note": "results/pilot7.json, 3.86 days old"
   },
   {
    "id": "agent_token_ratio",
@@ -424,10 +424,10 @@
    "green": 0.0,
    "amber": 2.0,
    "source": "results pilot7.json",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/pilot7.json (written by the PC verification flow)"
+   "status": "GREEN",
+   "note": "9 of 9 verify; results/pilot7.json, 3.86 days old"
   },
   {
    "id": "engine_native_errors",
@@ -438,10 +438,10 @@
    "green": 0.0,
    "amber": 50.0,
    "source": "results targets.json",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/targets.json (written by the PC verification flow)"
+   "status": "GREEN",
+   "note": "results/targets.json, 3.85 days old"
   },
   {
    "id": "web_stage",
@@ -455,7 +455,7 @@
    "state": "missing",
    "value": 0.0,
    "status": "MISSING",
-   "note": "missing: results/targets.json (written by the PC verification flow)"
+   "note": "results key web_stage absent"
   },
   {
    "id": "playground_parity_failures",
@@ -469,7 +469,7 @@
    "state": "missing",
    "value": 0.0,
    "status": "MISSING",
-   "note": "missing: results/targets.json (written by the PC verification flow)"
+   "note": "results key playground_parity_failures absent"
   },
   {
    "id": "eco_packages",
@@ -508,10 +508,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results ecosystem.json",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/ecosystem.json (written by the PC verification flow)"
+   "status": "GREEN",
+   "note": "70 of 70 pass; results/ecosystem.json, 3.86 days old"
   },
   {
    "id": "orphan_tests",
@@ -522,10 +522,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results docs.json",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/docs.json (written by the PC verification flow)"
+   "status": "GREEN",
+   "note": "results/docs.json, 3.86 days old"
   },
   {
    "id": "book_pages",
@@ -564,10 +564,10 @@
    "green": 0.0,
    "amber": 5.0,
    "source": "results docs.json",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/docs.json (written by the PC verification flow)"
+   "status": "GREEN",
+   "note": "results/docs.json, 3.86 days old"
   },
   {
    "id": "roadmap_open_gaps",
@@ -592,10 +592,10 @@
    "green": 0.0,
    "amber": 20.0,
    "source": "results fmt.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/fmt.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 924.0,
+   "status": "RED",
+   "note": "results/fmt.json, 3.86 days old"
   },
   {
    "id": "hygiene_allowlist",
@@ -637,7 +637,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "checked: compiler, eco-current"
+   "note": "checked: compiler, windjammer-ecosystem"
   },
   {
    "id": "large_files",
@@ -662,10 +662,10 @@
    "green": 7.0,
    "amber": 14.0,
    "source": "results suite.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/suite.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 3.857037037037037,
+   "status": "GREEN",
+   "note": "full suite at 6a86387f94e3"
   },
   {
    "id": "suite_commits_behind",
@@ -676,10 +676,10 @@
    "green": 20.0,
    "amber": 100.0,
    "source": "results suite.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/suite.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 13.0,
+   "status": "GREEN",
+   "note": "6a86387f94e3 .. HEAD"
   },
   {
    "id": "suite_new_failures",
@@ -690,10 +690,10 @@
    "green": 0.0,
    "amber": 0.0,
    "source": "results suite.json",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "missing: results/suite.json (written by the PC verification flow)"
+   "state": "ok",
+   "value": 29.0,
+   "status": "RED",
+   "note": "results/suite.json, 3.86 days old"
   }
  ]
 }
