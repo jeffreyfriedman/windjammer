@@ -48,6 +48,11 @@ pub(crate) struct Shape {
     pub(crate) name: Rc<str>,
     pub(crate) fields: Vec<(Rc<str>, Option<Ty>)>,
     pub(crate) copy: bool,
+    /// The fields that held a struct (no destructor identity), in field order: (field index, that struct's shape).
+    /// One level: a nested shape has none of its own (docs/design/interp-soundness/nested-rows.md).
+    pub(crate) nested: Vec<(usize, Shape)>,
+    /// Every field has a scalar type (so none is nested).
+    pub(crate) scalars: bool,
 }
 
 /// Two names are the same text; the values of one program share their name strings, so the pointer test
@@ -63,18 +68,40 @@ impl PartialEq for Shape {
             && self.copy == o.copy
             && self.fields.len() == o.fields.len()
             && self.fields.iter().zip(&o.fields).all(|((n, t), (m, u))| t == u && same_name(n, m))
+            && self.nested == o.nested
     }
+}
+
+/// The struct's own name, `Copy` flag and fields are the shape's (its nested structs aside).
+#[inline(always)]
+fn flat_is(s: &crate::interpreter::value::StructVal, sh: &Shape) -> bool {
+    s.copy == sh.copy
+        && s.fields.len() == sh.fields.len()
+        && same_name(&s.name, &sh.name)
+        && s.fields.iter().zip(&sh.fields).all(|((n, x), (m, t))| ty_of(x) == *t && same_name(n, m))
+}
+
+/// The struct-valued fields of `s` are exactly the shape's nested ones, each of its shape.
+fn nested_is(s: &crate::interpreter::value::StructVal, sh: &Shape) -> bool {
+    let mut k = 0;
+    for (i, (_, x)) in s.fields.iter().enumerate() {
+        if let Value::Struct(n) = x {
+            if n.uid == 0 {
+                match sh.nested.get(k) {
+                    Some((h, inner)) if *h == i && flat_is(n, inner) => k += 1,
+                    _ => return false,
+                }
+            }
+        }
+    }
+    k == sh.nested.len()
 }
 
 /// `shape(v) == Some(sh)`, without building the shape.
 pub(crate) fn shape_is(v: &Value, sh: &Shape) -> bool {
     match v {
-        Value::Struct(s) => {
-            s.copy == sh.copy
-                && s.fields.len() == sh.fields.len()
-                && same_name(&s.name, &sh.name)
-                && s.fields.iter().zip(&sh.fields).all(|((n, x), (m, t))| ty_of(x) == *t && same_name(n, m))
-        }
+        // a shape of scalars: every field held its scalar type, so none is a struct
+        Value::Struct(s) => flat_is(s, sh) && (sh.scalars || nested_is(s, sh)),
         _ => false,
     }
 }
@@ -115,6 +142,15 @@ impl Shape {
     pub(crate) fn field(&self, name: &str) -> Option<(usize, Ty)> {
         let i = self.fields.iter().position(|(n, _)| &**n == name)?;
         Some((i, self.fields[i].1?))
+    }
+
+    /// `outer.leaf` where `outer` is a nested struct field: its position in `nested`, and the leaf's position and
+    /// scalar type in the nested shape.
+    pub(crate) fn nested_field(&self, outer: &str, leaf: &str) -> Option<(usize, usize, Ty)> {
+        let i = self.fields.iter().position(|(n, _)| &**n == outer)?;
+        let j = self.nested.iter().position(|(h, _)| *h == i)?;
+        let (hint, ty) = self.nested[j].1.field(leaf)?;
+        Some((j, hint, ty))
     }
 }
 
@@ -241,9 +277,29 @@ fn map_elem(m: &crate::interpreter::kmap::KMap) -> Elem {
 
 fn shape(v: &Value) -> Option<Shape> {
     match v {
-        Value::Struct(s) => Some(Shape { name: s.name.clone(), fields: s.fields.iter().map(|(n, v)| (n.clone(), ty_of(v))).collect(), copy: s.copy }),
+        Value::Struct(s) => Some(shape_of(s, true)),
         _ => None,
     }
+}
+
+fn shape_of(s: &crate::interpreter::value::StructVal, nest: bool) -> Shape {
+    let mut scalars = true;
+    let fields = s
+        .fields
+        .iter()
+        .map(|(n, v)| {
+            let t = ty_of(v);
+            scalars &= t.is_some();
+            (n.clone(), t)
+        })
+        .collect();
+    let nested = |(i, (_, x)): (usize, &(Rc<str>, Value))| match x {
+        Value::Struct(n) if n.uid == 0 => Some((i, shape_of(n, false))),
+        _ => None,
+    };
+    // a struct of scalars has no nested ones: nothing more to look at
+    let nested = if nest && !scalars { s.fields.iter().enumerate().filter_map(nested).collect() } else { Vec::new() };
+    Shape { name: s.name.clone(), fields, copy: s.copy, nested, scalars }
 }
 
 /// A struct held directly, all of whose fields are scalars (and no destructor identity).

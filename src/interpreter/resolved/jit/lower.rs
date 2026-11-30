@@ -143,7 +143,7 @@ pub(super) struct HIdx {
 // index_set is deliberately absent and adding it is an EQUIVALENT mutant (docs/design/interp-soundness/hoist.md 7): whole-element stores
 // are closure-run statements (run_stmt, the disqualified case), and the stores that do call it (narrow-scalar and packed
 // slow paths) only clear row keys (tables stay allocated) of vecs that are never row vecs, so a hoisted loop stays valid.
-pub(super) const SAFE_CALLS: [&str; 9] = ["index_get", "index_field_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build"];
+pub(super) const SAFE_CALLS: [&str; 10] = ["index_get", "index_field_get", "index_nested_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build"];
 
 pub(crate) struct Plan {
     /// Scalars read from their slots at entry: (spill buffer index, slot, type).
@@ -160,7 +160,7 @@ pub(crate) struct Plan {
     pub(crate) stmts: Vec<StmtRun>,
     pub(crate) nbuf: usize,
     /// The shapes row views are built for (`rows.rs`; machine code passes their addresses).
-    pub(crate) row_shapes: Vec<Box<Shape>>,
+    pub(crate) row_shapes: Vec<Box<super::rows::RowPlan>>,
 }
 
 #[derive(Clone)]
@@ -235,7 +235,7 @@ pub(super) struct Lo<'a, 'i> {
     /// Statements lowered to machine code (`stmts` holds those run by their closure code).
     pub(super) natives: usize,
     /// Row view shapes (`Plan::row_shapes`) with the slot each is for.
-    pub(super) row_shapes: Vec<(usize, Box<Shape>)>,
+    pub(super) row_shapes: Vec<(usize, Box<super::rows::RowPlan>)>,
     pub(super) mode: Mode,
     pub(super) info: Info,
     /// Analyze: the statement loops being lowered (their `Info` keys), innermost last.
