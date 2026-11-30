@@ -46,7 +46,7 @@ fn sum(v: Vec<E>) -> f32 {
 }
 
 fn step(v: &mut Vec<E>, dt: f32) {
-    for mut p in v {
+    for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
     }
@@ -81,7 +81,7 @@ fn pairs(v: Vec<E>) -> f32 {
 }
 
 fn tick(w: World, dt: f32) {
-    for mut e in w.items {
+    for e in mut w.items {
         e.pos.x += e.vel.x * dt
         e.hp = e.hp * 0.99
     }
@@ -105,7 +105,7 @@ fn main() {
     let mut w = make(10)
     let mut round = 0
     while round < 6 {
-        for mut q in w {
+        for q in mut w {
             q.hp = q.hp * 0.5
             if q.id == 3 {
                 continue
@@ -149,7 +149,7 @@ fn main() {
         k += 1
     }
     let mut n = 0
-    for mut q in sh {
+    for q in mut sh {
         n += 1
         q.pos.x += n as f32
         q.vel.y = q.vel.y * 0.5
