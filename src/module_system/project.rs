@@ -11,6 +11,8 @@
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST: &str = "wj.toml";
+/// The package layout's source directory (`<package>/src`), beside the manifest.
+pub const PACKAGE_SOURCE_DIR: &str = "src";
 
 /// One runnable binary of a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +120,55 @@ pub fn source_root_for(entry: &Path, project_root: Option<&Path>) -> PathBuf {
     crate::project_paths::find_source_root(entry)
         .map(Path::to_path_buf)
         .unwrap_or(parent)
+}
+
+/// Whether `entry` is the crate root of its own module tree: a `main.wj` / `lib.wj`, or a binary the project
+/// declares (`bin_targets`). Any other file given to `wj run` / `wj build` is a script.
+pub fn is_crate_root_entry(entry: &Path) -> bool {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    entry.file_name().is_some_and(|n| n == "main.wj" || n == "lib.wj")
+        || find_manifest_dir(entry).is_some_and(|r| bin_targets(&r).iter().any(|b| canon(&b.entry) == canon(entry)))
+}
+
+/// The directories a script's `use crate::name` / `mod name` modules are looked up in, in order: the script's own
+/// directory, then the package it belongs to (the directory of the nearest `wj.toml` above it) and that package's
+/// source directory. A script does not own its directory, so a runner or a tool kept anywhere in a package imports
+/// the package's modules; where the script lives or what its folder is called never changes the result.
+/// The one rule for interpreted runs (`interpreter::project::script_sources`) and compiled builds
+/// (`compiler::lone_script_modules`).
+pub fn script_module_roots(entry: &Path) -> Vec<PathBuf> {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let mut roots = vec![entry_dir(entry)];
+    if let Some(package) = find_manifest_dir(entry) {
+        for r in [package.clone(), package.join(PACKAGE_SOURCE_DIR)] {
+            if !roots.iter().any(|x| canon(x) == canon(&r)) {
+                roots.push(r);
+            }
+        }
+    }
+    roots
+}
+
+/// The directories the modules of the build or run whose entry is `entry` are looked up in: a crate root owns its
+/// directory; a script also reaches its package ([`script_module_roots`]).
+pub fn entry_module_roots(entry: &Path) -> Vec<PathBuf> {
+    if is_crate_root_entry(entry) {
+        return vec![entry_dir(entry)];
+    }
+    script_module_roots(entry)
+}
+
+/// The directory holding the file `entry` (`.` for a bare file name, whose `parent()` is the empty path).
+fn entry_dir(entry: &Path) -> PathBuf {
+    match entry.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// The file of the top-level module `name` in `root`: `name.wj` or `name/mod.wj`.
+pub fn module_file_in(root: &Path, name: &str) -> Option<PathBuf> {
+    [root.join(format!("{name}.wj")), root.join(name).join("mod.wj")].into_iter().find(|p| p.is_file())
 }
 
 /// Resolve what `wj run [PATH] [--bin NAME]` should execute.
