@@ -1,0 +1,4 @@
+pub fn push2(buf: Vec<u8>, v: int) {
+    buf.push((v & 255) as u8)
+    buf.push(((v >> 8) & 255) as u8)
+}
