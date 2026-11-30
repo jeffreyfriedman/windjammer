@@ -100,11 +100,11 @@ impl<'ast> CodeGenerator<'ast> {
                 continue;
             }
             // `@json(...)` is Windjammer's surface; its Rust form is chosen below (ADR-0027).
-            if decorator.name == "json" {
+            if decorator.is(DecoratorKind::Json) {
                 continue;
             }
 
-            if decorator.name == "command" {
+            if decorator.is(DecoratorKind::Command) {
                 // Special handling for @command decorator - generates clap attributes
                 // @command(name: "app", about: "Description") -> #[derive(Parser)] + #[command(...)]
                 output.push_str("#[derive(Parser)]\n");
@@ -122,7 +122,7 @@ impl<'ast> CodeGenerator<'ast> {
                     output.push_str(")]\n");
                 }
                 continue;
-            } else if decorator.name == "auto" {
+            } else if decorator.is(DecoratorKind::Auto) {
                 // Special handling for @auto decorator
                 let traits = if decorator.arguments.is_empty() {
                     // Smart inference: no arguments, so infer traits based on field types
@@ -153,7 +153,7 @@ impl<'ast> CodeGenerator<'ast> {
                         // Note: partial_eq_types is already populated in pre-pass, no need to insert here
                     }
                 }
-            } else if decorator.name == "derive" {
+            } else if decorator.is(DecoratorKind::Derive) {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
                 let mut traits = Vec::new();
                 for (_key, expr) in &decorator.arguments {
@@ -202,7 +202,7 @@ impl<'ast> CodeGenerator<'ast> {
         let has_derive_decorator = s
             .decorators
             .iter()
-            .any(|d| d.name == "auto" || d.name == "derive");
+            .any(|d| d.is(DecoratorKind::Auto) || d.is(DecoratorKind::Derive));
         if !has_derive_decorator {
             let inferred_traits = self.infer_derivable_traits(s);
             if !inferred_traits.is_empty() {
@@ -276,9 +276,9 @@ impl<'ast> CodeGenerator<'ast> {
                     output.push_str(&format!("    #[serde(rename = {:?})]\n", wire));
                 }
             }
-            for decorator in field.decorators.iter().filter(|d| d.name != "json") {
+            for decorator in field.decorators.iter().filter(|d| !d.is(DecoratorKind::Json)) {
                 // Handle @arg decorator specially - it's a clap field attribute
-                if decorator.name == "arg" {
+                if decorator.is(DecoratorKind::Arg) {
                     output.push_str("    #[arg(");
                     let args: Vec<String> = decorator
                         .arguments
@@ -877,7 +877,7 @@ impl<'ast> CodeGenerator<'ast> {
         let has_wasm_export = impl_block
             .decorators
             .iter()
-            .any(|d| d.name == "export" || d.name == "wasm_bindgen");
+            .any(|d| d.is(DecoratorKind::Export) || d.is(DecoratorKind::WasmBindgen));
 
         output.push_str(&self.impl_decorator_attributes(impl_block));
 

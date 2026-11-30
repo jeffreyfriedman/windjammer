@@ -528,18 +528,18 @@ impl CodeGenerator<'_> {
         let has_auto_or_derive = s
             .decorators
             .iter()
-            .any(|d| d.name == "auto" || d.name == "derive");
+            .any(|d| d.is(DecoratorKind::Auto) || d.is(DecoratorKind::Derive));
 
         let mut saw_partial_eq = false;
         for d in &s.decorators {
-            if d.name == "derive" {
+            if d.is(DecoratorKind::Derive) {
                 if Self::decorator_identifier_traits(d)
                     .iter()
                     .any(|t| t == "PartialEq")
                 {
                     saw_partial_eq = true;
                 }
-            } else if d.name == "auto" {
+            } else if d.is(DecoratorKind::Auto) {
                 let traits = if d.arguments.is_empty() {
                     self.infer_derivable_traits(s)
                 } else {
