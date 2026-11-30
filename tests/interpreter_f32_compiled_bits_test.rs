@@ -147,4 +147,29 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("f32rowlit", "tests/engine_parity/jit_f32_row_open_literals.wj"),
     ("rowshared", "tests/f32_parity/f32_row_views.wj"),
     ("rowstale", "tests/f32_parity/f32_row_views.wj"),
+    // loads of f32 cells marked known rounded (`docs/design/interp-soundness/f32-cell-rounded.md`): a view over an
+    // unrounded cell, the helper's value trusted, an unrounded value stored through a view, an f64 cell marked too
+    ("f32cellfill", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    ("f32cellslow", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    ("f32cellstore", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    ("f32cellf64", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
 ];
+
+/// Loads of f32 cells are used as f32 operands without a second rounding
+/// (`docs/design/interp-soundness/f32-cell-rounded.md`): units of `f32_cell_rounded.wj` are compiled with such loads,
+/// through hoisted views. `jit_f32_cell_unrounded.wj` holds an f32-tagged value that is not an f32 in a cell: the
+/// engines agree on it (the engine-parity corpus), and no view may make its loops silent about it.
+#[test]
+fn f32_cell_loads_are_known_rounded_operands() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let p = root.join("tests/f32_parity/f32_cell_rounded.wj");
+    let (_, report) = eager_report(&p, None);
+    assert!(counter(&report, "[fast] ", "f32cellround") > 0, "no unit used an f32 cell as a known rounded operand\n{report}");
+    assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted an f32 row view\n{report}");
+    let p = root.join("tests/engine_parity/jit_f32_cell_unrounded.wj");
+    let walker = interpreted(&p, "walker", None);
+    let (eager, report) = eager_report(&p, None);
+    assert_eq!(eager, walker, "an unrounded f32 cell reached a load that trusts it\n{report}");
+    assert_eq!(interpreted(&p, "resolved", None), walker);
+    assert!(counter(&report, "[fast] ", "f32cellround") > 0, "the program's loops were not compiled with trusted loads\n{report}");
+}
