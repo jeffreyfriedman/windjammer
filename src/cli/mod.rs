@@ -5,6 +5,7 @@
 pub mod add;
 pub mod clean_generated;
 pub mod agent_wrap;
+pub mod stdin_diagnostics;
 pub mod stdin_text;
 pub mod build;
 pub mod build_caps;

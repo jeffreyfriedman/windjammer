@@ -182,10 +182,10 @@ digraph deps {
   "cli" -> "check" [label="37"];
   "cli" -> "codegen" [label="7"];
   "cli" -> "compiler" [label="5"];
-  "cli" -> "compiler_config" [label="6"];
+  "cli" -> "compiler_config" [label="7"];
   "cli" -> "config" [label="4"];
   "cli" -> "debug_env" [label="7"];
-  "cli" -> "diagnostics" [label="45"];
+  "cli" -> "diagnostics" [label="47"];
   "cli" -> "ejector" [label="2"];
   "cli" -> "embedded_assets" [label="4"];
   "cli" -> "error_mapper" [label="8"];
@@ -194,7 +194,7 @@ digraph deps {
   "cli" -> "intrinsics" [label="4"];
   "cli" -> "ir" [label="7"];
   "cli" -> "lexer" [label="5"];
-  "cli" -> "linter" [label="7"];
+  "cli" -> "linter" [label="9"];
   "cli" -> "mem_report" [label="1"];
   "cli" -> "metadata" [label="1"];
   "cli" -> "module_system" [label="14"];
@@ -205,7 +205,7 @@ digraph deps {
   "cli" -> "source_map" [label="6"];
   "cli" -> "stdlib_surface" [label="1"];
   "cli" -> "test_runner" [label="1"];
-  "cli" -> "toolchain" [label="4"];
+  "cli" -> "toolchain" [label="5"];
   "cli" -> "wjsl" [label="1"];
   "cli_commands" -> "build_utils" [label="1"];
   "cli_commands" -> "cargo_integration" [label="1"];
@@ -395,8 +395,8 @@ digraph deps {
   "linter" -> "compiler_config" [label="1"];
   "linter" -> "error" [label="3"];
   "linter" -> "intrinsics" [label="1",color=red,fontcolor=red];
-  "linter" -> "lexer" [label="6"];
-  "linter" -> "parser" [label="34"];
+  "linter" -> "lexer" [label="7"];
+  "linter" -> "parser" [label="35"];
   "linter" -> "source_map" [label="5"];
   "linter" -> "type_classification" [label="1"];
   "metadata" -> "analyzer" [label="38"];
