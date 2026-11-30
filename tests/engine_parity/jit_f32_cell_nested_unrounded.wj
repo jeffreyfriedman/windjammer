@@ -1,0 +1,85 @@
+// f32-typed values that are not f32s (`f32::from(16777217)`; a signalling NaN from `from_bits`) held in cells of a
+// vector of structs with a nested struct: the element's own f32 cell (a view over it must not be built, or must not
+// be trusted as a rounded operand: docs/design/interp-soundness/f32-cell-rounded.md) and the nested struct's f32 cell
+// (read through a nested view, never taken as known rounded: nested-rows.md). An f32 operation rounds its operands,
+// so `cell - 16777216.0` is 0 for the wide value. Engines only, like jit_f32_cell_unrounded.wj.
+struct In {
+    k: f32,
+    m: int,
+}
+
+struct Out {
+    x: f32,
+    g: In,
+    n: int,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn main() {
+    let wide = f32::from(16777217)
+    let big = f32::from_bits(u(0x4b800000))
+    let snan = f32::from_bits(u(0x7fa00000))
+    let zero = f32::from_bits(u(0))
+    println("${(wide as f64).to_bits():016x} ${(snan as f64).to_bits():016x}")
+
+    // A: the element's own cell is unrounded before the loop starts
+    let mut os = Vec::new()
+    let mut n = 0
+    while n < 8 {
+        os.push(Out { x: big, g: In { k: big, m: n }, n: n })
+        n += 1
+    }
+    os[3].x = wide
+    let mut t = zero
+    let mut i = 0
+    while i < 8 {
+        t = t + (os[i].x - 16777216.0) + (os[i].g.k - 16777216.0)
+        os[i].n += os[i].g.m
+        i += 1
+    }
+    println("${t.to_bits():08x} ${(os[3].x as f64).to_bits():016x}")
+
+    // B: the nested cell is unrounded before the loop starts
+    let mut ps = Vec::new()
+    n = 0
+    while n < 8 {
+        ps.push(Out { x: big, g: In { k: big, m: n }, n: n })
+        n += 1
+    }
+    ps[5].g.k = wide
+    let mut s = zero
+    let mut j = 0
+    while j < 8 {
+        s = s + (ps[j].x - 16777216.0) + (ps[j].g.k - 16777216.0)
+        ps[j].n += ps[j].g.m
+        j += 1
+    }
+    println("${s.to_bits():08x} ${(ps[5].g.k as f64).to_bits():016x}")
+
+    // C: the loop stores the unrounded locals into the element's cell and the nested cell, then reads them
+    let mut qs = Vec::new()
+    n = 0
+    while n < 8 {
+        qs.push(Out { x: big, g: In { k: big, m: n }, n: n })
+        n += 1
+    }
+    let mut r = zero
+    let mut q = 0
+    while q < 8 {
+        r = r + (qs[q].x - 16777216.0) + (qs[q].g.k - 16777216.0)
+        if q % 2 == 0 {
+            qs[q].x = wide
+            qs[q].g.k = snan
+        } else {
+            qs[q].x = snan
+            qs[q].g.k = wide
+        }
+        r = r + (qs[q].x - 16777216.0) + (qs[q].g.k - 16777216.0)
+        qs[q].n += qs[q].g.m
+        q += 1
+    }
+    println("${r.to_bits():08x} ${(qs[4].x as f64).to_bits():016x} ${(qs[5].g.k as f64).to_bits():016x}")
+}
