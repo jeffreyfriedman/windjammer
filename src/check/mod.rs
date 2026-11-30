@@ -3,6 +3,7 @@
 
 mod ambient;
 mod cache;
+mod dep_imports;
 mod dep_sources;
 pub mod durable_sites;
 pub mod effects;

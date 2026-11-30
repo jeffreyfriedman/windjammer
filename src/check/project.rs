@@ -404,6 +404,20 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
             out.push(d.with_help("check the path, or create / declare the module"));
         }
     }
+    // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)
+    // (the dependency sources are read only when an import names a declared dependency)
+    let declared = manifest_deps(root);
+    let names_dependency = r.collected.modules.values().flat_map(|s| &s.uses).any(|u| u.segments.len() > 1 && declared.contains(&u.segments[0]));
+    if let Some(dir) = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf)).filter(|_| names_dependency) {
+        let deps = super::dep_sources::load(&dir);
+        for m in super::dep_imports::missing_items(&r, &deps) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            if let Some(sp) = span_for(&m.decl.location, &m.missing) {
+                d = d.at(sp.with_label(format!("not declared in `{}`", m.within)));
+            }
+            out.push(d.with_help(m.help()));
+        }
+    }
 }
 
 /// Input: this file and the stdlib only (see `file_cache.rs`); keep it that way or key the memo on the new input.
