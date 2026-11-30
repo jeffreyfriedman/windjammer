@@ -1,0 +1,3 @@
+pub fn draw(s: string) {
+    println("{}", s)
+}
