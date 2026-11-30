@@ -142,4 +142,5 @@ without the marking.
 - Counter `f32cellround` on both programs in `tests/interpreter_fast_paths_test.rs`, with its off switch.
 - Mutants (debug builds, `WJ_JIT_MUTANT`, table `F32_MUTANTS` in `tests/interpreter_f32_compiled_bits_test.rs`), all
   killed by `jit_f32_cell_unrounded.wj`: `f32cellfill` and `f32cellslow` change part A, `f32cellstore` part B,
-  `f32cellf64` part C.
+  `f32cellf64` part C. `nestcellfill` leaves the requirement out of `fill_nested` only (the view of a shape with
+  nested structs) and is killed by part A of `tests/engine_parity/jit_f32_cell_nested_unrounded.wj`.
