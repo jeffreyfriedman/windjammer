@@ -1,4 +1,5 @@
 use crate::math::Vec3;
+mod math;
 #[derive(Debug, Clone, PartialEq, Default)]
 
 struct Path {
