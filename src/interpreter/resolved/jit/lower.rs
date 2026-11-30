@@ -298,7 +298,8 @@ pub(crate) fn lower(
     refs: &[(&'static str, usize, Class)],
     ptr: CTy,
 ) -> Result<Plan, String> {
-    let versioning = !it.fast_off("hoist");
+    // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
+    let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
     let mode = if versioning { Mode::Analyze } else { Mode::Plain };
     let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new())?;
