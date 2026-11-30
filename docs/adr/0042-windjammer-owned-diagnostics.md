@@ -1,10 +1,10 @@
 ---
-status: proposed
+status: accepted
 last_verified: c5f404e22
 ---
 # ADR-0042: Windjammer-owned diagnostics and run-time errors
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-11-30)
 - **Date:** 2026-11-30
 - **Related:** [ADR-0005](0005-error-strategy.md) (front-end checking vs rustc translation; this ADR fixes the
   contract its option C left open), [ADR-0036](0036-runtime-errors.md) (run-time reports; this ADR replaces the
@@ -274,8 +274,7 @@ gate.
 - Forbidden from then on: choosing a diagnostic from backend message text; a rustc code in human output; a run-time
   failure without a row in the run-time table.
 
-## Open questions
+## Decisions on the open questions (2026-11-30)
 
-1. Accept one code per run-time kind (new codes after `WJ0172`), or keep `WJ0170` for all of them with a `kind` field?
-   This ADR recommends one code per kind, so `wj explain` teaches each failure.
-2. Accept that `wj explain E0308` answers with a pointer to Windjammer codes and a non-zero exit status?
+1. One code per run-time kind (new codes after `WJ0172`), so `wj explain` teaches each failure.
+2. `wj explain E0308` (any rustc code) answers with a pointer to the matching Windjammer codes and exits non-zero.
