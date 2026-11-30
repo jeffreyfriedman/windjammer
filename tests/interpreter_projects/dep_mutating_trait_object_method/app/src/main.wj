@@ -1,0 +1,8 @@
+use reg_core::Registry
+use reg_cpu::register_cpu
+
+fn main() {
+    let mut reg = Registry::new()
+    register_cpu(reg)
+    println("registered=${reg.len()}")
+}
