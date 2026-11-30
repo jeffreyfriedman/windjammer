@@ -19,7 +19,6 @@ pub mod moves;
 pub mod locate;
 pub mod local_mut;
 mod project;
-pub(crate) use project::manifest_dependency_names;
 mod rust_calls;
 mod rust_surface_health;
 mod match_variants;
