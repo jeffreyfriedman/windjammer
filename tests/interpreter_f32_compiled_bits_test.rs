@@ -144,7 +144,7 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     // row views of f32 fields (`rows.rs`, `lower_rows.rs`): the cell's width, the rounding of a stored literal, the
     // unique-owner precondition of a view, and its clearing by a closure-run statement
     ("f32rowwidth", "tests/f32_parity/f32_row_views.wj"),
-    ("f32rowlit", "tests/f32_parity/f32_row_views.wj"),
+    ("f32rowlit", "tests/engine_parity/jit_f32_row_open_literals.wj"),
     ("rowshared", "tests/f32_parity/f32_row_views.wj"),
     ("rowstale", "tests/f32_parity/f32_row_views.wj"),
 ];
