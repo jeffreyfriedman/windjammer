@@ -13,7 +13,7 @@
 //!   items are references to the elements (`Interpreter::for_source`), so the variable is a boxed local;
 //! - by value: the collection as it was when the loop started.
 
-use super::compile::{block, scope_clear, scoped, slot_kind, store, Cx, Kind, E};
+use super::compile::{block, block_open, scope_clear, scoped, slot_kind, store, Cx, Kind, E};
 use super::expr::{self, X};
 use super::island;
 use super::osr::{self, BlockInfo, OsrSite};
@@ -50,14 +50,18 @@ fn loop_var(cx: &mut Cx, pattern: &'static Pattern<'static>, ty: Option<IntTy>, 
 fn var_and_open_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, body: &'static [S], boxed: bool) -> Option<(Option<usize>, Kind, Code, BlockInfo, Vec<(&'static str, usize)>)> {
     let slot = loop_var(cx, pattern, None, boxed).ok()?;
     let kind = slot_kind(cx, slot);
-    let code = cx.in_loop(|cx| block(cx, body));
+    let body_scope = cx.in_loop(|cx| block_open(cx, body));
     cx.reg.record_for(s, slot, BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) });
-    let scope = BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) };
+    let mut scope = BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) };
     // the locals the walker's scope holds when the turn's store fails: those visible at the loop, the variable, then
-    // the body's own (the body is not scoped here, so they sit in the variable's scope)
-    let names = cx.all_locals();
+    // the body's own (the walker's body shares the variable's scope: all are released after the store)
+    let mut names = cx.all_locals();
     cx.leave();
-    Some((slot, kind, code?, scope, names))
+    let (code, inner, info) = body_scope?;
+    scope.poison.extend(info.poison);
+    scope.clear.extend(info.clear);
+    names.extend(inner);
+    Some((slot, kind, code, scope, names))
 }
 
 /// The loop variable and the body (released per iteration as the walker's scope is), registered
