@@ -25,6 +25,9 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 module paths of a program, shared by the compiler, the resolver and the interpreter.
 `project::{resolve_run_target, bin_targets, find_manifest_dir}`: go-style `wj run` discovery (`wj.toml` upward,
 `--bin`, `cmd/<name>/main.wj`, `src/bin/<name>.wj`), shared by interpreted and compiled runs.
+`project::{entry_module_roots, script_module_roots, is_crate_root_entry}`: where a single-file run or build looks its
+modules up (a crate root owns its directory; a script also reaches its package), shared by the interpreter's
+`script_sources` and the compiler's `lone_script_modules`.
 
 ## Tests
 tests/module_declaration*_test.rs and inline tests.
