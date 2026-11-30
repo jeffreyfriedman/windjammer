@@ -8,6 +8,12 @@
 //!
 //! Like `--stdin-file`, the option is taken out of the command line and the same command runs again with the bytes as
 //! stdin, so both engines see exactly the same input.
+//!
+//! The option may be repeated: the program then runs once per value, in order, and each run's output is one block headed
+//! `=== input N ===` and closed by `=== input N: exit status K ===`; a last line lists every status and the exit status
+//! is the first non-zero one (0 when all runs pass). An agent checks every example in one call. A `--compiled` (or
+//! `--release`) run builds once and runs the binary once per input (`each_input`, `compiled_inputs`). One value prints
+//! exactly what it always did: no headers.
 
 use std::io::Write;
 
@@ -102,26 +108,151 @@ fn take(args: &[String], flag: &str) -> Option<(String, Vec<String>)> {
     Some((value, rest))
 }
 
-/// `--stdin-text` on the command line: the exit status of the re-run (or of the refusal); `None` when absent.
+/// Every value of `FLAG` (`FLAG VALUE` or `FLAG=VALUE`) before a `--`, in order, and the command line without them.
+fn take_all(args: &[String], flag: &str) -> (Vec<String>, Vec<String>) {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let eq = format!("{flag}=");
+    let (mut values, mut rest) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if i < end && a == flag && i + 1 < args.len() {
+            values.push(args[i + 1].clone());
+            i += 2;
+            continue;
+        }
+        if i < end {
+            if let Some(v) = a.strip_prefix(&eq) {
+                values.push(v.to_string());
+                i += 1;
+                continue;
+            }
+        }
+        rest.push(a.clone());
+        i += 1;
+    }
+    (values, rest)
+}
+
+/// How many `--stdin-text` values the command line gives (two or more: one run per value).
+pub fn count(args: &[String]) -> usize {
+    take_all(args, "--stdin-text").0.len()
+}
+
+/// `--stdin-text` on the command line: the exit status of the re-run(s) (or of the refusal); `None` when absent.
 pub fn intercept(args: &[String]) -> Option<i32> {
-    let (text, rest) = take(args, "--stdin-text")?;
+    let (texts, rest) = take_all(args, "--stdin-text");
+    if texts.is_empty() {
+        return None;
+    }
     if take(args, "--stdin-file").is_some() {
         eprintln!("error: --stdin-text and --stdin-file both give standard input: use one of them");
         return Some(2);
     }
-    let bytes = match unescape(&text) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("error: --stdin-text: {} (at byte {} of the text)", e.message, e.offset);
-            return Some(2);
+    let mut inputs = Vec::with_capacity(texts.len());
+    for (n, text) in texts.iter().enumerate() {
+        match unescape(text) {
+            Ok(b) => inputs.push(b),
+            Err(e) => {
+                let which = if texts.len() > 1 { format!(" (input {})", n + 1) } else { String::new() };
+                eprintln!("error: --stdin-text{which}: {} (at byte {} of the text)", e.message, e.offset);
+                return Some(2);
+            }
         }
-    };
-    Some(run_with_bytes(bytes, &rest))
+    }
+    if inputs.len() == 1 {
+        return Some(run_with_bytes(inputs.remove(0), &rest, None));
+    }
+    if is_compiled_run(&rest) {
+        return Some(run_compiled_set(inputs, &rest));
+    }
+    Some(each_input(inputs, |bytes| run_with_bytes(bytes, &rest, None)))
 }
 
-fn run_with_bytes(bytes: Vec<u8>, rest: &[String]) -> i32 {
+/// The internal variable naming the directory of input files a compiled multi-input run reads (`compiled_inputs`).
+const INPUTS_VAR: &str = "WJ_RUN_STDIN_SET";
+
+/// `wj run --compiled` / `--release` (before the program's own arguments): built once, run once per input.
+fn is_compiled_run(rest: &[String]) -> bool {
+    let end = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
+    let opts = &rest[..end];
+    opts.first().is_some_and(|v| v == "run") && opts.iter().any(|a| a == "--compiled" || a == "--release")
+}
+
+/// One child `wj run --compiled` with the inputs as numbered files; it builds once and runs `each_input` itself.
+fn run_compiled_set(inputs: Vec<Vec<u8>>, rest: &[String]) -> i32 {
+    let dir = match tempfile::TempDir::new() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("error: cannot hold the inputs: {e}");
+            return 1;
+        }
+    };
+    for (n, bytes) in inputs.iter().enumerate() {
+        if let Err(e) = std::fs::write(dir.path().join(format!("{}", n + 1)), bytes) {
+            eprintln!("error: cannot hold the inputs: {e}");
+            return 1;
+        }
+    }
+    run_with_bytes(Vec::new(), rest, Some(dir.path()))
+}
+
+/// In the child of a compiled multi-input run: the inputs, in order; `None` in every other run.
+pub fn compiled_inputs() -> Option<Vec<Vec<u8>>> {
+    let dir = std::path::PathBuf::from(crate::toolchain::env::get(INPUTS_VAR).filter(|v| !v.is_empty())?);
+    let mut inputs = Vec::new();
+    while let Ok(bytes) = std::fs::read(dir.join(format!("{}", inputs.len() + 1))) {
+        inputs.push(bytes);
+    }
+    Some(inputs)
+}
+
+/// Run once per input, in order: each run's output between `=== input N ===` and `=== input N: exit status K ===`,
+/// then one line with every status. Returns the first non-zero status (0 when every run exited 0).
+pub fn each_input(inputs: Vec<Vec<u8>>, mut run: impl FnMut(Vec<u8>) -> i32) -> i32 {
+    let mut out = std::io::stdout();
+    let mut codes = Vec::with_capacity(inputs.len());
+    for (n, bytes) in inputs.into_iter().enumerate() {
+        let _ = writeln!(out, "=== input {} ===", n + 1);
+        let _ = out.flush();
+        let code = run(bytes);
+        let _ = std::io::stderr().flush();
+        let _ = writeln!(out, "=== input {}: exit status {code} ===", n + 1);
+        codes.push(code);
+    }
+    let list: Vec<String> = codes.iter().map(i32::to_string).collect();
+    let _ = writeln!(out, "=== {} inputs: exit status {} ===", codes.len(), list.join(", "));
+    let _ = out.flush();
+    codes.into_iter().find(|&c| c != 0).unwrap_or(0)
+}
+
+/// Write `bytes` to the child's stdin and wait (a compiled program built by `wj run`, or `wj` itself).
+pub fn feed(mut cmd: std::process::Command, bytes: Vec<u8>) -> i32 {
+    let mut child = match cmd.stdin(std::process::Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: cannot run the program: {e}");
+            return 1;
+        }
+    };
+    let feeder = child.stdin.take().map(|mut s| std::thread::spawn(move || {
+        let _ = s.write_all(&bytes); // a program that stops reading early closes the pipe: not an error
+    }));
+    let status = child.wait();
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    status.map(|s| s.code().unwrap_or(1)).unwrap_or(1)
+}
+
+fn run_with_bytes(bytes: Vec<u8>, rest: &[String], inputs_dir: Option<&std::path::Path>) -> i32 {
     let Ok(exe) = std::env::current_exe() else { return 1 };
-    let spawned = std::process::Command::new(exe).args(rest).stdin(std::process::Stdio::piped()).spawn();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(rest);
+    if let Some(dir) = inputs_dir {
+        cmd.env(INPUTS_VAR, dir);
+    }
+    let spawned = cmd.stdin(std::process::Stdio::piped()).spawn();
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
@@ -206,5 +337,16 @@ mod tests {
         assert_eq!(intercept(&v("run --stdin-text a --stdin-file f m.wj")), Some(2));
         assert_eq!(intercept(&v("run --stdin-text a\\q m.wj")), Some(2));
         assert_eq!(intercept(&v("run m.wj")), None);
+    }
+
+    #[test]
+    fn repeated_values_are_all_taken_in_order() {
+        let v = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(take_all(&v("run --stdin-text a --stdin-text=b m.wj --stdin-text c"), "--stdin-text"), (v("a b c"), v("run m.wj")));
+        assert_eq!(take_all(&v("run --stdin-text a m.wj -- --stdin-text b"), "--stdin-text"), (v("a"), v("run m.wj -- --stdin-text b")));
+        assert_eq!(count(&v("run --stdin-text a --stdin-text b m.wj")), 2);
+        assert!(is_compiled_run(&v("run --compiled m.wj")) && is_compiled_run(&v("run --release m.wj")));
+        assert!(!is_compiled_run(&v("run --interpret m.wj -- --compiled")));
+        assert_eq!(intercept(&v("run --stdin-text a --stdin-text b\\q m.wj")), Some(2), "a bad escape in any value refuses");
     }
 }

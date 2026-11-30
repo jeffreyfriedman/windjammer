@@ -68,25 +68,32 @@ pub fn execute_status(path: &Path, args: &[String], target_str: &str, release: b
             false, // json_output
             false, // ir_shadow_validate
         )?;
-        let mut cmd = match target_str.to_lowercase().as_str() {
-            "go" | "golang" => {
-                let mut c = Command::new("go");
-                c.arg("run").arg(".");
-                c
-            }
-            "typescript" | "ts" => {
-                let mut c = Command::new("node");
-                c.arg("main.ts");
-                c
-            }
-            _ => {
-                let mut c = Command::new("node");
-                c.arg("main.mjs");
-                c
-            }
+        let command = || {
+            let mut cmd = match target_str.to_lowercase().as_str() {
+                "go" | "golang" => {
+                    let mut c = Command::new("go");
+                    c.arg("run").arg(".");
+                    c
+                }
+                "typescript" | "ts" => {
+                    let mut c = Command::new("node");
+                    c.arg("main.ts");
+                    c
+                }
+                _ => {
+                    let mut c = Command::new("node");
+                    c.arg("main.mjs");
+                    c
+                }
+            };
+            cmd.current_dir(output_dir).args(args);
+            cmd
         };
-        cmd.current_dir(output_dir).args(args);
-        let status = cmd.status()?;
+        // `wj run --compiled --stdin-text A --stdin-text B`: built once, run once per input (cli::stdin_text)
+        if let Some(inputs) = crate::cli::stdin_text::compiled_inputs() {
+            return Ok(crate::cli::stdin_text::each_input(inputs, |bytes| crate::cli::stdin_text::feed(command(), bytes)));
+        }
+        let status = command().status()?;
         return Ok(status.code().unwrap_or(1));
     }
 
@@ -96,6 +103,9 @@ pub fn execute_status(path: &Path, args: &[String], target_str: &str, release: b
         return Ok(code);
     }
     let _tree = crate::cargo_cache::active::hold(crate::cargo_cache::TargetKind::Shared);
+    if let Some(inputs) = crate::cli::stdin_text::compiled_inputs() {
+        return Ok(crate::cli::stdin_text::each_input(inputs, |bytes| crate::cli::stdin_text::feed(compiled_command(&workdir, release, args), bytes)));
+    }
     let status = compiled_command(&workdir, release, args).status()?;
     Ok(status.code().unwrap_or(1))
 }
@@ -173,6 +183,8 @@ fn build_quietly(path: &Path, output_dir: &Path, target: crate::CompilationTarge
         .arg("--no-cargo")
         // Line maps let rustc errors land on the right `.wj` line (diagnostics::rustc_map).
         .arg("--source-maps")
+        // a run is not a release gate: Rust-leakage lints print as warnings and the program still runs
+        .env(crate::linter::rust_leakage::RUN_LINTS_WARN, "1")
         .stdout(std::process::Stdio::piped())
         .stderr(if out.progress { std::process::Stdio::inherit() } else { std::process::Stdio::piped() })
         .output()?;
