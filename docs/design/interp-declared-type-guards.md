@@ -1,10 +1,10 @@
 ---
 status: proposal
-last_verified: 091d4c34aa0b
+last_verified: 6d8565486439
 ---
 # Interpreter fast paths: guards decided by name, and what replaces them
 
-> **Proposal; guards 3, 5 and 6 are fixed, the others are not implemented.** A review of the nested-rows, `for`-in-struct and `f32` work (stages N3/N4, see
+> **Proposal; guards 3, 5 and 6 are fixed, guard 1's invariant is recorded (no code change), the others are not implemented.** A review of the nested-rows, `for`-in-struct and `f32` work (stages N3/N4, see
 > [interp-struct-loops-nested.md](interp-struct-loops-nested.md)) found six fast-path guards that key on a name where
 > a declaration or a resolved binding could decide. This note checks each one against the walker (the reference
 > semantics, `--engine=walker`): can a name collision make the fast path print something else? File and line
@@ -14,7 +14,7 @@ last_verified: 091d4c34aa0b
 
 | # | Guard | Collision reaches a different output? | Fix | Size |
 |---|---|---|---|---|
-| 1 | struct identity by `same_name` (first element, row views) | no: the name is not load-bearing | none needed; record the invariant, optional debug assertion | sonnet, small |
+| 1 | struct identity by `same_name` (first element, row views) | no: the name is not load-bearing | none needed; **invariant recorded, no code change** ([note](interp-soundness/declared-type-guards.md)); pointer-only compare is a non-goal unless Ir shows it matters | done |
 | 2 | `Shape::nested_field` by field name | no: the walker also finds fields by name | none needed | none |
 | 3 | `boxed_ident` as "may hold a reference" | **yes**, for programs `wj check` rejects (W0004) but `wj run` runs | deopt a call whose unboxed parameter receives a reference | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
 | 4 | `loop_var_mutated` (syntactic) | no: walker and closure engine share the predicate | decide by the compiler's per-loop fact (iterate by `&mut` or not) | opus (compiler API) |
@@ -54,16 +54,16 @@ walker's field semantics depend only on field name to cell and on the cell's own
 checks therefore read and store exactly as the walker does, whatever their names. The struct-name test is a cheap
 early refusal, not a soundness condition.
 
-**Proposal.** No code change for soundness. Write the invariant into
-[nested-rows.md](interp-soundness/nested-rows.md). Optionally, compare names by pointer only (`Rc::ptr_eq`): every
-value of a declaration shares its def's `rc_name`, so this is declaration identity. Values named by a builtin or the
+**Status: invariant recorded, no code change.** The invariant and the sites that must preserve it are in
+[declared-type-guards.md](interp-soundness/declared-type-guards.md). A non-goal unless Ir shows it matters: comparing names by pointer only (`Rc::ptr_eq`) is declaration identity, since every
+value of a declaration shares its def's `rc_name`. Values named by a builtin or the
 codec would then miss the view and take the helper path, which costs speed, never correctness. It saves the byte
 compare that runs when the pointers differ, and only then. Gate any such change on the `rowview` and `nestview`
 counters in `tests/interpreter_fast_paths_test.rs`.
 
-**Mutant.** `rowname`: drop the struct-name test in `fill`. It must *survive* the parity suites, which confirms that
-the name is not load-bearing. If it is ever killed, the invariant above is wrong. The load-bearing per-field checks
-already have killers (`f32cellfill`, `nestcellfill`, `nestpath`).
+**No mutant.** A `rowname` mutant (drop the struct-name test in `fill`) would survive the parity suites as an
+equivalence, which is why none is added. The load-bearing per-field checks already have killers (`f32cellfill`,
+`nestcellfill`, `nestpath`).
 
 ## 2. `Shape::nested_field` by field name
 
@@ -238,8 +238,7 @@ native-iteration gate in `tests/interpreter_fast_paths_test.rs`. The by-name hal
 2. **5**: a wrong answer in checked programs, one filter line, a counter and a parity program. Sonnet.
 3. **3**: a wrong answer in programs `wj check` rejects, a deopt check in two bind paths and closures, and a parity
    program. Sonnet.
-4. **1**: a documentation change and the `rowname` equivalence run; the optional pointer-only compare is measured
-   with the fast-path counters. Sonnet.
+4. **1**: done as a documentation change; the pointer-only compare stays a non-goal unless Ir shows it matters.
 5. **4**: a new compiler fact and an interpreter consumer, plus a compiled-build parity program. Opus for the fact's
    design (where codegen decides, and keying by location across modules); sonnet can implement it afterwards.
 
