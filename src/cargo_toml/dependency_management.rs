@@ -71,6 +71,17 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
             if let Some(p) = path {
                 let resolved = windjammer_package_build_dir(resolve_dep_path_for_gen_manifest(&crate::package::graph::expand_path_vars(p).unwrap_or_else(|_| p.clone()), base_dir));
                 parts.push(format!("path = \"{}\"", resolved));
+                // Cargo matches a dependency to a package by name. A generated Windjammer crate is named with
+                // underscores (`foo_core`) whatever its `wj.toml` says (`foo-core`), so the name the crate at
+                // this path declares is stated when it is not the dependency's key.
+                if package.is_none() {
+                    let declared = std::fs::read_to_string(Path::new(&resolved).join("Cargo.toml"))
+                        .ok()
+                        .and_then(|manifest| super::toml_generation::read_package_name_from_package_section(&manifest));
+                    if let Some(declared) = declared.filter(|d| d != name) {
+                        parts.push(format!("package = \"{declared}\""));
+                    }
+                }
             }
             if let Some(g) = git {
                 parts.push(format!("git = \"{}\"", g));

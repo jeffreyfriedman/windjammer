@@ -22,7 +22,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Check for @async decorator (special case: it's a keyword, not an attribute)
-        let is_async = func.is_async || func.decorators.iter().any(|d| d.name == "async");
+        let is_async = func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async));
 
         // Special case: async main requires #[tokio::main]
         if is_async && func.name == "main" {
@@ -65,7 +65,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Add `pub` if function is marked pub OR we're in a #[wasm_bindgen] impl block OR compiling a module OR has @export decorator
         // BUT NOT if we're in a trait implementation (trait methods cannot have visibility modifiers)
-        let has_export = func.decorators.iter().any(|d| d.name == "export");
+        let has_export = func.decorators.iter().any(|d| d.is(DecoratorKind::Export));
         // SPEC-MOD-006: a free function without `pub` is private to its module. In a library build it stays
         // private in the Rust too, so the parent's `pub use module::*` does not export (and collide on) its name.
         let private_free_fn = self.is_module && !self.in_impl_block && !func.is_pub && !has_export;

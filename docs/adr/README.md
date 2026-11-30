@@ -52,6 +52,7 @@ owner edits its status and adds the date and any amendments; until then its reco
 | [0040](0040-explicit-module-reexports.md) | A module re-exports a name only through an explicit `pub use` | Accepted |
 | [0041](0041-printing-print-and-write.md) | Printing: `print` ends the line, `write` is exact | Accepted |
 | [0042](0042-windjammer-owned-diagnostics.md) | Windjammer-owned diagnostics and run-time errors | Accepted |
+| [0043](0043-trait-receiver-contract.md) | A trait's declared receiver is a contract; an implementation that changes `self` under `&self` is an error | Accepted |
 <!-- wj:end -->
 
 ## Template

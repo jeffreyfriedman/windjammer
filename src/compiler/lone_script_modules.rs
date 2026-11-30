@@ -19,7 +19,7 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     }
     let mut modules = Vec::new();
     let roots = module_roots(path);
-    collect_declared_modules(path, path, &roots, config.entry_use_paths_name_sibling_modules, &mut modules)?;
+    collect_declared_modules(path, path, &roots, config.entry_use_paths_name_sibling_modules, &mut modules, &mut Vec::new())?;
     modules.retain(|m| !wj_files.contains(m));
     modules.extend(wj_files.iter().cloned());
     Ok(modules)
@@ -89,10 +89,26 @@ fn crate_root_modules_used(program: &crate::parser::Program<'_>) -> Vec<String> 
     used
 }
 
+/// `use crate::name` where `name` is no item of the file, no module file in any root the build looks in, and no
+/// declared dependency: a build error (WJ0006), naming the module and the places looked.
+fn missing_crate_module(program: &crate::parser::Program<'static>, roots: &[PathBuf], file: &Path) -> anyhow::Result<()> {
+    let deps = crate::project_paths::manifest_dependency_names(file);
+    for name in crate_root_modules_used(program) {
+        if deps.contains(&name) || roots.iter().any(|r| crate::module_system::project::module_file_in(r, &name).is_some()) {
+            continue;
+        }
+        let looked: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+        anyhow::bail!(
+            "error[WJ0006]: unresolved import `crate::{name}`: no module named `{name}` (looked for `{name}.wj` or `{name}/mod.wj` in: {}; and no dependency `{name}` in wj.toml)",
+            looked.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// The entry file's `mod name` declarations for the sibling modules its `use crate::name::...` paths reach, added
 /// to `program` so the generated `main.rs` declares them (`mod adapters;`), as a project build's crate root does.
-/// Only a name whose `name.wj` or `name/mod.wj` exists in one of `roots` is declared; any other `use crate::name` keeps
-/// its path as written (an item of the file itself, or an extern/inline path), with no error.
+/// Only a name whose `name.wj` or `name/mod.wj` exists in one of `roots` is declared; any other `use crate::name` that is not an item of the file is an error (`missing_crate_module`).
 ///
 /// `reached` are the top-level modules the build generates for other reasons (a module of the build names them with
 /// its own `use crate::name`): a generated module the crate root does not declare is not part of the crate, so the
@@ -150,7 +166,12 @@ pub(super) fn declared_module_output(
 /// `roots` are the directories `use crate::name` paths resolve against (`module_roots`), the entry's own first. A
 /// `use crate::name` path names a module only when `name.wj` or `name/mod.wj` exists in one (otherwise it is left as
 /// written). The entry's own `mod name` is found beside it, else in the other roots, as its `use crate::name` is.
-fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_paths: bool, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_paths: bool, out: &mut Vec<PathBuf>, in_progress: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    // Modules may name each other (`use crate::b` in a, `use crate::a` in b): a file being collected is not entered again.
+    if in_progress.iter().any(|p| same_file(p, file)) {
+        return Ok(());
+    }
+    in_progress.push(file.to_path_buf());
     let Ok(source) = std::fs::read_to_string(file) else { return Ok(()) };
     let Ok((_parser, program)) = super::parse_wj_source(file, &source) else { return Ok(()) };
     let entry_program_used = crate_root_modules_used(&program);
@@ -177,7 +198,7 @@ fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_pa
                 (file == entry).then(|| roots.iter().skip(1).find_map(|r| crate::module_system::project::module_file_in(r, &name))).flatten()
             });
         if let Some(module) = found.filter(|m| !out.contains(m)) {
-            collect_declared_modules(entry, &module, roots, use_paths, out)?;
+            collect_declared_modules(entry, &module, roots, use_paths, out, in_progress)?;
             out.push(module);
         }
     }
@@ -187,7 +208,7 @@ fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_pa
         }
         let found = roots.iter().find_map(|root| crate::module_system::project::module_file_in(root, &name));
         if let Some(module) = found.filter(|p| p.as_path() != file) {
-            collect_declared_modules(entry, &module, roots, use_paths, out)?;
+            collect_declared_modules(entry, &module, roots, use_paths, out, in_progress)?;
             if !out.contains(&module) {
                 out.push(module);
             }
@@ -240,7 +261,15 @@ pub(crate) fn parse_lone_script(
             .filter_map(|m| crate_module_name(&roots, m))
             .filter(|name| roots.iter().find_map(|r| crate::module_system::project::module_file_in(r, name)).is_some_and(|f| !same_file(&f, file)))
             .collect();
+        missing_crate_module(&program, &roots, file)?;
         declare_used_crate_modules(&mut program, &roots, &reached);
     }
     Ok((parser, program))
+}
+
+/// A package whose only source is `mod.wj` is a one-module library: built as every multi-module package is, so its
+/// items are merged into a crate root (`lib.rs`) and its `metadata.json` is written. The single-file path would
+/// leave them in `_mod_items.rs`, which nothing merges without a `--library` build.
+pub(super) fn is_lone_module_root(library: bool, path: &Path, wj_files: &[PathBuf]) -> bool {
+    !library && path.is_dir() && matches!(wj_files, [only] if only.file_name().is_some_and(|n| n == "mod.wj"))
 }
