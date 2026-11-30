@@ -1,0 +1,15 @@
+pub trait Shape {
+    fn sides(&self) -> int
+}
+
+pub struct Tri {}
+
+impl Shape for Tri {
+    fn sides(self) -> int {
+        3
+    }
+}
+
+pub fn count(shapes: Vec<Box<dyn Shape>>) -> int {
+    shapes.len() as int
+}
