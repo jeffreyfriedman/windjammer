@@ -44,9 +44,7 @@ pub fn parse_source_renaming(
 pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<super::project::LoadedFile>, RuntimeError> {
     use crate::module_system::project;
     let project_root = project::find_manifest_dir(entry);
-    let is_crate_root = entry.file_name().is_some_and(|n| n == "main.wj" || n == "lib.wj")
-        || project_root.as_deref().is_some_and(|r| project::bin_targets(r).iter().any(|b| same_file(&b.entry, entry)));
-    if !is_crate_root {
+    if !project::is_crate_root_entry(entry) {
         return super::project::script_sources(entry, share);
     }
     let root = project::source_root_for(entry, project_root.as_deref());
