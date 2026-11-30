@@ -234,3 +234,18 @@ fn the_entry_braced_import_names_its_module_too() {
     assert_eq!(interpreted(d, "src/main.wj").trim(), "1");
     assert_eq!(compiled(d, "src/main.wj").trim(), "1");
 }
+
+/// Sibling modules are generated callee first: `caller` is declared before `callee` in `util/mod.wj`, and imports it,
+/// so its call must see `callee`'s inferred `&mut` parameter and owned `String` (`push2(&mut g, ..)`, `chk("ratio".to_string())`).
+#[test]
+fn a_module_declared_before_the_module_it_imports_is_generated_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    write(d, "wj.toml", "[package]\nname = \"order\"\nversion = \"0.1.0\"\n");
+    write(d, "src/util/mod.wj", "pub mod caller\npub mod callee\n");
+    write(d, "src/util/callee.wj", "pub fn push2(buf: Vec<u8>, v: int) {\n    buf.push((v & 255) as u8)\n}\npub fn chk(name: string, v: float) -> string {\n    name + \"x\"\n}\n");
+    write(d, "src/util/caller.wj", "use crate::util::callee::push2\nuse crate::util::callee::chk\npub fn enc() -> Vec<u8> {\n    let mut g: Vec<u8> = []\n    push2(g, 7)\n    let s = chk(\"ratio\", 1.0)\n    g\n}\n");
+    write(d, "src/main.wj", "use crate::util::caller::enc\nfn main() {\n    println(\"{}\", enc().len())\n}\n");
+    assert_eq!(interpreted(d, "src/main.wj").trim(), "1");
+    assert_eq!(compiled(d, "src/main.wj").trim(), "1");
+}
