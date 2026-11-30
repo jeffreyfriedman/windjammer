@@ -59,6 +59,11 @@ reason = "proposed std redesign with a staged migration (S1-S9): WJ0180, the new
 
 [[exclude]]
 check = "links"
+glob = "docs/adr/0041-printing-print-and-write.md"
+reason = "accepted printing surface with a staged implementation: WJ0203, W0019, the `wj fix --from-edition` flag and the gate files it names are the plan, not current behaviour"
+
+[[exclude]]
+check = "links"
 glob = "docs/spec/effects.md"
 reason = "rules marked [PLANNED] name commands, flags and acceptance tests that arrive with stages E1-E7"
 
