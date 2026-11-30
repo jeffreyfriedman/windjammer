@@ -9,9 +9,11 @@ use std::path::PathBuf;
 use std::process::Command;
 use windjammer::linter::lint_text;
 
-/// Error-level lint (W0002): `wj build` rejects it, so the interpreter refuses it too.
+/// Error-level lint (W0002): `wj build` rejects it; `wj run` (interpreted or compiled) warns and runs the program.
 const BAD: &str = "fn f(v: Vec<int>) -> int {\n    let o = v.first()\n    let x = o.unwrap()\n    return x\n}\nfn main() {\n    println(\"${f([1])}\")\n}\n";
 /// Warning-level lints only (W0005, W0009): the interpreter reports them and still runs.
+/// The pilot's case (W0002 on `parse().unwrap()`), for interpreted and compiled runs.
+const PARSE: &str = "fn main() {\n    let n: int = \"21\".parse().unwrap()\n    println(\"${n / 21}\")\n}\n";
 const WARN: &str = "fn f(v: Vec<int>) -> int {\n    let w = v.clone()\n    let x = w[0]\n    return x\n}\nfn main() {\n    println(\"${f([1])}\")\n}\n";
 
 #[test]
@@ -41,11 +43,25 @@ fn interpreter_reports_the_same_codes() {
 }
 
 #[test]
-fn interpreter_refuses_error_level_lints_like_build() {
-    let out = run_interpreter(BAD);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && out.stdout.is_empty(), "stdout={:?}", String::from_utf8_lossy(&out.stdout));
-    assert!(err.contains("W0002") && err.contains("not running"), "{err}");
+fn run_warns_on_error_level_lints_and_runs_the_program() {
+    // predictions warn, never refuse: the lint `wj build` refuses is a warning with the `wj fix` hint in a run
+    for mode in ["--interpret", "--compiled"] {
+        let dir = Scratch::new(&format!("lintmodes-run{mode}"));
+        let f = dir.join("t.wj");
+        std::fs::write(&f, PARSE).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_wj")).args(["run", mode]).arg(&f).current_dir(dir.path()).env_remove("WJ_AGENT").env_remove("WJ_ERROR_FORMAT").output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: {err}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n", "{mode}: {err}");
+        assert!(err.contains("warning") && err.contains("W0002") && err.contains("wj fix"), "{mode}: {err}");
+        assert!(!err.contains("not running") && !err.contains("error[") && !err.contains("error:"), "{mode}: no error-level text: {err}");
+    }
+    // `wj build` still refuses it
+    let dir = Scratch::new("lintmodes-build");
+    let f = dir.join("t.wj");
+    std::fs::write(&f, PARSE).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wj")).args(["build", "--no-cargo"]).arg(&f).arg("-o").arg(dir.join("out")).output().unwrap();
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]

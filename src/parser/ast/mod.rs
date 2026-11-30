@@ -6,6 +6,7 @@
 
 // Core module with circular dependencies
 pub mod core;
+pub mod decorator_kind;
 
 // Domain modules (extracted - independent, no circular deps)
 pub mod builders;
@@ -18,6 +19,7 @@ pub mod types;
 
 // Re-export from domain modules
 pub use builders::*;
+pub use decorator_kind::DecoratorKind;
 pub use json_attrs::{json_allows_unknown, json_rename};
 pub use literals::*;
 pub use operators::*;
@@ -31,5 +33,5 @@ pub use types::*;
 pub use core::{
     Decorator, EnumDecl, EnumPatternBinding, EnumVariant, EnumVariantData, Expression,
     FunctionDecl, ImplBlock, Item, MatchArm, Parameter, Pattern, Program, SelectArm, SelectKind, Statement, StructDecl,
-    StructField, TraitDecl, TraitMethod,
+    StructField, TraitDecl, TraitMethod, SLICE_SUGAR_METHOD,
 };

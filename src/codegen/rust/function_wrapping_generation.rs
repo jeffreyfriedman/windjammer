@@ -10,15 +10,17 @@ impl<'ast> CodeGenerator<'ast> {
     pub(super) fn has_wrapping_decorator(&self, func: &FunctionDecl<'ast>) -> bool {
         func.decorators.iter().any(|d| {
             matches!(
-                d.name.as_str(),
-                "timeout"
-                    | "bench"
-                    | "profile"
-                    | "requires"
-                    | "ensures"
-                    | "property_test"
-                    | "invariant"
-            ) || (d.name == "test" && !d.arguments.is_empty())
+                d.kind(),
+                Some(
+                    DecoratorKind::Timeout
+                        | DecoratorKind::Bench
+                        | DecoratorKind::Profile
+                        | DecoratorKind::Requires
+                        | DecoratorKind::Ensures
+                        | DecoratorKind::PropertyTest
+                        | DecoratorKind::Invariant
+                )
+            ) || (d.is(DecoratorKind::Test) && !d.arguments.is_empty())
         })
     }
 
@@ -40,8 +42,8 @@ impl<'ast> CodeGenerator<'ast> {
         let filename_str = self.current_wj_file.to_string_lossy();
         let is_test_file = filename_str.ends_with("_test.wj") || filename_str.contains("_test.wj");
         let is_test_function = func.name.starts_with("test_");
-        let has_test_decorator = func.decorators.iter().any(|d| d.name == "test");
-        let has_property_test = func.decorators.iter().any(|d| d.name == "property_test");
+        let has_test_decorator = func.decorators.iter().any(|d| d.is(DecoratorKind::Test));
+        let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
 
         if is_test_file && is_test_function && !has_test_decorator && !has_property_test {
             output.push_str("#[test]\n");
@@ -55,7 +57,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Check for @async decorator
-        let is_async = func.is_async || func.decorators.iter().any(|d| d.name == "async");
+        let is_async = func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async));
         if is_async && func.name == "main" {
             output.push_str("#[tokio::main]\n");
         }
@@ -70,7 +72,7 @@ impl<'ast> CodeGenerator<'ast> {
                 continue;
             }
             // Skip @test with arguments (setup/teardown) - handled in body
-            if decorator.name == "test" && !decorator.arguments.is_empty() {
+            if decorator.is(DecoratorKind::Test) && !decorator.arguments.is_empty() {
                 continue;
             }
 
@@ -81,7 +83,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add #[test] attribute for @property_test decorated functions
-        let has_property_test = func.decorators.iter().any(|d| d.name == "property_test");
+        let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
         if has_property_test {
             output.push_str("#[test]\n");
         }
@@ -107,7 +109,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Function signature
-        let has_export = func.decorators.iter().any(|d| d.name == "export");
+        let has_export = func.decorators.iter().any(|d| d.is(DecoratorKind::Export));
         if !self.in_trait_impl
             && (func.is_pub || self.in_wasm_bindgen_impl || self.is_module || has_export)
         {
@@ -132,13 +134,13 @@ impl<'ast> CodeGenerator<'ast> {
         output.push('(');
 
         // For @property_test, remove parameters (they become generators)
-        let has_property_test = func.decorators.iter().any(|d| d.name == "property_test");
+        let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
 
         // For @test(setup/teardown), remove parameters (they come from setup)
         let has_setup_teardown = func
             .decorators
             .iter()
-            .any(|d| d.name == "test" && !d.arguments.is_empty());
+            .any(|d| d.is(DecoratorKind::Test) && !d.arguments.is_empty());
 
         if !has_property_test && !has_setup_teardown {
             // Reuse the same self-aware parameter lowering as regular functions.
@@ -189,29 +191,29 @@ impl<'ast> CodeGenerator<'ast> {
         let mut output = String::new();
 
         // Collect decorators
-        let timeout_decorator = func.decorators.iter().find(|d| d.name == "timeout");
-        let bench_decorator = func.decorators.iter().find(|d| d.name == "bench");
+        let timeout_decorator = func.decorators.iter().find(|d| d.is(DecoratorKind::Timeout));
+        let bench_decorator = func.decorators.iter().find(|d| d.is(DecoratorKind::Bench));
         let requires_decorators: Vec<_> = func
             .decorators
             .iter()
-            .filter(|d| d.name == "requires")
+            .filter(|d| d.is(DecoratorKind::Requires))
             .collect();
         let ensures_decorators: Vec<_> = func
             .decorators
             .iter()
-            .filter(|d| d.name == "ensures")
+            .filter(|d| d.is(DecoratorKind::Ensures))
             .collect();
         let invariant_decorators: Vec<_> = func
             .decorators
             .iter()
-            .filter(|d| d.name == "invariant")
+            .filter(|d| d.is(DecoratorKind::Invariant))
             .collect();
-        let property_test_decorator = func.decorators.iter().find(|d| d.name == "property_test");
+        let property_test_decorator = func.decorators.iter().find(|d| d.is(DecoratorKind::PropertyTest));
         let test_decorator = func
             .decorators
             .iter()
-            .find(|d| d.name == "test" && !d.arguments.is_empty());
-        let profile_decorator = func.decorators.iter().find(|d| d.name == "profile");
+            .find(|d| d.is(DecoratorKind::Test) && !d.arguments.is_empty());
+        let profile_decorator = func.decorators.iter().find(|d| d.is(DecoratorKind::Profile));
         let needs_profile = profile_decorator.is_some();
 
         // Handle @property_test

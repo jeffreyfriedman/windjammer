@@ -107,8 +107,8 @@ impl Renderer {
     fs::write(
         game_src.join("game.wj"),
         r##"
-use crate::rendering::gpu::Renderer
-use crate::voxel::material::MaterialPalette
+use rendering::gpu::Renderer
+use voxel::material::MaterialPalette
 
 pub fn upload(renderer: Renderer) {
     let palette = MaterialPalette { slot: 1.0 }

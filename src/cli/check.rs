@@ -204,12 +204,14 @@ pub fn fix_in_place(path: &Path) -> Result<usize> {
 }
 
 /// Runs the same front-end checks as `wj check`; on any error-level diagnostic prints them and
-/// returns `Err` so the caller refuses to execute the program. Warnings do not block.
-pub fn require_clean(path: &Path, lints_block: bool, format: render::Format) -> Result<()> {
+/// returns `Err` so the caller refuses to execute the program. Warnings do not block, and neither do Rust-leakage lints
+/// (W####, such as `.unwrap()`): `wj build` refuses them, a run prints them as warnings with the `wj fix` hint
+/// (`show_lints`; `--no-lint` hides them) and runs the program. Predictions warn, never refuse.
+pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> Result<()> {
     // installed even on a hit: the interpreter's own analyses read the stored stdlib tables through it
     share_registry_layer();
     // a program that passed this check before, with every input unchanged, is not checked again (`check/run_cache.rs`)
-    let run_key = check::run_cache::key(path, lints_block, &format!("{format:?}"));
+    let run_key = check::run_cache::key(path, show_lints, &format!("{format:?}"));
     let runs = crate::cargo_cache::entries::runs_dir();
     if let Some(stderr) = run_key.as_deref().and_then(|k| crate::cargo_cache::entries::read(&runs, k)).as_deref().and_then(check::run_cache::decode) {
         eprint!("{stderr}");
@@ -229,12 +231,11 @@ pub fn require_clean(path: &Path, lints_block: bool, format: render::Format) -> 
     std::panic::set_hook(previous);
     crate::debug_env::phase("check-path");
     let checked = checked?;
-    // `--no-lint`: Rust-leakage lints (W####) do not stop the run; every other error does.
-    // a lint code is `W` and four digits; `WJ0003` is a compile error and must stop the run whatever `--no-lint` says
+    // Rust-leakage lints (W####) do not stop the run; every other error does.
+    // a lint code is `W` and four digits; `WJ0003` is a compile error and must stop the run
     let is_lint = |code: &str| code.len() == 5 && code.starts_with('W') && code[1..].bytes().all(|b| b.is_ascii_digit());
-    let blocks = |d: &crate::diagnostics::Diagnostic| {
-        d.severity == crate::diagnostics::Severity::Error && (lints_block || !is_lint(&d.code))
-    };
+    let lint_error = |d: &crate::diagnostics::Diagnostic| d.severity == crate::diagnostics::Severity::Error && is_lint(&d.code);
+    let blocks = |d: &crate::diagnostics::Diagnostic| d.severity == crate::diagnostics::Severity::Error && !is_lint(&d.code);
     // uses after a move (WJ0007) are among them: `wj check` predicts them from the generated Rust (ADR-0030)
     let blocking: Vec<&crate::diagnostics::Diagnostic> = checked.report.diagnostics.iter().filter(|d| blocks(d)).collect();
     let errors = blocking.len();
@@ -251,6 +252,20 @@ pub fn require_clean(path: &Path, lints_block: bool, format: render::Format) -> 
         // are only ever interpreted keep working)
         let (found, built) = super::widths_gate::predicted_widths_via(path, false);
         let mut stderr = String::new();
+        // the lints `wj build` refuses: a warning here, the program still runs
+        let lints: Vec<&crate::diagnostics::Diagnostic> = if show_lints { checked.report.diagnostics.iter().filter(|d| lint_error(d)).collect() } else { Vec::new() };
+        for d in &lints {
+            let mut d = (*d).clone();
+            d.severity = crate::diagnostics::Severity::Warning;
+            for sp in d.primary_span.iter_mut().chain(d.secondary_spans.iter_mut()) {
+                sp.file = short(&sp.file);
+            }
+            stderr.push_str(&render::render_as(&d, &source_of, format));
+            stderr.push('\n');
+        }
+        if !lints.is_empty() {
+            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(&path.display().to_string())));
+        }
         for mut d in found {
             d.severity = crate::diagnostics::Severity::Warning;
             d.message = d.message.replacen("the compiled build would reject this", "this runs interpreted, but the compiled build would reject it", 1);

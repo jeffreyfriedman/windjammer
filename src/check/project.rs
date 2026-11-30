@@ -26,17 +26,10 @@ pub(super) fn is_shader(p: &Parsed) -> bool {
 const STD_LIKE_HEADS: &[&str] = &["io", "thread", "mem", "cmp", "fmt", "iter", "ops", "str", "char", "slice", "ptr", "sync", "hash", "convert", "num", "ffi", "os", "mpsc", "atomic", "rc", "cell", "boxed", "vec", "string", "option", "result", "default", "marker", "any", "borrow", "error", "future", "pin", "task", "alloc", "array", "ascii", "panic", "primitive", "prelude", "usize", "isize", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "f32", "f64", "bool", "wj", "windjammer"];
 
 /// Names of the dependencies in the nearest `wj.toml` (`-` written as `_`, as a path names them).
+pub(crate) use crate::project_paths::manifest_dependency_names;
+
 fn manifest_deps(root: &Path) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
-    let Some(m) = super::effects::manifest_path(root) else { return out };
-    let Ok(text) = std::fs::read_to_string(m) else { return out };
-    let Ok(doc) = text.parse::<toml::Value>() else { return out };
-    for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(t) = doc.get(table).and_then(|t| t.as_table()) {
-            out.extend(t.keys().map(|k| k.replace('-', "_")));
-        }
-    }
-    out
+    manifest_dependency_names(root)
 }
 
 /// Can the file bind a name at all (a parameter, a `let`, a `for` or `match` pattern, a closure parameter)? A local
@@ -116,7 +109,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     if parsed.iter().any(|p| has_bindings(p)) {
         let t = tables.get_or_init(|| std::sync::Arc::new(StdlibTables::load_or_compute())).clone();
         crate::debug_env::phase("check-tables");
-        out.extend(super::local_mut::run(parsed, t, &session));
+        out.extend(super::local_mut::run(parsed, t, &session, Some(root)));
     }
     crate::debug_env::phase("check-local-mut");
     for p in parsed {
@@ -402,6 +395,20 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
                 d = d.at(sp.with_label("no such module or item"));
             }
             out.push(d.with_help("check the path, or create / declare the module"));
+        }
+    }
+    // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)
+    // (the dependency sources are read only when an import names a declared dependency)
+    let declared = manifest_deps(root);
+    let names_dependency = r.collected.modules.values().flat_map(|s| &s.uses).any(|u| u.segments.len() > 1 && declared.contains(&u.segments[0]));
+    if let Some(dir) = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf)).filter(|_| names_dependency) {
+        let deps = super::dep_sources::load(&dir);
+        for m in super::dep_imports::missing_items(&r, &deps) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            if let Some(sp) = span_for(&m.decl.location, &m.missing) {
+                d = d.at(sp.with_label(format!("not declared in `{}`", m.within)));
+            }
+            out.push(d.with_help(m.help()));
         }
     }
 }

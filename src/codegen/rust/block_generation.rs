@@ -400,9 +400,6 @@ impl<'ast> CodeGenerator<'ast> {
         // In that case, fall through to normal block generation which will generate `if let` via Statement::Match handler
         if stmts.len() == 1 {
             if let Statement::Match { value, arms, .. } = &stmts[0] {
-                if let Expression::MethodCall { method, .. } = value {
-                    if method == "find" {}
-                }
                 // Align with auto_clone: `let x = match …` nests Match on the outer
                 // counter (Statement::Let Block branch), so consume one index here and
                 // leave the following body statement on the next index.
@@ -451,14 +448,7 @@ impl<'ast> CodeGenerator<'ast> {
                 // `generate_match_statement`).
                 let prev_suppress_scrutinee = self.suppress_borrowed_clone;
                 self.suppress_borrowed_clone = true;
-                let mut value_str = {
-                    if crate::debug_env::enabled("WJ_DEBUG_FIND_PATTERN") {
-                        if let Expression::MethodCall { method, .. } = value {
-                            if method == "find" {}
-                        }
-                    }
-                    self.generate_expression(value)
-                };
+                let mut value_str = self.generate_expression(value);
                 self.suppress_borrowed_clone = prev_suppress_scrutinee;
 
                 // `Option<&T>` with Copy `T` (HashMap::get) → `.copied()` so arms agree.

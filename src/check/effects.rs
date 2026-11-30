@@ -18,17 +18,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Nearest `wj.toml` at or above `root` (a project directory or a single file).
-pub fn manifest_path(root: &Path) -> Option<PathBuf> {
-    let mut cur = if root.is_dir() { Some(root) } else { root.parent() };
-    while let Some(d) = cur {
-        let p = d.join("wj.toml");
-        if p.is_file() {
-            return Some(p);
-        }
-        cur = d.parent();
-    }
-    None
-}
+pub use crate::project_paths::manifest_path;
 
 /// The directory module paths are relative to: `<project>/src` when the project has one, else the checked directory.
 pub fn module_base(root: &Path) -> PathBuf {
