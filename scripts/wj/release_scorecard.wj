@@ -103,6 +103,10 @@ fn specs() -> Vec<Metric> {
     s.push(m("interp_r7", 2, "R7 stability over the last 20 commits", "percent", "min", 100.0, 90.0, "file docs/generated/interp_readiness.json"))
     s.push(m("interp_startup_ms", 2, "Interpreter startup (CPU)", "ms", "max", 50.0, 200.0, "file docs/generated/measured.json"))
     s.push(m("interp_kernels_slower", 2, "Kernels where the interpreter is slower than Python", "kernels", "max", 0.0, 3.0, "file bench/interp/compare.json"))
+    // DRAFT (owner bar "beat node"): bench/interp/compare-node.json, same format as compare.json (scripts/interp_compare.sh ... --json bench/interp/compare-node.json)
+    s.push(m("interp_kernels_slower_than_node", 2, "Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time", "pairs", "max", 0.0, 2.0, "file bench/interp/compare-node.json + scaling-node.json"))
+    s.push(m("interp_f32_vs_python3", 2, "f32 kernel x size pairs where the interpreter's steady time is slower than python3", "pairs", "max", 0.0, 1.0, "file bench/interp/scaling-node.json"))
+    s.push(m("interp_startup_vs_node", 2, "Interpreter start-up CPU over Node's (hello kernel)", "x", "max", 0.9, 1.1, "file bench/interp/compare-node.json"))
     // 3 build cost
     s.push(m("build_rss_growth", 3, "Library build peak memory growth, N=200 over N=50", "x", "max", 4.5, 8.0, "results build-meter.json"))
     s.push(m("build_wall_growth", 3, "Library build wall-time growth, N=200 over N=50", "x", "max", 4.5, 8.0, "results build-meter.json"))
@@ -584,6 +588,80 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
             r = set(r, "interp_kernels_slower", slower, "resolved engine vs python3, bench/interp/compare.json")
         }
         None => r = unavailable(r, "interp_kernels_slower", "missing", "bench/interp/compare.json absent"),
+    }
+
+    // Pair dedup rule: 1x of every compare kernel (startup excluded) comes from compare-node.json;
+    // every scaling pair (10x, 100x, and 1x of kernels absent from compare) comes from scaling-node.json.
+    let scal = json_file(c, "bench/interp/scaling-node.json")
+    match json_file(c, "bench/interp/compare-node.json") {
+        Some(d) => {
+            let mut above = 0.0
+            let mut startup = -1.0
+            let mut in_compare: Vec<string> = Vec::new()
+            for k in members(get(d, "kernels").unwrap_or(object())) {
+                let cpu = get(k.value, "cpu_s").unwrap_or(object())
+                let res = num(get(cpu, "resolved").unwrap_or(from_int(0))).unwrap_or(0.0)
+                let nd = num(get(cpu, "node").unwrap_or(from_int(0))).unwrap_or(0.0)
+                if k.key == "startup" {
+                    if nd > 0.0 && res > 0.0 {
+                        startup = res / nd
+                    }
+                } else {
+                    in_compare.push(k.key)
+                    if nd > 0.0 && res > 0.9 * nd {
+                        above = above + 1.0
+                    }
+                }
+            }
+            match scal {
+                Some(sd) => {
+                    for k in members(get(sd, "kernels").unwrap_or(object())) {
+                        for z in ["1x", "10x", "100x"] {
+                            if z == "1x" && in_compare.contains(k.key) {
+                                continue
+                            }
+                            let tot = get(get(get(k.value, z).unwrap_or(object()), "resolved").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
+                            let ntot = get(get(get(k.value, z).unwrap_or(object()), "node").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
+                            let res = num(tot).unwrap_or(0.0)
+                            let nd = num(ntot).unwrap_or(0.0)
+                            if nd > 0.0 && res > 0.9 * nd {
+                                above = above + 1.0
+                            }
+                        }
+                    }
+                    r = set(r, "interp_kernels_slower_than_node", above, "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json")
+                }
+                None => r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/scaling-node.json absent"),
+            }
+            if startup >= 0.0 {
+                r = set(r, "interp_startup_vs_node", startup, "resolved over node CPU on the startup (hello) kernel, bench/interp/compare-node.json")
+            } else {
+                r = unavailable(r, "interp_startup_vs_node", "missing", "no startup kernel in bench/interp/compare-node.json")
+            }
+        }
+        None => {
+            r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)")
+            r = unavailable(r, "interp_startup_vs_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)")
+        }
+    }
+
+    match scal {
+        Some(sd) => {
+            let mut slow = 0.0
+            for name in ["nbodyf32", "ecsf32"] {
+                let kv = get(get(sd, "kernels").unwrap_or(object()), name).unwrap_or(object())
+                for z in ["1x", "10x", "100x"] {
+                    let zz = get(kv, z).unwrap_or(object())
+                    let res = num(get(get(zz, "resolved").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
+                    let py = num(get(get(zz, "python3").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
+                    if py > 0.0 && res > py {
+                        slow = slow + 1.0
+                    }
+                }
+            }
+            r = set(r, "interp_f32_vs_python3", slow, "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json")
+        }
+        None => r = unavailable(r, "interp_f32_vs_python3", "missing", "bench/interp/scaling-node.json absent"),
     }
 
     match json_file(c, "docs/generated/metrics.json") {
