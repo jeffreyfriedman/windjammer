@@ -1,0 +1,135 @@
+// f32 scalars in machine-code loops (docs/design/interp-soundness/f32-scalars.md): every loop below is pure f32
+// arithmetic on locals, so the whole loop runs as one unit; the bits must be the walker's and compiled Rust's.
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn main() {
+    // one loop-carried f32 with literal operands (the scalar probe's shape)
+    let mut a: f32 = 0.0
+    let mut i = 0
+    while i < 3000 {
+        a = a * 0.999 + 1.5
+        i += 1
+    }
+    show("accum", a)
+
+    let mut b: f32 = 1000.0
+    let mut i2 = 0
+    while i2 < 2000 {
+        b = (b - 0.1) / 1.0003
+        i2 += 1
+    }
+    show("subdiv", b)
+
+    let mut c: f32 = 0.5
+    let mut i3 = 0
+    while i3 < 700 {
+        c += 0.1
+        c *= 1.01
+        c -= 0.003
+        c /= 1.5
+        i3 += 1
+    }
+    show("compound", c)
+
+    // two loop-carried values and an f32 local read from outside the loop
+    let dt: f32 = 0.016
+    let mut x: f32 = 1.0
+    let mut v: f32 = 0.0
+    let mut i4 = 0
+    while i4 < 5000 {
+        v = v - x * dt
+        x = x + v * dt
+        i4 += 1
+    }
+    show("x", x)
+    show("v", v)
+
+    // a product that ties at f32 precision: p * q rounds to 1 + 2^-11, so p * q + r is exactly 0; a fused multiply-add,
+    // or an f64 product rounded only at the end, gives 2^-24 instead
+    let p = f32::from_bits(u(0x3f800800))
+    let q = f32::from_bits(u(0x3f800800))
+    let r = f32::from_bits(u(0xbf801000))
+    let mut tie: f32 = 0.0
+    let mut i5 = 0
+    while i5 < 100 {
+        tie = tie + (p * q + r)
+        i5 += 1
+    }
+    show("tie", tie)
+
+    // overflow to infinity, underflow through the subnormals to zero
+    let mut big: f32 = 1.0
+    let mut small: f32 = 1.0
+    let mut sub: f32 = 1.0
+    let mut i6 = 0
+    while i6 < 200 {
+        big = big * 2.0
+        small = small * 0.5
+        if i6 < 140 {
+            sub = sub * 0.5
+        }
+        i6 += 1
+    }
+    show("big", big)
+    show("small", small)
+    show("sub", sub)
+
+    // division by zero, negative zero, a NaN made by arithmetic (printed as a flag: its payload is not defined)
+    let zero: f32 = 0.0
+    let one: f32 = 1.0
+    let mut pinf: f32 = 0.0
+    let mut ninf: f32 = 0.0
+    let mut nz: f32 = 0.0
+    let mut nzsum: f32 = 1.0
+    let mut nan: f32 = 0.0
+    let mut i7 = 0
+    while i7 < 20 {
+        pinf = one / zero
+        ninf = -one / zero
+        nz = -zero
+        nzsum = nz + zero
+        nan = zero / zero
+        i7 += 1
+    }
+    show("pinf", pinf)
+    show("ninf", ninf)
+    show("nz", nz)
+    show("nzsum", nzsum)
+    println("nan ${nan.is_nan()}")
+
+    // remainder and negation
+    let mut m: f32 = 0.25
+    let mut s: f32 = 0.75
+    let mut i8 = 0
+    while i8 < 900 {
+        m = (m * 1.7 + 0.3) % 2.5
+        s = -s * 0.5 + 1.0
+        i8 += 1
+    }
+    show("rem", m)
+    show("neg", s)
+
+    // values one ulp apart, and the largest finite value
+    let lo = f32::from_bits(u(0x3f800000))
+    let hi = f32::from_bits(u(0x3f800001))
+    let max = f32::from_bits(u(0x7f7fffff))
+    let mut gap: f32 = 0.0
+    let mut mid: f32 = 0.0
+    let mut top: f32 = 0.0
+    let mut i9 = 0
+    while i9 < 30 {
+        gap = hi - lo
+        mid = (lo + hi) / 2.0
+        top = max + max * 0.00000001
+        i9 += 1
+    }
+    show("gap", gap)
+    show("mid", mid)
+    show("top", top)
+}
