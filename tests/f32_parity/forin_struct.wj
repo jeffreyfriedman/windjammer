@@ -1,0 +1,176 @@
+// `for` loops over a Vec of structs in every form the compiler accepts: a loop variable the body only reads (a copy
+// of each element), one the body changes over a local, a field and a `&mut` parameter (it writes through to its
+// element), `&v`, `&mut v` and `iter_mut()`, with `continue`, `break` and an early `return`, nested loops over one
+// vector, a copy of the loop variable changed on its own, and elements built from one shared struct (a write to one
+// never reaches another). None of these loops is a walker island (docs/design/interp-soundness/for-in-struct.md);
+// the bits must be the walker's and compiled Rust's (tests/interpreter_f32_compiled_bits_test.rs).
+struct P {
+    x: f32,
+    y: f32,
+}
+
+struct E {
+    pos: P,
+    vel: P,
+    hp: f32,
+    id: int,
+}
+
+struct World {
+    items: Vec<E>,
+    frame: int,
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn make(n: int) -> Vec<E> {
+    let mut v: Vec<E> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let px = (i % 97) as f32
+        let vx = ((i % 7) as f32) * 0.25 - 0.75
+        v.push(E { pos: P { x: px, y: px * 0.5 }, vel: P { x: vx, y: 0.5 - vx }, hp: 100.0, id: i })
+        i += 1
+    }
+    v
+}
+
+fn sum(v: Vec<E>) -> f32 {
+    let mut s: f32 = 0.0
+    for p in v {
+        s += p.pos.x + p.pos.y * 0.5 + p.hp + p.vel.x - p.vel.y
+    }
+    s
+}
+
+fn step(v: &mut Vec<E>, dt: f32) {
+    for mut p in v {
+        p.pos.x += p.vel.x * dt
+        p.pos.y += p.vel.y * dt
+    }
+}
+
+fn damp(v: &mut Vec<E>) {
+    for mut p in v.iter_mut() {
+        p.vel.y = p.vel.y * 0.5
+        p.hp -= 0.25
+    }
+}
+
+fn first_far(v: Vec<E>, lim: f32) -> int {
+    for p in v {
+        if p.pos.x > lim {
+            return p.id
+        }
+    }
+    -1
+}
+
+fn pairs(v: Vec<E>) -> f32 {
+    let mut s: f32 = 0.0
+    for a in v {
+        for b in v {
+            if a.id < b.id {
+                s += (a.pos.x - b.pos.x) * 0.125
+            }
+        }
+    }
+    s
+}
+
+fn tick(w: World, dt: f32) {
+    for mut e in w.items {
+        e.pos.x += e.vel.x * dt
+        e.hp = e.hp * 0.99
+    }
+    w.frame += 1
+}
+
+fn main() {
+    let mut v = make(40)
+    let mut f = 0
+    while f < 12 {
+        step(v, 0.016)
+        f += 1
+    }
+    show("step", sum(v))
+    damp(v)
+    show("damp", sum(v))
+    println("far ${first_far(v, 30.0)} ${first_far(v, 1000.0)}")
+    show("pairs", pairs(v))
+
+    // a local: the variable writes through; `continue` and `break` keep what the iteration changed
+    let mut w = make(10)
+    let mut round = 0
+    while round < 6 {
+        for mut q in w {
+            q.hp = q.hp * 0.5
+            if q.id == 3 {
+                continue
+            }
+            q.pos.x += 1.5
+            if q.id == 6 {
+                break
+            }
+            q.vel.y -= 0.125
+        }
+        round += 1
+    }
+    show("local", sum(w))
+    for mut q in &mut w {
+        q.vel.x += 1.0
+    }
+    let mut t: f32 = 0.0
+    for q in &w {
+        t += q.pos.x + q.hp + q.vel.x
+    }
+    show("refs", t)
+
+    // a copy of the loop variable is its own value
+    let mut u: f32 = 0.0
+    for q in w {
+        let mut c = q
+        c.pos.x = 1000.0
+        c.hp += 1.0
+        u += c.pos.x + c.hp + q.pos.x + q.hp
+    }
+    show("copy", u)
+    show("kept", sum(w))
+
+    // elements built from one struct, and one nested struct in two fields: a write reaches one element only
+    let base = P { x: 2.0, y: 3.0 }
+    let one = E { pos: base, vel: base, hp: 7.0, id: 0 }
+    let mut sh: Vec<E> = Vec::new()
+    let mut k = 0
+    while k < 8 {
+        sh.push(one)
+        k += 1
+    }
+    let mut n = 0
+    for mut q in sh {
+        n += 1
+        q.pos.x += n as f32
+        q.vel.y = q.vel.y * 0.5
+        q.id = n
+        if n == 5 {
+            q.hp = 0.5
+        }
+    }
+    show("shared", sum(sh))
+    show("base", base.x + base.y + one.pos.x + one.vel.y + one.hp)
+    for q in sh {
+        show("  e${q.id}", q.pos.x + q.vel.y + q.hp)
+    }
+
+    // a field of a struct
+    let mut world = World { items: make(25), frame: 0 }
+    let mut g = 0
+    while g < 9 {
+        tick(world, 0.25)
+        g += 1
+    }
+    show("world", sum(world.items))
+    println("frame ${world.frame}")
+}

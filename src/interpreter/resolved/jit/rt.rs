@@ -357,6 +357,62 @@ pub(crate) unsafe extern "C" fn index_field_get(c: *mut Ctx, slot: i64, i: i64, 
     }
 }
 
+/// `v[i].a.f`: `a` is field `j` of the nested ones of `plan`'s shape, `f` field `hint` of that struct (names as at
+/// entry; anything else fails the unit, and the closures run the statement).
+pub(crate) unsafe extern "C" fn index_nested_get(c: *mut Ctx, slot: i64, i: i64, it: i64, plan: i64, j: i64, hint: i64, want: i64) -> i64 {
+    unsafe {
+        with_cell(c, slot, |v| {
+            let (k, want) = (index(i, it)?, from_code(want)?);
+            // SAFETY: `plan` is a `RowPlan` the unit's plan keeps alive.
+            let shape = &(*(plan as *const super::rows::RowPlan)).shape;
+            match v {
+                Value::Vec(xs) => bits(nested_field(xs.get(k)?, shape, j as usize, hint as usize)?, want),
+                _ => None,
+            }
+        })
+    }
+}
+
+/// The scalar `v.a.f` of an element `v`, by position with both names checked.
+fn nested_field<'v>(v: &'v Value, shape: &super::kinds::Shape, j: usize, hint: usize) -> Option<&'v Value> {
+    let (fi, inner) = shape.nested.get(j)?;
+    let Value::Struct(s) = v else { return None };
+    let (n, x) = s.fields.get(*fi)?;
+    let Value::Struct(a) = x else { return None };
+    let (m, y) = a.fields.get(hint)?;
+    (a.uid == 0 && super::kinds::same_name(n, &shape.fields[*fi].0) && super::kinds::same_name(m, &inner.fields.get(hint)?.0)).then_some(y)
+}
+
+/// `v[i].a.f = x` (see `index_nested_get`): the walker's copy-on-write store, every level made unique on the way.
+pub(crate) unsafe extern "C" fn index_nested_set(c: *mut Ctx, slot: i64, i: i64, it: i64, plan: i64, j: i64, hint: i64, x: i64, xt: i64) -> i64 {
+    // the store may retag the field (or copy what a view points into)
+    unsafe { (*c).clear_rows() };
+    // test-only mutant `nestwrite` (debug builds): the nested struct is written where it is, shared or not
+    let through = unsafe { mutant(&*(*c).it, "nestwrite") };
+    unsafe {
+        with_cell_mut(c, slot, |v| {
+            let k = index(i, it)?;
+            // SAFETY: `plan` is a `RowPlan` the unit's plan keeps alive.
+            let shape = &(*(plan as *const super::rows::RowPlan)).shape;
+            let (j, hint) = (j as usize, hint as usize);
+            match v {
+                // the field must exist before anything is made unique (as `descend` checks it)
+                Value::Vec(xs) if k < xs.len() && nested_field(&xs[k], shape, j, hint).is_some() => {
+                    let Value::Struct(s) = &mut Rc::make_mut(xs)[k] else { return None };
+                    let Value::Struct(a) = &mut Rc::make_mut(s).fields[shape.nested[j].0].1 else { return None };
+                    if through {
+                        // SAFETY (mutant only): the struct is alive; the write is the deliberate fault
+                        let shared = &mut *(Rc::as_ptr(a) as *mut crate::interpreter::value::StructVal);
+                        return store(&mut shared.fields[hint].1, x, xt);
+                    }
+                    store(&mut Rc::make_mut(a).fields[hint].1, x, xt)
+                }
+                _ => None,
+            }
+        })
+    }
+}
+
 /// `s.f`.
 pub(crate) unsafe extern "C" fn field_get(c: *mut Ctx, slot: i64, fp: i64, fl: i64, hint: i64, id: i64, want: i64) -> i64 {
     unsafe {

@@ -228,6 +228,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     if u.plan.f32ops {
                         it.fast.f32units += 1;
                     }
+                    if u.plan.f32cell {
+                        it.fast.f32cellround += 1;
+                    }
                     if u.plan.inlines {
                         it.fast.inline += 1;
                         debug(it, site, "inlines method calls");

@@ -677,6 +677,16 @@ pub(crate) struct FastHits {
     pub(crate) matchval: u64,
     /// Machine-code units compiled with at least one f32 operation (docs/design/interp-soundness/f32-scalars.md).
     pub(crate) f32units: u64,
+    /// Row views built with nested struct fields (`v[i].a.f` in place; docs/design/interp-soundness/nested-rows.md).
+    pub(crate) nestview: u64,
+    /// `for` loops whose variable writes through to its element, run as compiled code (`resolved/forloop.rs`;
+    /// docs/design/interp-soundness/for-in-struct.md).
+    pub(crate) forwb: u64,
+    /// `for` loops over a boxed local or a value that may be a reference, run as compiled code.
+    pub(crate) forref: u64,
+    /// Machine-code units that use a loaded f32 row cell as a known rounded operand
+    /// (docs/design/interp-soundness/f32-cell-rounded.md).
+    pub(crate) f32cellround: u64,
     /// Walker fallbacks of a method call given copies of the locals its other arguments only read.
     pub(crate) argcopy: u64,
     /// Compiled calls of a function that mutates a parameter, given the argument's place (compile time).
