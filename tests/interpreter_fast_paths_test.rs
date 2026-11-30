@@ -53,6 +53,8 @@ const CASES: &[(&str, &[&str])] = &[
     ("tests/engine_parity/f32_jit_containers.wj", &["f32units", "packedstore", "mapjit"]),
     ("tests/engine_parity/f32_row_views.wj", &["f32units", "rowview", "hoisted", "fnunit"]),
     ("tests/engine_parity/jit_f32_row_open_literals.wj", &["f32units", "rowview"]),
+    ("tests/engine_parity/f32_cell_rounded.wj", &["f32units", "f32cellround", "rowview", "hoisted", "fnunit"]),
+    ("tests/engine_parity/jit_f32_cell_unrounded.wj", &["f32units", "f32cellround"]),
 ];
 
 struct Run {
