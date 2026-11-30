@@ -92,7 +92,7 @@ fn crate_root_modules_used(program: &crate::parser::Program<'_>) -> Vec<String> 
 /// `use crate::name` where `name` is no item of the file, no module file in any root the build looks in, and no
 /// declared dependency: a build error (WJ0006), naming the module and the places looked.
 fn missing_crate_module(program: &crate::parser::Program<'static>, roots: &[PathBuf], file: &Path) -> anyhow::Result<()> {
-    let deps = crate::check::manifest_dependency_names(file);
+    let deps = crate::project_paths::manifest_dependency_names(file);
     for name in crate_root_modules_used(program) {
         if deps.contains(&name) || roots.iter().any(|r| crate::module_system::project::module_file_in(r, &name).is_some()) {
             continue;
@@ -260,4 +260,11 @@ pub(crate) fn parse_lone_script(
         declare_used_crate_modules(&mut program, &roots, &reached);
     }
     Ok((parser, program))
+}
+
+/// A package whose only source is `mod.wj` is a one-module library: built as every multi-module package is, so its
+/// items are merged into a crate root (`lib.rs`) and its `metadata.json` is written. The single-file path would
+/// leave them in `_mod_items.rs`, which nothing merges without a `--library` build.
+pub(super) fn is_lone_module_root(library: bool, path: &Path, wj_files: &[PathBuf]) -> bool {
+    !library && path.is_dir() && matches!(wj_files, [only] if only.file_name().is_some_and(|n| n == "mod.wj"))
 }

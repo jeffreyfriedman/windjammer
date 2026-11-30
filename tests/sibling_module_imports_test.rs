@@ -162,6 +162,8 @@ pub struct UserManager {
     let dir = tempdir().expect("tempdir");
     let test_file = dir.path().join("test_explicit_use.wj");
     fs::write(&test_file, test_wj).expect("Failed to write test file");
+    // `use crate::user` must resolve (an unresolvable `use crate::name` is WJ0006)
+    fs::write(dir.path().join("user.wj"), "pub struct User {\n    pub name: string,\n}\n").expect("Failed to write user.wj");
 
     let output = Command::new(env!("CARGO_BIN_EXE_wj"))
         .args([
