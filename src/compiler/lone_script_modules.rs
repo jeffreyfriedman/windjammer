@@ -81,8 +81,17 @@ fn crate_root_modules_used(program: &crate::parser::Program<'_>) -> Vec<String> 
     let mut used: Vec<String> = Vec::new();
     for item in &program.items {
         if let Item::Use { path, .. } = item {
-            if path.len() >= 2 && path[0] == "crate" && !declared.contains(&path[1].as_str()) && !used.contains(&path[1]) {
-                used.push(path[1].clone());
+            // A braced import is one parser segment (`crate::a::buf::{f, g}`): read the joined path, not the segments.
+            let joined = path.join("::");
+            let Some(rest) = joined.strip_prefix("crate::") else { continue };
+            let names: Vec<&str> = match rest.strip_prefix('{') {
+                Some(group) => group.trim_end_matches('}').split(',').map(str::trim).collect(),
+                None => vec![rest.split("::").next().unwrap_or("")],
+            };
+            for name in names.into_iter().filter(|n| !n.is_empty() && *n != "*" && *n != "self") {
+                if !declared.contains(&name) && !used.iter().any(|u| u == name) {
+                    used.push(name.to_string());
+                }
             }
         }
     }
