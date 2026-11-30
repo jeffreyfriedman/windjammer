@@ -4,7 +4,7 @@
 
 use super::kinds::{mutant, Shape, Ty};
 use super::lower::{Lo, Mode, Val};
-use super::rows::{self, row_field, row_key, RowView, ROWS};
+use super::rows::{self, row_field, row_key, RowPlan, RowView, ROWS};
 use super::rt;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::FloatTy;
@@ -19,6 +19,15 @@ pub(super) struct Row<'s> {
     pub(super) ty: Ty,
     /// The index when it is an identifier bound to a loop variable: (variable id, name).
     pub(super) index: Option<(usize, &'static str)>,
+    /// `v[i].a.f`: `a`'s position in `shape.nested` (`hint` and `ty` are then `f`'s, in that struct).
+    pub(super) nest: Option<usize>,
+}
+
+impl Row<'_> {
+    /// Bytes of table per element, and the offset in them of the entry holding the field array this row reads.
+    pub(super) fn entry(&self) -> (i64, i32) {
+        (8 * RowPlan::stride(self.shape), self.nest.map_or(0, |j| 8 * (1 + j as i32)))
+    }
 }
 
 impl Lo<'_, '_> {
@@ -36,15 +45,25 @@ impl Lo<'_, '_> {
 
     /// Does machine code read `row` through a view?
     pub(super) fn row_ok(&self, row: &Row) -> bool {
-        row_field(row.ty) && !self.it.fast_off("rowview")
+        row_field(row.ty) && !self.it.fast_off("rowview") && row.nest.is_none_or(|j| j < 64 && !self.it.fast_off("nestview"))
+    }
+
+    /// The plan's index of the view shape for `row`, which its code is about to use: a nested row's struct field is
+    /// one the view must validate.
+    pub(super) fn row_plan(&mut self, row: &Row) -> usize {
+        let idx = self.row_shape(row.slot, row.shape);
+        if let Some(j) = row.nest {
+            self.row_shapes[idx].1.used |= 1 << j;
+        }
+        idx
     }
 
     /// The plan's index of the view shape for `slot`.
     pub(super) fn row_shape(&mut self, slot: usize, shape: &Shape) -> usize {
-        match self.row_shapes.iter().position(|(s, sh)| *s == slot && **sh == *shape) {
+        match self.row_shapes.iter().position(|(s, p)| *s == slot && p.shape == *shape) {
             Some(i) => i,
             None => {
-                self.row_shapes.push((slot, Box::new(shape.clone())));
+                self.row_shapes.push((slot, Box::new(RowPlan { shape: shape.clone(), used: 0 })));
                 self.row_shapes.len() - 1
             }
         }
@@ -52,14 +71,23 @@ impl Lo<'_, '_> {
 
     /// Branch on the view: in the fast block the payload's address is passed on; `slow` runs the
     /// helper, after which the view is built. Returns the value both paths give (`load`: the bits read).
-    fn row_access(&mut self, row: &Row, i: &Val, fast: impl FnOnce(&mut Self, V) -> Option<V>, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
+    /// `guard`: a condition the fast block also needs (a stored f32 value is an f32); without it the access is the slow
+    /// one, and a fast copy, which has none, leaves the loop.
+    fn row_access(&mut self, row: &Row, i: &Val, guard: Option<V>, fast: impl FnOnce(&mut Self, V) -> Option<V>, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
         match self.mode {
-            Mode::Fast => return self.row_access_fast(row, i, fast),
+            Mode::Fast => {
+                if let Some(g) = guard {
+                    let bad = self.b.ins().icmp_imm(IntCC::Equal, g, 0);
+                    self.bail_if(bad);
+                }
+                return self.row_access_fast(row, i, fast);
+            }
             Mode::Analyze => self.note_row(row),
             _ => {}
         }
-        let idx = self.row_shape(row.slot, row.shape);
-        let shape_at = &*self.row_shapes[idx].1 as *const Shape as i64;
+        let idx = self.row_plan(row);
+        let shape_at = &*self.row_shapes[idx].1 as *const RowPlan as i64;
+        let (step, entry_off) = row.entry();
         let at = rt::ROW_AT + (row.slot % ROWS * std::mem::size_of::<RowView>()) as i32;
         let flags = MemFlags::trusted();
         let key = self.b.ins().load(types::I64, flags, self.ctx, at);
@@ -68,6 +96,10 @@ impl Lo<'_, '_> {
         // unsigned: a negative index is out of bounds
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i.v, len);
         let hit = self.b.ins().band(same, inside);
+        let hit = match guard {
+            Some(g) => self.b.ins().band(hit, g),
+            None => hit,
+        };
         let (fb, sb, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         let out = self.b.declare_var(types::I64);
         self.b.ins().brif(hit, fb, &[], sb, &[]);
@@ -76,9 +108,9 @@ impl Lo<'_, '_> {
         let lay = rows::layout();
         let off = row.hint as i64 * lay.stride + if matches!(row.ty, Ty::Flt(_)) { lay.float } else { lay.int };
         let tbl = self.b.ins().load(types::I64, flags, self.ctx, at + 16);
-        let k = self.b.ins().imul_imm(i.v, 8);
+        let k = self.b.ins().imul_imm(i.v, step);
         let entry = self.b.ins().iadd(tbl, k);
-        let fields = self.b.ins().load(types::I64, flags, entry, 0);
+        let fields = self.b.ins().load(types::I64, flags, entry, entry_off);
         let addr = self.b.ins().iadd_imm(fields, off);
         let n = self.b.ins().load(types::I64, flags, self.ctx, rt::ROW_HITS);
         let n = self.b.ins().iadd_imm(n, 1);
@@ -111,6 +143,7 @@ impl Lo<'_, '_> {
         self.row_access(
             row,
             i,
+            None,
             move |lo, addr| {
                 if narrow {
                     let f = lo.b.ins().load(types::F32, MemFlags::trusted(), addr, 0);
@@ -123,8 +156,9 @@ impl Lo<'_, '_> {
         )
     }
 
-    /// Store `bits` into `row`'s field of element `i`; `slow` calls the helper.
-    pub(super) fn row_store(&mut self, row: &Row, i: &Val, bits: V, slow: impl FnOnce(&mut Self)) -> Option<()> {
+    /// Store `bits` into `row`'s field of element `i`; `slow` calls the helper. `guard`: the store goes through the
+    /// view only when it holds (`row_access`).
+    pub(super) fn row_store(&mut self, row: &Row, i: &Val, bits: V, guard: Option<V>, slow: impl FnOnce(&mut Self)) -> Option<()> {
         let int = matches!(row.ty, Ty::Int(_));
         // test-only mutant `f32rowwidth` (debug builds): an f32 field written as a 4-byte single
         let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32rowwidth");
@@ -147,6 +181,7 @@ impl Lo<'_, '_> {
         self.row_access(
             row,
             i,
+            guard,
             fast,
             |lo| {
                 slow(lo);

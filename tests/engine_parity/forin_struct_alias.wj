@@ -1,0 +1,234 @@
+// `for` loops over a Vec of structs where the interpreter's engines must agree with the walker on programs the
+// compiled build has no say in: the vector is changed by a callee while a loop over it runs (pushed to, the current
+// element and a later one changed before their turns end), a loop variable that writes through over a parameter whose
+// ownership is inferred, a `&mut` parameter iterated by reference while it is pushed to, a loop variable rebound and
+// shadowed, a closure holding the loop variable, the same vector looped over in a nested write-through loop, and a
+// vector of plain integers (docs/design/interp-soundness/for-in-struct.md).
+struct P {
+    x: f32,
+    y: f32,
+}
+
+struct E {
+    pos: P,
+    vel: P,
+    hp: f32,
+    id: int,
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x}")
+}
+
+fn make(n: int) -> Vec<E> {
+    let mut v: Vec<E> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let px = (i % 97) as f32
+        let vx = ((i % 7) as f32) * 0.25 - 0.75
+        v.push(E { pos: P { x: px, y: px * 0.5 }, vel: P { x: vx, y: 0.5 - vx }, hp: 100.0, id: i })
+        i += 1
+    }
+    v
+}
+
+fn sum(v: Vec<E>) -> f32 {
+    let mut s: f32 = 0.0
+    for p in v {
+        s += p.pos.x + p.pos.y * 0.5 + p.hp + p.vel.x - p.vel.y + (p.id as f32)
+    }
+    s
+}
+
+fn push_one(v: Vec<E>, hp: f32, id: int) {
+    v.push(E { pos: P { x: 0.5, y: 0.25 }, vel: P { x: 0.0, y: 0.0 }, hp: hp, id: id })
+}
+
+fn add_hp(v: Vec<E>, i: int, d: f32) {
+    v[i].hp += d
+}
+
+fn set_x(v: Vec<E>, i: int, x: f32) {
+    v[i].pos.x = x
+}
+
+// the kernel shape: the parameter's ownership is inferred, the loop variable writes through
+fn integrate(v: Vec<E>, dt: f32) {
+    for mut p in v {
+        p.pos.x += p.vel.x * dt
+        p.pos.y += p.vel.y * dt
+    }
+}
+
+// the length is read once: elements pushed by the body get no turn
+fn grow(v: Vec<E>) -> int {
+    let mut turns = 0
+    for mut p in v {
+        turns += 1
+        p.hp += 1.0
+        if p.id % 4 == 0 {
+            push_one(v, 1.0, 1000 + p.id)
+        }
+    }
+    turns
+}
+
+// a read-only loop over a vector the function holds runs over the vector as it was: a change to a later element is
+// not seen
+fn grow_snapshot(v: Vec<E>) -> int {
+    let mut turns = 0
+    let mut w = v
+    let mut s: f32 = 0.0
+    for p in w {
+        turns += 1
+        s += p.hp
+        if p.id % 5 == 0 {
+            push_one(w, p.hp, 2000 + p.id)
+        }
+        if turns < 30 {
+            add_hp(w, turns, 0.5)
+        }
+    }
+    show("snapshot", s)
+    show("snapshot", sum(w))
+    turns
+}
+
+// a read-only loop over a `&mut` parameter runs over the caller's elements themselves: a change to a later one is seen
+fn live(v: &mut Vec<E>) -> f32 {
+    let mut i = 0
+    let mut s: f32 = 0.0
+    for p in v {
+        i += 1
+        s += p.hp
+        if i < 20 {
+            add_hp(v, i, 0.25)
+        }
+    }
+    s
+}
+
+// the element is read when its turn comes and stored when the turn ends
+fn neighbours(v: Vec<E>) {
+    let n = v.len() as int
+    let mut i = 0
+    for mut p in v {
+        if i + 1 < n {
+            add_hp(v, i + 1, p.hp * 0.5)
+        }
+        set_x(v, i, -1.0)
+        p.pos.y += 2.0
+        if i > 0 {
+            p.vel.x += v[i - 1].pos.y
+        }
+        i += 1
+    }
+}
+
+fn by_ref_push(v: &mut Vec<E>) -> int {
+    let mut turns = 0
+    for mut p in v {
+        turns += 1
+        p.hp -= 3.0
+        if p.id == 1 {
+            push_one(v, 50.0, 77)
+        }
+    }
+    turns
+}
+
+fn nested(v: Vec<E>) {
+    for mut a in v {
+        for mut b in v {
+            if a.id != b.id {
+                b.hp += 0.125
+            }
+            a.pos.x += 0.25
+        }
+    }
+}
+
+fn rebind(v: Vec<E>) {
+    for mut p in v {
+        if p.id % 3 == 0 {
+            p = E { pos: P { x: 5.0, y: 6.0 }, vel: p.vel, hp: p.hp * 2.0, id: p.id + 100 }
+        } else {
+            let p = E { pos: P { x: 0.0, y: 0.0 }, vel: P { x: 0.0, y: 0.0 }, hp: 0.0, id: -1 }
+            show("  shadow", p.hp)
+        }
+    }
+}
+
+fn held(v: Vec<E>) -> f32 {
+    let mut s: f32 = 0.0
+    for mut p in v {
+        let bump = |d: f32| p.hp + d
+        p.hp += 1.0
+        s += bump(0.5)
+    }
+    s
+}
+
+fn main() {
+    let mut v = make(40)
+    let mut f = 0
+    while f < 12 {
+        integrate(v, 0.016)
+        f += 1
+    }
+    show("integrate", sum(v))
+    println("grow ${grow(v)} ${v.len()}")
+    show("grown", sum(v))
+    println("snapshot ${grow_snapshot(v)} ${v.len()}")
+    show("live", live(&mut v))
+    neighbours(v)
+    show("neighbours", sum(v))
+    println("byref ${by_ref_push(&mut v)} ${v.len()}")
+    show("byref", sum(v))
+    let mut small = make(6)
+    nested(small)
+    show("nested", sum(small))
+    rebind(small)
+    show("rebind", sum(small))
+    show("held", held(small))
+    show("held2", sum(small))
+
+    // a local changed while its loop runs, with an early exit
+    let mut w = make(8)
+    let mut seen = 0
+    for mut q in w {
+        seen += 1
+        q.hp = 1.0
+        add_hp(w, 7, 55.0)
+        if q.id == 2 {
+            push_one(w, q.hp, 500)
+            add_hp(w, 2, 9.0)
+            break
+        }
+    }
+    println("seen ${seen} ${w.len()}")
+    show("local", sum(w))
+    for q in w {
+        show("  w${q.id}", q.hp)
+    }
+
+    // integers write through as well
+    let mut xs: Vec<int> = Vec::new()
+    let mut i = 0
+    while i < 10 {
+        xs.push(i * 3)
+        i += 1
+    }
+    for mut x in xs {
+        x += 1
+        if x % 2 == 0 {
+            continue
+        }
+        x = x * 10
+    }
+    let mut total = 0
+    for x in xs {
+        total += x
+    }
+    println("ints ${total} ${xs[0]} ${xs[9]}")
+}
