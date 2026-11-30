@@ -13,7 +13,7 @@
 //!   items are references to the elements (`Interpreter::for_source`), so the variable is a boxed local;
 //! - by value: the collection as it was when the loop started.
 
-use super::compile::{block, scope_clear, scoped, slot_kind, store, Cx, Kind, E};
+use super::compile::{block, block_open, scope_clear, scoped, slot_kind, store, Cx, Kind, E};
 use super::expr::{self, X};
 use super::island;
 use super::osr::{self, BlockInfo, OsrSite};
@@ -47,14 +47,21 @@ fn loop_var(cx: &mut Cx, pattern: &'static Pattern<'static>, ty: Option<IntTy>, 
 /// The loop variable and the body, registered for machine-code loops: `(slot, kind, body, scope)`. The body is not
 /// scoped: `scope` is what releasing an iteration's locals takes (`osr::close_block`, as the walker's scope is
 /// popped per iteration).
-fn var_and_open_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, body: &'static [S], boxed: bool) -> Option<(Option<usize>, Kind, Code, BlockInfo)> {
+fn var_and_open_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, body: &'static [S], boxed: bool) -> Option<(Option<usize>, Kind, Code, BlockInfo, Vec<(&'static str, usize)>)> {
     let slot = loop_var(cx, pattern, None, boxed).ok()?;
     let kind = slot_kind(cx, slot);
-    let code = cx.in_loop(|cx| block(cx, body));
+    let body_scope = cx.in_loop(|cx| block_open(cx, body));
     cx.reg.record_for(s, slot, BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) });
-    let scope = BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) };
+    let mut scope = BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) };
+    // the locals the walker's scope holds when the turn's store fails: those visible at the loop, the variable, then
+    // the body's own (the walker's body shares the variable's scope: all are released after the store)
+    let mut names = cx.all_locals();
     cx.leave();
-    Some((slot, kind, code?, scope))
+    let (code, inner, info) = body_scope?;
+    scope.poison.extend(info.poison);
+    scope.clear.extend(info.clear);
+    names.extend(inner);
+    Some((slot, kind, code, scope, names))
 }
 
 /// The loop variable and the body (released per iteration as the walker's scope is), registered
@@ -117,12 +124,9 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
     if raw && cx.it.fast_off("forref") {
         return None;
     }
-    let (slot, kind, open, scope) = var_and_open_body(cx, s, pattern, body, raw)?;
-    // the locals a failed store names: those visible at the loop, then its variable (the walker's scope then)
-    let mut names = site.names.clone();
-    if let (Some(s), Pattern::Identifier(n) | Pattern::MutBinding(n)) = (slot, pattern) {
-        names.push((n.as_str(), s));
-    }
+    let (slot, kind, open, scope, names) = var_and_open_body(cx, s, pattern, body, raw)?;
+    // the body's locals start after the visible ones and the variable
+    let body_from = site.names.len() + usize::from(slot.is_some());
     Some(Box::new(move |it, b| {
         if let Some(place) = &place {
             if let Some(place) = place(it, b)? {
@@ -130,7 +134,7 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
                     let n = items.len();
                     drop(items);
                     it.fast.forwb += 1;
-                    return write_back(it, b, (&place, n), (slot, kind), (&open, &scope, &names), label);
+                    return write_back(it, b, (&place, n), (slot, kind), (&open, &scope, &names, body_from), label);
                 }
             }
         }
@@ -201,11 +205,12 @@ fn plain_for(cx: &mut Cx, s: S, src: Code, pattern: &'static Pattern<'static>, b
 }
 
 /// What the write-back loop runs per turn: the unscoped body, its scope, and the locals a failed store names.
-type Turn<'a> = (&'a Code, &'a BlockInfo, &'a [(&'static str, usize)]);
+/// (names listed from `.3` on are the body's own).
+type Turn<'a> = (&'a Code, &'a BlockInfo, &'a [(&'static str, usize)], usize);
 
 /// The write-back form over the `n` elements `place` had when the loop started: the walker's loop
 /// (`eval_stmt.rs::exec_for`, `run_iteration_wb`), statement for statement.
-fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot, kind): (Option<usize>, Kind), (body, scope, names): Turn, label: Option<&'static str>) -> R {
+fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot, kind): (Option<usize>, Kind), (body, scope, names, body_from): Turn, label: Option<&'static str>) -> R {
     // test-only mutants (debug builds). `wbstale`: every element is read when the loop starts; `wblen`: the length is
     // read again every turn (up to twice the first); `wbskip`: the variable is not stored back
     let stale = if mutant(it, "wbstale") { Some(place.read()?) } else { None };
@@ -236,7 +241,9 @@ fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot
             });
             if let Err(mut e) = stored {
                 if let Ctl::Err(e) = &mut e {
-                    it.attach_slot_locals(e, names, b);
+                    // a body local that has not run yet holds the cleared `()` (the walker has not defined it)
+                    let live: Vec<(&'static str, usize)> = names.iter().enumerate().filter(|(k, (_, s))| *k < body_from || !matches!(it.rstack[b + s], Value::Unit)).map(|(_, x)| *x).collect();
+                    it.attach_slot_locals(e, &live, b);
                 }
                 return Err(e);
             }

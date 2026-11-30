@@ -552,6 +552,20 @@ pub(super) fn block_x(cx: &mut Cx, list: &'static [S]) -> Option<X> {
     Some(if raw { X::R(c) } else { X::V(c) })
 }
 
+/// A loop body for a form that releases the body's locals itself, after the turn's last step (`forloop::write_back`
+/// stores the variable first, as the walker's `run_iteration_wb` does before its `pop_scope`): the body's code
+/// unreleased, its name scope's locals and what releasing them takes. Registered as `block_x` registers a block.
+pub(super) fn block_open(cx: &mut Cx, list: &'static [S]) -> Option<(Code, Vec<(&'static str, usize)>, BlockInfo)> {
+    cx.scopes.push(Vec::new());
+    let r = stmt_list(cx, list, false).map(|(init, tail)| seq(init, tail.map(|(l, t)| (l, t.code()))));
+    let info = BlockInfo { poison: cx.boxed_in_scope(), clear: scope_clear(cx) };
+    if cx.loop_depth > 0 || cx.record_all {
+        cx.reg.record_block(list, BlockInfo { poison: info.poison.clone(), clear: info.clear.clone() });
+    }
+    let names = cx.scopes.pop().unwrap_or_default();
+    Some((r?, names, info))
+}
+
 /// The untyped locals of the innermost name scope (released when it ends).
 pub(super) fn scope_clear(cx: &Cx) -> Vec<usize> {
     cx.scopes.last().map(|s| s.iter().map(|(_, i)| *i).filter(|i| cx.slot_ty(*i).is_none()).collect()).unwrap_or_default()
