@@ -6,7 +6,9 @@
 //! a struct of that type (no destructor identity) whose typed fields hold exactly the shape's types,
 //! and the vector and every element uniquely owned, so a store in place is the walker's
 //! copy-on-write store with nothing to copy. Machine code then checks the view's key and the bound
-//! and loads or stores the field's payload at a fixed offset (an `f64`, or an `i64` held as `i128`).
+//! and loads or stores the field's payload at a fixed offset (an `f64`, the `f64` carrier of an `f32`, or an `i64`
+//! held as `i128`). An `f32` field's cell is the walker's `Value::Float(f64, F32)`: the same payload offset and the same
+//! eight bytes as an `f64` field, told apart by the type the view checked (docs/design/interp-soundness/f32-rows.md).
 //!
 //! A view is valid until anything could share, replace or retype an element: closure code
 //! (`run_stmt`), `push`, and every helper store clear them all (`clear`). Building scans the whole
@@ -63,9 +65,9 @@ pub(crate) fn layout() -> Layout {
     Layout { stride: std::mem::size_of::<(Rc<str>, Value)>() as i64, float, int }
 }
 
-/// Field types machine code accesses through a view: `f64` and `i64`.
+/// Field types machine code accesses through a view: `f64`, `f32` (its carrier) and `i64`.
 pub(crate) fn row_field(t: Ty) -> bool {
-    matches!(t, Ty::Flt(FloatTy::F64) | Ty::Int(IntTy::I64))
+    matches!(t, Ty::Flt(FloatTy::F64 | FloatTy::F32) | Ty::Int(IntTy::I64))
 }
 
 impl Ctx {
@@ -92,7 +94,9 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     let mut tbl = std::mem::take(&mut ctx.row_tbls[at]);
     tbl.clear();
     let credit = ctx.row_credit;
-    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl)) };
+    // test-only mutant `rowshared` (debug builds): an element someone else also holds gets a view too
+    let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "rowshared");
+    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl, shared_ok)) };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
     if built {
@@ -104,7 +108,7 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
 }
 
 /// The field-array address of every element of the vector `v`, or `false` when it does not qualify.
-fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>) -> bool {
+fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool) -> bool {
     let Value::Vec(xs) = v else { return false };
     if xs.len() as i64 > credit {
         return false;
@@ -112,6 +116,14 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>) -> bool {
     let Some(crate::interpreter::vecbody::VecBody::Values(items)) = Rc::get_mut(xs) else { return false };
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
+        if shared_ok && Rc::get_mut(s).is_none() {
+            // the mutant's view of a shared element (the checks below, without the ownership one)
+            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t)) {
+                return false;
+            }
+            tbl.push(s.fields.as_ptr() as i64);
+            continue;
+        }
         let Some(s) = Rc::get_mut(s) else { return false };
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;

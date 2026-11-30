@@ -45,6 +45,14 @@ const CASES: &[(&str, &[&str])] = &[
     ("tests/engine_parity/packed_vecs.wj", &["packed"]),
     ("tests/engine_parity/match_value.wj", &["matchval"]),
     ("tests/engine_parity/method_place_args.wj", &["argcopy"]),
+    ("tests/engine_parity/f32_jit_scalar_loops.wj", &["f32units"]),
+    ("tests/engine_parity/f32_jit_casts.wj", &["f32units"]),
+    ("tests/engine_parity/f32_jit_compare.wj", &["f32units"]),
+    ("tests/engine_parity/f32_jit_fn_units.wj", &["f32units", "fnunit"]),
+    ("tests/engine_parity/jit_f32_open_literals.wj", &["f32units"]),
+    ("tests/engine_parity/f32_jit_containers.wj", &["f32units", "packedstore", "mapjit"]),
+    ("tests/engine_parity/f32_row_views.wj", &["f32units", "rowview", "hoisted", "fnunit"]),
+    ("tests/engine_parity/jit_f32_row_open_literals.wj", &["f32units", "rowview"]),
 ];
 
 struct Run {

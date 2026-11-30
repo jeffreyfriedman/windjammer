@@ -1,0 +1,154 @@
+// f32 fields of a Vec of structs read and written in place by machine-code loops (row views,
+// docs/design/interp-soundness/f32-rows.md): pair loops over two indices, a whole function body, open literals
+// stored into an f32 field (rounded by the store), a NaN payload moved between fields, copies taken before the
+// loop, elements that share one struct (no view: the stores copy first), and an element shared by a statement the
+// closures run in the middle of a loop (the view is dropped). The bits must be the walker's and compiled Rust's.
+struct B {
+    x: f32,
+    v: f32,
+    m: f32,
+    n: int,
+    on: bool,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn drift(bs: Vec<B>, dt: f32) {
+    let n = bs.len()
+    let mut i = 0
+    while i < n {
+        let mut j = i + 1
+        while j < n {
+            let d = bs[i].x - bs[j].x
+            let w = dt / (d * d + 0.5).sqrt()
+            let mj = bs[j].m
+            let mi = bs[i].m
+            bs[i].v -= d * mj * w
+            bs[j].v += d * mi * w
+            bs[j].n -= 3
+            j += 1
+        }
+        i += 1
+    }
+    let mut k = 0
+    while k < n {
+        bs[k].x += dt * bs[k].v
+        bs[k].n = bs[k].n % 1000003 * 2 - 7
+        k += 1
+    }
+}
+
+fn literals(bs: Vec<B>) {
+    let mut i = 0
+    while i < bs.len() {
+        bs[i].v = 0.1
+        bs[i].m = bs[i].m + 0.1
+        if i % 2 == 0 {
+            bs[i].x = 16777217.0
+        }
+        i += 1
+    }
+}
+
+fn main() {
+    let mut bs: Vec<B> = Vec::new()
+    bs.push(B { x: 0.0, v: 1.0, m: 39.47, n: -5, on: true })
+    bs.push(B { x: 2.5, v: -0.5, m: 0.037, n: 4, on: false })
+    bs.push(B { x: -1.0, v: 0.25, m: 0.011, n: 9000000000, on: true })
+    bs.push(B { x: 4.84, v: -1.16, m: 0.0017, n: 0, on: false })
+    let before = bs
+    let mut s = 0
+    while s < 400 {
+        drift(bs, 0.001)
+        s += 1
+    }
+    show("x0", bs[0].x)
+    show("v0", bs[0].v)
+    show("x1", bs[1].x)
+    show("v2", bs[2].v)
+    show("x3", bs[3].x)
+    show("before", before[0].v)
+    show("before3", before[3].x)
+    println("${bs[0].n % 1000} ${bs[1].n % 1000} ${bs[2].n % 1000} ${before[2].n} ${bs[2].on}")
+
+    // open literals stored into f32 fields: the field holds the f32 nearest the literal
+    let mut r = 0
+    while r < 30 {
+        literals(bs)
+        r += 1
+    }
+    show("lv", bs[1].v)
+    show("lm", bs[1].m)
+    show("lx", bs[2].x)
+    show("lx1", bs[1].x)
+
+    // a signalling NaN moved from field to field keeps its bits
+    bs[0].v = f32::from_bits(u(0x7f800001))
+    let mut q = 0
+    while q < 40 {
+        bs[1 + q % 3].x = bs[0].v
+        bs[0].m = bs[1 + q % 3].x
+        q += 1
+    }
+    println("${bs[1].x.to_bits():08x} ${bs[3].x.to_bits():08x} ${bs[0].m.to_bits():08x}")
+
+    // three elements built from one value share a struct: a store into one must not reach the others
+    let proto = B { x: 1.0, v: 0.5, m: 2.0, n: 1, on: true }
+    let mut tw: Vec<B> = Vec::new()
+    tw.push(proto)
+    tw.push(proto)
+    tw.push(proto)
+    let mut t = 0
+    while t < 60 {
+        tw[1].x = tw[1].x + tw[2].v * 0.25
+        tw[1].v = tw[1].v * 0.99
+        tw[2].m = tw[2].m - tw[0].x * 0.001
+        tw[1].n += 2
+        t += 1
+    }
+    show("tw0x", tw[0].x)
+    show("tw1x", tw[1].x)
+    show("tw2x", tw[2].x)
+    show("tw0v", tw[0].v)
+    show("tw1v", tw[1].v)
+    show("tw2m", tw[2].m)
+    show("tw0m", tw[0].m)
+    show("proto", proto.x + proto.v + proto.m)
+    println("${tw[0].n} ${tw[1].n} ${tw[2].n} ${proto.n}")
+
+    // an element copied out by a statement the closures run, in the middle of a loop that has a view
+    let mut cs: Vec<B> = Vec::new()
+    let mut c = 0
+    while c < 8 {
+        cs.push(B { x: c as f32 * 0.5, v: 1.0 + c as f32, m: 0.25, n: c, on: false })
+        c += 1
+    }
+    let mut held: Vec<B> = Vec::new()
+    let mut round = 0
+    while round < 3 {
+        let mut j = 0
+        while j < 8 {
+            cs[j].v = cs[j].v + 0.25
+            if j == 2 {
+                held.push(cs[3])
+            }
+            cs[j].x = cs[j].x + cs[j].v * 1.5
+            cs[j].m = cs[j].m * 0.5
+            j += 1
+        }
+        round += 1
+    }
+    show("cs3x", cs[3].x)
+    show("cs3v", cs[3].v)
+    show("cs7x", cs[7].x)
+    show("held0x", held[0].x)
+    show("held0v", held[0].v)
+    show("held1v", held[1].v)
+    show("held2m", held[2].m)
+}

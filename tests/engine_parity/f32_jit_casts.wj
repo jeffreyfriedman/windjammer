@@ -1,0 +1,168 @@
+// Casts of f32 scalars in machine-code loops (docs/design/interp-soundness/f32-scalars.md): an integer converts to f32
+// with ONE rounding (never through f64), a float narrows with one, and f32 to an integer truncates and saturates.
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn main() {
+    // i64 above 2^53: i64 -> f64 -> f32 rounds twice and differs from the single rounding
+    let mut acc: f32 = 0.0
+    let mut last: f32 = 0.0
+    let mut t: i64 = 18014399583223809
+    let mut cnt = 0
+    while cnt < 300 {
+        last = t as f32
+        acc = acc + last
+        t += 1073741825
+        cnt += 1
+    }
+    show("i64", last)
+    show("i64sum", acc)
+
+    let mut nacc: f32 = 0.0
+    let mut nlast: f32 = 0.0
+    let mut n: i64 = -18014399583223809
+    let mut c2 = 0
+    while c2 < 300 {
+        nlast = n as f32
+        nacc = nacc + nlast
+        n -= 1073741825
+        c2 += 1
+    }
+    show("i64neg", nlast)
+    show("i64negsum", nacc)
+
+    // u64 near its top, usize, and narrow widths
+    let mut ulast: f32 = 0.0
+    let mut uacc: f32 = 0.0
+    let mut w: u64 = 18446744073709551615
+    let mut zlast: f32 = 0.0
+    let mut z: usize = 9007199791611905
+    let mut c3 = 0
+    while c3 < 200 {
+        ulast = w as f32
+        uacc = uacc + ulast
+        w -= 1099511627777
+        zlast = z as f32
+        z += 536870913
+        c3 += 1
+    }
+    show("u64", ulast)
+    show("u64sum", uacc)
+    show("usize", zlast)
+
+    let mut small: f32 = 0.0
+    let mut i: i32 = 16777217
+    let mut b: u8 = 0
+    let mut bsum: f32 = 0.0
+    let mut c4 = 0
+    while c4 < 250 {
+        small = small + (i as f32)
+        i += 3
+        bsum = bsum + (b as f32)
+        b += 1
+        c4 += 1
+    }
+    show("i32", small)
+    show("u8", bsum)
+
+    // the loop counter itself
+    let mut ramp: f32 = 0.0
+    let mut k = 0
+    while k < 1000 {
+        ramp = ramp + (k as f32) * 0.001
+        k += 1
+    }
+    show("ramp", ramp)
+
+    // f32 -> integers: truncation, saturation at both ends, NaN to 0
+    let mut x: f32 = -3.75
+    let mut s64: i64 = 0
+    let mut s32: i32 = 0
+    let mut s8: u8 = 0
+    let mut su: u64 = 0
+    let mut l64: i64 = 0
+    let mut l32: i32 = 0
+    let mut l8: u8 = 0
+    let mut lu: u64 = 0
+    let mut px: f32 = 2.75
+    let mut p64: i64 = 0
+    let mut p32: i32 = 0
+    let mut p8: u8 = 0
+    let mut pu: u64 = 0
+    let mut c5 = 0
+    while c5 < 120 {
+        p64 = px as i64
+        p32 = px as i32
+        p8 = px as u8
+        pu = px as u64
+        px = px * 1.5 + 0.25
+        l64 = x as i64
+        l32 = x as i32
+        l8 = x as u8
+        lu = x as u64
+        s64 = s64 / 2 + l64 / 4
+        s32 = s32 / 2 + l32 / 4
+        s8 = s8 / 2 + l8 / 4
+        su = su / 2 + lu / 4
+        x = x * 1.5 + 0.25
+        c5 += 1
+    }
+    println("toint ${l64} ${l32} ${l8} ${lu} ${s64} ${s32} ${s8} ${su}")
+    show("x", x)
+    println("topos ${p64} ${p32} ${p8} ${pu}")
+    show("px", px)
+
+    let nan = f32::from_bits(u(0x7fc00000))
+    let ninf = f32::from_bits(u(0xff800000))
+    let mut n64: i64 = 1
+    let mut n32: i32 = 1
+    let mut m64: i64 = 1
+    let mut mu: u64 = 1
+    let mut m8: u8 = 1
+    let mut c6 = 0
+    while c6 < 10 {
+        n64 = nan as i64
+        n32 = nan as i32
+        m64 = ninf as i64
+        mu = ninf as u64
+        m8 = ninf as u8
+        c6 += 1
+    }
+    println("nanint ${n64} ${n32} ${m64} ${mu} ${m8}")
+
+    // f32 <-> f64
+    let mut wide: f64 = 0.0
+    let mut y: f32 = 0.1
+    let mut back: f32 = 0.0
+    let mut d: f64 = 0.1
+    let mut c7 = 0
+    while c7 < 400 {
+        wide = wide + (y as f64)
+        y = y * 1.01
+        d = d * 1.0000001 + 0.3
+        back = d as f32
+        c7 += 1
+    }
+    println("wide ${wide.to_bits():016x}")
+    show("y", y)
+    show("back", back)
+
+    // a float that f32 cannot hold: the narrowing rounds to nearest, and overflows to infinity
+    let third: f64 = 1.0 / 3.0
+    let huge: f64 = 1.0e300
+    let mut nar: f32 = 0.0
+    let mut ov: f32 = 0.0
+    let mut c8 = 0
+    while c8 < 10 {
+        nar = third as f32
+        ov = huge as f32
+        c8 += 1
+    }
+    show("third", nar)
+    show("huge", ov)
+}
