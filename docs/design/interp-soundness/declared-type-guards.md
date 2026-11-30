@@ -1,11 +1,12 @@
 ---
 status: current
-last_verified: 091d4c34aa0b
+last_verified: 6d8565486439
 ---
 # Declared-type guards: `let` value patterns and native iteration
 
-Three guards of [interp-declared-type-guards.md](../interp-declared-type-guards.md) decided by a name where the walker
-decides by a declaration or a type. All three are fixed; this note says why the fixed forms are observationally the walker.
+Four guards of [interp-declared-type-guards.md](../interp-declared-type-guards.md) decided by a name where the walker
+decides by a declaration or a type. Three are fixed; guard 1 needed no fix. This note says why the fixed forms are
+observationally the walker, and records the invariant that keeps guard 1 so.
 
 ## `let` value patterns (guard 5)
 
@@ -54,3 +55,40 @@ never deopt.
 
 **Pinned by.** `tests/engine_parity/param_ref_deopt.wj` (walker output is the oracle, `--test engine_parity`); mutant
 `refparamdeopt` (no deopt) in `every_f32_rounding_rule_is_load_bearing` (`--test f32_bits`, debug).
+
+## Struct identity by name (guard 1)
+
+**Invariant.** The struct-name test (`same_name`) is an early refusal, never a soundness condition. Soundness rests on
+checks that hold per value, whatever the struct is called: the field names at their positions, each scalar cell's
+exact type (`ty_is`), `uid == 0`, and, for a row view, unique ownership of every element. A value that passes them is
+read and stored exactly as the walker does, because the walker's field semantics depend only on the field name and on
+the cell's own tag (`retag`, `src/interpreter/eval_stmt.rs`, reads the old cell, never the declaration).
+
+**Why a name collision cannot change output.**
+
+- Two declarations never share a key. `declared_type_key` (`type_keys.rs`) keys a name declared in several modules
+  by its module path, and `register.rs` gives every value of a declaration that key as its `rc_name`. The one way to
+  share text is a builtin or codec-built struct named like a user struct; it passes the same per-value checks.
+- Generic instances (`W<f32>`, `W<f64>`) share a name but hold different cell tags, which `ty_is` compares exactly.
+  A non-scalar cell carries no native type and is never read natively.
+- Only element 0 of a vector decides `class_of_is`, but no access relies on it. `rows::fill`, `rows::fill_nested`
+  and `rows::nested` check every element when a view is built; without a view, `rt::field` and `rt::nested_field`
+  look the field up by name in the value they are given, and `bits` fails the unit on a cell of another type, so the
+  closures run the statement.
+
+**Sites that must preserve it.** Any change to these must keep the per-value checks, or the name test stops being
+redundant:
+
+- `kinds.rs`: `same_name`, `flat_is`, `nested_is`, `shape_is`, `class_of_is` (element 0 only: an entry guard).
+- `rows.rs`: `fill`, `fill_nested`, `nested` (every element: name, field names, cell types, `uid`, ownership).
+- `rt.rs`: `field`, `field_mut`, `nested_field` (the field by name or by hinted position with its name checked;
+  `nested_field` also checks the inner `uid`).
+- `osr.rs`: `load_struct` (name, field count, `uid`, then each field name and cell type, per read).
+
+**No mutant.** A `rowname` mutant (drop the struct-name test in `fill`) would survive the parity suites as an
+equivalence, which is the point of the invariant, so none is added. If a future change makes such a mutant killable,
+one of the per-value checks above was weakened.
+
+**Non-goal.** Comparing names by pointer only (`Rc::ptr_eq`) would save the byte compare that runs when the pointers
+differ. It would refuse builtin-named values a view and cost speed, never correctness. It is not pursued unless Ir
+counts show the byte compare matters; the `rowview` and `nestview` counters gate any such change.
