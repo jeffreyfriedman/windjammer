@@ -19,6 +19,8 @@ pub enum Kind {
     For,
     /// Parameters, closure parameters, match arm and other pattern bindings: never reported.
     Other,
+    /// `self` in a method whose receiver is declared shared (`&self`), watched by `receiver_mut` (WJ0203).
+    Receiver,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +63,8 @@ pub struct Walker<'f> {
     self_type: Option<Type>,
     /// Names declared `mut` in `for` patterns, by the `for` statement's (line, column) (the parser's side table).
     loop_mut: std::collections::HashSet<(usize, usize, String)>,
+    /// `self` is a watched binding (a value of the impl type that must not change): see [`Kind::Receiver`].
+    watch_receiver: bool,
 }
 
 impl Env for Walker<'_> {
@@ -94,7 +98,14 @@ impl<'f> Walker<'f> {
             closure_depth: 0,
             self_type: None,
             loop_mut: Default::default(),
+            watch_receiver: false,
         }
+    }
+
+    /// Record the first change of `self` in every function walked (its receiver is a shared borrow).
+    pub fn watching_receiver(mut self) -> Self {
+        self.watch_receiver = true;
+        self
     }
 
     /// The `for` patterns' `mut` names recorded by the parser.
@@ -123,6 +134,10 @@ impl<'f> Walker<'f> {
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
         self.self_type = decl.parent_type.as_ref().map(|p| Type::Custom(crate::type_classification::type_name_leaf(p).to_string()));
         self.scopes.push(Vec::new());
+        if self.watch_receiver && decl.parameters.iter().any(|p| p.name == "self") {
+            let ty = self.self_type.clone();
+            self.bind(Binding { name: "self".to_string(), kind: Kind::Receiver, declared_mut: false, ty, stmt_end: None });
+        }
         for p in &decl.parameters {
             if p.name == "self" {
                 continue;
@@ -356,7 +371,7 @@ impl<'f> Walker<'f> {
             return;
         }
         let judged_through = match b.kind {
-            Kind::Let => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
+            Kind::Let | Kind::Receiver => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
             Kind::For => true,
             Kind::Other => false,
         };

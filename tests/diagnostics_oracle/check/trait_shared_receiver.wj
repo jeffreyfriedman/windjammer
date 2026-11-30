@@ -1,0 +1,34 @@
+// expect: WJ0203
+pub trait Backend {
+    fn run(&self, n: int) -> int
+    fn reset(&self)
+    fn name(&self) -> string
+}
+
+struct Gpu {
+    calls: int,
+    log: Vec<int>,
+}
+
+impl Backend for Gpu {
+    fn run(self, n: int) -> int {
+        self.calls = self.calls + 1
+//~@9+4 ERROR WJ0203 `Gpu::run` changes `self`, but trait `Backend` declares `run(&self)`
+        n * 2
+    }
+
+    fn reset(&mut self) {
+//~@14+9 ERROR WJ0203 `Gpu::reset` declares `&mut self`, but trait `Backend` declares `reset(&self)`
+        self.log.clear()
+    }
+
+    fn name(self) -> string {
+        "gpu"
+    }
+}
+
+fn main() {
+    let mut g = Gpu { calls: 0, log: [] }
+    g.reset()
+    println("${g.run(3)} ${g.calls} ${g.name()}")
+}

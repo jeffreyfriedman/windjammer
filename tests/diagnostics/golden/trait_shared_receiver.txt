@@ -1,0 +1,12 @@
+error[WJ0203]: `Gpu::run` changes `self`, but trait `Backend` declares `run(&self)`
+  --> trait_shared_receiver.wj:13:9
+   |
+13 |         self.calls = self.calls + 1
+   |         ^^^^ a field of `self` is assigned here
+  :::  trait_shared_receiver.wj:4:12
+  |
+4 |     fn run(&self, n: int) -> int
+  |            ----- `Backend::run` declares a shared receiver here
+  = help: declare `fn run(&mut self, ..)` in trait `Backend` when an implementation may change `self`; every implementation and caller then follows it
+  = note: a trait method's declared receiver is the contract of every implementation: `wj run` would apply this change, and a compiled build rejects it (`self` is behind `&`)
+  = explain: wj explain WJ0203

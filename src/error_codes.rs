@@ -523,6 +523,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0203".to_string(),
+            title: "Implementation changes `self` in a method its trait declares `&self`".to_string(),
+            explanation: "A trait method's declared receiver is the contract of every implementation (ADR-0041). The trait declares `&self` and an implementation of the method changes `self` (assigns a field or an element, calls a method that changes a field, lends a field for change) or writes `&mut self` itself. `wj run` would apply the change; a compiled build rejects it, because `self` is behind `&`. The receiver is never widened silently.".to_string(),
+            causes: vec!["The trait declares `fn run(&self, ..)` and `impl Trait for T` changes `self` in `run`".to_string()],
+            solutions: vec!["Declare `&mut self` on the trait's method when an implementation may change its value".to_string(), "Keep the changing state out of `self`: return the new value, or hold it where the caller owns it".to_string()],
+            example: None,
+            rust_codes: vec!["E0594".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

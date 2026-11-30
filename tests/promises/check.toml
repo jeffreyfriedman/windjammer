@@ -361,6 +361,21 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects an implementation that changes self under a trait's &self (WJ0203) and names the trait's declaration"
+polarity = "negative"
+files = { "m.wj" = "pub trait Backend {\n    fn run(&self, n: int) -> int\n}\n\nstruct Gpu {\n    calls: int,\n}\n\nimpl Backend for Gpu {\n    fn run(self, n: int) -> int {\n        self.calls = self.calls + 1\n        n * 2\n    }\n}\n\nfn main() {\n    let mut g = Gpu { calls: 0 }\n    println(\"${g.run(3)} ${g.calls}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0203\"", "declares a shared receiver here", "&mut self"]
+
+[[case]]
+name = "check accepts the same implementation when the trait declares &mut self (WJ0203)"
+polarity = "positive"
+files = { "m.wj" = "pub trait Backend {\n    fn run(&mut self, n: int) -> int\n}\n\nstruct Gpu {\n    calls: int,\n}\n\nimpl Backend for Gpu {\n    fn run(self, n: int) -> int {\n        self.calls = self.calls + 1\n        n * 2\n    }\n}\n\nfn main() {\n    let mut g = Gpu { calls: 0 }\n    println(\"${g.run(3)} ${g.calls}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check leaves out generated directories and says so"
 polarity = "positive"
 files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }
