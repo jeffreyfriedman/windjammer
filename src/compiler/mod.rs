@@ -215,7 +215,12 @@ pub(crate) fn write_crate_metadata_json(
     // Which of its types the generated crate derives `Serialize` for: dependents' derive inference reads it.
     let mut metadata = metadata.clone();
     let derives = crate::metadata::type_derives::type_serde_derives_in_dir(output);
-    metadata.serde_types = Some(crate::metadata::type_derives::serde_type_names(&derives));
+    // Its own types, plus the dependency types it re-exports (`metadata::carry_reexports`).
+    let mut serde_types = crate::metadata::type_derives::serde_type_names(&derives);
+    serde_types.extend(metadata.serde_types.take().unwrap_or_default());
+    serde_types.sort();
+    serde_types.dedup();
+    metadata.serde_types = Some(serde_types);
     let metadata_json = serde_json::to_string_pretty(&metadata)?;
     cache_management::write_if_changed(&metadata_path, &metadata_json)?;
     Ok(())

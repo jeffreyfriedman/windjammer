@@ -363,14 +363,10 @@ pub(in crate::codegen::rust) fn method_return_is_shared_ref_iterator(
     method: &str,
 ) -> bool {
     fn item_is_shared_ref(sig: &MethodSignature) -> bool {
-        matches!(
-            sig.return_type.as_ref(),
-            Some(Type::Parameterized(base, params))
-                if base == "Iterator"
-                    && params.first().is_some_and(|item| {
-                        matches!(item, Type::Reference(_) | Type::MutableReference(_))
-                    })
-        )
+        sig.return_type
+            .as_ref()
+            .and_then(crate::type_classification::iterator_item)
+            .is_some_and(|item| matches!(item, Type::Reference(_) | Type::MutableReference(_)))
     }
     if let Some(rt) = receiver {
         let base = rt.split('<').next().unwrap_or(rt);
@@ -404,12 +400,7 @@ pub(in crate::codegen::rust) fn iterator_item_type(
     method: &str,
 ) -> Option<Type> {
     fn item(sig: &MethodSignature) -> Option<Type> {
-        match sig.return_type.as_ref() {
-            Some(Type::Parameterized(base, params)) if base == "Iterator" && params.len() == 1 => {
-                Some(params[0].clone())
-            }
-            _ => None,
-        }
+        sig.return_type.as_ref().and_then(crate::type_classification::iterator_item).cloned()
     }
     if let Some(rt) = receiver {
         let base = rt.split('<').next().unwrap_or(rt);

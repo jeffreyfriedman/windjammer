@@ -1,0 +1,14 @@
+use reg_core::Plugin
+use reg_core::Registry
+
+pub struct CpuPlugin {}
+
+impl Plugin for CpuPlugin {
+    fn id(self) -> string {
+        "cpu-ref"
+    }
+}
+
+pub fn register_cpu(registry: Registry) {
+    registry.register(Box::new(CpuPlugin {}))
+}

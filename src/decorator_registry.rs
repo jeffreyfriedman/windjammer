@@ -1,5 +1,89 @@
 use crate::CompilationTarget;
 
+macro_rules! decorator_kinds {
+    ($($variant:ident => $name:literal,)*) => {
+        /// A decorator with a meaning to the compiler.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum DecoratorKind {
+            $($variant,)*
+        }
+
+        impl DecoratorKind {
+            /// Every kind, in declaration order.
+            pub const ALL: &'static [DecoratorKind] = &[$(DecoratorKind::$variant,)*];
+
+            /// The name written after `@`.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(DecoratorKind::$variant => $name,)*
+                }
+            }
+
+            /// The kind a decorator name declares, if the compiler gives it a meaning.
+            pub fn from_name(name: &str) -> Option<DecoratorKind> {
+                match name {
+                    $($name => Some(DecoratorKind::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+decorator_kinds! {
+    // tests
+    Test => "test",
+    PropertyTest => "property_test",
+    TestCases => "test_cases",
+    Bench => "bench",
+    // function behaviour
+    Async => "async",
+    Durable => "durable",
+    Timeout => "timeout",
+    Profile => "profile",
+    Requires => "requires",
+    Ensures => "ensures",
+    Invariant => "invariant",
+    // effects (ADR-0021)
+    Pure => "pure",
+    Uses => "uses",
+    Effect => "effect",
+    // types
+    Auto => "auto",
+    Derive => "derive",
+    Json => "json",
+    Command => "command",
+    Arg => "arg",
+    // targets
+    Export => "export",
+    WasmBindgen => "wasm_bindgen",
+    // game framework
+    Component => "component",
+    Game => "game",
+    Init => "init",
+    Update => "update",
+    Render => "render",
+    Render3d => "render3d",
+    Input => "input",
+    Cleanup => "cleanup",
+    // shaders
+    Vertex => "vertex",
+    Fragment => "fragment",
+    Compute => "compute",
+    Uniform => "uniform",
+    Storage => "storage",
+    // std surface documentation
+    Example => "example",
+}
+
+impl DecoratorKind {
+    /// Is this one of the game loop's lifecycle hooks (`@init`, `@update`, `@render`, `@render3d`, `@input`, `@cleanup`)?
+    pub fn is_game_lifecycle(self) -> bool {
+        use DecoratorKind as K;
+        matches!(self, K::Init | K::Update | K::Render | K::Render3d | K::Input | K::Cleanup)
+    }
+}
+
 /// Centralized decorator classification system.
 ///
 /// All knowledge about which decorators are valid for which backends
@@ -22,30 +106,15 @@ pub struct DecoratorRegistry {
 
 impl DecoratorRegistry {
     pub fn new() -> Self {
+        use DecoratorKind as K;
+        let names = |kinds: &[K]| kinds.iter().map(|k| k.name()).collect::<Vec<_>>();
         Self {
-            gpu_decorators: vec!["vertex", "fragment", "compute"],
-            framework_decorators: vec![
-                "component",
-                "game",
-                "init",
-                "update",
-                "render",
-                "render3d",
-                "input",
-                "cleanup",
-            ],
-            wrapping_decorators: vec![
-                "timeout",
-                "bench",
-                "profile",
-                "requires",
-                "ensures",
-                "property_test",
-                "invariant",
-            ],
-            wasm_only_decorators: vec!["export"],
+            gpu_decorators: names(&[K::Vertex, K::Fragment, K::Compute]),
+            framework_decorators: names(&[K::Component, K::Game, K::Init, K::Update, K::Render, K::Render3d, K::Input, K::Cleanup]),
+            wrapping_decorators: names(&[K::Timeout, K::Bench, K::Profile, K::Requires, K::Ensures, K::PropertyTest, K::Invariant]),
+            wasm_only_decorators: names(&[K::Export]),
             // consumed by the compiler: `@pure` / `@uses(..)` declare effects (ADR-0021), never Rust attributes
-            internal_decorators: vec!["async", "durable", "pure", "uses"],
+            internal_decorators: names(&[K::Async, K::Durable, K::Pure, K::Uses]),
         }
     }
 

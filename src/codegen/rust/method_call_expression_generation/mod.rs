@@ -37,7 +37,6 @@ impl<'ast> CodeGenerator<'ast> {
                 return format!("({obj}.{method})({})", args.join(", "));
             }
         }
-        if method == "find" && arguments.len() == 1 {}
         // WJ-LANG-04: `.string()` is the idiomatic Windjammer alias for string conversion.
         let method = if method == "string" {
             "to_string"
@@ -54,7 +53,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .trim_end_matches(".to_string()")
                 .trim_end_matches(".to_owned()");
             // `s[a..].to_string()`: the desugared slice is `&s[a..]`; the conversion applies to the slice itself.
-            let base = if matches!(object, Expression::MethodCall { method: m, arguments: a, .. } if m == "slice" && a.len() == 2) {
+            let base = if self.expr_is_slice_sugar(object) {
                 base.strip_prefix('&').unwrap_or(base)
             } else {
                 base

@@ -146,7 +146,7 @@ pub fn build_project_with_config(
             .map(|r| r.components().count() > 1)
             .unwrap_or(false)
     });
-    if wj_files.len() > 1 || (library && has_nested_structure) {
+    if wj_files.len() > 1 || (library && has_nested_structure) || super::lone_script_modules::is_lone_module_root(library, path, &wj_files) {
         return build_library(
             &wj_files,
             base_path,
@@ -369,17 +369,9 @@ pub fn build_project_with_config(
         )?;
 
         if library {
-            let local_struct_names: HashSet<String> = program
-                .items
-                .iter()
-                .filter_map(|item| {
-                    if let Item::Struct { decl, .. } = item {
-                        Some(decl.name.clone())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
+            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), &external_paths);
+            let local_struct_names: HashSet<String> =
+                program.items.iter().filter_map(|i| if let Item::Struct { decl, .. } = i { Some(decl.name.clone()) } else { None }).collect();
             // Prefer post-codegen signatures (have `emitted_rust_ref_params` after
             // formal demotion) — mirrors library_multipass metadata export.
             let post_codegen = &codegen.signature_registry;

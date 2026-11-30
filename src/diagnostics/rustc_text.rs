@@ -125,6 +125,11 @@ pub fn translate(rust_code: Option<&str>, msg: &str, label: Option<&str>) -> Tra
             format!("cannot assign twice to immutable variable `{name}`"),
             Some("declare it with `let mut`"),
         ),
+        Some("E0594") => t(
+            "WJ0203",
+            format!("cannot assign to `{name}`: it is reached through a shared `&` receiver or borrow"),
+            Some("when this method implements a trait method declared `&self`, declare `&mut self` on the trait's method"),
+        ),
         Some("E0596") => t(
             "WJ0008",
             format!("cannot borrow `{name}` as mutable, as it is not declared `mut`"),

@@ -163,3 +163,38 @@ fn roots_a_script_reaches_its_package_and_a_crate_root_owns_its_directory() {
     write(&l, "x/s.wj", "fn main() {}\n");
     assert_eq!(project::entry_module_roots(&l.join("x/s.wj")), vec![l.join("x")]);
 }
+
+/// Package modules that name each other (`use crate::b` in a, `use crate::a` in b) are collected once each. Before,
+/// collecting a module's `use crate::` modules re-entered the module being collected and `wj build` overflowed its stack.
+#[test]
+fn script_with_mutually_importing_package_modules_builds_without_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    write(d, "wj.toml", "[package]\nname = \"cyc\"\nversion = \"0.1.0\"\n");
+    write(d, "src/a.wj", "use crate::b::two\npub fn one() -> i64 { 1 }\npub fn via_b() -> i64 { two() }\n");
+    write(d, "src/b.wj", "use crate::a::one\npub fn two() -> i64 { 2 }\npub fn via_a() -> i64 { one() }\n");
+    write(d, "tools/run.wj", "use crate::a::via_b\nfn main() { println(\"{}\", via_b()) }\n");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["build", "--no-cargo", "tools/run.wj"])
+        .current_dir(d)
+        .env("WJ_CARGO_TARGET_ROOT", d.join(".cache"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            let mut err = String::new();
+            std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
+            assert!(!err.contains("overflowed its stack"), "stack overflow: {err}");
+            assert!(status.success() || !err.contains("overflow"), "{err}");
+            return;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            let _ = child.kill();
+            panic!("wj build did not finish in 30 s (unbounded recursion over module imports)");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}

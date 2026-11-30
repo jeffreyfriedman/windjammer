@@ -874,7 +874,7 @@ pub fn call_site_needs_shared_ref_at_emit(sig: &FunctionSignature, param_idx: us
         .formal_param_type(param_idx)
         .or_else(|| sig.param_types.get(param_idx))
         .is_some_and(|t| {
-            matches!(t, Type::Custom(n) if n == "Fn" || n == "FnMut" || n == "FnOnce")
+            matches!(t, Type::Custom(n) if crate::type_classification::CallableTrait::of(n).is_some())
                 || matches!(t, Type::FunctionPointer { .. })
         })
     {

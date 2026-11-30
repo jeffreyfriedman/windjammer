@@ -247,3 +247,30 @@ mod tests {
         assert_eq!(result, PathBuf::from("build/rendering/shaders/vertex.rs"));
     }
 }
+
+/// The nearest `wj.toml` at or above `root` (a directory, or a file's directory).
+pub fn manifest_path(root: &Path) -> Option<PathBuf> {
+    let mut cur = if root.is_dir() { Some(root) } else { root.parent() };
+    while let Some(d) = cur {
+        let p = d.join("wj.toml");
+        if p.is_file() {
+            return Some(p);
+        }
+        cur = d.parent();
+    }
+    None
+}
+
+/// Names of the dependencies in the nearest `wj.toml` (`-` written as `_`, as a path names them).
+pub fn manifest_dependency_names(root: &Path) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let Some(m) = manifest_path(root) else { return out };
+    let Ok(text) = fs::read_to_string(m) else { return out };
+    let Ok(doc) = text.parse::<toml::Value>() else { return out };
+    for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(t) = doc.get(table).and_then(|t| t.as_table()) {
+            out.extend(t.keys().map(|k| k.replace('-', "_")));
+        }
+    }
+    out
+}

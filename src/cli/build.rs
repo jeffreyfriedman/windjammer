@@ -65,6 +65,10 @@ fn report_local_mutability(path: &Path) -> Result<()> {
     }
     let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
     if errors > 0 {
+        // WJ0203 (a trait implementation that changes `self` under `&self`) comes with the same report
+        if checked.report.diagnostics.iter().filter(|d| d.is_error()).any(|d| d.code != crate::check::local_mut::CODE) {
+            anyhow::bail!("{errors} error(s) in what the program changes: the build stops before generating code");
+        }
         anyhow::bail!("{errors} local binding(s) changed without `mut`: the build stops before generating code (`wj fix` adds the `mut`)");
     }
     Ok(())

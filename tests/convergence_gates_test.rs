@@ -110,6 +110,15 @@ fn emit(rel: &str) -> String {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join(src.file_name().unwrap());
     std::fs::copy(&src, &file).unwrap();
+    // Support modules for fixtures with `use crate::x`: tests/golden_support/<stem>/*.wj sit beside the copy.
+    let mut support = BTreeSet::new();
+    let sdir = root().join("tests/golden_support").join(src.file_stem().unwrap());
+    if let Ok(rd) = std::fs::read_dir(&sdir) {
+        for e in rd.flatten() {
+            std::fs::copy(e.path(), tmp.path().join(e.file_name())).unwrap();
+            support.insert(e.path().file_stem().unwrap().to_string_lossy().to_string() + ".rs");
+        }
+    }
     let out = tmp.path().join("out");
     let st = Command::new(env!("CARGO_BIN_EXE_wj"))
         .arg("build")
@@ -122,7 +131,9 @@ fn emit(rel: &str) -> String {
     if !st.status.success() {
         return BUILD_FAILED.to_string();
     }
-    let mut rs: Vec<PathBuf> = walk(&out).into_iter().filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();
+    let mut rs: Vec<PathBuf> = walk(&out).into_iter().filter(|p| p.extension().is_some_and(|e| e == "rs"))
+        .filter(|p| !support.contains(&p.file_name().unwrap().to_string_lossy().to_string()))
+        .collect();
     rs.sort();
     if rs.is_empty() {
         return BUILD_FAILED.to_string();

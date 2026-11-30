@@ -171,9 +171,9 @@ pub enum Commands {
         #[arg(long, value_name = "FILE")]
         stdin_file: Option<std::path::PathBuf>,
 
-        /// The program's standard input, as one shell-safe argument with C escapes (`\n` `\t` `\\` `\'` `\"` `\xNN` `\NNN` `\u{...}`); write a literal `=` `$` `<` `>` as `\x3d` `\x24` `\x3c` `\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file
-        #[arg(long, value_name = "TEXT", conflicts_with = "stdin_file")]
-        stdin_text: Option<String>,
+        /// The program's standard input, as one shell-safe argument with C escapes (`\n` `\t` `\\` `\'` `\"` `\xNN` `\NNN` `\u{...}`); write a literal `=` `$` `<` `>` as `\x3d` `\x24` `\x3c` `\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file. Repeat it to run the program once per input, in order: each run's output sits between `=== input N ===` and `=== input N: exit status K ===`, a last line lists every status, and wj exits with the first non-zero one; `--compiled` builds once. One value prints no headers
+        #[arg(long, value_name = "TEXT", conflicts_with = "stdin_file", action = clap::ArgAction::Append)]
+        stdin_text: Vec<String>,
 
         /// Interpret, then build compiled and, when the program only reads stdin and writes to the console, run the
         /// compiled program again and compare its output and exit status (ADR-0033). Reports on stderr. The interpreted output streams as the program prints. Stdin is read
@@ -240,8 +240,9 @@ pub enum Commands {
         #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
         jit_mutant: Option<String>,
 
-        /// Interpreted runs: do not refuse the program for Rust-leakage lints (W####, such as `.unwrap()`); real
-        /// compile errors still refuse it
+        /// Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop
+        /// `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still
+        /// refuse it
         #[arg(long)]
         no_lint: bool,
 
