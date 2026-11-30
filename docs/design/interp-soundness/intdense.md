@@ -82,3 +82,8 @@ insert/set_int/remove/get/get_key_value/get_int/clone/get_mut/clear result and i
 thresholds and refusals, demotion cases + stickiness, zero/absent/remove-bit/bitmap word boundary/both-end iteration,
 COW + clear, Lit width. engine_parity: kmap_intdense.wj, kmap_intdense_sweep.wj (outputs equal the pre-change binary's).
 fast_paths: kernel and sweep assert `mapleantyped`. Real mutations per hunk: see the intdense report on pc-results.
+
+Firing gate: `nofast-mapleantyped` (debug builds) makes the lean lookup skip `typed_get` and answer through `get_int`, so the
+counter stays 0 and `the_firing_gate_notices_each_disabled_path` fails for it unless the typed store really answers the
+lookups; output stays the walker's. The same gate names `pushflush` (switch: refuses to arm an inline push, as `pushinl`)
+and `hoisted`/`hoistfail` (switch: no loop versioning, as `hoist`): a counter without a switch of its own cannot be vouched for.

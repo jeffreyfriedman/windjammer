@@ -291,7 +291,7 @@ pub(super) fn len_cmp(cx: &Cx, left: E, op: BinaryOp, k: (i128, IntTy), loc: Opt
     let Expression::MethodCall { object, method, type_args: None, arguments, .. } = left else { return fallback };
     let Some(slot) = len_receiver(cx, object, method, arguments) else { return fallback };
     Box::new(move |it, b| {
-        if !it.fast_off("lencmp") {
+        if !it.fast_off("lencmp") && !it.fast_off("lenfast") {
             if let Some(n) = local_len(&it.rstack[b + slot]) {
                 if let Some(c) = super::fast::int_cmp(op, n as i128, IntTy::Usize, k.0, k.1) {
                     it.mark(loc);
