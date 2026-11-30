@@ -619,8 +619,17 @@ impl<'ast> RustLeakageLinter<'ast> {
     }
 }
 
+/// Set (to `1`) on the `wj build` child of `wj run --compiled`: error-level lints print as warnings and do not fail
+/// the build (`run_lint_if_enabled`).
+pub const RUN_LINTS_WARN: &str = "WJ_RUN_LINTS_WARN";
+
+/// The line after the lints a run printed as warnings: they did not stop it, and `wj fix` rewrites what it can.
+pub fn run_note(file: &str) -> String {
+    format!("note: these lints do not stop `wj run` (`wj build` refuses them); `wj fix {file}` rewrites the ones it can\n")
+}
+
 /// Run the Rust leakage linter on a program and emit diagnostics to stderr.
-/// Returns `Err` if any diagnostic is an error-level lint.
+/// Returns `Err` if any diagnostic is an error-level lint (unless `RUN_LINTS_WARN` is set: then they are warnings).
 pub fn run_lint_if_enabled(
     enable_lint: bool,
     file: &std::path::Path,
@@ -636,12 +645,30 @@ pub fn run_lint_if_enabled(
         linter = linter.with_source(&source);
     }
     linter.lint_program(program);
+    // `wj run --compiled` builds with `RUN_LINTS_WARN` set: the lints `wj build` refuses are warnings there and the
+    // program still runs (predictions warn, never refuse)
+    let warn_only = crate::toolchain::env::flag(RUN_LINTS_WARN);
     let mut has_errors = false;
     for diag in linter.diagnostics() {
+        if warn_only && diag.level == LintLevel::Error {
+            let mut d = diag.clone();
+            d.level = LintLevel::Warning;
+            eprintln!("{}", d);
+            has_errors = true;
+            continue;
+        }
         eprintln!("{}", diag);
         if diag.level == LintLevel::Error {
             has_errors = true;
         }
+    }
+    if warn_only {
+        if has_errors {
+            let cwd = std::env::current_dir().ok();
+            let shown = cwd.as_deref().and_then(|c| file.strip_prefix(c).ok()).unwrap_or(file);
+            eprint!("{}", run_note(&shown.display().to_string()));
+        }
+        return Ok(());
     }
     if has_errors {
         Err(format!(
