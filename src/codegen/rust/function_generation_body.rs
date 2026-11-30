@@ -82,7 +82,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         self.pop_function_local_import_scope(import_scope);
         self.in_function_body = old_in_function_body;
-        if func.decorators.iter().any(|d| d.name == "durable") {
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::Durable)) {
             body_code = self.wrap_durable_body(func, body_code); // ADR-0021 E4b
         }
 
