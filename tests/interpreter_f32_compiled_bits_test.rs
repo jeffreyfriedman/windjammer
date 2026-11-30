@@ -8,6 +8,8 @@
 //! The `f32_jit_*` programs are pure f32 scalar code (locals, parameters, literals, arithmetic, comparisons, casts and
 //! the exact methods): machine code must take every loop and function body of them
 //! (`docs/design/interp-soundness/f32-scalars.md`), so the eager run above really is the machine code's answer.
+//! `f32_jit_containers.wj` adds f32 stores into and loads from vectors, struct fields and maps
+//! (`docs/design/interp-soundness/f32-rows.md`).
 
 #[path = "common/scratch.rs"]
 mod scratch;
