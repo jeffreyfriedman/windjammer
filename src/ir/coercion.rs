@@ -438,10 +438,7 @@ fn normalize_ownership(own: &OwnedType) -> OwnedType {
 }
 
 fn is_fn_trait_base(base: &BaseType) -> bool {
-    matches!(
-        base,
-        BaseType::Custom(n) if n == "Fn" || n == "FnMut" || n == "FnOnce"
-    )
+    matches!(base, BaseType::Custom(n) if crate::type_classification::CallableTrait::of(n).is_some())
 }
 
 /// True for scalar / tuple-of-Copy bases (not `Vec`, `String`, `Custom`, …).

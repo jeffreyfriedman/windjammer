@@ -28,7 +28,6 @@
 "src/analyzer/self_dispatch_for_loops.rs" = 2
 "src/analyzer/signature_registry.rs" = 14
 "src/analyzer/spawn_capture.rs" = 4
-"src/analyzer/stdlib_method_traits.rs" = 3
 "src/analyzer/type_checking.rs" = 2
 "src/analyzer/usage_tracking/operation_tracking.rs" = 1
 "src/analyzer/usage_tracking/storage_tracking.rs" = 2
@@ -97,7 +96,7 @@
 "src/codegen/rust/solver_widths.rs" = 2
 "src/codegen/rust/statement_generation.rs" = 12
 "src/codegen/rust/stdlib_method_signatures.rs" = 2
-"src/codegen/rust/stdlib_method_traits.rs" = 16
+"src/codegen/rust/stdlib_method_traits.rs" = 11
 "src/codegen/rust/string_analysis.rs" = 2
 "src/codegen/rust/string_utilities.rs" = 6
 "src/codegen/rust/struct_field_coercion.rs" = 1
@@ -113,8 +112,8 @@
 "src/codegen/wasm_component_generator.rs" = 1
 "src/codegen/wgsl/codegen.rs" = 3
 "src/codegen/wgsl/shader_metadata.rs" = 5
-"src/ir/coercion.rs" = 4
-"src/ir/effect_facts/analysis.rs" = 7
+"src/ir/coercion.rs" = 1
+"src/ir/effect_facts/analysis.rs" = 3
 "src/ir/effect_facts/durable.rs" = 3
 "src/ir/effect_facts/manifest.rs" = 1
 "src/ir/effect_facts/policy.rs" = 1
@@ -127,7 +126,6 @@
 "src/ir/node.rs" = 1
 "src/ir/receiver_type.rs" = 1
 "src/ir/shadow.rs" = 1
-"src/ir/signature_bridge.rs" = 3
 "src/ir/taint.rs" = 2
 "src/type_inference/float_inference/solve_constraints.rs" = 1
 "src/type_inference/float_inference/type_helpers.rs" = 5

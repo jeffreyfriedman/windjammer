@@ -897,3 +897,51 @@ pub fn is_std_constants_module(module: &str) -> bool {
 pub fn is_iterator_position_adapter(method: &str) -> bool {
     method == "position"
 }
+
+// =============================================================================
+// Callable traits and the iterator type (one declaration each)
+// =============================================================================
+
+/// The callable traits a formal can be declared with (`F: Fn(int) -> int`, `impl FnOnce()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallableTrait {
+    Fn,
+    FnMut,
+    FnOnce,
+}
+
+impl CallableTrait {
+    /// The trait a type spelling names: `Fn`, `FnMut(int) -> int`, `FnOnce<..>`. The trait name is the whole leading
+    /// identifier, so a user type that merely begins with these letters (`FnCache`) is not a callable trait.
+    pub fn of(spelling: &str) -> Option<CallableTrait> {
+        let end = spelling.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(spelling.len());
+        match &spelling[..end] {
+            "Fn" => Some(CallableTrait::Fn),
+            "FnMut" => Some(CallableTrait::FnMut),
+            "FnOnce" => Some(CallableTrait::FnOnce),
+            _ => None,
+        }
+    }
+
+    /// May the callable run more than once? (`FnOnce` consumes itself on the call.)
+    pub fn may_run_again(self) -> bool {
+        !matches!(self, CallableTrait::FnOnce)
+    }
+}
+
+#[cfg(test)]
+mod callable_and_iterator_tests {
+    use super::*;
+
+    #[test]
+    fn a_callable_trait_is_the_whole_leading_identifier() {
+        assert_eq!(CallableTrait::of("Fn"), Some(CallableTrait::Fn));
+        assert_eq!(CallableTrait::of("FnMut(int) -> int"), Some(CallableTrait::FnMut));
+        assert_eq!(CallableTrait::of("FnOnce<T>"), Some(CallableTrait::FnOnce));
+        // a user type that begins with the same letters is not callable
+        for user in ["FnCache", "Fnord", "FnOnceCell", "FnMutex", "fn", "", "Function"] {
+            assert_eq!(CallableTrait::of(user), None, "{user}");
+        }
+        assert!(CallableTrait::Fn.may_run_again() && CallableTrait::FnMut.may_run_again() && !CallableTrait::FnOnce.may_run_again());
+    }
+}

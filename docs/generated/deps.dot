@@ -121,7 +121,7 @@ digraph deps {
   "analyzer" -> "stdlib_scanner" [label="5"];
   "analyzer" -> "stdlib_surface" [label="2"];
   "analyzer" -> "test_utils" [label="1"];
-  "analyzer" -> "type_classification" [label="36"];
+  "analyzer" -> "type_classification" [label="37"];
   "analyzer" -> "type_inference" [label="2"];
   "auto_clone" -> "analyzer" [label="15"];
   "auto_clone" -> "codegen" [label="3",color=red,fontcolor=red];
@@ -253,7 +253,7 @@ digraph deps {
   "codegen" -> "source_map" [label="9"];
   "codegen" -> "stdlib_surface" [label="11"];
   "codegen" -> "test_utils" [label="7"];
-  "codegen" -> "type_classification" [label="255"];
+  "codegen" -> "type_classification" [label="257"];
   "codegen" -> "type_inference" [label="69"];
   "codegen" -> "wjsl" [label="3",color=red,fontcolor=red];
   "compilation_error_handling" -> "errors" [label="1"];
@@ -384,7 +384,7 @@ digraph deps {
   "ir" -> "resolve" [label="9"];
   "ir" -> "source_map" [label="6"];
   "ir" -> "stdlib_surface" [label="2"];
-  "ir" -> "type_classification" [label="32"];
+  "ir" -> "type_classification" [label="35"];
   "ir" -> "type_display" [label="2"];
   "ir" -> "type_inference" [label="9"];
   "ir" -> "typing" [label="25"];

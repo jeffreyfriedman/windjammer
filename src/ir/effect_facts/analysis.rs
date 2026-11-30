@@ -441,10 +441,9 @@ fn is_fn_type(t: &Type) -> bool {
     match t {
         Type::FunctionPointer { .. } => true,
         Type::Reference(inner) | Type::MutableReference(inner) => is_fn_type(inner),
-        Type::ImplTrait(n) | Type::TraitObject(n) | Type::Custom(n) | Type::Generic(n) => {
-            n.starts_with("Fn") || n.starts_with("FnMut") || n.starts_with("FnOnce")
+        Type::ImplTrait(n) | Type::TraitObject(n) | Type::Custom(n) | Type::Generic(n) | Type::Parameterized(n, _) => {
+            crate::type_classification::CallableTrait::of(n).is_some()
         }
-        Type::Parameterized(n, _) => n.starts_with("Fn"),
         _ => false,
     }
 }
