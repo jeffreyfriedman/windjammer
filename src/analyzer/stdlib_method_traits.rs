@@ -326,7 +326,7 @@ fn is_usize_type(ty: &Type) -> bool {
 }
 
 fn is_closure_type(ty: &Type) -> bool {
-    matches!(ty, Type::Custom(n) if n == "Fn" || n == "FnMut" || n == "FnOnce")
+    matches!(ty, Type::Custom(n) if crate::type_classification::CallableTrait::of(n).is_some())
         || matches!(ty, Type::FunctionPointer { .. })
 }
 

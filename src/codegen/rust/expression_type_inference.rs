@@ -514,13 +514,11 @@ impl<'ast> CodeGenerator<'ast> {
                                     .map(|ret| Self::substitute_stdlib_generics(ret, obj_type))
                             });
                         if let Some(ret) = specialized {
-                            if let Type::Parameterized(base, params) = &ret {
-                                if base == "Iterator" && params.len() == 1 {
-                                    // Synthetic Vec<item> → extract_iterator_element_type.
-                                    return Some(Type::Vec(Box::new(params[0].clone())));
-                                }
+                            if let Some(item) = crate::type_classification::iterator_item(&ret) {
+                                // Synthetic Vec<item> → extract_iterator_element_type.
+                                return Some(Type::Vec(Box::new(item.clone())));
                             }
-                            if !matches!(&ret, Type::Custom(n) if n == "Iterator") {
+                            if !crate::type_classification::is_untyped_iterator(&ret) {
                                 return Some(ret);
                             }
                         }
@@ -845,13 +843,9 @@ impl<'ast> CodeGenerator<'ast> {
                             .map(|ret| Self::substitute_stdlib_generics(ret, &recv))
                     });
                 let pick = match (&from_stdlib, &from_registry) {
-                    (Some(Type::Parameterized(b, p)), _) if b == "Iterator" && p.len() == 1 => {
-                        from_stdlib
-                    }
-                    (_, Some(Type::Parameterized(b, p))) if b == "Iterator" && p.len() == 1 => {
-                        from_registry
-                    }
-                    (Some(_), Some(Type::Custom(n))) if n == "Iterator" => from_stdlib,
+                    (Some(s), _) if crate::type_classification::iterator_item(s).is_some() => from_stdlib,
+                    (_, Some(r)) if crate::type_classification::iterator_item(r).is_some() => from_registry,
+                    (Some(_), Some(r)) if crate::type_classification::is_untyped_iterator(r) => from_stdlib,
                     (Some(t), _) => Some(t.clone()),
                     (_, Some(t)) => Some(t.clone()),
                     _ => None,

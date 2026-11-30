@@ -18,6 +18,7 @@ use super::sinks;
 use crate::parser::ast::core::{Expression, FunctionDecl, Pattern, Statement};
 use crate::parser::ast::operators::UnaryOp;
 use crate::parser::ast::types::Type;
+use crate::parser::DecoratorKind;
 use crate::resolve::{CallKind, CallResolution, DefId, ExprKey, Reason, Res, ResolvedProgram};
 use crate::source_map::Location;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -79,7 +80,7 @@ pub fn compiled_blocker(t: &Type) -> Option<String> {
 }
 
 pub fn is_durable(d: &FunctionDecl<'_>) -> bool {
-    d.decorators.iter().any(|x| x.name == "durable")
+    d.decorators.iter().any(|x| x.is(DecoratorKind::Durable))
 }
 
 /// Types that are live handles or shared cells: they have no stable serialization.

@@ -8,6 +8,7 @@
 //! - Self parameter inference and builder pattern detection
 
 use crate::analyzer::*;
+use crate::parser::DecoratorKind;
 
 use super::CodeGenerator;
 
@@ -18,7 +19,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // PARAMETERIZED TESTS: Check for @test_cases decorator
         // If present, generate multiple test functions instead of one
-        if let Some(test_cases_decorator) = func.decorators.iter().find(|d| d.name == "test_cases")
+        if let Some(test_cases_decorator) = func.decorators.iter().find(|d| d.is(DecoratorKind::TestCases))
         {
             return self.generate_parameterized_tests(analyzed, test_cases_decorator);
         }
@@ -81,7 +82,7 @@ impl<'ast> CodeGenerator<'ast> {
         analyzed: &AnalyzedFunction<'ast>,
     ) {
         let func = &analyzed.decl;
-        if func.decorators.iter().any(|d| d.name == "test_cases")
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::TestCases))
             || self.has_wrapping_decorator(func)
         {
             return;
