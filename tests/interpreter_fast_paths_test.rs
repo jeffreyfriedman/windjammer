@@ -118,6 +118,19 @@ fn the_firing_gate_notices_each_disabled_path() {
     }
 }
 
+/// A shape with more nested struct fields than the 64 a nested row view can name is refused (`rows::fill_nested`): no
+/// nested view is built (`nestview` stays 0), the loops run closure-side and the output is the walker's. The wide shape
+/// used to shift `RowPlan::used` by 64 or more (a panic in debug builds, a wrong bit in release ones).
+#[test]
+fn a_shape_with_more_than_64_nested_structs_gets_no_nested_view() {
+    let program = "tests/engine_parity/jit_nested_row_wide_shape.wj";
+    let walker = run(program, "walker", None);
+    let r = run(program, "resolved", None);
+    assert_eq!((&r.stdout, r.code), (&walker.stdout, walker.code), "{program}: output differs from the walker");
+    assert!(!r.stdout.is_empty() && r.code == Some(0), "{program}: did not run to the end");
+    assert_eq!(count(&r, "nestview").unwrap_or(0), 0, "{program}: a nested view was built for a 66-nested shape: {:?}", r.counts);
+}
+
 /// The call-site retag (`resolved/expr.rs::retag_arg`) retags a LOCAL once: a thousand calls with the same local are
 /// one retag, not a thousand (docs/design/interp-soundness/vecretag.md). Exact counts of `vecretag` per program.
 #[test]
