@@ -14,6 +14,7 @@ last_verified: af4e69ade
   (interpreter == compiled), [ADR-0037](0037-agent-cost-levers.md) (agent cost, measured offline), ADR-0002 (explicit
   `let mut`, unchanged). Design notes settled here: `docs/design/split-returns-list.md`, `docs/design/list-max-min.md`.
 - **Amended by:** [ADR-0041](0041-printing-print-and-write.md) (printing: `print` ends the line, `stdout.write` / `stderr.write` are exact; replaces the print rows of the canonical surface and adds removal rows R103-R107).
+  [ADR-0044](0044-sequences-return-lists-with-fusion.md) (sequence methods return lists, `.lazy()` opts in, fusion ships with them; replaces decision A, the lazy-return half of decision H and the sequence rows of the canonical surface; adds removal rows R108-R109).
 - **Machine-readable surface:** [`docs/std_surface.toml`](../std_surface.toml) (254 canonical rows, 62 removal rows,
   two of them pending decision B).
 - **Inventory:** `wj run --interpret scripts/wj/std_inventory.wj --eco <ecosystem checkout>` writes
@@ -72,6 +73,8 @@ Each decision gives the options, one recommendation, its strongest counter-argum
 inventory below; "code" is std + tests + examples + golden + bench + scripts + ecosystem `.wj`), and a confidence.
 
 ### A. `split` and every multi-value method: lazy iterators (owner: decided 2026-11-16)
+
+**Replaced by [ADR-0044](0044-sequences-return-lists-with-fusion.md) (owner, 2026-11-30):** these methods return lists, `.lazy()` opts into an `Iter`, and chains consumed by `for` or a consumer are fused. The text below records the earlier decision.
 
 `split`, `splitn`, `rsplit`, `lines`, `split_whitespace`, `chars`, `char_indices`, `bytes`, `matches`, `keys`, `values`,
 the set operations and every adapter return a lazy `Iter`, as in Rust. `for part in s.split(",")` never allocates;
