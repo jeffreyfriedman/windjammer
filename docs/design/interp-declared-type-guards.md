@@ -4,7 +4,7 @@ last_verified: 77aac956e05e
 ---
 # Interpreter fast paths: guards decided by name, and what replaces them
 
-> **Proposal: not implemented.** A review of the nested-rows, `for`-in-struct and `f32` work (stages N3/N4, see
+> **Proposal; guards 5 and 6 are fixed, the others are not implemented.** A review of the nested-rows, `for`-in-struct and `f32` work (stages N3/N4, see
 > [interp-struct-loops-nested.md](interp-struct-loops-nested.md)) found six fast-path guards that key on a name where
 > a declaration or a resolved binding could decide. This note checks each one against the walker (the reference
 > semantics, `--engine=walker`): can a name collision make the fast path print something else? File and line
@@ -18,8 +18,8 @@ last_verified: 77aac956e05e
 | 2 | `Shape::nested_field` by field name | no: the walker also finds fields by name | none needed | none |
 | 3 | `boxed_ident` as "may hold a reference" | **yes**, for programs `wj check` rejects (W0004) but `wj run` runs | deopt a call whose unboxed parameter receives a reference | sonnet, small |
 | 4 | `loop_var_mutated` (syntactic) | no: walker and closure engine share the predicate | decide by the compiler's per-loop fact (iterate by `&mut` or not) | opus (compiler API) |
-| 5 | `read_boxed_raw` falls back to a lookup by name | **yes**, in programs `wj check` accepts | do not declare value-pattern names as locals | sonnet, small |
-| 6 | `as_iter` matches `type_name() == "Receiver"` | no engine divergence; the same code also overflows the stack on a non-iterable native | downcast instead of the name; error for a non-iterable native | sonnet, small |
+| 5 | `read_boxed_raw` falls back to a lookup by name | **yes**, in programs `wj check` accepts | do not declare value-pattern names as locals | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
+| 6 | `as_iter` matches `type_name() == "Receiver"` | no engine divergence; the same code also overflows the stack on a non-iterable native | downcast instead of the name; error for a non-iterable native | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
 
 Recommended order: 6 (a crash in checked programs), 5, 3, then 1, then 4.
 
@@ -193,7 +193,8 @@ top-level identifier pattern is excluded from the filter, because the walker's `
 time. The fallback in `read_boxed*` is then reached only by names the walker really leaves unbound. Count it, and
 assert zero on the parity programs. No compiler API is needed.
 
-**Mutant.** `letvalpat`: keep declaring value-pattern names. Killed by the program above in the engine-parity suite.
+**Status: fixed.** Mutant `letvalpat`: keep declaring value-pattern names. Killed by
+`tests/engine_parity/let_value_pattern_shadow.wj` (the program above) in the `f32_bits` mutant gate.
 
 ## 6. `as_iter` matches `type_name() == "Receiver"`
 
@@ -227,8 +228,9 @@ iterable" error and never goes back to `to_items`. Cost: one vtable call and a 1
 place of an 8-byte string compare. Nothing changes per iteration. Under the class rule (rule 13 in `AGENTS.md`), add a
 gate that iterates one value of every registered native type and requires a value or an error, never an abort.
 
-**Mutant.** `iterrecv`: match by name again. Killed by a unit test with a stand-in native whose `type_name` is
-`Receiver` and that has `iter_items`.
+**Status: fixed.** Mutant `iternative`: a non-iterable native goes back to `to_items` (the crash); killed by the
+native-iteration gate in `tests/interpreter_fast_paths_test.rs`. The by-name half has no mutant (a native named
+`Receiver` that is not a receiver exists only behind a crate host).
 
 ## Order and sizing
 
