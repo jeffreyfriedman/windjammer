@@ -58,6 +58,7 @@ index in the unit's plan, so a unit compiled for `x: f32` never uses a view vali
 | read `v[i].f` | the value | load the 8 bytes; no rounding. The value is not marked known rounded, so as an operand of an f32 operation it is rounded like a variable |
 | `v[i].f = x`, `x` an f32 | `retag` keeps the value as it is | store `x`'s 8 bytes; no rounding (the tag in the cell is already `F32`) |
 | `v[i].f = <open literal>` | `retag`: `n as f32 as f64`, tag `F32` | `R(x)` (`fdemote` + `fpromote`), then store (`row_cell` in `lower_expr.rs`); mutant `f32rowlit` stores the literal's f64 bits |
+| `v[i].f = 0.1` where the compiled program types the literal `f32` | the literal is an f32 value already (`Interpreter::float_literal`) | the row above for an f32 value: the folded constant's bits |
 | `v[i].f op= x` | read, the f32 operation, store | load, `flt` (which rounds operands and result), store |
 | `v[i].f = <integer literal>` | `retag`: one `i as f32` rounding | not through the view (`row_store_ok` is false): the helper's `retag` |
 
@@ -129,5 +130,9 @@ and no guard beyond the view's key and bound.
   and an element copied out by a closure-run statement in the middle of a loop that holds a view.
   `f32_struct_fields_are_read_and_written_through_row_views` requires the views and the hoisting.
 - Counters `rowview`, `hoisted`, `f32units`, `fnunit` on that program in `tests/interpreter_fast_paths_test.rs`.
-- Mutants (debug builds, `WJ_JIT_MUTANT`, table `F32_MUTANTS` in `tests/interpreter_f32_compiled_bits_test.rs`), each
-  changing the output of `f32_row_views.wj`: `f32rowwidth`, `f32rowlit`, `rowshared`, `rowstale`.
+- `tests/engine_parity/jit_f32_row_open_literals.wj` (engines only): open literals stored into the f32 fields of a
+  generic struct, whose literals the compiled program's types do not reach; it prints the cells' 64 bits through
+  `as f64`, the one place an unrounded payload shows.
+- Mutants (debug builds, `WJ_JIT_MUTANT`, table `F32_MUTANTS` in `tests/interpreter_f32_compiled_bits_test.rs`):
+  `f32rowwidth`, `rowshared` and `rowstale` change the output of `f32_row_views.wj`; `f32rowlit` changes
+  `jit_f32_row_open_literals.wj`.
