@@ -223,28 +223,49 @@ fn is_cache_note(line: &str) -> bool {
     line.starts_with('\u{26a1}') || line.starts_with('\u{27f3}')
 }
 
-/// Build every Windjammer source dependency (same `package::graph` the interpreter loads) into its `gen/`
-/// crate, which the generated `Cargo.toml` then links (ADR-0010: dependencies build before dependents).
-/// Skipped when `gen/` is newer than every source file of the dependency.
+/// Build every Windjammer source package the program reaches (`package::graph::build_order`: direct and transitive,
+/// dependencies before dependents) into its `gen/` crate, which the generated `Cargo.toml` of every dependent then
+/// links (ADR-0010). A package shared by two dependents (a diamond) is therefore one crate in the Cargo graph.
+/// A package is skipped when its `gen/` was written by this compiler and is newer than its sources and than the
+/// `gen/` of each of its dependencies.
 fn build_windjammer_dependencies(path: &Path, out: Output) -> Result<()> {
     let Some(root) = crate::module_system::project::find_manifest_dir(path) else { return Ok(()) };
-    let nodes = crate::package::graph::resolve(&root).map_err(|e| anyhow::anyhow!(e))?;
-    for n in nodes.into_iter().filter(|n| n.kind == crate::package::graph::DepKind::Windjammer) {
-        let (Some(dep_root), Some(src)) = (n.root.clone(), n.source_root()) else { continue };
+    let steps = crate::package::graph::build_order(&root).map_err(|e| anyhow::anyhow!(e))?;
+    let manifest_time = |dir: &Path| std::fs::metadata(dir.join("gen").join("Cargo.toml")).and_then(|m| m.modified()).ok();
+    let mut rebuilt: Vec<std::path::PathBuf> = Vec::new();
+    for step in steps {
+        let (Some(dep_root), Some(src)) = (step.node.root.clone(), step.node.source_root()) else { continue };
         let gen = dep_root.join("gen");
-        let built = std::fs::metadata(gen.join("Cargo.toml")).and_then(|m| m.modified()).ok();
+        let built = manifest_time(&dep_root);
         let newest = crate::module_system::sources::wj_files_under(&src)
             .unwrap_or_default()
             .iter()
             .filter_map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
+            .chain(step.depends_on.iter().filter_map(|d| manifest_time(d)))
             .max();
-        if built.is_some() && built >= newest {
+        let dependency_rebuilt = step.depends_on.iter().any(|d| rebuilt.contains(d));
+        // A `gen/` another compiler wrote is regenerated: its crate layout and metadata are that compiler's.
+        let same_compiler = crate::compiler::cache_management::is_compiler_stamp_fresh(&gen);
+        if built.is_some() && built >= newest && same_compiler && !dependency_rebuilt && links_generated_crates(&gen, &step.depends_on) {
             continue;
         }
-        eprintln!("{} dependency {} ({})", "Building".green().bold(), n.name, src.display());
+        eprintln!("{} dependency {} ({})", "Building".green().bold(), step.node.name, src.display());
         build_quietly(&src, &gen, crate::CompilationTarget::Rust, out)?;
+        rebuilt.push(step.dir);
     }
     Ok(())
+}
+
+/// Does the generated manifest in `gen` link, for each of `dependencies` (already built), the crate a manifest
+/// written now would link? A manifest written before a dependency had a `gen/` names a copy derived elsewhere from
+/// the same sources, which Cargo treats as a second package of the same name.
+fn links_generated_crates(gen: &Path, dependencies: &[std::path::PathBuf]) -> bool {
+    use crate::cargo_toml::dependency_management::{sanitize_path_for_toml, windjammer_package_build_dir};
+    let Ok(manifest) = std::fs::read_to_string(gen.join("Cargo.toml")) else { return false };
+    dependencies.iter().all(|d| {
+        let wanted = windjammer_package_build_dir(sanitize_path_for_toml(&d.canonicalize().unwrap_or_else(|_| d.clone())));
+        manifest.contains(&format!("path = \"{wanted}\""))
+    })
 }
 
 /// `cargo build` the generated crate; on failure print translated diagnostics and return exit status 1.

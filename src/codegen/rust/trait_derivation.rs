@@ -11,6 +11,75 @@ use super::CodeGenerator;
 /// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name)) of a crate.
 pub type CrateDeclFacts = (std::collections::HashSet<String>, (std::collections::HashSet<String>, std::collections::HashSet<String>));
 
+/// Is a field of type `ty` Copy, given the crate's Copy and non-Copy type names? The one rule the enum derive
+/// (`#[derive(Copy)]` when every variant field is Copy) and the crate-wide enum facts ([`crate_copy_enums`]) share.
+fn copy_by_registries(ty: &Type, copy: &std::collections::HashSet<String>, non_copy: &std::collections::HashSet<String>) -> bool {
+    match ty {
+        Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => true,
+        Type::String => false,
+        Type::Reference(_) => true,
+        Type::MutableReference(_) => false,
+        Type::RawPointer { .. } => true,
+        Type::Tuple(types) => types.iter().all(|t| copy_by_registries(t, copy, non_copy)),
+        Type::Custom(name) => {
+            if non_copy.contains(name.as_str()) {
+                return false;
+            }
+            crate::type_classification::is_copy_primitive(name) || copy.contains(name.as_str())
+        }
+        _ => false,
+    }
+}
+
+/// The enums of a crate that derive `Copy`: every variant field is Copy by the rule their declaration is generated
+/// with. A module that only uses such an enum (`use crate::kind::Kind`) needs this fact to emit `xs[i] == *d` for
+/// a borrowed `d: &Kind`, as the declaring module does; the analyzer's Copy set (`copy`) holds unit-only enums only.
+/// A name is included when every enum declared under it in the crate qualifies and no struct shares it, so the
+/// result does not depend on the order of the files.
+pub fn crate_copy_enums(programs: &[Program<'_>], copy: &std::collections::HashSet<String>, non_copy: &std::collections::HashSet<String>) -> std::collections::HashSet<String> {
+    fn walk<'p>(items: &'p [Item<'p>], enums: &mut Vec<&'p EnumDecl>, structs: &mut std::collections::HashSet<&'p str>) {
+        for item in items {
+            match item {
+                Item::Enum { decl, .. } => enums.push(decl),
+                Item::Struct { decl, .. } => {
+                    structs.insert(decl.name.as_str());
+                }
+                Item::Mod { items, .. } => walk(items, enums, structs),
+                _ => {}
+            }
+        }
+    }
+    let mut enums = Vec::new();
+    let mut structs = std::collections::HashSet::new();
+    for program in programs {
+        walk(&program.items, &mut enums, &mut structs);
+    }
+    let mut known = copy.clone();
+    let mut found = std::collections::HashSet::new();
+    loop {
+        let before = found.len();
+        for decl in &enums {
+            if structs.contains(decl.name.as_str()) || non_copy.contains(&decl.name) || !decl.type_params.is_empty() {
+                continue;
+            }
+            let qualifies = |e: &EnumDecl| {
+                e.variants.iter().all(|v| match &v.data {
+                    EnumVariantData::Unit => true,
+                    EnumVariantData::Tuple(types) => types.iter().all(|t| copy_by_registries(t, &known, non_copy)),
+                    EnumVariantData::Struct(fields) => fields.iter().all(|(_, t)| copy_by_registries(t, &known, non_copy)),
+                })
+            };
+            if enums.iter().filter(|e| e.name == decl.name).all(|e| qualifies(e)) {
+                found.insert(decl.name.clone());
+            }
+        }
+        known.extend(found.iter().cloned());
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
 impl CodeGenerator<'_> {
     /// Merge user-listed `#[derive]` traits with compiler-inferred ones.
     ///
@@ -344,23 +413,7 @@ impl CodeGenerator<'_> {
 
     /// TDD FIX: Check if a type is Copy, including user-defined types with @derive(Copy)
     pub(super) fn is_copy_type_with_registry(&self, ty: &Type) -> bool {
-        use crate::parser::Type;
-        match ty {
-            Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => true,
-            Type::String => false,
-            Type::Reference(_) => true,
-            Type::MutableReference(_) => false,
-            Type::RawPointer { .. } => true,
-            Type::Tuple(types) => types.iter().all(|t| self.is_copy_type_with_registry(t)),
-            Type::Custom(name) => {
-                if self.non_copy_types_registry.contains(name.as_str()) {
-                    return false;
-                }
-                let is_primitive = crate::type_classification::is_copy_primitive(name);
-                is_primitive || self.copy_types_registry.contains(name.as_str())
-            }
-            _ => false,
-        }
+        copy_by_registries(ty, &self.copy_types_registry, &self.non_copy_types_registry)
     }
 
     fn all_fields_are_partial_eq(&self, fields: &[crate::parser::StructField]) -> bool {

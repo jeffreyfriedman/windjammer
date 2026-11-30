@@ -116,7 +116,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     if parsed.iter().any(|p| has_bindings(p)) {
         let t = tables.get_or_init(|| std::sync::Arc::new(StdlibTables::load_or_compute())).clone();
         crate::debug_env::phase("check-tables");
-        out.extend(super::local_mut::run(parsed, t, &session));
+        out.extend(super::local_mut::run(parsed, t, &session, Some(root)));
     }
     crate::debug_env::phase("check-local-mut");
     for p in parsed {
@@ -402,6 +402,20 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
                 d = d.at(sp.with_label("no such module or item"));
             }
             out.push(d.with_help("check the path, or create / declare the module"));
+        }
+    }
+    // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)
+    // (the dependency sources are read only when an import names a declared dependency)
+    let declared = manifest_deps(root);
+    let names_dependency = r.collected.modules.values().flat_map(|s| &s.uses).any(|u| u.segments.len() > 1 && declared.contains(&u.segments[0]));
+    if let Some(dir) = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf)).filter(|_| names_dependency) {
+        let deps = super::dep_sources::load(&dir);
+        for m in super::dep_imports::missing_items(&r, &deps) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            if let Some(sp) = span_for(&m.decl.location, &m.missing) {
+                d = d.at(sp.with_label(format!("not declared in `{}`", m.within)));
+            }
+            out.push(d.with_help(m.help()));
         }
     }
 }
