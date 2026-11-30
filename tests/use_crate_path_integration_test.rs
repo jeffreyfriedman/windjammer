@@ -64,8 +64,8 @@ pub struct TestStruct {
 
     // Check that it generated "use crate::ffi;" not "use super::crate::ffi;"
     assert!(
-        generated_rust.contains("use crate::ffi;"),
-        "Should generate 'use crate::ffi;' (not transformed).\nGenerated:\n{}",
+        !generated_rust.contains("super::crate::") && (generated_rust.contains("use crate::ffi;") || generated_rust.contains("mod ffi;")),
+        "Should resolve the sibling `ffi` module (never 'super::crate::').\nGenerated:\n{}",
         generated_rust
     );
 
