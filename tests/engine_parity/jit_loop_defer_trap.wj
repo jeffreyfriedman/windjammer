@@ -1,0 +1,27 @@
+// The deferral changes when a function's loops are compiled, not where a failure is reported: an index out of
+// bounds in the 400th call (after the unit took over from the closures) panics with the walker's message and exit.
+fn pass(xs: Vec<int>, calls: Vec<int>) {
+    let c = calls[0]
+    let mut i = 0
+    while i < xs.len() {
+        xs[i] = (xs[i] + 1) % 1000
+        i += 1
+    }
+    let mut j = 0
+    while j < xs.len() + (c / 399) * 3 {
+        xs[j] = (xs[j] + 2) % 1000
+        j += 1
+    }
+    calls[0] = c + 1
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0, 0]
+    let mut calls: Vec<int> = [0]
+    let mut k = 0
+    while k < 500 {
+        pass(xs, calls)
+        k += 1
+    }
+    println("${xs[0]} ${xs[2]} ${calls[0]}")
+}
