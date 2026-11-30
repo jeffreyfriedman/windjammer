@@ -115,6 +115,37 @@ fn f32_struct_fields_are_read_and_written_through_row_views() {
     }
 }
 
+/// Fields of a struct nested in the elements (`v[i].pos.x`) are read and written in place through nested row views
+/// (`docs/design/interp-soundness/nested-rows.md`): machine code takes every loop of `f32_nested_rows.wj` marked
+/// `in place`, builds views with nested paths and hoists them. Before nested row views every such loop was
+/// `outside the subset` (no nested form of a store target, no scalar type for a struct-typed field).
+#[test]
+fn nested_struct_fields_are_read_and_written_through_row_views() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_nested_rows.wj");
+    let (_, report) = eager_report(&p, None);
+    let src = std::fs::read_to_string(&p).unwrap();
+    let marked: Vec<usize> = src.lines().enumerate().filter(|(_, l)| l.ends_with("// in place")).map(|(i, _)| i + 1).collect();
+    assert!(marked.len() >= 6, "the `in place` loops are missing");
+    // every `[jit]` verdict of the file: (line, compiled). A marked loop has its own verdict, or is part of the unit
+    // (a whole function body, an enclosing loop) whose verdict is the nearest one above it
+    let verdicts: Vec<(usize, bool)> = report
+        .lines()
+        .filter(|l| l.starts_with("[jit] "))
+        .filter_map(|l| {
+            let rest = l.split("f32_nested_rows.wj:").nth(1)?;
+            let (n, what) = rest.split_once(": ")?;
+            Some((n.parse().ok()?, what == "compiled"))
+        })
+        .collect();
+    for line in marked {
+        let unit = verdicts.iter().filter(|(n, _)| *n <= line).max_by_key(|(n, _)| *n);
+        assert!(matches!(unit, Some((_, true))), "the loop at line {line} is not machine code\n{report}");
+    }
+    assert!(counter(&report, "[fast] ", "nestview") > 0, "no row view with a nested path was built\n{report}");
+    assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted a nested row view\n{report}");
+    assert!(counter(&report, "[fast] ", "rowview") > 0, "nested fields were not reached through row views\n{report}");
+}
+
 /// Mutation gate (debug builds): each rounding rule of the f32 lowering left out changes the bits some program prints
 /// (`docs/design/interp-soundness/f32-scalars.md`).
 #[test]
@@ -147,4 +178,47 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("f32rowlit", "tests/engine_parity/jit_f32_row_open_literals.wj"),
     ("rowshared", "tests/f32_parity/f32_row_views.wj"),
     ("rowstale", "tests/f32_parity/f32_row_views.wj"),
+    // nested row views (`docs/design/interp-soundness/nested-rows.md`): the nested field's place in the view, the
+    // unique-owner precondition of a nested struct (in the view and in the helper's store), the clearing of the view
+    // when a nested struct is copied out or replaced, and the rounding of a literal stored into a nested f32 cell
+    ("nestpath", "tests/f32_parity/f32_nested_rows.wj"),
+    ("nestshare", "tests/f32_parity/f32_nested_rows.wj"),
+    ("nestwrite", "tests/f32_parity/f32_nested_rows.wj"),
+    ("rowstale", "tests/f32_parity/f32_nested_rows.wj"),
+    ("f32rowlit", "tests/engine_parity/jit_nested_row_open_literals.wj"),
+    // `for` loops over a vector of structs (`resolved/forloop.rs`, docs/design/interp-soundness/for-in-struct.md): the
+    // store of the loop variable into its element when its turn ends, the element read when its turn comes (not when
+    // the loop starts), the length read once, a reference iterated by reference, and a held vector iterated as it was
+    ("wbskip", "tests/f32_parity/forin_struct.wj"),
+    ("wbstale", "tests/engine_parity/forin_struct_alias.wj"),
+    ("wblen", "tests/engine_parity/forin_struct_alias.wj"),
+    ("forrefsnap", "tests/f32_parity/forin_struct.wj"),
+    ("forsnapref", "tests/engine_parity/forin_struct_alias.wj"),
+    // loads of f32 cells marked known rounded (`docs/design/interp-soundness/f32-cell-rounded.md`): a view over an
+    // unrounded cell, the helper's value trusted, an unrounded value stored through a view, an f64 cell marked too
+    ("f32cellfill", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    ("f32cellslow", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    ("f32cellstore", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    ("f32cellf64", "tests/engine_parity/jit_f32_cell_unrounded.wj"),
+    // the same requirement in the view of a shape with nested structs (`fill_nested`): an element's own unrounded cell
+    ("nestcellfill", "tests/engine_parity/jit_f32_cell_nested_unrounded.wj"),
 ];
+
+/// Loads of f32 cells are used as f32 operands without a second rounding
+/// (`docs/design/interp-soundness/f32-cell-rounded.md`): units of `f32_cell_rounded.wj` are compiled with such loads,
+/// through hoisted views. `jit_f32_cell_unrounded.wj` holds an f32-tagged value that is not an f32 in a cell: the
+/// engines agree on it (the engine-parity corpus), and no view may make its loops silent about it.
+#[test]
+fn f32_cell_loads_are_known_rounded_operands() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let p = root.join("tests/f32_parity/f32_cell_rounded.wj");
+    let (_, report) = eager_report(&p, None);
+    assert!(counter(&report, "[fast] ", "f32cellround") > 0, "no unit used an f32 cell as a known rounded operand\n{report}");
+    assert!(counter(&report, "[fast] ", "hoisted") > 0, "no loop hoisted an f32 row view\n{report}");
+    let p = root.join("tests/engine_parity/jit_f32_cell_unrounded.wj");
+    let walker = interpreted(&p, "walker", None);
+    let (eager, report) = eager_report(&p, None);
+    assert_eq!(eager, walker, "an unrounded f32 cell reached a load that trusts it\n{report}");
+    assert_eq!(interpreted(&p, "resolved", None), walker);
+    assert!(counter(&report, "[fast] ", "f32cellround") > 0, "the program's loops were not compiled with trusted loads\n{report}");
+}

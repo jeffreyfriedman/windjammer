@@ -1,0 +1,42 @@
+// An open float literal stored into an f32 field of a nested struct through a nested row view
+// (docs/design/interp-soundness/nested-rows.md). The field of a generic struct is not typed for the literal, so
+// `hs[i].g.v = 0.1` stores an open literal, which the walker's `retag` rounds to f32 (`n as f32 as f64`); machine code
+// writing the nested cell in place must round too. The widening `as f64` shows the cell's 64 bits.
+// Engines only, like jit_f32_row_open_literals.wj.
+struct G<T> {
+    x: T,
+    v: T,
+}
+
+struct H<T> {
+    g: G<T>,
+    n: int,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn main() {
+    let one = f32::from_bits(u(0x3f800000))
+    let mut hs = Vec::new()
+    hs.push(H { g: G { x: one, v: one }, n: 1 })
+    hs.push(H { g: G { x: one, v: one }, n: 2 })
+    hs.push(H { g: G { x: one, v: one }, n: 3 })
+    let mut i = 0
+    while i < 60 {
+        hs[0].g.x = hs[0].g.x * 0.5 + hs[2].g.x
+        hs[0].g.v = 0.1
+        hs[1].g.v = 16777217.0
+        if i % 2 == 0 {
+            hs[2].g.v = 1.0e-46
+        }
+        hs[2].g.x = hs[2].g.x * 0.25
+        hs[1].n += hs[2].n
+        i += 1
+    }
+    println("${(hs[0].g.v as f64).to_bits():016x} ${hs[0].g.v.to_bits():08x}")
+    println("${(hs[1].g.v as f64).to_bits():016x} ${hs[1].g.v.to_bits():08x}")
+    println("${(hs[2].g.v as f64).to_bits():016x} ${hs[2].g.v.to_bits():08x}")
+    println("${(hs[0].g.x as f64).to_bits():016x} ${(hs[2].g.x as f64).to_bits():016x} ${hs[1].n}")
+}
