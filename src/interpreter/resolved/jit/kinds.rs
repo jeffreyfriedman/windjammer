@@ -5,8 +5,8 @@
 //! can produce in those widths fits, so machine code never needs a wider value (`i128`/`u128` stay
 //! in the closure engine). A float is an `f64`: an `f64`- or literal-typed one, or the walker's own
 //! carrier of an `f32` (`Value::Float(f64, F32)`, docs/design/interp-soundness/f32-scalars.md); a bool
-//! is 0/1. Every value keeps the walker's width tag, statically. An `f32` is a scalar only as a local
-//! (`ty_of`); inside a struct, a vector or a map it is not one yet (`part_ty_of`).
+//! is 0/1. Every value keeps the walker's width tag, statically. An `f32` is a scalar as a
+//! local and inside a struct, a vector or a map (docs/design/interp-soundness/f32-rows.md): its carrier moves as its bits.
 
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::{FloatTy, Value};
@@ -73,7 +73,7 @@ pub(crate) fn shape_is(v: &Value, sh: &Shape) -> bool {
             s.copy == sh.copy
                 && s.fields.len() == sh.fields.len()
                 && same_name(&s.name, &sh.name)
-                && s.fields.iter().zip(&sh.fields).all(|((n, x), (m, t))| part_ty_of(x) == *t && same_name(n, m))
+                && s.fields.iter().zip(&sh.fields).all(|((n, x), (m, t))| ty_of(x) == *t && same_name(n, m))
         }
         _ => false,
     }
@@ -82,7 +82,7 @@ pub(crate) fn shape_is(v: &Value, sh: &Shape) -> bool {
 /// `value_class(v).map(|k| k == *c)`, without building the class.
 pub(crate) fn value_class_is(v: &Value, c: &Class) -> Option<bool> {
     match v {
-        Value::Struct(s) if s.uid == 0 && s.fields.iter().all(|(_, x)| part_ty_of(x).is_some()) => Some(matches!(c, Class::Value(sh) if shape_is(v, sh))),
+        Value::Struct(s) if s.uid == 0 && s.fields.iter().all(|(_, x)| ty_of(x).is_some()) => Some(matches!(c, Class::Value(sh) if shape_is(v, sh))),
         _ => None,
     }
 }
@@ -96,7 +96,7 @@ pub(crate) fn class_of_is(v: &Value, c: &Class) -> bool {
             let Class::Vec(e) = c else { return false };
             match items.get_value(0) {
                 None => *e == Elem::Unknown,
-                Some(x) => match (part_ty_of(&x), e) {
+                Some(x) => match (ty_of(&x), e) {
                     (Some(t), Elem::Scalar(u)) => t == *u,
                     (Some(_), _) => false,
                     (None, Elem::Struct(sh)) => shape_is(&x, sh),
@@ -180,27 +180,17 @@ pub(crate) fn ty_of(v: &Value) -> Option<Ty> {
     }
 }
 
-/// `ty_of` for a value held inside a struct, a vector or a map: an `f32` there is not a machine-code scalar yet
-/// (struct fields and vector elements of `f32` are the next stages of docs/design/interp-f32-units.md), so shapes,
-/// element classes, row views and read views never carry it (docs/design/interp-soundness/f32-scalars.md).
-pub(crate) fn part_ty_of(v: &Value) -> Option<Ty> {
-    match v {
-        Value::Float(_, FloatTy::F32) => None,
-        v => ty_of(v),
-    }
-}
-
-/// `t.is_none() || part_ty_of(v) == t`, without building the `Option<Ty>` (the row view check runs per field per build).
+/// `t.is_none() || ty_of(v) == t`, without building the `Option<Ty>` (the row view check runs per field per build).
 #[inline(always)]
 pub(crate) fn ty_is(v: &Value, t: &Option<Ty>) -> bool {
     let Some(t) = t else { return true };
     let r = match (v, t) {
-        (Value::Float(_, vt), Ty::Flt(t)) => vt == t && *t != FloatTy::F32,
+        (Value::Float(_, vt), Ty::Flt(t)) => vt == t,
         (Value::Int(i, vt), Ty::Int(t)) => vt == t && int_ok(*t) && fits_repr(*i, *t),
         (Value::Bool(_), Ty::Bool) => true,
         _ => false,
     };
-    debug_assert_eq!(r, part_ty_of(v) == Some(*t));
+    debug_assert_eq!(r, ty_of(v) == Some(*t));
     r
 }
 
@@ -243,7 +233,7 @@ pub(crate) fn int_value(x: i64, t: IntTy) -> i128 {
 
 /// The scalar type of one of a map's values (`Unknown`: empty, or not a scalar).
 fn map_elem(m: &crate::interpreter::kmap::KMap) -> Elem {
-    match m.any_value().and_then(|v| part_ty_of(&v)) {
+    match m.any_value().and_then(|v| ty_of(&v)) {
         Some(t) => Elem::Scalar(t),
         None => Elem::Unknown,
     }
@@ -251,7 +241,7 @@ fn map_elem(m: &crate::interpreter::kmap::KMap) -> Elem {
 
 fn shape(v: &Value) -> Option<Shape> {
     match v {
-        Value::Struct(s) => Some(Shape { name: s.name.clone(), fields: s.fields.iter().map(|(n, v)| (n.clone(), part_ty_of(v))).collect(), copy: s.copy }),
+        Value::Struct(s) => Some(Shape { name: s.name.clone(), fields: s.fields.iter().map(|(n, v)| (n.clone(), ty_of(v))).collect(), copy: s.copy }),
         _ => None,
     }
 }
@@ -273,7 +263,7 @@ pub(crate) fn class_of(v: &Value) -> Class {
         Value::Map(m) if m.hashed => Class::Map(map_elem(m)),
         Value::Vec(items) => Class::Vec(match items.get_value(0) {
             None => Elem::Unknown,
-            Some(x) => match (part_ty_of(&x), shape(&x)) {
+            Some(x) => match (ty_of(&x), shape(&x)) {
                 (Some(t), _) => Elem::Scalar(t),
                 (_, Some(s)) => Elem::Struct(s),
                 _ => Elem::Unknown,
@@ -297,7 +287,7 @@ pub(crate) fn mutant(it: &crate::interpreter::engine::Interpreter, name: &str) -
 mod tests {
     use super::*;
 
-    /// `ty_is` is the row view's field check: `shape field type unset, or part_ty_of(value) == it`, for every pairing.
+    /// `ty_is` is the row view's field check: `shape field type unset, or ty_of(value) == it`, for every pairing.
     #[test]
     fn ty_is_agrees_with_ty_of() {
         let values = [
@@ -315,7 +305,7 @@ mod tests {
         let tys = [None, Some(Ty::Int(IntTy::I64)), Some(Ty::Int(IntTy::I32)), Some(Ty::Int(IntTy::U64)), Some(Ty::Flt(FloatTy::F64)), Some(Ty::Flt(FloatTy::F32)), Some(Ty::Bool)];
         for v in &values {
             for t in &tys {
-                assert_eq!(ty_is(v, t), t.is_none() || part_ty_of(v) == *t, "{v:?} against {t:?}");
+                assert_eq!(ty_is(v, t), t.is_none() || ty_of(v) == *t, "{v:?} against {t:?}");
             }
         }
     }
