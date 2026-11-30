@@ -186,4 +186,12 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     ("nestwrite", "tests/f32_parity/f32_nested_rows.wj"),
     ("rowstale", "tests/f32_parity/f32_nested_rows.wj"),
     ("f32rowlit", "tests/engine_parity/jit_nested_row_open_literals.wj"),
+    // `for` loops over a vector of structs (`resolved/forloop.rs`, docs/design/interp-soundness/for-in-struct.md): the
+    // store of the loop variable into its element when its turn ends, the element read when its turn comes (not when
+    // the loop starts), the length read once, a reference iterated by reference, and a held vector iterated as it was
+    ("wbskip", "tests/f32_parity/forin_struct.wj"),
+    ("wbstale", "tests/engine_parity/forin_struct_alias.wj"),
+    ("wblen", "tests/engine_parity/forin_struct_alias.wj"),
+    ("forrefsnap", "tests/f32_parity/forin_struct.wj"),
+    ("forsnapref", "tests/engine_parity/forin_struct_alias.wj"),
 ];
