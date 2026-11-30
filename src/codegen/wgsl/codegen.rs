@@ -7,6 +7,7 @@ use crate::parser::{
     BinaryOp, Expression, FunctionDecl, Item, Literal, Pattern, Program, Statement,
 };
 use crate::parser_impl::StructDecl;
+use crate::parser::DecoratorKind;
 use anyhow::Result;
 
 use super::structs::StructLayout;
@@ -49,7 +50,7 @@ impl WgslBackend {
         // Generate decorators (@group, @binding)
         for decorator in decorators {
             // Skip storage-class decorators (@uniform, @storage) - handled below
-            if decorator.name == "uniform" || decorator.name == "storage" {
+            if decorator.is(DecoratorKind::Uniform) || decorator.is(DecoratorKind::Storage) {
                 continue;
             }
 
@@ -77,11 +78,11 @@ impl WgslBackend {
         }
 
         // Determine storage class from decorators
-        let is_uniform = decorators.iter().any(|d| d.name == "uniform");
+        let is_uniform = decorators.iter().any(|d| d.is(DecoratorKind::Uniform));
 
         let storage_class = if is_uniform {
             "uniform"
-        } else if let Some(storage_dec) = decorators.iter().find(|d| d.name == "storage") {
+        } else if let Some(storage_dec) = decorators.iter().find(|d| d.is(DecoratorKind::Storage)) {
             // @storage(read_write) or @storage(read)
             if let Some((_, value)) = storage_dec.arguments.first() {
                 // Extract the access mode from expression
@@ -133,8 +134,8 @@ impl WgslBackend {
 
         // Process GPU decorators
         for decorator in &func.decorators {
-            match decorator.name.as_str() {
-                "compute" => {
+            match decorator.kind() {
+                Some(DecoratorKind::Compute) => {
                     output.push_str("@compute");
 
                     // Extract workgroup_size argument
@@ -156,10 +157,10 @@ impl WgslBackend {
                     }
                     output.push('\n');
                 }
-                "vertex" => {
+                Some(DecoratorKind::Vertex) => {
                     output.push_str("@vertex\n");
                 }
-                "fragment" => {
+                Some(DecoratorKind::Fragment) => {
                     output.push_str("@fragment\n");
                 }
                 _ => {} // Ignore other decorators

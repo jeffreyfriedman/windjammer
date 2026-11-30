@@ -238,13 +238,8 @@ impl<'ast> Analyzer<'ast> {
     ) -> Result<AnalyzedFunction<'ast>, String> {
         let mut inferred_ownership = HashMap::new();
 
-        let is_game_decorator = func.decorators.iter().any(|d| {
-            matches!(
-                d.name.as_str(),
-                "init" | "update" | "render" | "render3d" | "input" | "cleanup"
-            )
-        });
-        let is_render3d = func.decorators.iter().any(|d| d.name == "render3d");
+        let is_game_decorator = func.decorators.iter().any(|d| d.kind().is_some_and(DecoratorKind::is_game_lifecycle));
+        let is_render3d = func.decorators.iter().any(|d| d.is(DecoratorKind::Render3d));
 
         // THE WINDJAMMER WAY: Auto-Self Inference
         // If a method uses `self` in its body but doesn't declare it as a parameter,

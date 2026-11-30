@@ -1,0 +1,12 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2025"
+
+[dependencies]
+reg_core = { path = "../reg_core" }
+reg_cpu = { path = "../reg_cpu" }
+
+[[bin]]
+name = "app"
+path = "src/main.wj"

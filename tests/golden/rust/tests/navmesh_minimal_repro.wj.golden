@@ -1,5 +1,6 @@
 use crate::math::Vec3;
 use std::collections::HashMap;
+mod math;
 #[derive(Debug, Clone, Default)]
 #[repr(C)]
 pub struct NavmeshPath {

@@ -25,6 +25,9 @@ fn compile_wj_to_rust(source: &str) -> String {
 
     let input_file = test_dir.join("test_input.wj");
     std::fs::write(&input_file, source).unwrap();
+    // `use crate::utils` must resolve (an unresolvable `use crate::name` is WJ0006)
+    std::fs::write(test_dir.join("vnode_ffi.wj"), "pub fn noop() {\n}\n").unwrap();
+    std::fs::write(test_dir.join("utils.wj"), "pub fn get_label(s: string) -> string {\n    s\n}\n").unwrap();
 
     let wj_binary = Path::new(env!("CARGO_BIN_EXE_wj"));
 

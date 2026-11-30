@@ -67,7 +67,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Remove the @test_cases decorator from the impl function
         impl_func_decl
             .decorators
-            .retain(|d| d.name != "test_cases" && d.name != "test");
+            .retain(|d| !d.is(DecoratorKind::TestCases) && !d.is(DecoratorKind::Test));
 
         // Create a modified AnalyzedFunction for the implementation
         let mut impl_analyzed = analyzed.clone();

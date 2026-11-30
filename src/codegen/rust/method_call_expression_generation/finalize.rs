@@ -21,8 +21,7 @@ impl<'ast> CodeGenerator<'ast> {
         let (mut obj_str, mut args) = (obj_str, args);
         // `s[a..].len()`: the desugared slice is `&s[a..]`; as a receiver it needs parentheses,
         // or the method applies to the indexed value and the borrow wraps the result.
-        if matches!(object, Expression::MethodCall { method: m, arguments: a, .. } if m == "slice" && a.len() == 2)
-            && obj_str.starts_with('&')
+        if obj_str.starts_with('&') && self.expr_is_slice_sugar(object)
         {
             obj_str = format!("({obj_str})");
         }
@@ -1665,7 +1664,7 @@ impl<'ast> CodeGenerator<'ast> {
         };
 
         // `.slice()` is desugared `[start..end]`: back to Rust slice syntax (`&` for `&str`).
-        if method == "slice" && args.len() == 2 {
+        if self.is_slice_sugar(object, method, args.len()) {
             return self.mc_slice_expr(&obj_str, &args, arguments);
         }
 

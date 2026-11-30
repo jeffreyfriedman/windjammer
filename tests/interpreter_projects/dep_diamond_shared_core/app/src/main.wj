@@ -1,0 +1,8 @@
+use shape_core::Bag
+use circle_impl::Circle
+
+fn main() {
+    let mut bag = Bag::new()
+    bag.add(Box::new(Circle {}))
+    println("${bag.len()}")
+}
