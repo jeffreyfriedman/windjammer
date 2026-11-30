@@ -2,26 +2,39 @@
 //! typed slot), anything else iterates the walker's way (`iter::as_iter`). A range loop is an OSR
 //! site: once hot, its remaining iterations can run as machine code (`jit/osr.rs`), which hands back
 //! the counter to go on from.
+//!
+//! A loop over a collection has the walker's three forms (`eval_stmt.rs::exec_for`;
+//! docs/design/interp-soundness/for-in-struct.md), chosen as the walker chooses them:
+//!
+//! - write-back: the iterable is a place and the body changes the loop variable. The length is read once; each turn
+//!   reads its element from the place, binds the variable to it, runs the body and stores the variable back, unless
+//!   the body failed (`write_back`);
+//! - by reference: the iterable's raw value is a reference (`&mut v`, a local holding a parameter's reference). The
+//!   items are references to the elements (`Interpreter::for_source`), so the variable is a boxed local;
+//! - by value: the collection as it was when the loop started.
 
 use super::compile::{block, scope_clear, scoped, slot_kind, store, Cx, Kind, E};
 use super::expr::{self, X};
+use super::island;
 use super::osr::{self, BlockInfo, OsrSite};
 use super::typed::{self, I};
 use super::Code;
 use crate::interpreter::engine::Interpreter;
-use crate::interpreter::error::R;
+use crate::interpreter::error::{Ctl, R};
 use crate::interpreter::eval_stmt::loop_exit;
 use crate::interpreter::int::IntTy;
-use crate::interpreter::value::Value;
-use crate::parser::{Expression, Pattern, Statement};
+use crate::interpreter::value::{Place, Proj, Value};
+use crate::parser::{Expression, Pattern, Statement, UnaryOp};
 use std::rc::Rc;
 
 type S = &'static Statement<'static>;
 
-/// The loop variable's slot (in a new scope the caller pops), or `Err(())` for an unsupported pattern.
-fn loop_var(cx: &mut Cx, pattern: &'static Pattern<'static>, ty: Option<IntTy>) -> Result<Option<usize>, ()> {
+/// The loop variable's slot (in a new scope the caller pops), or `Err(())` for an unsupported pattern. `boxed`: the
+/// variable may be bound to a reference (by-reference iteration), so it is a walker slot.
+fn loop_var(cx: &mut Cx, pattern: &'static Pattern<'static>, ty: Option<IntTy>, boxed: bool) -> Result<Option<usize>, ()> {
     cx.enter();
     match pattern {
+        Pattern::Identifier(n) | Pattern::MutBinding(n) if boxed => Ok(Some(cx.declare_boxed(n.as_str()))),
         Pattern::Identifier(n) | Pattern::MutBinding(n) => Ok(Some(cx.declare(n.as_str(), ty))),
         Pattern::Wildcard => Ok(None),
         _ => {
@@ -31,10 +44,23 @@ fn loop_var(cx: &mut Cx, pattern: &'static Pattern<'static>, ty: Option<IntTy>) 
     }
 }
 
+/// The loop variable and the body, registered for machine-code loops: `(slot, kind, body, scope)`. The body is not
+/// scoped: `scope` is what releasing an iteration's locals takes (`osr::close_block`, as the walker's scope is
+/// popped per iteration).
+fn var_and_open_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, body: &'static [S], boxed: bool) -> Option<(Option<usize>, Kind, Code, BlockInfo)> {
+    let slot = loop_var(cx, pattern, None, boxed).ok()?;
+    let kind = slot_kind(cx, slot);
+    let code = cx.in_loop(|cx| block(cx, body));
+    cx.reg.record_for(s, slot, BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) });
+    let scope = BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) };
+    cx.leave();
+    Some((slot, kind, code?, scope))
+}
+
 /// The loop variable and the body (released per iteration as the walker's scope is), registered
 /// for machine-code loops: `(slot, kind, body)`.
 fn var_and_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, ty: Option<IntTy>, body: &'static [S]) -> Option<(Option<usize>, Kind, Code)> {
-    let slot = loop_var(cx, pattern, ty).ok()?;
+    let slot = loop_var(cx, pattern, ty, false).ok()?;
     let kind = slot_kind(cx, slot);
     let code = cx.in_loop(|cx| block(cx, body));
     cx.reg.record_for(s, slot, BlockInfo { poison: cx.boxed_here(), clear: scope_clear(cx) });
@@ -43,28 +69,118 @@ fn var_and_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, ty: Optio
     Some((slot, kind, code?))
 }
 
+/// Test-only mutants (debug builds, `WJ_JIT_MUTANT=<name>`): one rule of the loop forms is broken so the differential
+/// tests can show they would catch it. Always off in release.
+fn mutant(it: &Interpreter, name: &str) -> bool {
+    cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some(name)
+}
+
 pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, iterable: E, body: &'static [S], label: Option<&'static str>) -> Option<Code> {
-    // the walker iterates a reference by reference (`for x in &mut v`, a `&mut` parameter)
-    if cx.boxed_ident(iterable) {
+    // a loop variable the body changes, over a place, writes through to its element
+    let writes = Interpreter::is_place_expr(iterable) && crate::interpreter::analysis::loop_var_mutated(cx.it, cx.module, pattern, body);
+    if writes && cx.it.fast_off("forwb") {
         return None;
     }
-    // a loop variable the body changes, over a place, writes through to its element: the walker does that
-    if Interpreter::is_place_expr(iterable) && crate::interpreter::analysis::loop_var_mutated(cx.it, cx.module, pattern, body) {
-        return None;
-    }
+    let place = if writes { Some(super::place::resolver(cx, iterable)?) } else { None };
+    // a boxed local may hold a reference, which the walker iterates by reference (a `&mut` parameter)
+    let boxed = match iterable {
+        Expression::Identifier { name, .. } if cx.boxed_ident(iterable) => Some((name.as_str(), cx.local(name)?)),
+        _ => None,
+    };
     let site = Rc::new(OsrSite::new(s, cx.all_locals(), Rc::downgrade(&cx.reg)));
-    let src = match iterable {
-        Expression::Range { start, end, inclusive, .. } => match (expr::expr(cx, start)?, expr::expr(cx, end)?) {
+    // `raw`: the value may be a reference
+    let (src, raw): (Code, bool) = match (iterable, boxed) {
+        (_, Some((name, slot))) => (Box::new(move |it, b| island::read_boxed_raw(it, b + slot, name)), true),
+        (Expression::Range { start, end, inclusive, .. }, _) => match (expr::expr(cx, start)?, expr::expr(cx, end)?) {
             // `for i in a..b` over typed bounds: count in place, the variable is a typed slot
             (X::I(s0, st), X::I(e0, et)) => return typed_for(cx, s, (s0, e0, *inclusive, IntTy::unify(st, et)), pattern, body, label, site),
-            (s0, e0) => expr::range_code(s0.clean().code(), e0.clean().code(), *inclusive),
+            (s0, e0) => (expr::range_code(s0.clean().code(), e0.clean().code(), *inclusive), false),
         },
+        // `for x in &mut v`: a reference to the place, as the walker evaluates `&mut`
+        (Expression::Unary { op: UnaryOp::MutRef, operand, .. }, _) => {
+            let place = super::place::resolver(cx, operand)?;
+            let value = expr::expr_eval(cx, operand)?.code();
+            let src: Code = Box::new(move |it, b| match place(it, b)? {
+                Some(p) => Ok(Value::Ref(Box::new(p))),
+                None => value(it, b),
+            });
+            (src, true)
+        }
         _ => match expr::expr(cx, iterable)? {
-            // a reference is iterated by reference: the walker's
-            X::R(_) => return None,
-            x => x.code(),
+            X::R(c) => (c, true),
+            x => (x.code(), false),
         },
     };
+    if place.is_none() && !raw {
+        return plain_for(cx, s, src, pattern, body, label, site);
+    }
+    if raw && cx.it.fast_off("forref") {
+        return None;
+    }
+    let (slot, kind, open, scope) = var_and_open_body(cx, s, pattern, body, raw)?;
+    // the locals a failed store names: those visible at the loop, then its variable (the walker's scope then)
+    let mut names = site.names.clone();
+    if let (Some(s), Pattern::Identifier(n) | Pattern::MutBinding(n)) = (slot, pattern) {
+        names.push((n.as_str(), s));
+    }
+    Some(Box::new(move |it, b| {
+        if let Some(place) = &place {
+            if let Some(place) = place(it, b)? {
+                if let Value::Vec(items) = place.read()? {
+                    let n = items.len();
+                    drop(items);
+                    it.fast.forwb += 1;
+                    return write_back(it, b, (&place, n), (slot, kind), (&open, &scope, &names), label);
+                }
+            }
+        }
+        let mut v = src(it, b)?;
+        if raw {
+            it.fast.forref += 1;
+            // test-only mutants (debug builds). `forrefsnap`: a reference is iterated as the collection it reaches
+            // was; `forsnapref`: a collection the local holds is iterated by reference to the local
+            if mutant(it, "forrefsnap") {
+                v = crate::interpreter::place::strip_refs(v)?;
+            } else if mutant(it, "forsnapref") && !matches!(v, Value::Ref(_)) {
+                if let Some(Value::Ref(p)) = boxed.map(|(_, s)| &it.rstack[b + s]) {
+                    v = Value::Ref(Box::new(Place::of_slot(p.slot.clone())));
+                }
+            }
+            v = it.for_source(v)?;
+        }
+        // the body with its iteration's locals released, as `scoped` makes it
+        let body = |it: &mut Interpreter| {
+            let r = open(it, b);
+            osr::close_block(it, b, Some(&scope), r)
+        };
+        if let Value::Range(r, ty) = v {
+            let mut i = r.0;
+            while i < r.1 {
+                if let Some(s) = slot {
+                    store(it, b + s, Value::Int(i, ty), kind);
+                }
+                if loop_exit(body(it), label)?.is_some() {
+                    break;
+                }
+                i += 1;
+            }
+            return Ok(Value::Unit);
+        }
+        let iter = crate::interpreter::iter::as_iter(it, v)?;
+        while let Some(x) = crate::interpreter::iter::next(it, &iter)? {
+            if let Some(s) = slot {
+                store(it, b + s, x, kind);
+            }
+            if loop_exit(body(it), label)?.is_some() {
+                break;
+            }
+        }
+        Ok(Value::Unit)
+    }))
+}
+
+/// A loop over a value that is no reference, by value: a range, or the collection as it was when the loop started.
+fn plain_for(cx: &mut Cx, s: S, src: Code, pattern: &'static Pattern<'static>, body: &'static [S], label: Option<&'static str>, site: Rc<OsrSite>) -> Option<Code> {
     let (slot, kind, body) = var_and_body(cx, s, pattern, None, body)?;
     Some(Box::new(move |it, b| {
         let v = src(it, b)?;
@@ -82,6 +198,55 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
         }
         Ok(Value::Unit)
     }))
+}
+
+/// What the write-back loop runs per turn: the unscoped body, its scope, and the locals a failed store names.
+type Turn<'a> = (&'a Code, &'a BlockInfo, &'a [(&'static str, usize)]);
+
+/// The write-back form over the `n` elements `place` had when the loop started: the walker's loop
+/// (`eval_stmt.rs::exec_for`, `run_iteration_wb`), statement for statement.
+fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot, kind): (Option<usize>, Kind), (body, scope, names): Turn, label: Option<&'static str>) -> R {
+    // test-only mutants (debug builds). `wbstale`: every element is read when the loop starts; `wblen`: the length is
+    // read again every turn (up to twice the first); `wbskip`: the variable is not stored back
+    let stale = if mutant(it, "wbstale") { Some(place.read()?) } else { None };
+    let (relen, skip) = (mutant(it, "wblen"), mutant(it, "wbskip"));
+    let mut i = 0;
+    while i < n || (relen && i < 2 * n && matches!(place.read()?, Value::Vec(xs) if i < xs.len())) {
+        let elem = place.proj(Proj::Index(i));
+        let item = match &stale {
+            Some(Value::Vec(xs)) => xs.get_value(i).unwrap_or(Value::Unit),
+            _ => elem.read()?,
+        };
+        if let Some(s) = slot {
+            store(it, b + s, item, kind);
+        }
+        let r = body(it, b);
+        // the variable's turn ends: unless the body failed, its value becomes the element, which must still be there
+        // (when it is gone the loop fails with the variable still bound, as in the walker)
+        if !matches!(&r, Err(Ctl::Err(_))) && !skip {
+            let stored = elem.read().and_then(|old| {
+                let new = match slot {
+                    Some(s) => match (&it.rstack[b + s], kind) {
+                        (Value::Ref(p), Kind::Boxed) => p.slot.borrow().clone(),
+                        (v, _) => v.clone(),
+                    },
+                    None => old,
+                };
+                elem.write(new)
+            });
+            if let Err(mut e) = stored {
+                if let Ctl::Err(e) = &mut e {
+                    it.attach_slot_locals(e, names, b);
+                }
+                return Err(e);
+            }
+        }
+        if loop_exit(osr::close_block(it, b, Some(scope), r), label)?.is_some() {
+            break;
+        }
+        i += 1;
+    }
+    Ok(Value::Unit)
 }
 
 fn typed_for(cx: &mut Cx, s: S, bounds: (I, I, bool, IntTy), pattern: &'static Pattern<'static>, body: &'static [S], label: Option<&'static str>, site: Rc<OsrSite>) -> Option<Code> {
