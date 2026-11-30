@@ -3,6 +3,11 @@
 //! beside the declaring file, recursively) are part of its build, exactly as in a project build. Each is generated
 //! as a module file next to the entry's output; a generated `mod.rs` re-exports its public children
 //! (`pub use self::child::*`), the rule the resolver and the interpreter follow (`lookup_child_reexports`).
+//!
+//! Where the modules are looked up is `module_system::project::entry_module_roots`, the rule the interpreter loads a
+//! script by: a crate root (`main.wj`, a declared binary) owns its directory; a script anywhere in a package also
+//! reaches the package's modules (`use crate::util` from a runner kept outside the source directory). A module is
+//! generated at its path relative to the root it was found in, next to the entry's output.
 
 use std::path::{Path, PathBuf};
 
@@ -13,11 +18,46 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
         return Ok(wj_files.to_vec());
     }
     let mut modules = Vec::new();
-    let root = path.parent().unwrap_or(Path::new("."));
-    collect_declared_modules(path, path, root, config.entry_use_paths_name_sibling_modules, &mut modules)?;
+    let roots = module_roots(path);
+    collect_declared_modules(path, path, &roots, config.entry_use_paths_name_sibling_modules, &mut modules)?;
     modules.retain(|m| !wj_files.contains(m));
     modules.extend(wj_files.iter().cloned());
     Ok(modules)
+}
+
+/// The directories the modules of the single-file build of `entry` are looked up in, the entry's own first.
+fn module_roots(entry: &Path) -> Vec<PathBuf> {
+    crate::module_system::project::entry_module_roots(entry)
+}
+
+/// The root a module file of the build belongs to: the first root that holds the module's top-level name as a
+/// module file (`name.wj` / `name/mod.wj`), the order modules are looked up in; the entry's own directory otherwise.
+fn root_of_module<'a>(roots: &'a [PathBuf], module: &Path) -> &'a Path {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let module = canon(module);
+    roots
+        .iter()
+        .find(|root| {
+            module.strip_prefix(canon(root)).ok().and_then(|rel| rel.components().next().map(|c| c.as_os_str().to_string_lossy().to_string())).is_some_and(|first| {
+                let name = first.strip_suffix(".wj").unwrap_or(&first);
+                crate::module_system::project::module_file_in(root, name).is_some()
+            })
+        })
+        .or(roots.first())
+        .map(PathBuf::as_path)
+        .unwrap_or(Path::new("."))
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    canon(a) == canon(b)
+}
+
+/// `module` relative to the root it belongs to (`util.wj`, `shapes/mod.wj`).
+fn module_rel_path(roots: &[PathBuf], module: &Path) -> PathBuf {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let root = root_of_module(roots, module);
+    canon(module).strip_prefix(canon(root)).map(Path::to_path_buf).unwrap_or_else(|_| module.strip_prefix(root).unwrap_or(module).to_path_buf())
 }
 
 /// The first segments of the `use crate::<module>::...` paths of `program` that name no item the program itself
@@ -51,12 +91,21 @@ fn crate_root_modules_used(program: &crate::parser::Program<'_>) -> Vec<String> 
 
 /// The entry file's `mod name` declarations for the sibling modules its `use crate::name::...` paths reach, added
 /// to `program` so the generated `main.rs` declares them (`mod adapters;`), as a project build's crate root does.
-/// Only a name whose `name.wj` or `name/mod.wj` exists beside the entry is declared; any other `use crate::name` keeps
+/// Only a name whose `name.wj` or `name/mod.wj` exists in one of `roots` is declared; any other `use crate::name` keeps
 /// its path as written (an item of the file itself, or an extern/inline path), with no error.
-pub(super) fn declare_used_crate_modules(program: &mut crate::parser::Program<'static>, root: &Path) {
-    let used = crate_root_modules_used(program);
+///
+/// `reached` are the top-level modules the build generates for other reasons (a module of the build names them with
+/// its own `use crate::name`): a generated module the crate root does not declare is not part of the crate, so the
+/// entry declares those too.
+pub(super) fn declare_used_crate_modules(program: &mut crate::parser::Program<'static>, roots: &[PathBuf], reached: &[String]) {
+    let mut used = crate_root_modules_used(program);
+    for name in reached {
+        if !used.contains(name) {
+            used.push(name.clone());
+        }
+    }
     for name in used {
-        if !root.join(format!("{name}.wj")).is_file() && !root.join(&name).join("mod.wj").is_file() {
+        if !roots.iter().any(|root| crate::module_system::project::module_file_in(root, &name).is_some()) {
             continue;
         }
         let already = program.items.iter().any(|i| matches!(i, crate::parser::Item::Mod { name: n, .. } if *n == name));
@@ -77,7 +126,7 @@ pub(super) fn declare_used_crate_modules(program: &mut crate::parser::Program<'s
     }
 }
 
-/// Where a declared module of the entry at `entry` is generated: its path relative to the entry's directory,
+/// Where a declared module of the entry at `entry` is generated: its path relative to the root it belongs to,
 /// under `output` (`dep.wj` -> `out/dep.rs`, `shapes/mod.wj` -> `out/shapes/mod.rs`).
 /// The generator learns that position (a declared `x/mod.wj` is generated as `mod.rs`, which re-exports its children).
 pub(super) fn declared_module_output(
@@ -86,9 +135,9 @@ pub(super) fn declared_module_output(
     output: &Path,
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
 ) -> anyhow::Result<PathBuf> {
-    let base = entry.parent().unwrap_or(Path::new("."));
-    let rel = module.strip_prefix(base).unwrap_or(module);
-    let out = output.join(rel).with_extension("rs");
+    let roots = module_roots(entry);
+    let base = root_of_module(&roots, module);
+    let out = output.join(module_rel_path(&roots, module)).with_extension("rs");
     // A directory module's own items go to `_mod_items.rs`, as in a project build; the shared writer then produces
     // its `mod.rs` (`write_directory_module_files`).
     let out = if out.file_name().is_some_and(|n| n == "mod.rs") { out.with_file_name("_mod_items.rs") } else { out };
@@ -98,9 +147,10 @@ pub(super) fn declared_module_output(
 }
 
 /// The module files `file` declares by `mod name` without a body, and theirs, depth first.
-/// `root` is the entry's directory, the crate root that `use crate::name` paths resolve against. A `use crate::name` path
-/// names a module only when `name.wj` or `name/mod.wj` exists there (otherwise it is left as written).
-fn collect_declared_modules(entry: &Path, file: &Path, root: &Path, use_paths: bool, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+/// `roots` are the directories `use crate::name` paths resolve against (`module_roots`), the entry's own first. A
+/// `use crate::name` path names a module only when `name.wj` or `name/mod.wj` exists in one (otherwise it is left as
+/// written). The entry's own `mod name` is found beside it, else in the other roots, as its `use crate::name` is.
+fn collect_declared_modules(entry: &Path, file: &Path, roots: &[PathBuf], use_paths: bool, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let Ok(source) = std::fs::read_to_string(file) else { return Ok(()) };
     let Ok((_parser, program)) = super::parse_wj_source(file, &source) else { return Ok(()) };
     let entry_program_used = crate_root_modules_used(&program);
@@ -122,33 +172,33 @@ fn collect_declared_modules(entry: &Path, file: &Path, root: &Path, use_paths: b
     for name in names {
         let found = [dir.join(format!("{name}.wj")), dir.join(&name).join("mod.wj"), child_dir.join(format!("{name}.wj"))]
             .into_iter()
-            .find(|p| p.is_file() && p != file);
+            .find(|p| p.is_file() && p != file)
+            .or_else(|| {
+                (file == entry).then(|| roots.iter().skip(1).find_map(|r| crate::module_system::project::module_file_in(r, &name))).flatten()
+            });
         if let Some(module) = found.filter(|m| !out.contains(m)) {
-            collect_declared_modules(entry, &module, root, use_paths, out)?;
+            collect_declared_modules(entry, &module, roots, use_paths, out)?;
             out.push(module);
         }
     }
     for name in entry_program_used.into_iter().filter(|_| use_paths) {
-        if out.iter().any(|m| crate_module_name(root, m).as_deref() == Some(name.as_str())) {
+        if out.iter().any(|m| crate_module_name(roots, m).as_deref() == Some(name.as_str())) {
             continue;
         }
-        let candidates = [root.join(format!("{name}.wj")), root.join(&name).join("mod.wj")];
-        match candidates.iter().find(|p| p.is_file() && p.as_path() != file) {
-            Some(module) => {
-                collect_declared_modules(entry, module, root, use_paths, out)?;
-                if !out.contains(module) {
-                    out.push(module.clone());
-                }
+        let found = roots.iter().find_map(|root| crate::module_system::project::module_file_in(root, &name));
+        if let Some(module) = found.filter(|p| p.as_path() != file) {
+            collect_declared_modules(entry, &module, roots, use_paths, out)?;
+            if !out.contains(&module) {
+                out.push(module);
             }
-            None => {}
         }
     }
     Ok(())
 }
 
-/// The top-level module a file at `root/name.wj` or `root/name/...` belongs to.
-fn crate_module_name(root: &Path, file: &Path) -> Option<String> {
-    let rel = file.strip_prefix(root).ok()?;
+/// The top-level module a file at `root/name.wj` or `root/name/...` belongs to, `root` being the root it was found in.
+fn crate_module_name(roots: &[PathBuf], file: &Path) -> Option<String> {
+    let rel = module_rel_path(roots, file);
     let first = rel.components().next()?.as_os_str().to_string_lossy().to_string();
     Some(first.strip_suffix(".wj").unwrap_or(&first).to_string())
 }
@@ -157,12 +207,14 @@ fn crate_module_name(root: &Path, file: &Path) -> Option<String> {
 /// is written by the writer a project build uses (`pub mod` children and their `pub use self::child::*`
 /// re-exports), so `wj build src/main.wj` emits what `wj build src` does for those modules.
 pub(super) fn write_directory_module_files(path: &Path, wj_files: &[PathBuf], output: &Path, library: bool, config: &crate::compiler_config::CompilerConfig) -> anyhow::Result<()> {
-    let base = path.parent().unwrap_or(Path::new("."));
+    let roots = module_roots(path);
     for module in lone_script_files(path, wj_files, library, config)? {
         if wj_files.contains(&module) || module.file_name().is_none_or(|n| n != "mod.wj") {
             continue;
         }
-        let rel = module.parent().and_then(|d| d.strip_prefix(base).ok()).unwrap_or(Path::new(""));
+        let base = root_of_module(&roots, &module);
+        let rel = module_rel_path(&roots, &module);
+        let rel = rel.parent().unwrap_or(Path::new(""));
         crate::build_utils::generate_directory_mod_file(&output.join(rel), Some((output, base)))?;
     }
     Ok(())
@@ -180,7 +232,15 @@ pub(crate) fn parse_lone_script(
 ) -> anyhow::Result<(crate::parser::Parser, crate::parser::Program<'static>)> {
     let (parser, mut program) = super::parse_wj_source(file, source)?;
     if config.entry_use_paths_name_sibling_modules && !library && path.is_file() && wj_files.iter().any(|f| f == file) {
-        declare_used_crate_modules(&mut program, file.parent().unwrap_or(Path::new(".")));
+        let roots = module_roots(file);
+        // the top-level modules this build generates, whichever file of the build names them
+        let reached: Vec<String> = lone_script_files(path, wj_files, library, config)?
+            .iter()
+            .filter(|m| !wj_files.contains(m))
+            .filter_map(|m| crate_module_name(&roots, m))
+            .filter(|name| roots.iter().find_map(|r| crate::module_system::project::module_file_in(r, name)).is_some_and(|f| !same_file(&f, file)))
+            .collect();
+        declare_used_crate_modules(&mut program, &roots, &reached);
     }
     Ok((parser, program))
 }

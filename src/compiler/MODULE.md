@@ -19,7 +19,9 @@ In: source paths, target, flags. Out: generated Rust/Go/JS files, `.wj.meta` met
   crate root of that build; it also generates the modules it declares (`mod dep` -> `dep.wj` / `dep/mod.wj`), as a
   project build does, `mod.rs` files with the `pub use self::child::*` re-exports. The entry's `use crate::name::...` paths
   also name sibling modules (`name.wj` / `name/mod.wj` beside the entry): they are generated and declared in `main.rs`;
-  a name with no such file keeps its path as written (no error).
+  a name with no such file keeps its path as written (no error). A script (not a `main.wj` or a declared binary) kept
+  anywhere in a package also reaches the package's modules, by the interpreter's rule
+  (`module_system::project::entry_module_roots`: beside the script, the `wj.toml` directory, its source directory).
 - `value_formal_fixed_point.rs` makes callers and callees agree on value-formal modes (convergence O4): after each IR
   lowering round the solved modes are published to the registry and lowering repeats until none changes. Single-file
   builds run the same rounds over their one program (`attach_ir_module_if_missing`).
