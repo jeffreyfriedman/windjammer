@@ -105,8 +105,11 @@ pub(crate) fn windjammer_package_build_dir(resolved: String) -> String {
     if !dir.join("wj.toml").is_file() || dir.join("Cargo.toml").is_file() {
         return resolved;
     }
-    if dir.join("gen").join("Cargo.toml").is_file() {
-        return sanitize_path_for_toml(&dir.join("gen"));
+    // `gen/` counts when this build may use it: a strict build (`wj build`) does not link a crate generated with lint
+    // errors downgraded to warnings (`wj run`), it derives the crate from the sources like a fresh checkout.
+    let gen = dir.join("gen");
+    if gen.join("Cargo.toml").is_file() && crate::compiler::incremental::is_compiler_stamp_fresh(&gen) {
+        return sanitize_path_for_toml(&gen);
     }
     // No generated crate of its own: the crate derived from its sources for this build (its signatures).
     let source_dir = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
