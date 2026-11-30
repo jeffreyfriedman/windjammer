@@ -1,0 +1,21 @@
+pub trait Shape {
+    fn sides(&self) -> int
+}
+
+pub struct Bag {
+    pub items: Vec<Box<dyn Shape>>,
+}
+
+impl Bag {
+    pub fn new() -> Bag {
+        Bag { items: Vec::new() }
+    }
+
+    pub fn add(self, s: Box<dyn Shape>) {
+        self.items.push(s)
+    }
+
+    pub fn len(self) -> usize {
+        self.items.len()
+    }
+}

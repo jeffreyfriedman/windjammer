@@ -454,5 +454,22 @@
       "Write `for p in v.clone()` when the loop should see a snapshot"
     ],
     "title": "Loop changes the collection it iterates"
+  },
+  "WJ0203": {
+    "causes": [
+      "The trait declares `fn run(&self, ..)` and `impl Trait for T` changes `self` in `run`"
+    ],
+    "code": "WJ0203",
+    "example": null,
+    "explanation": "A trait method's declared receiver is the contract of every implementation (ADR-0043). The trait declares `&self` and an implementation of the method changes `self` (assigns a field or an element, calls a method that changes a field, lends a field for change) or writes `&mut self` itself. `wj run` would apply the change; a compiled build rejects it, because `self` is behind `&`. The receiver is never widened silently.",
+    "maturity": "HighConfidence",
+    "rust_codes": [
+      "E0594"
+    ],
+    "solutions": [
+      "Declare `&mut self` on the trait's method when an implementation may change its value",
+      "Keep the changing state out of `self`: return the new value, or hold it where the caller owns it"
+    ],
+    "title": "Implementation changes `self` in a method its trait declares `&self`"
   }
 }

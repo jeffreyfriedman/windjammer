@@ -1,0 +1,9 @@
+[package]
+name = "circle_impl"
+version = "0.1.0"
+edition = "2025"
+
+[lib]
+
+[dependencies]
+shape_core = { path = "../shape_core" }

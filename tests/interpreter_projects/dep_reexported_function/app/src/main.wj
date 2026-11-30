@@ -1,0 +1,7 @@
+use umbrella::total
+use umbrella::own_total
+
+fn main() {
+    println("${own_total([1, 2, 3])}")
+    println("${total([1, 2, 3])}")
+}

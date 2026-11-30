@@ -3,6 +3,7 @@
 
 mod ambient;
 mod cache;
+mod dep_imports;
 mod dep_sources;
 pub mod durable_sites;
 pub mod effects;
@@ -167,7 +168,7 @@ pub fn rust_crate_calls(path: &Path) -> Result<Checked> {
 /// `wj check` reports them; `wj build` and `wj run` print these. No cache, no other check.
 pub fn local_mutability(path: &Path) -> Result<Checked> {
     let (sources, _, _) = inputs(path, false)?;
-    let found = local_mutability_sources(&sources);
+    let found = local_mutability_at(&sources, Some(path));
     Ok(Checked { report: Report::new("check", found), scope: Default::default(), sources: sources.into_iter().collect() })
 }
 
@@ -246,13 +247,18 @@ pub(crate) fn analysis_mode() -> crate::program_analysis::Mode {
 
 /// `local_mutability` over in-memory sources (one program); files that do not parse are left out.
 pub fn local_mutability_sources(sources: &[(String, String)]) -> Vec<Diagnostic> {
+    local_mutability_at(sources, None)
+}
+
+/// `local_mutability_sources` for the program at `root` (its `wj.toml` names the dependencies whose traits count).
+fn local_mutability_at(sources: &[(String, String)], root: Option<&Path>) -> Vec<Diagnostic> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let mut sink = Vec::new();
     let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
     let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
     let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
-    let found = local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()));
+    let found = local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root);
     std::panic::set_hook(previous);
     finish(found)
 }

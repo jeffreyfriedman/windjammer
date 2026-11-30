@@ -1,0 +1,9 @@
+use shape_core::Shape
+
+pub struct Circle {}
+
+impl Shape for Circle {
+    fn sides(self) -> int {
+        0
+    }
+}

@@ -146,7 +146,11 @@ pub fn build_project_with_config(
             .map(|r| r.components().count() > 1)
             .unwrap_or(false)
     });
-    if wj_files.len() > 1 || (library && has_nested_structure) {
+    // A package whose only source is `mod.wj` is a one-module library: built as every multi-module package is, so
+    // its items are merged into a crate root (`lib.rs`) and its `metadata.json` is written. The single-file path
+    // below would leave them in `_mod_items.rs`, which nothing merges without a `--library` build.
+    let lone_module_root = !library && path.is_dir() && matches!(wj_files.as_slice(), [only] if only.file_name().is_some_and(|n| n == "mod.wj"));
+    if wj_files.len() > 1 || (library && has_nested_structure) || lone_module_root {
         return build_library(
             &wj_files,
             base_path,
@@ -369,6 +373,7 @@ pub fn build_project_with_config(
         )?;
 
         if library {
+            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), &external_paths);
             let local_struct_names: HashSet<String> = program
                 .items
                 .iter()
