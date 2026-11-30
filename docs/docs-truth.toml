@@ -64,6 +64,11 @@ reason = "accepted printing surface with a staged implementation: WJ0203, W0019,
 
 [[exclude]]
 check = "links"
+glob = "docs/adr/0042-windjammer-owned-diagnostics.md"
+reason = "proposed diagnostics design with a staged migration (D1-D5, R1-R3): the mapping and run-time tables, the new run-time codes, the ledger files and the runtime module it names are the plan, not current behaviour"
+
+[[exclude]]
+check = "links"
 glob = "docs/spec/effects.md"
 reason = "rules marked [PLANNED] name commands, flags and acceptance tests that arrive with stages E1-E7"
 
