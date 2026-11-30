@@ -35,6 +35,12 @@ pub fn compiler_build_identity() -> String {
 
 /// Check whether `.wj-compiler-stamp` in `output` matches this compiler binary.
 pub fn is_compiler_stamp_fresh(output: &Path) -> bool {
+    is_compiler_stamp_fresh_for(output, lints_warn_only())
+}
+
+/// [`is_compiler_stamp_fresh`] for a build whose lint mode is stated by the caller (`wj run` builds dependencies
+/// with lint errors as warnings in a child process; the check runs in the parent).
+pub fn is_compiler_stamp_fresh_for(output: &Path, warn_build: bool) -> bool {
     const COMPILER_STAMP_FILE: &str = ".wj-compiler-stamp";
     let stamp_path = output.join(COMPILER_STAMP_FILE);
     let stamp_mtime = match std::fs::metadata(&stamp_path).and_then(|m| m.modified()) {
@@ -51,14 +57,35 @@ pub fn is_compiler_stamp_fresh(output: &Path) -> bool {
         }
     }
     match std::fs::read_to_string(&stamp_path) {
-        Ok(content) => content.trim() == compiler_build_identity(),
+        Ok(content) => stamp_admits(content.trim(), &compiler_build_identity(), warn_build),
         Err(_) => false,
     }
 }
 
+/// Marker the stamp carries when the output was generated with error-level lints downgraded to warnings
+/// (`wj run`'s dependency builds, `RUN_LINTS_WARN`).
+const LINTS_WARN_MARK: &str = " lints=warn";
+
+fn lints_warn_only() -> bool {
+    crate::compiler_config::env_flag(crate::linter::rust_leakage::RUN_LINTS_WARN)
+}
+
+/// Does a stamp's text admit the output for a build in the given lint mode? The lint mode is an input of the
+/// output: a strict build passed every lint, so it serves both modes; a warn build may hold lint errors and serves
+/// only warn builds.
+fn stamp_admits(stamp: &str, identity: &str, warn_build: bool) -> bool {
+    stamp == identity || (warn_build && stamp == format!("{identity}{LINTS_WARN_MARK}"))
+}
+
+/// Forget the stamp: the output is not a finished build (deferred lint errors), so the next build starts over.
+pub fn remove_compiler_stamp(output: &Path) {
+    let _ = std::fs::remove_file(output.join(".wj-compiler-stamp"));
+}
+
 pub fn write_compiler_stamp(output: &Path) -> std::io::Result<()> {
     let stamp_path = output.join(".wj-compiler-stamp");
-    std::fs::write(&stamp_path, format!("{}\n", compiler_build_identity()))
+    let mark = if lints_warn_only() { LINTS_WARN_MARK } else { "" };
+    std::fs::write(&stamp_path, format!("{}{mark}\n", compiler_build_identity()))
 }
 
 pub fn dep_metadata_epoch(dep_roots: &[std::path::PathBuf]) -> u64 {
