@@ -324,28 +324,7 @@ impl Interpreter {
             }
         }
         let raw = self.eval_raw(iterable)?;
-        // by-reference iteration: `for x in &mut v`
-        let src = match raw {
-            Value::Ref(p) => {
-                let cur = p.read()?;
-                match cur {
-                    Value::Vec(items) => {
-                        let refs: Vec<Value> = (0..items.len()).map(|i| Value::Ref(Box::new(p.proj(Proj::Index(i))))).collect();
-                        Value::vec(refs)
-                    }
-                    Value::Map(m) => {
-                        let items: Vec<Value> = m
-                            .ordered_keys(self.hash_seed)
-                            .into_iter()
-                            .map(|k| Value::tuple(vec![k.clone(), Value::Ref(Box::new(p.proj(Proj::Key(k))))]))
-                            .collect();
-                        Value::vec(items)
-                    }
-                    other => other,
-                }
-            }
-            other => other,
-        };
+        let src = self.for_source(raw)?;
         // lazy integer ranges
         if let Value::Range(r, ty) = &src {
             let (mut i, end, ty) = (r.0, r.1, *ty);
@@ -373,6 +352,27 @@ impl Interpreter {
             }
         }
         Ok(Value::Unit)
+    }
+
+    /// What a `for` loop iterates, from its iterable's raw value. By-reference iteration (`for x in &mut v`, a
+    /// parameter holding a reference): the items are references to the elements, so the loop sees them as they are
+    /// when their turn comes and writes through them.
+    pub(crate) fn for_source(&self, raw: Value) -> R {
+        Ok(match raw {
+            Value::Ref(p) => match p.read()? {
+                Value::Vec(items) => Value::vec((0..items.len()).map(|i| Value::Ref(Box::new(p.proj(Proj::Index(i))))).collect()),
+                Value::Map(m) => {
+                    let items: Vec<Value> = m
+                        .ordered_keys(self.hash_seed)
+                        .into_iter()
+                        .map(|k| Value::tuple(vec![k.clone(), Value::Ref(Box::new(p.proj(Proj::Key(k))))]))
+                        .collect();
+                    Value::vec(items)
+                }
+                other => other,
+            },
+            other => other,
+        })
     }
 
     /// `Some(value)` when the loop must stop (`break`), `None` to keep iterating.
