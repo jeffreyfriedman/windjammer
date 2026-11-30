@@ -237,6 +237,20 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// Is `object.method(a, b)` the range index `object[a..b]`? The parser lowers the range index to a two-argument call
+    /// of `SLICE_SUGAR_METHOD`; a receiver whose own type declares a method of that name is calling that method.
+    pub(in crate::codegen::rust) fn is_slice_sugar(&self, object: &Expression<'ast>, method: &str, argc: usize) -> bool {
+        argc == 2 && method == crate::parser::SLICE_SUGAR_METHOD && {
+            let receiver = self.mc_infer_method_receiver_type_name(object).or_else(|| self.infer_type_name(object));
+            !self.receiver_defines_method(receiver.as_deref(), method)
+        }
+    }
+
+    /// Is `expr` itself a range index (`x[a..b]`)?
+    pub(in crate::codegen::rust) fn expr_is_slice_sugar(&self, expr: &Expression<'ast>) -> bool {
+        matches!(expr, Expression::MethodCall { object, method, arguments, .. } if self.is_slice_sugar(object, method, arguments.len()))
+    }
+
     /// `x[a..b]` (desugared to `.slice(a, b)`): bounds are `usize`, so bare non-negative literals and
     /// `as usize` for other integers.
     pub(super) fn mc_slice_expr(
