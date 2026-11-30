@@ -47,7 +47,7 @@
 "src/codegen/rust/assignment_statement_generation.rs" = 2
 "src/codegen/rust/async_generation.rs" = 2
 "src/codegen/rust/binary_expression_generation.rs" = 9
-"src/codegen/rust/block_generation.rs" = 3
+"src/codegen/rust/block_generation.rs" = 1
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 2
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 9
 "src/codegen/rust/call_expression_generation/stdlib_call_generation.rs" = 1
@@ -85,7 +85,7 @@
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 4
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 9
 "src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 2
-"src/codegen/rust/method_call_expression_generation/mod.rs" = 2
+"src/codegen/rust/method_call_expression_generation/mod.rs" = 1
 "src/codegen/rust/method_call_expression_generation/std_idiom_fixups.rs" = 6
 "src/codegen/rust/operator_generation.rs" = 1
 "src/codegen/rust/pattern_generation.rs" = 4
@@ -95,7 +95,7 @@
 "src/codegen/rust/self_analysis.rs" = 1
 "src/codegen/rust/signature_promotion.rs" = 12
 "src/codegen/rust/solver_widths.rs" = 2
-"src/codegen/rust/statement_generation.rs" = 13
+"src/codegen/rust/statement_generation.rs" = 12
 "src/codegen/rust/stdlib_method_signatures.rs" = 2
 "src/codegen/rust/stdlib_method_traits.rs" = 16
 "src/codegen/rust/string_analysis.rs" = 2
@@ -167,7 +167,7 @@
 "src/codegen/rust/program_generation.rs" = 10
 "src/codegen/rust/recursive_struct_layout.rs" = 1
 "src/codegen/rust/return_statement_generation.rs" = 1
-"src/codegen/rust/statement_generation.rs" = 5
+"src/codegen/rust/statement_generation.rs" = 4
 "src/codegen/rust/stdlib_signature_specialization.rs" = 1
 "src/codegen/rust/trait_derivation.rs" = 6
 "src/codegen/rust/type_classification_utilities.rs" = 1
