@@ -7,6 +7,7 @@ last_verified: 3406ef05bb35
 - **Status:** Accepted (2026-10-11) for Phase 1 (print/assert/panic/`vec!`/`format!`/`dbg!`). Phases 2-3 are Proposed.
 - **Date:** 2026-10-11
 - **Related:** [ADR-0007](0007-target-tiers-conformance.md), [ADR-0004](0004-concurrency-surface.md), pipe operator (`docs/design/pipe-operator.md`)
+- **Amended by:** [ADR-0041](0041-printing-print-and-write.md) (replaces the print rows of Phase 1: `print` ends the line, `stdout.write` / `stderr.write` are exact).
 
 ## Context
 Windjammer has no macros, yet ~1,230 `.wj` uses of `println!`, 307 `vec!`, 191 `format!`, 44 `assert!`

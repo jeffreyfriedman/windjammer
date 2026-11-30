@@ -13,6 +13,7 @@ last_verified: af4e69ade
   [ADR-0029](0029-int-at-the-surface.md) (integer widths; `usize` stays), [ADR-0030](0030-interpreter-rejects-what-rustc-rejects.md)
   (interpreter == compiled), [ADR-0037](0037-agent-cost-levers.md) (agent cost, measured offline), ADR-0002 (explicit
   `let mut`, unchanged). Design notes settled here: `docs/design/split-returns-list.md`, `docs/design/list-max-min.md`.
+- **Amended by:** [ADR-0041](0041-printing-print-and-write.md) (printing: `print` ends the line, `stdout.write` / `stderr.write` are exact; replaces the print rows of the canonical surface and adds removal rows R103-R107).
 - **Machine-readable surface:** [`docs/std_surface.toml`](../std_surface.toml) (254 canonical rows, 62 removal rows,
   two of them pending decision B).
 - **Inventory:** `wj run --interpret scripts/wj/std_inventory.wj --eco <ecosystem checkout>` writes
