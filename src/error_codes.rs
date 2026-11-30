@@ -533,6 +533,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec!["E0594".to_string()],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0208".to_string(),
+            title: "Loop changes a copy of an element".to_string(),
+            explanation: "A `for` loop over a variable, a field or an element walks copies of the elements (ADR-0049) and the body changes the loop variable; the change would be lost, so the loop is refused.".to_string(),
+            causes: vec!["`for mut p in particles { p.x += p.vx }`".to_string()],
+            solutions: vec!["Write `for p in mut particles` to change the elements in place".to_string(), "Write `for mut p in particles.clone()` when a scratch copy is intended".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

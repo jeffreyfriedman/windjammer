@@ -65,6 +65,10 @@ pub struct Walker<'f> {
     loop_mut: std::collections::HashSet<(usize, usize, String)>,
     /// `self` is a watched binding (a value of the impl type that must not change): see [`Kind::Receiver`].
     watch_receiver: bool,
+    /// ADR-0049: loop variables of a by-value loop over a place (binding id -> the place, `v` / `self.items`).
+    by_value: std::collections::HashMap<usize, String>,
+    /// WJ0208: the first change of each such variable, with the place it copies.
+    pub copies: Vec<(Found, String)>,
 }
 
 impl Env for Walker<'_> {
@@ -73,6 +77,17 @@ impl Env for Walker<'_> {
             return self.self_type.clone().map(Some);
         }
         self.lookup(name).map(|i| self.bindings[i].ty.clone())
+    }
+}
+
+/// The text of a place a `for` loop iterates by value (`v`, `self.items`, `grid[..]`); `None` for anything else
+/// (a range, a call, `v.clone()`): those loops walk a value of their own (ADR-0049).
+fn place_text(e: &Expression<'_>) -> Option<String> {
+    match e {
+        Expression::Identifier { name, .. } if !name.contains("::") => Some(name.clone()),
+        Expression::FieldAccess { object, field, .. } => place_text(object).map(|o| format!("{o}.{field}")),
+        Expression::Index { object, .. } => place_text(object).map(|o| format!("{o}[..]")),
+        _ => None,
     }
 }
 
@@ -99,6 +114,8 @@ impl<'f> Walker<'f> {
             self_type: None,
             loop_mut: Default::default(),
             watch_receiver: false,
+            by_value: Default::default(),
+            copies: Vec::new(),
         }
     }
 
@@ -285,12 +302,18 @@ impl<'f> Walker<'f> {
                 // borrow (iter / iter_mut / into_iter) stays inferred; `mut` is the visible sign the loop writes.
                 let elem = types::type_of(self.facts, self, iterable).and_then(|t| element_type(&t));
                 self.bind_pattern(pattern, elem, Kind::For, false, location);
-                if let Some(l) = location {
-                    let loop_scope = self.scopes.last().cloned().unwrap_or_default();
-                    for id in loop_scope {
-                        if self.loop_mut.contains(&(l.line, l.column, self.bindings[id].name.clone())) {
-                            self.bindings[id].declared_mut = true;
-                        }
+                // ADR-0049: in `for p in mut v` (`&mut v`) the variable is the element and may change; over a place
+                // by value it is a copy, and its first change is WJ0208
+                let writing = matches!(iterable, Expression::Unary { op: UnaryOp::MutRef, .. });
+                let copied = if writing { None } else { place_text(iterable) };
+                let loop_scope = self.scopes.last().cloned().unwrap_or_default();
+                for id in loop_scope {
+                    let declared = location.as_ref().is_some_and(|l| self.loop_mut.contains(&(l.line, l.column, self.bindings[id].name.clone())));
+                    if declared || writing {
+                        self.bindings[id].declared_mut = true;
+                    }
+                    if let Some(p) = &copied {
+                        self.by_value.insert(id, p.clone());
                     }
                 }
                 self.block(body);
@@ -366,6 +389,10 @@ impl<'f> Walker<'f> {
     /// arguments) count only for a `let` binding whose declared or inferred type is a value.
     fn change(&mut self, name: &str, change: Change, at: &SourceLocation, through: bool) {
         let Some(id) = self.lookup(name) else { return };
+        if let Some(place) = self.by_value.remove(&id) {
+            let found = Found { binding: self.bindings[id].clone(), change: change.clone(), at: at.clone(), in_closure: self.closure_depth > 0 };
+            self.copies.push((found, place));
+        }
         let b = &self.bindings[id];
         if b.declared_mut || self.reported[id] || b.kind == Kind::Other {
             return;

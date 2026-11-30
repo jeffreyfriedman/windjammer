@@ -1,0 +1,24 @@
+// expect: WJ0208
+struct P {
+    x: int,
+}
+
+fn bump_all(ps: Vec<P>) {
+    for mut p in ps {
+        p.x += 1
+//~@9+1 ERROR WJ0208 `p` is a copy of an element of `ps`: changing it does not change `ps`
+    }
+}
+
+fn writes(ps: Vec<P>) {
+    for p in mut ps {
+        p.x += 1
+    }
+}
+
+fn main() {
+    let mut ps = vec![P { x: 1 }]
+    bump_all(ps)
+    writes(ps)
+    print("${ps[0].x}")
+}

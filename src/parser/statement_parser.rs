@@ -309,7 +309,14 @@ impl Parser {
         };
 
         self.expect(Token::In)?;
+        // ADR-0049: `for p in mut v` is the writing loop, `p` names each element of the place `v` in turn (the
+        // iterable is recorded as `&mut v`, the compiled loop's `iter_mut`); the variable itself takes no `mut`
+        let writes = self.current_token() == &Token::Mut;
+        if writes {
+            self.advance();
+        }
         let iterable = self.parse_expression()?;
+        let iterable = if writes { self.writing_iterable(iterable, &pattern)? } else { iterable };
 
         self.expect(Token::LBrace)?;
         let body = self.parse_block_statements()?;
@@ -329,6 +336,26 @@ impl Parser {
             label,
             location,
         }))
+    }
+
+    /// `mut <place>` after `in` (ADR-0049): only a place can be written, and the loop variable is not declared `mut`.
+    fn writing_iterable(&mut self, place: &'static Expression<'static>, pattern: &Pattern<'_>) -> Result<&'static Expression<'static>, String> {
+        fn is_place(e: &Expression<'_>) -> bool {
+            match e {
+                Expression::Identifier { name, .. } => !name.contains("::"),
+                Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => is_place(object),
+                _ => false,
+            }
+        }
+        if !is_place(place) {
+            return Err("`for .. in mut` takes a variable, a field or an element (`for p in mut v`, `for e in mut self.items`); to write while counting, loop over `0..v.len()` and change `v[i]`".to_string());
+        }
+        let mut declared = Vec::new();
+        strip_loop_mut(pattern.clone(), &mut declared);
+        if let Some(n) = declared.first() {
+            return Err(format!("write `for {n} in mut ..`: in a writing loop the variable names the element itself, so it is not declared `mut`"));
+        }
+        Ok(self.alloc_expr(Expression::Unary { op: UnaryOp::MutRef, operand: place, location: place.location() }))
     }
 
     fn parse_defer(&mut self) -> Result<&'static Statement<'static>, String> {

@@ -43,6 +43,8 @@ pub enum Change {
     Whole,
     /// An explicit `&mut v`.
     Borrow,
+    /// Any use of `v` inside `for p in mut v` (ADR-0049): the loop holds every element for writing.
+    Used,
 }
 
 /// One loop that changes what it iterates.
@@ -68,6 +70,7 @@ impl LoopMutation {
             Change::Element => format!("this assignment changes an element of `{p}` while the loop over `{p}` is running"),
             Change::Whole => format!("this assignment replaces `{p}` while the loop over `{p}` is running"),
             Change::Borrow => format!("`&mut {p}` lets the loop body change `{p}` while the loop over `{p}` is running"),
+            Change::Used => format!("`{p}` is used inside `for .. in mut {p}`, which holds every element of `{p}` for writing"),
         }
     }
 
@@ -80,6 +83,9 @@ impl LoopMutation {
     }
 
     pub fn note(&self) -> String {
+        if self.change == Change::Used {
+            return format!("a compiled build lends `{}` for writing for the whole loop, so nothing else can read or change it inside the loop", self.path);
+        }
         format!(
             "`wj run` would walk the vector as it was when the loop started and not see the change; a compiled build keeps `{}` borrowed for the whole loop and rustc rejects the change",
             self.path
@@ -88,6 +94,9 @@ impl LoopMutation {
 
     pub fn help(&self) -> Vec<String> {
         let p = &self.path;
+        if self.change == Change::Used {
+            return vec![format!("loop over the indexes, `for i in 0..{p}.len()`, and use `{p}[i]` (and `{p}[j]` in an inner loop) when the body needs other elements of `{p}`")];
+        }
         vec![
             format!("collect the changes while looping (a new list, or the indexes to change) and apply them to `{p}` after the loop"),
             format!("loop over a fixed range with `for i in 0..{p}.len()` and use `{p}[i]` when the body has to change `{p}` itself, or write `for item in {p}.clone()` when the loop should see a snapshot"),
@@ -389,7 +398,7 @@ impl<'a, 'ast> Cx<'a, 'ast> {
         let Some(path) = self.iterated_path(iterable) else { return };
         let Some(ty) = self.type_of_path(&path).filter(is_std_collection) else { return };
         let base = type_base(&ty).unwrap_or("Vec").to_string();
-        let scan = Scan { path: &path, base: &base, spans: self.spans };
+        let scan = Scan { path: &path, base: &base, spans: self.spans, writing: matches!(iterable, Expression::Unary { op: UnaryOp::MutRef, .. }) };
         if let Some(hit) = scan.block(body) {
             self.out.push((
                 hit.key,
@@ -419,6 +428,8 @@ struct Scan<'a> {
     path: &'a [String],
     base: &'a str,
     spans: &'a SpanSnapshot,
+    /// The loop is `for p in mut v`: every use of the path in the body conflicts with it.
+    writing: bool,
 }
 
 impl Scan<'_> {
@@ -499,6 +510,10 @@ impl Scan<'_> {
             Expression::Unary { op: UnaryOp::MutRef, operand, .. } if self.is_path(operand) => {
                 let (line, column) = pos(e);
                 return Some(Hit { key: e as *const Expression as usize, change: Change::Borrow, span: self.spans.expr(e), line, column });
+            }
+            _ if self.writing && self.is_path(e) => {
+                let (line, column) = pos(e);
+                return Some(Hit { key: e as *const Expression as usize, change: Change::Used, span: self.spans.expr(e), line, column });
             }
             Expression::Block { statements, .. } => return self.block(statements),
             Expression::Closure { parameters, body, .. } => {

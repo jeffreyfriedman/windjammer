@@ -10,7 +10,7 @@ struct Inv {
 
 impl Inv {
     fn add(self, n: int) {
-        for (id, mut qty) in self.items {
+        for (id, qty) in mut self.items {
             qty = qty + n
         }
     }
@@ -18,7 +18,7 @@ impl Inv {
 
 fn main() {
     let mut ps = [P { x: 1 }, P { x: 2 }]
-    for mut p in ps {
+    for p in mut ps {
         p.x = p.x + 10
     }
     let mut inv = Inv { items: [(7, 1)] }
