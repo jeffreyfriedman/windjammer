@@ -101,7 +101,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj run --fix` | Apply every machine-applicable fix `wj check` reports (such as `.collect()` on an iterator used as a list, WJ0035) to the sources, then run the result | tested |
 | `wj run --verify` | Interpret, then build compiled and, when the program only reads stdin and writes to the console, run the compiled program again and compare its output and exit status (ADR-0033). Reports on stderr. The interpreted output streams as the program prints. Stdin is read once for both runs; when no input arrives within 2 s it is taken as empty. When the two runs agree it prints `wj verify: OK` (with the program's own exit status) and exits 0, whatever that status is; a difference or a failed build exits non-zero | tested |
 | `wj run --stdin-file` | Read standard input from this file (a plain way to give input without a shell pipe, quoting or `printf`) | tested |
-| `wj run --stdin-text` | The program's standard input, as one shell-safe argument with C escapes (`\n` `\t` `\\` `\'` `\"` `\xNN` `\NNN` `\u{...}`); write a literal `=` `$` `<` `>` as `\x3d` `\x24` `\x3c` `\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file | tested |
+| `wj run --stdin-text` | The program's standard input, as one shell-safe argument with C escapes (`\n` `\t` `\\` `\'` `\"` `\xNN` `\NNN` `\u{...}`); write a literal `=` `$` `<` `>` as `\x3d` `\x24` `\x3c` `\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file. Repeat it to run the program once per input, in order: each run's output sits between `=== input N ===` and `=== input N: exit status K ===`, a last line lists every status, and wj exits with the first non-zero one; `--compiled` builds once. One value prints no headers | tested |
 | `wj run --interpret` | Interpret directly (Windjammerscript mode): no cargo, no rustc, instant start. Accepts a file or a project directory. Same source compiles with `wj build` for release | tested |
 | `wj run --target` | Target platform (rust, javascript, wasm) | tested |
 | `wj self-install` | Install wj and plugins to ~/.wj/bin/ and ensure PATH | tested |
@@ -187,7 +187,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj run --release` | Like --compiled, with optimizations | preview |
 | `wj run --watch` | Re-run on every source change (restarts long-running programs) | preview |
 | `wj test --watch` | Re-run the tests on every source change | preview |
-| `wj run --no-lint` | Interpreted runs: do not refuse the program for Rust-leakage lints (W####, such as `.unwrap()`); real compile errors still refuse it | tested |
+| `wj run --no-lint` | Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it | tested |
 | `wj mcp` | MCP tools as typed Windjammer for code mode (ADR-0021) | tested |
 | `wj mcp bind` | Generate a typed Windjammer module for the tools of an MCP server: a function per tool, structs for arguments and results | tested |
 | `wj mcp bind --tools` | Read the server's tool list (tools/list JSON) from a file, or standard input with - | tested |
