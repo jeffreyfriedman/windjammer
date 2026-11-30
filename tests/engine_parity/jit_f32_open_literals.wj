@@ -1,0 +1,58 @@
+// An unsuffixed literal the compiled program does not type (here: beside a value whose f32 type comes from
+// `f32::from_bits`) stays an open float literal in the interpreter, and an integer literal may sit beside an f32.
+// An f32 operation rounds such an operand to f32 first (`ops::float_binary`); machine code must do the same
+// (docs/design/interp-soundness/f32-scalars.md). Engines only: the generated Rust does not compile these.
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn main() {
+    let near = f32::from_bits(u(0x3dcccccd))
+    let big = f32::from_bits(u(0x4b800000))
+    let mut same = 0
+    let mut below = 0
+    let mut above = 0
+    let mut inteq = 0
+    let mut intlt = 0
+    let mut sum = f32::from_bits(u(0x00000000))
+    let mut prod = f32::from_bits(u(0x3f800000))
+    let mut isum = f32::from_bits(u(0x00000000))
+    let mut assigned = f32::from_bits(u(0x00000000))
+    let mut iassigned = f32::from_bits(u(0x00000000))
+    let mut j = 0
+    while j < 300 {
+        // 0.1 as an f64 is below the f32 nearest to 0.1: unrounded, `near == 0.1` is false and `near > 0.1` true
+        if near == 0.1 {
+            same += 1
+        }
+        if near < 0.1 {
+            below += 1
+        }
+        if near > 0.1 {
+            above += 1
+        }
+        // 16777217 is not an f32: rounded, it equals 2^24
+        if big == 16777217 {
+            inteq += 1
+        }
+        if big < 16777217 {
+            intlt += 1
+        }
+        sum = sum + 0.1
+        prod = prod * 1.0000001
+        isum = isum + 16777217
+        assigned = 0.1
+        iassigned = 16777217
+        j += 1
+    }
+    println("cmp ${same} ${below} ${above} ${inteq} ${intlt}")
+    show("sum", sum)
+    show("prod", prod)
+    show("isum", isum)
+    show("assigned", assigned)
+    show("iassigned", iassigned)
+}
