@@ -1168,6 +1168,13 @@ pub(crate) fn build_library_multipass(
     let type_defining_modules_arc = std::sync::Arc::new(type_defining_modules);
     let extern_submodule_qualifiers_arc = std::sync::Arc::new(extern_submodule_qualifiers);
     let global_explicit_copy_structs_arc = std::sync::Arc::new(global_explicit_copy_structs);
+    // What code generation knows to be Copy: the analyzer's set, plus the data-carrying enums whose declaration
+    // derives Copy (a fact of the declaring module that every module comparing or passing such a value needs).
+    let codegen_copy_types = {
+        let mut types = (*global_copy_structs).clone();
+        types.extend(crate::codegen::rust::trait_derivation::crate_copy_enums(&parsed_programs, &global_copy_structs, &global_non_copy_types));
+        std::sync::Arc::new(types)
+    };
     let global_non_copy_types_arc = std::sync::Arc::new(global_non_copy_types);
     let ir_functions_by_index_arc = std::sync::Arc::new(ir_functions_by_index);
 
@@ -1299,7 +1306,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_config(config.clone());
             codegen.set_global_signature_registry(std::sync::Arc::clone(&final_global_registry));
             codegen.merge_function_emitted_mut_arg_indices(&accumulated_emitted_mut_arg_indices);
-            codegen.set_copy_types_registry((*global_copy_structs).clone());
+            codegen.set_copy_types_registry((*codegen_copy_types).clone());
             codegen.set_crate_decl_facts(crate_partial_eq_types.clone());
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
@@ -1453,6 +1460,7 @@ pub(crate) fn build_library_multipass(
         crate_metadata.copy_structs = global_copy_structs.iter().cloned().collect::<Vec<_>>();
         crate_metadata.copy_structs.sort();
         crate_metadata.collect_program_facts(&parsed_programs);
+        crate::metadata::carry_reexports(&mut crate_metadata, &parsed_programs, external_paths);
         if crate_metadata.has_entries() {
             super::write_crate_metadata_json(output, &crate_metadata)?;
         }
