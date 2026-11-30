@@ -929,9 +929,23 @@ impl CallableTrait {
     }
 }
 
+/// The item type `T` of a declared `Iterator<T>` (the return of a std method that yields an iterator).
+pub fn iterator_item(ty: &crate::parser::ast::types::Type) -> Option<&crate::parser::ast::types::Type> {
+    match ty {
+        crate::parser::ast::types::Type::Parameterized(base, params) if base == ITERATOR_TYPE_NAME && params.len() == 1 => Some(&params[0]),
+        _ => None,
+    }
+}
+
+/// `Iterator` declared without an item type.
+pub fn is_untyped_iterator(ty: &crate::parser::ast::types::Type) -> bool {
+    matches!(ty, crate::parser::ast::types::Type::Custom(n) if n == ITERATOR_TYPE_NAME)
+}
+
 #[cfg(test)]
 mod callable_and_iterator_tests {
     use super::*;
+    use crate::parser::ast::types::Type;
 
     #[test]
     fn a_callable_trait_is_the_whole_leading_identifier() {
@@ -943,5 +957,14 @@ mod callable_and_iterator_tests {
             assert_eq!(CallableTrait::of(user), None, "{user}");
         }
         assert!(CallableTrait::Fn.may_run_again() && CallableTrait::FnMut.may_run_again() && !CallableTrait::FnOnce.may_run_again());
+    }
+
+    #[test]
+    fn the_iterator_item_is_read_from_the_declared_type() {
+        let it = Type::Parameterized("Iterator".into(), vec![Type::Int]);
+        assert_eq!(iterator_item(&it), Some(&Type::Int));
+        assert_eq!(iterator_item(&Type::Parameterized("IteratorState".into(), vec![Type::Int])), None);
+        assert_eq!(iterator_item(&Type::Vec(Box::new(Type::Int))), None);
+        assert!(is_untyped_iterator(&Type::Custom("Iterator".into())) && !is_untyped_iterator(&it));
     }
 }
