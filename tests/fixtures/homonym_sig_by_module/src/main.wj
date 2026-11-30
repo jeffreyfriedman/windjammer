@@ -1,0 +1,8 @@
+use crate::domain::shapes::Img
+
+fn clamp_u8(v: int) -> int { if v > 255 { 255 } else { v } }
+
+fn main() {
+    let img = Img { w: 1 }
+    println("${img.w} ${clamp_u8(3)}")
+}

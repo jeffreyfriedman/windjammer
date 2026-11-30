@@ -6718,7 +6718,7 @@ impl<'ast> CodeGenerator<'ast> {
                     inferred_recv.as_ref(),
                 )
             })
-            .unwrap_or_else(|| sig.clone());
+            .unwrap_or_else(|| self.bare_call_formals(callee_name, receiver_type_name, sig));
         // Stdlib generics stay `T`/`E` until specialized from the concrete receiver
         // (`Vec<usize>::push` → `usize`). Registry base names are unparameterized (`Vec`).
         if let Some(recv_ty) =
