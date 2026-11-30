@@ -647,7 +647,7 @@ pub fn run_lint_if_enabled(
     linter.lint_program(program);
     // `wj run --compiled` builds with `RUN_LINTS_WARN` set: the lints `wj build` refuses are warnings there and the
     // program still runs (predictions warn, never refuse)
-    let warn_only = crate::toolchain::env::flag(RUN_LINTS_WARN);
+    let warn_only = crate::compiler_config::env_flag(RUN_LINTS_WARN);
     let mut has_errors = false;
     for diag in linter.diagnostics() {
         if warn_only && diag.level == LintLevel::Error {
