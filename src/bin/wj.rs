@@ -35,6 +35,13 @@ fn main() -> anyhow::Result<()> {
     // `--stdin-text TEXT`: the same command with the (unescaped) text as stdin
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        // several inputs in agent mode: the whole set is merged and bounded once, ending with `exit status: N`
+        if windjammer::cli::stdin_text::count(&args) > 1 {
+            let env = |k: &str| windjammer::toolchain::env::get(k);
+            if let Some(lines) = windjammer::cli::agent_wrap::plan(&args, &env) {
+                std::process::exit(windjammer::cli::agent_wrap::run_wrapped(lines));
+            }
+        }
         if let Some(code) = windjammer::cli::stdin_text::intercept(&args) {
             std::process::exit(code);
         }
