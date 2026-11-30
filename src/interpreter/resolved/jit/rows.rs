@@ -16,7 +16,7 @@
 //! earns some (`CREDIT_*`), so a loop that keeps invalidating its views never scans more than a
 //! constant factor of the helper work it already does.
 
-use super::kinds::{same_name, ty_is, Shape, Ty};
+use super::kinds::{cell_rounded, same_name, ty_is, Shape, Ty};
 use super::rt::Ctx;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::{FloatTy, Value};
@@ -96,7 +96,9 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     let credit = ctx.row_credit;
     // test-only mutant `rowshared` (debug builds): an element someone else also holds gets a view too
     let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "rowshared");
-    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl, shared_ok)) };
+    // test-only mutant `f32cellfill` (debug builds): a view over an f32 cell that does not hold an f32
+    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill");
+    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl, shared_ok, unrounded_ok)) };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
     if built {
@@ -107,8 +109,9 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     0
 }
 
-/// The field-array address of every element of the vector `v`, or `false` when it does not qualify.
-fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool) -> bool {
+/// The field-array address of every element of the vector `v`, or `false` when it does not qualify. An f32 field must
+/// hold an f32 (`cell_rounded`): loads through the view are used as rounded operands.
+fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool, unrounded_ok: bool) -> bool {
     let Value::Vec(xs) = v else { return false };
     if xs.len() as i64 > credit {
         return false;
@@ -118,7 +121,7 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok
         let Value::Struct(s) = x else { return false };
         if shared_ok && Rc::get_mut(s).is_none() {
             // the mutant's view of a shared element (the checks below, without the ownership one)
-            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t)) {
+            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (unrounded_ok || cell_rounded(x, t))) {
                 return false;
             }
             tbl.push(s.fields.as_ptr() as i64);
@@ -128,7 +131,7 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;
         }
-        let same = s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t));
+        let same = s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (unrounded_ok || cell_rounded(x, t)));
         if !same {
             return false;
         }
