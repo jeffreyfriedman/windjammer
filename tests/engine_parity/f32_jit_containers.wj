@@ -1,0 +1,184 @@
+// f32 stored into and loaded from vectors, struct fields and maps by machine-code loops
+// (docs/design/interp-soundness/f32-rows.md): element stores `v[i] = ..`, pushes, struct locals with f32 fields
+// (`p.x = p.x + v`), struct literals, fields of a Vec of structs, a struct behind a parameter, and map values.
+// Every loop below must run as machine code, and the bits must be the walker's and compiled Rust's.
+use std::collections::HashMap
+
+struct P {
+    x: f32,
+    v: f32,
+}
+
+struct Cell {
+    a: f32,
+    b: f32,
+    n: int,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn step(cs: Vec<Cell>, dt: f32, rounds: i64) {
+    let mut t = 0
+    while t < rounds {
+        let mut i = 0
+        while i < cs.len() {
+            cs[i].a = cs[i].a + cs[i].b * dt
+            cs[i].b -= cs[i].a * 0.01
+            cs[i].n += 1
+            if cs[i].n % 97 == 0 {
+                cs[i].b = 0.1
+            }
+            i += 1
+        }
+        t += 1
+    }
+}
+
+fn kick(p: P, n: i64) {
+    let mut i = 0
+    while i < n {
+        p.v = p.v - p.x * 0.01
+        p.x = p.x + p.v * 0.01
+        p.x += 0.001
+        i += 1
+    }
+}
+
+fn main() {
+    // pushes of f32 values, then element loads and stores
+    let mut xs: Vec<f32> = Vec::new()
+    let mut i = 0
+    while i < 64 {
+        xs.push(i as f32 * 0.37)
+        i += 1
+    }
+    let mut r = 0
+    while r < 50 {
+        let mut k = 1
+        while k < 64 {
+            xs[k] = xs[k] * 0.99 + xs[k - 1] * 0.013
+            k += 1
+        }
+        r += 1
+    }
+    let mut s: f32 = 0.0
+    let mut k2 = 0
+    while k2 < 64 {
+        s = s + xs[k2]
+        k2 += 1
+    }
+    show("vec", s)
+    show("vec7", xs[7])
+    show("vec63", xs[63])
+
+    // an open literal stored into an f32 element is rounded to f32 by the store
+    let mut k3 = 0
+    while k3 < 64 {
+        if k3 % 3 == 0 {
+            xs[k3] = 0.1
+        }
+        if k3 % 5 == 0 {
+            xs[k3] = 16777217.0
+        }
+        k3 += 1
+    }
+    show("lit0", xs[0])
+    show("lit3", xs[3])
+    show("lit5", xs[5])
+    show("lit4", xs[4])
+
+    // a struct local with f32 fields
+    let mut p = P { x: 1.0, v: 0.5 }
+    let dt: f32 = 0.01
+    let mut j = 0
+    while j < 2000 {
+        p.v = p.v - p.x * dt
+        p.x = p.x + p.v * dt
+        j += 1
+    }
+    show("px", p.x)
+    show("pv", p.v)
+    let mut j2 = 0
+    while j2 < 300 {
+        p.x += 0.1
+        p.v = 0.3
+        p.x = p.x * p.v
+        j2 += 1
+    }
+    show("px2", p.x)
+    show("pv2", p.v)
+
+    // struct literals with f32 fields built in a loop
+    let mut acc: f32 = 0.0
+    let mut j3 = 0
+    while j3 < 500 {
+        let q = P { x: acc * 0.5 + 0.1, v: 0.7 }
+        acc = acc * 0.25 + q.x * q.v
+        j3 += 1
+    }
+    show("lit", acc)
+
+    // f32 fields of a Vec of structs
+    let mut cs: Vec<Cell> = Vec::new()
+    cs.push(Cell { a: 0.0, b: 1.0, n: 0 })
+    cs.push(Cell { a: 0.25, b: 0.875, n: 1 })
+    cs.push(Cell { a: 0.5, b: 0.75, n: 2 })
+    cs.push(Cell { a: 1.75, b: 0.125, n: 7 })
+    cs.push(Cell { a: 2.75, b: -0.375, n: 11 })
+    step(cs, 0.003, 400)
+    show("c0a", cs[0].a)
+    show("c0b", cs[0].b)
+    show("c3a", cs[3].a)
+    show("c4b", cs[4].b)
+    println("${cs[3].n} ${cs[4].n}")
+
+    // a struct behind a parameter
+    let mut body = P { x: 0.25, v: -1.5 }
+    kick(body, 1500)
+    show("kx", body.x)
+    show("kv", body.v)
+
+    // a NaN payload moved through an element and a field keeps its bits
+    let snan = f32::from_bits(u(0x7f800001))
+    let mut ys: Vec<f32> = Vec::new()
+    ys.push(1.0)
+    ys.push(2.0)
+    let mut n = 0
+    while n < 40 {
+        ys[n % 2] = snan
+        p.x = ys[n % 2]
+        n += 1
+    }
+    println("${ys[0].to_bits():08x} ${ys[1].to_bits():08x} ${p.x.to_bits():08x}")
+
+    // map values
+    let mut m: HashMap<int, f32> = HashMap::new()
+    m.insert(0, 0.25)
+    let mut g = 0
+    while g < 3000 {
+        let key = (g * 7919) % 101
+        let mut old: f32 = 0.0
+        match m.get(&key) {
+            Some(v) => { old = *v }
+            None => {}
+        }
+        m.insert(key, old * 0.5 + 0.1)
+        g += 1
+    }
+    let mut ms: f32 = 0.0
+    let mut g2 = 0
+    while g2 < 101 {
+        match m.get(&g2) {
+            Some(v) => { ms = ms + *v }
+            None => {}
+        }
+        g2 += 1
+    }
+    show("map", ms)
+}
