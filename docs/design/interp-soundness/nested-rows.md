@@ -37,6 +37,7 @@ section 2.4 of the design) should replace the walk through the nested `Rc` for t
 `kinds::Shape` gains `nested`: for every field of the first element that holds a struct without a destructor identity,
 the field's position and that struct's shape (its name, field names and scalar types). One level: a nested shape has
 no nested shapes of its own, so `v[i].a.b.f` and a vector held in a struct stay closure-run statements, as before.
+A shape with more than 64 nested struct fields (`used` is a 64-bit set) gets no nested view: `rows::fill_nested` refuses it and the loop runs closure-side with the walker's output (`tests/engine_parity/jit_nested_row_wide_shape.wj`, `a_shape_with_more_than_64_nested_structs_gets_no_nested_view`).
 `shape_is` (the entry guard of every unit classified with the shape) compares the nested shapes too, so a unit
 compiled for `pos: P { x: f32, y: f32 }` is not entered with another struct in `pos`.
 
