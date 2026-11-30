@@ -55,6 +55,8 @@ const CASES: &[(&str, &[&str])] = &[
     ("tests/engine_parity/jit_f32_row_open_literals.wj", &["f32units", "rowview"]),
     ("tests/engine_parity/f32_nested_rows.wj", &["f32units", "rowview", "nestview", "hoisted"]),
     ("tests/engine_parity/jit_nested_row_open_literals.wj", &["f32units", "rowview", "nestview"]),
+    ("tests/engine_parity/forin_struct.wj", &["forwb", "forref"]),
+    ("tests/engine_parity/forin_struct_alias.wj", &["forwb", "forref"]),
 ];
 
 struct Run {
@@ -199,6 +201,25 @@ fn function_units_refuse_aliased_parameters() {
     assert_eq!(count(&r, "fnunit").unwrap_or(u64::MAX), 0, "{program}: an aliased call entered a function unit: {:?}", r.counts);
     let w = run(program, "walker", None);
     assert_eq!((&r.stdout, r.code), (&w.stdout, w.code), "{program} differs from the walker");
+}
+
+/// A `for` loop over a vector of structs is compiled code in every form (`resolved/forloop.rs`,
+/// docs/design/interp-soundness/for-in-struct.md): a program made of such loops runs no walker island, where each loop
+/// whose variable writes through, and each loop over a boxed local, used to be one.
+#[test]
+fn struct_for_loops_are_not_walker_islands() {
+    for program in ["tests/engine_parity/forin_struct.wj", "bench/interp/scaling/gen/1x/ecsf32.wj"] {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(program);
+        let mut c = Command::new(WJ);
+        c.args(["run", "--interpret", "--no-lint", "--engine", "resolved"]).arg(&p).stdin(std::process::Stdio::null());
+        c.env_remove("WJ_JIT").env_remove("WJ_JIT_MUTANT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1");
+        let o = c.output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        let line = err.lines().find_map(|l| l.strip_prefix("[fallback] ")).unwrap_or_default().to_string();
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let at = words.iter().position(|w| *w == "island").unwrap_or_else(|| panic!("{program}: no island count in `{line}`"));
+        assert_eq!(words[at + 1], "0", "{program}: a loop ran as a walker island: {line}");
+    }
 }
 
 /// The lean map helpers (`jit/rt.rs::lean_map`) serve integer-keyed maps only: a program whose maps have string keys
