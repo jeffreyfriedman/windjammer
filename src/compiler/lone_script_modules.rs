@@ -89,10 +89,26 @@ fn crate_root_modules_used(program: &crate::parser::Program<'_>) -> Vec<String> 
     used
 }
 
+/// `use crate::name` where `name` is no item of the file, no module file in any root the build looks in, and no
+/// declared dependency: a build error (WJ0006), naming the module and the places looked.
+fn missing_crate_module(program: &crate::parser::Program<'static>, roots: &[PathBuf], file: &Path) -> anyhow::Result<()> {
+    let deps = crate::check::manifest_dependency_names(file);
+    for name in crate_root_modules_used(program) {
+        if deps.contains(&name) || roots.iter().any(|r| crate::module_system::project::module_file_in(r, &name).is_some()) {
+            continue;
+        }
+        let looked: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+        anyhow::bail!(
+            "error[WJ0006]: unresolved import `crate::{name}`: no module named `{name}` (looked for `{name}.wj` or `{name}/mod.wj` in: {}; and no dependency `{name}` in wj.toml)",
+            looked.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// The entry file's `mod name` declarations for the sibling modules its `use crate::name::...` paths reach, added
 /// to `program` so the generated `main.rs` declares them (`mod adapters;`), as a project build's crate root does.
-/// Only a name whose `name.wj` or `name/mod.wj` exists in one of `roots` is declared; any other `use crate::name` keeps
-/// its path as written (an item of the file itself, or an extern/inline path), with no error.
+/// Only a name whose `name.wj` or `name/mod.wj` exists in one of `roots` is declared; any other `use crate::name` that is not an item of the file is an error (`missing_crate_module`).
 ///
 /// `reached` are the top-level modules the build generates for other reasons (a module of the build names them with
 /// its own `use crate::name`): a generated module the crate root does not declare is not part of the crate, so the
@@ -240,6 +256,7 @@ pub(crate) fn parse_lone_script(
             .filter_map(|m| crate_module_name(&roots, m))
             .filter(|name| roots.iter().find_map(|r| crate::module_system::project::module_file_in(r, name)).is_some_and(|f| !same_file(&f, file)))
             .collect();
+        missing_crate_module(&program, &roots, file)?;
         declare_used_crate_modules(&mut program, &roots, &reached);
     }
     Ok((parser, program))
