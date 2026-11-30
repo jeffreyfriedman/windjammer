@@ -26,6 +26,10 @@ pub(super) fn is_shader(p: &Parsed) -> bool {
 const STD_LIKE_HEADS: &[&str] = &["io", "thread", "mem", "cmp", "fmt", "iter", "ops", "str", "char", "slice", "ptr", "sync", "hash", "convert", "num", "ffi", "os", "mpsc", "atomic", "rc", "cell", "boxed", "vec", "string", "option", "result", "default", "marker", "any", "borrow", "error", "future", "pin", "task", "alloc", "array", "ascii", "panic", "primitive", "prelude", "usize", "isize", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "f32", "f64", "bool", "wj", "windjammer"];
 
 /// Names of the dependencies in the nearest `wj.toml` (`-` written as `_`, as a path names them).
+pub(crate) fn manifest_dependency_names(root: &Path) -> std::collections::HashSet<String> {
+    manifest_deps(root)
+}
+
 fn manifest_deps(root: &Path) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     let Some(m) = super::effects::manifest_path(root) else { return out };
