@@ -1,0 +1,62 @@
+//! The decorators the compiler itself gives a meaning to, each spelled once.
+//!
+//! A decorator on an item (`@derive(..)`, `@test`, `@export`) is a declaration by the user. The deciding layers
+//! (analyzer, IR, codegen) ask `Decorator::is(DecoratorKind::X)` or match on `Decorator::kind()`; they never compare
+//! the decorator's name with a string. Any other name (`@serde(..)`, `@inline`) has no kind and is passed through.
+//!
+//! The kinds themselves are declared in `crate::decorator_registry` (the support layer, below the parser); this
+//! module ties them to the AST's `Decorator`.
+
+use super::core::Decorator;
+pub use crate::decorator_registry::DecoratorKind;
+
+impl Decorator<'_> {
+    /// The kind this decorator declares, `None` for a name the compiler passes through.
+    pub fn kind(&self) -> Option<DecoratorKind> {
+        DecoratorKind::from_name(&self.name)
+    }
+
+    /// Is this the decorator `kind`?
+    pub fn is(&self, kind: DecoratorKind) -> bool {
+        self.name == kind.name()
+    }
+}
+
+impl DecoratorKind {
+    /// The first decorator of this kind in `decorators`.
+    pub fn find<'d, 'ast>(self, decorators: &'d [Decorator<'ast>]) -> Option<&'d Decorator<'ast>> {
+        decorators.iter().find(|d| d.is(self))
+    }
+
+    /// Does `decorators` declare this kind?
+    pub fn on(self, decorators: &[Decorator<'_>]) -> bool {
+        self.find(decorators).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_round_trips_through_its_name_and_names_are_unique() {
+        let mut seen = std::collections::BTreeSet::new();
+        for &kind in DecoratorKind::ALL {
+            assert_eq!(DecoratorKind::from_name(kind.name()), Some(kind));
+            assert!(seen.insert(kind.name()), "{} is declared twice", kind.name());
+        }
+    }
+
+    #[test]
+    fn a_passed_through_name_has_no_kind_and_matching_is_exact() {
+        for name in ["serde", "inline", "Derive", "derive_more", "tests", ""] {
+            assert_eq!(DecoratorKind::from_name(name), None, "{name}");
+        }
+        let d = Decorator { name: "derive".to_string(), arguments: Vec::new() };
+        assert!(d.is(DecoratorKind::Derive) && !d.is(DecoratorKind::Auto));
+        assert_eq!(d.kind(), Some(DecoratorKind::Derive));
+        let ds = [Decorator { name: "serde".to_string(), arguments: Vec::new() }, d];
+        assert!(DecoratorKind::Derive.on(&ds) && !DecoratorKind::Test.on(&ds));
+        assert_eq!(DecoratorKind::Derive.find(&ds).map(|d| d.name.as_str()), Some("derive"));
+    }
+}

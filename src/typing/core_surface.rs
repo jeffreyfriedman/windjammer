@@ -701,7 +701,7 @@ mod tests {
         let (embedded, full) = (CoreSurface::parse(), CoreSurface::parse_source(SURFACE));
         let declared = |s: &CoreSurface| s.declared_traits().into_iter().map(|t| (t.name, t.methods.into_iter().map(|m| (m.name, m.params)).collect::<Vec<_>>())).collect::<Vec<_>>();
         assert_eq!(declared(&embedded), declared(&full), "the same traits, methods and parameters");
-        let examples = |s: &CoreSurface| s.declared_traits().iter().flat_map(|t| &t.methods).flat_map(|m| &m.decorators).filter(|d| d.name == "example").count();
+        let examples = |s: &CoreSurface| s.declared_traits().iter().flat_map(|t| &t.methods).flat_map(|m| &m.decorators).filter(|d| d.name == crate::parser::DecoratorKind::Example.name()).count();
         assert_eq!(examples(&embedded), 0);
         assert!(examples(&full) > 100, "the file on disk keeps them: {}", examples(&full));
     }

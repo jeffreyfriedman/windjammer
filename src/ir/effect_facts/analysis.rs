@@ -16,6 +16,7 @@ use super::kind::EffectKind;
 use super::sinks::{self, Res as SinkRes};
 use crate::parser::ast::core::{Decorator, Expression, FunctionDecl};
 use crate::parser::ast::types::Type;
+use crate::parser::DecoratorKind;
 use crate::resolve::{CallKind, DefId, DefKind, Reason, Res, ResolvedProgram};
 use crate::source_map::Location;
 use std::collections::{BTreeMap, BTreeSet};
@@ -217,7 +218,7 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
         let ks: Vec<EffectKind> = d
             .decorators
             .iter()
-            .filter(|dec| dec.name == "effect")
+            .filter(|dec| dec.is(DecoratorKind::Effect))
             .filter_map(|dec| dec.arguments.first().and_then(|(_, e)| string_literal(e)))
             .map(EffectKind::User)
             .collect();
@@ -491,9 +492,9 @@ fn merge(a: Option<BTreeSet<EffectKind>>, b: Option<BTreeSet<EffectKind>>) -> Op
 }
 
 fn decorator_effects(dec: &Decorator<'_>) -> Option<BTreeSet<EffectKind>> {
-    match dec.name.as_str() {
-        "pure" => Some(BTreeSet::new()),
-        "uses" => Some(
+    match dec.kind() {
+        Some(DecoratorKind::Pure) => Some(BTreeSet::new()),
+        Some(DecoratorKind::Uses) => Some(
             dec.arguments
                 .iter()
                 .filter_map(|(_, e)| dotted(e))

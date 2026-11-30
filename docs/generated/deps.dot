@@ -247,7 +247,7 @@ digraph deps {
   "codegen" -> "lexer" [label="24"];
   "codegen" -> "linter" [label="2",color=red,fontcolor=red];
   "codegen" -> "module_system" [label="2"];
-  "codegen" -> "parser" [label="748"];
+  "codegen" -> "parser" [label="750"];
   "codegen" -> "parser_impl" [label="2"];
   "codegen" -> "resolve" [label="4"];
   "codegen" -> "source_map" [label="9"];
@@ -380,7 +380,7 @@ digraph deps {
   "ir" -> "debug_env" [label="7"];
   "ir" -> "intrinsics" [label="3"];
   "ir" -> "lexer" [label="26"];
-  "ir" -> "parser" [label="114"];
+  "ir" -> "parser" [label="116"];
   "ir" -> "resolve" [label="9"];
   "ir" -> "source_map" [label="6"];
   "ir" -> "stdlib_surface" [label="2"];
@@ -427,6 +427,7 @@ digraph deps {
   "package" -> "module_system" [label="1"];
   "package" -> "parser" [label="2"];
   "package" -> "toolchain" [label="1"];
+  "parser" -> "decorator_registry" [label="1"];
   "parser" -> "intrinsics" [label="4",color=red,fontcolor=red];
   "parser" -> "lexer" [label="31"];
   "parser" -> "parser_impl" [label="27"];
@@ -483,7 +484,7 @@ digraph deps {
   "type_inference" -> "type_display" [label="1"];
   "type_registry" -> "parser" [label="1"];
   "typing" -> "lexer" [label="2"];
-  "typing" -> "parser" [label="6"];
+  "typing" -> "parser" [label="7"];
   "typing" -> "parser_impl" [label="2"];
   "typing" -> "stdlib_surface" [label="3"];
   "typing" -> "type_classification" [label="7"];

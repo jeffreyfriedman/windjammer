@@ -63,8 +63,8 @@ impl<'ast> CodeGenerator<'ast> {
         let filename_str = self.current_wj_file.to_string_lossy();
         let is_test_file = filename_str.ends_with("_test.wj") || filename_str.contains("_test.wj");
         let is_test_function = func.name.starts_with("test_");
-        let has_test_decorator = func.decorators.iter().any(|d| d.name == "test");
-        let has_property_test = func.decorators.iter().any(|d| d.name == "property_test");
+        let has_test_decorator = func.decorators.iter().any(|d| d.is(DecoratorKind::Test));
+        let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
 
         if is_test_file && is_test_function && !has_test_decorator && !has_property_test {
             output.push_str("#[test]\n");
@@ -99,7 +99,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.auto_clone_counter = 0;
         self.load_clone_facts(func);
         self.current_function_params = func.parameters.clone();
-        self.current_function_is_async = func.is_async || func.decorators.iter().any(|d| d.name == "async");
+        self.current_function_is_async = func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async));
         self.current_field_moved_params = analyzed.field_moved_parameters.clone();
         self.current_function_name = Some(func.name.to_string());
         self.current_function_type_bounds = super::function_generation_signature::type_bounds(func);

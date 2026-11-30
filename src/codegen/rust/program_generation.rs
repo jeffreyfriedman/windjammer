@@ -320,7 +320,7 @@ impl<'ast> CodeGenerator<'ast> {
         for item in &program.items {
             if let Item::Struct { decl: s, .. } = item {
                 let has_derive_without_copy = s.decorators.iter().any(|d| {
-                    d.name == "derive" && !d.arguments.iter().any(|(_, arg)| {
+                    d.is(DecoratorKind::Derive) && !d.arguments.iter().any(|(_, arg)| {
                         matches!(arg, Expression::Identifier { name, .. } if name == "Copy")
                     })
                 });
@@ -759,7 +759,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                     // `@component` marks a UI component. (`@game` structs get their zero-value `Default` from the
                     // derive every all-default struct receives; a second impl conflicted with it, E0119.)
-                    if s.decorators.iter().any(|d| d.name == "component") {
+                    if s.decorators.iter().any(|d| d.is(DecoratorKind::Component)) {
                         body.push_str(&self.generate_component_impl(s));
                         body.push_str("\n\n");
                     }
@@ -971,7 +971,7 @@ impl<'ast> CodeGenerator<'ast> {
             // Check for explicit decorators (@test, @property_test, @test_cases)
             let has_test_decorator =
                 af.decl.decorators.iter().any(|d| {
-                    d.name == "test" || d.name == "property_test" || d.name == "test_cases"
+                    d.is(DecoratorKind::Test) || d.is(DecoratorKind::PropertyTest) || d.is(DecoratorKind::TestCases)
                 });
 
             // Check for implicit test_ prefix naming convention (only in test files)
@@ -985,7 +985,7 @@ impl<'ast> CodeGenerator<'ast> {
             af.decl
                 .decorators
                 .iter()
-                .any(|d| d.name == "test" && !d.arguments.is_empty())
+                .any(|d| d.is(DecoratorKind::Test) && !d.arguments.is_empty())
         });
 
         // Check for property testing decorators and collect max parameter count
@@ -995,7 +995,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .decl
                 .decorators
                 .iter()
-                .any(|d| d.name == "property_test")
+                .any(|d| d.is(DecoratorKind::PropertyTest))
             {
                 let param_count = analyzed_func.decl.parameters.len();
                 if param_count > max_property_test_params {
