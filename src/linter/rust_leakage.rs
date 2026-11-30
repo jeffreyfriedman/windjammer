@@ -628,6 +628,22 @@ pub fn run_note(file: &str) -> String {
     format!("note: these lints do not stop `wj run` (`wj build` refuses them); `wj fix {file}` rewrites the ones it can\n")
 }
 
+/// The lints of `text` parsed with true spans (`None` when it does not parse): `lint_program` only, like the program the build holds.
+fn lint_with_receiver_spans(file_name: &str, text: &str) -> Option<Vec<LintDiagnostic>> {
+    let (n, t) = (file_name.to_string(), text.to_string());
+    std::panic::catch_unwind(move || {
+        let tokens = crate::lexer::Lexer::new(&t).tokenize_with_locations();
+        let mut parser = crate::parser::Parser::new_with_source(tokens, n.clone(), t.clone());
+        parser.enable_span_log();
+        let program = parser.parse().ok()?;
+        let mut linter = RustLeakageLinter::new(&n).with_receiver_spans(parser.span_snapshot()).with_source(&t);
+        linter.lint_program(&program);
+        Some(linter.diagnostics().to_vec())
+    })
+    .ok()
+    .flatten()
+}
+
 /// Run the Rust leakage linter on a program and emit diagnostics to stderr.
 /// Returns `Err` if any diagnostic is an error-level lint (unless `RUN_LINTS_WARN` is set: then they are warnings).
 pub fn run_lint_if_enabled(
@@ -639,17 +655,27 @@ pub fn run_lint_if_enabled(
         return Ok(());
     }
     let file_name = file.to_string_lossy().to_string();
-    let mut linter = RustLeakageLinter::new(&file_name);
-    // the text lets W0005 stay quiet for a clone the compiler would not replace (`clone_use`)
-    if let Ok(source) = std::fs::read_to_string(file) {
-        linter = linter.with_source(&source);
-    }
-    linter.lint_program(program);
+    let source = std::fs::read_to_string(file).ok();
+    // The caller's `program` carries no spans: W0016 would point at the file start. The source is parsed again
+    // with the span log on (as `lint_text` does) so the diagnostic carries the real position of the `self`.
+    let located = source.as_deref().and_then(|text| lint_with_receiver_spans(&file_name, text));
+    let diagnostics: Vec<LintDiagnostic> = match located {
+        Some(found) => found,
+        None => {
+            let mut linter = RustLeakageLinter::new(&file_name);
+            // the text lets W0005 stay quiet for a clone the compiler would not replace (`clone_use`)
+            if let Some(text) = &source {
+                linter = linter.with_source(text);
+            }
+            linter.lint_program(program);
+            linter.diagnostics().to_vec()
+        }
+    };
     // `wj run --compiled` builds with `RUN_LINTS_WARN` set: the lints `wj build` refuses are warnings there and the
     // program still runs (predictions warn, never refuse)
     let warn_only = crate::compiler_config::env_flag(RUN_LINTS_WARN);
     let mut has_errors = false;
-    for diag in linter.diagnostics() {
+    for diag in &diagnostics {
         if warn_only && diag.level == LintLevel::Error {
             let mut d = diag.clone();
             d.level = LintLevel::Warning;
