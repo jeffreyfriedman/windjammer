@@ -44,7 +44,7 @@ pub fn compare(target: &Path, context: &str) -> Compared {
     for lints in [true, false] {
         let blocks = uncached.diagnostics.iter().any(|d| d.is_error() && (lints || !(d.code.len() == 5 && d.code.starts_with('W') && d.code[1..].bytes().all(|b| b.is_ascii_digit()))));
         let gate = windjammer::cli::check::require_clean(target, lints, Default::default());
-        assert_eq!(gate.is_ok(), !blocks, "run gate (lints={lints}) differs from uncached check: {context}");
+        assert_eq!(gate.is_ok(), !blocks, "run gate (lints={lints}) differs from uncached check: {context} / uncached errors: {:?} / gate: {:?}", uncached.diagnostics.iter().filter(|d| d.is_error()).map(|d| format!("{} {}", d.code, d.message)).collect::<Vec<_>>(), gate.as_ref().err().map(|_| "err"));
     }
     Compared { repeat_hit: second.summary.files_cached > 0, uncached }
 }
