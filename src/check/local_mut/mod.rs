@@ -11,6 +11,7 @@
 
 mod decl;
 pub mod facts;
+pub mod loop_copy;
 pub mod receiver;
 mod types;
 mod walk;
@@ -44,6 +45,11 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
         let masked = super::locate::masked_ranges(&p.text);
         for f in &w.found {
             if let Some(d) = diagnostic(f, &ix, &loc, &masked) {
+                out.push(d);
+            }
+        }
+        for (f, place) in &w.copies {
+            if let Some(d) = loop_copy::diagnostic(f, place, &ix, &loc, &masked) {
                 out.push(d);
             }
         }

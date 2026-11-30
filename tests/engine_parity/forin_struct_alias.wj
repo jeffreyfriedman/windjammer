@@ -54,7 +54,7 @@ fn set_x(v: Vec<E>, i: int, x: f32) {
 
 // the kernel shape: the parameter's ownership is inferred, the loop variable writes through
 fn integrate(v: Vec<E>, dt: f32) {
-    for mut p in v {
+    for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
     }
@@ -63,7 +63,7 @@ fn integrate(v: Vec<E>, dt: f32) {
 // the length is read once: elements pushed by the body get no turn
 fn grow(v: Vec<E>) -> int {
     let mut turns = 0
-    for mut p in v {
+    for p in mut v {
         turns += 1
         p.hp += 1.0
         if p.id % 4 == 0 {
@@ -112,7 +112,7 @@ fn live(v: &mut Vec<E>) -> f32 {
 fn neighbours(v: Vec<E>) {
     let n = v.len() as int
     let mut i = 0
-    for mut p in v {
+    for p in mut v {
         if i + 1 < n {
             add_hp(v, i + 1, p.hp * 0.5)
         }
@@ -127,7 +127,7 @@ fn neighbours(v: Vec<E>) {
 
 fn by_ref_push(v: &mut Vec<E>) -> int {
     let mut turns = 0
-    for mut p in v {
+    for p in mut v {
         turns += 1
         p.hp -= 3.0
         if p.id == 1 {
@@ -138,18 +138,18 @@ fn by_ref_push(v: &mut Vec<E>) -> int {
 }
 
 fn nested(v: Vec<E>) {
-    for mut a in v {
-        for mut b in v {
-            if a.id != b.id {
-                b.hp += 0.125
+    for i in 0..v.len() {
+        for j in 0..v.len() {
+            if v[i].id != v[j].id {
+                v[j].hp += 0.125
             }
-            a.pos.x += 0.25
+            v[i].pos.x += 0.25
         }
     }
 }
 
 fn rebind(v: Vec<E>) {
-    for mut p in v {
+    for p in mut v {
         if p.id % 3 == 0 {
             p = E { pos: P { x: 5.0, y: 6.0 }, vel: p.vel, hp: p.hp * 2.0, id: p.id + 100 }
         } else {
@@ -161,7 +161,7 @@ fn rebind(v: Vec<E>) {
 
 fn held(v: Vec<E>) -> f32 {
     let mut s: f32 = 0.0
-    for mut p in v {
+    for p in mut v {
         let bump = |d: f32| p.hp + d
         p.hp += 1.0
         s += bump(0.5)
@@ -196,7 +196,7 @@ fn main() {
     // a local changed while its loop runs, with an early exit
     let mut w = make(8)
     let mut seen = 0
-    for mut q in w {
+    for q in mut w {
         seen += 1
         q.hp = 1.0
         add_hp(w, 7, 55.0)
@@ -219,7 +219,7 @@ fn main() {
         xs.push(i * 3)
         i += 1
     }
-    for mut x in xs {
+    for x in mut xs {
         x += 1
         if x % 2 == 0 {
             continue
