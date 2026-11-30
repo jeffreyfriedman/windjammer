@@ -1453,6 +1453,7 @@ pub(crate) fn build_library_multipass(
         crate_metadata.copy_structs = global_copy_structs.iter().cloned().collect::<Vec<_>>();
         crate_metadata.copy_structs.sort();
         crate_metadata.collect_program_facts(&parsed_programs);
+        crate::metadata::carry_reexports(&mut crate_metadata, &parsed_programs, external_paths);
         if crate_metadata.has_entries() {
             super::write_crate_metadata_json(output, &crate_metadata)?;
         }
