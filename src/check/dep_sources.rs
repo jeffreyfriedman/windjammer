@@ -19,6 +19,8 @@ pub struct DepSource {
     /// Pinned revision or source text, for the lock file.
     pub rev: Option<String>,
     pub files: Vec<DepFile>,
+    /// Every source file of the dependency parsed: `files` is all it declares (`dep_imports` judges only then).
+    pub complete: bool,
 }
 
 fn parse(file: &Path) -> Option<&'static Program<'static>> {
@@ -62,7 +64,8 @@ pub fn load(manifest_dir: &Path) -> Vec<DepSource> {
     let mut out = Vec::new();
     for (n, files) in dependency_files(manifest_dir) {
         let name = n.crate_name();
-        let files = files
+        let listed = files.len();
+        let files: Vec<DepFile> = files
             .into_iter()
             .filter_map(|f| {
                 let program = parse(&f.file)?;
@@ -71,7 +74,8 @@ pub fn load(manifest_dir: &Path) -> Vec<DepSource> {
                 Some(DepFile { module_path, file: f.file, program })
             })
             .collect();
-        out.push(DepSource { name, rev: n.rev.clone(), files });
+        let complete = files.len() == listed;
+        out.push(DepSource { name, rev: n.rev.clone(), files, complete });
     }
     out
 }
