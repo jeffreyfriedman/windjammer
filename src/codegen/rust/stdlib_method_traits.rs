@@ -327,8 +327,8 @@ pub fn method_returns_iterator_qualified(
         lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
     sig.is_some_and(|s| {
         return_type_is(s, |ty| {
-            matches!(ty, Type::Custom(n) if n == "Iterator")
-                || matches!(ty, Type::Parameterized(base, _) if base == "Iterator")
+            crate::type_classification::is_untyped_iterator(ty)
+                || matches!(ty, Type::Parameterized(base, _) if base == crate::type_classification::ITERATOR_TYPE_NAME)
         })
     })
 }
@@ -398,12 +398,7 @@ pub fn option_adapter_needs_as_ref(method: &str, registry: &SignatureRegistry) -
 
 /// Item type from `Iterator<T>` return metadata (`Parameterized("Iterator", [T])`).
 pub fn iterator_item_type_from_sig(sig: &FunctionSignature) -> Option<Type> {
-    match sig.return_type.as_ref()? {
-        Type::Parameterized(base, params) if base == "Iterator" && params.len() == 1 => {
-            Some(params[0].clone())
-        }
-        _ => None,
-    }
+    crate::type_classification::iterator_item(sig.return_type.as_ref()?).cloned()
 }
 
 /// Whether an iterator method yields owned Copy elements (e.g. `chars` → `char`).
