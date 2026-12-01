@@ -471,5 +471,20 @@
       "Keep the changing state out of `self`: return the new value, or hold it where the caller owns it"
     ],
     "title": "Implementation changes `self` in a method its trait declares `&self`"
+  },
+  "WJ0209": {
+    "causes": [
+      "`s.max_by_key(|x| x * 2)` on a `HashSet` built with `--target go`"
+    ],
+    "code": "WJ0209",
+    "example": null,
+    "explanation": "A Go or JavaScript build reached a construct the portable backend does not lower (an enumerable method on a set or map, `async`, `scope`, ...); the build stops and names it instead of writing code the target compiler rejects.",
+    "maturity": "HighConfidence",
+    "rust_codes": [],
+    "solutions": [
+      "Collect the set or map into a list first and call the method on the list",
+      "Build for the Rust target"
+    ],
+    "title": "Unsupported on this backend"
   }
 }
