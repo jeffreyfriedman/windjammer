@@ -1,0 +1,20 @@
+// A loop that ran hot in the first call has a unit of its own; later calls of the function keep entering that unit and
+// never hand the loop to the function unit (the unit is already paid for). The firing gate asserts `loopdefer` is 0.
+fn scan(xs: Vec<int>, n: int) {
+    let mut i = 0
+    while i < n {
+        xs[i % 4] = (xs[i % 4] + i) % 1000003
+        i += 1
+    }
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0, 0, 0]
+    scan(xs, 2000)
+    let mut k = 0
+    while k < 400 {
+        scan(xs, 5)
+        k += 1
+    }
+    println("${xs[0]} ${xs[1]} ${xs[2]} ${xs[3]}")
+}
