@@ -1,0 +1,133 @@
+// std/enumerable.wji - how the Go and JavaScript backends lower the enumerable methods of a sequence (ADR-0018 feature 1).
+//
+// `std/enumerable.wj` declares these methods for readers; this file holds their lowering rows, in the form of
+// `std/rust_core.wji`, plus the keyed Rust std methods the family relies on (`sort_by_key`, `min_by_key`, `max_by_key`,
+// `partition`). `Vec`, `Iterator`, `HashSet` and `HashMap` adapt to `trait Enumerable` (`@adapts`), so a call on any of
+// them that finds no row of its own type finds its row here, and a program's own type with a method of the same name
+// keeps its own. `T` is the element (a map's is its `(key, value)` pair). `{self:arr}` is the receiver as a JavaScript
+// array (a set or map is copied into one). Go has the helpers for a list, an iterator and a range (`t_seq`); a set or
+// map call is refused there with the reason below. The Rust backend does not read this file
+// (src/codegen/rust/enumerable_lowering.rs), and its signatures are not part of the rustc surface gate.
+// `src/typing/core_surface.rs` embeds it; `tests/std_lowering_table_test.rs` and `tests/std_row_examples_test.rs` hold
+// every row to the rules of `std/rust_core.wji`.
+
+pub trait Enumerable<T> {
+    @js(emit = "$groupBy({self:arr}, {key})")
+    @go(emit = "wjGroupBy({self}, {key})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3, 4, 5]", src = "v.group_by(|x| x % 2).len()", expect = "2")
+    fn group_by<K>(self, key: fn(T) -> K) -> HashMap<K, Vec<T>>;
+    @js(emit = "$countBy({self:arr}, {key})")
+    @go(emit = "wjCountBy({self}, {key})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]", src = "v.count_by(|x| x % 2).len()", expect = "2")
+    fn count_by<K>(self, key: fn(T) -> K) -> HashMap<K, i64>;
+    @js(emit = "$countBy({self:arr}, (x) => x)")
+    @go(emit = "wjTally({self})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [7, 7, 8]", src = "v.tally().len()", expect = "2")
+    fn tally(self) -> HashMap<T, i64>;
+    @internal(reason = "removed spelling (ADR-0039 R019: `tally`): lowered while existing sources migrate")
+    @js(emit = "$countBy({self:arr}, (x) => x)")
+    @go(emit = "wjTally({self})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [7, 7, 8]", src = "v.frequencies().len()", expect = "2")
+    fn frequencies(self) -> HashMap<T, i64>;
+    @js(emit = "{self:arr}.map((x) => ({f})(x)).reduce((a, x) => {R.chk}(a + x), {R.zero})", when = "r_int")
+    @js(emit = "{self:arr}.map((x) => ({f})(x)).reduce((a, x) => a + x, 0)", when = "r_float")
+    @js(unsupported = "sum_by adds integers or floats")
+    @go(emit = "wjSumBy({self}, {f})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]", src = "v.sum_by(|x| x * 10)", expect = "60")
+    fn sum_by<N>(self, f: fn(T) -> N) -> N;
+    @js(emit = "$uniqueBy({self:arr}, (x) => x)")
+    @go(emit = "wjUnique({self})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [2, 2, 1]", src = "v.unique().len()", expect = "2")
+    fn unique(self) -> Vec<T>;
+    @js(emit = "$uniqueBy({self:arr}, {key})")
+    @go(emit = "wjUniqueBy({self}, {key})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]", src = "v.unique_by(|x| x % 2).len()", expect = "2")
+    fn unique_by<K>(self, key: fn(T) -> K) -> Vec<T>;
+    @js(emit = "$chunkBy({self:arr}, {key})")
+    @go(emit = "wjChunkBy({self}, {key})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 1, 2, 1]", src = "v.chunk_by(|x| x + 0).len()", expect = "3")
+    fn chunk_by<K>(self, key: fn(T) -> K) -> Vec<Vec<T>>;
+    @internal(reason = "removed spelling (ADR-0039 R020: `chunks`): lowered while existing sources migrate")
+    @js(emit = "$chunks({self:arr}, {n})")
+    @go(emit = "wjChunks({self}, {n})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3, 4, 5]", src = "v.each_slice(2).len()", expect = "3")
+    fn each_slice(self, n: usize) -> Vec<Vec<T>>;
+    @internal(reason = "removed spelling (ADR-0039 R021: `partition`): lowered while existing sources migrate")
+    @js(emit = "$partitionBy({self:arr}, {pred})")
+    @go(emit = "wjPartitionBy({self}, {pred})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]; let (big, small) = v.partition_by(|x| x > 1)", src = "big[0] * 10 + small[0]", expect = "21")
+    fn partition_by(self, pred: fn(T) -> bool) -> (Vec<T>, Vec<T>);
+    @js(emit = "$intersperse({self:arr}, {sep})")
+    @go(emit = "wjIntersperse({self}, {sep})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]", src = "v.intersperse(0).len()", expect = "5")
+    fn intersperse(self, sep: &T) -> Vec<T>;
+    @internal(reason = "removed spelling (ADR-0039 R022: `zip(..).map(..)`): lowered while existing sources migrate")
+    @js(emit = "$zipWith({self:arr}, Array.from({other}), {f})")
+    @go(emit = "wjZipWith({self}, {other}, {f})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let a: Vec<i64> = [1, 2]; let b: Vec<i64> = [10, 20, 30]", src = "a.zip_with(b, |x, y| x + y).len()", expect = "2")
+    fn zip_with<U, R>(self, other: &Iterator<U>, f: fn(T, U) -> R) -> Vec<R>;
+    @js(emit = "$indexOf({self:arr}, {x})")
+    @go(emit = "wjIndexOf({self}, {x})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [4, 5]", src = "v.index_of(5).unwrap()", expect = "1")
+    fn index_of(self, x: &T) -> Option<usize>;
+    @js(emit = "$sortedByKey({self:arr}, (x) => x, false)")
+    @go(emit = "wjSorted({self})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [3, 1, 2]", src = "v.sorted().get(0).unwrap_or(0)", expect = "1")
+    fn sorted(self) -> Vec<T>;
+    @js(emit = "$sortedByKey({self:arr}, {key}, false)")
+    @go(emit = "wjSortedByKey({self}, {key}, false)", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 3, 2]", src = "v.sorted_by_key(|x| 0 - x).get(0).unwrap_or(0)", expect = "3")
+    fn sorted_by_key<K>(self, key: fn(T) -> K) -> Vec<T>;
+    @js(emit = "$sortedByKey({self:arr}, {key}, true)")
+    @go(emit = "wjSortedByKey({self}, {key}, true)", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 3, 2]", src = "v.sorted_by_key_desc(|x| x * 2).get(0).unwrap_or(0)", expect = "3")
+    fn sorted_by_key_desc<K>(self, key: fn(T) -> K) -> Vec<T>;
+    @js(emit = "$sortByKeyInPlace({self}, {key}, true)")
+    @go(emit = "wjSortByKeyInPlace({self}, {key}, true)", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let mut v: Vec<i64> = [1, 3, 2]; v.sort_by_key_desc(|x| x * 2)", src = "v.get(0).unwrap_or(0)", expect = "3")
+    fn sort_by_key_desc<K>(&mut self, key: fn(T) -> K);
+    @internal(reason = "removed spelling (ADR-0039 R024: `collect`): lowered while existing sources migrate")
+    @js(emit = "Array.from({self:arr})")
+    @go(emit = "wjClone({self})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]", src = "v.to_list().len()", expect = "3")
+    fn to_list(self) -> Vec<T>;
+    // The keyed Rust std methods (one closure over the element), lowered by the same helpers.
+    @js(emit = "$sortByKeyInPlace({self}, {key}, false)")
+    @go(emit = "wjSortByKeyInPlace({self}, {key}, false)", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let mut v: Vec<i64> = [3, 1, 2]; v.sort_by_key(|x| x * 2)", src = "v.get(0).unwrap_or(0)", expect = "1")
+    fn sort_by_key<K>(&mut self, key: fn(T) -> K);
+    @js(emit = "$minByKey({self:arr}, {key})")
+    @go(emit = "wjMinByKey({self}, {key})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 3, 2]", src = "v.into_iter().min_by_key(|x| 0 - *x).unwrap()", expect = "3")
+    fn min_by_key<K>(self, key: fn(T) -> K) -> Option<T>;
+    @js(emit = "$maxByKey({self:arr}, {key})")
+    @go(emit = "wjMaxByKey({self}, {key})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 3, 2]", src = "v.into_iter().max_by_key(|x| 0 - *x).unwrap()", expect = "1")
+    fn max_by_key<K>(self, key: fn(T) -> K) -> Option<T>;
+    @js(emit = "$partitionBy({self:arr}, {pred})")
+    @go(emit = "wjPartitionBy({self}, {pred})", when = "t_seq")
+    @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
+    @example(given = "let v: Vec<i64> = [1, 2, 3]; let (big, small): (Vec<i64>, Vec<i64>) = v.into_iter().partition(|x| *x > 1)", src = "big[0] * 10 + small[0]", expect = "21")
+    fn partition(self, pred: fn(&T) -> bool) -> (Vec<T>, Vec<T>);
+}

@@ -35,7 +35,6 @@
 "src/codegen/javascript/emit/fmt.rs" = 1
 "src/codegen/javascript/emit/items.rs" = 1
 "src/codegen/javascript/emit/names.rs" = 3
-"src/codegen/portable/enumerable.rs" = 1
 "src/codegen/portable/lower/arena.rs" = 5
 "src/codegen/portable/lower/call.rs" = 7
 "src/codegen/portable/lower/stmt.rs" = 4
@@ -122,10 +121,7 @@
 "src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 1
 "src/analyzer/parameter_analysis.rs" = 5
 "src/codegen/backend.rs" = 11
-"src/codegen/go/emit/enumerable.rs" = 22
-"src/codegen/javascript/emit/enumerable.rs" = 18
 "src/codegen/javascript/emit/refs.rs" = 2
-"src/codegen/portable/enumerable.rs" = 8
 "src/codegen/portable/lower/call.rs" = 3
 "src/codegen/portable/lower/fmt.rs" = 6
 "src/codegen/portable/stdlib.rs" = 68
