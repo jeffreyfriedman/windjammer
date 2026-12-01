@@ -154,7 +154,12 @@ impl<'ast> CodeGenerator<'ast> {
         obj_str: &mut String,
         args: &mut [String],
     ) {
-        if matches!(method, "cmp" | "partial_cmp") && args.len() == 1 && !args[0].starts_with('&') {
+        // a program's own type that declares the method takes its own parameters
+        let own_method = match recv_ty {
+            Some(Type::Custom(n)) => self.user_declared_struct_names.contains(n) && self.lookup_method_signature(n, method).is_some(),
+            _ => false,
+        };
+        if matches!(method, "cmp" | "partial_cmp") && args.len() == 1 && !args[0].starts_with('&') && !own_method {
             args[0] = format!("&{}", args[0]);
         }
         // `r ?? default` desugars to `unwrap_or_else(|| default)`; a `Result` passes the error to the closure.

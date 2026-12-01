@@ -51,10 +51,13 @@ pub enum CoreType {
     Iter,
     /// What every value has (`to_string`): the last place a lookup falls to, for any receiver type; `trait Any`.
     Any,
+    /// `std::cmp::Ordering` (`Less` / `Equal` / `Greater`, a comparison's result): `trait Ordering`. A program that declares its
+    /// own `Ordering` has that one instead.
+    Ordering,
 }
 
 impl CoreType {
-    pub const ALL: [CoreType; 11] = [
+    pub const ALL: [CoreType; 12] = [
         CoreType::Float,
         CoreType::Integer,
         CoreType::Char,
@@ -66,6 +69,7 @@ impl CoreType {
         CoreType::Vec,
         CoreType::Iter,
         CoreType::Any,
+        CoreType::Ordering,
     ];
 
     /// The trait of `std/rust_core.wji` that declares this type's methods.
@@ -82,6 +86,7 @@ impl CoreType {
             CoreType::Vec => "Vec",
             CoreType::Iter => "Iterator",
             CoreType::Any => "Any",
+            CoreType::Ordering => "Ordering",
         }
     }
 
@@ -99,6 +104,7 @@ impl CoreType {
             CoreType::Vec => "list",
             CoreType::Iter => "iterator",
             CoreType::Any => "value",
+            CoreType::Ordering => "Ordering",
         }
     }
 
@@ -137,10 +143,15 @@ pub enum Guard {
     ResStr,
     ResResult,
     ResOption,
+    /// The receiver has a total order the runtimes compare structurally (`cmp`): an integer, string, char, bool or unit, or a
+    /// tuple, list or `Option` of such.
+    RecvOrd,
+    /// The receiver has a partial order (`partial_cmp`): a float, or what `RecvOrd` holds for, or a tuple, list or `Option` of such.
+    RecvPartialOrd,
 }
 
 impl Guard {
-    pub const ALL: [Guard; 17] = [
+    pub const ALL: [Guard; 19] = [
         Guard::ElemPrim,
         Guard::ElemPrimNotBool,
         Guard::RecvWide,
@@ -158,6 +169,8 @@ impl Guard {
         Guard::ResStr,
         Guard::ResResult,
         Guard::ResOption,
+        Guard::RecvOrd,
+        Guard::RecvPartialOrd,
     ];
 
     pub fn name(self) -> &'static str {
@@ -179,6 +192,8 @@ impl Guard {
             Guard::ResStr => "r_str",
             Guard::ResResult => "r_result",
             Guard::ResOption => "r_option",
+            Guard::RecvOrd => "t_ord",
+            Guard::RecvPartialOrd => "t_partial_ord",
         }
     }
 }
