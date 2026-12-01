@@ -162,7 +162,7 @@ fn go_refuses_max_by_on_a_set() {
 #[test]
 fn go_refuses_max_by_key_on_a_set() {
     let e = go_refuses("    let mut s: HashSet<i64> = HashSet::new()\n    s.insert(3)\n    let m = s.max_by_key(|a| a * 2)\n    println(\"${m.unwrap_or(0)}\")");
-    assert!(e.contains("HashSet method `max_by_key`"), "{e}");
+    assert!(e.contains("sequence method `max_by_key`"), "{e}"); // the enumerable row refuses it (std/enumerable.wji)
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn go_refuses_min_by_on_a_map() {
 #[test]
 fn go_refuses_min_by_key_on_a_map() {
     let e = go_refuses("    let mut s: HashMap<i64, i64> = HashMap::new()\n    s.insert(3, 4)\n    let m = s.min_by_key(|a| a.0)\n    println(\"${m.is_some()}\")");
-    assert!(e.contains("HashMap method `min_by_key`"), "{e}");
+    assert!(e.contains("sequence method `min_by_key`"), "{e}"); // the enumerable row refuses it (std/enumerable.wji)
 }
 
 #[test]
