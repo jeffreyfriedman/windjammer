@@ -70,7 +70,7 @@ impl StdSurface {
     fn owner_of(&self, recv: &Ty, name: &str) -> Option<(CoreType, Vec<Ty>)> {
         let (ct, recv_args) = core_receiver(recv);
         let (owner, _) = self.lowering.lookup(ct, name)?;
-        Some((owner, if owner == CoreType::Any { vec![recv.clone()] } else { recv_args }))
+        Some((owner, owner_args(owner, recv, recv_args)))
     }
 
     /// The expected type of argument `index` of `recv.name(..)` as the declaration gives it (a string's `contains` takes a
@@ -242,6 +242,16 @@ pub fn core_receiver(recv: &Ty) -> (Option<CoreType>, Vec<Ty>) {
         // a program's own `Ordering` is a user type: its calls never reach the std rows (`lower::call` resolves them first)
         t if super::ordering::is_ordering(t) => (Some(CoreType::Ordering), vec![]),
         _ => (None, vec![]),
+    }
+}
+
+/// The type arguments of the trait `owner` whose row a call on `recv` found: the receiver's own (`recv_args`), the receiver itself
+/// for what every value has (`Any<T>`), and the element for `trait Enumerable<T>` (a map's `(key, value)` pair).
+fn owner_args(owner: CoreType, recv: &Ty, recv_args: Vec<Ty>) -> Vec<Ty> {
+    match owner {
+        CoreType::Any => vec![recv.clone()],
+        CoreType::Enumerable => iterated(recv).into_iter().collect(),
+        _ => recv_args,
     }
 }
 
