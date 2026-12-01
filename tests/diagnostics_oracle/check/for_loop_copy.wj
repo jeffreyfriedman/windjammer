@@ -17,7 +17,7 @@ fn writes(ps: Vec<P>) {
 }
 
 fn main() {
-    let mut ps = vec![P { x: 1 }]
+    let mut ps = [P { x: 1 }]
     bump_all(ps)
     writes(ps)
     print("${ps[0].x}")

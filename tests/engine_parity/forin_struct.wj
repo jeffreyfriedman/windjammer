@@ -119,7 +119,7 @@ fn main() {
         round += 1
     }
     show("local", sum(w))
-    for mut q in &mut w {
+    for q in mut w {
         q.vel.x += 1.0
     }
     let mut t: f32 = 0.0
