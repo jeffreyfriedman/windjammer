@@ -130,7 +130,6 @@ pub fn build_project_with_config(
     external_metadata: &[(&str, &Path)],
     config: &CompilerConfig,
 ) -> Result<()> {
-    // The module graph (one definition, shared with `wj test`'s harness): module_system::sources::build_inputs.
     let wj_files = crate::module_system::sources::build_inputs(path)?;
     if wj_files.is_empty() {
         return Ok(());
