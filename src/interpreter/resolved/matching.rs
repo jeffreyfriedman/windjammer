@@ -220,7 +220,7 @@ fn stmt_reads_only(s: &Statement<'static>, names: &[&str]) -> bool {
 
 /// Is `n` named in `p` only as an identifier pattern the walker matches as a value (`match_pattern`:
 /// `None` or a known enum variant name), so the arm binds nothing by that name?
-fn value_pattern(it: &Interpreter, p: &'static Pattern<'static>, n: &str) -> bool {
+pub(super) fn value_pattern(it: &Interpreter, p: &'static Pattern<'static>, n: &str) -> bool {
     if n != "None" && !it.is_known_variant_name(n) {
         return false;
     }

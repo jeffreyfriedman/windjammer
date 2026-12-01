@@ -198,3 +198,54 @@ fn script_with_mutually_importing_package_modules_builds_without_overflow() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
+
+/// A module reached only through another module's braced import (`use crate::a::buf::{push2, chk}`) is compiled in
+/// the same build, so its parameter ownership (`push2` mutates its `Vec<u8>`, `chk` takes an owned `String`) is known
+/// when the importing module is generated. The braced path is one parser segment (`crate::a::buf::{..}`): it named no
+/// module, so `a` was never generated, the caller saw default signatures and passed `g.clone()` / `"ratio"`.
+fn braced_import_package(dir: &Path, glb_use: &str, main_use: &str) {
+    write(dir, "wj.toml", "[package]\nname = \"braced\"\nversion = \"0.1.0\"\n");
+    write(dir, "src/lib.wj", "pub mod a\npub mod b\n");
+    write(dir, "src/a/mod.wj", "pub mod buf\n");
+    write(dir, "src/a/buf.wj", "pub fn push2(buf: Vec<u8>, v: int) {\n    buf.push((v & 255) as u8)\n}\npub fn chk(name: string, v: float) -> string {\n    name + \"x\"\n}\n");
+    write(dir, "src/b/mod.wj", "pub mod glb\n");
+    write(
+        dir,
+        "src/b/glb.wj",
+        &format!("{glb_use}\npub fn enc() -> Vec<u8> {{\n    let mut g: Vec<u8> = []\n    push2(g, 7)\n    let s = chk(\"ratio\", 1.0)\n    g\n}}\n"),
+    );
+    write(dir, "src/main.wj", &format!("{main_use}\nfn main() {{\n    println(\"{{}}\", enc().len())\n}}\n"));
+}
+
+#[test]
+fn module_reached_only_through_a_braced_import_is_compiled_with_its_signatures() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    braced_import_package(d, "use crate::a::buf::{push2, chk}", "use crate::b::glb::enc");
+    assert_eq!(interpreted(d, "src/main.wj").trim(), "1");
+    assert_eq!(compiled(d, "src/main.wj").trim(), "1");
+}
+
+#[test]
+fn the_entry_braced_import_names_its_module_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    braced_import_package(d, "use crate::a::buf::push2\nuse crate::a::buf::chk", "use crate::b::glb::{enc}");
+    assert_eq!(interpreted(d, "src/main.wj").trim(), "1");
+    assert_eq!(compiled(d, "src/main.wj").trim(), "1");
+}
+
+/// Sibling modules are generated callee first: `caller` is declared before `callee` in `util/mod.wj`, and imports it,
+/// so its call must see `callee`'s inferred `&mut` parameter and owned `String` (`push2(&mut g, ..)`, `chk("ratio".to_string())`).
+#[test]
+fn a_module_declared_before_the_module_it_imports_is_generated_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    write(d, "wj.toml", "[package]\nname = \"order\"\nversion = \"0.1.0\"\n");
+    write(d, "src/util/mod.wj", "pub mod caller\npub mod callee\n");
+    write(d, "src/util/callee.wj", "pub fn push2(buf: Vec<u8>, v: int) {\n    buf.push((v & 255) as u8)\n}\npub fn chk(name: string, v: float) -> string {\n    name + \"x\"\n}\n");
+    write(d, "src/util/caller.wj", "use crate::util::callee::push2\nuse crate::util::callee::chk\npub fn enc() -> Vec<u8> {\n    let mut g: Vec<u8> = []\n    push2(g, 7)\n    let s = chk(\"ratio\", 1.0)\n    g\n}\n");
+    write(d, "src/main.wj", "use crate::util::caller::enc\nfn main() {\n    println(\"{}\", enc().len())\n}\n");
+    assert_eq!(interpreted(d, "src/main.wj").trim(), "1");
+    assert_eq!(compiled(d, "src/main.wj").trim(), "1");
+}

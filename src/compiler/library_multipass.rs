@@ -1491,8 +1491,8 @@ pub(crate) fn build_library_multipass(
         }
     }
 
-    // Record the compiler version now that all codegen has completed successfully.
-    let _ = super::cache_management::write_compiler_stamp(output);
+    // Record the compiler version now that all codegen has completed successfully (not with lint errors pending).
+    super::cache_management::finish_build_stamp(output, deferred_lint_errors.is_empty());
     profile_phase(&report, "Post-codegen (metadata + mod.rs + stale check)", post_codegen_start);
     report.report_work();
 
