@@ -95,6 +95,7 @@ pub const RULES: &[Rule] = rules![
     ("TY-UNIFY", Type, "Connected values (operands, bindings, assignments, returns, elements) have one type"),
     ("TY-BOOL", Type, "Conditions, comparisons and logical operands are bool"),
     ("TY-CALL-RESULT", Type, "A call has its callee's return type"),
+    ("TY-TRY-PAYLOAD", Type, "`e?` has the declared success payload type of `e` (`Result<T, _>` / `Option<T>`: `T`)"),
     ("TY-ANALYZER-SEED", Type, "Parameter type inferred by the analyzer (implementation seed)"),
     ("VAL-OWNED", Type, "Constructed values are owned"),
     ("EFF-CALL", Effect, "Effectful runtime calls contribute effects to the caller"),

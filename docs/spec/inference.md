@@ -300,6 +300,10 @@ Conditions (`if`, `while`, match guards), comparison results and logical operand
 ### TY-CALL-RESULT
 A call's value has the callee's declared return type (`.to_string()`-style conversions produce `string`).
 
+### TY-TRY-PAYLOAD
+`e?` has the declared success payload type of `e`: `T` for a `Result<T, _>` or an `Option<T>`. A scalar payload fixes the
+width of the binding it initialises (`let i = pick(text)?` is an `int` where it indexes a list).
+
 ### TY-ANALYZER-SEED
 Implementation seed: a parameter type the analyzer inferred (`inferred_param_types`). Not a language rule.
 
