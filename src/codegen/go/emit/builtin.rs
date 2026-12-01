@@ -24,12 +24,12 @@ impl<'m> Go<'m> {
             }
         }
         let a: Vec<String> = args.iter().map(|e| self.expr(e)).collect::<PResult<_>>()?;
-        if let Some(go) = self.enumerable_method(recv, name, &a)? {
-            return Ok(go);
-        }
         let r = self.expr(recv)?;
-        if let Some(s) = self.ordering_method(recv, name, &r, &a) {
-            return Ok(s);
+        // a row of the receiver's type wins (the enumerable family is `trait Enumerable`, which every sequence adapts to)
+        if found.is_none() {
+            if let Some(s) = self.ordering_method(recv, name, &r, &a) {
+                return Ok(s);
+            }
         }
         match (found, core_type(&recv.ty)) {
             (Some((owner, _)), _) => self.lowered(owner, recv, name, &a, args, ty),
@@ -136,6 +136,8 @@ impl GoOperands<'_> {
             // a `char` is a rune: the string functions take its text
             (Some(Modifier::Str), _) => Ok(if ty == Some(&Ty::Char) { format!("string(rune({text}))") } else { text.to_string() }),
             (Some(Modifier::Num), _) => unsupported("this target has no `num` operand modifier for the template"),
+            // a Go sequence helper takes the slice itself; a set or map receiver is refused by its row (`t_seq`)
+            (Some(Modifier::Arr), _) => unsupported("this target has no `arr` operand modifier for the template"),
         }
     }
 }

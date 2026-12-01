@@ -17,6 +17,10 @@ use std::sync::{Arc, OnceLock};
 const SURFACE: &str = include_str!("../../std/rust_core.wji");
 const ENUMERABLE: &str = include_str!("../../std/enumerable.wj");
 const SURFACE_PATH: &str = "std/rust_core.wji";
+/// The lowering rows of the enumerable family (`trait Enumerable`, which the sequences adapt to). Its declarations are rows
+/// only: the typed surface of the enumerable methods stays `std/enumerable.wj`, and the rustc gate does not read them.
+const ROWS: &str = include_str!("../../std/enumerable.wji");
+const ROWS_PATH: &str = "std/enumerable.wji";
 
 /// One declared method: the generics of its type and of the method, the parameter types (no receiver), the result.
 #[derive(Debug, Clone)]
@@ -60,9 +64,19 @@ struct TraitChunk {
     text: String,
     entries: OnceLock<BTreeMap<String, Entry>>,
     decorators: OnceLock<ChunkDecorators>,
+    /// Read from `std/enumerable.wji`: lowering rows, not part of the Rust surface ([`CoreSurface::entries`]).
+    rows_only: bool,
 }
 
 impl TraitChunk {
+    fn new(trait_lines: Vec<String>, text: String, rows_only: bool) -> Self {
+        TraitChunk { trait_lines, text, entries: OnceLock::new(), decorators: OnceLock::new(), rows_only }
+    }
+
+    fn path(&self) -> &'static str {
+        if self.rows_only { ROWS_PATH } else { SURFACE_PATH }
+    }
+
     fn entries(&self, name: &str) -> &BTreeMap<String, Entry> {
         self.entries.get_or_init(|| {
             let mut bare = String::with_capacity(self.text.len());
@@ -72,7 +86,7 @@ impl TraitChunk {
                 }
             }
             let mut by_trait = BTreeMap::new();
-            collect_entries(&bare, SURFACE_PATH, &mut by_trait);
+            collect_entries(&bare, self.path(), &mut by_trait);
             by_trait.remove(name).unwrap_or_default()
         })
     }
@@ -84,7 +98,7 @@ impl TraitChunk {
             for line in self.text.lines() {
                 let line = line.trim();
                 if line.starts_with('@') {
-                    pending.push(read_decorator(SURFACE_PATH, name, line));
+                    pending.push(read_decorator(self.path(), name, line));
                 } else if let Some(rest) = line.strip_prefix("fn ") {
                     let method: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                     out.by_method.insert(method, std::mem::take(&mut pending));
@@ -98,11 +112,11 @@ impl TraitChunk {
 
     /// The attributes of the trait itself (the lines above it).
     fn trait_decorators(&self, name: &str) -> Vec<RawDecorator> {
-        self.trait_lines.iter().map(|l| read_decorator(SURFACE_PATH, name, l)).collect()
+        self.trait_lines.iter().map(|l| read_decorator(self.path(), name, l)).collect()
     }
 }
 
-/// The parsed surface: the traits of `std/rust_core.wji`, each read on first use.
+/// The parsed surface: the traits of `std/rust_core.wji` and `std/enumerable.wji`, each read on first use.
 #[derive(Debug)]
 struct Inner {
     traits: BTreeMap<String, TraitChunk>,
@@ -121,24 +135,34 @@ pub struct CoreSurface {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct SurfaceRepr {
     traits: Vec<(String, Vec<String>, String)>,
+    /// The traits read from `std/enumerable.wji`.
+    #[serde(default)]
+    rows_only: Vec<String>,
 }
 
 impl From<CoreSurface> for SurfaceRepr {
     fn from(s: CoreSurface) -> Self {
-        SurfaceRepr { traits: s.inner.traits.iter().map(|(n, c)| (n.clone(), c.trait_lines.clone(), c.text.clone())).collect() }
+        SurfaceRepr {
+            traits: s.inner.traits.iter().map(|(n, c)| (n.clone(), c.trait_lines.clone(), c.text.clone())).collect(),
+            rows_only: s.inner.traits.iter().filter(|(_, c)| c.rows_only).map(|(n, _)| n.clone()).collect(),
+        }
     }
 }
 
 impl From<SurfaceRepr> for CoreSurface {
     fn from(r: SurfaceRepr) -> Self {
-        let traits = r.traits.into_iter().map(|(n, trait_lines, text)| (n, TraitChunk { trait_lines, text, entries: OnceLock::new(), decorators: OnceLock::new() })).collect();
-        CoreSurface { inner: Arc::new(Inner { traits, enumerable: OnceLock::new() }) }
+        let rows_only = r.rows_only;
+        let traits = r.traits.into_iter().map(|(n, trait_lines, text)| {
+            let chunk = TraitChunk::new(trait_lines, text, rows_only.contains(&n));
+            (n, chunk)
+        });
+        CoreSurface { inner: Arc::new(Inner { traits: traits.collect(), enumerable: OnceLock::new() }) }
     }
 }
 
 /// Split a surface file into its traits (a trait starts at a `trait` line in column 0 and ends at the next `}` in column 0;
 /// attribute lines in column 0 directly above it belong to it). `examples` keeps the `@example(..)` lines (the gates read them).
-fn split_traits(source: &str, examples: bool) -> BTreeMap<String, TraitChunk> {
+fn split_traits(source: &str, examples: bool, rows_only: bool) -> BTreeMap<String, TraitChunk> {
     let mut traits = BTreeMap::new();
     let mut above: Vec<String> = Vec::new();
     let mut current: Option<(String, Vec<String>, String)> = None;
@@ -150,7 +174,7 @@ fn split_traits(source: &str, examples: bool) -> BTreeMap<String, TraitChunk> {
             text.push_str(line);
             if line.starts_with('}') {
                 let (name, lines, text) = (std::mem::take(name), std::mem::take(lines), std::mem::take(text));
-                traits.insert(name, TraitChunk { trait_lines: lines, text, entries: OnceLock::new(), decorators: OnceLock::new() });
+                traits.insert(name, TraitChunk::new(lines, text, rows_only));
                 current = None;
             }
             continue;
@@ -172,19 +196,28 @@ fn split_traits(source: &str, examples: bool) -> BTreeMap<String, TraitChunk> {
 }
 
 impl CoreSurface {
-    /// Parse `std/rust_core.wji` (embedded in the compiler).
+    /// Parse `std/rust_core.wji` and the rows of `std/enumerable.wji` (embedded in the compiler).
     pub fn parse() -> Self {
-        Self::from_source(SURFACE, false)
+        Self::from_source(SURFACE, ROWS, false)
     }
 
-    /// [`Self::parse`] over the text of a `std/rust_core.wji` (the gates parse the file on disk, so a planted
-    /// mistake in the file is seen without rebuilding the compiler). The examples are kept.
+    /// [`Self::parse`] over the text of a `std/rust_core.wji`, with the embedded `std/enumerable.wji`. The examples are kept.
     pub fn parse_source(surface: &str) -> Self {
-        Self::from_source(surface, true)
+        Self::from_source(surface, ROWS, true)
     }
 
-    fn from_source(surface: &str, examples: bool) -> Self {
-        CoreSurface { inner: Arc::new(Inner { traits: split_traits(surface, examples), enumerable: OnceLock::new() }) }
+    /// [`Self::parse`] over the texts of a `std/rust_core.wji` and a `std/enumerable.wji` (the gates parse the files on disk,
+    /// so a planted mistake in either is seen without rebuilding the compiler). The examples are kept.
+    pub fn parse_sources(surface: &str, rows: &str) -> Self {
+        Self::from_source(surface, rows, true)
+    }
+
+    fn from_source(surface: &str, rows: &str, examples: bool) -> Self {
+        let mut traits = split_traits(surface, examples, false);
+        for (name, chunk) in split_traits(rows, examples, true) {
+            assert!(traits.insert(name.clone(), chunk).is_none(), "{ROWS_PATH}: `trait {name}` is declared in {SURFACE_PATH} too");
+        }
+        CoreSurface { inner: Arc::new(Inner { traits, enumerable: OnceLock::new() }) }
     }
 
     fn enumerable(&self) -> &BTreeMap<String, Entry> {
@@ -272,9 +305,9 @@ impl CoreSurface {
         found
     }
 
-    /// Every declared `(type, method)` pair, sorted (for the rustc agreement gate and the docs).
+    /// Every declared `(type, method)` pair of `std/rust_core.wji`, sorted (for the rustc agreement gate and the docs).
     pub fn entries(&self) -> Vec<(String, String)> {
-        self.inner.traits.iter().flat_map(|(t, c)| c.entries(t).keys().map(move |m| (t.clone(), m.clone()))).collect()
+        self.inner.traits.iter().filter(|(_, c)| !c.rows_only).flat_map(|(t, c)| c.entries(t).keys().map(move |m| (t.clone(), m.clone()))).collect()
     }
 }
 
