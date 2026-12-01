@@ -264,6 +264,60 @@ impl<'ast> CodeGenerator<'ast> {
         self.trailing_printed_width(expr) == Some(width)
     }
 
+    /// The printed text ends with a literal suffixed at the integer width `int` (`false` for `Unknown`).
+    pub(in crate::codegen::rust) fn ends_with_printed_int(&self, expr: &Expression<'ast>, int: crate::type_inference::IntType) -> bool {
+        int != crate::type_inference::IntType::Unknown
+            && self.trailing_printed_width(expr).is_some_and(|w| Some(w) == printed_suffix_width(int.rust_suffix()))
+    }
+
+    /// Like [`Self::contains_printed`], but not looking inside index brackets (`v[i as usize]` loads an element).
+    pub(in crate::codegen::rust) fn contains_printed_outside_index(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
+        if let Some(fact) = self.printed_fact(expr) {
+            return fact == Some(width);
+        }
+        if let Expression::Index { object, .. } = expr {
+            return self.contains_printed_outside_index(object, width);
+        }
+        let mut found = false;
+        for_each_operand(expr, &mut |e| found = found || self.contains_printed_outside_index(e, width.clone()));
+        found
+    }
+
+    /// An integer literal printed at a width that `promoted` widens or re-signs (`1_i64` under an `i32` promotion,
+    /// `1_i32` under `i64`/`u32`, `1_u64` under `u32`) is re-printed at `promoted`. `false` when it is no such literal.
+    pub(in crate::codegen::rust) fn resuffix_int_literal_for_promotion(
+        &self,
+        side: &Expression<'ast>,
+        side_str: &mut String,
+        promoted: crate::type_inference::IntType,
+    ) -> bool {
+        use crate::type_inference::IntType as It;
+        if !matches!(side, Expression::Literal { value: crate::parser::Literal::Int(_), .. }) {
+            return false;
+        }
+        let sources: &[It] = match promoted {
+            It::I32 => &[It::I64],
+            It::U32 => &[It::U64, It::I32],
+            It::I64 => &[It::I32],
+            _ => &[],
+        };
+        let Some(from) = sources.iter().copied().find(|f| self.ends_with_printed_int(side, *f)) else {
+            return false;
+        };
+        side_str.truncate(side_str.len() - from.rust_suffix().len() - 1);
+        side_str.push('_');
+        side_str.push_str(promoted.rust_suffix());
+        self.note_printed_literal(side, Some(promoted.rust_suffix()));
+        true
+    }
+
+    /// The integer surface declares `method` to return the receiver's own type (`fn wrapping_mul(self, rhs: T) -> T`).
+    pub(in crate::codegen::rust) fn integer_method_returns_receiver(&self, method: &str) -> bool {
+        self.core_surface()
+            .numeric_method(false, method)
+            .is_some_and(|(_, ret)| ret.as_ref().is_some_and(crate::typing::core_surface::is_receiver_type))
+    }
+
     /// Some numeric literal inside the expression was printed with a suffix of `width`.
     pub(in crate::codegen::rust) fn contains_printed(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
         if let Some(fact) = self.printed_fact(expr) {
