@@ -954,7 +954,7 @@ fn compile_test_module(
 }
 
 /// The project modules a test file's build compiled beside it: the module graph the build itself walks
-/// ([`crate::compiler::build_input_files`]), minus the test file. A test built in place shares the harness
+/// ([`crate::module_system::sources::build_inputs`]), minus the test file. A test built in place shares the harness
 /// directory with them; a renamed test builds in a scratch directory, so its graph is not in the harness.
 fn reached_project_modules(file: &DiscoveredFile, output_dir: &Path) -> Result<Vec<String>> {
     let stem = file.path.file_stem().unwrap().to_string_lossy().to_string();
@@ -962,7 +962,7 @@ fn reached_project_modules(file: &DiscoveredFile, output_dir: &Path) -> Result<V
         return Ok(Vec::new());
     }
     let mut modules = Vec::new();
-    for dep in crate::compiler::build_input_files(&file.path)? {
+    for dep in crate::module_system::sources::build_inputs(&file.path)? {
         if dep == file.path {
             continue;
         }
