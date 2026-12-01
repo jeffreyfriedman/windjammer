@@ -9,16 +9,10 @@ use super::ir::PExpr;
 use super::ty::Ty;
 
 pub fn arg_want(surface: &StdSurface, recv: &Ty, name: &str, i: usize, prev: &[PExpr]) -> Option<Ty> {
-    if let Some(t) = super::enumerable::arg_want(recv, name, i, prev) {
-        return Some(t);
-    }
     surface.declared_arg_after(recv, name, i, prev)
 }
 
 pub fn ret_ty(surface: &StdSurface, recv: &Ty, name: &str, args: &[PExpr], want: Option<&Ty>) -> Option<Ty> {
-    if let Some(t) = super::enumerable::ret_ty(recv, name, args) {
-        return Some(t);
-    }
     surface.declared_ret(recv, name, args, want)
 }
 
