@@ -217,9 +217,11 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                         // P3.368: i32-coord locals into u32/i64 extern formals (texture FFI, ECS).
                         let mixed_int = Some(gen.int_type_for_mixed_int_codegen(arg));
                         let arg_ty = gen.infer_expression_type(arg);
+                        let mut facts = gen.arg_facts(arg);
                         crate::codegen::rust::type_casting::apply_numeric_formal_coercions(
                             arg,
                             &mut arg_str,
+                            &mut facts,
                             Some(param_type),
                             arg_ty.as_ref(),
                             mixed_int,
@@ -256,9 +258,11 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                     .or_else(|| sig.param_types.get(pidx));
                 let mixed_int = Some(gen.int_type_for_mixed_int_codegen(arg));
                 let arg_ty = gen.infer_expression_type(arg);
+                let mut facts = gen.arg_facts(arg);
                 crate::codegen::rust::type_casting::apply_numeric_formal_coercions(
                     arg,
                     &mut arg_str,
+                    &mut facts,
                     param_ty,
                     arg_ty.as_ref(),
                     mixed_int,
