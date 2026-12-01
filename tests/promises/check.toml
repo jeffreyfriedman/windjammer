@@ -376,6 +376,21 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects a for loop over a value whose declared type is not iterable (WJ0210)"
+polarity = "negative"
+files = { "m.wj" = "fn count(n: int) {\n    for i in n {\n        println(\"${i}\")\n    }\n}\n\nfn main() {\n    count(3)\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0210\"", "which is not iterable", "0..n"]
+
+[[case]]
+name = "check accepts a for loop over a range or a list (WJ0210)"
+polarity = "positive"
+files = { "m.wj" = "fn count(n: int) {\n    for i in 0..n {\n        println(\"${i}\")\n    }\n    for x in [1, 2] {\n        println(\"${x}\")\n    }\n}\n\nfn main() {\n    count(3)\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check leaves out generated directories and says so"
 polarity = "positive"
 files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }

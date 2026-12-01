@@ -89,6 +89,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     crate::debug_env::phase("check-calls-std");
     // a `match` whose arms name the other wrapper's variants (`Some` against a `Result`)
     super::match_variants::run(parsed, &idx, out);
+    // a `for` loop over a value whose declared type has no iteration protocol (WJ0210)
+    super::for_iterable::run(parsed, &idx, out);
     if let Some(dir) = &manifest_dir {
         super::rust_surface_health::run(dir, &crates, out);
     }
@@ -230,6 +232,16 @@ pub(super) fn iterator_as_list_only(all: &[Parsed]) -> Vec<Diagnostic> {
         semantic::check_file(&idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
     }
     out.retain(|d| d.code == "WJ0035");
+    out
+}
+
+/// WJ0210 only (what `wj build` runs before generating code).
+pub(super) fn for_iterable_only(all: &[Parsed]) -> Vec<Diagnostic> {
+    let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
+    let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
+    let idx = Index::build(&programs);
+    let mut out = Vec::new();
+    super::for_iterable::run(&parsed, &idx, &mut out);
     out
 }
 
