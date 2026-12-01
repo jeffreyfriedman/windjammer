@@ -723,6 +723,8 @@ pub(crate) struct FastHits {
     /// Versioned loops (hoisted row views) entered through the fast copy, and through the slow copy (a view could not be built).
     pub(crate) hoisted: u64,
     pub(crate) hoistfail: u64,
+    /// Hot loops whose compilation was handed to their function's unit (`resolved/osr.rs::defer_to_body`).
+    pub(crate) loopdefer: u64,
     /// A local `Vec<float>` of untyped float literals retagged `f64` once at a call whose parameter is `Vec<f64>`
     /// (`resolved/expr.rs::retag_arg`), so later calls do not rebuild it.
     pub(crate) vecretag: u64,
