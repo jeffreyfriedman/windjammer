@@ -305,6 +305,17 @@ pub fn write_compiler_stamp(output: &Path) -> std::io::Result<()> {
     crate::compiler::incremental::write_compiler_stamp(output)
 }
 
+/// Close a build of `output`: stamp it when it succeeded. With lint errors pending the build did not succeed, so the
+/// stamp is removed and the next build clears the analysis cache: every file is linted again (a failed lint is never
+/// cached as success).
+pub fn finish_build_stamp(output: &Path, succeeded: bool) {
+    if succeeded {
+        let _ = write_compiler_stamp(output);
+    } else {
+        crate::compiler::incremental::remove_compiler_stamp(output);
+    }
+}
+
 /// When the compiler binary changed since the last build, drop stale analysis meta so
 /// fingerprint checks cannot falsely treat old generated Rust as fresh.
 pub fn invalidate_meta_cache_on_compiler_change(src_base: &Path, cache_root: &Path, output: &Path) -> bool {
