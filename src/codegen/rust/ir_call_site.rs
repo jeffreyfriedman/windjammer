@@ -6791,10 +6791,12 @@ impl<'ast> CodeGenerator<'ast> {
                 formal
             };
         let already_usize = self.arg_expression_already_usize(arg_expr);
+        let mut facts = self.arg_facts(arg_expr);
         crate::codegen::rust::type_casting::coerce_arg_str_for_usize_formal(
             Some(self),
             arg_expr,
             coerced,
+            &mut facts,
             formal_for_usize,
             already_usize,
         );
@@ -6804,6 +6806,7 @@ impl<'ast> CodeGenerator<'ast> {
         crate::codegen::rust::type_casting::coerce_arg_str_for_i32_formal(
             arg_expr,
             coerced,
+            &mut facts,
             formal.or(formal_for_usize),
             arg_ty.as_ref(),
             mixed_int,
@@ -6811,6 +6814,7 @@ impl<'ast> CodeGenerator<'ast> {
         crate::codegen::rust::type_casting::coerce_arg_str_for_i64_formal(
             arg_expr,
             coerced,
+            &mut facts,
             formal.or(formal_for_usize),
             arg_ty.as_ref(),
             mixed_int,
@@ -6818,6 +6822,7 @@ impl<'ast> CodeGenerator<'ast> {
         crate::codegen::rust::type_casting::coerce_arg_str_for_u32_formal(
             arg_expr,
             coerced,
+            &mut facts,
             formal.or(formal_for_usize),
             arg_ty.as_ref(),
             mixed_int,
@@ -6829,6 +6834,7 @@ impl<'ast> CodeGenerator<'ast> {
             Some(self),
             arg_expr,
             coerced,
+            &facts,
             formal_for_usize.or(formal),
         );
 

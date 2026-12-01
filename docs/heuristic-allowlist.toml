@@ -87,7 +87,6 @@
 "src/codegen/rust/return_statement_generation.rs" = 1
 "src/codegen/rust/self_analysis.rs" = 1
 "src/codegen/rust/signature_promotion.rs" = 12
-"src/codegen/rust/solver_widths.rs" = 2
 "src/codegen/rust/statement_generation.rs" = 12
 "src/codegen/rust/stdlib_method_traits.rs" = 8
 "src/codegen/rust/string_analysis.rs" = 2
@@ -95,7 +94,7 @@
 "src/codegen/rust/struct_field_coercion.rs" = 1
 "src/codegen/rust/trait_derivation.rs" = 5
 "src/codegen/rust/type_balancing.rs" = 13
-"src/codegen/rust/type_casting.rs" = 13
+"src/codegen/rust/type_casting.rs" = 1
 "src/codegen/rust/type_classification_utilities.rs" = 2
 "src/codegen/rust/types.rs" = 8
 "src/codegen/rust/usize_expression_type_inference.rs" = 12
