@@ -280,7 +280,7 @@ digraph deps {
   "compiler" -> "module_system" [label="10"];
   "compiler" -> "optimizer" [label="1"];
   "compiler" -> "package" [label="1"];
-  "compiler" -> "parser" [label="120"];
+  "compiler" -> "parser" [label="121"];
   "compiler" -> "project_paths" [label="14"];
   "compiler" -> "resolve" [label="4",color=red,fontcolor=red];
   "compiler" -> "rust_integration_tests" [label="2"];
