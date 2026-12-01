@@ -943,7 +943,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 t,
                                 Type::Custom(n)
                                     if crate::codegen::rust::type_casting::assignment_int_peer_from_owner_type_name(
-                                        n,
+                                        n, &self.user_declared_struct_names,
                                     )
                                     .is_some()
                             )

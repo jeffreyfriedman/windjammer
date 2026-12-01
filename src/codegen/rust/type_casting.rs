@@ -153,15 +153,20 @@ impl ArgFacts {
     }
 }
 
-/// When registry formals are missing, owner Rust type drives WJ `int` literal suffixes
-/// (e.g. `AtomicI64::new(0)`, `fetch_add(1, …)` in void `@test` builders).
-pub fn assignment_int_peer_from_owner_type_name(type_name: &str) -> Option<Type> {
+/// When registry formals are missing, the integer value slot a std runtime type declares drives WJ `int` literal
+/// suffixes (`std/sync/atomic.wj`: `AtomicI64::new(v: int)`, so `AtomicI64::new(0)`, `fetch_add(1, …)` in void
+/// `@test` builders). A type the program declares itself is its own type, whatever its name.
+pub fn assignment_int_peer_from_owner_type_name(
+    type_name: &str,
+    user_types: &std::collections::HashSet<String>,
+) -> Option<Type> {
     let base = type_name.split('<').next().unwrap_or(type_name);
     let base = base.rsplit("::").next().unwrap_or(base);
-    if base == "AtomicI64" {
-        return Some(Type::Int);
+    if user_types.contains(base) {
+        return None;
     }
-    None
+    crate::ir::stdlib_tables::std_value_slot(base)
+        .filter(crate::codegen::rust::type_classification_utilities::is_integer_type)
 }
 
 // Coerce a WJ `int`/`i64` argument to an `i32` formal (`process::exit`).

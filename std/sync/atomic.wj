@@ -13,3 +13,23 @@ pub enum Ordering {
     AcqRel,
     SeqCst,
 }
+
+// The methods of the runtime type (Rust `std::sync::atomic::AtomicI64`, re-exported by windjammer_runtime::sync).
+// The value slot is `int`: the compiler reads the integer width of `AtomicI64::new(0)` and `fetch_add(1, ..)`
+// arguments from these declarations.
+impl AtomicI64 {
+    pub fn new(v: int) -> AtomicI64
+    pub fn load(self, order: Ordering) -> int
+    pub fn store(self, val: int, order: Ordering)
+    pub fn swap(self, val: int, order: Ordering) -> int
+    pub fn compare_exchange(self, current: int, new: int, success: Ordering, failure: Ordering) -> Result<int, int>
+    pub fn compare_exchange_weak(self, current: int, new: int, success: Ordering, failure: Ordering) -> Result<int, int>
+    pub fn fetch_add(self, val: int, order: Ordering) -> int
+    pub fn fetch_sub(self, val: int, order: Ordering) -> int
+    pub fn fetch_and(self, val: int, order: Ordering) -> int
+    pub fn fetch_or(self, val: int, order: Ordering) -> int
+    pub fn fetch_xor(self, val: int, order: Ordering) -> int
+    pub fn fetch_max(self, val: int, order: Ordering) -> int
+    pub fn fetch_min(self, val: int, order: Ordering) -> int
+    pub fn into_inner(self) -> int
+}
