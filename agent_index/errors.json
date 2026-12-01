@@ -471,5 +471,21 @@
       "Keep the changing state out of `self`: return the new value, or hold it where the caller owns it"
     ],
     "title": "Implementation changes `self` in a method its trait declares `&self`"
+  },
+  "WJ0210": {
+    "causes": [
+      "`for t in started` where `started` is an `Instant`",
+      "`for i in n` where `n` is an `int`"
+    ],
+    "code": "WJ0210",
+    "example": null,
+    "explanation": "A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool, a project struct or enum that implements no iterator, or a standard-library value type such as `Instant`. The compiled build rejects it and the interpreter has nothing to walk. The type is read from a declaration, never guessed from a name; lists, maps, sets, ranges, strings, iterators and values of unknown type are never reported.",
+    "maturity": "HighConfidence",
+    "rust_codes": [],
+    "solutions": [
+      "Loop over a list, a map, a set, a range or an iterator: `for i in 0..n` repeats a body `n` times",
+      "To wait on a clock, use a `while` loop that compares `elapsed()`"
+    ],
+    "title": "`for` loop over a value that is not iterable"
   }
 }

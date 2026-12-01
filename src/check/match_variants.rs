@@ -51,7 +51,7 @@ struct Matches<'a, 'o> {
 }
 
 /// Counts bindings so a name that is rebound or shadowed is never judged.
-struct Binds<'b>(&'b mut HashMap<String, usize>);
+pub(super) struct Binds<'b>(pub(super) &'b mut HashMap<String, usize>);
 
 impl Visitor for Binds<'_> {
     fn pattern(&mut self, p: &Pattern<'_>) {

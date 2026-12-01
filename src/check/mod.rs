@@ -21,6 +21,7 @@ pub mod local_mut;
 mod project;
 mod rust_calls;
 mod rust_surface_health;
+mod for_iterable;
 mod match_variants;
 pub mod run_cache;
 pub mod shared_cache;
@@ -182,6 +183,19 @@ pub fn missing_modules(path: &Path) -> Result<Checked> {
     let mut sink = Vec::new();
     let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
     let found = project::module_imports_only(path, &parsed);
+    std::panic::set_hook(previous);
+    Ok(Checked { report: Report::new("check", finish(found)), scope: Default::default(), sources: sources.into_iter().collect() })
+}
+
+/// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable) of the program at `path`, exactly as
+/// `wj check` reports them; `wj build` prints these and stops. No cache, no other check.
+pub fn for_iterable(path: &Path) -> Result<Checked> {
+    let (sources, _, _) = inputs(path, false)?;
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut sink = Vec::new();
+    let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
+    let found = project::for_iterable_only(&parsed);
     std::panic::set_hook(previous);
     Ok(Checked { report: Report::new("check", finish(found)), scope: Default::default(), sources: sources.into_iter().collect() })
 }
