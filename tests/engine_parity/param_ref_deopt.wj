@@ -1,0 +1,17 @@
+// An explicit `&mut` argument reaches an unboxed parameter as a reference (a W0004 lint, so `wj run` runs it). The
+// walker iterates the parameter by reference and sees the closure's write; the resolved engine must hand the call to
+// the walker (docs/design/interp-declared-type-guards.md, guard 3).
+fn g(v: Vec<int>, f: fn(int)) -> int {
+    let mut s = 0
+    for x in v {
+        f(x)
+        s += x
+    }
+    s
+}
+
+fn main() {
+    let mut w = [1, 2, 3]
+    let r = g(&mut w, |x| { w[2] = 10 })
+    println("${r} ${w[2]}")
+}
