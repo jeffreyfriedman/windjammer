@@ -1,10 +1,13 @@
-// A function whose unit is refused on every call (the same vector passed twice) hands a loop's compilation over once:
-// the loop is compiled as a loop afterwards, so the function still runs in machine code. The gate asserts
-// `loopdefer` is at most the number of loops here and that the loop is compiled.
+// A function whose unit is refused at every entry (the same vector bound to two parameters, `osr::params_alias`) hands a
+// loop's compilation over once: the loop is compiled as a loop afterwards, so the function still runs in machine code.
+// The firing gate asserts `loopdefer` is 1 here and that the loop is compiled.
 fn both(a: Vec<int>, b: Vec<int>) {
     let mut i = 0
     while i < a.len() {
-        a[i] = (a[i] + b[i]) % 1000003
+        if i < 1 {
+            b[0] = (b[0] + 1) % 1000003
+        }
+        a[i] = (a[i] + b[0]) % 1000003
         i += 1
     }
 }

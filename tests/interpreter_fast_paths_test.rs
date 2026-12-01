@@ -354,6 +354,7 @@ fn loop_units(report: &str) -> usize {
 
 const DEFER: &str = "tests/engine_parity/jit_loop_defer.wj";
 const DEFER_ONCE: &str = "tests/engine_parity/jit_loop_defer_once.wj";
+const DEFER_UNIT: &str = "tests/engine_parity/jit_loop_defer_unit.wj";
 const DEFER_REFUSED: &str = "tests/engine_parity/jit_loop_defer_refused.wj";
 
 #[test]
@@ -414,4 +415,11 @@ fn every_obligation_of_the_deferral_is_load_bearing() {
     assert_eq!((&out, code), (&walker.1, walker.2), "a mutant changes no output");
     assert_eq!(loop_units(&clean), 1);
     assert!(fast_count(&mutated, "loopdefer") > 1 && loop_units(&mutated) == 0, "`deferagain` survived: {mutated}");
+
+    let (clean, ..) = run_hot(DEFER_UNIT, "resolved", None);
+    let (mutated, out, code) = run_hot(DEFER_UNIT, "resolved", Some("deferunit"));
+    let walker = run_hot(DEFER_UNIT, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2), "a mutant changes no output");
+    assert_eq!(fast_count(&clean, "loopdefer"), 0);
+    assert!(fast_count(&mutated, "loopdefer") >= 1, "`deferunit` survived: {mutated}");
 }
