@@ -895,55 +895,7 @@ impl<'ast> CodeGenerator<'ast> {
                                     };
                                 if side_needs_cast(left_ty, left, left_is_usize) {
                                     let suffix = get_cast_suffix(promoted);
-                                    if promoted == IntType::I32
-                                        && matches!(
-                                            left,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && left_str.ends_with("_i64")
-                                    {
-                                        left_str =
-                                            format!("{}_i32", left_str.trim_end_matches("_i64"));
-                                    } else if promoted == IntType::U32
-                                        && matches!(
-                                            left,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && left_str.ends_with("_u64")
-                                    {
-                                        left_str =
-                                            format!("{}_u32", left_str.trim_end_matches("_u64"));
-                                    } else if promoted == IntType::U32
-                                        && matches!(
-                                            left,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && left_str.ends_with("_i32")
-                                    {
-                                        left_str =
-                                            format!("{}_u32", left_str.trim_end_matches("_i32"));
-                                    } else if promoted == IntType::I64
-                                        && matches!(
-                                            left,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && left_str.ends_with("_i32")
-                                    {
-                                        left_str =
-                                            format!("{}_i64", left_str.trim_end_matches("_i32"));
-                                    } else {
+                                    if !self.resuffix_int_literal_for_promotion(left, &mut left_str, promoted) {
                                         let needs_inner = matches!(left, Expression::Binary { .. })
                                             || left_str.contains(" as ");
                                         left_str = if needs_inner {
@@ -955,55 +907,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 }
                                 if side_needs_cast(right_ty, right, right_is_usize) {
                                     let suffix = get_cast_suffix(promoted);
-                                    if promoted == IntType::I32
-                                        && matches!(
-                                            right,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && right_str.ends_with("_i64")
-                                    {
-                                        right_str =
-                                            format!("{}_i32", right_str.trim_end_matches("_i64"));
-                                    } else if promoted == IntType::U32
-                                        && matches!(
-                                            right,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && right_str.ends_with("_u64")
-                                    {
-                                        right_str =
-                                            format!("{}_u32", right_str.trim_end_matches("_u64"));
-                                    } else if promoted == IntType::U32
-                                        && matches!(
-                                            right,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && right_str.ends_with("_i32")
-                                    {
-                                        right_str =
-                                            format!("{}_u32", right_str.trim_end_matches("_i32"));
-                                    } else if promoted == IntType::I64
-                                        && matches!(
-                                            right,
-                                            Expression::Literal {
-                                                value: Literal::Int(_),
-                                                ..
-                                            }
-                                        )
-                                        && right_str.ends_with("_i32")
-                                    {
-                                        right_str =
-                                            format!("{}_i64", right_str.trim_end_matches("_i32"));
-                                    } else {
+                                    if !self.resuffix_int_literal_for_promotion(right, &mut right_str, promoted) {
                                         let needs_inner =
                                             matches!(right, Expression::Binary { .. })
                                                 || right_str.contains(" as ");
@@ -1429,20 +1333,21 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 )
             };
-            let strip_i32_suffix = |s: &mut String| {
+            // Drop an `i32` the literal side was printed with (a cast, or the printer's suffix fact).
+            let strip_i32_suffix = |e: &Expression<'ast>, s: &mut String| {
                 if s.ends_with(" as i32") {
                     *s = s.trim_end_matches(" as i32").to_string();
-                } else if s.ends_with("_i32") {
-                    *s = s.trim_end_matches("_i32").to_string();
+                } else if self.ends_with_printed(e, crate::ir::safety_type::BaseType::I32) {
+                    s.truncate(s.len() - IntType::I32.rust_suffix().len() - 1);
                 }
             };
             if matches!(lt, IntType::I64 | IntType::I32) && lit(right) {
-                strip_i32_suffix(&mut right_str);
+                strip_i32_suffix(right, &mut right_str);
                 if !left_str.contains(" as usize") {
                     return format!("({} as usize) {} {}", left_str, op_str, right_str);
                 }
             } else if matches!(rt, IntType::I64 | IntType::I32) && lit(left) {
-                strip_i32_suffix(&mut left_str);
+                strip_i32_suffix(left, &mut left_str);
                 if !right_str.contains(" as usize") {
                     return format!("{} {} ({} as usize)", left_str, op_str, right_str);
                 }

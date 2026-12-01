@@ -210,7 +210,7 @@ impl<'ast> CodeGenerator<'ast> {
         let mut start_str = self.generate_expression(start);
 
         if end_is_usize {
-            if start_str.ends_with("_i32") {
+            if self.ends_with_printed(start, crate::ir::safety_type::BaseType::I32) {
                 // Replace _i32 with _usize for literals
                 start_str = start_str.replace("_i32", "_usize");
             } else if matches!(
@@ -219,7 +219,7 @@ impl<'ast> CodeGenerator<'ast> {
             ) && !start_str.contains(" as usize")
                 // peer-driven `1_usize` / usize-typed `(i + 1)` must not
                 // become `1_usize as usize` / `(i + 1_usize as usize)`.
-                && !start_str.contains("_usize")
+                && !self.contains_printed(start, crate::ir::safety_type::BaseType::Usize)
                 && !self.expression_produces_usize(start)
             {
                 // Cast the whole bound — `as` binds tighter than `+`, so
