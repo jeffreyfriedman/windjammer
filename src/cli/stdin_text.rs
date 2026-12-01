@@ -166,7 +166,7 @@ pub fn intercept(args: &[String]) -> Option<i32> {
     if is_compiled_run(&rest) {
         return Some(run_compiled_set(inputs, &rest));
     }
-    Some(each_input(inputs, |bytes| run_with_bytes(bytes, &rest, None)))
+    Some(each_input_diagnosed_once(inputs, &rest))
 }
 
 /// The internal variable naming the directory of input files a compiled multi-input run reads (`compiled_inputs`).
@@ -224,6 +224,60 @@ pub fn each_input(inputs: Vec<Vec<u8>>, mut run: impl FnMut(Vec<u8>) -> i32) -> 
     let _ = writeln!(out, "=== {} inputs: exit status {} ===", codes.len(), list.join(", "));
     let _ = out.flush();
     codes.into_iter().find(|&c| c != 0).unwrap_or(0)
+}
+
+/// `each_input` for children that print diagnostics: they are printed once, before `=== input 1 ===` (see
+/// `stdin_diagnostics`); each run's own stdout and remaining stderr follow its marker.
+fn each_input_diagnosed_once(inputs: Vec<Vec<u8>>, rest: &[String]) -> i32 {
+    let agent = crate::cli::stdin_diagnostics::agent_layout(rest);
+    let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().to_string());
+    let mut out = std::io::stdout();
+    let mut codes = Vec::with_capacity(inputs.len());
+    for (n, bytes) in inputs.into_iter().enumerate() {
+        let (code, stdout, stderr) = run_captured(bytes, rest);
+        let split = crate::cli::stdin_diagnostics::split(&String::from_utf8_lossy(&stderr), agent, cwd.as_deref());
+        if n == 0 {
+            eprint!("{}", split.diagnostics);
+        }
+        let _ = std::io::stderr().flush();
+        let _ = writeln!(out, "=== input {} ===", n + 1);
+        let _ = out.write_all(&stdout);
+        let _ = out.flush();
+        eprint!("{}", split.rest);
+        let _ = std::io::stderr().flush();
+        let _ = writeln!(out, "=== input {}: exit status {code} ===", n + 1);
+        codes.push(code);
+    }
+    let list: Vec<String> = codes.iter().map(i32::to_string).collect();
+    let _ = writeln!(out, "=== {} inputs: exit status {} ===", codes.len(), list.join(", "));
+    let _ = out.flush();
+    codes.into_iter().find(|&c| c != 0).unwrap_or(0)
+}
+
+/// Run `wj <rest>` with `bytes` as stdin and collect its exit status, stdout and stderr.
+fn run_captured(bytes: Vec<u8>, rest: &[String]) -> (i32, Vec<u8>, Vec<u8>) {
+    let Ok(exe) = std::env::current_exe() else { return (1, Vec::new(), Vec::new()) };
+    let spawned = std::process::Command::new(exe)
+        .args(rest)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => return (1, Vec::new(), format!("error: cannot run wj: {e}\n").into_bytes()),
+    };
+    let feeder = child.stdin.take().map(|mut s| std::thread::spawn(move || {
+        let _ = s.write_all(&bytes); // a program that stops reading early closes the pipe: not an error
+    }));
+    let out = child.wait_with_output();
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    match out {
+        Ok(o) => (o.status.code().unwrap_or(1), o.stdout, o.stderr),
+        Err(_) => (1, Vec::new(), Vec::new()),
+    }
 }
 
 /// Write `bytes` to the child's stdin and wait (a compiled program built by `wj run`, or `wj` itself).

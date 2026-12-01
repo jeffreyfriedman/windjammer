@@ -207,3 +207,57 @@ fn only_a_panic_stops_before_the_build() {
         assert!(!stops_before_build(code), "exit status {code}");
     }
 }
+
+const LINT_ONLY: &str = "fn first(xs: Vec<int>) -> int {\n    xs.get(0).unwrap()\n}\n\nfn main() {\n    let v = [1, 2]\n    println(\"${first(v)}\")\n}\n";
+
+/// `wj run --verify` builds the compiled half with the lint mode of `wj run` (warnings), also when the `wj` binary
+/// is a copy under another name (the build then runs in-process).
+#[test]
+fn verify_builds_a_lint_only_program_with_warnings_not_errors() {
+    let d = tempfile::tempdir().unwrap();
+    let copy = d.path().join("wjx");
+    std::fs::copy(WJ, &copy).unwrap();
+    let f = program(d.path(), "main.wj", LINT_ONLY);
+    let o = Command::new(&copy).args(["run", "--verify"]).arg(&f).current_dir(d.path()).stdin(Stdio::null()).output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "a lint-only program verifies: {err}");
+    assert!(err.contains("wj verify: OK"), "{err}");
+    assert!(!err.lines().any(|l| l.starts_with("error")), "lints stay warnings: {err}");
+    assert!(!err.contains("could not run"), "{err}");
+}
+
+/// Several inputs print each diagnostic once, before the first input marker, and the program output is per input.
+#[test]
+fn two_inputs_print_each_lint_once_before_the_first_marker() {
+    let d = tempfile::tempdir().unwrap();
+    let f = program(d.path(), "main.wj", LINT_ONLY);
+    let o = Command::new("sh")
+        .args(["-c", "\"$WJ_UNDER_TEST\" run --verify main.wj --stdin-text 'a\\n' --stdin-text 'b\\n' 2>&1"])
+        .env("WJ_UNDER_TEST", WJ)
+        .current_dir(f.parent().unwrap())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let all = String::from_utf8_lossy(&o.stdout).to_string();
+    assert_eq!(o.status.code(), Some(0), "{all}");
+    assert_eq!(all.matches("explicit .unwrap() call").count(), 1, "each warning once: {all}");
+    assert!(!all.lines().any(|l| l.starts_with("error")), "no error lines: {all}");
+    let first_marker = all.find("=== input 1 ===").expect("marker");
+    assert!(all.find("explicit .unwrap() call").unwrap() < first_marker, "diagnostics come first: {all}");
+    assert_eq!(all.matches("=== input 1 ===").count(), 1, "{all}");
+    assert_eq!(all.matches("wj verify: OK").count(), 2, "one verdict per input: {all}");
+    assert!(all.contains("=== 2 inputs: exit status 0, 0 ==="), "{all}");
+}
+
+/// W0016's long form points at the `self` it names, as the short form does.
+#[test]
+fn w0016_long_form_carries_the_declaration_span() {
+    let d = tempfile::tempdir().unwrap();
+    let src = "trait Rule {\n    fn kind(self) -> string\n}\n\nstruct A {}\n\nimpl Rule for A {\n    fn kind(self) -> string {\n        \"a\"\n    }\n}\n\nfn main() {\n    let a = A {}\n    println(\"${a.kind()}\")\n}\n";
+    let f = program(d.path(), "main.wj", src);
+    let (_, err, code) = verify(&f, "");
+    assert_eq!(code, Some(0), "{err}");
+    let arrows: Vec<&str> = err.lines().filter(|l| l.trim_start().starts_with("--> ")).collect();
+    assert!(!arrows.is_empty(), "the long form is printed: {err}");
+    assert!(arrows.iter().all(|l| l.ends_with("main.wj:2:13")), "the span of `self` (2:13): {arrows:?}");
+}
