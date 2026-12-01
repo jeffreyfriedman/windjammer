@@ -928,6 +928,9 @@ id = "code WJ0195"
 id = "code WJ0196"
 
 [[promise]]
+id = "code WJ0209"
+
+[[promise]]
 id = "wj mcp"
 statement = "MCP tools as typed Windjammer for code mode (ADR-0021)"
 

@@ -50,6 +50,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0201 | A `.wjsl` identifier contains `__` |
 | WJ0202 | a `for` loop changes the collection it iterates (`for p in v { v.push(..) }`) |
 | WJ0203 | a trait implementation changes `self` in a method its trait declares `&self` (ADR-0043) |
+| WJ0209 | a Go or JavaScript build reaches a construct the portable backend does not lower (an enumerable method on a set or map, `async`, `scope`, ...) |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |
