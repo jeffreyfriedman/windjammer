@@ -36,6 +36,7 @@ Generated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/code
 | `WJ0201` | WJSL identifier contains a double underscore | HighConfidence |  | A `.wjsl` identifier contains `__` |
 | `WJ0202` | Loop changes the collection it iterates | HighConfidence |  | A `for` loop over a collection changes that collection in its body (`push`, `pop`, `clear`, `remove`, `sort`, an assignment to `v` or `v[i]`, `&mut v`) |
 | `WJ0203` | Implementation changes `self` in a method its trait declares `&self` | HighConfidence | E0594 | A trait method's declared receiver is the contract of every implementation (ADR-0043) |
+| `WJ0210` | `for` loop over a value that is not iterable | HighConfidence |  | A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool, a project struct or enum that implements no iterator, or a standard-library value type such as `Instant` |
 
 ## Error catalog (translated rustc and intrinsic codes)
 
