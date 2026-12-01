@@ -88,7 +88,6 @@
 "src/codegen/rust/string_utilities.rs" = 6
 "src/codegen/rust/struct_field_coercion.rs" = 1
 "src/codegen/rust/trait_derivation.rs" = 5
-"src/codegen/rust/type_casting.rs" = 1
 "src/codegen/rust/type_classification_utilities.rs" = 2
 "src/codegen/rust/types.rs" = 8
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
