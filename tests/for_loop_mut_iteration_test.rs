@@ -49,7 +49,7 @@ struct GameState {
 
 impl GameState {
     pub fn set_flag(self, flag_id: string, value: bool) {
-        for (id, val) in self.flags {
+        for (id, val) in mut self.flags {
             if *id == flag_id {
                 *val = value
                 return

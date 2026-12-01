@@ -83,7 +83,7 @@ pub fn types_in_stmt(s: &mut PStmt, v: TyFn) {
             types_in_expr(end, v);
             types_in_stmts(body, v);
         }
-        PStmt::ForIn { pat, iter, body } => {
+        PStmt::ForIn { pat, iter, body, .. } => {
             types_in_pat(pat, v);
             types_in_expr(iter, v);
             types_in_stmts(body, v);
