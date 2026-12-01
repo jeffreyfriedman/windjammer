@@ -31,6 +31,42 @@ fn with_runtime_path(line: &str, runtime: &str) -> String {
     format!("{}{}{}", &line[..start], runtime, &line[end..])
 }
 
+/// Whether a compiler-generated manifest other than the root is reachable through `path` dependencies. Such a
+/// manifest is shared (the path-deps cache, a sibling package's `build/`): it must name a runtime that outlives the
+/// root crate, never a copy inside a temporary directory.
+pub(crate) fn reaches_generated_manifest(root_manifest: &Path) -> bool {
+    let mut seen = HashSet::new();
+    let mut todo = vec![root_manifest.to_path_buf()];
+    while let Some(manifest) = todo.pop() {
+        let Ok(canon) = manifest.canonicalize() else { continue };
+        if !seen.insert(canon) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
+        if manifest != root_manifest && text.starts_with(GENERATED_HEADER) {
+            return true;
+        }
+        let dir = manifest.parent().unwrap_or(Path::new("."));
+        for line in text.lines() {
+            if let Some(p) = dependency_path(line) {
+                if !is_runtime_line(line) {
+                    todo.push(dir.join(p).join("Cargo.toml"));
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Point the root manifest's own `windjammer-runtime` line at `runtime`.
+pub(crate) fn point_root_at_runtime(root_manifest: &Path, runtime: &Path) -> std::io::Result<()> {
+    let runtime = super::path_to_toml_string(runtime);
+    let text = std::fs::read_to_string(root_manifest)?;
+    let lines: Vec<String> =
+        text.lines().map(|l| if is_runtime_line(l) { with_runtime_path(l, &runtime) } else { l.to_string() }).collect();
+    std::fs::write(root_manifest, lines.join("\n") + "\n")
+}
+
 /// Walk the `path` dependencies reachable from `root_manifest` and point the `windjammer-runtime` line of every
 /// compiler-generated manifest at `runtime`. Hand-written manifests (no generated header) are never edited.
 /// Returns the manifests that were rewritten.
