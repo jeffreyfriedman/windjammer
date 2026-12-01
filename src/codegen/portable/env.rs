@@ -61,8 +61,7 @@ impl StdSurface {
                 // the type's own rows, the types it adapts (a list has the iterator's), then what every value has
                 let (ct, recv_args) = core_receiver(recv);
                 let (owner, _) = self.lowering.lookup(ct, name)?;
-                let recv_args = if owner == CoreType::Any { Vec::new() } else { recv_args };
-                return self.declared_on_trait(owner, &recv_args, name, args, want);
+                return self.declared_on_trait(owner, &owner_args(owner, recv, recv_args), name, args, want);
             }
         };
         // Only a method with a row: the width traits (`f32::to_bits`) are declared too, but have no lowering yet.
@@ -97,6 +96,7 @@ impl StdSurface {
         if matches!(core_type, CoreType::Char | CoreType::Any) {
             return None;
         }
+        let recv_args = owner_args(core_type, recv, recv_args);
         let (type_generics, method_generics, params, _) = self.core.declared(core_type.trait_name(), name)?;
         let generics: Vec<String> = type_generics.iter().chain(&method_generics).cloned().collect();
         let want = from_ast(params.get(index)?, &generics, &Aliases::default());
@@ -241,6 +241,16 @@ pub fn core_receiver(recv: &Ty) -> (Option<CoreType>, Vec<Ty>) {
         Ty::Vec(t) => (Some(CoreType::Vec), vec![(**t).clone()]),
         Ty::Iter(t) | Ty::Range(t) => (Some(CoreType::Iter), vec![(**t).clone()]),
         _ => (None, vec![]),
+    }
+}
+
+/// The type arguments of the trait `owner` whose row a call on `recv` found: the receiver's own (`recv_args`), none for what
+/// every value has, and the element for `trait Enumerable<T>` (a map's `(key, value)` pair).
+fn owner_args(owner: CoreType, recv: &Ty, recv_args: Vec<Ty>) -> Vec<Ty> {
+    match owner {
+        CoreType::Any => Vec::new(),
+        CoreType::Enumerable => iterated(recv).into_iter().collect(),
+        _ => recv_args,
     }
 }
 

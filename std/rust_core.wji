@@ -15,7 +15,10 @@
 // row here falls to `trait Iterator`. A function without a receiver is a row of its trait when it carries rules (`Vec::new()` is the
 // empty list, `{R.go}` the Go type of the result). The spellings ADR-0039 removed (R080 `to_vec`, R081 `push_back` and its family, R082
 // `extend_from_slice` / `append`, R083 `sort_unstable`, R085 `capacity` / `fill`) have no rules; `drain` and `concat` are not portable.
+// A list, an iterator, a map and a set also have the enumerable rows (`group_by`, `sorted`, `sort_by_key`, ...) of `trait Enumerable`
+// in `std/enumerable.wji`: the last `@adapts` of each.
 @adapts(to = "Iterator")
+@adapts(to = "Enumerable")
 pub trait Vec<T> {
     @js(emit = "[]")
     @go(emit = "{R.go}{{}}")
@@ -170,6 +173,7 @@ pub trait Any {
 
 // An iterator over `T`. A closure argument meets a `fn(..)` parameter: its parameters and result take these
 // types. `collect`, `sum` and `product` take their result type from the expected type (a turbofish or an annotation).
+@adapts(to = "Enumerable")
 pub trait Iterator<T> {
     @js(emit = "{self}.map((x) => ({f})(x))")
     @go(emit = "wjMap({self}, {f})")
@@ -342,6 +346,7 @@ pub trait VecDeque<T> {
 // `into_iter`; R091 `into_keys`, `into_values`, `values_mut`; R030 `capacity`) have no declaration; `contains_key` stays (the
 // Rust name of the canonical `contains`, and what `m.entry(k).or_insert(v)` lowers to).
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
+@adapts(to = "Enumerable")
 pub trait HashMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -411,6 +416,7 @@ pub trait BTreeMap<K, V> {
     fn contains_key(self, key: &K) -> bool;
 }
 
+@adapts(to = "Enumerable")
 pub trait HashSet<T> {
     @js(emit = "new Set()")
     @go(emit = "{R.go}{{}}")
