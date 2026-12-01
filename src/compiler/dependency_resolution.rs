@@ -406,36 +406,6 @@ pub(crate) fn find_dependency_metadata_roots(
     roots
 }
 
-/// A build of one file includes the sibling modules it imports (`use name::...` with `name.wj` or `name/mod.wj`
-/// beside it), transitively: a program with imports has no other compiled form.
-pub(crate) fn with_sibling_imports(path: &Path, mut files: Vec<PathBuf>) -> Vec<PathBuf> {
-    if !path.is_file() || files.len() != 1 || path.file_name().and_then(|n| n.to_str()) == Some("mod.wj") {
-        return files;
-    }
-    let Some(dir) = path.parent().map(|d| if d.as_os_str().is_empty() { Path::new(".") } else { d }) else { return files };
-    let mut queue = vec![path.to_path_buf()];
-    while let Some(file) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        for line in text.lines() {
-            let l = line.trim_start();
-            let Some(rest) = l.strip_prefix("use ").or_else(|| l.strip_prefix("pub use ")) else { continue };
-            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            if name.is_empty() {
-                continue;
-            }
-            let found = [dir.join(format!("{name}.wj")), dir.join(&name).join("mod.wj")].into_iter().find(|p| p.is_file());
-            if let Some(f) = found {
-                if !files.contains(&f) {
-                    files.push(f.clone());
-                    queue.push(f);
-                }
-            }
-        }
-    }
-    files.sort();
-    files
-}
-
 /// After a build of some of a directory's files: remove the `mod`/`pub use` lines for the root-level siblings this
 /// build left out (a file build declares the modules it imported, not every `.wj` beside it).
 pub(crate) fn drop_unbuilt_sibling_modules(output: &Path, base_path: &Path, built: &[PathBuf]) {
@@ -473,25 +443,9 @@ pub(crate) fn drop_unbuilt_sibling_modules(output: &Path, base_path: &Path, buil
     }
 }
 
+/// The `.wj` files a build of `path` starts from ([`crate::module_system::sources::entry_files`]).
 pub(crate) fn find_wj_files(path: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    if path.is_file() {
-        if path.extension().and_then(|s| s.to_str()) == Some("wj") {
-            if path.file_name().and_then(|n| n.to_str()) == Some("mod.wj") {
-                if let Some(parent) = path.parent() {
-                    find_wj_files_recursive(parent, &mut files)?;
-                } else {
-                    files.push(path.to_path_buf());
-                }
-            } else {
-                files.push(path.to_path_buf());
-            }
-        }
-    } else if path.is_dir() {
-        find_wj_files_recursive(path, &mut files)?;
-    }
-    files.sort();
-    Ok(files)
+    Ok(crate::module_system::sources::entry_files(path)?)
 }
 
 #[cfg(test)]
@@ -536,10 +490,4 @@ dep-crate = { path = "../dep_crate" }
             "expected gen/ metadata root, got {found:?}"
         );
     }
-}
-
-fn find_wj_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    // One walker shared with the interpreter and resolver (module_system::sources).
-    files.extend(crate::module_system::sources::wj_files_under(dir)?);
-    Ok(())
 }

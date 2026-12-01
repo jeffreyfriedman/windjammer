@@ -32,6 +32,61 @@ fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The `.wj` files a build or run of `path` starts from: every file under a directory, the whole directory of a
+/// `mod.wj`, or a lone file.
+pub fn entry_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    if path.is_file() {
+        if path.extension().and_then(|s| s.to_str()) == Some("wj") {
+            match path.parent().filter(|_| path.file_name().and_then(|n| n.to_str()) == Some("mod.wj")) {
+                Some(parent) => files = wj_files_under(parent)?,
+                None => files.push(path.to_path_buf()),
+            }
+        }
+    } else if path.is_dir() {
+        files = wj_files_under(path)?;
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// A build of one file includes the sibling modules it imports (`use name::...` with `name.wj` or `name/mod.wj`
+/// beside it), transitively: a program with imports has no other compiled form.
+pub fn with_sibling_imports(path: &Path, mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    if !path.is_file() || files.len() != 1 || path.file_name().and_then(|n| n.to_str()) == Some("mod.wj") {
+        return files;
+    }
+    let Some(dir) = path.parent().map(|d| if d.as_os_str().is_empty() { Path::new(".") } else { d }) else { return files };
+    let mut queue = vec![path.to_path_buf()];
+    while let Some(file) = queue.pop() {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        for line in text.lines() {
+            let l = line.trim_start();
+            let Some(rest) = l.strip_prefix("use ").or_else(|| l.strip_prefix("pub use ")) else { continue };
+            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if name.is_empty() {
+                continue;
+            }
+            let found = [dir.join(format!("{name}.wj")), dir.join(&name).join("mod.wj")].into_iter().find(|p| p.is_file());
+            if let Some(f) = found {
+                if !files.contains(&f) {
+                    files.push(f.clone());
+                    queue.push(f);
+                }
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The `.wj` files a compiled build of `path` translates (the module graph): [`entry_files`] plus, for a lone file,
+/// the sibling modules its `use` declarations reach. `wj build` declares exactly these modules, and `wj test`
+/// declares the same ones in its harness crate.
+pub fn build_inputs(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(with_sibling_imports(path, entry_files(path)?))
+}
+
 /// One source file of a program and its module path (`[]` = crate root).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFile {

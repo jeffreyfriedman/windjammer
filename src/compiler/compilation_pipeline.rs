@@ -90,13 +90,6 @@ fn is_type_copy_for_single_file_build(ty: &Type, analyzer: &Analyzer) -> bool {
     }
 }
 
-/// The `.wj` files a build of `path` compiles: every file of a directory, or a file plus the
-/// sibling modules its `use` declarations reach (the module graph). The build declares exactly
-/// these modules; `wj test` reuses this list so its harness crate declares the same ones.
-pub(crate) fn build_input_files(path: &Path) -> Result<Vec<PathBuf>> {
-    Ok(super::dependency_resolution::with_sibling_imports(path, find_wj_files(path)?))
-}
-
 /// Build a Windjammer project - compiles .wj files to Rust.
 pub fn build_project(
     path: &Path,
@@ -137,7 +130,8 @@ pub fn build_project_with_config(
     external_metadata: &[(&str, &Path)],
     config: &CompilerConfig,
 ) -> Result<()> {
-    let wj_files = build_input_files(path)?;
+    // The module graph (one definition, shared with `wj test`'s harness): module_system::sources::build_inputs.
+    let wj_files = crate::module_system::sources::build_inputs(path)?;
     if wj_files.is_empty() {
         return Ok(());
     }
