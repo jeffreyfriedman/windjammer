@@ -118,6 +118,19 @@ fn the_firing_gate_notices_each_disabled_path() {
     }
 }
 
+/// A shape with more nested struct fields than the 64 a nested row view can name is refused (`rows::fill_nested`): no
+/// nested view is built (`nestview` stays 0), the loops run closure-side and the output is the walker's. The wide shape
+/// used to shift `RowPlan::used` by 64 or more (a panic in debug builds, a wrong bit in release ones).
+#[test]
+fn a_shape_with_more_than_64_nested_structs_gets_no_nested_view() {
+    let program = "tests/engine_parity/jit_nested_row_wide_shape.wj";
+    let walker = run(program, "walker", None);
+    let r = run(program, "resolved", None);
+    assert_eq!((&r.stdout, r.code), (&walker.stdout, walker.code), "{program}: output differs from the walker");
+    assert!(!r.stdout.is_empty() && r.code == Some(0), "{program}: did not run to the end");
+    assert_eq!(count(&r, "nestview").unwrap_or(0), 0, "{program}: a nested view was built for a 66-nested shape: {:?}", r.counts);
+}
+
 /// The call-site retag (`resolved/expr.rs::retag_arg`) retags a LOCAL once: a thousand calls with the same local are
 /// one retag, not a thousand (docs/design/interp-soundness/vecretag.md). Exact counts of `vecretag` per program.
 #[test]
@@ -243,4 +256,67 @@ fn typed_arrays_are_only_for_64_bit_signed_int_values_and_keys_in_range() {
     let r = run("tests/engine_parity/kmap_intdense_widths.wj", "resolved", None);
     assert!(count(&r, "mapleanget").unwrap_or(0) > 0, "{:?}", r.counts);
     assert_eq!(count(&r, "mapleantyped").unwrap_or(0), 0, "{:?}", r.counts);
+}
+
+/// Run `source` as a program of its own under `engine`; (stdout, stderr, exit code, killed by a signal).
+fn run_source(source: &str, engine: &str, mutant: Option<&str>) -> (String, String, Option<i32>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("wj-fp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("t.wj");
+    std::fs::write(&p, source).unwrap();
+    let mut c = Command::new(WJ);
+    c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(&p).current_dir(&dir).stdin(std::process::Stdio::null());
+    c.env_remove("WJ_JIT").env_remove("WJ_JIT_MUTANT");
+    if let Some(m) = mutant {
+        c.env("WJ_JIT_MUTANT", m);
+    }
+    let o = c.output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.code())
+}
+
+/// A `for` over a native value that is not a receiver and has no items is an error naming its type, in both engines
+/// (guard 6 of docs/design/interp-declared-type-guards.md). `as_iter` and `to_items` used to send such a native to
+/// each other until the stack overflowed (the process died on a signal: `code` is `None`).
+const NON_ITERABLE_NATIVES: &[(&str, &str, &str)] = &[
+    ("use std::time::Instant", "Instant::now()", "Instant"),
+    ("use std::time::Duration", "Duration::from_secs(1)", "Duration"),
+    ("use std::sync::Mutex", "Mutex::new(1)", "Mutex"),
+    ("use std::sync::Condvar", "Condvar::new()", "Condvar"),
+    ("use std::sync::mpsc", "mpsc::channel::<i64>().0", "Sender"),
+    ("use std::thread", "thread::spawn(|| 1)", "JoinHandle"),
+];
+
+#[test]
+fn a_for_over_a_native_that_is_not_iterable_is_an_error_not_a_crash() {
+    for (import, expr, ty) in NON_ITERABLE_NATIVES {
+        let src = format!("{import}\n\nfn main() {{\n    let t = {expr}\n    let mut n = 0\n    for x in t {{\n        n += 1\n    }}\n    println(\"${{n}}\")\n}}\n");
+        for engine in ["walker", "resolved"] {
+            let (out, err, code) = run_source(&src, engine, None);
+            assert!(code.is_some(), "{ty} under {engine}: the process died on a signal (stack overflow)\n{err}");
+            assert!(out.is_empty() && code != Some(0), "{ty} under {engine}: the loop ran: {out:?}");
+            assert!(err.contains("not iterable"), "{ty} under {engine}: no `not iterable` error:\n{err}");
+        }
+    }
+}
+
+/// A receiver is still iterated (by its type), and `Instant` is the program that overflowed before the fix.
+#[test]
+fn a_receiver_is_iterated_by_type() {
+    let src = "use std::sync::mpsc\n\nfn main() {\n    let (tx, rx) = mpsc::channel::<i64>()\n    tx.send(4)\n    tx.send(5)\n    drop(tx)\n    let mut s = 0\n    for x in rx {\n        s += x\n    }\n    println(\"${s}\")\n}\n";
+    for engine in ["walker", "resolved"] {
+        let (out, err, code) = run_source(src, engine, None);
+        assert_eq!((out.trim(), code), ("9", Some(0)), "{engine}: {err}");
+    }
+}
+
+/// Mutation self-test (debug builds): sending a non-iterable native back to `to_items` again is the crash.
+#[test]
+#[cfg(debug_assertions)]
+fn the_native_iteration_gate_notices_the_old_recursion() {
+    let src = "use std::time::Instant\n\nfn main() {\n    let t = Instant::now()\n    let mut n = 0\n    for x in t {\n        n += 1\n    }\n    println(\"${n}\")\n}\n";
+    let (_, err, code) = run_source(src, "resolved", Some("iternative"));
+    assert!(code.is_none() || !err.contains("not iterable"), "mutant `iternative` survived: {code:?}\n{err}");
 }

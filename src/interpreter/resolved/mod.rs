@@ -55,6 +55,9 @@ pub(crate) struct CompiledFn {
     param_int: Vec<Option<IntTy>>,
     /// Parameters whose slot is typed: their argument must be an integer (else the call deopts).
     param_typed: Vec<bool>,
+    /// Parameters whose slot is boxed (they hold a place: a reference argument is theirs); an unboxed one never holds a
+    /// `Value::Ref`, so a call passing one deopts (docs/design/interp-soundness/declared-type-guards.md, guard 3).
+    param_boxed: Vec<bool>,
     ret_int: Option<IntTy>,
     /// Every slot is typed: once the parameters are bound the frame holds only integers (and `Unit`).
     scalar: bool,
@@ -286,7 +289,7 @@ impl Interpreter {
     /// Coerce the arguments already in the frame to the parameter types (as the walker binds them).
     /// `false`: a typed parameter did not receive an integer (the caller runs the walker instead).
     fn bind_params(&mut self, f: &Rc<FuncDef>, c: &CompiledFn, base: usize) -> R<bool> {
-        for (((p, slot), fast), typed) in f.params.iter().zip(&c.params).zip(&c.param_int).zip(&c.param_typed) {
+        for ((((p, slot), fast), typed), boxed) in f.params.iter().zip(&c.params).zip(&c.param_int).zip(&c.param_typed).zip(&c.param_boxed) {
             if p.name == "self" {
                 continue; // the receiver is bound as is
             }
@@ -295,6 +298,10 @@ impl Interpreter {
                 if vt == t && (!typed || *a as i64 as i128 == *a) {
                     continue; // already the declared width
                 }
+            }
+            // an unboxed parameter holds no reference (one tag test; an integer argument continued above)
+            if !boxed && matches!(v, Value::Ref(_)) && !self.mutant("refparamdeopt") {
+                return Ok(false);
             }
             let v = std::mem::replace(&mut self.rstack[base + slot], Value::Unit);
             self.rstack[base + slot] = self.coerce(v, &p.type_)?;
