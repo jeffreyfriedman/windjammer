@@ -146,6 +146,30 @@ fn from_str_radix_sig(int_name: &str) -> FunctionSignature {
     }
 }
 
+
+/// `f32::to_bits(self) -> u32` / `f64::to_bits(self) -> u64` and the static `from_bits(bits) -> f32/f64`: the float
+/// width a local bound from `f32::from_bits(..)` has comes from this declaration, so `near == 0.1` types the literal
+/// `f32` there and `f64` only where an `f64` is declared.
+fn float_bits_sigs(float: &str, bits: &str) -> [FunctionSignature; 2] {
+    let f = Type::Custom(float.to_string());
+    let b = Type::Custom(bits.to_string());
+    let sig = |method: &str, param: &Type, ret: &Type, self_receiver: bool| FunctionSignature {
+        name: format!("{float}::{method}"),
+        param_types: vec![param.clone()],
+        formal_param_types: vec![param.clone()],
+        param_ownership: vec![OwnershipMode::Owned],
+        return_type: Some(ret.clone()),
+        return_ownership: OwnershipMode::Owned,
+        has_self_receiver: self_receiver,
+        is_extern: false,
+        emitted_rust_ref_params: None,
+        string_ref_string_formal_params: None,
+        field_extract_params: None,
+        forwarding_borrow_params: None,
+    };
+    [sig("to_bits", &f, &b, true), sig("from_bits", &b, &f, false)]
+}
+
 const ENDIAN_TO_BYTES: &[&str] = &["to_le_bytes", "to_be_bytes", "to_ne_bytes"];
 const ENDIAN_FROM_BYTES: &[&str] = &["from_le_bytes", "from_be_bytes", "from_ne_bytes"];
 
@@ -182,6 +206,11 @@ pub fn register_primitive_int_signatures(registry: &mut SignatureRegistry) {
             registry.add_function(sig.name.clone(), sig);
         }
     }
+    for (float, bits) in [("f32", "u32"), ("f64", "u64")] {
+        for sig in float_bits_sigs(float, bits) {
+            registry.add_function(sig.name.clone(), sig);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +238,16 @@ mod tests {
             sig.return_type.as_ref(),
             Some(&Type::Custom("usize".into()))
         );
+    }
+
+    #[test]
+    fn float_bits_are_declared_with_their_widths() {
+        let reg = SignatureRegistry::stdlib();
+        let from = lookup_method_signature("from_bits", Some("f32"), &reg).expect("f32::from_bits");
+        assert_eq!(from.return_type.as_ref(), Some(&Type::Custom("f32".into())));
+        assert_eq!(from.param_types.first(), Some(&Type::Custom("u32".into())));
+        let to = lookup_method_signature("to_bits", Some("f64"), &reg).expect("f64::to_bits");
+        assert_eq!(to.return_type.as_ref(), Some(&Type::Custom("u64".into())));
     }
 
     #[test]
