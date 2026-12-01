@@ -47,6 +47,7 @@ pub fn type_guard(guard: Guard, recv: &Ty, result: &Ty) -> bool {
         (Guard::ResStr, _) => matches!(result, Ty::Str),
         (Guard::ResResult, _) => matches!(result, Ty::Result(..)),
         (Guard::ResOption, _) => matches!(result, Ty::Option(_)),
+        (Guard::RecvSeq, _) => matches!(recv, Ty::Vec(_) | Ty::Iter(_) | Ty::Range(_)),
         _ => false,
     }
 }

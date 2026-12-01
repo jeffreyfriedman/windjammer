@@ -49,12 +49,15 @@ pub enum CoreType {
     Vec,
     /// A lazy sequence (`Iter`, `Range`): `trait Iterator`.
     Iter,
+    /// The enumerable methods every sequence has (`group_by`, `sum_by`, `sorted`, ...) and the keyed std methods they rely on
+    /// (`sort_by_key`, `partition`): `trait Enumerable` of `std/enumerable.wji`, which `Vec`, `Iterator`, `HashSet` and `HashMap` adapt to.
+    Enumerable,
     /// What every value has (`to_string`): the last place a lookup falls to, for any receiver type; `trait Any`.
     Any,
 }
 
 impl CoreType {
-    pub const ALL: [CoreType; 11] = [
+    pub const ALL: [CoreType; 12] = [
         CoreType::Float,
         CoreType::Integer,
         CoreType::Char,
@@ -65,6 +68,7 @@ impl CoreType {
         CoreType::Set,
         CoreType::Vec,
         CoreType::Iter,
+        CoreType::Enumerable,
         CoreType::Any,
     ];
 
@@ -81,6 +85,7 @@ impl CoreType {
             CoreType::Set => "HashSet",
             CoreType::Vec => "Vec",
             CoreType::Iter => "Iterator",
+            CoreType::Enumerable => "Enumerable",
             CoreType::Any => "Any",
         }
     }
@@ -98,6 +103,7 @@ impl CoreType {
             CoreType::Set => "HashSet",
             CoreType::Vec => "list",
             CoreType::Iter => "iterator",
+            CoreType::Enumerable => "sequence",
             CoreType::Any => "value",
         }
     }
@@ -137,10 +143,12 @@ pub enum Guard {
     ResStr,
     ResResult,
     ResOption,
+    /// The receiver is a list, an iterator or a range (Go's sequence helpers take a slice; a set or map is not one).
+    RecvSeq,
 }
 
 impl Guard {
-    pub const ALL: [Guard; 17] = [
+    pub const ALL: [Guard; 18] = [
         Guard::ElemPrim,
         Guard::ElemPrimNotBool,
         Guard::RecvWide,
@@ -158,6 +166,7 @@ impl Guard {
         Guard::ResStr,
         Guard::ResResult,
         Guard::ResOption,
+        Guard::RecvSeq,
     ];
 
     pub fn name(self) -> &'static str {
@@ -179,6 +188,7 @@ impl Guard {
             Guard::ResStr => "r_str",
             Guard::ResResult => "r_result",
             Guard::ResOption => "r_option",
+            Guard::RecvSeq => "t_seq",
         }
     }
 }
@@ -215,16 +225,20 @@ pub enum Modifier {
     Str,
     /// An integer operand where the target wants a plain number (JavaScript: `Number(x)`, a BigInt is not an index).
     Num,
+    /// The receiver as an array where the target's sequence helpers take one (JavaScript: `Array.from(x)` of a set or map; a
+    /// list, iterator or range is printed as it is).
+    Arr,
 }
 
 impl Modifier {
-    pub const ALL: [Modifier; 3] = [Modifier::F64, Modifier::Str, Modifier::Num];
+    pub const ALL: [Modifier; 4] = [Modifier::F64, Modifier::Str, Modifier::Num, Modifier::Arr];
 
     pub fn name(self) -> &'static str {
         match self {
             Modifier::F64 => "f64",
             Modifier::Str => "str",
             Modifier::Num => "num",
+            Modifier::Arr => "arr",
         }
     }
 }

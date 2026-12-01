@@ -83,8 +83,8 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 /// Every row with an example, in table order.
 fn examples() -> Vec<Case> {
     // from the file on disk, like the other gates: a mutation of a row is seen by the runner with the wj binary it was built into
-    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("std/rust_core.wji")).unwrap();
-    let table = CoreSurface::parse_source(&text).lowering();
+    let read = |f: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap();
+    let table = CoreSurface::parse_sources(&read("std/rust_core.wji"), &read("std/enumerable.wji")).lowering();
     table
         .rows()
         .map(|(ty, row): (windjammer::stdlib_surface::lowering::CoreType, &Row)| (ty.trait_name(), row))

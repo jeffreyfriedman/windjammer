@@ -37,11 +37,11 @@ impl<'m> Js<'m> {
         }
         let r = self.expr(recv)?;
         let a: Vec<String> = args.iter().map(|e| self.expr(e)).collect::<PResult<_>>()?;
-        if let Some(js) = self.enumerable_method(recv, name, &r, &a, args)? {
-            return Ok(js);
-        }
-        if let Some(s) = self.ordering_method(recv, name, &r, &a) {
-            return Ok(s);
+        // a row of the receiver's type wins (the enumerable family is `trait Enumerable`, which every sequence adapts to)
+        if found.is_none() {
+            if let Some(s) = self.ordering_method(recv, name, &r, &a) {
+                return Ok(s);
+            }
         }
         match (found, core_type(&recv.ty)) {
             (Some((owner, _)), _) => self.lowered(owner, recv, name, &r, &a, ty),
@@ -53,18 +53,6 @@ impl<'m> Js<'m> {
     fn expr_recv(&mut self, e: &PExpr) -> PResult<String> {
         let s = self.expr(e)?;
         Ok(if matches!(&*e.kind, PK::Local(_) | PK::Field(..) | PK::TupleIdx(..) | PK::Call { .. } | PK::Method { .. } | PK::Index(..) | PK::Copy(_)) { s } else { format!("({s})") })
-    }
-
-    pub(super) fn sum_op(&self, t: &Ty, mul: bool) -> PResult<(String, String)> {
-        let name = if mul { "product" } else { "sum" };
-        match t {
-            Ty::Int(k) => {
-                let (z, o) = (num::zero(*k), num::one(*k));
-                Ok((format!("(a, x) => {}(a {} x)", num::chk(*k), if mul { "*" } else { "+" }), if mul { o } else { z }))
-            }
-            Ty::F64 | Ty::F32 => Ok((format!("(a, x) => a {} x", if mul { "*" } else { "+" }), if mul { "1".into() } else { "0".into() })),
-            other => self.unsupported(format!("{name}() over `{}`", other.describe())),
-        }
     }
 
     /// A call of a std method of a migrated type: print the receiver's row for JavaScript (`std/rust_core.wji`); `ty` is
@@ -152,8 +140,8 @@ struct JsOperands<'a> {
     dbg: &'a mut dyn FnMut(&Ty) -> PResult<String>,
 }
 
-/// `Num`: an integer operand printed as a JavaScript Number (a BigInt is not a length or an index). No other modifier is
-/// a JavaScript operation (`str`: a char is already a string).
+/// `Num`: an integer operand printed as a JavaScript Number (a BigInt is not a length or an index). `Arr`: the receiver as
+/// an array (`Array.from` of a set or map). No other modifier is a JavaScript operation (`str`: a char is already a string).
 fn modified(text: &str, modifier: Option<Modifier>) -> PResult<String> {
     match modifier {
         None => Ok(text.to_string()),
@@ -169,6 +157,10 @@ impl Operands for JsOperands<'_> {
                 Some(p) if modifier.is_none() => Ok(p.to_string()),
                 _ => unsupported("this target has no receiver place or modifier for the template"),
             };
+        }
+        // `arr`: the sequence helpers take an array; a set or map is copied into one
+        if modifier == Some(Modifier::Arr) {
+            return Ok(if matches!(self.recv, Ty::Set(_) | Ty::Map(..)) { format!("Array.from({})", self.receiver) } else { self.receiver.to_string() });
         }
         modified(self.receiver, modifier)
     }
