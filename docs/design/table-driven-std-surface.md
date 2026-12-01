@@ -365,6 +365,10 @@ the JS/TS/Go ledger. Target total **926**.
 **Stage 8:** enumerable + ordering. Files: decorators on `std/enumerable.wj` and the `Ordering` declarations;
 `src/stdlib_surface/enumerable.rs` generated (gate: fresh); `portable/{enumerable,ordering}.rs`,
 `{javascript,go}/emit/{enumerable,ordering}.rs` become row interpreters. Target total **833**.
+Done for the enumerable half (2026-12-01): the rows live in `std/enumerable.wji` (`trait Enumerable`, adapted to by
+`Vec`, `Iterator`, `HashSet`, `HashMap`); `portable/enumerable.rs` and `{javascript,go}/emit/enumerable.rs` are
+deleted rather than turned into row interpreters, and `src/stdlib_surface/enumerable.rs` stays hand-written for the
+Rust backend, the interpreter and the analyzer (`tests/enumerable_rows_test.rs` keeps the two name sets equal).
 
 **Stage 9:** enforce the scanner extension (tuple patterns, `matches!` lists) with the baseline measured in stage 1's
 report; the files of this plan contribute 0.
