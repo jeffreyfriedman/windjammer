@@ -1,0 +1,5 @@
+use lib_a::double
+
+pub fn quadruple(x: i64) -> i64 {
+    double(double(x))
+}
