@@ -9,6 +9,10 @@ use crate::codegen::rust::CodeGenerator;
 use crate::ir::safety_type::BaseType;
 use crate::parser::{Expression, Literal, Type, UnaryOp};
 
+/// Width each numeric literal was last printed at, keyed by AST node address: the literal printer's own decision,
+/// read back by the cast deciders instead of the generated text (`printed_*` below). `None`: printed bare.
+pub(crate) type PrintedWidths = std::cell::RefCell<std::collections::HashMap<usize, Option<BaseType>>>;
+
 /// Rust spelling of an integer `BaseType` (`None` for non-integers).
 pub(crate) fn rust_int_name(base: &BaseType) -> Option<&'static str> {
     Some(match base {
@@ -313,9 +317,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// The integer surface declares `method` to return the receiver's own type (`fn wrapping_mul(self, rhs: T) -> T`).
     pub(in crate::codegen::rust) fn integer_method_returns_receiver(&self, method: &str) -> bool {
-        self.core_surface()
-            .numeric_method(false, method)
-            .is_some_and(|(_, ret)| ret.as_ref().is_some_and(crate::typing::core_surface::is_receiver_type))
+        self.core_surface().numeric_method_returns_receiver(false, method)
     }
 
     /// Some numeric literal inside the expression was printed with a suffix of `width`.
@@ -376,5 +378,46 @@ impl<'ast> CodeGenerator<'ast> {
             has_i64_literal: self.contains_printed(arg, BaseType::I64),
             is_text: self.infer_expression_type(arg).is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(&t)),
         }
+    }
+
+    /// Coerces a printed argument into a numeric `formal` (usize, i32, i64, u32) from its type, class and printed widths.
+    pub(in crate::codegen::rust) fn coerce_numeric_arg(&self, arg: &Expression<'ast>, arg_str: &mut String, formal: Option<&Type>) {
+        let arg_ty = self.infer_expression_type(arg);
+        let mixed_int = Some(self.int_type_for_mixed_int_codegen(arg));
+        let facts = &mut self.arg_facts(arg);
+        crate::codegen::rust::type_casting::apply_numeric_formal_coercions(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+    }
+
+    /// Coerces a printed struct-literal field value into its declared numeric field type.
+    pub(in crate::codegen::rust) fn coerce_struct_field_value(&self, expr: &Expression<'ast>, expr_str: &mut String, field_type: &Type) {
+        let arg_ty = self.infer_expression_type(expr);
+        let facts = &mut self.arg_facts(expr);
+        crate::codegen::rust::type_casting::coerce_struct_field_numeric(expr, expr_str, facts, field_type, arg_ty.as_ref());
+    }
+
+    /// Coerces a printed method-call argument into a `usize` formal, then an `i32` one (signature-driven path).
+    pub(in crate::codegen::rust) fn coerce_usize_then_i32_arg(&self, arg: &Expression<'ast>, arg_str: &mut String, formal: Option<&Type>) {
+        use crate::codegen::rust::type_casting as tc;
+        let facts = &mut self.arg_facts(arg);
+        tc::coerce_arg_str_for_usize_formal(Some(self), arg, arg_str, facts, formal, self.arg_expression_already_usize(arg));
+        let arg_ty = self.infer_expression_type(arg);
+        let mixed_int = Some(self.int_type_for_mixed_int_codegen(arg));
+        tc::coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+    }
+
+    /// Coerces a printed argument into an `i32`, `i64` or `u32` formal, in that order, sharing one set of facts.
+    pub(in crate::codegen::rust) fn coerce_sized_int_arg(
+        &self,
+        arg: &Expression<'ast>,
+        arg_str: &mut String,
+        facts: &mut crate::codegen::rust::type_casting::ArgFacts,
+        formal: Option<&Type>,
+    ) {
+        use crate::codegen::rust::type_casting as tc;
+        let arg_ty = self.infer_expression_type(arg);
+        let mixed_int = Some(self.int_type_for_mixed_int_codegen(arg));
+        tc::coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+        tc::coerce_arg_str_for_i64_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+        tc::coerce_arg_str_for_u32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
     }
 }

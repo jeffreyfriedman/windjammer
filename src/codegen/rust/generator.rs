@@ -118,15 +118,11 @@ pub struct CodeGenerator<'ast> {
     >,
     // FUNCTION CONTEXT: Track current function body for data flow analysis
     pub(crate) current_function_body: Vec<&'ast Statement<'ast>>, // Body of the current function being generated
-    /// Snapshot of the outer function body at prepare time — nested blocks temporarily
-    /// replace `current_function_body`; pure-forwarding refresh must not run on those.
+    /// Outer function body at prepare time: nested blocks replace `current_function_body`; pure-forwarding refresh skips those.
     pub(crate) full_function_body_snapshot: Vec<&'ast Statement<'ast>>,
-    // Workspace root for source maps BRANCH TYPE CONSISTENCY: Suppress auto string conversion when any branch uses .as_str()
-    // Cell for interior mutability (needed for call-site optimization in immutable context)
+    // BRANCH TYPE CONSISTENCY: no auto string conversion when any branch uses .as_str() (Cell: set from immutable call sites)
     pub(crate) suppress_string_conversion: Cell<bool>,
-    /// Width each numeric literal was last printed at (keyed by AST node address): the literal printer's own
-    /// decision, read back by the cast deciders instead of the generated text (`solver_widths::printed_*`).
-    pub(crate) printed_literal_widths: std::cell::RefCell<std::collections::HashMap<usize, Option<crate::ir::safety_type::BaseType>>>,
+    pub(crate) printed_literal_widths: super::solver_widths::PrintedWidths, // the literal printer's own width decisions
     /// When true, string literals emit `"...".to_string()` (owned String contexts: match arms, returns, if values, etc.)
     pub(crate) coerce_string_literals_to_owned: bool,
     // LOCAL VARIABLE TRACKING: Stack of scopes, each scope contains local variable names Enables proper variable shadowing of field names
@@ -563,7 +559,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_function_body: Vec::new(),
             full_function_body_snapshot: Vec::new(),
             suppress_string_conversion: Cell::new(false),
-            printed_literal_widths: std::cell::RefCell::new(std::collections::HashMap::new()),
+            printed_literal_widths: Default::default(),
             coerce_string_literals_to_owned: false,
             for_loop_borrow_needed: std::collections::HashSet::new(),
             for_loop_field_owner_borrow_needed: std::collections::HashSet::new(),
