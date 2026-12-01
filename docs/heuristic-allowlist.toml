@@ -123,14 +123,11 @@
 "src/analyzer/parameter_analysis.rs" = 5
 "src/codegen/backend.rs" = 11
 "src/codegen/go/emit/enumerable.rs" = 22
-"src/codegen/go/emit/ordering.rs" = 16
 "src/codegen/javascript/emit/enumerable.rs" = 18
-"src/codegen/javascript/emit/ordering.rs" = 16
 "src/codegen/javascript/emit/refs.rs" = 2
 "src/codegen/portable/enumerable.rs" = 8
 "src/codegen/portable/lower/call.rs" = 3
 "src/codegen/portable/lower/fmt.rs" = 6
-"src/codegen/portable/ordering.rs" = 12
 "src/codegen/portable/stdlib.rs" = 68
 "src/codegen/portable/ty.rs" = 15
 "src/codegen/rust/backend.rs" = 1
