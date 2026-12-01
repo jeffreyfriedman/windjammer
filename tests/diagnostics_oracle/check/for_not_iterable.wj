@@ -1,0 +1,9 @@
+// expect: WJ0210
+use std::time
+
+fn main() {
+    for x in Instant::now() {
+//~@5+3 ERROR WJ0210 `for` loop over a
+        println("${x}")
+    }
+}
