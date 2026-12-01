@@ -46,6 +46,16 @@ fs::is_absolute
 fs::is_relative
 fs::join
 fs::parent
+# defined only in `platform/native/fs.rs` and `platform/native/process.rs`; compiled code imports the crate-root
+# `windjammer_runtime::fs` / `::process`, which lack them (the gate counted the platform file until 2026-11-30)
+fs::create_directory
+fs::delete_file
+fs::file_exists
+fs::list_directory
+fs::read_file
+fs::write_file
+process::execute
+process::spawn
 json::json_string
 log::debug_enabled
 log::debug_with

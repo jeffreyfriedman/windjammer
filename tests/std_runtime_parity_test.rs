@@ -36,8 +36,9 @@ fn runtime_fns(src: &str) -> BTreeSet<String> {
     body.lines().filter_map(|l| fn_name(l, &["pub async fn ", "pub fn "])).collect()
 }
 
-/// The runtime source of a std module: the crate-root file, plus the native platform file (`platform/native/net.rs` is
-/// what `std::net` compiles to when there is no crate-root `net.rs`).
+/// The runtime source of a std module: the crate-root file, or the native platform file when there is no crate-root
+/// file (`platform/native/net.rs` is what `std::net` compiles to). Compiled code imports `windjammer_runtime::<module>`,
+/// so a function only the platform file defines is missing there whenever the crate-root file exists (`env::temp_dir`).
 fn runtime_source(module: &str) -> Option<String> {
     let base = root().join("crates/windjammer-runtime/src");
     let top = [format!("{module}.rs"), format!("{module}_mod.rs"), format!("{module}/mod.rs")]
@@ -59,10 +60,7 @@ fn runtime_source(module: &str) -> Option<String> {
         format!("{t}\n{children}")
     });
     let native = std::fs::read_to_string(base.join(format!("platform/native/{module}.rs"))).ok();
-    match (top, native) {
-        (None, None) => None,
-        (a, b) => Some(format!("{}\n{}", a.unwrap_or_default(), b.unwrap_or_default())),
-    }
+    top.or(native)
 }
 
 /// Methods of each `impl Type {` block at column 0, as `Type::method` (a column-0 `}` ends the block).

@@ -8,10 +8,9 @@ sync::shared#ret
 sync::shared_add#p0
 sync::shared_add#ret
 sync::shared_get#p0
-# a runtime-specific result type where the declaration promises text: pick one (compute::background returns BackgroundTask<T>,
-# the declaration Future<T>; process::execute returns CommandOutput, the declaration text)
+# a runtime-specific result type where the declaration promises another: pick one (compute::background returns
+# BackgroundTask<T>, the declaration Future<T>)
 compute::background#ret
-process::execute#ret
 # the declaration is the shell form (`run(command)`), the runtime the argv form (`run(program, args)`)
 process::run#arity
 # assertions are lowered to macros by the compiler (src/codegen/rust/macro_conversion.rs); the runtime function takes a message

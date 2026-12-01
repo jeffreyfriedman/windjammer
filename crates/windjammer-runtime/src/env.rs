@@ -53,6 +53,11 @@ pub fn vars() -> Vec<(String, String)> {
     std::env::vars().collect()
 }
 
+/// The directory for temporary files (`std::env::temp_dir`)
+pub fn temp_dir() -> String {
+    std::env::temp_dir().to_string_lossy().to_string()
+}
+
 /// Get current working directory
 pub fn current_dir() -> Result<String, String> {
     std::env::current_dir()

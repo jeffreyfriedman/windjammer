@@ -155,13 +155,20 @@ pub fn rename<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> Result<(), Stri
     crate::caps::rename(from, to).map_err(|e| e.to_string())
 }
 
-/// Directory entry wrapper
+/// Directory entry: `std/fs.wj` declares the `name` and `path` fields and the `name()` / `path()` methods; both read
+/// the same values here and in the interpreter.
 #[derive(Debug, Clone)]
 pub struct DirEntry {
-    path: String,
+    pub name: String,
+    pub path: String,
 }
 
 impl DirEntry {
+    /// The file name (last component of the path)
+    pub fn name(&self) -> String {
+        self.name.clone()
+    }
+
     /// Get the full path to this entry
     pub fn path(&self) -> String {
         self.path.clone()
@@ -196,7 +203,9 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> Result<Vec<DirEntry>, String> {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         if let Some(path_str) = path.to_str() {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             result.push(DirEntry {
+                name,
                 path: path_str.to_string(),
             });
         }
