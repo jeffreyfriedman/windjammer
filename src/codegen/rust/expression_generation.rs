@@ -489,25 +489,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let formal = sig
                             .formal_param_type(sig_param_idx)
                             .or_else(|| sig.param_types.get(sig_param_idx));
-                        let already_usize = self.arg_expression_already_usize(arg);
-                        let mut facts = self.arg_facts(arg);
-                        crate::codegen::rust::type_casting::coerce_arg_str_for_usize_formal(
-                            Some(self),
-                            arg,
-                            &mut arg_str,
-                            &mut facts,
-                            formal,
-                            already_usize,
-                        );
-                        let arg_ty = self.infer_expression_type(arg);
-                        crate::codegen::rust::type_casting::coerce_arg_str_for_i32_formal(
-                            arg,
-                            &mut arg_str,
-                            &mut facts,
-                            formal,
-                            arg_ty.as_ref(),
-                            Some(self.int_type_for_mixed_int_codegen(arg)),
-                        );
+                        self.coerce_usize_then_i32_arg(arg, &mut arg_str, formal);
                     }
 
                     // Ownership-based string coercion for instance method calls

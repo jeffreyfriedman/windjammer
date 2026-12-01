@@ -215,17 +215,7 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                             }
                         }
                         // P3.368: i32-coord locals into u32/i64 extern formals (texture FFI, ECS).
-                        let mixed_int = Some(gen.int_type_for_mixed_int_codegen(arg));
-                        let arg_ty = gen.infer_expression_type(arg);
-                        let mut facts = gen.arg_facts(arg);
-                        crate::codegen::rust::type_casting::apply_numeric_formal_coercions(
-                            arg,
-                            &mut arg_str,
-                            &mut facts,
-                            Some(param_type),
-                            arg_ty.as_ref(),
-                            mixed_int,
-                        );
+                        gen.coerce_numeric_arg(arg, &mut arg_str, Some(param_type));
                     }
                 } else if matches!(
                     arg,
@@ -256,17 +246,7 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                     .param_type_for_arg(i)
                     .or_else(|| sig.formal_param_type(pidx))
                     .or_else(|| sig.param_types.get(pidx));
-                let mixed_int = Some(gen.int_type_for_mixed_int_codegen(arg));
-                let arg_ty = gen.infer_expression_type(arg);
-                let mut facts = gen.arg_facts(arg);
-                crate::codegen::rust::type_casting::apply_numeric_formal_coercions(
-                    arg,
-                    &mut arg_str,
-                    &mut facts,
-                    param_ty,
-                    arg_ty.as_ref(),
-                    mixed_int,
-                );
+                gen.coerce_numeric_arg(arg, &mut arg_str, param_ty);
             }
 
             if gen.ir_cutover.call_sites && !is_extern_call {
