@@ -1,0 +1,2 @@
+pub struct Chk { pub name: string, pub v: float, pub unit: string }
+pub fn chk(name: string, v: float, unit: string) -> Chk { Chk { name: name, v: v, unit: unit } }
