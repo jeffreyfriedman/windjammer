@@ -40,9 +40,6 @@ impl<'m> Js<'m> {
         if let Some(js) = self.enumerable_method(recv, name, &r, &a, args)? {
             return Ok(js);
         }
-        if let Some(s) = self.ordering_method(recv, name, &r, &a) {
-            return Ok(s);
-        }
         match (found, core_type(&recv.ty)) {
             (Some((owner, _)), _) => self.lowered(owner, recv, name, &r, &a, ty),
             (None, Some(ct)) => self.unsupported(format!("{} method `{name}`", ct.noun())),
@@ -119,9 +116,6 @@ impl<'m> Js<'m> {
     /// A call of an associated function or constant of a std type (`Vec::new`, `i64::MAX`): print its row for JavaScript. `ty`
     /// is the call's type, which is also the type the function is on (`{R.max}`).
     pub fn builtin_static(&mut self, owner: &str, name: &str, a: &[String], args: &[PExpr], ty: &Ty) -> PResult<String> {
-        if let Some(c) = self.ordering_const(owner, name) {
-            return Ok(c);
-        }
         let m = self.m;
         let Some((trait_name, row)) = m.lowering.static_row(owner, name) else { return self.unsupported(format!("`{owner}::{name}`")) };
         self.requires(trait_name, ty, ty)?;
