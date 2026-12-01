@@ -48,30 +48,31 @@ warning[W0017]: `$${` prints `${` literally
 ## Fix: `wj fix`
 
 `wj fix` applies the mechanical rewrites in place. It migrates older surface syntax (`println!`, `vec![]`) and adds the `mut`
-of changed locals. A local that is assigned or changed through needs an explicit `mut`, a loop variable included
-([Values and types](values-and-types.md#loop-variables-too) explains the rule). Here the loop variable is written but not
+of changed locals. A local that is assigned or changed through needs an explicit `mut`. Here `total` is written but not
 declared `mut`; `wj check` says so, and `wj fix` adds it:
 
 ```sh,verify
 $ cat > bump.wj <<'EOF'
 fn main() {
-    let mut xs = [1, 2, 3]
-    for x in xs {
-        x = x * 10
-    }
-    println("${xs:?}")
+    let total = 1
+    total = total * 10
+    println("${total}")
 }
 EOF
 $ wj check bump.wj 2>&1 | grep -m1 "WJ0051"
-error[WJ0051]: `x` is assigned after its declaration but is not declared `mut`
+error[WJ0051]: `total` is assigned after its declaration but is not declared `mut`
 $ wj fix --check bump.wj || true
 $ wj fix bump.wj
-bump.wj:3: `x` is changed: `mut` added (WJ0051)
+bump.wj:2: `total` is changed: `mut` added (WJ0051)
 $ wj run bump.wj
-[10, 20, 30]
+10
 ```
 
 `wj fix --check` writes nothing and exits non-zero when a file would change, so the same command works as a gate.
+
+A loop variable is different: changing the variable of `for x in xs` would change a copy, so `wj check` reports WJ0208 and
+offers both rewrites, `for x in mut xs` to change the elements and `for mut x in xs.clone()` for a scratch copy. That
+choice is yours, so `wj fix` leaves it alone ([Values and types](values-and-types.md#loop-variables-too) explains the rule).
 
 ## Run: interpreted, verified, compiled
 

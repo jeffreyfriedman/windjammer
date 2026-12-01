@@ -1,5 +1,5 @@
-// OWN-LOOP-WRITE: an explicit `mut` loop variable whose field element or own element is assigned writes through
-// to the collection, so the loop iterates it mutably (`&mut qs`, not `&qs` or `.iter().copied()`).
+// ADR-0049: a writing loop (`for q in mut qs`) whose variable's field element or own element is assigned writes
+// through to the collection: it iterates `&mut qs`, not `&qs` or `.iter().copied()`.
 // expect: 9 2
 // expect: 9 4
 // expect: 9 9

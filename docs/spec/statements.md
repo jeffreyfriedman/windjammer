@@ -113,12 +113,12 @@ struct Counter {
 }
 
 fn main() {
-    let mut xs = vec![1, 2, 3]
+    let mut xs = [1, 2, 3]
     for x in mut xs { x *= 2 }
-    let mut cs = vec![Counter { n: 10 }, Counter { n: 0 }]
+    let mut cs = [Counter { n: 10 }, Counter { n: 0 }]
     for c in mut cs { c.n += 1 }
     for mut x in xs.clone() { x += 100 }
-    print("${xs[0]} ${xs[1]} ${xs[2]} | ${cs[0].n} ${cs[1].n}")
+    println("${xs[0]} ${xs[1]} ${xs[2]} | ${cs[0].n} ${cs[1].n}")
 }
 ```
 Output:

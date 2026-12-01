@@ -311,12 +311,24 @@ impl Parser {
         self.expect(Token::In)?;
         // ADR-0049: `for p in mut v` is the writing loop, `p` names each element of the place `v` in turn (the
         // iterable is recorded as `&mut v`, the compiled loop's `iter_mut`); the variable itself takes no `mut`
+        // one spelling: `in &mut v` is `in mut v`
+        if self.current_token() == &Token::Ampersand && self.peek(1) == Some(&Token::Mut) {
+            return Err("write `for .. in mut v`: a writing loop spells `mut` on the collection, not `&mut`".to_string());
+        }
         let writes = self.current_token() == &Token::Mut;
         if writes {
+            // the writing loop's iterable spans `mut v`, from the `mut`
+            self.span_enter();
             self.advance();
         }
-        let iterable = self.parse_expression()?;
-        let iterable = if writes { self.writing_iterable(iterable, &pattern)? } else { iterable };
+        let iterable = match self.parse_expression() {
+            Ok(place) if writes => self.writing_iterable(place, &pattern),
+            other => other,
+        };
+        if writes {
+            self.span_exit();
+        }
+        let iterable = iterable?;
 
         self.expect(Token::LBrace)?;
         let body = self.parse_block_statements()?;
@@ -340,12 +352,24 @@ impl Parser {
 
     /// `mut <place>` after `in` (ADR-0049): only a place can be written, and the loop variable is not declared `mut`.
     fn writing_iterable(&mut self, place: &'static Expression<'static>, pattern: &Pattern<'_>) -> Result<&'static Expression<'static>, String> {
+        fn has_range_index(e: &Expression<'_>) -> bool {
+            match e {
+                // `v[a..b]` is parsed as the slice sugar `v.slice(a, b)`
+                Expression::MethodCall { method, .. } if method == crate::parser::ast::SLICE_SUGAR_METHOD => true,
+                Expression::Index { object, index, .. } => matches!(index, Expression::Range { .. }) || has_range_index(object),
+                Expression::FieldAccess { object, .. } => has_range_index(object),
+                _ => false,
+            }
+        }
         fn is_place(e: &Expression<'_>) -> bool {
             match e {
                 Expression::Identifier { name, .. } => !name.contains("::"),
                 Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => is_place(object),
                 _ => false,
             }
+        }
+        if has_range_index(place) {
+            return Err("`for .. in mut` takes a whole collection, not a slice (`v[a..b]`); to change part of it, loop over `a..b` and change `v[i]`".to_string());
         }
         if !is_place(place) {
             return Err("`for .. in mut` takes a variable, a field or an element (`for p in mut v`, `for e in mut self.items`); to write while counting, loop over `0..v.len()` and change `v[i]`".to_string());
