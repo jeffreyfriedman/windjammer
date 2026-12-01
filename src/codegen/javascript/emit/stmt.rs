@@ -83,7 +83,7 @@ impl<'m> Js<'m> {
             PStmt::Loop { body } => self.block("while (true)", body)?,
             PStmt::Block(b) => self.block("", b)?,
             PStmt::ForRange { var, start, end, inclusive, body } => self.for_range(var, start, end, *inclusive, body)?,
-            PStmt::ForIn { pat, iter, body } => self.for_in(pat, iter, body)?,
+            PStmt::ForIn { pat, iter, body, by_mut } => self.for_in(pat, iter, body, *by_mut)?,
             PStmt::Match { scrutinee, arms } => self.match_stmt(scrutinee, arms)?,
             PStmt::Labeled { label, stmt } => {
                 self.pending_label = Some(label.clone());
@@ -181,7 +181,10 @@ impl<'m> Js<'m> {
         Ok(())
     }
 
-    fn for_in(&mut self, pat: &PPat, iter: &PExpr, body: &[PStmt]) -> PResult<()> {
+    fn for_in(&mut self, pat: &PPat, iter: &PExpr, body: &[PStmt], by_mut: bool) -> PResult<()> {
+        if by_mut {
+            return self.for_in_writing(pat, iter, body);
+        }
         if self.for_in_mut(pat, iter, body)? {
             return Ok(());
         }

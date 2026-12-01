@@ -1,9 +1,9 @@
 // `for` loops over a Vec of structs where the interpreter's engines must agree with the walker on programs the
-// compiled build has no say in: the vector is changed by a callee while a loop over it runs (pushed to, the current
-// element and a later one changed before their turns end), a loop variable that writes through over a parameter whose
-// ownership is inferred, a `&mut` parameter iterated by reference while it is pushed to, a loop variable rebound and
-// shadowed, a closure holding the loop variable, the same vector looped over in a nested write-through loop, and a
-// vector of plain integers (docs/design/interp-soundness/for-in-struct.md).
+// compiled build has no say in: the vector is changed by a callee while a read-only or index loop over it runs (pushed
+// to, the current element and a later one changed before their turns end), writing loops (`for p in mut v`) over a
+// parameter whose ownership is inferred, a `&mut` parameter iterated by reference while it is pushed to, a loop
+// variable rebound and shadowed, a closure holding the loop variable, and a vector of plain integers
+// (docs/design/interp-soundness/for-in-struct.md).
 struct P {
     x: f32,
     y: f32,
@@ -60,14 +60,15 @@ fn integrate(v: Vec<E>, dt: f32) {
     }
 }
 
-// the length is read once: elements pushed by the body get no turn
+// a loop that changes its vector is an index loop (a writing loop holds every element, ADR-0049): the range is read
+// once, so elements pushed by the body get no turn
 fn grow(v: Vec<E>) -> int {
     let mut turns = 0
-    for p in mut v {
+    for i in 0..v.len() {
         turns += 1
-        p.hp += 1.0
-        if p.id % 4 == 0 {
-            push_one(v, 1.0, 1000 + p.id)
+        v[i].hp += 1.0
+        if v[i].id % 4 == 0 {
+            push_one(v, 1.0, 1000 + v[i].id)
         }
     }
     turns
@@ -108,29 +109,27 @@ fn live(v: &mut Vec<E>) -> f32 {
     s
 }
 
-// the element is read when its turn comes and stored when the turn ends
+// each element is read when its turn comes: a change to the next one is seen on its turn
 fn neighbours(v: Vec<E>) {
     let n = v.len() as int
-    let mut i = 0
-    for p in mut v {
+    for i in 0..n {
         if i + 1 < n {
-            add_hp(v, i + 1, p.hp * 0.5)
+            add_hp(v, i + 1, v[i].hp * 0.5)
         }
         set_x(v, i, -1.0)
-        p.pos.y += 2.0
+        v[i].pos.y += 2.0
         if i > 0 {
-            p.vel.x += v[i - 1].pos.y
+            v[i].vel.x += v[i - 1].pos.y
         }
-        i += 1
     }
 }
 
 fn by_ref_push(v: &mut Vec<E>) -> int {
     let mut turns = 0
-    for p in mut v {
+    for i in 0..v.len() {
         turns += 1
-        p.hp -= 3.0
-        if p.id == 1 {
+        v[i].hp -= 3.0
+        if v[i].id == 1 {
             push_one(v, 50.0, 77)
         }
     }
@@ -196,12 +195,12 @@ fn main() {
     // a local changed while its loop runs, with an early exit
     let mut w = make(8)
     let mut seen = 0
-    for q in mut w {
+    for k in 0..w.len() {
         seen += 1
-        q.hp = 1.0
+        w[k].hp = 1.0
         add_hp(w, 7, 55.0)
-        if q.id == 2 {
-            push_one(w, q.hp, 500)
+        if w[k].id == 2 {
+            push_one(w, w[k].hp, 500)
             add_hp(w, 2, 9.0)
             break
         }

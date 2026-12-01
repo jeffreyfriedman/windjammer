@@ -32,8 +32,10 @@ impl<'ast> CodeGenerator<'ast> {
         let mut all_pattern_bindings = std::collections::HashSet::new();
         self.extract_pattern_bindings(pattern, &mut all_pattern_bindings);
 
-        let ir_writes = self.current_ir_function.as_ref().is_some_and(|f| f.loop_writes_through(location)); // OWN-LOOP-WRITE
-        let needs_mut = ir_writes || if let Some(var) = loop_var.as_ref() {
+        // ADR-0049: only `for p in mut v` (parsed as `&mut v`) writes the elements. A by-value loop whose variable
+        // changes iterates a copy of the collection, as the interpreter does (WJ0208 refuses it over a place).
+        let iterable_already_mut_ref = matches!(iterable, Expression::Unary { op: UnaryOp::MutRef, .. });
+        let needs_mut = if let Some(var) = loop_var.as_ref() {
             // Simple identifier pattern: check if it's mutated
             self.loop_body_modifies_variable(body, var)
                 || self.loop_body_calls_mut_dispatch_method(iterable, body, var)
@@ -60,8 +62,8 @@ impl<'ast> CodeGenerator<'ast> {
             || self.field_iterable_needs_borrow_when_owner_used_in_body(iterable, body);
         if is_self_field_on_mut_self {
             if needs_mut {
-                // `for mut x in self.field` on &mut self: borrow mutably, never move the field.
-                needs_borrow = true;
+                // `for mut x in self.field`: a by-value loop over a copy of the field (ADR-0049), never a move.
+                needs_borrow = false;
             } else if body.iter().any(|s| {
                 self.statement_mutates_variable_field(s, "self")
                     || self.statement_nonreadonly_method_call_on_var(s, "self")
@@ -189,16 +191,10 @@ impl<'ast> CodeGenerator<'ast> {
 
         // CLONE-USE-AFTER-MOVE (IR `field_copy_sites`): `t` is read after `for v in t.out`, so borrow the field.
         needs_borrow |= self.clone_facts.field_copy_sites.contains_key(&crate::ir::numeric_defaults::node_id(iterable));
-        let needs_mut_borrow = needs_mut && needs_borrow;
-
-        let iterable_already_mut_ref = matches!(
-            iterable,
-            Expression::Unary {
-                op: UnaryOp::MutRef,
-                ..
-            }
-        );
-        if needs_mut && !needs_mut_borrow && !iterable_already_mut_ref {
+        // A by-value loop that changes its variable over a place iterates a copy (ADR-0049): never `&v`, never a move
+        let copies_place = needs_mut && !iterable_already_mut_ref && Self::is_place_iterable(iterable);
+        needs_borrow &= !copies_place;
+        if needs_mut && !iterable_already_mut_ref {
             output.push_str("mut ");
         }
 
@@ -266,12 +262,9 @@ impl<'ast> CodeGenerator<'ast> {
         let use_copied_for_copy_elems = copy_element_by_value
             && is_borrowed_iterator
             && !by_value_owned_iter
-            && !needs_mut_borrow
             && matches!(iterable, Expression::Identifier { .. });
 
-        if needs_mut_borrow {
-            output.push_str("&mut ");
-        } else if needs_borrow && !use_copied_for_copy_elems {
+        if needs_borrow && !use_copied_for_copy_elems {
             output.push('&');
         }
 
@@ -310,7 +303,6 @@ impl<'ast> CodeGenerator<'ast> {
             && self.codegen_expression_traces_to_self(iterable)
             && Self::variable_used_in_statements(body, "self")
             && !needs_borrow
-            && !needs_mut_borrow
             && !iter_expr.ends_with(".clone()");
         if needs_owned_self_field_clone {
             iter_expr = format!("{}.clone()", iter_expr);
@@ -331,6 +323,10 @@ impl<'ast> CodeGenerator<'ast> {
             is_borrowed_iterator = false;
             needs_borrow = false;
         }
+        if copies_place && !use_copied_for_copy_elems && !iter_expr.ends_with(".clone()") {
+            iter_expr = format!("{iter_expr}.clone()");
+            is_borrowed_iterator = false;
+        }
         output.push_str(&iter_expr);
         output.push_str(" {\n");
 
@@ -350,7 +346,6 @@ impl<'ast> CodeGenerator<'ast> {
             && (is_map_shared_ref_iter || !by_value_owned_iter)
             && (needs_borrow
                 || is_borrowed_iterator
-                || needs_mut_borrow
                 || iter_expr.starts_with('&')
                 || is_map_shared_ref_iter);
         if tracks_borrowed_loop_var {
@@ -363,7 +358,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 self.borrowed_iterator_vars.insert(var.clone());
                 borrowed_bindings_added.push(var.clone());
-                if needs_mut_borrow {
+                if iterable_already_mut_ref {
                     self.mut_borrowed_iterator_vars.insert(var);
                 }
             }
@@ -527,6 +522,10 @@ impl<'ast> CodeGenerator<'ast> {
                 self.borrowed_iterator_vars.remove(var);
                 self.mut_borrowed_iterator_vars.remove(var);
             }
+        } else if iterable_already_mut_ref {
+            for var in &borrowed_bindings_added {
+                self.mut_borrowed_iterator_vars.remove(var);
+            }
         }
         if is_owned_string_iterator {
             if let Some(var) = &loop_var {
@@ -547,6 +546,11 @@ impl<'ast> CodeGenerator<'ast> {
         output.push_str(&self.indent());
         output.push_str("}\n");
         output
+    }
+
+    /// A variable, field or element: a by-value loop that changes its variable iterates a copy of it (ADR-0049).
+    fn is_place_iterable(iterable: &Expression<'ast>) -> bool {
+        matches!(iterable, Expression::Identifier { .. } | Expression::FieldAccess { .. } | Expression::Index { .. })
     }
 
     /// First tuple binding when the iterator item starts with `usize`

@@ -190,8 +190,6 @@ const F32_MUTANTS: &[(&str, &str)] = &[
     // store of the loop variable into its element when its turn ends, the element read when its turn comes (not when
     // the loop starts), the length read once, a reference iterated by reference, and a held vector iterated as it was
     ("wbskip", "tests/f32_parity/forin_struct.wj"),
-    ("wbstale", "tests/engine_parity/forin_struct_alias.wj"),
-    ("wblen", "tests/engine_parity/forin_struct_alias.wj"),
     ("forrefsnap", "tests/f32_parity/forin_struct.wj"),
     ("forsnapref", "tests/engine_parity/forin_struct_alias.wj"),
     // loads of f32 cells marked known rounded (`docs/design/interp-soundness/f32-cell-rounded.md`): a view over an

@@ -213,6 +213,7 @@ spec/statements/SPEC-STMT-008	c57b1d717cb6ceea	01f198a691827d7c	62ba6a75a07de93e
 spec/statements/SPEC-STMT-009	b5f82d78a1b6c0e7	98fd8ec3fb37a653	b039521c77fcdf1f
 spec/statements/SPEC-STMT-010	1f05f9a86f58ba50	3d1ef538b2b2542a	02f031b79d895a5c
 spec/statements/SPEC-STMT-011	e44997c7b66a9672	228c3aa164edffa1	67bf74b62780c6de
+spec/statements/SPEC-STMT-012	9af7288a1d2a881c	23faa54de5170675	7ed0d3ee974f3a32
 spec/stdlib/SPEC-STD-001	ed473ba8f759abd8	81d2278c9221a36e	ff62671e83290426
 spec/stdlib/SPEC-STD-002	2a809402c0bef0f7	3d1b3e4efe4319cf	78316be24ab8bef2
 spec/stdlib/SPEC-STD-003	c510dbb1249dd735	aec89071a0681e04	e31ba653dbf2af98

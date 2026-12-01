@@ -150,7 +150,19 @@ impl<'ast> CodeGenerator<'ast> {
 impl<'ast> CodeGenerator<'ast> {
     /// `for o in out` where `out` is a `&mut Vec` parameter: iterating the reference itself moves it, so a later
     /// `out.push(..)` is rustc E0382. The loop reborrows (`&*out`, or `&mut *out` when the binding writes through).
+    /// `for p in mut out` (ADR-0049, parsed as `&mut out`) over a `&mut` binding reborrows as well: `&mut out` there
+    /// is `&mut &mut Vec`, which is not an iterator (rustc E0277).
     pub(in crate::codegen::rust) fn reborrow_mut_param_iterable(&self, iterable: &Expression<'ast>, writes: bool, iter_expr: &mut String) {
+        if let Expression::Unary { op: crate::parser::UnaryOp::MutRef, operand, .. } = iterable {
+            if let Expression::Identifier { name, .. } = &**operand {
+                let is_mut_ref = self.inferred_mut_borrowed_params.contains(name)
+                    || matches!(self.local_var_types.get(name), Some(crate::parser::Type::MutableReference(_)));
+                if is_mut_ref && *iter_expr == format!("&mut {name}") {
+                    *iter_expr = format!("&mut *{name}");
+                }
+            }
+            return;
+        }
         let Expression::Identifier { name, .. } = iterable else { return };
         if self.inferred_mut_borrowed_params.contains(name) && *iter_expr == *name {
             *iter_expr = if writes { format!("&mut *{name}") } else { format!("&*{name}") };
