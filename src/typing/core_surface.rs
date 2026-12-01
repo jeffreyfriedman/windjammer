@@ -562,6 +562,11 @@ impl CoreSurface {
         let (_, _, params, ret) = self.declared(if float { "Float" } else { "Integer" }, method)?;
         Some((params, ret))
     }
+
+    /// The numeric surface declares `method` to return the receiver's own type (`fn wrapping_mul(self, rhs: T) -> T`).
+    pub fn numeric_method_returns_receiver(&self, float: bool, method: &str) -> bool {
+        self.numeric_method(float, method).is_some_and(|(_, ret)| ret.as_ref().is_some_and(is_receiver_type))
+    }
 }
 
 fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
