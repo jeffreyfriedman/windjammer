@@ -490,10 +490,12 @@ impl<'ast> CodeGenerator<'ast> {
                             .formal_param_type(sig_param_idx)
                             .or_else(|| sig.param_types.get(sig_param_idx));
                         let already_usize = self.arg_expression_already_usize(arg);
+                        let mut facts = self.arg_facts(arg);
                         crate::codegen::rust::type_casting::coerce_arg_str_for_usize_formal(
                             Some(self),
                             arg,
                             &mut arg_str,
+                            &mut facts,
                             formal,
                             already_usize,
                         );
@@ -501,6 +503,7 @@ impl<'ast> CodeGenerator<'ast> {
                         crate::codegen::rust::type_casting::coerce_arg_str_for_i32_formal(
                             arg,
                             &mut arg_str,
+                            &mut facts,
                             formal,
                             arg_ty.as_ref(),
                             Some(self.int_type_for_mixed_int_codegen(arg)),
@@ -856,7 +859,14 @@ impl<'ast> CodeGenerator<'ast> {
 
         let result = self
             .folded_float_literal_with_solver_width(expr, folded_expr.as_ref())
-            .unwrap_or_else(|| self.generate_expression_impl(expr_to_generate));
+            .unwrap_or_else(|| {
+                let text = self.generate_expression_impl(expr_to_generate);
+                // a folded constant stands for the source expression: its printed width is the expression's
+                if let Some(folded) = folded_expr.as_ref() {
+                    self.note_printed_as(expr, folded);
+                }
+                text
+            });
         let result = self.apply_solver_conversion(expr, result);
         let result = self.wrap_durable_step(expr, result);
         self.exit_recursion();
@@ -880,7 +890,9 @@ impl<'ast> CodeGenerator<'ast> {
                 _ => return None,
             }
         }
-        self.solver_float_literal(leaf, *f)
+        let (text, width) = self.solver_float_literal(leaf, *f)?;
+        self.note_printed_literal(original, Some(width));
+        Some(text)
     }
 
     fn generate_expression_impl(&mut self, expr_to_generate: &Expression<'ast>) -> String {
@@ -983,14 +995,27 @@ impl<'ast> CodeGenerator<'ast> {
         lit: &Literal,
         expr: &Expression<'ast>,
     ) -> String {
+        let (text, width) = self.literal_text_and_width(lit, expr);
+        if matches!(lit, Literal::Int(_) | Literal::IntSuffixed(..) | Literal::Wide(_) | Literal::Float(_)) {
+            self.note_printed_literal(expr, width);
+        }
+        text
+    }
+
+    /// A literal's Rust text and the numeric width its suffix names (`None`: printed bare).
+    fn literal_text_and_width<'s>(
+        &'s self,
+        lit: &'s Literal,
+        expr: &Expression<'ast>,
+    ) -> (String, Option<&'s str>) {
         // Expression-level type inference for numeric literals via UnifiedNumericInference.
         match lit {
             Literal::String(_) => {
                 let base = crate::codegen::rust::literals::generate_literal(lit);
                 if self.should_coerce_string_literal_to_owned() {
-                    crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(&base)
+                    (crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(&base), None)
                 } else {
-                    base
+                    (base, None)
                 }
             }
             Literal::Wide(_) | Literal::IntSuffixed(..) | Literal::Int(_)
@@ -1000,23 +1025,23 @@ impl<'ast> CodeGenerator<'ast> {
                     .is_some() =>
             {
                 let w = self.declared_wide_literal_width().expect("checked above");
-                crate::codegen::rust::literals::literal_for_declared_width(lit, w)
-                    .expect("checked above")
+                (crate::codegen::rust::literals::literal_for_declared_width(lit, w)
+                    .expect("checked above"), Some(w.rust_name()))
             }
-            Literal::Wide(v) => v.to_string(),
+            Literal::Wide(v) => (v.to_string(), None),
             Literal::IntSuffixed(i, suffix) => {
-                crate::codegen::rust::literals::int_suffixed_literal(*i, suffix)
+                (crate::codegen::rust::literals::int_suffixed_literal(*i, suffix), Some(suffix.as_str()))
             }
             Literal::Int(i) => {
                 // Index positions infer `usize` from context — bare literals avoid `_usize`.
                 if self.in_index_context {
-                    return crate::codegen::rust::literals::generate_literal(lit);
+                    return (crate::codegen::rust::literals::generate_literal(lit), None);
                 }
                 // NUM-LITERAL-WIDTH: the solver fixed this literal's width from its uses.
                 if let Some(suffix) =
                     self.solver_literal_width(expr).and_then(crate::codegen::rust::solver_widths::rust_int_name)
                 {
-                    return crate::codegen::rust::literals::int_suffixed_literal(*i, suffix);
+                    return (crate::codegen::rust::literals::int_suffixed_literal(*i, suffix), Some(suffix));
                 }
                 use crate::type_inference::IntType;
                 // Priority 0: explicit int/usize target from let/assign/call-arg / binary peer
@@ -1029,7 +1054,7 @@ impl<'ast> CodeGenerator<'ast> {
                 {
                     if let Some(it) = Self::int_type_from_assignment_target(ctx_ty) {
                         if it != IntType::Unknown {
-                            return crate::codegen::rust::literals::int_suffixed_literal(*i, it.rust_suffix());
+                            return (crate::codegen::rust::literals::int_suffixed_literal(*i, it.rust_suffix()), Some(it.rust_suffix()));
                         }
                     }
                 }
@@ -1044,7 +1069,7 @@ impl<'ast> CodeGenerator<'ast> {
                         {
                             if let Some(it) = Self::int_type_from_assignment_target(field_type) {
                                 if it != IntType::Unknown {
-                                    return crate::codegen::rust::literals::int_suffixed_literal(*i, it.rust_suffix());
+                                    return (crate::codegen::rust::literals::int_suffixed_literal(*i, it.rust_suffix()), Some(it.rust_suffix()));
                                 }
                             }
                         }
@@ -1084,14 +1109,14 @@ impl<'ast> CodeGenerator<'ast> {
                 };
                 if inferred != IntType::Unknown {
                     let suffix = inferred.rust_suffix();
-                    return crate::codegen::rust::literals::int_suffixed_literal(*i, suffix);
+                    return (crate::codegen::rust::literals::int_suffixed_literal(*i, suffix), Some(suffix));
                 }
-                crate::codegen::rust::literals::generate_literal(lit)
+                (crate::codegen::rust::literals::generate_literal(lit), None)
             }
             Literal::Float(f) => {
                 // NUM-LITERAL-WIDTH (float class): the solver fixed this literal's width from a use.
-                if let Some(s) = self.solver_float_literal(expr, *f) {
-                    return s;
+                if let Some((s, width)) = self.solver_float_literal(expr, *f) {
+                    return (s, Some(width));
                 }
                 // Struct field annotations beat float inference (avoids `100.0_f64` in `f32` slots).
                 if self.in_struct_literal_field {
@@ -1107,11 +1132,11 @@ impl<'ast> CodeGenerator<'ast> {
                                 float_type_utilities::try_extract_float_type(field_type)
                             {
                                 let s = f.to_string();
-                                return if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                                return (if !s.contains('.') && !s.contains('e') && !s.contains('E') {
                                     format!("{}.0_{}", s, suffix)
                                 } else {
                                     format!("{}_{}", s, suffix)
-                                };
+                                }, Some(suffix));
                             }
                         }
                     }
@@ -1125,11 +1150,11 @@ impl<'ast> CodeGenerator<'ast> {
                     .and_then(float_type_utilities::float_literal_suffix_from_assignment_lhs)
                 {
                     let s = f.to_string();
-                    return if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                    return (if !s.contains('.') && !s.contains('e') && !s.contains('E') {
                         format!("{}.0_{}", s, suffix)
                     } else {
                         format!("{}_{}", s, suffix)
-                    };
+                    }, Some(suffix));
                 }
 
                 // Priority 1: Use inference engine results (most accurate)
@@ -1178,17 +1203,18 @@ impl<'ast> CodeGenerator<'ast> {
 
                     if let Some(suffix) = suffix {
                         let s = f.to_string();
-                        return if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                        return (if !s.contains('.') && !s.contains('e') && !s.contains('E') {
                             format!("{}.0_{}", s, suffix)
                         } else {
                             format!("{}_{}", s, suffix)
-                        };
+                        }, Some(suffix));
                     }
                 }
 
-                self.generate_literal_context_sensitive(lit)
+                let suffix = self.context_float_literal_suffix();
+                (self.generate_literal_context_sensitive(lit), Some(suffix))
             }
-            _ => crate::codegen::rust::literals::generate_literal(lit),
+            _ => (crate::codegen::rust::literals::generate_literal(lit), None),
         }
     }
 
