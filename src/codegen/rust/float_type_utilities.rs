@@ -37,11 +37,13 @@ pub fn try_extract_float_type(ty: &Type) -> Option<&'static str> {
             }
             None
         }
-        Type::Parameterized(name, args) => {
-            if (name == "Option" || name == "Result") && !args.is_empty() {
-                try_extract_float_type(&args[0])
-            } else {
+        // `Option<T>` / `Result<T, E>` spelled as a generic application: the shared payload peeler decides.
+        Type::Parameterized(..) => {
+            let payload = crate::codegen::rust::CodeGenerator::peel_option_result_payload(ty);
+            if std::ptr::eq(payload, ty) {
                 None
+            } else {
+                try_extract_float_type(payload)
             }
         }
         _ => None,

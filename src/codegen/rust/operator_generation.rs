@@ -232,8 +232,7 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     fn cast_target_is_i32(type_: &Type) -> bool {
-        matches!(type_, Type::Int32)
-            || matches!(type_, Type::Custom(n) if n == "i32" || n == "int32")
+        crate::ir::node::parser_type_to_base_type(type_) == crate::ir::safety_type::BaseType::I32
     }
 
     fn cast_target_is_i64(type_: &Type) -> bool {
