@@ -23,7 +23,7 @@ mod salsa_library_build;
 mod std_stubs;
 
 pub use cache_management::write_if_changed;
-pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;
+pub(crate) use compilation_pipeline::{build_input_files, load_path_dep_signatures_into_registry};
 pub use compilation_pipeline::{
     build_project, build_project_ext, build_project_with_config, resolve_project_shadow,
 };
