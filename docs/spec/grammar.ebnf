@@ -149,7 +149,8 @@ label        = LIFETIME ":" ;
 (*@lex Lifetime *)
 LIFETIME     = "'" /a-z/ { /a-z0-9_/ } ;
 loop_stmt    = [ label ] "loop" block ;
-for_stmt     = [ label ] "for" binding "in" ( [ "mut" ] cond_expr | range_expr ) block ;
+(* `in mut` writes the elements of a whole collection: a variable, a field or an element, never an expression or a slice (ADR-0049) *)
+for_stmt     = [ label ] "for" binding "in" ( "mut" place | cond_expr | range_expr ) block ;
 binding      = IDENT | "_" | "(" binding "," binding { "," binding } ")" | TYPE_IDENT "{" IDENT { "," IDENT } "}" ;
 range_expr   = cond_atom ( ".." | "..=" ) cond_atom ;
 (* like `return`, `break`/`continue` read a label on the next line as theirs (Q-026): the grammar ends them with `;` *)

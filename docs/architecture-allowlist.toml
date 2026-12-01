@@ -202,7 +202,7 @@
 "src/codegen/rust/data_structure_generation.rs::generate_struct_literal" = 364
 "src/codegen/rust/expression_generation.rs::generate_expression_immut" = 453
 "src/codegen/rust/expression_type_inference.rs::infer_expression_type" = 645
-"src/codegen/rust/for_statement_generation.rs::generate_for_statement" = 536
+"src/codegen/rust/for_statement_generation.rs::generate_for_statement" = 535
 "src/codegen/rust/function_formal_parameter_generation.rs::collect_additional_formal_parameter_strings" = 3126
 "src/codegen/rust/function_generation_prepare.rs::prepare_codegen_environment_for_regular_function" = 658
 "src/codegen/rust/function_generation_prepare.rs::refresh_method_registry_from_emitted_formals" = 373

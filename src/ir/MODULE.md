@@ -20,9 +20,8 @@ IR node types, lowering (`lower.rs`), constraints/solver, effects, taint, capabi
 
 Local types (`local_types.rs`): `IrFunction::local_types` by name for a name whose bindings agree, and
 `use_local_types` per read (identifier position) for a name bound several times with different types, so a later
-`let t: int` does not retype an earlier loop variable `t`. OWN-LOOP-WRITE (`constraint_gen/loop_writes.rs`):
-`write_through_loops` lists the `for` statements whose binding is assigned or written through a field or element
-(resolved to the binding, not the name); the Rust backend iterates those collections mutably.
+`let t: int` does not retype an earlier loop variable `t`.
+Only `for p in mut v` (ADR-0049) iterates a collection mutably; no loop write-through is inferred.
 
 ## Effect facts (ADR-0021)
 `effect_facts/`: the capability model (`model` = `crates/windjammer-runtime/src/caps_core`, ONE source compiled into both the compiler and the runtime: vocabulary, path/host/name matching, grants), THE sink table (`sinks`; the interpreter gate reads it, nothing else classifies effects), `wj.toml` parsing (`manifest`), per-package grants and the lock file (`packages`, `lock`), the pass over `resolve` output (`analysis`: per-function effect sets with provenance, latent parameters, open calls), `[policy]` (`policy`), findings (`violations`), what a compiled program needs (`install`: proven vs run-time guard) and the `wj explain-effects` views (`report`), `durable fn` rules WJ0045-WJ0048 and step sites (`durable`). Tests: unit tests inline; `tests/effects_{escape,soundness,packages,compiled,vectors,runtime_audit}_test.rs`, `tests/spec/effects/`.

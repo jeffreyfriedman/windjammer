@@ -65,10 +65,10 @@ fn bool_lit(r: &mut Rng) -> String {
 }
 
 const ELEMS: &[Elem] = &[
-    Elem { ty: "int", lit: int_lit, ops: &["v.sort()", "v.retain(|x| *x % 3 != 0)", "v.sort_by(|a, b| b.cmp(a))", "for x in &mut v {\n        *x += 1\n    }", "if v.len() > 0 { v[0] += 5 }"] },
-    Elem { ty: "i32", lit: int_lit, ops: &["v.sort()", "v.retain(|x| *x > 0)", "for x in &mut v {\n        *x *= 2\n    }"] },
-    Elem { ty: "f64", lit: float_lit, ops: &["v.retain(|x| *x > 0.0)", "for x in &mut v {\n        *x = *x * 2.0\n    }"] },
-    Elem { ty: "bool", lit: bool_lit, ops: &["v.retain(|x| *x)", "for x in &mut v {\n        *x = !*x\n    }"] },
+    Elem { ty: "int", lit: int_lit, ops: &["v.sort()", "v.retain(|x| *x % 3 != 0)", "v.sort_by(|a, b| b.cmp(a))", "for x in mut v {\n        x += 1\n    }", "if v.len() > 0 { v[0] += 5 }"] },
+    Elem { ty: "i32", lit: int_lit, ops: &["v.sort()", "v.retain(|x| *x > 0)", "for x in mut v {\n        x *= 2\n    }"] },
+    Elem { ty: "f64", lit: float_lit, ops: &["v.retain(|x| *x > 0.0)", "for x in mut v {\n        x = x * 2.0\n    }"] },
+    Elem { ty: "bool", lit: bool_lit, ops: &["v.retain(|x| *x)", "for x in mut v {\n        x = !x\n    }"] },
 ];
 
 fn program(seed: u64, packed: bool) -> String {

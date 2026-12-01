@@ -43,6 +43,9 @@ pub struct Facts {
     conflicting: HashSet<String>,
     /// Files the analyzer could not analyze: nothing is reported in them.
     pub unanalyzed: HashSet<String>,
+    /// Trait name -> the types that implement it: a method whose receiver the trait leaves to inference changes it
+    /// when an implementation does.
+    trait_impls: HashMap<String, Vec<String>>,
 }
 
 fn strip_generics(name: &str) -> &str {
@@ -170,6 +173,7 @@ impl Facts {
                 }
             }
         }
+        facts.trait_receivers_from_impls();
         facts
     }
 
@@ -214,7 +218,47 @@ impl Facts {
                     }
                 }
                 Item::Mod { items, .. } => self.declarations(items),
+                Item::Trait { decl, .. } => self.trait_methods(decl),
+                Item::Impl { block, .. } => {
+                    if let Some(t) = &block.trait_name {
+                        self.trait_impls.entry(strip_generics(t).to_string()).or_default().push(strip_generics(&block.type_name).to_string());
+                    }
+                }
                 _ => {}
+            }
+        }
+    }
+
+    /// A trait's methods, by their declared receivers: a call through `dyn Trait` (or `Box<dyn Trait>`) of a `&mut self`
+    /// method changes the value it is called on.
+    fn trait_methods(&mut self, decl: &crate::parser::ast::core::TraitDecl<'static>) {
+        let name = strip_generics(&decl.name).to_string();
+        self.types.insert(name.clone());
+        for m in &decl.methods {
+            let lends = |p: &crate::parser::ast::core::Parameter<'_>| {
+                matches!(p.ownership, crate::parser::ast::ownership::OwnershipHint::Mut) || matches!(p.type_, Type::MutableReference(_))
+            };
+            let receiver = m.parameters.iter().find(|p| p.name == "self");
+            let c = Callable {
+                changes_receiver: receiver.is_some_and(lends),
+                has_self: receiver.is_some(),
+                lends_param: m.parameters.iter().filter(|p| p.name != "self").map(|p| lends(p) && !is_copy_scalar(&p.type_)).collect(),
+                ret: m.return_type.as_ref().map(|t| self_to(t, &name)),
+            };
+            insert(&mut self.methods, (name.clone(), m.name.clone()), c);
+        }
+    }
+
+    /// A trait method declared with a bare `self` changes its receiver when an implementation's method does (the
+    /// receiver the implementations are compiled with).
+    fn trait_receivers_from_impls(&mut self) {
+        for (trait_name, impls) in &self.trait_impls {
+            let methods: Vec<String> = self.methods.keys().filter(|(t, _)| t == trait_name).map(|(_, m)| m.clone()).collect();
+            for m in methods {
+                let changes = impls.iter().any(|ty| self.method(ty, &m).is_some_and(|c| c.changes_receiver));
+                if let Some(Some(c)) = self.methods.get_mut(&(trait_name.clone(), m)) {
+                    c.changes_receiver |= changes && c.has_self;
+                }
             }
         }
     }

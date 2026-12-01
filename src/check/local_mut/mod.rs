@@ -48,8 +48,8 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
                 out.push(d);
             }
         }
-        for (f, place) in &w.copies {
-            if let Some(d) = loop_copy::diagnostic(f, place, &ix, &loc, &masked) {
+        for (f, copy) in &w.copies {
+            if let Some(d) = loop_copy::diagnostic(f, copy, &ix, &loc, &masked) {
                 out.push(d);
             }
         }

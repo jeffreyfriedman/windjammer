@@ -176,7 +176,8 @@ pub enum PStmt {
     /// `for var in start..end` over integers (the common, fast path).
     ForRange { var: String, start: PExpr, end: PExpr, inclusive: bool, body: Vec<PStmt> },
     /// `for pat in iterable` where iterable is a Vec / Set / Map / Iter / string chars.
-    ForIn { pat: PPat, iter: PExpr, body: Vec<PStmt> },
+    /// `by_mut`: the ADR-0049 writing loop `for p in mut v`; the body writes v's elements.
+    ForIn { pat: PPat, iter: PExpr, body: Vec<PStmt>, by_mut: bool },
     Match { scrutinee: PExpr, arms: Vec<PArm> },
     Break,
     Continue,

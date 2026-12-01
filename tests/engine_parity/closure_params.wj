@@ -12,8 +12,8 @@ fn main() {
     let s1: int = v.map(|x| x * r).filter(|x| x % 3 == 0).map(|x| x / 3).sum()
     let mut acc = 0
     v.for_each(|x| acc += x)
-    for x in &mut v {
-        *x *= 2
+    for x in mut v {
+        x *= 2
     }
     let adder = |a: int, b: int| {
         let mut c = a

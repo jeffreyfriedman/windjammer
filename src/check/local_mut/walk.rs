@@ -65,10 +65,10 @@ pub struct Walker<'f> {
     loop_mut: std::collections::HashSet<(usize, usize, String)>,
     /// `self` is a watched binding (a value of the impl type that must not change): see [`Kind::Receiver`].
     watch_receiver: bool,
-    /// ADR-0049: loop variables of a by-value loop over a place (binding id -> the place, `v` / `self.items`).
-    by_value: std::collections::HashMap<usize, String>,
-    /// WJ0208: the first change of each such variable, with the place it copies.
-    pub copies: Vec<(Found, String)>,
+    /// ADR-0049: loop variables of a by-value loop over a place (binding id -> the loop it belongs to).
+    by_value: std::collections::HashMap<usize, LoopCopy>,
+    /// WJ0208: the first change of each such variable, with the loop it copies in.
+    pub copies: Vec<(Found, LoopCopy)>,
 }
 
 impl Env for Walker<'_> {
@@ -80,13 +80,47 @@ impl Env for Walker<'_> {
     }
 }
 
-/// The text of a place a `for` loop iterates by value (`v`, `self.items`, `grid[..]`); `None` for anything else
-/// (a range, a call, `v.clone()`): those loops walk a value of their own (ADR-0049).
+/// The text of a place a `for` loop iterates by value (`v`, `self.items`, `grid[r]`); `None` for anything else
+/// (a range, a call, `v.clone()`): those loops walk a value of their own (ADR-0049). A computed index reads `i`.
 fn place_text(e: &Expression<'_>) -> Option<String> {
     match e {
+        // `for p in &v` walks shared references: a change through `p` is refused the same way
+        Expression::Unary { op: UnaryOp::Ref, operand, .. } => place_text(operand),
         Expression::Identifier { name, .. } if !name.contains("::") => Some(name.clone()),
         Expression::FieldAccess { object, field, .. } => place_text(object).map(|o| format!("{o}.{field}")),
-        Expression::Index { object, .. } => place_text(object).map(|o| format!("{o}[..]")),
+        Expression::Index { object, index, .. } => {
+            let i = match index {
+                Expression::Literal { value: crate::parser::Literal::Int(n), .. } => n.to_string(),
+                other => place_text(other).unwrap_or_else(|| "i".to_string()),
+            };
+            place_text(object).map(|o| format!("{o}[{i}]"))
+        }
+        _ => None,
+    }
+}
+
+/// A by-value loop over a place, for WJ0208's helps: the place and the loop's pattern as written (without `mut`),
+/// and the pattern with `mut` on the changed variable alone.
+#[derive(Clone, Debug)]
+pub struct LoopCopy {
+    pub place: String,
+    pub pattern: String,
+    pub pattern_mut: String,
+}
+
+/// A `for` pattern as source text; `mut_name` is the one binding written `mut`. `None` for patterns a loop
+/// header cannot spell back (enum variants, literals).
+fn pattern_text(p: &Pattern<'_>, mut_name: Option<&str>) -> Option<String> {
+    match p {
+        Pattern::Identifier(n) | Pattern::MutBinding(n) => {
+            Some(if mut_name == Some(n.as_str()) { format!("mut {n}") } else { n.clone() })
+        }
+        Pattern::Wildcard => Some("_".to_string()),
+        Pattern::Tuple(ps) => {
+            let parts: Option<Vec<String>> = ps.iter().map(|q| pattern_text(q, mut_name)).collect();
+            parts.map(|v| format!("({})", v.join(", ")))
+        }
+        Pattern::Reference(q) => pattern_text(q, mut_name).map(|t| format!("&{t}")),
         _ => None,
     }
 }
@@ -295,6 +329,13 @@ impl<'f> Walker<'f> {
                 }
             }
             Statement::For { pattern, iterable, body, location, .. } => {
+                // review M7: `for p in mut v` changes `v` even when its type is unknown (another module's return value);
+                // a typed place is counted by `changed_through` below
+                if let Expression::Unary { op: UnaryOp::MutRef, operand: root @ Expression::Identifier { name, location: at }, .. } = iterable {
+                    if types::type_of(self.facts, self, root).is_none() {
+                        self.change(name, Change::LendMut, at, false);
+                    }
+                }
                 self.expr(iterable);
                 self.scopes.push(Vec::new());
                 // ADR-0002 (owner decision): a loop variable that is assigned or changed through is declared `mut`
@@ -312,8 +353,11 @@ impl<'f> Walker<'f> {
                     if declared || writing {
                         self.bindings[id].declared_mut = true;
                     }
-                    if let Some(p) = &copied {
-                        self.by_value.insert(id, p.clone());
+                    if let Some(place) = &copied {
+                        let name = self.bindings[id].name.clone();
+                        let plain = pattern_text(pattern, None).unwrap_or_else(|| name.clone());
+                        let pattern_mut = pattern_text(pattern, Some(&name)).unwrap_or_else(|| format!("mut {name}"));
+                        self.by_value.insert(id, LoopCopy { place: place.clone(), pattern: plain, pattern_mut });
                     }
                 }
                 self.block(body);
@@ -392,6 +436,9 @@ impl<'f> Walker<'f> {
         if let Some(place) = self.by_value.remove(&id) {
             let found = Found { binding: self.bindings[id].clone(), change: change.clone(), at: at.clone(), in_closure: self.closure_depth > 0 };
             self.copies.push((found, place));
+            // one error per variable: WJ0208's fix (`for p in mut v`) also settles WJ0051, whose `for mut p` would not
+            self.reported[id] = true;
+            return;
         }
         let b = &self.bindings[id];
         if b.declared_mut || self.reported[id] || b.kind == Kind::Other {

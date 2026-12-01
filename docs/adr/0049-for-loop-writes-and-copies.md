@@ -22,7 +22,9 @@ fn integrate(v: Vec<E>, dt: f32) {
 ```
 
 `wj run` wrote each changed `p` back into `v`. The compiled program passes `v` as `&Vec<E>`, iterates copies and
-drops every change. The same program had two meanings, and the compiled one is the well-known trap of an update loop
+drops every change. Other shapes went the other way: for a `self` field or a local whose loop variable was written
+through, the Rust backend inferred `&mut` iteration and wrote through (an inference now retired), so whether
+a loop wrote depended on its shape and on the engine. The same program had two meanings, and the compiled one is the well-known trap of an update loop
 that silently does nothing. Owner decision (2026-11-30, final): changing the variable of a by-value loop over struct
 values is a compile error, reported identically by `wj check`, `wj run` and `wj build`, with a writing form to use
 instead.

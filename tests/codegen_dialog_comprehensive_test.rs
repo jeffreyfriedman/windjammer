@@ -168,7 +168,7 @@ pub struct Inventory {
 
 impl Inventory {
     pub fn add_item(self, item_id: string, quantity: i32) {
-        for (id, mut qty) in self.items {
+        for (id, qty) in mut self.items {
             if id == item_id {
                 qty = qty + quantity  // Should infer &mut qty
                 return
@@ -214,7 +214,7 @@ impl Player {
     }
     
     pub fn set_attribute(self, name: string, value: i32) {
-        for (attr, mut val) in self.attributes {
+        for (attr, val) in mut self.attributes {
             if attr == name {
                 val = value
                 return

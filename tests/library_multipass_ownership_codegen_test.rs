@@ -1686,7 +1686,7 @@ pub struct Squad {
 
 impl Squad {
     pub fn alert_members(&mut self) {
-        for member in self.members {
+        for member in mut self.members {
             if member.alert_level == AlertLevel::Unaware {
                 member.alert_level = AlertLevel::Suspicious
             }

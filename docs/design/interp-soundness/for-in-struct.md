@@ -23,30 +23,29 @@ two tests, in the same order, are made by `for_stmt`.
 
 | Loop | Form | Length | What the variable is | Changes to the variable | A change to `v[j]` made by the body through a callee |
 |---|---|---|---|---|---|
-| `for mut p in v`, `for mut e in w.items` (a place; the body changes the variable) | write-back | read once at the start | a copy of the element, read when its turn starts | stored back into the element when the turn ends (also on `break`, `continue` and `return`; not when the body fails) | seen for a later element; for the current element it is overwritten by the turn's store |
+| `for p in mut v`, `for e in mut w.items` (the writing loop over a place, ADR-0049) | write-back | read once at the start | a copy of the element, read when its turn starts | stored back into the element when the turn ends (also on `break`, `continue` and `return`; not when the body fails) | cannot happen: the body cannot name the collection (WJ0202) |
 | `for p in v` where `v` holds a reference (a parameter the function changes), `for p in &mut v`, `for p in v.iter_mut()` | by reference | read once at the start | a reference to the element | go straight to the element | seen, also for the current element |
 | `for p in v` where `v` holds the vector, `for p in &v`, `for p in v.iter()`, a call's result | by value | the collection as it was at the start | the element as it was at the start | stay in the variable | not seen |
 
-A pushed element is never visited in any form, since the length is read once. In the write-back form an element that
-is gone when its turn ends (the body emptied the vector through a callee) is the walker's index error, raised with
-the variable still bound.
+A pushed element is never visited in the other forms, since the length is read once. The write-back form holds every
+element for writing, so its body cannot reach the vector at all: when an element is read and how often the length is
+read are not observable there.
 
-`wj check` rejects a body that changes the vector it iterates directly (WJ0202) and a body that changes a variable
-not bound with `mut` (WJ0051). The interpreter therefore meets a vector changed under its loop only through a callee
-or a second name, and the programs below reach it that way.
+`wj check` (and `wj run`) rejects a writing loop whose body uses its collection (WJ0202) and a by-value loop whose
+body changes a copy (WJ0208). The interpreter therefore meets a vector changed under its loop only in the by-reference
+and by-value forms, through a callee, and the programs below reach it that way.
 
 ## Write-back
 
-`for_stmt` takes this form when `Interpreter::is_place_expr` holds for the iterable and `analysis::loop_var_mutated`
-holds for the body: the walker's condition, evaluated on the same syntax tree. At run time `place::resolver` resolves
+`for_stmt` takes this form when the iterable is `mut <place>` (`Interpreter::writing_loop_place`): the walker's
+condition, evaluated on the same syntax tree. At run time `place::resolver` resolves
 the iterable with `resolve_place_in` (`src/interpreter/resolved/place.rs`, the routine assignments already use), and
 the form is taken only if the place reads as a vector; otherwise the loop goes on as the walker does, by evaluating
 the iterable. Then, per turn (`write_back`):
 
-1. The element's place is `place.proj(Proj::Index(i))` and the variable is bound to `elem.read()`. The element is read
-   again every turn, so a change a callee made to a later element is seen when that element's turn comes.
+1. The element's place is `place.proj(Proj::Index(i))` and the variable is bound to `elem.read()`.
 2. The body runs. Its locals are not released yet.
-3. Unless the body failed, the element is read again (this is where a vanished element fails the loop) and the
+3. Unless the body failed, the element is read again and the
    variable's value is written with `elem.write`. `Place::write` is the walker's store: it copies on write through
    every shared `Rc` on the path, so a vector or an element shared with another owner is never written through.
 4. The iteration's locals are released (`osr::close_block`, what `scoped` does for every block), then `break`,
@@ -101,13 +100,10 @@ coverage of it.
 - `tests/f32_parity/forin_struct.wj` (the same text is `tests/engine_parity/forin_struct.wj`): every form, early
   `return`, `break` and `continue`, nested loops, a vector in a struct field, copy then change, shared elements.
   Walker, closures, eager machine code and the compiled build print the same lines.
-- `tests/engine_parity/forin_struct_alias.wj`: the vector changed by a callee during its loop (a push, a later
-  element, the current element), nested write-back loops over one vector, a shadowed loop variable, a closure holding
-  the variable.
-- `tests/engine_parity/forin_struct_shrunk.wj`: the vector emptied by a callee; the error text, the locals and the
-  exit code are the walker's.
+- `tests/engine_parity/forin_struct_alias.wj`: the vector changed by a callee during a read-only loop and during index
+  loops (a push, a later element, the current element), nested loops over one vector, a shadowed loop variable, a
+  closure holding the variable.
 - Counters `forwb` and `forref` (`tests/interpreter_fast_paths_test.rs`); `struct_for_loops_are_not_walker_islands`
   bounds the islands of the parity program and of the ECS kernel.
-- Mutants (debug builds, `F32_MUTANTS`): `wbskip` (no store back), `wbstale` (elements read once at the start),
-  `wblen` (length read again each turn), `forrefsnap` (a reference iterated as a copy), `forsnapref` (a held vector
+- Mutants (debug builds, `F32_MUTANTS`): `wbskip` (no store back), `forrefsnap` (a reference iterated as a copy), `forsnapref` (a held vector
   iterated by reference).

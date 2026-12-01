@@ -195,7 +195,7 @@ pub struct Entity { pub transform: Transform, pub velocity: Option<Velocity> }
 pub struct World { pub entities: Vec<Entity> }
 impl World {
     pub fn apply_velocities(self, dt: f32) {
-        for entity in self.entities {
+        for entity in mut self.entities {
             if let Some(vel) = entity.velocity {
                 entity.transform.x = entity.transform.x + vel.dx * dt
                 entity.transform.y = entity.transform.y + vel.dy * dt

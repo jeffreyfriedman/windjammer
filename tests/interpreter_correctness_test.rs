@@ -175,11 +175,11 @@ fn loop_variable_write_back_covers_index_assignment_and_leaves_copies_alone() {
 
 fn main() {
     let mut qs = [Q { xs: [1, 2] }, Q { xs: [3, 4] }]
-    for mut q in qs {
+    for q in mut qs {
         q.xs[0] = q.xs[0] * 10
     }
     let mut grid = [[1, 2], [3, 4]]
-    for mut row in grid {
+    for row in mut grid {
         row[1] = row[1] + 100
     }
     let nums = [5, 6]
@@ -188,7 +188,7 @@ fn main() {
         seen += n
     }
     let mut counts = [1, 2, 3]
-    for mut c in counts {
+    for c in mut counts {
         c += 1
         if c > 3 {
             break
@@ -204,7 +204,7 @@ fn main() {
     }
 }
 
-/// A binding that shadows the loop variable in the body is not written back (OWN-LOOP-WRITE: the write goes through
+/// A binding that shadows the loop variable in the body is not written back (ADR-0049 writing loop: the write goes through
 /// the binding the `for` introduced). Walker, resolved and resolved without the JIT agree.
 #[test]
 fn a_shadowing_binding_in_the_body_is_not_written_back_to_the_element() {
