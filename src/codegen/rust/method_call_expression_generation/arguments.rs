@@ -392,7 +392,7 @@ impl<'ast> CodeGenerator<'ast> {
                 })
                 .or_else(|| {
                     receiver_type_name.and_then(|n| {
-                        crate::codegen::rust::type_casting::assignment_int_peer_from_owner_type_name(n)
+                        crate::codegen::rust::type_casting::assignment_int_peer_from_owner_type_name(n, &self.user_declared_struct_names)
                     })
                 })
                 .or_else(|| {
