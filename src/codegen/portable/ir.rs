@@ -315,6 +315,9 @@ impl PExpr {
     }
 }
 
+/// The diagnostic code of every portable-backend refusal (Go, JavaScript): `wj explain WJ0209`.
+pub const UNSUPPORTED_CODE: &str = "WJ0209";
+
 /// Raised for constructs the portable backends do not implement. Never emitted as garbage code.
 #[derive(Debug, Clone)]
 pub struct Unsupported {
@@ -325,9 +328,9 @@ pub struct Unsupported {
 impl std::fmt::Display for Unsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.line > 0 {
-            write!(f, "unsupported on this backend: {} (line {})", self.what, self.line)
+            write!(f, "error[{UNSUPPORTED_CODE}]: unsupported on this backend: {} (line {})", self.what, self.line)
         } else {
-            write!(f, "unsupported on this backend: {}", self.what)
+            write!(f, "error[{UNSUPPORTED_CODE}]: unsupported on this backend: {}", self.what)
         }
     }
 }
