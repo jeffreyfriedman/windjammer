@@ -68,6 +68,13 @@ pub(crate) struct Units {
     list: Vec<Entry>,
 }
 
+impl Units {
+    /// Has a unit been compiled for this site (under any signature)?
+    pub(crate) fn any(&self) -> bool {
+        !self.list.is_empty()
+    }
+}
+
 fn debug(it: &Interpreter, site: &OsrSite, what: &str) {
     if it.jit_debug {
         if site.body.is_some() {
@@ -84,6 +91,10 @@ fn debug(it: &Interpreter, site: &OsrSite, what: &str) {
 /// Try a `while` loop's machine code at its head. `Ok(true)`: it ran (the locals are back in their
 /// slots and the iteration it stopped in has been finished); `Ok(false)`: it did not run.
 pub(crate) fn enter(it: &mut Interpreter, b: usize, site: &OsrSite) -> R<bool> {
+    if site.defer_to_body(it) {
+        it.fast.loopdefer += 1;
+        return Ok(false);
+    }
     let Some((reg, unit)) = unit_for(it, b, site, None) else { return Ok(false) };
     let Some((exit, buf, raised)) = execute(it, b, site, &reg, &unit, &[]) else { return Ok(false) };
     let path = &unit.plan.exits[exit].path;
@@ -167,6 +178,10 @@ fn close_body(it: &mut Interpreter, b: usize, reg: &Reg, s: S) {
 /// Try a range `for` loop's machine code with its counter at `i` (the end `hi` exclusive).
 /// `Ok(Some(next))`: it ran, and the loop goes on from `next` (`hi` after a `break`).
 pub(crate) fn enter_for(it: &mut Interpreter, b: usize, site: &OsrSite, i: i128, hi: i128, ty: IntTy) -> R<Option<i128>> {
+    if site.defer_to_body(it) {
+        it.fast.loopdefer += 1;
+        return Ok(None);
+    }
     let t = Ty::Int(ty);
     let (Some(ib), Some(hb)) = (bits(&Value::Int(i, ty), t), bits(&Value::Int(hi, ty), t)) else {
         site.cool();
