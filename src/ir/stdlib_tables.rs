@@ -14,6 +14,13 @@ pub fn shared_core_surface() -> &'static CoreSurface {
     &crate::analyzer::SignatureRegistry::stdlib().derived().get_or_build(|| Core(CoreSurface::parse())).0
 }
 
+/// The value slot of a std runtime type (`AtomicI64` -> `int`, the parameter of its declared `new`), from the std files
+/// parsed once per process (`crate::typing::std_types`).
+pub fn std_value_slot(type_name: &str) -> Option<crate::parser::Type> {
+    struct Types(crate::typing::std_types::StdTypes);
+    crate::analyzer::SignatureRegistry::stdlib().derived().get_or_build(|| Types(crate::typing::std_types::StdTypes::parse())).0.value_slot(type_name)
+}
+
 /// The lowering table of [`shared_core_surface`] (the `@js` / `@go` rules the portable emitters interpret).
 pub fn shared_lowering() -> &'static crate::stdlib_surface::lowering::LoweringTable {
     struct Lowering(crate::stdlib_surface::lowering::LoweringTable);
