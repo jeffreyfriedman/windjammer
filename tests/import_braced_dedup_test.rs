@@ -13,7 +13,15 @@
 use std::process::Command;
 
 fn compile_wj_to_rs(source: &str) -> (bool, String, String) {
+    compile_wj_to_rs_with(source, &[])
+}
+
+/// Compiles `test.wj` with `extra_files` (name, source) written next to it as sibling modules.
+fn compile_wj_to_rs_with(source: &str, extra_files: &[(&str, &str)]) -> (bool, String, String) {
     let dir = tempfile::tempdir().expect("create temp dir");
+    for (name, text) in extra_files {
+        std::fs::write(dir.path().join(name), text).expect("write sibling module");
+    }
     let wj_file = dir.path().join("test.wj");
     std::fs::write(&wj_file, source).expect("write .wj");
     let out_dir = dir.path().join("out");
@@ -58,7 +66,8 @@ pub struct MyStruct {
     pub b: TypeB,
 }
 "#;
-    let (success, generated, output) = compile_wj_to_rs(source);
+    let sibling = "pub struct TypeA {}\npub struct TypeB {}\n";
+    let (success, generated, output) = compile_wj_to_rs_with(source, &[("other_module.wj", sibling)]);
     assert!(success, "WJ compilation should succeed: {}", output);
 
     // The generated code should NOT have `use super::TypeA` or `use super::TypeB`
@@ -73,6 +82,23 @@ pub struct MyStruct {
         "TypeB should NOT be auto-imported via super:: when already in braced import.\nGenerated:\n{}",
         generated
     );
+}
+
+#[test]
+fn test_braced_import_of_missing_module_is_wj0006() {
+    // A braced import names its module, so a module that does not exist is an unresolved import.
+    let source = r#"
+use crate::other_module::{TypeA, TypeB}
+
+pub struct MyStruct {
+    pub a: TypeA,
+    pub b: TypeB,
+}
+"#;
+    let (success, _generated, output) = compile_wj_to_rs(source);
+    assert!(!success, "a braced import of a missing module must fail: {}", output);
+    assert!(output.contains("WJ0006"), "expected WJ0006 for the missing module, got: {}", output);
+    assert!(output.contains("other_module"), "the error should name the missing module: {}", output);
 }
 
 #[test]
