@@ -1,0 +1,9 @@
+use lib_a::{double, triple}
+use lib_b
+use support::sum_to
+
+fn test_module_reached_through_another_module() {
+    assert_eq(lib_b::quadruple(3), 12)
+    assert_eq(double(triple(1)), 6)
+    assert_eq(sum_to(4), 10)
+}
