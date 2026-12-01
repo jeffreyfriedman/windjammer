@@ -191,7 +191,7 @@ fn go_refuses(body: &str, what: &str) {
     let src = format!("use std::collections::{{HashSet, HashMap}}\n\nfn main() {{\n{body}\n}}\n");
     let tmp = TempDir::new().unwrap();
     let e = wj_build(tmp.path(), "go", &src).expect_err("the Go build must refuse the shape");
-    assert!(e.contains("unsupported on this backend"), "{e}");
+    assert!(e.contains("error[WJ0209]: unsupported on this backend"), "{e}");
     assert!(e.contains(what), "{e}");
     assert!(e.contains("collect the set or map into a list first"), "{e}");
 }

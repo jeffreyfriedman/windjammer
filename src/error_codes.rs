@@ -444,6 +444,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0209".to_string(),
+            title: "Unsupported on this backend".to_string(),
+            explanation: "A Go or JavaScript build reached a construct the portable backend does not lower (an enumerable method on a set or map, `async`, `scope`, ...); the build stops and names it instead of writing code the target compiler rejects.".to_string(),
+            causes: vec!["`s.max_by_key(|x| x * 2)` on a `HashSet` built with `--target go`".to_string()],
+            solutions: vec!["Collect the set or map into a list first and call the method on the list".to_string(), "Build for the Rust target".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0195".to_string(),
             title: "Undefined shader function".to_string(),
             explanation: "A WJSL shader calls a name that is not a WGSL builtin, a value constructor, a struct or a function declared with `fn` in the shader; reported at build time instead of failing later in the WGSL validator.".to_string(),
