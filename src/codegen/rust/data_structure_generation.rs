@@ -833,9 +833,11 @@ impl<'ast> CodeGenerator<'ast> {
                     if let Some(field_types) = self.lookup_struct_field_types(struct_name) {
                         if let Some(field_type) = field_types.get(field_name) {
                             let arg_ty = self.infer_expression_type(expr);
+                            let mut facts = self.arg_facts(expr);
                             crate::codegen::rust::type_casting::coerce_struct_field_numeric(
                                 expr,
                                 &mut expr_str,
+                                &mut facts,
                                 field_type,
                                 arg_ty.as_ref(),
                             );
