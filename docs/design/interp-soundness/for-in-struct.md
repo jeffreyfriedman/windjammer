@@ -106,6 +106,7 @@ coverage of it.
   the variable.
 - `tests/engine_parity/forin_struct_shrunk.wj`: the vector emptied by a callee; the error text, the locals and the
   exit code are the walker's.
+- `tests/engine_parity/forin_struct_shrunk_locals.wj`: the same failure after the body declared locals; the `locals in` listing (parity compares stderr) is the walker's, body locals included. Not modelled: a loop nested in other scopes, where the walker's leaked scope mark drops variables at the enclosing pops.
 - Counters `forwb` and `forref` (`tests/interpreter_fast_paths_test.rs`); `struct_for_loops_are_not_walker_islands`
   bounds the islands of the parity program and of the ECS kernel.
 - Mutants (debug builds, `F32_MUTANTS`): `wbskip` (no store back), `wbstale` (elements read once at the start),

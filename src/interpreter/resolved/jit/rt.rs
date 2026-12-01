@@ -585,7 +585,8 @@ pub(crate) unsafe extern "C" fn push(c: *mut Ctx, slot: i64, x: i64, xt: i64) ->
 /// of the buffer AS IT IS NOW (after any growth). Nothing else changes; a refusal leaves the record empty.
 unsafe fn arm_push(c: *mut Ctx, slot: i64, xt: i64) {
     use crate::interpreter::vecbody::{Packed, VecBody};
-    if unsafe { (*(*c).it).fast_off("pushinl") } {
+    // `pushflush` counts the write-backs of an armed record, so it has no switch of its own: `nofast-pushflush` refuses to arm, as `nofast-pushinl` does
+    if unsafe { (*(*c).it).fast_off("pushinl") || (*(*c).it).fast_off("pushflush") } {
         return;
     }
     let Some(t) = from_code(xt) else { return };
@@ -695,8 +696,18 @@ pub(crate) unsafe extern "C" fn map_get(c: *mut Ctx, slot: i64, k: i64, kt: i64,
     if let (Some(t), false) = (int_ty(kt), cfg!(debug_assertions) && unsafe { (*(*c).it).fast_off("mapleanget") }) {
         // SAFETY: as in `with_slot`.
         let miss = mutant(unsafe { &*(*c).it }, "mapleanfound");
+        // test-only `nofast-mapleantyped` (debug builds): the typed array is not asked, `get_int` answers as before the typed stores
+        // (cfg'd, so the release lookup is the one without the switch: no inlining change on the hot path)
+        #[cfg(debug_assertions)]
+        let no_typed = unsafe { (*(*c).it).fast_off("mapleantyped") };
         let r = unsafe {
-            lean_map(c, slot, |km| match km.typed_get(int_value(k, t)) {
+            lean_map(c, slot, |km| match {
+                #[cfg(debug_assertions)]
+                let typed = if no_typed { None } else { km.typed_get(int_value(k, t)) };
+                #[cfg(not(debug_assertions))]
+                let typed = km.typed_get(int_value(k, t));
+                typed
+            } {
                 // a typed array (`KMap::IntDense`): the bits are the stored word, the value is built only to be checked
                 Some(None) => Some((0, miss as i64, 1)),
                 // the array's own type is the wanted one (signed, so the bits are the word): no `Value` built
