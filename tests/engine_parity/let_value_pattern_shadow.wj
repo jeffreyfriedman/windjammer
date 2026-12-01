@@ -1,0 +1,25 @@
+// A compound `let` whose pattern names a unit variant (`Red`) binds nothing by that name: the walker's `match_pattern`
+// treats it as a value pattern. The parameter `Red` stays the one the loop reads (docs/design/interp-declared-type-guards.md, guard 5).
+enum Color {
+    Red,
+    Blue,
+}
+
+fn total(Red: Vec<int>) -> int {
+    let (Red, k) = (Color::Red, 1)
+    let mut s = 0
+    for x in Red {
+        s += x
+    }
+    s + k
+}
+
+fn count(Red: Vec<int>) -> int {
+    let (Red, k) = (Color::Red, 1)
+    Red.len() + k
+}
+
+fn main() {
+    println("${total([1, 2, 3])}")
+    println("${count([1, 2, 3])}")
+}
