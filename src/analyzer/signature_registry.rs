@@ -427,32 +427,6 @@ impl SignatureRegistry {
             .or_else(|| Self::stdlib().resolve_runtime_emit_method_name(wj_qualified))
     }
 
-    /// Resolve emit alias from method name alone when exactly one stdlib type maps
-    /// unambiguously (e.g. `DirEntry::name` → `file_name`).
-    pub fn resolve_runtime_emit_method_name_unambiguous(
-        wj_method: &str,
-        local: &Self,
-        global: Option<&Self>,
-    ) -> Option<String> {
-        let suffix = format!("::{wj_method}");
-        let mut emit_names = Vec::new();
-        for key in Self::stdlib().signatures.keys() {
-            if key.ends_with(&suffix) && key.contains("::") {
-                if let Some(emit) = Self::resolve_runtime_emit_method_name_chain(key, local, global)
-                {
-                    emit_names.push(emit);
-                }
-            }
-        }
-        emit_names.sort();
-        emit_names.dedup();
-        if emit_names.len() == 1 {
-            emit_names.into_iter().next()
-        } else {
-            None
-        }
-    }
-
     /// When a WJ std stub (`random::range`) shadows a differently-named runtime fn
     /// (`random::int_range`), return the runtime Rust method segment for codegen.
     pub fn resolve_runtime_emit_method_name(&self, wj_qualified: &str) -> Option<String> {
@@ -717,7 +691,6 @@ impl SignatureRegistry {
     fn register_wj_runtime_name_aliases(registry: &mut SignatureRegistry) {
         let aliases = [
             ("random::range", "random::int_range"),
-            ("DirEntry::name", "DirEntry::file_name"),
         ];
         let pending: Vec<(&str, &str)> = aliases
             .iter()
@@ -2321,14 +2294,10 @@ pub fn parse_field(line: string) -> string {
     }
 
     #[test]
-    fn resolve_runtime_emit_method_name_maps_dir_entry_name_to_file_name() {
+    fn dir_entry_name_is_the_runtime_method_itself() {
+        // the runtime declares `DirEntry::name()` (and the `name` field) as `std/fs.wj` does: no emit alias
         let reg = SignatureRegistry::stdlib();
-        assert_eq!(
-            reg.resolve_runtime_emit_method_name("DirEntry::name")
-                .as_deref(),
-            Some("file_name"),
-            "WJ fs DirEntry::name stub must codegen to runtime file_name()"
-        );
+        assert_eq!(reg.resolve_runtime_emit_method_name("DirEntry::name"), None);
     }
 
     #[test]

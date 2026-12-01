@@ -2090,12 +2090,8 @@ impl<'ast> CodeGenerator<'ast> {
                     )
                     .unwrap_or_else(|| method.to_string())
                 } else {
-                    crate::analyzer::SignatureRegistry::resolve_runtime_emit_method_name_unambiguous(
-                        method,
-                        &self.signature_registry,
-                        self.global_signature_registry.as_deref(),
-                    )
-                    .unwrap_or_else(|| method.to_string())
+                    // no declared receiver type: the method is emitted as written (never chosen by its name alone)
+                    method.to_string()
                 }
             };
             format!(

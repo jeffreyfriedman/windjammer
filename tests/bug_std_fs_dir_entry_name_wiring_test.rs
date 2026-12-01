@@ -1,4 +1,4 @@
-//! FAILING REPRO — `std::fs::DirEntry.name()` must map to runtime `file_name()`.
+//! `std::fs::DirEntry.name()` links to the runtime `DirEntry::name()`.
 //!
 //! Ecosystem `wj-migrate` `db_apply::discover_migration_paths` initially called
 //! `entry.name()` per `std/fs.wj`. Generated Rust calls `DirEntry::name()` but
@@ -22,7 +22,7 @@
 mod test_utils;
 
 #[test]
-fn std_fs_dir_entry_name_links_to_runtime_file_name() {
+fn std_fs_dir_entry_name_links_to_runtime_name() {
     let source = r#"
 use std::fs
 
@@ -40,9 +40,6 @@ pub fn first_file_name(dir: string) -> Result<string, string> {
     }
 }
 "#;
-    let generated = test_utils::assert_stdlib_runtime_links(source, &["read_dir", "file_name("]);
-    assert!(
-        !generated.contains(".name()"),
-        "DirEntry.name() must codegen to runtime file_name(), not missing .name(); emitted:\n{generated}"
-    );
+    // the runtime declares `DirEntry::name()` as `std/fs.wj` does (2026-11-30): emitted as written, and it links
+    test_utils::assert_stdlib_runtime_links(source, &["read_dir", ".name()"]);
 }
