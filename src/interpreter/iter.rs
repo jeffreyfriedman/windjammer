@@ -85,11 +85,24 @@ pub fn as_iter(it: &mut Interpreter, v: Value) -> R<Iter> {
         Value::Iter(i) => i,
         Value::Vec(x) => IterState::from_rc(x),
         Value::Range(r, ty) => IterState::new(IterSrc::Range { cur: Cell::new(r.0), end: Cell::new(r.1), ty }),
-        Value::Native(ref n) if n.type_name() == "Receiver" => match super::builtins::channel::receiver_iter(&Value::Native(n.clone()), false) {
-            Some(Value::Iter(i)) => i,
-            _ => return Err(semantic("not a receiver")),
-        },
-        Value::Native(ref n) if n.iter_items().is_some() => IterState::from_items(n.iter_items().unwrap_or_default()),
+        // a native is a receiver by its type (a `TypeId` compare), never by its name; one that is neither a receiver
+        // nor has items is not iterable (it must not go back to `to_items`, which sends natives here)
+        Value::Native(n) => {
+            let v = Value::Native(n);
+            if it.mutant("iternative") {
+                return Ok(IterState::from_items(it.to_items(v)?));
+            }
+            if let Some(Value::Iter(i)) = super::builtins::channel::receiver_iter(&v, false) {
+                return Ok(i);
+            }
+            match &v {
+                Value::Native(n) => match n.iter_items() {
+                    Some(items) => IterState::from_items(items),
+                    None => return Err(semantic(format!("`{}` is not iterable", v.type_name()))),
+                },
+                _ => unreachable!(),
+            }
+        }
         other => IterState::from_items(it.to_items(other)?),
     })
 }
