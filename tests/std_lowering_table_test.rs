@@ -24,7 +24,7 @@ use windjammer::typing::core_surface::CoreSurface;
 
 /// The types whose methods are migrated: every declaration of these traits needs a rule per target. A stage adds its
 /// types here (and to `CoreType`); the list never shrinks.
-const MIGRATED: &[CoreType] = &[CoreType::Float, CoreType::Integer, CoreType::Char, CoreType::String, CoreType::Option, CoreType::Result, CoreType::Map, CoreType::Set, CoreType::Vec, CoreType::Iter, CoreType::Any, CoreType::Ordering];
+const MIGRATED: &[CoreType] = &[CoreType::Float, CoreType::Integer, CoreType::Char, CoreType::String, CoreType::Option, CoreType::Result, CoreType::Map, CoreType::Set, CoreType::Vec, CoreType::Iter, CoreType::Enumerable, CoreType::Any, CoreType::Ordering];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -35,7 +35,7 @@ fn read(rel: &str) -> String {
 }
 
 fn surface() -> CoreSurface {
-    CoreSurface::parse_source(&read("std/rust_core.wji"))
+    CoreSurface::parse_sources(&read("std/rust_core.wji"), &read("std/enumerable.wji"))
 }
 
 fn table_of(core: &CoreSurface) -> LoweringTable {
@@ -54,6 +54,7 @@ fn declared(core: &CoreSurface, ty: CoreType) -> Vec<String> {
 #[test]
 fn embedded_surface_is_the_file_on_disk() {
     assert_eq!(include_str!("../std/rust_core.wji"), read("std/rust_core.wji"), "the gates read the file; the compiler embeds it");
+    assert_eq!(include_str!("../std/enumerable.wji"), read("std/enumerable.wji"), "the gates read the file; the compiler embeds it");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -193,6 +194,18 @@ fn the_row_checker_sees_a_planted_mistake() {
     assert!(plant("@js(emit = \"$max2({self}, {other})\")", "@js(emit = \"$max2({self}, {other})\", when = \"t_wide\")").iter().any(|p| p.contains("Integer::max") && p.contains("guarded")));
     assert!(plant("@js(emit = \"$sat({T.min}, {T.max}, {self} + {rhs})\")", "@js(unsupported = \"\")").iter().any(|p| p.contains("empty `unsupported` reason")));
     assert!(plant("{T.chk}({self} ** {exp})", "{T.chk}({self} ** {exp}){T.nope}").iter().any(|p| p.contains("unknown fact")));
+    // the enumerable rows of std/enumerable.wji too
+    let rows = read("std/enumerable.wji");
+    let plant_row = |from: &str, to: &str| -> Vec<String> {
+        assert!(rows.contains(from), "plant: `{from}` not in std/enumerable.wji");
+        let core = CoreSurface::parse_sources(&text, &rows.replacen(from, to, 1));
+        row_problems(&core, &table_of(&core))
+    };
+    assert!(plant_row("@js(emit = \"$groupBy({self:arr}, {key})\")\n", "").iter().any(|p| p.contains("Enumerable::group_by") && p.contains("no `@js` rule")));
+    assert!(plant_row("wjSortedByKey({self}, {key}, true)", "wjSortedByKey({self}, {kee}, true)").iter().any(|p| p.contains("{kee}")));
+    assert!(plant_row("@go(unsupported = \"Go has this helper for a list, an iterator or a range: collect the set or map into a list first\")\n    @example(given = \"let v: Vec<i64> = [1, 2, 3]\", src = \"v.to_list()", "@example(given = \"let v: Vec<i64> = [1, 2, 3]\", src = \"v.to_list()").iter().any(|p| p.contains("Enumerable::to_list") && p.contains("guarded")));
+    // a row dropped from the file leaves its declaration without one
+    assert!(plant_row("    fn tally(self) -> HashMap<T, i64>;\n", "    fn tally(self) -> HashMap<T, i64>;\n    fn tallied(self) -> HashMap<T, i64>;\n").iter().any(|p| p.contains("Enumerable::tallied") && p.contains("no `@js` rule")));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -201,7 +214,14 @@ fn the_row_checker_sees_a_planted_mistake() {
 
 /// The interpreter's receiver kind of a migrated type.
 fn kind_of(ty: CoreType) -> Kind {
-    match ty {
+    kinds_of(ty)[0]
+}
+
+/// The interpreter's receiver kinds that register the methods of a migrated type: the enumerable family is registered on
+/// the sequences (`Kind::Iter`: lists, sets, maps, ranges and iterators) and the in-place sorts on the list.
+fn kinds_of(ty: CoreType) -> Vec<Kind> {
+    vec![match ty {
+        CoreType::Enumerable => return vec![Kind::Iter, Kind::Vec],
         CoreType::Float => Kind::Float,
         CoreType::Integer => Kind::Int,
         CoreType::Char => Kind::Char,
@@ -214,7 +234,7 @@ fn kind_of(ty: CoreType) -> Kind {
         CoreType::Iter => Kind::Iter,
         CoreType::Any => Kind::Any,
         CoreType::Ordering => Kind::Ordering,
-    }
+    }]
 }
 
 /// Methods the interpreter registers for a type that its trait does not declare yet. Each list may only shrink: declare
@@ -344,10 +364,10 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
     ),
     // Vec: the spellings ADR-0039 removed (push_back and its family, to_vec, append, sort_unstable*, fill), the VecDeque and slice methods, and the
     // enumerable / ordering methods (sort_by*, concat, drain, rotate_*, resize, starts_with, ...) that stages 8's tables take over.
-    (CoreType::Vec, &["append", "as_slice", "back", "back_mut", "concat", "dedup_by_key", "drain", "ends_with", "fill", "first_mut", "front", "front_mut", "into_boxed_slice", "is_sorted", "last_mut", "pop_back", "pop_front", "push_back", "push_front", "repeat", "resize", "rotate_left", "rotate_right", "sort_by_cached_key", "sort_by_key", "sort_by_key_desc", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "split_first", "split_last", "starts_with", "to_vec"]),
-    // Iterator: the interpreter registers every sequence method on `Kind::Iter` (lists, sets, maps and ranges share it): the enumerable family
-    // (stage 8), the ordering family, and the sequence methods a list or map has (`len`, `iter`, `contains`).
-    (CoreType::Iter, &["by_ref", "chunk_by", "clone", "cmp", "contains", "count_by", "cycle", "each_slice", "eq", "find_map", "flatten", "frequencies", "fuse", "group_by", "index_of", "inspect", "intersperse", "into_iter", "is_empty", "iter", "len", "max_by_key", "min_by_key", "next_back", "next_if", "partition", "partition_by", "peek", "reduce", "rposition", "scan", "sorted", "sorted_by_key", "sorted_by_key_desc", "sum_by", "tally", "to_list", "unique", "unique_by", "unzip", "zip_with"]),
+    (CoreType::Vec, &["append", "as_slice", "back", "back_mut", "concat", "dedup_by_key", "drain", "ends_with", "fill", "first_mut", "front", "front_mut", "into_boxed_slice", "is_sorted", "last_mut", "pop_back", "pop_front", "push_back", "push_front", "repeat", "resize", "rotate_left", "rotate_right", "sort_by_cached_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "split_first", "split_last", "starts_with", "to_vec"]),
+    // Iterator: the interpreter registers every sequence method on `Kind::Iter` (lists, sets, maps and ranges share it): the ordering family
+    // and the sequence methods a list or map has (`len`, `iter`, `contains`). The enumerable family is `trait Enumerable`'s rows.
+    (CoreType::Iter, &["by_ref", "clone", "cmp", "contains", "cycle", "eq", "find_map", "flatten", "fuse", "inspect", "into_iter", "is_empty", "iter", "len", "next_back", "next_if", "peek", "reduce", "rposition", "scan", "unzip"]),
     // Any: the trait methods every value has in Rust (`clone`, `cmp`, `into`, ...); only `to_string` is a portable row.
     (CoreType::Any, &["as_mut", "as_ref", "borrow", "borrow_mut", "clone", "deref", "eq", "ge", "gt", "hash", "into", "le", "lt", "max", "min", "ne", "to_owned", "to_vec", "try_into"]),
 
@@ -362,7 +382,7 @@ fn every_row_is_registered_in_the_interpreter_with_the_same_mutability() {
     let table = table_of(&core);
     let mut bad = Vec::new();
     for ty in MIGRATED {
-        let registered = Registry::standard().methods_of(kind_of(*ty));
+        let registered: Vec<_> = kinds_of(*ty).into_iter().flat_map(|k| Registry::standard().methods_of(k)).collect();
         for (_, row) in table.rows().filter(|(t, _)| t == ty) {
             let id = format!("{}::{}", ty.trait_name(), row.name);
             match registered.iter().find(|(n, _)| *n == row.name) {
@@ -386,10 +406,14 @@ fn every_registered_method_is_a_row_or_on_the_shrinking_list() {
     let table = table();
     let mut bad = Vec::new();
     for ty in MIGRATED {
+        // the enumerable rows are checked under the sequence types that register them (a lookup reaches them by `@adapts`)
+        if *ty == CoreType::Enumerable {
+            continue;
+        }
         let registered = Registry::standard().methods_of(kind_of(*ty));
         let listed_for: &[&str] = REGISTERED_WITHOUT_ROW.iter().find(|(t, _)| t == ty).map_or(&[], |(_, l)| l);
         for (name, _) in &registered {
-            let is_row = table.row(*ty, name).is_some();
+            let is_row = table.row(*ty, name).is_some() || table.lookup(Some(*ty), name).is_some_and(|(owner, _)| owner == CoreType::Enumerable);
             let listed = listed_for.contains(name);
             if !is_row && !listed {
                 bad.push(format!("the interpreter registers the {} method `{name}`, which `trait {}` does not declare (declare it with rules, or mark it `@internal`)", ty.noun(), ty.trait_name()));
@@ -580,13 +604,13 @@ fn variants(source: &str, name: &str) -> Vec<String> {
 /// A new variant of one of these needs this test edited with the reason: the vocabulary names type shapes and
 /// emitter capabilities, never std methods (section 2.3 of the design).
 const VOCABULARY: &[(&str, usize, &str)] = &[
-    ("Guard", 19, "r_int, r_float, r_set, r_map, r_str, r_result, r_option: the shape of the call's result type (`collect` into a set, map, string, `Result` or `Option`; `sum` of an integer or a float: the result is the expected type); ok_int, ok_f32, ok_f64, ok_bool: the `Ok` type of a `Result` result (`parse::<i32>()` picks its parser by it); elem_prim, elem_prim_not_bool: the shape of the receiver's element (Vec::contains, sort); t_wide, t_i32, t_u32: the receiver's own integer type (a 64-bit BigInt receiver; `wrapping_mul` on the 32-bit types is `Math.imul`). `f32` joins when a float row needs it; key_prim: a map key a JavaScript `Map` compares by value (the `requires` of the map traits); t_ord, t_partial_ord: the receiver has a total or a partial order the runtimes compare structurally (`cmp` and `partial_cmp` of `trait Any`: what a comparison of any other type is refused with)"),
+    ("Guard", 20, "t_seq: the receiver is a list, an iterator or a range (Go's sequence helpers take a slice; a set or map is not one); r_int, r_float, r_set, r_map, r_str, r_result, r_option: the shape of the call's result type (`collect` into a set, map, string, `Result` or `Option`; `sum` of an integer or a float: the result is the expected type); ok_int, ok_f32, ok_f64, ok_bool: the `Ok` type of a `Result` result (`parse::<i32>()` picks its parser by it); elem_prim, elem_prim_not_bool: the shape of the receiver's element (Vec::contains, sort); t_wide, t_i32, t_u32: the receiver's own integer type (a 64-bit BigInt receiver; `wrapping_mul` on the 32-bit types is `Math.imul`). `f32` joins when a float row needs it; key_prim: a map key a JavaScript `Map` compares by value (the `requires` of the map traits); t_ord, t_partial_ord: the receiver has a total or a partial order the runtimes compare structurally (`cmp` and `partial_cmp` of `trait Any`: what a comparison of any other type is refused with)"),
     ("Hook", 3, "display: the type-directed `to_string` emitter; cast: the numeric conversion `i64::from(x)` / `f64::from(x)` prints from the argument's and the result's types (`num::cast`); clone: JavaScript's `cloned` / `copied` copy the elements with the element type's own cloner (the stage 6 hook)"),
-    ("Modifier", 3, "f64: Go's operand widening for Float<T>; str: a `char` operand where Go wants a string (`string(rune(c))`); num: an integer JavaScript wants as a Number (`Number(n)`, a BigInt is not a length)"),
+    ("Modifier", 4, "arr: the receiver as an array for the JavaScript sequence helpers (`Array.from` of a set or map); f64: Go's operand widening for Float<T>; str: a `char` operand where Go wants a string (`string(rune(c))`); num: an integer JavaScript wants as a Number (`Number(n)`, a BigInt is not a length)"),
     ("Fact", 14, "dbg: the target's debug formatter of a type, asked of a `Result`'s error type (`{E.dbg}`: `unwrap` and `expect` print the error with it; it needs the type, so a template cannot spell it, and Go's runtime formats errors itself); lo, hi: the bounds as BigInt literals (`-128n`: what `$parseInt` compares in, whatever the width); bits signed wide min max zero one chk go: the numeric helpers' facts of the Integer rows; wrap_open, wrap_close: the text that brackets an expression wrapped into T's range (asIntN(64, ..), `(.. | 0)`, `((.. << 24) >> 24)`: a template is linear, so the bracket is two facts)"),
     ("Rule", 4, "Emit, Assign, Hook, Unsupported; `Assign` is JavaScript's place update (`(s = s + c, undefined)` for a string's `push`)"),
     ("Target", 2, "Js, Go; TypeScript uses the JavaScript rules; `Rust` joins when the Rust backend reads the table"),
-    ("CoreType", 12, "one per migrated std type (a stage adds its types): Float, Integer, Char, String, Option, Result, Map (HashMap and BTreeMap), Set (HashSet and BTreeSet), Vec, Iter (Iterator, Range), Any (what every value has: to_string, cmp, partial_cmp), Ordering (std::cmp::Ordering: its constants and methods)"),
+    ("CoreType", 13, "one per migrated std type (a stage adds its types): Float, Integer, Char, String, Option, Result, Map (HashMap and BTreeMap), Set (HashSet and BTreeSet), Vec, Iter (Iterator, Range), Enumerable (the enumerable family of std/enumerable.wji, which the sequences adapt to), Any (what every value has: to_string, cmp, partial_cmp), Ordering (std::cmp::Ordering: its constants and methods)"),
     ("Widen", 1, "F64"),
 ];
 
@@ -727,6 +751,8 @@ const ROWS_WITHOUT_ONE_DECLARATION: &[(CoreType, &str, &[&str])] = &[
         &["concat", "drain", "ends_with", "resize", "rotate_left", "rotate_right", "sort_by_key", "sort_by_key_desc", "starts_with", "with_capacity"],
     ),
     (CoreType::Iter, "Iter", &["cycle", "next_if", "peek"]),
+    // the enumerable rows are no `type` of docs/std_surface.toml (its `kind = "enumerable"` rows are checked by tests/enumerable_surface_test.rs)
+    (CoreType::Enumerable, "enumerable", &[]),
     (CoreType::Any, "any", &[]),
     (CoreType::Ordering, "Ordering", &[]),
     // Map: `new` is an associated function (its row is a static); `entry` is lowered as a statement; the others have no lowering yet.
