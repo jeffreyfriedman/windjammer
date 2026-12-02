@@ -6,11 +6,51 @@
 use super::compiled_facts::WidthShare;
 use super::parse_share::ParseShare;
 
+/// The interpreter's debug and measurement switches, one definition for every command that runs programs in the
+/// interpreter (`wj run`, `wj test --interpret`): a switch added here reaches both, through `apply`.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct JitSwitches {
+    /// Interpreted runs: report on stderr which loops run as machine code and why others do not (`wj test`: the
+    /// counters of the whole run, once)
+    #[arg(long, env = "WJ_JIT_DEBUG", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_debug: bool,
+
+    /// Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through
+    /// field paths as an index loop over `v`'s element rows (off by default)
+    #[arg(long, env = "WJ_FOR_MUT_LOWER", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+    pub for_mut_lower: bool,
+
+    /// Interpreted runs (debug builds only): leave one machine-code check out (mutation tests)
+    #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
+    pub jit_mutant: Option<String>,
+
+    /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
+    #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_inline_step: bool,
+}
+
+impl JitSwitches {
+    /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
+    pub fn apply(&self, it: &mut Interpreter) {
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step } = self;
+        it.jit_debug = *jit_debug;
+        it.jit_mutant = jit_mutant.clone();
+        // mutant `switchplumb` (debug builds): the test path forgets the two behaviour switches (tests/interpreter_test_switches_test.rs)
+        let drop_plumbing = it.mutant("switchplumb");
+        it.for_mut_lower = *for_mut_lower && !drop_plumbing;
+        it.jit_inline_step = *jit_inline_step && !drop_plumbing;
+    }
+}
+
 /// What the tests of one run share (each `None`: every test does its own work, as before).
 #[derive(Clone, Default)]
 struct Shares {
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
+    /// The switches every test's interpreter gets (the same ones `wj run` sets).
+    switches: JitSwitches,
+    /// The fast-path counters of the tests run so far (printed once with `--jit-debug`).
+    fast: std::cell::RefCell<super::engine::FastHits>,
 }
 use super::engine::Interpreter;
 use super::error::{ErrorKind, RuntimeError};
@@ -113,14 +153,8 @@ pub struct RunOptions {
     pub no_jit: bool,
     /// `WJ_JIT_LOOP_HOT`: closure iterations before a loop enters machine code (default 256).
     pub jit_loop_hot: Option<u32>,
-    /// `WJ_JIT_DEBUG`: report machine-code loop decisions on stderr.
-    pub jit_debug: bool,
-    /// `--for-mut-lower` / `WJ_FOR_MUT_LOWER`: run writing loops over field paths as index loops (off by default).
-    pub for_mut_lower: bool,
-    /// `WJ_JIT_MUTANT` (debug builds): a machine-code check to leave out, for mutation tests.
-    pub jit_mutant: Option<String>,
-    /// `WJ_JIT_INLINE_STEP` (debug switch, default off): inline a step loop's call into its machine code, or call it natively (`jit/rt.rs::call_unit`).
-    pub jit_inline_step: bool,
+    /// The interpreter's debug and measurement switches, shared with `wj test --interpret` (`JitSwitches`).
+    pub switches: JitSwitches,
     /// `--error-format json`: a failed run prints one diagnostics-schema report line on stderr (ADR-0036).
     pub json_errors: bool,
     /// `--no-locals`: leave the failing frame's bindings out of the error report.
@@ -256,10 +290,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         if let Some(n) = opts.jit_loop_hot {
             it.jit_loop_hot = n;
         }
-        it.jit_debug = opts.jit_debug;
-        it.for_mut_lower = opts.for_mut_lower;
-        it.jit_mutant = opts.jit_mutant.clone();
-        it.jit_inline_step = opts.jit_inline_step;
+        opts.switches.apply(&mut it);
         if let Some(p) = &opts.mock_http {
             match super::builtins::std_http::HttpMode::mock_from_file(p) {
                 Ok(m) => it.set_http_mode(m),
@@ -335,11 +366,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         it.flush();
         crate::debug_env::phase("main");
         if it.jit_debug {
-            let f = it.fast;
-            eprintln!(
-                "[fast] inline {} mapget {} mapins {} packed {} unboxed {} fmt {} pushstr {} closureenv {} closurescope {} packedidx {} vecresolve {} pushfmt {} packedstore {} rowview {} matchval {} argcopy {} lenfast {} lencmp {} placeargs {} mapjit {} closurecreate {} closurecopy {} scalarpipe {} scalarbail {} mapleanget {} mapleanins {} packedread {} mapleantyped {} fnunit {} callunit {} rowhandoff {} rowpack {} hoisted {} hoistfail {} pushinl {} pushflush {} vecretag {} f32units {} nestview {} forwb {} forref {} f32cellround {} loopdefer {} stepinline {} forwbdirect {} inlinepure {} inlargexpr {} inlmutparam {} vbindhoist {} inlreturn {}",
-                f.inline, f.mapget, f.mapins, f.packed, f.unboxed, f.fmt, f.pushstr, f.closureenv, f.closurescope, f.packedidx, f.vecresolve, f.pushfmt, f.packedstore, f.rowview, f.matchval, f.argcopy, f.lenfast, f.lencmp, f.placeargs, f.mapjit, f.closurecreate, f.closurecopy, f.scalarpipe, f.scalarbail, f.mapleanget, f.mapleanins, f.packedread, f.mapleantyped, f.fnunit, f.callunit, f.rowhandoff, f.rowpack, f.hoisted, f.hoistfail, f.pushinl, f.pushflush, f.vecretag, f.f32units, f.nestview, f.forwb, f.forref, f.f32cellround, f.loopdefer, f.stepinline, f.forwbdirect, f.inlinepure, f.inlargexpr, f.inlmutparam, f.vbindhoist, f.inlreturn
-            );
+            eprintln!("{}", it.fast.line());
             eprintln!("{}", it.fallback.line());
         }
         if let Some(p) = &opts.result_json {
@@ -500,16 +527,18 @@ pub struct TestSpec {
 /// `wj test --simulate`: every test runs in the seeded world (ADR-0021 E3). With a seed range a test passes only if it passes
 /// under every seed; the first failing seed ends that test's run and is named in the message with the command that reproduces it.
 pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<TestResult> {
-    run_specs_with(specs, sim, None)
+    run_specs_with(specs, sim, None, JitSwitches::default())
 }
 
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
-pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>) -> Vec<TestResult> {
+pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
-    let results = run_specs_shared_with(specs, sim, crates, Some(share.clone()), Some(parse.clone()));
-    if crate::debug_env::enabled("WJ_JIT_DEBUG") {
+    let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
+    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches);
+    if debug {
+        eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
         eprintln!("{}", share.line());
     }
@@ -535,7 +564,20 @@ pub fn run_specs_shared_with(
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
 ) -> Vec<TestResult> {
-    let shares = Shares { width, parse };
+    run_specs_core(specs, sim, crates, width, parse, JitSwitches::default()).0
+}
+
+/// The one test loop: every test of `specs` in its own interpreter with `switches` applied; the results and the
+/// summed fast-path counters of the run.
+fn run_specs_core(
+    specs: Vec<TestSpec>,
+    sim: Option<SimRun>,
+    crates: Option<super::crate_host::CrateHost>,
+    width: Option<std::sync::Arc<WidthShare>>,
+    parse: Option<std::sync::Arc<ParseShare>>,
+    switches: JitSwitches,
+) -> (Vec<TestResult>, super::engine::FastHits) {
+    let shares = Shares { width, parse, switches, fast: Default::default() };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -546,7 +588,8 @@ pub fn run_specs_shared_with(
                 Some(s) => run_seeds(&spec, s, crates.as_ref(), share),
             });
         }
-        results
+        let fast = *share.fast.borrow();
+        (results, fast)
     })
 }
 
@@ -585,6 +628,7 @@ fn run_one_test(
     let mut it = Interpreter::new_capturing();
     it.width_share = share.width.clone();
     it.parse_share = share.parse.clone();
+    share.switches.apply(&mut it);
     let env = host_env();
     // `WJ_TEST_ENGINE=walker` selects the tree walker (the drift gate compares the two engines on tests)
     let walker = env.iter().any(|(k, v)| k == "WJ_TEST_ENGINE" && v == "walker");
@@ -621,6 +665,7 @@ fn run_one_test(
         }
         Err(e) => Err(e),
     };
+    share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.render()),
