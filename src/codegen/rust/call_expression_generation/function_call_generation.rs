@@ -164,6 +164,8 @@ fn apply_owned_string_literal_coercion<'ast>(
             }
         }
     }
+    // Last, after the terminal shared-borrow sanitize: a borrowed field argument whose root a later argument moves.
+    super::argument_generation::copy_fields_borrowed_across_a_move(arguments, signature, args);
 }
 
 fn own_string_literal_args<'ast>(
@@ -1022,7 +1024,6 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
     apply_owned_string_literal_coercion(gen, func_name, &signature, arguments, &mut args);
-    let args = super::argument_generation::copy_fields_borrowed_across_a_move(arguments, &signature, args);
 
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")

@@ -26,7 +26,7 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
         } else {
             None
         };
-    let emitted: Vec<String> = arguments
+    arguments
         .iter()
         .enumerate()
         .flat_map(|(i, (_label, arg))| {
@@ -893,8 +893,7 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                 crate::codegen::rust::expression_utilities::sanitize_cast_trailing_clone(&arg_str),
             ]
         })
-        .collect();
-    emitted
+        .collect()
 }
 
 /// Arguments are evaluated left to right and all live until the call: `check_claim(d, &c.topic, c)` borrows
@@ -905,11 +904,11 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
 pub(in crate::codegen::rust) fn copy_fields_borrowed_across_a_move(
     arguments: &[(Option<String>, &Expression<'_>)],
     signature: &Option<crate::analyzer::FunctionSignature>,
-    mut emitted: Vec<String>,
-) -> Vec<String> {
-    let Some(sig) = signature.as_ref() else { return emitted };
+    emitted: &mut [String],
+) {
+    let Some(sig) = signature.as_ref() else { return };
     if emitted.len() != arguments.len() {
-        return emitted;
+        return;
     }
     let ownership = |i: usize| crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(sig, i);
     for i in 0..arguments.len() {
@@ -932,5 +931,4 @@ pub(in crate::codegen::rust) fn copy_fields_borrowed_across_a_move(
             emitted[i] = format!("{}.clone()", emitted[i]);
         }
     }
-    emitted
 }
