@@ -108,6 +108,25 @@ impl<'ast> CodeGenerator<'ast> {
                 ) {
                     return false;
                 }
+                // An `Iterator<T>` adapter called on a sequence iterates it by reference (`v.skip(1)` is
+                // `v.iter().skip(1)`, items `&T`), decided by the receiver's declared type and the surface's
+                // declaration of the adapter. An element-preserving adapter on such a chain keeps the items `&T`.
+                let surface = self.core_surface();
+                if let Some(recv_ty) = self.infer_expression_type(object) {
+                    let container = match &recv_ty {
+                        Type::Reference(t) | Type::MutableReference(t) => t.as_ref(),
+                        other => other,
+                    };
+                    if surface.is_adapter_on_type(container, method) {
+                        return true;
+                    }
+                }
+                if matches!(&**object, Expression::MethodCall { .. })
+                    && surface.adapter_preserves_item(method)
+                    && self.is_iterating_over_borrowed(object)
+                {
+                    return true;
+                }
                 crate::codegen::rust::stdlib_method_traits::method_returns_iterable_qualified(
                     method,
                     receiver.as_deref(),
