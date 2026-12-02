@@ -65,11 +65,17 @@ pub(super) struct Cx<'a> {
     collections: Vec<usize>,
     /// Compiling a closure body (its closures keep the walker's island: they need the call's type parameters).
     pub(super) closure_body: bool,
+    /// Declared types of slots: parameters and `let`s with a type annotation (`formut.rs` reads them).
+    decl: Vec<(usize, &'static Type)>,
 }
 
 impl Cx<'_> {
     pub(super) fn local(&self, name: &str) -> Option<usize> {
         self.scopes.iter().rev().flat_map(|s| s.iter().rev()).find(|(n, _)| *n == name).map(|(_, i)| *i)
+    }
+    /// The declared type of `slot` (a parameter's, or a `let`'s annotation), if any.
+    pub(super) fn decl_ty(&self, slot: usize) -> Option<&'static Type> {
+        self.decl.iter().rev().find(|(s, _)| *s == slot).map(|(_, t)| *t)
     }
     pub(super) fn slot_ty(&self, slot: usize) -> Option<IntTy> {
         self.slot_ty[slot]
@@ -103,6 +109,10 @@ impl Cx<'_> {
         let r = f(self);
         self.loop_depth -= 1;
         r
+    }
+    /// Is the statement being compiled registered for machine code (inside a loop, or a function unit's body)?
+    pub(super) fn recording(&self) -> bool {
+        self.loop_depth > 0 || self.record_all
     }
     /// Open / close a name scope (a `match` arm).
     pub(super) fn enter(&mut self) {
@@ -182,7 +192,7 @@ impl Cx<'_> {
 /// Can `f` run as one machine-code unit (`jit/osr.rs::enter_body`)? No declared return (the unit drops the
 /// body's tail value, `finish_value` makes the result `Unit` anyway), a loop in the body, and it is not `main`
 /// (called once, never hot).
-fn fn_unit_ok(f: &FuncDef) -> bool {
+pub(super) fn fn_unit_ok(f: &FuncDef) -> bool {
     fn loops(list: &[S]) -> bool {
         list.iter().any(|s| match s {
             Statement::While { .. } | Statement::For { iterable: Expression::Range { .. }, .. } => true,
@@ -249,6 +259,7 @@ pub(super) fn fixpoint<T>(it: &mut Interpreter, u: &Unit, mut boxed: HashSet<usi
             record_all: u.record_all,
             collections: Vec::new(),
             closure_body: u.closure_body,
+            decl: Vec::new(),
         };
         let r = body(&mut cx);
         cx.reg.finish(&cx.slot_ty, cx.boxed);
@@ -270,6 +281,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
     let param_int: Vec<Option<IntTy>> =
         f.params.iter().map(|p| IntTy::from_type(&p.type_).filter(|t| *t != IntTy::Lit)).collect();
     let params: Vec<usize> = f.params.iter().zip(&param_int).map(|(p, t)| cx.declare(p.name.as_str(), *t)).collect();
+    cx.decl.extend(params.iter().zip(f.params).map(|(s, p)| (*s, &p.type_)));
     let param_typed = params.iter().map(|s| cx.slot_ty[*s].is_some()).collect();
     let ret_int = f.ret.and_then(IntTy::from_type).filter(|t| *t != IntTy::Lit);
     let typed_ret = ret_int.filter(|t| small(*t));
@@ -342,6 +354,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
         #[cfg(feature = "jit")]
         jit: std::cell::OnceCell::new(),
         body,
+        unit_reg: cx.record_all.then(|| Rc::downgrade(&cx.reg)),
     })
 }
 
@@ -465,6 +478,10 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
                 steps.push(Step::Code(stmt_loc(s), c))
             }
         }
+        // after the statement is compiled: its call's registration (`expr.rs::call`) names the callee
+        if cx.loop_depth > 0 && cx.it.jit_inline_step {
+            osr::note_step_call(cx, s);
+        }
     }
     let init = steps;
     let tail = match last {
@@ -487,6 +504,9 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
             if raw { Tail::Raw(fwd) } else { Tail::Code(fwd) }
         }
     };
+    if cx.loop_depth > 0 && cx.it.jit_inline_step {
+        osr::note_step_call(cx, last);
+    }
     Some((init, Some((stmt_loc(last), tail))))
 }
 
@@ -718,6 +738,9 @@ fn stmt_island(cx: &mut Cx, s: S) -> Option<Code> {
     let declares: Vec<(&'static str, usize)> = names.into_iter().map(|n| (n, cx.declare_boxed(n))).collect();
     if let (Statement::Let { pattern: Pattern::Identifier(_) | Pattern::MutBinding(_), type_, .. }, [(_, slot)]) = (s, declares.as_slice()) {
         cx.note_collection(Some(*slot), type_.as_ref());
+        if let Some(t) = type_ {
+            cx.decl.push((*slot, t));
+        }
     }
     if let (Statement::Let { pattern: Pattern::Identifier(_) | Pattern::MutBinding(_), .. }, [(_, slot)], true) = (s, declares.as_slice(), cx.loop_depth > 0 || cx.record_all) {
         cx.reg.record_let(s, *slot);
@@ -739,6 +762,10 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
             let code = if v.is_raw() { raw_let(cx, name, type_.as_ref(), v) } else { let_stmt(cx, name, type_.as_ref(), v) };
             if let (Some(n), true) = (name, cx.loop_depth > 0 || cx.record_all) {
                 cx.reg.record_let(s, cx.local(n)?);
+            }
+            if let (Some(n), Some(t)) = (name, type_) {
+                let slot = cx.local(n)?;
+                cx.decl.push((slot, t));
             }
             match type_ {
                 Some(t) if cx.needs_hint(value) => Box::new(move |it, b| {
@@ -807,7 +834,13 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
         Statement::While { condition, body, label, .. } => {
             let site = Rc::new(OsrSite::new(s, cx.all_locals(), Rc::downgrade(&cx.reg)));
             let c = expr::cond(cx, condition, "while", false)?;
+            let list: &'static [S] = body;
             let body = cx.in_loop(|cx| block(cx, body))?;
+            // the deferral rule (`WJ_JIT_INLINE_STEP`): a loop calling a function machine code may inline is tried
+            // at its first iteration, so the callee's own loops never get hot and compile first
+            if cx.it.jit_inline_step && cx.reg.has_step_call(list) {
+                site.prime(cx.it);
+            }
             let label: Option<&'static str> = label.as_deref();
             Box::new(move |it, b| {
                 // a machine-code run that stopped at the head is not retried before the condition

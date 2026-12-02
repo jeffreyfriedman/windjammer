@@ -1,0 +1,29 @@
+// A step call whose callee mutates a field of the caller's struct local (its place) and of vector elements.
+struct Acc {
+    n: int,
+    sum: float,
+}
+
+fn feed(acc: Acc, xs: Vec<float>, w: float) {
+    let mut i = 0
+    while i < xs.len() {
+        acc.sum += xs[i] * w
+        acc.n += 1
+        xs[i] = xs[i] * 0.5 + w
+        i += 1
+    }
+}
+
+fn main() {
+    let mut acc = Acc { n: 0, sum: 0.0 }
+    let mut xs: Vec<float> = Vec::new()
+    for i in 0..5 {
+        xs.push(i as float)
+    }
+    let mut s = 0
+    while s < 60 {
+        feed(acc, xs, 0.25)
+        s += 1
+    }
+    println("${acc.n} ${acc.sum} ${xs[0]} ${xs[4]}")
+}

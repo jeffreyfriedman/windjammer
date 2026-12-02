@@ -17,6 +17,7 @@ mod compile;
 mod expr;
 mod fast;
 mod forloop;
+mod formut;
 mod island;
 #[cfg(feature = "jit")]
 pub(crate) mod jit;
@@ -71,6 +72,9 @@ pub(crate) struct CompiledFn {
     #[cfg(feature = "jit")]
     jit: std::cell::OnceCell<Option<jit::JitFn>>,
     body: Body,
+    /// A function-unit candidate's registry (every statement of its body recorded): what inlining it into a
+    /// loop's machine code reads (`jit/inline_step.rs`).
+    pub(crate) unit_reg: Option<std::rc::Weak<osr::Reg>>,
 }
 
 impl Interpreter {

@@ -1,0 +1,23 @@
+// A writing loop whose body can fail after a store (integer division by zero in the second statement, in the second
+// round): it keeps the write-back loop under `--for-mut-lower` (resolved/formut.rs), so the failing turn's first store
+// is not kept and the failure report lists the vector as the walker has it. Mutant `formutfault` (accept the body)
+// changes the report.
+struct C {
+    x: f32,
+    n: int,
+}
+
+fn main() {
+    let mut v: Vec<C> = [C { x: 1.0, n: 4 }, C { x: 2.0, n: 6 }]
+    let mut d = 2
+    let mut round = 0
+    while round < 2 {
+        for p in mut v {
+            p.x += 1.0
+            p.n = p.n / d
+        }
+        println("${v[0].n} ${v[1].n} ${v[0].x}")
+        d = 0
+        round += 1
+    }
+}

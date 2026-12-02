@@ -1,0 +1,52 @@
+// A step loop calling a function that mutates a vector of structs in place (the n-body shape):
+// with WJ_JIT_INLINE_STEP the call is inlined into the loop's machine code (jit/inline_step.rs).
+struct Body {
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
+    m: f64,
+}
+
+fn advance(bodies: Vec<Body>, dt: f64) {
+    let n = bodies.len()
+    let mut i = 0
+    while i < n {
+        let mut j = i + 1
+        while j < n {
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let d2 = dx * dx + dy * dy + 0.01
+            let mag = dt / (d2 * d2.sqrt())
+            let mj = bodies[j].m
+            let mi = bodies[i].m
+            bodies[i].vx -= dx * mj * mag
+            bodies[i].vy -= dy * mj * mag
+            bodies[j].vx += dx * mi * mag
+            bodies[j].vy += dy * mi * mag
+            j += 1
+        }
+        i += 1
+    }
+    let mut k = 0
+    while k < n {
+        bodies[k].x += dt * bodies[k].vx
+        bodies[k].y += dt * bodies[k].vy
+        k += 1
+    }
+}
+
+fn main() {
+    let mut bodies: Vec<Body> = Vec::new()
+    bodies.push(Body { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, m: 39.47 })
+    bodies.push(Body { x: 4.84, y: -1.16, vx: 0.60, vy: 2.81, m: 0.037 })
+    bodies.push(Body { x: 8.34, y: 4.12, vx: -1.01, vy: 1.82, m: 0.011 })
+    let mut step = 0
+    while step < 300 {
+        advance(bodies, 0.01)
+        step += 1
+    }
+    for b in bodies {
+        println("${b.x} ${b.y} ${b.vx} ${b.vy}")
+    }
+}

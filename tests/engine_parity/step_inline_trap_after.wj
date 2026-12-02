@@ -1,0 +1,24 @@
+// A step call that fails after changing state. Without WJ_JIT_INLINE_STEP this is a plain parity program;
+// with it, machine code cannot resume inside the callee (stage 3) and the run fails loudly instead.
+fn scale(v: Vec<int>, k: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += 1
+        i += 1
+    }
+    v[0] = v[1] / k
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    let (one, two): (int, int) = (1, 2)
+    v.push(one)
+    v.push(two)
+    let mut s: int = 0
+    while s < 8 {
+        println("${v[0]} ${v[1]}")
+        let k = 4 - s
+        scale(v, k)
+        s += 1
+    }
+}
