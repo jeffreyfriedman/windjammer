@@ -9,6 +9,10 @@ use crate::codegen::rust::CodeGenerator;
 use crate::ir::safety_type::BaseType;
 use crate::parser::{Expression, Literal, Type, UnaryOp};
 
+/// Width each numeric literal was last printed at, keyed by AST node address: the literal printer's own decision,
+/// read back by the cast deciders instead of the generated text (`printed_*` below). `None`: printed bare.
+pub(crate) type PrintedWidths = std::cell::RefCell<std::collections::HashMap<usize, Option<BaseType>>>;
+
 /// Rust spelling of an integer `BaseType` (`None` for non-integers).
 pub(crate) fn rust_int_name(base: &BaseType) -> Option<&'static str> {
     Some(match base {
@@ -130,16 +134,17 @@ impl<'ast> CodeGenerator<'ast> {
         f.literal_widths.get(&crate::ir::numeric_defaults::literal_key(lit)?)
     }
 
-    /// A float literal printed at the width the solver fixed from its uses (the float class), if any.
-    pub(in crate::codegen::rust) fn solver_float_literal(&self, lit: &Expression<'ast>, value: f64) -> Option<String> {
+    /// A float literal printed at the width the solver fixed from its uses (the float class), if any, with that width.
+    pub(in crate::codegen::rust) fn solver_float_literal(&self, lit: &Expression<'ast>, value: f64) -> Option<(String, &'static str)> {
         let suffix = match self.solver_literal_width(lit)? {
             BaseType::F32 => "f32",
             BaseType::F64 => "f64",
             _ => return None,
         };
         let s = value.to_string();
-        let s = if s.contains('.') || s.contains('e') || s.contains('E') || s.contains("inf") || s.contains("NaN") { s } else { format!("{s}.0") };
-        Some(format!("{s}_{suffix}"))
+        // a whole finite value prints without a fraction (`2`); infinities and NaN print as words and stay as they are
+        let s = if !value.is_finite() || s.contains(['.', 'e', 'E']) { s } else { format!("{s}.0") };
+        Some((format!("{s}_{suffix}"), suffix))
     }
 
     /// Width the solver fixed for this read of a local (NUM-USE-WIDTH: the binding the read names, by position).
@@ -209,5 +214,210 @@ impl<'ast> CodeGenerator<'ast> {
             return crate::ir::solver::is_integer_type(&crate::ir::node::parser_type_to_base_type(type_));
         }
         self.solver_operand_width(expr).is_some_and(|b| crate::ir::solver::is_integer_type(&b))
+    }
+}
+
+/// Width a printed literal suffix names (`i32`, `f64`): a Rust numeric type name, read as a declared type.
+pub(crate) fn printed_suffix_width(suffix: &str) -> Option<BaseType> {
+    let base = crate::ir::node::parser_type_to_base_type(&Type::Custom(suffix.to_string()));
+    (crate::ir::solver::is_integer_type(&base) || matches!(base, BaseType::F32 | BaseType::F64)).then_some(base)
+}
+
+/// Printed-literal facts: the width the literal printer chose for each numeric literal it emitted. The cast deciders
+/// ask these instead of searching the generated text for a suffix (a text search also matches a binding named
+/// `count_i32` or `best_idx_usize`).
+impl<'ast> CodeGenerator<'ast> {
+    fn node_key(expr: &Expression<'ast>) -> usize {
+        expr as *const Expression<'ast> as usize
+    }
+
+    /// Record the width a numeric literal (or a folded constant standing for `expr`) was printed at.
+    pub(in crate::codegen::rust) fn note_printed_literal(&self, expr: &Expression<'ast>, suffix: Option<&str>) {
+        let width = suffix.and_then(printed_suffix_width);
+        self.printed_literal_widths.borrow_mut().insert(Self::node_key(expr), width);
+    }
+
+    /// Copy the printed-width fact of `from` (a folded node) onto `to` (the source expression it stands for).
+    pub(in crate::codegen::rust) fn note_printed_as(&self, to: &Expression<'ast>, from: &Expression<'ast>) {
+        let fact = self.printed_literal_widths.borrow().get(&Self::node_key(from)).cloned();
+        if let Some(fact) = fact {
+            self.printed_literal_widths.borrow_mut().insert(Self::node_key(to), fact);
+        }
+    }
+
+    /// The node itself was printed as a numeric literal: `Some(width)` (`None` inside: printed bare).
+    fn printed_fact(&self, expr: &Expression<'ast>) -> Option<Option<BaseType>> {
+        self.printed_literal_widths.borrow().get(&Self::node_key(expr)).cloned()
+    }
+
+    /// Width of the suffixed numeric literal the expression's printed text ends with: a literal, a negated literal, or
+    /// the right operand of a binary expression (`i + 1_i32`). `None` when the text ends with anything else.
+    pub(in crate::codegen::rust) fn trailing_printed_width(&self, expr: &Expression<'ast>) -> Option<BaseType> {
+        if let Some(fact) = self.printed_fact(expr) {
+            return fact;
+        }
+        match expr {
+            Expression::Unary { op: UnaryOp::Neg, operand, .. } => self.trailing_printed_width(operand),
+            Expression::Binary { right, .. } => self.trailing_printed_width(right),
+            _ => None,
+        }
+    }
+
+    /// The expression's printed text ends with a literal suffixed at `width`.
+    pub(in crate::codegen::rust) fn ends_with_printed(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
+        self.trailing_printed_width(expr) == Some(width)
+    }
+
+    /// The printed text ends with a literal suffixed at the integer width `int` (`false` for `Unknown`).
+    pub(in crate::codegen::rust) fn ends_with_printed_int(&self, expr: &Expression<'ast>, int: crate::type_inference::IntType) -> bool {
+        int != crate::type_inference::IntType::Unknown
+            && self.trailing_printed_width(expr).is_some_and(|w| Some(w) == printed_suffix_width(int.rust_suffix()))
+    }
+
+    /// Like [`Self::contains_printed`], but not looking inside index brackets (`v[i as usize]` loads an element).
+    pub(in crate::codegen::rust) fn contains_printed_outside_index(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
+        if let Some(fact) = self.printed_fact(expr) {
+            return fact == Some(width);
+        }
+        if let Expression::Index { object, .. } = expr {
+            return self.contains_printed_outside_index(object, width);
+        }
+        let mut found = false;
+        for_each_operand(expr, &mut |e| found = found || self.contains_printed_outside_index(e, width.clone()));
+        found
+    }
+
+    /// An integer literal printed at a width that `promoted` widens or re-signs (`1_i64` under an `i32` promotion,
+    /// `1_i32` under `i64`/`u32`, `1_u64` under `u32`) is re-printed at `promoted`. `false` when it is no such literal.
+    pub(in crate::codegen::rust) fn resuffix_int_literal_for_promotion(
+        &self,
+        side: &Expression<'ast>,
+        side_str: &mut String,
+        promoted: crate::type_inference::IntType,
+    ) -> bool {
+        use crate::type_inference::IntType as It;
+        if !matches!(side, Expression::Literal { value: crate::parser::Literal::Int(_), .. }) {
+            return false;
+        }
+        let sources: &[It] = match promoted {
+            It::I32 => &[It::I64],
+            It::U32 => &[It::U64, It::I32],
+            It::I64 => &[It::I32],
+            _ => &[],
+        };
+        let Some(from) = sources.iter().copied().find(|f| self.ends_with_printed_int(side, *f)) else {
+            return false;
+        };
+        side_str.truncate(side_str.len() - from.rust_suffix().len() - 1);
+        side_str.push('_');
+        side_str.push_str(promoted.rust_suffix());
+        self.note_printed_literal(side, Some(promoted.rust_suffix()));
+        true
+    }
+
+    /// The integer surface declares `method` to return the receiver's own type (`fn wrapping_mul(self, rhs: T) -> T`).
+    pub(in crate::codegen::rust) fn integer_method_returns_receiver(&self, method: &str) -> bool {
+        self.core_surface().numeric_method_returns_receiver(false, method)
+    }
+
+    /// Some numeric literal inside the expression was printed with a suffix of `width`.
+    pub(in crate::codegen::rust) fn contains_printed(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
+        if let Some(fact) = self.printed_fact(expr) {
+            return fact == Some(width);
+        }
+        let mut found = false;
+        for_each_operand(expr, &mut |e| found = found || self.contains_printed(e, width.clone()));
+        found
+    }
+}
+
+/// Call `f` on each direct sub-expression the printer emits as part of `expr`'s text.
+fn for_each_operand<'a, 'ast>(expr: &'a Expression<'ast>, f: &mut dyn FnMut(&'a Expression<'ast>)) {
+    match expr {
+        Expression::Binary { left, right, .. } => {
+            f(left);
+            f(right);
+        }
+        Expression::Unary { operand, .. } => f(operand),
+        Expression::Cast { expr, .. } => f(expr),
+        Expression::FieldAccess { object, .. } => f(object),
+        Expression::Index { object, index, .. } => {
+            f(object);
+            f(index);
+        }
+        Expression::Call { function, arguments, .. } => {
+            f(function);
+            arguments.iter().for_each(|(_, a)| f(a));
+        }
+        Expression::MethodCall { object, arguments, .. } => {
+            f(object);
+            arguments.iter().for_each(|(_, a)| f(a));
+        }
+        Expression::Tuple { elements, .. } | Expression::Array { elements, .. } => elements.iter().for_each(|e| f(e)),
+        Expression::Range { start, end, .. } => {
+            f(start);
+            f(end);
+        }
+        Expression::TryOp { expr, .. } | Expression::Await { expr, .. } => f(expr),
+        Expression::Closure { body, .. } | Expression::Scope { body, .. } => f(body),
+        Expression::MacroInvocation { args, .. } => args.iter().for_each(|a| f(a)),
+        Expression::StructLiteral { fields, .. } => fields.iter().for_each(|(_, v)| f(v)),
+        Expression::MapLiteral { pairs, .. } => pairs.iter().for_each(|(k, v)| {
+            f(k);
+            f(v);
+        }),
+        _ => {}
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// How an argument was just printed and what type it has, for the numeric formal coercions.
+    pub(in crate::codegen::rust) fn arg_facts(&self, arg: &Expression<'ast>) -> crate::codegen::rust::type_casting::ArgFacts {
+        crate::codegen::rust::type_casting::ArgFacts {
+            trailing: self.trailing_printed_width(arg),
+            has_i64_literal: self.contains_printed(arg, BaseType::I64),
+            is_text: self.infer_expression_type(arg).is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(&t)),
+        }
+    }
+
+    /// Coerces a printed argument into a numeric `formal` (usize, i32, i64, u32) from its type, class and printed widths.
+    pub(in crate::codegen::rust) fn coerce_numeric_arg(&self, arg: &Expression<'ast>, arg_str: &mut String, formal: Option<&Type>) {
+        let arg_ty = self.infer_expression_type(arg);
+        let mixed_int = Some(self.int_type_for_mixed_int_codegen(arg));
+        let facts = &mut self.arg_facts(arg);
+        crate::codegen::rust::type_casting::apply_numeric_formal_coercions(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+    }
+
+    /// Coerces a printed struct-literal field value into its declared numeric field type.
+    pub(in crate::codegen::rust) fn coerce_struct_field_value(&self, expr: &Expression<'ast>, expr_str: &mut String, field_type: &Type) {
+        let arg_ty = self.infer_expression_type(expr);
+        let facts = &mut self.arg_facts(expr);
+        crate::codegen::rust::type_casting::coerce_struct_field_numeric(expr, expr_str, facts, field_type, arg_ty.as_ref());
+    }
+
+    /// Coerces a printed method-call argument into a `usize` formal, then an `i32` one (signature-driven path).
+    pub(in crate::codegen::rust) fn coerce_usize_then_i32_arg(&self, arg: &Expression<'ast>, arg_str: &mut String, formal: Option<&Type>) {
+        use crate::codegen::rust::type_casting as tc;
+        let facts = &mut self.arg_facts(arg);
+        tc::coerce_arg_str_for_usize_formal(Some(self), arg, arg_str, facts, formal, self.arg_expression_already_usize(arg));
+        let arg_ty = self.infer_expression_type(arg);
+        let mixed_int = Some(self.int_type_for_mixed_int_codegen(arg));
+        tc::coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+    }
+
+    /// Coerces a printed argument into an `i32`, `i64` or `u32` formal, in that order, sharing one set of facts.
+    pub(in crate::codegen::rust) fn coerce_sized_int_arg(
+        &self,
+        arg: &Expression<'ast>,
+        arg_str: &mut String,
+        facts: &mut crate::codegen::rust::type_casting::ArgFacts,
+        formal: Option<&Type>,
+    ) {
+        use crate::codegen::rust::type_casting as tc;
+        let arg_ty = self.infer_expression_type(arg);
+        let mixed_int = Some(self.int_type_for_mixed_int_codegen(arg));
+        tc::coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+        tc::coerce_arg_str_for_i64_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+        tc::coerce_arg_str_for_u32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
     }
 }

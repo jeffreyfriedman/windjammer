@@ -1,6 +1,7 @@
 // Auto-casting utilities for type conversions
 // Extracted from generator.rs for better modularity
 
+use crate::ir::safety_type::BaseType;
 use crate::parser::ast::*;
 
 /// True for an unsuffixed integer literal or arithmetic built only from such literals
@@ -122,15 +123,50 @@ pub fn assignment_int_peer_from_formal(formal: Option<&Type>) -> Option<Type> {
     None
 }
 
-/// When registry formals are missing, owner Rust type drives WJ `int` literal suffixes
-/// (e.g. `AtomicI64::new(0)`, `fetch_add(1, …)` in void `@test` builders).
-pub fn assignment_int_peer_from_owner_type_name(type_name: &str) -> Option<Type> {
+/// How an argument was printed and typed, read by the numeric formal coercions instead of its text (a text search
+/// for `_i32` also matches a binding named `count_i32`). Built by `CodeGenerator::arg_facts`; each coercion that
+/// re-prints the argument updates it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ArgFacts {
+    /// Width of the suffixed literal the printed text ends with (`7_i32`, `i + 1_usize`); `None` for anything else.
+    pub trailing: Option<BaseType>,
+    /// Some literal inside the argument was printed at `i64`.
+    pub has_i64_literal: bool,
+    /// The argument's type is text (`String::from(..)`, a `String`-returning call).
+    pub is_text: bool,
+}
+
+impl ArgFacts {
+    /// The argument text was re-printed as a cast (`(x as i32)`): it no longer ends with a literal.
+    fn recast(&mut self) {
+        self.trailing = None;
+    }
+
+    /// The argument (an integer literal) was re-printed with the suffix `width`.
+    fn resuffixed(&mut self, width: &str) {
+        self.trailing = crate::codegen::rust::solver_widths::printed_suffix_width(width);
+        self.has_i64_literal = self.trailing == Some(BaseType::I64);
+    }
+
+    fn ends_with(&self, width: BaseType) -> bool {
+        self.trailing == Some(width)
+    }
+}
+
+/// When registry formals are missing, the integer value slot a std runtime type declares drives WJ `int` literal
+/// suffixes (`std/sync/atomic.wj`: `AtomicI64::new(v: int)`, so `AtomicI64::new(0)`, `fetch_add(1, …)` in void
+/// `@test` builders). A type the program declares itself is its own type, whatever its name.
+pub fn assignment_int_peer_from_owner_type_name(
+    type_name: &str,
+    user_types: &std::collections::HashSet<String>,
+) -> Option<Type> {
     let base = type_name.split('<').next().unwrap_or(type_name);
     let base = base.rsplit("::").next().unwrap_or(base);
-    if base == "AtomicI64" {
-        return Some(Type::Int);
+    if user_types.contains(base) {
+        return None;
     }
-    None
+    crate::ir::stdlib_tables::std_value_slot(base)
+        .filter(crate::codegen::rust::type_classification_utilities::is_integer_type)
 }
 
 // Coerce a WJ `int`/`i64` argument to an `i32` formal (`process::exit`).
@@ -142,6 +178,7 @@ pub fn assignment_int_peer_from_owner_type_name(type_name: &str) -> Option<Type>
 pub fn coerce_arg_str_for_i32_formal(
     arg: &Expression,
     arg_str: &mut String,
+    facts: &mut ArgFacts,
     formal: Option<&Type>,
     arg_type: Option<&Type>,
     mixed_int: Option<crate::type_inference::IntType>,
@@ -151,11 +188,11 @@ pub fn coerce_arg_str_for_i32_formal(
     }
     if (arg_type.is_some_and(type_is_i32_value)
         || mixed_int == Some(crate::type_inference::IntType::I32))
-        && !arg_str.contains("_i64")
+        && !facts.has_i64_literal
     {
         return;
     }
-    if arg_str.contains(" as i32") || arg_str.ends_with("_i32") {
+    if arg_str.contains(" as i32") || facts.ends_with(BaseType::I32) {
         return;
     }
     // Already a narrow int literal without suffix is fine for Rust inference,
@@ -168,10 +205,11 @@ pub fn coerce_arg_str_for_i32_formal(
         let i64_suf = format!("{val}_i64");
         if *arg_str == i64_suf || *arg_str == val.to_string() {
             *arg_str = format!("{val}_i32");
+            facts.resuffixed("i32");
             return;
         }
     }
-    append_int_cast(arg, arg_str, "i32");
+    append_int_cast(arg, arg_str, facts, "i32");
 }
 
 /// True when a formal is Rust `u32` / WJ `uint`.
@@ -184,19 +222,19 @@ pub fn type_is_wj_i64(ty: &Type) -> bool {
     matches!(ty, Type::Int) || matches!(ty, Type::Custom(n) if n == "int" || n == "i64")
 }
 
-fn arg_str_emits_i32(arg_str: &str) -> bool {
-    arg_str.ends_with("_i32") || arg_str.contains(" as i32")
+fn arg_str_emits_i32(arg_str: &str, facts: &ArgFacts) -> bool {
+    facts.ends_with(BaseType::I32) || arg_str.contains(" as i32")
 }
 
-fn arg_str_emits_u32(arg_str: &str) -> bool {
-    arg_str.ends_with("_u32") || arg_str.contains(" as u32")
+fn arg_str_emits_u32(arg_str: &str, facts: &ArgFacts) -> bool {
+    facts.ends_with(BaseType::U32) || arg_str.contains(" as u32")
 }
 
-fn arg_str_emits_i64(arg_str: &str) -> bool {
-    arg_str.ends_with("_i64") || arg_str.contains(" as i64")
+fn arg_str_emits_i64(arg_str: &str, facts: &ArgFacts) -> bool {
+    facts.ends_with(BaseType::I64) || arg_str.contains(" as i64")
 }
 
-fn append_int_cast(arg: &Expression, arg_str: &mut String, suffix: &str) {
+fn append_int_cast(arg: &Expression, arg_str: &mut String, facts: &mut ArgFacts, suffix: &str) {
     // An explicit literal suffix always wins: `0u32` is never re-cast to a formal's width. A formal
     // that disagrees is the callee lookup's mistake (or the user's, which rustc reports).
     if matches!(arg, Expression::Literal { value: Literal::IntSuffixed(..), .. }) {
@@ -213,6 +251,7 @@ fn append_int_cast(arg: &Expression, arg_str: &mut String, suffix: &str) {
         .unwrap_or(arg_str);
     if without_clone != arg_str.as_str() && !without_clone.contains(" as ") {
         *arg_str = format!("({without_clone} as {suffix})");
+        facts.recast();
         return;
     }
     if let Expression::Literal {
@@ -220,14 +259,15 @@ fn append_int_cast(arg: &Expression, arg_str: &mut String, suffix: &str) {
         ..
     } = arg
     {
-        if arg_str.ends_with("_i32") {
+        if facts.ends_with(BaseType::I32) {
             *arg_str = format!("{val}_{suffix}");
+            facts.resuffixed(suffix);
             return;
         }
-        if suffix == "i64" && arg_str.ends_with("_i64") {
+        if suffix == "i64" && facts.ends_with(BaseType::I64) {
             return;
         }
-        if suffix == "u32" && arg_str.ends_with("_u32") {
+        if suffix == "u32" && facts.ends_with(BaseType::U32) {
             return;
         }
     }
@@ -244,12 +284,14 @@ fn append_int_cast(arg: &Expression, arg_str: &mut String, suffix: &str) {
     } else {
         format!("({casted})")
     };
+    facts.recast();
 }
 
 /// P3.368: i32-coord locals/literals into `i64` / WJ `int` formals (ECS entity ids).
 pub fn coerce_arg_str_for_i64_formal(
     arg: &Expression,
     arg_str: &mut String,
+    facts: &mut ArgFacts,
     formal: Option<&Type>,
     arg_type: Option<&Type>,
     mixed_int: Option<crate::type_inference::IntType>,
@@ -257,14 +299,14 @@ pub fn coerce_arg_str_for_i64_formal(
     if !formal.is_some_and(type_is_wj_i64) {
         return;
     }
-    if arg_type.is_some_and(type_is_wj_i64) || arg_str_emits_i64(arg_str) {
+    if arg_type.is_some_and(type_is_wj_i64) || arg_str_emits_i64(arg_str, facts) {
         return;
     }
     if arg_type.is_some_and(type_is_i32)
-        || arg_str_emits_i32(arg_str)
+        || arg_str_emits_i32(arg_str, facts)
         || mixed_int == Some(crate::type_inference::IntType::I32)
     {
-        append_int_cast(arg, arg_str, "i64");
+        append_int_cast(arg, arg_str, facts, "i64");
     }
 }
 
@@ -272,6 +314,7 @@ pub fn coerce_arg_str_for_i64_formal(
 pub fn coerce_arg_str_for_u32_formal(
     arg: &Expression,
     arg_str: &mut String,
+    facts: &mut ArgFacts,
     formal: Option<&Type>,
     arg_type: Option<&Type>,
     mixed_int: Option<crate::type_inference::IntType>,
@@ -279,14 +322,14 @@ pub fn coerce_arg_str_for_u32_formal(
     if !formal.is_some_and(type_is_u32) {
         return;
     }
-    if arg_type.is_some_and(type_is_u32) || arg_str_emits_u32(arg_str) {
+    if arg_type.is_some_and(type_is_u32) || arg_str_emits_u32(arg_str, facts) {
         return;
     }
     if arg_type.is_some_and(type_is_i32)
-        || arg_str_emits_i32(arg_str)
+        || arg_str_emits_i32(arg_str, facts)
         || mixed_int == Some(crate::type_inference::IntType::I32)
     {
-        append_int_cast(arg, arg_str, "u32");
+        append_int_cast(arg, arg_str, facts, "u32");
     }
 }
 
@@ -294,27 +337,29 @@ pub fn coerce_arg_str_for_u32_formal(
 pub fn apply_numeric_formal_coercions(
     arg: &Expression,
     arg_str: &mut String,
+    facts: &mut ArgFacts,
     formal: Option<&Type>,
     arg_type: Option<&Type>,
     mixed_int: Option<crate::type_inference::IntType>,
 ) {
-    coerce_arg_str_for_usize_formal(None, arg, arg_str, formal, false);
-    coerce_arg_str_for_i32_formal(arg, arg_str, formal, arg_type, mixed_int);
-    coerce_arg_str_for_i64_formal(arg, arg_str, formal, arg_type, mixed_int);
-    coerce_arg_str_for_u32_formal(arg, arg_str, formal, arg_type, mixed_int);
+    coerce_arg_str_for_usize_formal(None, arg, arg_str, facts, formal, false);
+    coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_type, mixed_int);
+    coerce_arg_str_for_i64_formal(arg, arg_str, facts, formal, arg_type, mixed_int);
+    coerce_arg_str_for_u32_formal(arg, arg_str, facts, formal, arg_type, mixed_int);
 }
 
 /// P3.368: struct literal field slot — i32 binding into u32/i64 field.
 pub fn coerce_struct_field_numeric(
     arg: &Expression,
     expr_str: &mut String,
+    facts: &mut ArgFacts,
     field_type: &Type,
     arg_type: Option<&Type>,
 ) {
     if type_is_u32(field_type) {
-        coerce_arg_str_for_u32_formal(arg, expr_str, Some(field_type), arg_type, None);
+        coerce_arg_str_for_u32_formal(arg, expr_str, facts, Some(field_type), arg_type, None);
     } else if type_is_wj_i64(field_type) {
-        coerce_arg_str_for_i64_formal(arg, expr_str, Some(field_type), arg_type, None);
+        coerce_arg_str_for_i64_formal(arg, expr_str, facts, Some(field_type), arg_type, None);
     }
 }
 
@@ -328,11 +373,9 @@ fn expression_must_not_usize_coerce(
     gen: Option<&crate::codegen::rust::CodeGenerator<'_>>,
     arg: &Expression,
     arg_str: &str,
+    facts: &ArgFacts,
 ) -> bool {
-    if arg_str.contains(".to_string()")
-        || arg_str.contains("String::")
-        || arg_str.contains("format!(")
-    {
+    if arg_str.contains(".to_string()") || facts.is_text || arg_str.contains("format!(") {
         return true;
     }
     if matches!(
@@ -373,6 +416,7 @@ pub fn strip_erroneous_usize_suffix_for_non_usize_formal(
     gen: Option<&crate::codegen::rust::CodeGenerator<'_>>,
     arg: &Expression,
     arg_str: &mut String,
+    facts: &ArgFacts,
     formal: Option<&Type>,
 ) {
     if formal.is_some_and(type_is_usize) {
@@ -382,7 +426,7 @@ pub fn strip_erroneous_usize_suffix_for_non_usize_formal(
     if matches!(arg, Expression::Cast { type_, .. } if type_is_usize(type_)) {
         return;
     }
-    if expression_must_not_usize_coerce(gen, arg, arg_str) {
+    if expression_must_not_usize_coerce(gen, arg, arg_str, facts) {
         if let Some(base) = arg_str.strip_suffix(" as usize") {
             *arg_str = base.to_string();
         } else if let Some(base) = arg_str
@@ -425,6 +469,7 @@ pub fn coerce_arg_str_for_usize_formal(
     gen: Option<&crate::codegen::rust::CodeGenerator<'_>>,
     arg: &Expression,
     arg_str: &mut String,
+    facts: &mut ArgFacts,
     formal: Option<&Type>,
     arg_already_usize: bool,
 ) {
@@ -438,7 +483,7 @@ pub fn coerce_arg_str_for_usize_formal(
             *arg_str = rest.to_string();
         }
     }
-    if expression_must_not_usize_coerce(gen, arg, arg_str) {
+    if expression_must_not_usize_coerce(gen, arg, arg_str, facts) {
         return;
     }
     // Whole-expression casts are done. Do **not** treat `i + j + 1_usize` as already
@@ -448,7 +493,7 @@ pub fn coerce_arg_str_for_usize_formal(
     // Only rewrite when `strip_embedded_usize_literal_suffixes` actually removes a
     // numeric `N_usize` suffix. Bare locals whose *names* end in `_usize`
     // (`sparse_idx_usize`) must fall through — they are not literal suffixes.
-    if !arg_str.contains(" as usize") && arg_str.ends_with("_usize") {
+    if !arg_str.contains(" as usize") && facts.ends_with(BaseType::Usize) {
         if !matches!(
             arg,
             Expression::Literal {
@@ -459,6 +504,7 @@ pub fn coerce_arg_str_for_usize_formal(
             let cleaned = strip_embedded_usize_literal_suffixes(arg_str);
             if cleaned != *arg_str {
                 *arg_str = format!("({cleaned}) as usize");
+                facts.recast();
                 return;
             }
         }
@@ -481,7 +527,7 @@ pub fn coerce_arg_str_for_usize_formal(
         } | Expression::StructLiteral { .. }
             | Expression::Tuple { .. }
     ) || arg_str.contains(".to_string()")
-        || arg_str.contains("String::")
+        || facts.is_text
         || arg_str.contains("format!(")
     {
         return;
@@ -490,6 +536,7 @@ pub fn coerce_arg_str_for_usize_formal(
     // (`n as i64` → `n as usize` for Rust HashMap::with_capacity).
     if let Some(base) = arg_str.strip_suffix(" as i64") {
         *arg_str = format!("{base} as usize");
+        facts.recast();
         return;
     }
     if let Some(base) = arg_str
@@ -497,6 +544,7 @@ pub fn coerce_arg_str_for_usize_formal(
         .and_then(|s| s.strip_suffix(" as i64)"))
     {
         *arg_str = format!("({base}) as usize");
+        facts.recast();
         return;
     }
     match arg {
@@ -505,6 +553,8 @@ pub fn coerce_arg_str_for_usize_formal(
             ..
         } => {
             *arg_str = format!("{val}_usize");
+            facts.resuffixed("usize");
+            return;
         }
         Expression::Identifier { name, .. } => {
             // Owned `usize` formals take by value — peel stale `&` / `&mut` from
@@ -537,9 +587,11 @@ pub fn coerce_arg_str_for_usize_formal(
             *arg_str = format!("({arg_str}) as usize");
         }
     }
+    facts.recast();
 }
 
-/// Peel `N_usize` → `N` inside compound expressions so the outer `(…) as usize` is valid.
+/// Peel `N_usize` → `N` inside compound expressions so the outer `(…) as usize` is valid: a numeric literal token
+/// (a digit run not glued to an identifier) whose suffix names `usize`.
 fn strip_embedded_usize_literal_suffixes(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let bytes = s.as_bytes();
@@ -550,21 +602,15 @@ fn strip_embedded_usize_literal_suffixes(s: &str) -> String {
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;
             }
-            let num = &s[start..i];
-            if s[i..].starts_with("_usize") {
-                // Only rewrite when the digit run is a bare literal, not `x1_usize`.
-                let prev_ok = start == 0
-                    || matches!(
-                        bytes[start - 1],
-                        b'(' | b'[' | b' ' | b'+' | b'-' | b'*' | b'/' | b'%' | b',' | b'='
-                    );
-                if prev_ok {
-                    out.push_str(num);
-                    i += "_usize".len();
-                    continue;
+            out.push_str(&s[start..i]);
+            // Only a bare literal, not `x1_usize`.
+            let prev_ok = start == 0 || matches!(bytes[start - 1], b'(' | b'[' | b' ' | b'+' | b'-' | b'*' | b'/' | b'%' | b',' | b'=');
+            if prev_ok && bytes.get(i) == Some(&b'_') {
+                let suffix_end = (i + 1..bytes.len()).find(|&k| !(bytes[k].is_ascii_alphanumeric() || bytes[k] == b'_')).unwrap_or(bytes.len());
+                if crate::codegen::rust::solver_widths::printed_suffix_width(&s[i + 1..suffix_end]) == Some(BaseType::Usize) {
+                    i = suffix_end;
                 }
             }
-            out.push_str(&s[start..i]);
             continue;
         }
         out.push(bytes[i] as char);
@@ -606,7 +652,7 @@ mod tests {
         let r = Expression::Identifier { name: "r".into(), location: Default::default() };
         let cast = Expression::Cast { expr: Box::leak(Box::new(r)), type_: Type::Custom("usize".into()), location: Default::default() };
         let mut s = "r as usize".to_string();
-        strip_erroneous_usize_suffix_for_non_usize_formal(None, &cast, &mut s, None);
+        strip_erroneous_usize_suffix_for_non_usize_formal(None, &cast, &mut s, &ArgFacts::default(), None);
         assert_eq!(s, "r as usize");
     }
 
@@ -661,6 +707,7 @@ mod tests {
             None,
             &arg,
             &mut s,
+            &mut ArgFacts { trailing: Some(BaseType::Usize), ..Default::default() },
             Some(&Type::Custom("usize".into())),
             true,
         );
@@ -680,6 +727,7 @@ mod tests {
             None,
             &arg,
             &mut s,
+            &mut ArgFacts::default(),
             Some(&Type::Custom("usize".into())),
             true,
         );
@@ -705,6 +753,7 @@ mod tests {
             None,
             &arg,
             &mut s,
+            &mut ArgFacts { trailing: Some(BaseType::Usize), ..Default::default() },
             Some(&Type::Custom("usize".into())),
             false,
         );
@@ -722,6 +771,7 @@ mod tests {
         coerce_arg_str_for_i32_formal(
             &arg,
             &mut s,
+            &mut ArgFacts::default(),
             Some(&Type::Int32),
             Some(&Type::Reference(Box::new(Type::Int32))),
             None,
@@ -732,6 +782,7 @@ mod tests {
         coerce_arg_str_for_i32_formal(
             &arg,
             &mut s,
+            &mut ArgFacts::default(),
             Some(&Type::Int32),
             None,
             Some(crate::type_inference::IntType::I32),
