@@ -15,7 +15,7 @@ fn main() {
     }
     let mut s = 0.0
     let mut c = 0
-    while c < 3000000 {
+    while c < 12000000 {
         s += get(v, c % 100000)
         c += 1
     }
