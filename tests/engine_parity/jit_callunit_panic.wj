@@ -1,5 +1,5 @@
 // A callee that fails at call 9 (an index out of bounds inside its loop, after changing the vector): the error,
-// its location, the backtrace and the failing frame's locals are the walker's. The early `return` keeps the call
+// its location, the backtrace and the failing frame's locals are the walker's. The callee's own call keeps the call
 // from inlining, and the arguments are plain locals, so the call's own location is what the backtrace shows for
 // `main`.
 fn walk(v: Vec<int>, n: int) {
@@ -11,6 +11,7 @@ fn walk(v: Vec<int>, n: int) {
         v[i] += 1
         i += 1
     }
+    settle(v)
 }
 
 fn main() {
@@ -25,4 +26,8 @@ fn main() {
         walk(v, n)
         s += 1
     }
+}
+
+fn settle(v: Vec<int>) {
+    v[0] += 0
 }

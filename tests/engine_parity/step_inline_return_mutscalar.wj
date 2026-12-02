@@ -1,0 +1,33 @@
+// A step call whose callee writes a scalar parameter (the caller's place) and returns early, from inside its loop
+// and after it: every `return` ends the call where the walker's does, so the caller's variable receives the
+// parameter's last value on each path (the copy-out runs at the call's join, after the `return`s).
+fn bump(v: Vec<int>, c: int, k: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += c % 11
+        c += k
+        if c % 7 == 0 {
+            return
+        }
+        i += 1
+    }
+    if k % 3 == 0 {
+        return
+    }
+    c = c * 2 % 1000
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    let mut c: int = 0
+    let mut s: int = 0
+    while s < 40 {
+        bump(v, c, s % 5 + 1)
+        c += 1
+        s += 1
+    }
+    println("${c} ${v[0]} ${v[1]} ${v[2]}")
+}
