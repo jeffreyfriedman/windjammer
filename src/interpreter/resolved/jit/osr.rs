@@ -385,6 +385,15 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.mapleanins += ctx.lean_inss as u64;
     it.fast.mapleantyped += ctx.lean_typed as u64;
     let e = &unit.plan.exits[exit];
+    // debug builds and `WJ_JIT_SHADOW_CHECK`: an exit inside an inlined call finds each callee variable's value in its
+    // slot (`shadow.rs`)
+    if unit.plan.shadow > 0 && super::shadow::check(&unit.plan, &buf) {
+        it.fast.shadowcheck += 1;
+    }
+    // an exit inside an inlined step call (a poisoned one is left from such an exit)
+    if e.callee.is_some() || e.poison {
+        it.fast.calleeexit += 1;
+    }
     // left an inlined call after it changed state (`inline_step.rs`): resuming inside the callee is stage 3
     let raised = if e.poison {
         // the error is the call statement's (the exit resumes after it)
