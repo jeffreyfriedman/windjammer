@@ -737,6 +737,9 @@ pub(crate) struct FastHits {
     pub(crate) inlmutparam: u64,
     /// Loop units whose inlined step call has an early `return` lowered as a jump to the call's end (`jit/inline_step.rs`).
     pub(crate) inlreturn: u64,
+    /// Entries of a unit with inlined calls (expression, pure or step) refused because the stack might not hold the
+    /// frames those calls stand for (`jit/osr.rs::execute`): the closures run the iteration and each call checks the depth.
+    pub(crate) stackrefused: u64,
     /// Native calls of a compiled function from machine code (`jit/rt.rs::call_unit`, step 2).
     pub(crate) callunit: u64,
     /// Row views and packed views handed from a caller's `Ctx` to its callee's and back (step 2).
