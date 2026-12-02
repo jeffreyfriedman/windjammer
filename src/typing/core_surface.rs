@@ -200,6 +200,11 @@ impl CoreSurface {
         self.inner.traits.get(type_name)?.entries(type_name).get(method)
     }
 
+    /// Whether the surface declares a type (trait) of this name at all.
+    pub fn declares_type(&self, type_name: &str) -> bool {
+        self.inner.traits.contains_key(type_name)
+    }
+
     /// Whether `type_name` itself declares `method` (not through the sequence or iterator fall-backs of `declared`).
     pub fn has(&self, type_name: &str, method: &str) -> bool {
         self.get(type_name, method).is_some()
