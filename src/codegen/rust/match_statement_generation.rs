@@ -1167,13 +1167,7 @@ impl<'ast> CodeGenerator<'ast> {
 
             if let Some(guard) = &arm.guard {
                 output.push_str(" if ");
-                // The guard sees the arm's bindings, which shadow same-named fields of `self`.
-                let mut guard_scope = std::collections::HashSet::new();
-                self.extract_pattern_bindings(&arm.pattern, &mut guard_scope);
-                self.local_variable_scopes.push(guard_scope);
-                let guard_str = self.generate_expression(guard);
-                self.local_variable_scopes.pop();
-                output.push_str(&guard_str);
+                output.push_str(&self.generate_guard_with_bindings(&arm.pattern, guard));
             }
 
             output.push_str(" => ");
