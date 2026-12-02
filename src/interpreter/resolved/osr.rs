@@ -124,7 +124,7 @@ impl Reg {
 /// a return value, type parameters, decorators or `self`, every parameter is a name, and every argument is a name or
 /// a literal. What its body does is decided when it is lowered: every statement must be machine code (a `return`, a
 /// call, recursion included, or a closure-run statement refuses the inlining, `inline_step.rs`).
-pub(crate) fn note_step_call(cx: &super::compile::Cx, s: S) {
+pub(super) fn note_step_call(cx: &super::compile::Cx, s: S) {
     let Statement::Expression { expr: Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. }, .. } = s else { return };
     if (cx.local(name).is_some() && !cx.it.mutant("inlshadow")) || arguments.iter().any(|(l, a)| l.is_some() || !matches!(a, Expression::Identifier { .. } | Expression::Literal { .. })) {
         return;
