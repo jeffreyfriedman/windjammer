@@ -953,6 +953,36 @@ fn compile_test_module(
     Ok(target)
 }
 
+/// The project modules a test file's build compiled beside it: the module graph the build itself walks
+/// ([`crate::module_system::sources::build_inputs`]), minus the test file. A test built in place shares the harness
+/// directory with them; a renamed test builds in a scratch directory, so its graph is not in the harness.
+fn reached_project_modules(file: &DiscoveredFile, output_dir: &Path) -> Result<Vec<String>> {
+    let stem = file.path.file_stem().unwrap().to_string_lossy().to_string();
+    if stem != file.module_name {
+        return Ok(Vec::new());
+    }
+    let mut modules = Vec::new();
+    for dep in crate::module_system::sources::build_inputs(&file.path)? {
+        if dep == file.path {
+            continue;
+        }
+        let Some(name) = graph_module_name(&dep) else { continue };
+        if output_dir.join(format!("{name}.rs")).is_file() || output_dir.join(&name).join("mod.rs").is_file() {
+            modules.push(name);
+        }
+    }
+    Ok(modules)
+}
+
+/// Rust module name of a source file in the build graph: `a.wj` → `a`, `a/mod.wj` → `a`.
+fn graph_module_name(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    if stem == "mod" {
+        return path.parent()?.file_name()?.to_str().map(str::to_string);
+    }
+    Some(stem.to_string())
+}
+
 /// Where the build wrote `<stem>.rs`: next to the output root for a top-level file, under the file's
 /// relative directory (`sub/<stem>.rs`) for a test in a sub-directory of the source root.
 fn locate_compiled_test(build_dir: &Path, stem: &str) -> PathBuf {
@@ -1059,10 +1089,20 @@ pub(crate) fn generate_test_harness(
         fs::write(&output_file, mark_tests(rust_code, &file.tests, cwd.as_deref()))?;
         module_names.push(file.module_name.clone());
     }
+    // The project modules the tests reach (`use clue_board::..` → `use super::clue_board::..`) are compiled
+    // beside them by the same build; the harness declares them too, or every such import is E0432.
+    let test_modules = module_names.clone();
+    for file in files {
+        for module in reached_project_modules(file, output_dir)? {
+            if !module_names.contains(&module) {
+                module_names.push(module);
+            }
+        }
+    }
 
     // Tests compiled above still contain `use crate::...`; point them at the library crate.
     if let Some((lib_crate_name, _, _, _)) = &library_dependency {
-        for module_name in &module_names {
+        for module_name in &test_modules {
             let output_file = output_dir.join(format!("{module_name}.rs"));
             if output_file.exists() {
                 let rust_code = fs::read_to_string(&output_file)?;
