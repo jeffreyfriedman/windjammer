@@ -1,0 +1,20 @@
+// A `usize` parameter is no length bound (`jit/ovf_elide.rs`): it is past `i64::MAX`, and the untyped counter
+// overflows below it. The overflow check stays and fires: the walker's panic, location and locals.
+fn run(n: usize) -> int {
+    let mut j = 9223372036854775806
+    let mut k = 0
+    while j < n {
+        k += 1
+        if k > 5 {
+            break
+        }
+        j += 1
+    }
+    j
+}
+
+fn main() {
+    let half: usize = 9223372036854775807
+    println("start")
+    println("${run(half * 2)}")
+}
