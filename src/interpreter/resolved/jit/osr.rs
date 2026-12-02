@@ -343,7 +343,10 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
         load_struct(it, b + sp.slot, reg.kind(sp.slot), sp, &mut buf)?;
     }
     // an inlined step call stands for a frame too: the real call checks the depth before the callee runs
-    if (unit.plan.inlines || unit.plan.pureinl || unit.plan.stepinl) && !it.stack_room(INLINE_STACK) {
+    // (test-only mutant `stepinlnoroom`, debug builds: a unit that inlines a step call skips the check)
+    let stepinl = unit.plan.stepinl && !it.mutant("stepinlnoroom");
+    if (unit.plan.inlines || unit.plan.pureinl || stepinl) && !it.stack_room(INLINE_STACK) {
+        it.fast.stackrefused += 1;
         return None; // the frames inlined calls stand for might not fit: the closures check
     }
     for (i, x) in init {
