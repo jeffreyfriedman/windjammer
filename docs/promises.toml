@@ -837,7 +837,7 @@ statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_MUTANT): i
 
 [[promise]]
 id = "wj run --jit-inline-step"
-statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code (a measurement switch)"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code, or call it natively (a measurement switch)"
 
 [[promise]]
 id = "wj run --pair-list"

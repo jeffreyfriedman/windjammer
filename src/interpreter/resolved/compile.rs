@@ -186,7 +186,7 @@ impl Cx<'_> {
 /// Can `f` run as one machine-code unit (`jit/osr.rs::enter_body`)? No declared return (the unit drops the
 /// body's tail value, `finish_value` makes the result `Unit` anyway), a loop in the body, and it is not `main`
 /// (called once, never hot).
-fn fn_unit_ok(f: &FuncDef) -> bool {
+pub(super) fn fn_unit_ok(f: &FuncDef) -> bool {
     fn loops(list: &[S]) -> bool {
         list.iter().any(|s| match s {
             Statement::While { .. } | Statement::For { iterable: Expression::Range { .. }, .. } => true,

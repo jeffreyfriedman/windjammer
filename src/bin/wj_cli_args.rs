@@ -240,7 +240,7 @@ pub enum Commands {
         #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
         jit_mutant: Option<String>,
 
-        /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code
+        /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
         #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
         jit_inline_step: bool,
 

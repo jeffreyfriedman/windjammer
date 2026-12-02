@@ -45,3 +45,23 @@ unit of its own first. Counter: `stepinline` (units that inline a step call).
 `tests/engine_parity/step_inline_*.wj`: walker parity with the switch on and off, default and eager hotness; the
 `stepinline` counter on exactly the inlinable programs (firing gate `nofast-stepinline`); one unit for the n-body
 program (`deferinl`); mutants `inlparam`, `inlshadow`, `inlret`, `inldirty`.
+
+## Native call (step 2a)
+A call statement the switch does not inline (the callee returns early, calls, prints, binds a mutated scalar, or an
+argument is not a name or a literal) is a native call when the closure compiler registered its call site
+(`Reg::call`: a module function, never a local closure of that name) and the callee can be a function unit
+(`compile::fn_unit_ok`: no return value, a loop in its body, not `main`). The unit calls `rt::call_unit`, which keeps
+`rt::run_stmt`'s protocol and runs the closure compiler's own call site (`expr.rs::Site::call`), so the callee, its
+arguments (evaluated left to right by their own codes), its frame and its function unit are the closure engine's.
+It counts as machine code for the refusal rule. Counter: `callunit` (calls completed); `nofast-callunit` leaves the
+statement a closure-run one.
+1. Before the call, the caller's variables in scope go to their slots (mutant `callnospill`); after it they come
+   back, with the type check that leaves after the statement on a change (`callnoreload`).
+2. The caller's views and resolved cells end at the call (`callkeepviews`); the call is a helper that is not
+   read-only, so a loop around it is not hoisted.
+3. An error the call raises leaves after the statement with the error (`callswallow`); the statement and the call
+   are marked as the closure engine marks them, so locations, backtraces and failing-frame locals match
+   (`callnomark`).
+4. Machine code never runs under `--hot`; a debug assertion pins it in `call_unit`.
+Pinned by the `jit_callunit_*.wj` programs in the same test file: walker parity, the `callunit` counter on exactly the
+native calls, and the five mutants.

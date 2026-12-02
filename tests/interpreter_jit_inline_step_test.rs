@@ -16,6 +16,11 @@
 //! off, at the default hotness and with every loop eager; the `stepinline` counter fires exactly for the programs
 //! whose callee machine code inlines; a mutant of each obligation changes a program's output (debug builds).
 //! `step_inline_trap_after.wj` is the stage-1 limit: a call that fails after changing state fails loudly.
+//!
+//! A call statement the switch does not inline, whose callee can be a function unit, is a native call (step 2a of
+//! `docs/design/interp-call-unit.md`, `jit/rt.rs::call_unit`): the `tests/engine_parity/jit_callunit_*.wj` programs
+//! must match the walker in the same way, the `callunit` counter fires exactly for them, and a mutant of each of its
+//! obligations changes a program's output.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,7 +37,18 @@ const PARITY: &[&str] = &[
     "step_inline_effect.wj",
     "step_inline_recursion.wj",
     "step_inline_trap_before.wj",
+    "jit_callunit_return.wj",
+    "jit_callunit_mutscalar.wj",
+    "jit_callunit_push.wj",
+    "jit_callunit_panic.wj",
+    "jit_callunit_order.wj",
+    "jit_callunit_recursive.wj",
+    "jit_callunit_nested.wj",
+    "jit_callunit_shadow.wj",
 ];
+
+/// `WJ_JIT_LOOP_HOT=0`: every loop enters machine code on its first iteration.
+const HOT0: Option<&str> = Some("0");
 
 fn prog(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity").join(name)
@@ -73,14 +89,19 @@ fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, mutant: Option<&st
 
 /// The `stepinline` count of a `WJ_JIT_DEBUG` run's `[fast]` line.
 fn stepinline(err: &str) -> u64 {
+    counter(err, "stepinline")
+}
+
+/// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line.
+fn counter(err: &str, name: &str) -> u64 {
     let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).expect("no [fast] line");
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
-        if w == "stepinline" {
-            return words.next().and_then(|n| n.parse().ok()).expect("stepinline count");
+        if w == name {
+            return words.next().and_then(|n| n.parse().ok()).expect("counter value");
         }
     }
-    panic!("no stepinline counter in `{line}`")
+    panic!("no {name} counter in `{line}`")
 }
 
 /// `[jit] ... compiled` verdicts of a `WJ_JIT_DEBUG` run (one per unit compiled).
@@ -191,6 +212,68 @@ fn every_step_inline_mutant_changes_a_program() {
         let p = prog(name);
         let clean = run(&p, "resolved", true, None, None, false);
         let m = run(&p, "resolved", true, None, Some(mutant), false);
+        assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
+    }
+}
+
+/// Native calls (step 2a): the `callunit` counter fires for every `jit_callunit_*` program but the shadowed one, and
+/// for the step-inline programs whose call is not inlined; never with the switch off; switch `nofast-callunit`
+/// (debug builds) turns it off. The programs are short, so their loops enter machine code at once
+/// (`WJ_JIT_LOOP_HOT=0`).
+#[test]
+fn the_callunit_counter_fires_exactly_for_native_calls() {
+    let native = [
+        "jit_callunit_return.wj",
+        "jit_callunit_mutscalar.wj",
+        "jit_callunit_push.wj",
+        "jit_callunit_panic.wj",
+        "jit_callunit_order.wj",
+        "jit_callunit_recursive.wj",
+        "jit_callunit_nested.wj",
+        "step_inline_early_return.wj",
+    ];
+    for name in native {
+        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        assert!(counter(&r.err, "callunit") > 0, "{name}: no native call:\n{}", r.err);
+        let off = run(&prog(name), "resolved", false, HOT0, None, true);
+        assert_eq!(counter(&off.err, "callunit"), 0, "{name}: a native call with the switch off");
+    }
+    for name in ["jit_callunit_shadow.wj", "step_inline_nbody.wj"] {
+        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        assert_eq!(counter(&r.err, "callunit"), 0, "{name}: a native call where none may be:\n{}", r.err);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_callunit_gate_fires() {
+    let r = run(&prog("jit_callunit_return.wj"), "resolved", true, HOT0, Some("nofast-callunit"), true);
+    assert_eq!(counter(&r.err, "callunit"), 0, "nofast-callunit: still a native call");
+}
+
+/// Each obligation of the native call with a program whose output (stdout, stderr) its mutant changes (loops enter
+/// machine code at once).
+#[cfg(debug_assertions)]
+const CALL_MUTANTS: &[(&str, &str)] = &[
+    // the caller's variables are not written to their slots before the call
+    ("callnospill", "jit_callunit_mutscalar.wj"),
+    // the caller keeps its values from before the call
+    ("callnoreload", "jit_callunit_mutscalar.wj"),
+    // the caller's row views survive the call
+    ("callkeepviews", "jit_callunit_push.wj"),
+    // an error the call raised is dropped
+    ("callswallow", "jit_callunit_panic.wj"),
+    // the call's location is not marked (the error's location and backtrace)
+    ("callnomark", "jit_callunit_panic.wj"),
+];
+
+#[cfg(debug_assertions)]
+#[test]
+fn every_callunit_mutant_changes_a_program() {
+    for (mutant, name) in CALL_MUTANTS {
+        let p = prog(name);
+        let clean = run(&p, "resolved", true, HOT0, None, false);
+        let m = run(&p, "resolved", true, HOT0, Some(mutant), false);
         assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
     }
 }
