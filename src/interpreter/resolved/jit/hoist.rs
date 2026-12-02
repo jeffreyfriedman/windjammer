@@ -3,9 +3,11 @@
 //! and which index variables it never assigns. Pass B (`Mode::Version`) lowers such a loop twice behind one
 //! preheader that builds and checks every row view: a fast copy (`Mode::Fast`) whose row accesses need no key check,
 //! no slow path and, for an invariant index, no table walk; and the ordinary code as the slow copy.
+//! The same facts let a pure inline's vector guard (`rt::vec_bind_ok`) run once per run of a loop that cannot change
+//! the vector (`vec_guard`; docs/design/interp-soundness/inline-step.md, "Hoisted vector guard").
 
 use super::kinds::{Shape, Ty};
-use super::lower::{Bind, HIdx, HRow, Lo, Mode, S};
+use super::lower::{Bind, HIdx, HRow, LoopInfo, Lo, Mode, S};
 use super::lower_rows::Row;
 use super::rows::{self, row_key, RowPlan, RowView, ROWS};
 use super::rt;
@@ -58,17 +60,126 @@ impl Lo<'_, '_> {
     }
 
     /// Lower a statement loop with `once` (its ordinary lowering): once, recording what it does (pass A), or, when pass A
-    /// found it view-stable, twice behind a preheader that checks the row views.
-    pub(super) fn loop_versioned(&mut self, body: &'static [S], mut once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+    /// found it view-stable, twice behind a preheader that checks the row views. Its hoistable vector guards get their
+    /// per-run flags at the preheader (`vbind_enter`).
+    pub(super) fn loop_versioned(&mut self, body: &'static [S], once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+        let mark = self.vbind_enter(body.as_ptr() as usize);
+        let r = self.loop_rows(body, once);
+        self.vcache.truncate(mark);
+        r
+    }
+
+    /// The unit's own loop (`unit_loop`, `unit_for`; its preheader is the unit entry): never versioned, but pass A
+    /// records it (key: its body) so its vector guards can be hoisted like a statement loop's.
+    pub(super) fn root_loop(&mut self, body: &'static [S], f: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+        let key = body.as_ptr() as usize;
+        if self.mode == Mode::Analyze {
+            self.active.push((key, Default::default()));
+            let r = f(self);
+            if let Some((k, mut l)) = self.active.pop() {
+                if !l.vbind.is_empty() {
+                    // its rows are of no use (the unit's own loop has no fast copy)
+                    l.rows.clear();
+                    l.cands.clear();
+                    self.record(k, l);
+                }
+            }
+            return r;
+        }
+        let mark = self.vbind_enter(key);
+        let r = f(self);
+        self.vcache.truncate(mark);
+        r
+    }
+
+    /// Pass A: keep what loop `k` does. A body lowered twice (one callee inlined at two call sites) keeps the union of
+    /// both lowerings (either one's unsafe helper disqualifies it), not the last one alone.
+    fn record(&mut self, k: usize, l: LoopInfo) {
+        let Some(e) = self.info.get_mut(&k) else {
+            self.info.insert(k, l);
+            return;
+        };
+        e.unsafe_ |= l.unsafe_;
+        for r in l.rows {
+            if !e.rows.contains(&r) {
+                e.rows.push(r);
+            }
+        }
+        for c in l.cands {
+            if !e.cands.contains(&c) {
+                e.cands.push(c);
+            }
+        }
+        e.defs.extend(l.defs);
+        for s in l.vbind {
+            if !e.vbind.contains(&s) {
+                e.vbind.push(s);
+            }
+        }
+    }
+
+    /// At the preheader of loop `key` (pass B): a flag "checked in this run" for each vector guard the loop keeps
+    /// invariant (`LoopInfo::guards`) that no enclosing loop already owns. Returns the `vcache` mark to restore.
+    fn vbind_enter(&mut self, key: usize) -> usize {
+        let mark = self.vcache.len();
+        if self.mode == Mode::Analyze || self.it.fast_off("vbindhoist") {
+            return mark;
+        }
+        let any = super::kinds::mutant(self.it, "vbindany");
+        let Some(slots) = self.info.get(&key).map(|l| l.guards(any).collect::<Vec<_>>()) else { return mark };
+        for slot in slots {
+            if self.vcache.iter().any(|(s, _)| *s == slot) {
+                continue;
+            }
+            let var = self.b.declare_var(types::I64);
+            let zero = self.b.ins().iconst(types::I64, 0);
+            self.b.def_var(var, zero);
+            self.vcache.push((slot, var));
+        }
+        mark
+    }
+
+    /// A pure inline's guard on the vector in `slot` (`rt::vec_bind_ok`: the unit leaves when the walker would convert
+    /// it at the call). Inside a loop whose run cannot change the vector (`vbind_enter`) only the first guard of the run
+    /// calls the helper, at the place and with the exit it always had; the later ones would compute the same value.
+    pub(super) fn vec_guard(&mut self, slot: usize) {
+        if self.mode == Mode::Analyze {
+            for (_, l) in &mut self.active {
+                if !l.vbind.contains(&slot) {
+                    l.vbind.push(slot);
+                }
+            }
+        }
+        let Some(var) = self.vcache.iter().rev().find(|(s, _)| *s == slot).map(|(_, v)| *v) else {
+            let s = self.b.ins().iconst(types::I64, slot as i64);
+            self.call("vec_bind_ok", rt::vec_bind_ok as *const () as usize, &[s], false, true);
+            return;
+        };
+        let done = self.b.use_var(var);
+        let (check, join) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(done, join, &[], check, &[]);
+        self.b.switch_to_block(check);
+        self.b.seal_block(check);
+        let s = self.b.ins().iconst(types::I64, slot as i64);
+        self.call("vec_bind_ok", rt::vec_bind_ok as *const () as usize, &[s], false, true);
+        let one = self.b.ins().iconst(types::I64, 1);
+        self.b.def_var(var, one);
+        self.b.ins().jump(join, &[]);
+        self.b.switch_to_block(join);
+        self.b.seal_block(join);
+        self.vbindhoist = true;
+    }
+
+    fn loop_rows(&mut self, body: &'static [S], mut once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
         let key = body.as_ptr() as usize;
         match self.mode {
             Mode::Analyze => {
                 self.active.push((key, Default::default()));
                 let r = once(self);
                 if let Some((k, l)) = self.active.pop() {
-                    // only loops with row accesses are of use to pass B
-                    if !l.rows.is_empty() {
-                        self.info.insert(k, l);
+                    // only loops with row accesses or vector guards are of use to pass B
+                    if !l.rows.is_empty() || !l.vbind.is_empty() {
+                        self.record(k, l);
                     }
                 }
                 return r;
