@@ -304,6 +304,12 @@ path = "tests/interpreter_jit_loops_test.rs"
 name = "jit_inline_step"
 path = "tests/interpreter_jit_inline_step_test.rs"
 
+# The interpreter switches of `wj run` on `wj test --interpret` (counters; mutant `switchplumb` is debug-build only):
+#   cargo test --test test_switches
+[[test]]
+name = "test_switches"
+path = "tests/interpreter_test_switches_test.rs"
+
 # Mutation checks of the shared builtin classes (drift gate step `builtin-mutants`; the mutants are debug-build only):
 #   cargo test --test builtin_mutants
 [[test]]
