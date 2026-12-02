@@ -255,9 +255,19 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inlinepure += 1;
                         debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_STEP)");
                     }
+                    if u.plan.vbindhoist {
+                        it.fast.vbindhoist += 1;
+                        debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_STEP)");
+                    }
                     if u.plan.stepinl {
                         it.fast.stepinline += 1;
                         debug(it, site, "inlines a step call (WJ_JIT_INLINE_STEP)");
+                        if u.plan.argexpr {
+                            it.fast.inlargexpr += 1;
+                        }
+                        if u.plan.mutparam {
+                            it.fast.inlmutparam += 1;
+                        }
                     }
                     if u.plan.stmts.iter().any(|r| r.call.is_some()) {
                         debug(it, site, "calls a function unit natively (WJ_JIT_INLINE_STEP)");

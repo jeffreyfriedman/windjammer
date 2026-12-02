@@ -146,12 +146,13 @@ impl Reg {
 /// only, right after the statement is compiled: `f` is the module function the closure compiler resolved for this
 /// call (its registered site, `Reg::call`: a local of that name in scope makes it a call of the local, which is never
 /// registered; mutant `inlshadow` looks the name up in the module instead), the callee is a plain function without
-/// a return value, type parameters, decorators or `self`, every parameter is a name, and every argument is a name or
-/// a literal. What its body does is decided when it is lowered: every statement must be machine code (a `return`, a
-/// call, recursion included, or a closure-run statement refuses the inlining, `inline_step.rs`).
+/// a return value, type parameters, decorators or `self`, every parameter is a name, and no argument is labelled.
+/// How each argument binds and what the body does are decided when it is lowered: an argument must bind as the walker
+/// binds it, and every statement must be machine code (a `return`, a call, recursion included, or a closure-run
+/// statement refuses the inlining, `inline_step.rs`).
 pub(super) fn note_step_call(cx: &super::compile::Cx, s: S) {
     let Statement::Expression { expr: e @ Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. }, .. } = s else { return };
-    if arguments.iter().any(|(l, a)| l.is_some() || !matches!(a, Expression::Identifier { .. } | Expression::Literal { .. })) {
+    if arguments.iter().any(|(l, _)| l.is_some()) {
         return;
     }
     let f = match cx.reg.call(e) {
