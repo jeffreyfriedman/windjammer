@@ -153,6 +153,9 @@ impl<'ast> CodeGenerator<'ast> {
             true
         } else if borrows_captures {
             false
+        } else if captured.iter().any(|n| self.reads_through_mut_scalar_param(n) && self.read_after_current_statement(n)) {
+            // moving a `&mut` scalar parameter into the closure takes it from the reads after it (E0382)
+            false
         } else {
             // CLOS-MOVE-CAPTURE from liveness: in a non-escaping slot, a captured non-Copy binding
             // read after this statement stays with its owner, so the closure borrows (`move` is E0382).

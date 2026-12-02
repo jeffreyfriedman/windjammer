@@ -1879,8 +1879,8 @@ impl<'ast> CodeGenerator<'ast> {
         {
             kind = CoercionKind::ToOwnedString;
         }
-        // P3.402: Copy literals (incl. char) must pass by value — never Borrow→`&'.'`.
-        if matches!(kind, CoercionKind::Borrow | CoercionKind::MutBorrow)
+        // P3.402: Copy literals (incl. char) must pass by value — never Borrow→`&'.'` (a `&mut` formal takes a temporary).
+        if matches!(kind, CoercionKind::Borrow)
             && crate::codegen::rust::call_site_borrow::expression_is_copy_literal(arg_expr)
         {
             kind = CoercionKind::Identity;
@@ -2138,9 +2138,7 @@ impl<'ast> CodeGenerator<'ast> {
             if let Expression::Identifier { name, .. } = arg_expr {
                 if self.identifier_already_mut_ref(name) {
                     kind = CoercionKind::Identity;
-                    if let Some(bare) = prepared_arg.strip_prefix("&mut ") {
-                        prepared_arg = bare.to_string();
-                    }
+                    prepared_arg = self.bare_mut_ref_arg(arg_expr, prepared_arg);
                 }
             }
         }
@@ -2624,9 +2622,7 @@ impl<'ast> CodeGenerator<'ast> {
             user_arg_count,
             Some(&sig),
         ) && !self.ir_sig_arg_expects_shared_borrow(&sig, arg_index)
-            && crate::codegen::rust::expression_utilities::arg_supports_mut_borrow_coercion(
-                arg_expr,
-            )
+            && self.arg_fills_mut_slot(arg_expr, &sig, arg_index)
             && !coerced.starts_with("&mut ")
         {
             crate::codegen::rust::expression_utilities::apply_mut_borrow_coercion(
@@ -3681,6 +3677,7 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             }
         ) && coerced.starts_with('&')
+            && !coerced.starts_with("&mut ")
             && coerced.ends_with(".to_string()")
             && (crate::codegen::rust::string_utilities::call_site_param_expects_owned_string(
                 &sig, arg_index,
@@ -5491,9 +5488,7 @@ impl<'ast> CodeGenerator<'ast> {
         if (!has_ownership_collision || wants_mut)
             && wants_mut
             && !coerced.starts_with("&mut ")
-            && crate::codegen::rust::expression_utilities::arg_supports_mut_borrow_coercion(
-                arg_expr,
-            )
+            && self.arg_fills_mut_slot(arg_expr, &sig, arg_index)
         {
             // Already-emitted `&mut T` / `&T` bindings reborrow by value of the binding.
             let already_ref_binding = matches!(
@@ -5945,6 +5940,7 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             }
         ) && coerced.starts_with('&')
+            && !coerced.starts_with("&mut ")
             && coerced.ends_with(".to_string()")
             && (crate::codegen::rust::call_signature_resolution::is_type_qualified_associated_call(
                 callee_name,
@@ -8418,13 +8414,10 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                 }
-                // String literals are never `&mut` lvalues.
-                if crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
-                    return;
-                }
                 if coerced.starts_with("&mut ") {
                     return;
                 }
+                Self::own_string_literal_text(arg_expr, coerced);
                 // Mut borrow needs an lvalue — never `&mut binding.clone()`.
                 // Auto-clone may have fired for reuse before demotion to `&mut Vec`.
                 crate::codegen::rust::expression_utilities::apply_mut_borrow_prefix(coerced);

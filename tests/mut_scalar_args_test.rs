@@ -1,0 +1,249 @@
+//! Arguments of a scalar or string parameter the callee writes (SPEC-OWN-004): a place argument (local, struct field,
+//! vec element) is the caller's and is written through; a literal, constant or expression argument is a value whose
+//! writes stay in the callee. Every case is built, compiled by rustc, run, and compared with the tree walker.
+
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+use std::path::Path;
+use std::process::Command;
+
+const WJ: &str = env!("CARGO_BIN_EXE_wj");
+
+fn walker(p: &Path) -> Result<String, String> {
+    let o = Command::new(WJ).args(["run", "--interpret", "--no-lint", "--engine", "walker"]).arg(p).stdin(std::process::Stdio::null()).output().unwrap();
+    if !o.status.success() {
+        return Err(format!("walker: {}", String::from_utf8_lossy(&o.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).into())
+}
+
+fn compiled(p: &Path, scratch: &Scratch) -> Result<String, String> {
+    let out = scratch.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let b = Command::new(WJ).args(["build", "--no-cargo", "--no-lint", "-o"]).arg(&out).arg(p).output().unwrap();
+    if !b.status.success() {
+        return Err(format!("wj build: {}", String::from_utf8_lossy(&b.stderr)));
+    }
+    let rs = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.path()).find(|f| f.extension().is_some_and(|e| e == "rs")).expect("no .rs emitted");
+    let bin = scratch.join("prog");
+    let r = Command::new("rustc").args(["--edition", "2021", "-A", "warnings", "-o"]).arg(&bin).arg(&rs).output().unwrap();
+    if !r.status.success() {
+        return Err(format!("rustc: {}", String::from_utf8_lossy(&r.stderr)));
+    }
+    let run = Command::new(&bin).output().unwrap();
+    Ok(String::from_utf8_lossy(&run.stdout).into())
+}
+
+/// `Some(difference)` unless the compiled program and the walker both print exactly `want`.
+fn mismatch(name: &str, source: &Path, want: &str) -> Option<String> {
+    let scratch = Scratch::new("mutscalar");
+    let w = walker(source);
+    let c = compiled(source, &scratch);
+    let ok = |r: &Result<String, String>| r.as_ref().is_ok_and(|s| s.trim_end() == want);
+    (!ok(&w) || !ok(&c)).then(|| format!("{name}: expected {want:?}\n  walker   {w:?}\n  compiled {c:?}\n"))
+}
+
+const CASES: &[(&str, &str, &str)] = &[
+    (
+        "int: literal, negative literal, expression, call, field, element, loop",
+        r#"
+struct P { x: int, v: Vec<int> }
+fn g(x: int) {
+    x += 10
+    println("${x}")
+}
+fn seven() -> int { 7 }
+fn main() {
+    let mut p = P { x: 1, v: [1, 2, 3] }
+    let mut v = [1, 2, 3]
+    let mut a = 5
+    g(a)
+    g(7)
+    g(-7)
+    g(a + 1)
+    g(seven())
+    g(p.x)
+    g(p.v[1])
+    g(v[0])
+    for i in 0..2 {
+        g(3)
+        g(v[i])
+        g(a)
+    }
+    println("${a} ${p.x} ${p.v[1]} ${v[0]} ${v[1]}")
+}
+"#,
+        "15\n17\n3\n26\n17\n11\n12\n11\n13\n21\n25\n13\n12\n35\n35 11 12 21 12",
+    ),
+    (
+        "a constant is a value",
+        r#"
+const K: int = 4
+const F: f32 = 0.5
+fn g(x: int) {
+    x += 10
+    println("${x}")
+}
+fn h(x: f32) {
+    x = x * 3.0
+    println("${x}")
+}
+fn main() {
+    g(K)
+    h(F)
+}
+"#,
+        "14\n1.5",
+    ),
+    (
+        "f32, bool, string and i32 formals",
+        r#"
+fn f(x: f32, b: bool, s: string, n: i32) {
+    x = x * 2.0 + x
+    b = !b
+    s.push_str("!")
+    n = n + n * 2
+    println("${x} ${b} ${s} ${n}")
+}
+fn main() {
+    let mut x: f32 = 1.5
+    let mut b = true
+    let mut s = "a"
+    let mut n: i32 = 2
+    f(x, b, s, n)
+    f(1.5, true, "lit", 3)
+    f(-1.5, false, "lit", -3)
+    f(x + 1.0, !b, s + "z", n + 1)
+    println("${x} ${b} ${s} ${n}")
+}
+"#,
+        "4.5 false a! 6\n4.5 false lit! 9\n-4.5 true lit! -9\n16.5 false a!z! 21\n4.5 false a! 6",
+    ),
+    (
+        "method receivers and associated functions",
+        r#"
+struct P { x: int }
+impl P {
+    fn m(self, d: int) {
+        d += self.x
+        self.x = d
+    }
+    fn s(self, t: string, d: f32, b: bool) {
+        t.push_str("!")
+        d += 1.0
+        b = !b
+        println("${t} ${d} ${b} ${self.x}")
+    }
+    fn make(n: int) -> P {
+        n += 1
+        P { x: n }
+    }
+}
+fn main() {
+    let mut p = P { x: 1 }
+    let mut v = [1, 2, 3]
+    let mut d = 2
+    p.m(d)
+    p.m(3)
+    p.m(-3)
+    p.m(d + 1)
+    p.m(v[2])
+    for i in 0..2 { p.m(1) }
+    let q = P.make(4)
+    let mut t = "s"
+    let mut e: f32 = 1.0
+    let mut b = true
+    p.s(t, e, b)
+    p.s("lit", 2.0, false)
+    p.s("lit" + "z", -2.0, !b)
+    println("${p.x} ${v[2]} ${d} ${q.x} ${t} ${e} ${b}")
+}
+"#,
+        "s! 2 false 12\nlit! 3 true 12\nlitz! -1 false 12\n12 10 3 5 s! 2 false",
+    ),
+    (
+        "reads of the written parameter in the callee, and passing it on",
+        r#"
+fn g(x: int) { x += 10 }
+fn h(x: int) -> int { x * 2 }
+fn f(x: int, y: int) {
+    x += y
+    y *= 2
+    let mut arr = [0, 0, 0, 0, 0, 0, 0, 0]
+    arr[x] = y
+    g(x)
+    g(y + 1)
+    g(2)
+    x = h(x + 1)
+    if x > 10 && y != 3 { println("big") }
+    println("${x} ${-x} ${arr[3]} ${x.min(y)} ${y.max(x)} ${x as f64} ${(x + 1).abs()}")
+}
+fn main() {
+    let mut a = 1
+    let mut b = 2
+    f(a, b)
+    f(1, 2)
+    println("${a} ${b}")
+}
+"#,
+        "big\n28 -28 4 4 28 28 29\nbig\n28 -28 4 4 28 28 29\n28 4",
+    ),
+    (
+        "a binding of the parameter's name is another variable",
+        r#"
+fn g(x: int, v: Vec<int>) {
+    x += 1
+    let r: int = v.map(|k| k + x).sum()
+    let ok = v.any(|x| x > 2)
+    println("${r} ${ok}")
+    for x in v { println("${x}") }
+    match Some(4) {
+        Some(x) => println("${x}"),
+        None => println("none"),
+    }
+    if let Some(x) = Some(9) { println("${x}") }
+    println("${x}")
+}
+fn f(x: int) {
+    x += 1
+    let x = 100
+    println("${x}")
+}
+fn main() {
+    let mut a = 1
+    let mut v = [1, 2, 3]
+    g(a, v)
+    g(5, v)
+    f(a)
+    f(3)
+    println("${a}")
+}
+"#,
+        "12 true\n1\n2\n3\n4\n9\n2\n24 true\n1\n2\n3\n4\n9\n6\n100\n100\n3",
+    ),
+];
+
+#[test]
+fn written_scalar_parameters_take_places_and_values_as_the_walker_does() {
+    let scratch = Scratch::new("mutscalar_src");
+    let bad: Vec<String> = CASES
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (name, source, want))| {
+            let p = scratch.join(&format!("case{i}.wj"));
+            std::fs::write(&p, source).unwrap();
+            mismatch(name, &p, want)
+        })
+        .collect();
+    assert!(bad.is_empty(), "{} of {} cases differ:\n{}", bad.len(), CASES.len(), bad.join("\n"));
+}
+
+#[test]
+fn the_engine_parity_program_compiles_and_prints_what_the_walker_prints() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity/step_inline_mutscalar.wj");
+    let want = walker(&p).unwrap();
+    assert!(!want.trim().is_empty());
+    let bad = mismatch("step_inline_mutscalar.wj", &p, want.trim_end());
+    assert!(bad.is_none(), "{}", bad.unwrap());
+}

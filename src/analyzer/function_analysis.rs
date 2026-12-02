@@ -565,7 +565,7 @@ impl<'ast> Analyzer<'ast> {
             for param in &func.parameters {
                 let live_body = Self::param_live_body(&param.name, &func.body);
                 let body = &*live_body;
-                if mutated_parameters.contains(&param.name)
+                if mutated_parameters.contains(&param.name) && !self.is_copy_type(&param.type_) // storing a Copy value copies it (SPEC-OWN-004)
                     && (self.is_stored(&param.name, body, registry)
                         || self.is_stored_requiring_owned(
                             &param.name,
