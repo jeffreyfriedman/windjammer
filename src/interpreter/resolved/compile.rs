@@ -341,6 +341,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
         #[cfg(feature = "jit")]
         jit: std::cell::OnceCell::new(),
         body,
+        unit_reg: cx.record_all.then(|| Rc::downgrade(&cx.reg)),
     })
 }
 
@@ -454,6 +455,9 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
     let Some((last, init)) = list.split_last() else { return Some((Vec::new(), None)) };
     let mut steps = Vec::with_capacity(init.len());
     for s in init {
+        if cx.loop_depth > 0 && cx.it.jit_inline_step {
+            osr::note_step_call(cx, s);
+        }
         match if guards { guard(cx, s) } else { None } {
             Some(g) => steps.push(g),
             None => {
@@ -466,6 +470,9 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
         }
     }
     let init = steps;
+    if cx.loop_depth > 0 && cx.it.jit_inline_step {
+        osr::note_step_call(cx, last);
+    }
     let tail = match last {
         Statement::Expression { expr: e, .. } if !cx.boxed_ident(e) => match expr::expr(cx, e) {
             Some(X::I(i, t)) => Tail::Int(i, t),
@@ -806,7 +813,13 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
         Statement::While { condition, body, label, .. } => {
             let site = Rc::new(OsrSite::new(s, cx.all_locals(), Rc::downgrade(&cx.reg)));
             let c = expr::cond(cx, condition, "while", false)?;
+            let list: &'static [S] = body;
             let body = cx.in_loop(|cx| block(cx, body))?;
+            // the deferral rule (`WJ_JIT_INLINE_STEP`): a loop calling a function machine code may inline is tried
+            // at its first iteration, so the callee's own loops never get hot and compile first
+            if cx.it.jit_inline_step && cx.reg.has_step_call(list) {
+                site.prime(cx.it);
+            }
             let label: Option<&'static str> = label.as_deref();
             Box::new(move |it, b| {
                 // a machine-code run that stopped at the head is not retried before the condition

@@ -205,7 +205,8 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
         return None;
     }
     let reg = site.reg.upgrade()?;
-    let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site))).clone();
+    let step = it.jit_inline_step.then_some(&*reg);
+    let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site, step))).clone();
     // the classification a unit was compiled for, checked in place (no class is built on the way in)
     let found = site.units.borrow().list.iter().find(|e| sig_is(it, b, &reg, &refs, counter, &e.sig)).map(|e| e.unit.clone());
     let unit = match found {
@@ -234,6 +235,10 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     if u.plan.inlines {
                         it.fast.inline += 1;
                         debug(it, site, "inlines method calls");
+                    }
+                    if u.plan.stepinl {
+                        it.fast.stepinline += 1;
+                        debug(it, site, "inlines a step call (WJ_JIT_INLINE_STEP)");
                     }
                     debug(it, site, "compiled");
                     Some(Rc::new(u))
@@ -330,6 +335,18 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.mapleanins += ctx.lean_inss as u64;
     it.fast.mapleantyped += ctx.lean_typed as u64;
     let e = &unit.plan.exits[exit];
+    // left an inlined call after it changed state (`inline_step.rs`): resuming inside the callee is stage 3
+    let raised = if e.poison {
+        // the error is the call statement's (the exit resumes after it)
+        if let Some(call) = e.path.last().and_then(|l| l.idx.checked_sub(1).and_then(|i| l.list.get(i))) {
+            it.mark(loc(call));
+        }
+        Some(crate::interpreter::error::semantic(
+            "internal: WJ_JIT_INLINE_STEP: machine code left an inlined call after it changed state (resuming inside the callee is stage 3); run without the switch",
+        ))
+    } else {
+        raised
+    };
     for sp in e.spills.iter().filter(|sp| sp.slot != NO_SLOT && !e.after) {
         write(it, b + sp.slot, reg.kind(sp.slot), value(buf[sp.buf], sp.ty), sp.fresh);
     }
@@ -456,12 +473,15 @@ fn classify_is(v: &Value, kind: Option<SlotKind>, c: &Class) -> bool {
 }
 
 /// The locals the loop names (its own `let`s shadow them inside; that is resolved when lowering).
-fn collect(site: &OsrSite) -> Vec<(&'static str, usize)> {
+fn collect(site: &OsrSite, step: Option<&Reg>) -> Vec<(&'static str, usize)> {
     if site.body.is_some() {
         return site.names.clone(); // a function unit's locals at entry are its parameters
     }
     let mut names = Vec::new();
     stmt_names(site.stmt, &mut names);
+    if let Some(reg) = step {
+        step_args(site.stmt, reg, &mut names); // `WJ_JIT_INLINE_STEP`: the arguments of the calls it may inline
+    }
     let mut out: Vec<(&'static str, usize)> = Vec::new();
     for n in names {
         if let (Some(s), false) = (site.slot_of(n), out.iter().any(|(m, _)| *m == n)) {
@@ -491,6 +511,18 @@ fn stmt_names(s: S, out: &mut Vec<&'static str>) {
             expr_names(value, out);
             arms.iter().for_each(|a| expr_names(a.body, out));
         }
+        _ => {}
+    }
+}
+
+/// The argument names of the step calls (`Reg::step_callee`, `inline_step.rs`) in `s`'s blocks.
+fn step_args(s: S, reg: &Reg, out: &mut Vec<&'static str>) {
+    match s {
+        Statement::Expression { expr: Expression::Call { arguments, .. }, .. } if reg.step_callee(s).is_some() => {
+            arguments.iter().for_each(|(_, a)| expr_names(a, out));
+        }
+        Statement::If { then_block, else_block, .. } => then_block.iter().chain(else_block.iter().flatten()).for_each(|s| step_args(s, reg, out)),
+        Statement::While { body, .. } | Statement::For { body, .. } => body.iter().for_each(|s| step_args(s, reg, out)),
         _ => {}
     }
 }

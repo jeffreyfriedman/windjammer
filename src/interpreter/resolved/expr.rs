@@ -538,7 +538,7 @@ fn call(cx: &mut Cx, function: E, arguments: &'static [(Option<String>, E)], loc
 }
 
 /// `Vec<f64>`, `Vec<float>`, `Vec<int>` and the other integer widths: the parameter types `retag_arg` serves.
-fn vec_retag(t: &Type) -> Option<Retag> {
+pub(crate) fn vec_retag(t: &Type) -> Option<Retag> {
     let inner = match t {
         Type::Vec(inner) => &**inner,
         Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => &args[0],
