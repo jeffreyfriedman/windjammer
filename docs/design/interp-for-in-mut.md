@@ -1,10 +1,13 @@
 ---
-status: proposal
+status: current
 last_verified: 7fe0d7554
 ---
 # Writing loops in machine code: `for p in mut v` as an index loop over element rows
 
-> **Proposal: not implemented. Measured first.** How the interpreter should run the writing loop of
+> **Stage 1 implemented behind a default-off switch** (`wj run --for-mut-lower`, `WJ_FOR_MUT_LOWER=1`;
+> `src/interpreter/resolved/formut.rs`, soundness note [interp-soundness/for-mut-lower.md](interp-soundness/for-mut-lower.md)):
+> field-path bodies over a local or parameter place whose operations cannot fail; anything else keeps the
+> write-back loop. Measured first. How the interpreter should run the writing loop of
 > [ADR-0049](../adr/0049-for-loop-writes-and-copies.md) directly, what it buys on the `ecsf32` scaling kernel, and
 > what it needs from the resolved engine and the row views. File references are to `7fe0d7554`.
 

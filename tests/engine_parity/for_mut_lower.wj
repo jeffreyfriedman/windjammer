@@ -1,0 +1,160 @@
+// Writing loops (`for p in mut v`, ADR-0049) whose body uses `p` only through float field paths: with
+// `--for-mut-lower` the resolved engine runs them as index loops over the element rows (resolved/formut.rs). Shapes:
+// a parameter and an annotated local, `&mut Vec` and `Vec` parameters, nested struct fields, f32 and f64, every
+// accepted operator, an empty and a one-element vector, a nested pair (only the inner loop is
+// accepted), elements that share one struct, and a loop run often enough to enter machine code. Output is
+// the walker's (the write-back loop) bit for bit.
+struct V2 {
+    x: f32,
+    y: f32,
+}
+
+struct Ent {
+    pos: V2,
+    vel: V2,
+    hp: f32,
+    id: int,
+}
+
+struct D {
+    a: f64,
+    b: f64,
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x}")
+}
+
+fn make(n: int) -> Vec<Ent> {
+    let mut v: Vec<Ent> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let px = (i % 13) as f32
+        let vx = ((i % 7) as f32) * 0.25 - 0.75
+        v.push(Ent { pos: V2 { x: px, y: px * 0.5 }, vel: V2 { x: vx, y: 0.5 - vx }, hp: 100.0, id: i })
+        i += 1
+    }
+    v
+}
+
+fn sum(v: Vec<Ent>) -> f32 {
+    let mut s: f32 = 0.0
+    for p in v {
+        s += p.pos.x + p.pos.y * 0.5 + p.hp + p.vel.x - p.vel.y
+    }
+    s
+}
+
+fn integrate(v: Vec<Ent>, dt: f32) {
+    for p in mut v {
+        p.pos.x += p.vel.x * dt
+        p.pos.y += p.vel.y * dt
+    }
+}
+
+fn shape(v: &mut Vec<Ent>, k: f32) {
+    for e in mut v {
+        e.hp = e.hp * 0.75 - k
+        e.vel.x = -e.vel.x
+        e.vel.y -= 0.125 * k
+        e.pos.x *= 1.5
+        e.pos.y = e.pos.x + (e.vel.y - e.hp) * 0.25
+    }
+}
+
+fn scale(ds: Vec<D>, f: f64) {
+    for d in mut ds {
+        d.a = d.a * f + d.b
+        d.b -= d.a * 0.5
+    }
+}
+
+// a nested pair: the outer loop holds a loop (kept as the write-back loop), the inner one is accepted on its own
+fn nested(v: Vec<Ent>, w: Vec<D>) {
+    for p in mut v {
+        p.hp -= 1.0
+        for d in mut w {
+            d.b = d.b * 0.5 + d.a
+        }
+    }
+}
+
+fn main() {
+    let mut v = make(30)
+    let mut f = 0
+    while f < 40 {
+        integrate(v, 0.0625)
+        f += 1
+    }
+    show("integrate", sum(v))
+    shape(v, 2.0)
+    show("shape", sum(v))
+    for p in v {
+        if p.id % 10 == 3 {
+            show("  e${p.id}", p.pos.x + p.pos.y + p.vel.x + p.vel.y + p.hp)
+        }
+    }
+
+    let mut none: Vec<Ent> = Vec::new()
+    integrate(none, 1.0)
+    shape(none, 1.0)
+    println("empty ${none.len()}")
+
+    let mut one: Vec<Ent> = make(1)
+    integrate(one, 0.5)
+    shape(one, 3.0)
+    show("one", sum(one))
+
+    let mut ds: Vec<D> = Vec::new()
+    let mut i = 0
+    while i < 9 {
+        ds.push(D { a: i as f64 * 0.1, b: 1.0 - i as f64 })
+        i += 1
+    }
+    let mut r = 0
+    while r < 5 {
+        scale(ds, 1.25)
+        r += 1
+    }
+    let mut t = 0.0
+    for d in ds {
+        t += d.a + d.b
+    }
+    println("f64 ${t}")
+
+    // an annotated local
+    let mut w: Vec<Ent> = make(5)
+    let half: f32 = 0.5
+    for q in mut w {
+        q.hp -= q.pos.x * half
+    }
+    show("local", sum(w))
+
+    // elements built from one struct, one nested struct in two fields: a write reaches one field of one element
+    let base = V2 { x: 2.0, y: 3.0 }
+    let same = Ent { pos: base, vel: base, hp: 7.0, id: 0 }
+    let mut sh: Vec<Ent> = Vec::new()
+    let mut k = 0
+    while k < 4 {
+        sh.push(same)
+        k += 1
+    }
+    integrate(sh, 0.5)
+    for q in mut sh {
+        q.pos.x -= q.vel.y
+        q.vel.x = q.vel.x * 2.0
+    }
+    show("shared", sum(sh))
+    show("base", base.x + base.y + same.pos.x + same.vel.x + same.hp)
+    for q in sh {
+        show("  s", q.pos.x + q.pos.y * 3.0 + q.vel.x * 5.0 + q.vel.y * 7.0)
+    }
+
+    nested(w, ds)
+    show("nested", sum(w))
+    let mut u = 0.0
+    for d in ds {
+        u += d.a - d.b
+    }
+    println("nested-f64 ${u}")
+}
