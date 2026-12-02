@@ -64,13 +64,13 @@ graph and is iterated to a fixed point across functions.
 **Example.** `fn add(b: Bag, s: string) { b.items.push(s) }` emits `b: &mut Bag, s: String`.
 **Status.** Conforms for same-file callees; cross-file needs the converged registry (D-OWNERS-OWN, ratchet residue 4).
 
-### OWN-LOOP-WRITE
-**Rule.** A `for` binding that is assigned, or whose field or element is assigned (`for mut q in qs { q.xs[0] = 9 }`,
-`for mut row in grid { row[0] = 7 }`), writes through to the element: the loop iterates the collection mutably. The
-assignment's root is resolved to the binding it names, so a body `let q = ..` that shadows the loop variable does
-not count. The `mut` on the loop variable is required (ADR-0002, WJ0051).
-**Example.** `for mut row in grid { row[0] = 7 }` emits `for row in &mut grid { row[0] = 7; }`.
-**Status.** Conforms (IR fact `IrFunction::write_through_loops`).
+### OWN-WRITING-LOOP
+**Rule.** Only `for p in mut v` (ADR-0049) iterates a collection mutably: it emits `for p in &mut v`, and a
+parameter `v` (or the root of a place `v.items`) becomes `&mut T`. Nothing is inferred from the body. A by-value loop that changes its variable over a place is WJ0208; over an owned value
+(`v.clone()`, a call, a range) it changes a copy. The former rule that inferred `&mut` iteration from writes in the
+body is retired.
+**Example.** `for row in mut grid { row[0] = 7 }` emits `for row in &mut grid { row[0] = 7; }`.
+**Status.** Conforms.
 
 ### OWN-MUT-ANALYZER
 Implementation seed: the analyzer's `mutated_parameters` set is replayed as a `&mut` constraint. Not a language

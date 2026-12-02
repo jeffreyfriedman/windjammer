@@ -130,7 +130,7 @@ impl Flatten {
                 let (start, end) = (self.expr(start, &mut pre), self.expr(end, &mut pre));
                 PStmt::ForRange { var, start, end, inclusive, body: self.stmts(body) }
             }
-            PStmt::ForIn { pat, iter, body } => PStmt::ForIn { pat, iter: self.expr(iter, &mut pre), body: self.stmts(body) },
+            PStmt::ForIn { pat, iter, body, by_mut } => PStmt::ForIn { pat, iter: self.expr(iter, &mut pre), body: self.stmts(body), by_mut },
             PStmt::Match { scrutinee, arms } => {
                 let scrutinee = self.expr(scrutinee, &mut pre);
                 PStmt::Match { scrutinee, arms: self.arms(arms, Sink::Discard) }

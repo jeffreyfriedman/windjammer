@@ -237,7 +237,8 @@ impl<'a> Ctx<'a> {
                 }
                 _ => self.starts(f, kind, me, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]),
             },
-            Unary { .. } => self.starts(f, kind, me, &["-", "!", "*", "&"]),
+            // `mut v` is the writing loop's iterable (ADR-0049), a `&mut` of the whole collection
+            Unary { .. } => self.starts(f, kind, me, &["-", "!", "*", "&", "mut"]),
             Closure { .. } => self.starts(f, kind, me, &["|", "move"]),
             Tuple { .. } => {
                 self.starts(f, kind, me, &["("]);
@@ -399,13 +400,16 @@ impl<'a> Ctx<'a> {
         let want = kind;
         let res = std::panic::catch_unwind(move || {
             // Parse the slice as the only statement of a function body (no public expression entry
-            // point exists, and none is needed): it must be exactly one expression statement.
-            let wrapped = format!("fn __t() {{\n{text}\n}}\n");
+            // point exists, and none is needed): it must be exactly one expression statement. `mut v` is only an
+            // expression as a writing loop's iterable (ADR-0049), so it is parsed as one.
+            let writing = text.starts_with("mut ");
+            let wrapped = if writing { format!("fn __t() {{\nfor __x in {text} {{}}\n}}\n") } else { format!("fn __t() {{\n{text}\n}}\n") };
             let tokens = Lexer::new(&wrapped).tokenize_with_locations();
             let mut p = Parser::new_with_source(tokens, String::new(), wrapped);
             p.parse().map(|prog| match prog.items.first() {
                 Some(Item::Function { decl, .. }) if decl.body.len() == 1 => match decl.body[0] {
-                    Statement::Expression { expr, .. } => Some((expr_kind(expr), true)),
+                    Statement::Expression { expr, .. } if !writing => Some((expr_kind(expr), true)),
+                    Statement::For { iterable, .. } if writing => Some((expr_kind(iterable), true)),
                     _ => None,
                 },
                 Some(Item::Function { decl, .. }) if decl.body.len() > 1 => Some(("<several statements>", false)),

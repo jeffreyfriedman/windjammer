@@ -2,7 +2,7 @@
 // while the later `let row = 0` is a new binding of the body and writes nothing back (compiled: `flat` is 3 5).
 fn main() {
     let mut flat = [[1, 2], [3, 4]]
-    for mut row in flat {
+    for row in mut flat {
         row[1] += 1
         let row = 0
         println("${row}")

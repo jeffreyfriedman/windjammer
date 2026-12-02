@@ -28,7 +28,7 @@ fn make(n: int) -> Vec<Entity> {
 }
 
 fn integrate(v: Vec<Entity>, dt: f32) {
-    for mut p in v {
+    for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
     }

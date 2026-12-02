@@ -361,6 +361,21 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects a by-value loop variable that changes a copy of a collection element (WJ0208) and names both ways out"
+polarity = "negative"
+files = { "m.wj" = "struct P {\n    x: int,\n}\n\nfn main() {\n    let ps = [P { x: 1 }]\n    for mut p in ps {\n        p.x = 2\n    }\n    println(\"${ps.len()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0208\"", "for p in mut ps", "ps.clone()"]
+
+[[case]]
+name = "check accepts a writing loop and a loop over a copy (WJ0208)"
+polarity = "positive"
+files = { "m.wj" = "struct P {\n    x: int,\n}\n\nfn main() {\n    let mut ps = [P { x: 1 }]\n    for p in mut ps {\n        p.x = 2\n    }\n    for mut p in ps.clone() {\n        p.x = 3\n    }\n    println(\"${ps[0].x}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check rejects an implementation that changes self under a trait's &self (WJ0203) and names the trait's declaration"
 polarity = "negative"
 files = { "m.wj" = "pub trait Backend {\n    fn run(&self, n: int) -> int\n}\n\nstruct Gpu {\n    calls: int,\n}\n\nimpl Backend for Gpu {\n    fn run(self, n: int) -> int {\n        self.calls = self.calls + 1\n        n * 2\n    }\n}\n\nfn main() {\n    let mut g = Gpu { calls: 0 }\n    println(\"${g.run(3)} ${g.calls}\")\n}\n" }

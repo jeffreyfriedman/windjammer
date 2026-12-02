@@ -162,4 +162,33 @@ impl<'m> Js<'m> {
         self.line("}");
         Ok(true)
     }
+
+    /// ADR-0049 `for p in mut v`: `p` is a cell on `v[k]` (value-represented elements) or the shared element object
+    /// (structs, collections), whose whole-value writes replace it in place.
+    pub fn for_in_writing(&mut self, pat: &PPat, iter: &PExpr, body: &[PStmt]) -> PResult<()> {
+        let PPat::Bind { name: var, .. } = pat else { return self.unsupported("a writing loop with a destructuring pattern") };
+        let Ty::Vec(elem) = &iter.ty else { return self.unsupported("a writing loop over a non-Vec") };
+        let cell = self.cell_ty(elem);
+        let (src, k) = (self.fresh("s"), self.fresh("k"));
+        let r = self.expr(iter)?;
+        let prefix = self.loop_label_prefix("for");
+        self.line(&format!("const {src} = {r};"));
+        self.line(&format!("{prefix}for (let {k} = 0; {k} < {src}.length; {k}++) {{"));
+        self.ind += 1;
+        let n = ident(var);
+        if cell {
+            self.line(&format!("const {n} = $cellOf({src}, {k});"));
+            self.cells.insert(var.clone());
+        } else {
+            self.line(&format!("const {n} = {src}[{k}];"));
+            self.obj_aliases.insert(var.clone());
+        }
+        let out = self.stmts(body);
+        self.cells.remove(var);
+        self.obj_aliases.remove(var);
+        out?;
+        self.ind -= 1;
+        self.line("}");
+        Ok(())
+    }
 }

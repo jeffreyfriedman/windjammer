@@ -82,7 +82,7 @@ pub struct Tactics {
 
 impl Tactics {
     pub fn cleanup(self, current_time: f32) {
-        for squad in self.squads {
+        for squad in mut self.squads {
             squad.clear_old_messages(current_time, 10.0)
         }
     }
@@ -206,7 +206,7 @@ pub struct Tactics {
 
 impl Tactics {
     pub fn broadcast(self, msg: string, sender_id: i32) {
-        for squad in self.squads {
+        for squad in mut self.squads {
             if squad.id != sender_id {
                 squad.send_message(msg)
             }
@@ -511,7 +511,7 @@ pub struct QuerySystem {
 
 impl QuerySystem {
     pub fn update_positions(self) {
-        for entity in self.entities {
+        for entity in mut self.entities {
             entity.transform.x = entity.transform.x + 1.0
             entity.transform.y = entity.transform.y + 1.0
         }

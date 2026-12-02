@@ -104,6 +104,44 @@ Output:
 abc0120a1b2c
 ```
 
+**SPEC-STMT-012** `for p in mut v { body }` is the writing loop (ADR-0049): `v` is a variable, a field or an element (a place), `p` names each element of `v` in turn, and every change to `p` (an assignment to it, to a field or an element of it, a method that changes it, passing it where the callee changes it) changes that element of `v`. The variable takes no `mut` of its own (`for mut p in mut v` is a parse error), and `v` must be changeable where the loop stands (a `let mut` local, a field of a changeable value, a parameter the function may change). Inside the loop `v` is held for writing: any other use of `v` in the body is an error (WJ0202); to read or change other elements while looping, loop over the indexes (`for i in 0..v.len()`) and use `v[i]`. `mut` takes only a place: to write while counting, loop over the indexes.
+
+<!-- example: tests/spec/statements/SPEC-STMT-012.wj -->
+```windjammer
+struct Counter {
+    n: int,
+}
+
+fn main() {
+    let mut xs = [1, 2, 3]
+    for x in mut xs { x *= 2 }
+    let mut cs = [Counter { n: 10 }, Counter { n: 0 }]
+    for c in mut cs { c.n += 1 }
+    for mut x in xs.clone() { x += 100 }
+    println("${xs[0]} ${xs[1]} ${xs[2]} | ${cs[0].n} ${cs[1].n}")
+}
+```
+Output:
+```text
+2 4 6 | 11 1
+```
+
+**SPEC-STMT-013** In `for p in v` where `v` is a place, `p` is a copy of each element. A body that changes `p` (any change SPEC-STMT-002 lists) is a compile-time error, WJ0208, the same in `wj check`, `wj build` and `wj run`, for elements of every type, numbers included: the change would be lost when the turn ends. The fixes are `for p in mut v` (change the elements) and `for mut p in v.clone()` (a scratch copy, said out loud). A loop over a range or over a value of its own (a call, `v.clone()`) is not affected: `for mut i in 0..n` may change `i`.
+
+<!-- example: tests/spec/statements/SPEC-STMT-013.wj -->
+```windjammer
+struct Counter {
+    n: int,
+}
+
+fn main() {
+    let mut cs = vec![Counter { n: 10 }]
+    for mut c in cs { c.n += 1 }
+    print("${cs[0].n}")
+}
+```
+`wj check` reports an error containing: `WJ0208: `c` is a copy of an element of `cs`: changing it does not change `cs``
+
 ## return
 
 **SPEC-STMT-006** `return e` leaves the enclosing function with value `e` (`return` alone for `()`). The last expression of the body is an implicit return.

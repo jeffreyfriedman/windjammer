@@ -157,7 +157,7 @@ value-formal fixed point already publishes receiver modes, so the gate can be a 
 
 ### Loop writes, scoped local types, implicit receivers (wt/ownership-9, 2026-11-12)
 
-- OWN-LOOP-WRITE: `IrFunction::write_through_loops` lists the `for` statements whose binding is assigned or written
+- OWN-LOOP-WRITE (retired by ADR-0049, which makes `for p in mut v` the only writing loop): `IrFunction::write_through_loops` lists the `for` statements whose binding is assigned or written
   through a field or element (the assignment root is resolved to its binding in `constraint_gen/loop_writes.rs`).
   `for mut q in qs { q.xs[0] = 9 }` and `for mut row in grid { row[0] = 7 }` now iterate `&mut qs` / `&mut grid`
   (were `&qs`, rustc E0596, and `grid.iter().copied()`, E0277).

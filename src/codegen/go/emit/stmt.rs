@@ -128,7 +128,7 @@ impl<'m> Go<'m> {
             PStmt::Loop { body } => self.looped("for", body, &[])?,
             PStmt::Block(b) => self.block("", b)?,
             PStmt::ForRange { var, start, end, inclusive, body } => self.for_range(var, start, end, *inclusive, body)?,
-            PStmt::ForIn { pat, iter, body } => self.for_in(pat, iter, body)?,
+            PStmt::ForIn { pat, iter, body, by_mut } => self.for_in(pat, iter, body, *by_mut)?,
             PStmt::Match { scrutinee, arms } => self.match_stmt(scrutinee, arms)?,
             PStmt::Labeled { label, stmt } => {
                 self.pending_label = Some(label.clone());
@@ -255,7 +255,7 @@ impl<'m> Go<'m> {
         Ok(())
     }
 
-    fn for_in(&mut self, pat: &PPat, iter: &PExpr, body: &[PStmt]) -> PResult<()> {
+    fn for_in(&mut self, pat: &PPat, iter: &PExpr, body: &[PStmt], by_mut: bool) -> PResult<()> {
         let it = self.expr(iter)?;
         let (item, elem_ty) = (self.fresh("it"), self.elem_ty(&iter.ty)?);
         let (mut conds, mut binds) = (Vec::new(), Vec::new());
@@ -265,7 +265,8 @@ impl<'m> Go<'m> {
             prelude.push(format!("{n} := {e}"));
             prelude.push(format!("_ = {n}"));
         }
-        let by_ref = matches!(&*iter.kind, PK::Method { name, .. } if name == "iter_mut" || name == "values_mut");
+        // ADR-0049 `for p in mut v` (`by_mut`) and the legacy `iter_mut` form both bind a pointer to each element.
+        let by_ref = by_mut || matches!(&*iter.kind, PK::Method { name, .. } if name == "iter_mut" || name == "values_mut");
         match &iter.ty {
             Ty::Map(..) => {
                 let (k, v) = (self.fresh("k"), self.fresh("v"));
@@ -283,7 +284,7 @@ impl<'m> Go<'m> {
                 self.looped(&format!("for _, {k} := range wjSortedKeys({it})"), body, &pre)
             }
             _ if by_ref => {
-                let PPat::Bind { name, .. } = pat else { return self.unsupported("iter_mut with a destructuring pattern") };
+                let PPat::Bind { name, .. } = pat else { return self.unsupported("a writing loop with a destructuring pattern") };
                 let (i, base) = (self.fresh("i"), self.fresh("s"));
                 self.line(&format!("{base} := {it}"));
                 let n = ident(name);
