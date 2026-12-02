@@ -1,0 +1,39 @@
+// Vector arguments the walker converts at the call. `d` takes a vector of untyped float literals as `Vec<f32>`: the
+// inline reads it with the callee's element type. `get` takes a fresh vector of untyped literals on every outer
+// round: the walker retags the caller's vector in place at the first call, so the inline must not read it first
+// (`rt::vec_bind_ok` makes the unit leave and the closure engine make the call; `vecretag` counts every round).
+fn d(v: Vec<f32>, i: int) -> f32 {
+    v[i as usize] - v[i as usize + 1]
+}
+
+fn get(v: Vec<float>, i: int) -> float {
+    v[i as usize]
+}
+
+fn main() {
+    let v = [1.0000001, 1.0, 2.0000002, 2.0]
+    let mut s: f32 = 0.0
+    let mut c = 0
+    while c < 1000 {
+        s += d(v, (c % 2) * 2)
+        c += 1
+    }
+    println("${s}")
+    let mut t = 0.0
+    let mut r = 0
+    while r < 3 {
+        let mut w: Vec<float> = Vec::new()
+        let mut k = 0
+        while k < 100 {
+            w.push(1.5)
+            k += 1
+        }
+        let mut c = 0
+        while c < 1000 {
+            t += get(w, c % 100)
+            c += 1
+        }
+        r += 1
+    }
+    println("${t}")
+}

@@ -251,6 +251,10 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inline += 1;
                         debug(it, site, "inlines method calls");
                     }
+                    if u.plan.pureinl {
+                        it.fast.inlinepure += 1;
+                        debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_STEP)");
+                    }
                     if u.plan.stepinl {
                         it.fast.stepinline += 1;
                         debug(it, site, "inlines a step call (WJ_JIT_INLINE_STEP)");
@@ -321,7 +325,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     for sp in &unit.plan.live_structs {
         load_struct(it, b + sp.slot, reg.kind(sp.slot), sp, &mut buf)?;
     }
-    if unit.plan.inlines && !it.stack_room(INLINE_STACK) {
+    if (unit.plan.inlines || unit.plan.pureinl) && !it.stack_room(INLINE_STACK) {
         return None; // the frames inlined calls stand for might not fit: the closures check
     }
     for (i, x) in init {
