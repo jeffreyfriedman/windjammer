@@ -857,7 +857,7 @@ statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_MUTANT): 
 
 [[promise]]
 id = "wj test --jit-inline-step"
-statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): the same switch as `wj run --jit-inline-step`, applied to every test's interpreter; output is unchanged"
+statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): the same switch as `wj run --jit-inline-step`, applied to every test's interpreter; output is unchanged. The interpreter switches reach the interpreter of `wj run` and of `wj test --interpret` only; doctests (src/doctest/check.rs), the pair-list runner (pair_run), code_mode, hot, the debugger and the repl ignore them"
 
 [[promise]]
 id = "wj run --pair-list"
