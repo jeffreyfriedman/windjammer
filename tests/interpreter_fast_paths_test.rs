@@ -289,15 +289,28 @@ const NON_ITERABLE_NATIVES: &[(&str, &str, &str)] = &[
     ("use std::thread", "thread::spawn(|| 1)", "JoinHandle"),
 ];
 
+/// The loop runs over a generic parameter, so it reaches the interpreter's guard: `wj check` judges a loop only by a
+/// declared type (WJ0210, `tests/for_not_iterable_test.rs`) and never reports a generic parameter, so `require_clean`
+/// passes this program and the native's type is known only at run time. A loop over `let t = Instant::now()` is
+/// stopped by WJ0210 before the interpreter starts and would not exercise the guard at all.
+fn loop_over_native(import: &str, expr: &str) -> String {
+    format!("{import}\n\nfn count<T>(t: T) -> int {{\n    let mut n = 0\n    for x in t {{\n        n += 1\n    }}\n    n\n}}\n\nfn main() {{\n    println(\"${{count({expr})}}\")\n}}\n")
+}
+
+/// The interpreter's error for a `for` over the native `ty` (not the front end's WJ0210, which never runs it).
+fn runtime_not_iterable(err: &str, ty: &str) -> bool {
+    err.contains(&format!("`{ty}` is not iterable")) && !err.contains("WJ0210")
+}
+
 #[test]
 fn a_for_over_a_native_that_is_not_iterable_is_an_error_not_a_crash() {
     for (import, expr, ty) in NON_ITERABLE_NATIVES {
-        let src = format!("{import}\n\nfn main() {{\n    let t = {expr}\n    let mut n = 0\n    for x in t {{\n        n += 1\n    }}\n    println(\"${{n}}\")\n}}\n");
+        let src = loop_over_native(import, expr);
         for engine in ["walker", "resolved"] {
             let (out, err, code) = run_source(&src, engine, None);
             assert!(code.is_some(), "{ty} under {engine}: the process died on a signal (stack overflow)\n{err}");
             assert!(out.is_empty() && code != Some(0), "{ty} under {engine}: the loop ran: {out:?}");
-            assert!(err.contains("not iterable"), "{ty} under {engine}: no `not iterable` error:\n{err}");
+            assert!(runtime_not_iterable(&err, ty), "{ty} under {engine}: no runtime `{ty}` is not iterable error:\n{err}");
         }
     }
 }
@@ -312,13 +325,17 @@ fn a_receiver_is_iterated_by_type() {
     }
 }
 
-/// Mutation self-test (debug builds): sending a non-iterable native back to `to_items` again is the crash.
+/// Mutation self-test (debug builds): sending a non-iterable native back to `to_items` again is the crash. The
+/// unmutated run of the same program must end in the interpreter's error, so the mutant is judged on a program that
+/// reaches `as_iter` (a front-end stop would make the mutant look killed or survived for the wrong reason).
 #[test]
 #[cfg(debug_assertions)]
 fn the_native_iteration_gate_notices_the_old_recursion() {
-    let src = "use std::time::Instant\n\nfn main() {\n    let t = Instant::now()\n    let mut n = 0\n    for x in t {\n        n += 1\n    }\n    println(\"${n}\")\n}\n";
-    let (_, err, code) = run_source(src, "resolved", Some("iternative"));
-    assert!(code.is_none() || !err.contains("not iterable"), "mutant `iternative` survived: {code:?}\n{err}");
+    let src = loop_over_native("use std::time::Instant", "Instant::now()");
+    let (_, err, code) = run_source(&src, "resolved", None);
+    assert!(code.is_some() && runtime_not_iterable(&err, "Instant"), "the program must reach the interpreter's guard: {code:?}\n{err}");
+    let (_, err, code) = run_source(&src, "resolved", Some("iternative"));
+    assert!(code.is_none() || !runtime_not_iterable(&err, "Instant"), "mutant `iternative` survived: {code:?}\n{err}");
 }
 
 // ---- loops that hand their compilation to their function's unit (`OsrSite::defer_to_body`) ----
