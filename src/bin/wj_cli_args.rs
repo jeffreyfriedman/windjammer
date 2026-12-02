@@ -240,6 +240,10 @@ pub enum Commands {
         #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
         jit_mutant: Option<String>,
 
+        /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code
+        #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+        jit_inline_step: bool,
+
         /// Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop
         /// `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still
         /// refuse it
