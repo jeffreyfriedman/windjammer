@@ -577,7 +577,11 @@ impl<'ast> CodeGenerator<'ast> {
                     }
 
                     self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
+                    // The arm's bindings are locals of its body: they shadow a same-named field
+                    // of `self` (`Some(h) => h` is the binding, never `self.h`).
+                    self.local_variable_scopes.push(bound_vars.clone());
                     let body_str = self.generate_expression(arm.body);
+                    self.local_variable_scopes.pop();
 
                     for (var_name, _) in &match_bound_type_entries {
                         self.local_var_types.remove(var_name);
@@ -633,7 +637,10 @@ impl<'ast> CodeGenerator<'ast> {
                     // Add guard if present
                     if let Some(guard) = &arm.guard {
                         output.push_str(" if ");
-                        output.push_str(&self.generate_expression(guard));
+                        self.local_variable_scopes.push(bound_vars.clone());
+                        let guard_str = self.generate_expression(guard);
+                        self.local_variable_scopes.pop();
+                        output.push_str(&guard_str);
                     }
 
                     output.push_str(" => ");
