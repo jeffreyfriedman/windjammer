@@ -1,0 +1,22 @@
+// Shadow stores, condition 1 for a trap: the failing frame's locals are printed, so a local that is never read again
+// (`q`) is still needed at the exit. The division traps at k == 7, after the callee stored into `xs`.
+fn step(xs: Vec<int>, k: int, t: int) {
+    let base = k * 10 + t
+    let q = t - k
+    let mut r = 0
+    while r < 1 {
+        xs[0] = xs[0] + base
+        r += 1
+    }
+    xs[1] = xs[1] + 100 / (k - 7)
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0]
+    let mut i = 0
+    while i < 30 {
+        step(xs, i, i * 3 + 1)
+        println("${xs[0]} ${xs[1]}")
+        i += 1
+    }
+}
