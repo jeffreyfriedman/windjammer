@@ -47,7 +47,30 @@ pub fn type_guard(guard: Guard, recv: &Ty, result: &Ty) -> bool {
         (Guard::ResStr, _) => matches!(result, Ty::Str),
         (Guard::ResResult, _) => matches!(result, Ty::Result(..)),
         (Guard::ResOption, _) => matches!(result, Ty::Option(_)),
+        (Guard::RecvOrd, _) => totally_ordered(recv),
+        (Guard::RecvPartialOrd, _) => partially_ordered(recv),
+        (Guard::RecvSeq, _) => matches!(recv, Ty::Vec(_) | Ty::Iter(_) | Ty::Range(_)),
         _ => false,
+    }
+}
+
+/// A type whose `cmp` is a total order the runtimes compare structurally.
+fn totally_ordered(t: &Ty) -> bool {
+    match t {
+        Ty::Int(_) | Ty::Str | Ty::Char | Ty::Bool | Ty::Unit => true,
+        Ty::Tuple(ts) => ts.iter().all(totally_ordered),
+        Ty::Vec(e) | Ty::Option(e) => totally_ordered(e),
+        _ => false,
+    }
+}
+
+/// A type whose `partial_cmp` the runtimes compute: a float, or a totally ordered type, or a tuple, list or `Option` of such.
+fn partially_ordered(t: &Ty) -> bool {
+    match t {
+        Ty::F64 | Ty::F32 => true,
+        Ty::Tuple(ts) => ts.iter().all(partially_ordered),
+        Ty::Vec(e) | Ty::Option(e) => partially_ordered(e),
+        other => totally_ordered(other),
     }
 }
 

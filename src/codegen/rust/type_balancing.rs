@@ -254,11 +254,11 @@ impl<'ast> CodeGenerator<'ast> {
         // Both classified as f32 but a literal still has `_f64` suffix in generated Rust (inference
         // vs literal codegen mismatch) — cast the literal side down (mesh3d / trading patterns).
         if matches!((lc, rc), (Some(FloatType::F32), Some(FloatType::F32))) {
-            if left_float_lit && left_str.contains("_f64") {
+            if left_float_lit && self.contains_printed(left, crate::ir::safety_type::BaseType::F64) {
                 *left_str = cast_to_f32(left_str, left);
                 return;
             }
-            if right_float_lit && right_str.contains("_f64") {
+            if right_float_lit && self.contains_printed(right, crate::ir::safety_type::BaseType::F64) {
                 *right_str = cast_to_f32(right_str, right);
                 return;
             }
@@ -358,8 +358,8 @@ impl<'ast> CodeGenerator<'ast> {
                     .is_some_and(is_confirmed_float)
                     || matches!(left, Expression::Cast { type_, .. }
                         if matches!(type_, Type::Custom(n) if n == "f32" || n == "f64"))
-                    || left_str.contains("_f32")
-                    || left_str.contains("_f64")
+                    || self.contains_printed(left, crate::ir::safety_type::BaseType::F32)
+                    || self.contains_printed(left, crate::ir::safety_type::BaseType::F64)
                     || left_str.contains(" as f32")
                     || left_str.contains(" as f64");
 
@@ -429,8 +429,8 @@ impl<'ast> CodeGenerator<'ast> {
                     .is_some_and(is_confirmed_float)
                     || matches!(right, Expression::Cast { type_, .. }
                         if matches!(type_, Type::Custom(n) if n == "f32" || n == "f64"))
-                    || right_str.contains("_f32")
-                    || right_str.contains("_f64")
+                    || self.contains_printed(right, crate::ir::safety_type::BaseType::F32)
+                    || self.contains_printed(right, crate::ir::safety_type::BaseType::F64)
                     || right_str.contains(" as f32")
                     || right_str.contains(" as f64");
 
@@ -541,19 +541,19 @@ impl<'ast> CodeGenerator<'ast> {
             }
             // One side is typed (int), other side is a float literal (generated with _f32/_f64)
             (Some(l), None) if type_classification_utilities::is_integer_type(l) => {
-                if right_str.contains("_f32") || right_str.ends_with("f32") {
+                if self.contains_printed(right, crate::ir::safety_type::BaseType::F32) || right_str.ends_with("f32") {
                     *left_str =
                         type_classification_utilities::cast_int_to_float(left_str, left, "f32");
-                } else if right_str.contains("_f64") || right_str.ends_with("f64") {
+                } else if self.contains_printed(right, crate::ir::safety_type::BaseType::F64) || right_str.ends_with("f64") {
                     *left_str =
                         type_classification_utilities::cast_int_to_float(left_str, left, "f64");
                 }
             }
             (None, Some(r)) if type_classification_utilities::is_integer_type(r) => {
-                if left_str.contains("_f32") || left_str.ends_with("f32") {
+                if self.contains_printed(left, crate::ir::safety_type::BaseType::F32) || left_str.ends_with("f32") {
                     *right_str =
                         type_classification_utilities::cast_int_to_float(right_str, right, "f32");
-                } else if left_str.contains("_f64") || left_str.ends_with("f64") {
+                } else if self.contains_printed(left, crate::ir::safety_type::BaseType::F64) || left_str.ends_with("f64") {
                     *right_str =
                         type_classification_utilities::cast_int_to_float(right_str, right, "f64");
                 }
@@ -858,21 +858,13 @@ impl<'ast> CodeGenerator<'ast> {
 
             // Check if type is owned String (not &String, not &str)
             let is_owned_string = |t: Option<&Type>| -> bool {
-                match t {
-                    Some(Type::String) => true,
-                    Some(Type::Custom(s)) => s == "String" || s == "string",
-                    _ => false,
-                }
+                t.is_some_and(crate::ir::formal_predicates::type_is_owned_string)
             };
 
             // Check if type is &String (not String, not &str)
             let is_ref_string = |t: Option<&Type>| -> bool {
                 match t {
-                    Some(Type::Reference(inner)) => match &**inner {
-                        Type::String => true,
-                        Type::Custom(s) => s == "String" || s == "string",
-                        _ => false,
-                    },
+                    Some(Type::Reference(inner)) => crate::ir::formal_predicates::type_is_owned_string(inner),
                     _ => false,
                 }
             };
@@ -1123,10 +1115,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         let is_owned_text_expr = |expr: &Expression, ty: Option<&Type>| -> bool {
-            ty.is_some_and(|t| {
-                matches!(t, Type::String)
-                    || matches!(t, Type::Custom(n) if n == "string" || n == "String")
-            }) || string_analysis::expression_produces_string(expr)
+            ty.is_some_and(crate::ir::formal_predicates::type_is_owned_string) || string_analysis::expression_produces_string(expr)
         };
 
         let ident_is_borrowed_text = |expr: &Expression| -> bool {

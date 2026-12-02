@@ -303,6 +303,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(in crate::codegen::rust) fn sync_i32_coord_binding_after_let(
         &mut self,
         name: &str,
+        value: &Expression<'ast>,
         value_str: &str,
     ) {
         if !self.function_prefers_i32_coord_locals() {
@@ -325,7 +326,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return;
             }
         }
-        let i32_emitted = value_str.contains("_i32")
+        let i32_emitted = self.contains_printed(value, crate::ir::safety_type::BaseType::I32)
             || value_str.contains(" as i32")
             || value_str.contains("as i32)");
         if !i32_emitted {
@@ -367,10 +368,10 @@ impl<'ast> CodeGenerator<'ast> {
         // P3.568: `let start = i + (marker_len as i64)` emits i64 width without a
         // trailing `_i64` suffix — do not let mixed-int Usize inference repaint the
         // binding as usize (then `let mut j = start` / `j < n` stay broken).
-        let emitted_i32_width = emitted_rhs.ends_with("_i32") || emitted_rhs.contains(" as i32");
+        let emitted_i32_width = self.ends_with_printed(value, crate::ir::safety_type::BaseType::I32) || emitted_rhs.contains(" as i32");
         if !emitted_i32_width
             && (crate::codegen::rust::type_casting::expression_is_negative_int_init(value)
-                || emitted_rhs.ends_with("_i64")
+                || self.ends_with_printed(value, crate::ir::safety_type::BaseType::I64)
                 || emitted_rhs.contains(" as i64"))
         {
             self.local_var_types.insert(name.to_string(), Type::Int);
@@ -422,12 +423,12 @@ impl<'ast> CodeGenerator<'ast> {
                         || matches!(t, Type::Custom(n) if n == "int" || n == "i64")
                 });
                 if wj_int_ret {
-                    if emitted_rhs.ends_with("_i32") {
+                    if self.ends_with_printed(value, crate::ir::safety_type::BaseType::I32) {
                         self.local_var_types.insert(name.to_string(), Type::Int32);
                     }
                     return;
                 }
-                if emitted_rhs.ends_with("_i32")
+                if self.ends_with_printed(value, crate::ir::safety_type::BaseType::I32)
                     || self.int_type_for_mixed_int_codegen(value) == IntType::I32
                 {
                     self.local_var_types.insert(name.to_string(), Type::Int32);
@@ -441,15 +442,15 @@ impl<'ast> CodeGenerator<'ast> {
         // P3.679: an emitted `_i32` suffix is the width rustc sees (`let mut i: i32 = 0_i32`).
         // Mixed-int Usize inference from a later substring/index use must not repaint
         // that binding, or `while i < 64` emits `64_usize`.
-        if emitted_rhs.ends_with("_i32")
-            && !Self::emitted_rhs_indicates_usize_literal_width(emitted_rhs)
+        if self.ends_with_printed(value, crate::ir::safety_type::BaseType::I32)
+            && !self.emitted_rhs_indicates_usize_literal_width(value, emitted_rhs)
         {
             self.local_var_types.insert(name.to_string(), Type::Int32);
             self.codegen_i32_binding_names.insert(name.to_string());
             self.usize_variables.remove(name);
             return;
         }
-        if Self::emitted_rhs_indicates_usize_literal_width(emitted_rhs)
+        if self.emitted_rhs_indicates_usize_literal_width(value, emitted_rhs)
             || self.int_type_for_mixed_int_codegen(value) == IntType::Usize
         {
             self.local_var_types
@@ -457,7 +458,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.usize_variables.insert(name.to_string());
             return;
         }
-        if emitted_rhs.ends_with("_i32")
+        if self.ends_with_printed(value, crate::ir::safety_type::BaseType::I32)
             || self.int_type_for_mixed_int_codegen(value) == IntType::I32
         {
             self.local_var_types.insert(name.to_string(), Type::Int32);
@@ -465,40 +466,18 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // P3.348: numeric inference may emit `0_u32` for u32 loop peers while let still
         // recorded WJ `Int` from bool/void return width — sync so `while i < count` stays u32.
-        if emitted_rhs.ends_with("_u32")
+        if self.ends_with_printed(value, crate::ir::safety_type::BaseType::U32)
             || self.int_type_for_mixed_int_codegen(value) == IntType::U32
         {
             self.local_var_types.insert(name.to_string(), Type::Uint);
         }
     }
 
-    /// Emitted RHS is usize-width from a literal suffix / cast — not from an identifier
-    // that merely contains the substring `_usize` (`best_idx_usize`).
-    ///
-    /// Index payloads are stripped first: `self.depths[node_idx as usize]` loads an
-    // element; the index cast must not mark the binding as usize.
-    fn emitted_rhs_indicates_usize_literal_width(emitted: &str) -> bool {
-        let without_indexes = Self::strip_bracket_regions(emitted);
-        if without_indexes.contains(" as usize") {
-            return true;
-        }
-        // `0_usize`, `i + 1_usize`, `(0_usize)` — digit immediately before `_usize`.
-        let mut rest = without_indexes.as_str();
-        while let Some(idx) = rest.find("_usize") {
-            if rest[..idx]
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_ascii_digit())
-            {
-                return true;
-            }
-            rest = &rest[idx + "_usize".len()..];
-        }
-        // Bare copy of a usize-named binding: `let x = best_idx_usize`.
-        let trimmed = without_indexes
-            .trim()
-            .trim_matches(|c| c == '(' || c == ')');
-        trimmed.ends_with("_usize") && !trimmed.contains('.')
+    /// The RHS is usize-width by a cast or by a literal the printer suffixed `usize` — never by a binding's name
+    /// (`best_idx_usize`). Index payloads do not count: `self.depths[node_idx as usize]` loads an element.
+    fn emitted_rhs_indicates_usize_literal_width(&self, value: &Expression<'ast>, emitted: &str) -> bool {
+        Self::strip_bracket_regions(emitted).contains(" as usize")
+            || self.contains_printed_outside_index(value, crate::ir::safety_type::BaseType::Usize)
     }
 
     /// Drop `[...]` regions (incl. nested) so index casts are ignored for value-width.
@@ -1904,17 +1883,7 @@ impl<'ast> CodeGenerator<'ast> {
             return Some(Type::Custom("usize".into()));
         }
         if let Expression::MethodCall { object, method, .. } = expr {
-            if matches!(
-                method.as_str(),
-                "wrapping_mul"
-                    | "wrapping_add"
-                    | "wrapping_sub"
-                    | "wrapping_div"
-                    | "wrapping_shl"
-                    | "wrapping_shr"
-                    | "rotate_left"
-                    | "rotate_right"
-            ) {
+            if self.integer_method_returns_receiver(method) {
                 return self.peer_type_for_int_literal_operand(object);
             }
         }
@@ -2062,17 +2031,7 @@ impl<'ast> CodeGenerator<'ast> {
                 crate::type_inference::IntType::Unknown
             }
             Expression::MethodCall { object, method, .. } => {
-                if matches!(
-                    method.as_str(),
-                    "wrapping_mul"
-                        | "wrapping_add"
-                        | "wrapping_sub"
-                        | "wrapping_div"
-                        | "wrapping_shl"
-                        | "wrapping_shr"
-                        | "rotate_left"
-                        | "rotate_right"
-                ) {
+                if self.integer_method_returns_receiver(method) {
                     let r = self.int_type_for_mixed_int_codegen(object);
                     if r != IntType::Unknown {
                         return r;

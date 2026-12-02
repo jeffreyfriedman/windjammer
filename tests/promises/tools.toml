@@ -510,6 +510,14 @@ output_has = ["WJ0196", "line 1, column 1", "`//`"]
 absent = ["out/s.wgsl"]
 
 [[case]]
+name = "build -t go refuses max_by_key on a set with WJ0209 instead of writing code Go rejects"
+polarity = "negative"
+files = { "m.wj" = "use std::collections::HashSet\n\nfn main() {\n    let mut s: HashSet<i64> = HashSet::new()\n    s.insert(3)\n    let m = s.max_by_key(|x| x * 2)\n    println(\"${m.unwrap_or(0)}\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "-t", "go", "-o", "{w}/out"]
+exit = 1
+output_has = ["WJ0209", "unsupported on this backend", "max_by_key", "collect the set or map into a list first"]
+
+[[case]]
 name = "clean --all --wait succeeds when no build holds the cache"
 polarity = "positive"
 files = { "proj/Cargo.toml" = "[package]\nname = \"x\"\n" }

@@ -58,6 +58,9 @@ pub(crate) struct Reg {
     lets: RefCell<HashMap<usize, usize>>,
     fors: RefCell<HashMap<usize, Rc<ForInfo>>>,
     kinds: RefCell<Vec<SlotKind>>,
+    /// The function unit's site, when the function can run as one (`compile.rs`): the loops of the function look
+    /// there to hand their hotness to the whole body (`OsrSite::defer_to_body`).
+    body_site: RefCell<std::rc::Weak<OsrSite>>,
 }
 
 fn key<T: ?Sized>(p: &T) -> usize {
@@ -65,6 +68,9 @@ fn key<T: ?Sized>(p: &T) -> usize {
 }
 
 impl Reg {
+    pub(crate) fn set_body_site(&self, site: &Rc<OsrSite>) {
+        *self.body_site.borrow_mut() = Rc::downgrade(site);
+    }
     pub(crate) fn record_stmt(&self, s: S, c: &SCode) {
         self.stmts.borrow_mut().insert(key(s), c.clone());
     }
@@ -118,6 +124,8 @@ pub(crate) struct OsrSite {
     hits: Cell<u32>,
     /// Never worth trying again (the loop is outside the machine-code subset).
     pub(crate) dead: Cell<bool>,
+    /// A loop that already handed its hotness to its function's unit once (it is compiled as a loop the next time).
+    deferred: Cell<bool>,
     #[cfg(feature = "jit")]
     pub(crate) units: RefCell<super::jit::osr::Units>,
 }
@@ -131,6 +139,7 @@ impl OsrSite {
             reg,
             hits: Cell::new(0),
             dead: Cell::new(false),
+            deferred: Cell::new(false),
             #[cfg(feature = "jit")]
             units: RefCell::new(Default::default()),
         }
@@ -156,6 +165,37 @@ impl OsrSite {
     #[inline(always)]
     pub(crate) fn armed(&self, it: &Interpreter) -> bool {
         !self.dead.get() && self.hits.get() >= it.jit_loop_hot && it.jit_enabled && it.hot.is_none()
+    }
+
+    /// A loop of a function that can run as one unit, in a function that has been called at least `DEFER_CALLS` times
+    /// without the loop reaching its hotness sooner (few iterations per call): compile the whole body instead of this
+    /// loop. The function's site is armed (its next call enters machine code) and this loop waits another
+    /// `jit_loop_hot` iterations. Only before the loop has a unit of its own. Once per loop: if the body's unit is refused, the loop is compiled as before, at
+    /// most `jit_loop_hot` iterations later. Only the time of compilation changes: a unit's result does not depend on
+    /// when it was compiled (`WJ_JIT_LOOP_HOT=0` enters every unit at its first chance).
+    #[inline(never)]
+    pub(crate) fn defer_to_body(&self, it: &Interpreter) -> bool {
+        const DEFER_CALLS: u32 = 3;
+        if self.deferred.get() || self.body.is_some() || it.fast_off("loopdefer") {
+            return false;
+        }
+        // a loop that already has a unit (it ran hot in an earlier call) keeps it: entering it is cheaper than compiling the body
+        if self.units.borrow().any() && !it.mutant("deferunit") {
+            return false;
+        }
+        let Some(reg) = self.reg.upgrade() else { return false };
+        let Some(body) = reg.body_site.borrow().upgrade() else { return false };
+        let calls = body.hits.get();
+        let calls_ok = calls >= DEFER_CALLS || it.mutant("deferearly");
+        if body.dead.get() || !calls_ok || calls >= it.jit_loop_hot {
+            return false;
+        }
+        body.hits.set(it.jit_loop_hot);
+        if !it.mutant("deferagain") {
+            self.deferred.set(true);
+        }
+        self.cool();
+        true
     }
 
     /// The slot a name in the loop refers to, if it is a local visible at the loop.

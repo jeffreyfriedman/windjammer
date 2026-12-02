@@ -289,26 +289,7 @@ impl<'ast> CodeGenerator<'ast> {
         // to avoid ambiguous numeric type errors (Rust E0689)
         match lit {
             Literal::Float(f) => {
-                // Priority 1: Struct field type (most specific)
-                let float_type = if let (Some(struct_name), Some(field_name)) = (
-                    &self.current_struct_literal_name,
-                    &self.current_struct_field_name,
-                ) {
-                    if let Some(fields) = self.lookup_struct_field_types(struct_name) {
-                        if let Some(field_type) = fields.get(field_name) {
-                            float_type_utilities::extract_float_type_from_context(field_type)
-                        } else {
-                            "f64"
-                        }
-                    } else {
-                        "f64"
-                    }
-                } else if let Some(return_type) = &self.current_function_return_type {
-                    float_type_utilities::extract_float_type_from_context(return_type)
-                } else {
-                    "f64"
-                };
-
+                let float_type = self.context_float_literal_suffix();
                 let s = f.to_string();
                 if !s.contains('.') && !s.contains('e') && !s.contains('E') {
                     format!("{}.0_{}", s, float_type)
@@ -318,6 +299,29 @@ impl<'ast> CodeGenerator<'ast> {
             }
             // For other literal types, delegate to canonical implementation
             _ => crate::codegen::rust::literals::generate_literal(lit),
+        }
+    }
+
+    /// Float width a literal without other facts takes from its context: the struct field it initializes
+    /// (most specific), else the function's return type, else `f64`.
+    pub(in crate::codegen::rust) fn context_float_literal_suffix(&self) -> &'static str {
+        if let (Some(struct_name), Some(field_name)) = (
+            &self.current_struct_literal_name,
+            &self.current_struct_field_name,
+        ) {
+            if let Some(fields) = self.lookup_struct_field_types(struct_name) {
+                if let Some(field_type) = fields.get(field_name) {
+                    float_type_utilities::extract_float_type_from_context(field_type)
+                } else {
+                    "f64"
+                }
+            } else {
+                "f64"
+            }
+        } else if let Some(return_type) = &self.current_function_return_type {
+            float_type_utilities::extract_float_type_from_context(return_type)
+        } else {
+            "f64"
         }
     }
 

@@ -15,7 +15,10 @@
 // row here falls to `trait Iterator`. A function without a receiver is a row of its trait when it carries rules (`Vec::new()` is the
 // empty list, `{R.go}` the Go type of the result). The spellings ADR-0039 removed (R080 `to_vec`, R081 `push_back` and its family, R082
 // `extend_from_slice` / `append`, R083 `sort_unstable`, R085 `capacity` / `fill`) have no rules; `drain` and `concat` are not portable.
+// A list, an iterator, a map and a set also have the enumerable rows (`group_by`, `sorted`, `sort_by_key`, ...) of `trait Enumerable`
+// in `std/enumerable.wji`: the last `@adapts` of each.
 @adapts(to = "Iterator")
+@adapts(to = "Enumerable")
 pub trait Vec<T> {
     @js(emit = "[]")
     @go(emit = "{R.go}{{}}")
@@ -118,6 +121,11 @@ pub trait Vec<T> {
     @go(emit = "wjSortAny({self})")
     @example(given = "let mut v: Vec<i32> = [3, 1, 2]; v.sort()", src = "v.get(0).unwrap_or(0)", expect = "1")
     fn sort(&mut self);
+    // a stable sort by the comparison `compare` gives
+    @js(emit = "$sortBy({self}, {compare})")
+    @go(emit = "wjSortBy({self}, {compare})")
+    @example(given = "let mut v: Vec<i32> = [1, 3, 2]; v.sort_by(|a, b| b.cmp(a))", src = "v.get(0).unwrap_or(0)", expect = "3")
+    fn sort_by(&mut self, compare: fn(&T, &T) -> Ordering);
     @js(emit = "{self}.reverse()")
     @go(emit = "wjReverseInPlace({self})")
     @example(given = "let mut v: Vec<i32> = [1, 2]; v.reverse()", src = "v.get(0).unwrap_or(0)", expect = "2")
@@ -160,16 +168,89 @@ pub trait Vec<T> {
     fn split_at(self, mid: usize) -> (Vec<T>, Vec<T>);
 }
 
-// Every value has these: the last place a lookup falls to, whatever the receiver's type.
-pub trait Any {
+// Every value has these: the last place a lookup falls to, whatever the receiver's type (`T`). A comparison is the runtime's
+// structural order, for the types it orders (`t_ord`: integers, strings, chars, bools and tuples, lists and options of them;
+// `t_partial_ord`: floats too); a user type has its own `cmp`.
+pub trait Any<T> {
     @js(hook = "display")
     @go(hook = "display")
     @example(src = "5.to_string()", expect = "5")
     fn to_string(self) -> String;
+    @js(emit = "$cmp({self}, {other})", when = "t_ord")
+    @js(unsupported = "`cmp` compares integers, strings, chars, bools and tuples, lists and options of them")
+    @go(emit = "wjCmp({self}, {other})", when = "t_ord")
+    @go(unsupported = "`cmp` compares integers, strings, chars, bools and tuples, lists and options of them")
+    @example(given = "let a: i32 = 3", src = "a.cmp(&5).is_lt()", expect = "true")
+    fn cmp(self, other: &T) -> Ordering;
+    @internal(reason = "R072: the removed spelling of `cmp` (floats compare in total order); kept as the rows the emitters printed for it until G2 shows no accepted program reaches it")
+    @js(emit = "$pcmp({self}, {other})", when = "t_partial_ord")
+    @js(unsupported = "`partial_cmp` compares numbers, strings, chars, bools and tuples, lists and options of them")
+    @go(emit = "wjPartialCmp({self}, {other})", when = "t_partial_ord")
+    @go(unsupported = "`partial_cmp` compares numbers, strings, chars, bools and tuples, lists and options of them")
+    @example(given = "let a: f64 = 2.5", src = "a.partial_cmp(&1.5).unwrap().is_gt()", expect = "true")
+    fn partial_cmp(self, other: &T) -> Option<Ordering>;
+}
+
+// `std::cmp::Ordering`, the result of a comparison. The targets represent it as -1 / 0 / 1 (Go: the runtime's `Ordering`).
+// A program that declares its own `Ordering` has that one instead.
+@owner(names = "cmp::Ordering, std::cmp::Ordering")
+pub trait Ordering {
+    @constant
+    @js(emit = "-1")
+    @go(emit = "Ordering(-1)")
+    @example(src = "Ordering::Less.is_lt()", expect = "true")
+    fn Less() -> Ordering;
+    @constant
+    @js(emit = "0")
+    @go(emit = "Ordering(0)")
+    @example(src = "Ordering::Equal.is_eq()", expect = "true")
+    fn Equal() -> Ordering;
+    @constant
+    @js(emit = "1")
+    @go(emit = "Ordering(1)")
+    @example(src = "Ordering::Greater.is_gt()", expect = "true")
+    fn Greater() -> Ordering;
+    @js(emit = "(0 - {self})")
+    @go(emit = "(-{self})")
+    @example(src = "Ordering::Less.reverse().is_gt()", expect = "true")
+    fn reverse(self) -> Ordering;
+    @js(emit = "({self} !== 0 ? {self} : {other})")
+    @go(emit = "wjThen({self}, {other})")
+    @example(src = "Ordering::Equal.then(Ordering::Less).is_lt()", expect = "true")
+    fn then(self, other: Ordering) -> Ordering;
+    @js(emit = "({self} !== 0 ? {self} : ({f})())")
+    @go(emit = "wjThenWith({self}, {f})")
+    @example(src = "Ordering::Equal.then_with(|| Ordering::Greater).is_gt()", expect = "true")
+    fn then_with(self, f: fn() -> Ordering) -> Ordering;
+    @js(emit = "({self} < 0)")
+    @go(emit = "({self} < 0)")
+    @example(src = "Ordering::Greater.is_lt()", expect = "false")
+    fn is_lt(self) -> bool;
+    @js(emit = "({self} <= 0)")
+    @go(emit = "({self} <= 0)")
+    @example(src = "Ordering::Equal.is_le()", expect = "true")
+    fn is_le(self) -> bool;
+    @js(emit = "({self} > 0)")
+    @go(emit = "({self} > 0)")
+    @example(src = "Ordering::Less.is_gt()", expect = "false")
+    fn is_gt(self) -> bool;
+    @js(emit = "({self} >= 0)")
+    @go(emit = "({self} >= 0)")
+    @example(src = "Ordering::Less.is_ge()", expect = "false")
+    fn is_ge(self) -> bool;
+    @js(emit = "({self} === 0)")
+    @go(emit = "({self} == 0)")
+    @example(src = "Ordering::Less.is_eq()", expect = "false")
+    fn is_eq(self) -> bool;
+    @js(emit = "({self} !== 0)")
+    @go(emit = "({self} != 0)")
+    @example(src = "Ordering::Less.is_ne()", expect = "true")
+    fn is_ne(self) -> bool;
 }
 
 // An iterator over `T`. A closure argument meets a `fn(..)` parameter: its parameters and result take these
 // types. `collect`, `sum` and `product` take their result type from the expected type (a turbofish or an annotation).
+@adapts(to = "Enumerable")
 pub trait Iterator<T> {
     @js(emit = "{self}.map((x) => ({f})(x))")
     @go(emit = "wjMap({self}, {f})")
@@ -285,6 +366,15 @@ pub trait Iterator<T> {
     @go(emit = "wjMaxOf({self})")
     @example(given = "let v: Vec<i32> = [2, 1]", src = "v.into_iter().max().unwrap_or(0)", expect = "2")
     fn max(self) -> Option<T>;
+    // `max_by` keeps the last of equal maxima, `min_by` the first of equal minima (Rust's order).
+    @js(emit = "$minmaxBy({self}, {compare}, -1)")
+    @go(emit = "wjMinMaxBy({self}, {compare}, -1)")
+    @example(given = "let v: Vec<i32> = [2, 1, 3]", src = "v.into_iter().min_by(|a, b| a.cmp(b)).unwrap_or(0)", expect = "1")
+    fn min_by(self, compare: fn(&T, &T) -> Ordering) -> Option<T>;
+    @js(emit = "$minmaxBy({self}, {compare}, 1)")
+    @go(emit = "wjMinMaxBy({self}, {compare}, 1)")
+    @example(given = "let v: Vec<i32> = [2, 3, 1]", src = "v.into_iter().max_by(|a, b| a.cmp(b)).unwrap_or(0)", expect = "3")
+    fn max_by(self, compare: fn(&T, &T) -> Ordering) -> Option<T>;
     @js(emit = "$vlast({self})")
     @go(emit = "wjLast({self})")
     @example(given = "let v: Vec<i32> = [2, 1]", src = "v.iter().last().unwrap_or(0)", expect = "1")
@@ -342,6 +432,7 @@ pub trait VecDeque<T> {
 // `into_iter`; R091 `into_keys`, `into_values`, `values_mut`; R030 `capacity`) have no declaration; `contains_key` stays (the
 // Rust name of the canonical `contains`, and what `m.entry(k).or_insert(v)` lowers to).
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
+@adapts(to = "Enumerable")
 pub trait HashMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -411,6 +502,7 @@ pub trait BTreeMap<K, V> {
     fn contains_key(self, key: &K) -> bool;
 }
 
+@adapts(to = "Enumerable")
 pub trait HashSet<T> {
     @js(emit = "new Set()")
     @go(emit = "{R.go}{{}}")

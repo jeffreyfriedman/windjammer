@@ -720,7 +720,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 if let Some(vn) = var_name {
                     self.reconcile_ambiguous_int_local_after_let(vn, value, &value_str);
-                    self.sync_i32_coord_binding_after_let(vn, &value_str);
+                    self.sync_i32_coord_binding_after_let(vn, value, &value_str);
                 }
                 output.push_str(&value_str);
             } else {
@@ -943,7 +943,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 t,
                                 Type::Custom(n)
                                     if crate::codegen::rust::type_casting::assignment_int_peer_from_owner_type_name(
-                                        n,
+                                        n, &self.user_declared_struct_names,
                                     )
                                     .is_some()
                             )
@@ -1075,7 +1075,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                 if let Some(vn) = var_name {
                     self.reconcile_ambiguous_int_local_after_let(vn, value, &value_str);
-                    self.sync_i32_coord_binding_after_let(vn, &value_str);
+                    self.sync_i32_coord_binding_after_let(vn, value, &value_str);
                 }
                 Self::push_let_value(&mut output, ascription_start, needs_collection_ascription_sv && !needs_mut_ref, value, &value_str);
 
