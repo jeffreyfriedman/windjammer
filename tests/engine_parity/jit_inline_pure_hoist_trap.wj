@@ -12,6 +12,7 @@ fn main() {
         v.push(k as float)
         k += 1
     }
+    println("built ${v.len()}")
     let mut s = 0.0
     let mut c = 0
     while c < 5000 {

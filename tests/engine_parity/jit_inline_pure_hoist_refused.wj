@@ -1,9 +1,14 @@
 // Loops that can change the vector they pass to a pure helper keep the per-call guard (`vbindhoist` stays 0): one
-// replaces the vector with a fresh one of untyped literals every 1000 rounds (a closure-run statement: the next guard
-// leaves for the walker's retag), one pushes to it (the `push` helper). Mutant `vbindany` checks once per run anyway:
-// the guard after a replacement no longer leaves (debug counters `jitexit`, `vecretag` drop).
+// replaces the vector with a fresh one every 1000 rounds (a closure-run statement), two push to it (the `push`
+// helper). The last starts from an empty vector, which needs no conversion, and pushes an untyped literal to it
+// mid-run: the next guard leaves for the walker's retag. Mutant `vbindany` checks once per run anyway: that guard no
+// longer leaves (debug counters `jitexit`, `vecretag` drop).
 fn get(v: Vec<float>, i: int) -> float {
     v[i as usize]
+}
+
+fn size(v: Vec<float>) -> int {
+    v.len() as int
 }
 
 fn main() {
@@ -33,4 +38,15 @@ fn main() {
         k += 1
     }
     println("${t} ${u.len()}")
+    let mut e: Vec<float> = Vec::new()
+    let mut n = 0
+    let mut q = 0
+    while q < 3000 {
+        n += size(e)
+        if q % 1000 == 500 {
+            e.push(1.5)
+        }
+        q += 1
+    }
+    println("${n} ${e[0]}")
 }
