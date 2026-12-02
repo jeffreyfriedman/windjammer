@@ -8,20 +8,21 @@
 //! output then differs from the expected one under both engines, then that the restored builtin prints it again.
 //! A class with a program but no mutant (or a mutant that changes nothing) fails here.
 
+#[path = "common/mutant.rs"]
+mod mutant;
+
+use mutant::Arm;
 use std::path::Path;
 use std::process::Command;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 const CLASSES: &[&str] = &["int", "float", "format", "string", "seq", "map", "option", "iter", "json"];
 
-fn run(class: &str, engine: &str, mutant: Option<&str>) -> String {
+fn run(class: &str, engine: &str, arm: Arm) -> String {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/drift_corpus/mutants/{class}.wj"));
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(&p).stdin(std::process::Stdio::null());
-    c.env_remove("WJ_JIT_MUTANT").env_remove("WJ_JIT");
-    if let Some(m) = mutant {
-        c.env("WJ_JIT_MUTANT", m);
-    }
+    arm.apply(c.env_remove("WJ_JIT"));
     let o = c.output().unwrap();
     format!("exit {:?}\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout))
 }
@@ -49,22 +50,26 @@ fn every_builtin_class_program_has_a_check() {
 fn restored_builtins_print_the_compiled_output() {
     for class in CLASSES {
         for engine in ["walker", "resolved"] {
-            assert_eq!(run(class, engine, None), expected(class), "{class} under {engine} differs from the compiled output");
+            assert_eq!(run(class, engine, Arm::NONE), expected(class), "{class} under {engine} differs from the compiled output");
         }
     }
 }
 
-/// Debug builds only: release builds ignore `WJ_JIT_MUTANT`.
+/// Debug builds only: release builds ignore the mutant. Each program is judged only once it prints the compiled
+/// output without a mutant (`mutant::killed`).
 #[test]
 #[cfg(debug_assertions)]
 fn every_builtin_class_check_is_load_bearing() {
     for class in CLASSES {
+        let want = expected(class);
+        let prints = |o: &String| *o == want;
         for engine in ["walker", "resolved"] {
-            let mutated = run(class, engine, Some(class));
-            assert_ne!(mutated, expected(class), "mutant `{class}` survived under {engine}");
+            let program = format!("{class}.wj under {engine}");
+            let runner = |a: Arm| run(class, engine, a);
+            mutant::killed(&program, class, &runner, ("the compiled output", &prints), &|_, m| *m != want).unwrap_or_else(|e| panic!("{e}"));
             // the other classes' mutants leave this program alone
             let other = CLASSES.iter().find(|c| *c != class).unwrap();
-            assert_eq!(run(class, engine, Some(other)), expected(class), "mutant `{other}` changed the `{class}` program");
+            mutant::spared(&program, other, &runner, ("the compiled output", &prints), &|c, m| c == m).unwrap_or_else(|e| panic!("{e}"));
         }
     }
 }

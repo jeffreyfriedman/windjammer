@@ -9,9 +9,13 @@
 //! entering machine code at its first iteration (`WJ_JIT_LOOP_HOT=0`), with the default threshold,
 //! and with `--no-jit`; stdout, stderr and the exit status must be identical.
 //!
-//! In debug builds, `WJ_JIT_MUTANT` removes one check from the machine code; the mutation gate
+//! In debug builds, a mutant (`tests/common/mutant.rs`) removes one check from the machine code; the mutation gate
 //! asserts the generator notices each one.
 
+#[path = "common/mutant.rs"]
+mod mutant;
+
+use mutant::Arm;
 use std::path::Path;
 use std::process::Command;
 
@@ -252,9 +256,13 @@ fn program(seed: u64) -> String {
 type Outcome = (Vec<u8>, Vec<u8>, Option<i32>);
 
 fn run(path: &Path, engine: &str, extra: &[&str], env: &[(&str, &str)]) -> Outcome {
+    run_armed(path, engine, extra, env, Arm::NONE)
+}
+
+fn run_armed(path: &Path, engine: &str, extra: &[&str], env: &[(&str, &str)], arm: Arm) -> Outcome {
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--engine", engine]).args(extra).arg(path).stdin(std::process::Stdio::null());
-    c.env_remove("WJ_JIT").env_remove("WJ_JIT_LOOP_HOT").env_remove("WJ_JIT_MUTANT").env_remove("WJ_JIT_DEBUG");
+    arm.apply(c.env_remove("WJ_JIT").env_remove("WJ_JIT_LOOP_HOT").env_remove("WJ_JIT_DEBUG"));
     for (k, v) in env {
         c.env(k, v);
     }
@@ -323,16 +331,44 @@ fn generated_loops_enter_machine_code() {
     assert!(inlined * 4 >= n, "only {inlined} of {n} generated loops inlined a method call");
 }
 
-/// Mutation gate (debug builds): each check left out of the machine code makes some program differ.
+/// The eager machine-code outcomes of the generated programs `files`, and for the baseline only the number whose
+/// loop the debug report shows compiled.
+#[cfg(debug_assertions)]
+#[derive(Debug)]
+struct Generated {
+    outcomes: Vec<Outcome>,
+    compiled: Option<usize>,
+}
+
+/// Mutation gate (debug builds): each check left out of the machine code makes some program differ. Each is judged
+/// on generated programs that, without it, match the walker and mostly run their loop as machine code.
 #[test]
 #[cfg(debug_assertions)]
 fn every_machine_code_check_is_load_bearing() {
     let tmp = tempfile::TempDir::new().unwrap();
+    let mut files = Vec::new();
+    for seed in 1..=60u64 {
+        let p = tmp.path().join(format!("cov_{seed}.wj"));
+        let src = program(seed);
+        let line = 1 + src.lines().position(|l| l.starts_with("    while i < ") || l.starts_with("    for i in ")).unwrap();
+        std::fs::write(&p, &src).unwrap();
+        files.push((p, format!("cov_{seed}.wj:{line}: compiled")));
+    }
+    let walker: Vec<Outcome> = files.iter().map(|(p, _)| run(p, "walker", &[], &[])).collect();
+    let runner = |a: Arm| Generated {
+        outcomes: files.iter().map(|(p, _)| run_armed(p, "resolved", &[], &[("WJ_JIT_LOOP_HOT", "0")], a)).collect(),
+        compiled: a.is_baseline().then(|| {
+            let debug = [("WJ_JIT_LOOP_HOT", "0"), ("WJ_JIT_DEBUG", "1")];
+            let shows = |(p, verdict): &(std::path::PathBuf, String)| {
+                String::from_utf8_lossy(&run(p, "resolved", &[], &debug).1).lines().any(|l| l.starts_with("[jit] loop") && l.ends_with(verdict.as_str()))
+            };
+            files.iter().filter(|f| shows(f)).count()
+        }),
+    };
+    let reach = |g: &Generated| g.outcomes == walker && g.compiled.is_some_and(|n| n * 10 >= files.len() * 7);
     for m in ["overflow", "range", "divzero", "bounds", "nan", "retag"] {
-        let env = [("WJ_JIT_LOOP_HOT", "0"), ("WJ_JIT_MUTANT", m)];
-        let configs: &[(&str, &[&str], &[(&str, &str)])] = &[("mutant", &[], &env)];
-        let diffs = differences(tmp.path(), 1..=60, configs, &mut Vec::new());
-        assert!(!diffs.is_empty(), "mutant `{m}` survived 60 generated programs");
+        mutant::killed("60 generated programs", m, &runner, ("the walker's output, most loops in machine code", &reach), &|_, g| g.outcomes != walker)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -351,24 +387,38 @@ fn every_machine_code_check_is_load_bearing() {
 #[cfg(debug_assertions)]
 fn every_corpus_check_is_load_bearing() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity");
-    for (m, file) in [
-        ("box", "jit_loop_inline.wj"),
-        ("mapget", "map_get_wild.wj"),
-        ("mapins", "map_get_match.wj"),
-        ("refwrite", "vp_ref_rebind.wj"),
-        ("vecstale", "vp_ref_rebind.wj"),
-        ("viewidx", "packed_vecs.wj"),
-        ("implicitself", "vp_implicit_self.wj"),
-        ("paramassign", "vp_param_reassign.wj"),
-        ("mapleanfound", "jit_map_lean.wj"),
-        ("cellhitstale", "vp_ref_rebind.wj"),
-        ("readviewshared", "jit_vec_view.wj"),
-        ("viewreadidx", "jit_vec_view.wj"),
+    // (mutant, program, the `[fast]`/`[fallback]` counter that shows the program takes the mutated path)
+    for (m, file, path) in [
+        ("box", "jit_loop_inline.wj", "inline"),
+        ("mapget", "map_get_wild.wj", "mapget"),
+        ("mapins", "map_get_match.wj", "mapins"),
+        ("refwrite", "vp_ref_rebind.wj", "vecresolve"),
+        ("vecstale", "vp_ref_rebind.wj", "vecresolve"),
+        ("viewidx", "packed_vecs.wj", "packedstore"),
+        ("implicitself", "vp_implicit_self.wj", "walkercall"),
+        ("paramassign", "vp_param_reassign.wj", "placeargs"),
+        ("mapleanfound", "jit_map_lean.wj", "mapleanget"),
+        ("cellhitstale", "vp_ref_rebind.wj", "vecresolve"),
+        ("readviewshared", "jit_vec_view.wj", "packedread"),
+        ("viewreadidx", "jit_vec_view.wj", "packedread"),
     ] {
         let p = root.join(file);
         let base = run(&p, "walker", &[], &[]);
-        assert_eq!(run(&p, "resolved", &[], &[("WJ_JIT_LOOP_HOT", "0")]), base, "{file} differs without a mutant");
-        let o = run(&p, "resolved", &[], &[("WJ_JIT_LOOP_HOT", "0"), ("WJ_JIT_MUTANT", m)]);
-        assert_ne!(o, base, "mutant `{m}` survived {file}");
+        let eager = [("WJ_JIT_LOOP_HOT", "0")];
+        let runner = |a: Arm| {
+            let debug = a.is_baseline().then(|| String::from_utf8_lossy(&run(&p, "resolved", &[], &[eager[0], ("WJ_JIT_DEBUG", "1")]).1).into_owned());
+            (run_armed(&p, "resolved", &[], &eager, a), debug)
+        };
+        let what = format!("the walker's output, and `{path}` counted");
+        let reach = |o: &(Outcome, Option<String>)| o.0 == base && o.1.as_deref().is_some_and(|e| counter(e, path) > 0);
+        mutant::killed(file, m, &runner, (&what, &reach), &|_, o| o.0 != base).unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+/// Counter `name` of the `[fast]` or `[fallback]` lines of a debug report, 0 when absent.
+#[cfg(debug_assertions)]
+fn counter(report: &str, name: &str) -> u64 {
+    let lines = report.lines().filter_map(|l| l.strip_prefix("[fast] ").or_else(|| l.strip_prefix("[fallback] ")));
+    let words: Vec<&str> = lines.flat_map(|l| l.split_whitespace()).collect();
+    words.chunks(2).find(|w| w[0] == name).and_then(|w| w.get(1)?.parse().ok()).unwrap_or(0)
 }

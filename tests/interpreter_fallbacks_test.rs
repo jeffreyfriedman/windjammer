@@ -6,6 +6,8 @@
 //! A count that grew is a regression; one that shrank is progress that must be recorded, so the ledger
 //! only ever moves on purpose. `WJ_FALLBACK_RECORD=1` rewrites the ledger from this run.
 
+#[path = "common/mutant.rs"]
+mod mutant;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -37,7 +39,7 @@ fn programs() -> Vec<String> {
 fn counts(program: &Path, extra: &[&str]) -> Vec<u64> {
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--engine", "resolved"]).args(extra).arg(program).stdin(std::process::Stdio::null());
-    c.env_remove("WJ_JIT").env_remove("WJ_JIT_MUTANT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1");
+    mutant::Arm::NONE.apply(&mut c).env_remove("WJ_JIT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1");
     let o = c.output().unwrap();
     assert!(o.status.success(), "{}: exit {:?}\n{}", program.display(), o.status.code(), String::from_utf8_lossy(&o.stderr));
     let err = String::from_utf8_lossy(&o.stderr);
