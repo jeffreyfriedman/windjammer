@@ -190,6 +190,9 @@ pub struct Interpreter {
     pub(crate) jit_debug: bool,
     /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honoured in debug builds only).
     pub(crate) jit_mutant: Option<String>,
+    /// Debug switch `WJ_JIT_INLINE_STEP` (default off): a step loop's call statement is inlined into the loop's
+    /// machine code (`resolved/jit/inline_step.rs`, stage 1 of docs/design/interp-step-loop-unit.md).
+    pub(crate) jit_inline_step: bool,
     /// How often each fast path ran (reported with `WJ_JIT_DEBUG`, so a gate can tell one that silently stopped).
     pub(crate) fast: FastHits,
     /// The buffer `push_str("${..}")` formats into (`strfast.rs`): taken for the statement, returned cleared; empty while a nested statement holds it.
@@ -348,6 +351,7 @@ impl Interpreter {
             jit_loop_hot: 256,
             jit_debug: false,
             jit_mutant: None,
+            jit_inline_step: false,
             fast: FastHits::default(),
             fmt_scratch: String::new(),
             fallback: Fallbacks::default(),
@@ -714,6 +718,8 @@ pub(crate) struct FastHits {
     pub(crate) scalarbail: u64,
     /// Function units (`jit/osr.rs`) that ran a whole function body in one machine-code run (struct-vec design, step 1).
     pub(crate) fnunit: u64,
+    /// Loop units compiled with a call statement inlined (`WJ_JIT_INLINE_STEP`, `jit/inline_step.rs`).
+    pub(crate) stepinline: u64,
     /// Native calls of a compiled function from machine code (`jit/rt.rs::call_unit`, step 2).
     pub(crate) callunit: u64,
     /// Row views and packed views handed from a caller's `Ctx` to its callee's and back (step 2).
