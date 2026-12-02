@@ -220,7 +220,8 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
         return None;
     }
     let reg = site.reg.upgrade()?;
-    let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site))).clone();
+    let args = !it.mutant("noargnames");
+    let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site, args))).clone();
     // the classification a unit was compiled for, checked in place (no class is built on the way in)
     let found = site.units.borrow().list.iter().find(|e| sig_is(it, b, &reg, &refs, counter, &e.sig)).map(|e| e.unit.clone());
     let unit = match found {
@@ -249,6 +250,13 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     if u.plan.inlines {
                         it.fast.inline += 1;
                         debug(it, site, "inlines method calls");
+                    }
+                    if u.plan.stepinl {
+                        it.fast.stepinline += 1;
+                        debug(it, site, "inlines a step call (WJ_JIT_INLINE_STEP)");
+                    }
+                    if u.plan.stmts.iter().any(|r| r.call.is_some()) {
+                        debug(it, site, "calls a function unit natively (WJ_JIT_INLINE_STEP)");
                     }
                     debug(it, site, "compiled");
                     Some(Rc::new(u))
@@ -345,6 +353,18 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.mapleanins += ctx.lean_inss as u64;
     it.fast.mapleantyped += ctx.lean_typed as u64;
     let e = &unit.plan.exits[exit];
+    // left an inlined call after it changed state (`inline_step.rs`): resuming inside the callee is stage 3
+    let raised = if e.poison {
+        // the error is the call statement's (the exit resumes after it)
+        if let Some(call) = e.path.last().and_then(|l| l.idx.checked_sub(1).and_then(|i| l.list.get(i))) {
+            it.mark(loc(call));
+        }
+        Some(crate::interpreter::error::semantic(
+            "internal: WJ_JIT_INLINE_STEP: machine code left an inlined call after it changed state (resuming inside the callee is stage 3); run without the switch",
+        ))
+    } else {
+        raised
+    };
     for sp in e.spills.iter().filter(|sp| sp.slot != NO_SLOT && !e.after) {
         write(it, b + sp.slot, reg.kind(sp.slot), value(buf[sp.buf], sp.ty), sp.fresh);
     }
@@ -470,13 +490,14 @@ fn classify_is(v: &Value, kind: Option<SlotKind>, c: &Class) -> bool {
     super::rt::peek(v, |x| Some(class_of_is(x, c))).unwrap_or(*c == Class::Opaque)
 }
 
-/// The locals the loop names (its own `let`s shadow them inside; that is resolved when lowering).
-fn collect(site: &OsrSite) -> Vec<(&'static str, usize)> {
+/// The locals the loop names (its own `let`s shadow them inside; that is resolved when lowering), the arguments of
+/// its calls included (`args`; test-only mutant `noargnames`, debug builds, leaves them out).
+fn collect(site: &OsrSite, args: bool) -> Vec<(&'static str, usize)> {
     if site.body.is_some() {
         return site.names.clone(); // a function unit's locals at entry are its parameters
     }
     let mut names = Vec::new();
-    stmt_names(site.stmt, &mut names);
+    stmt_names(site.stmt, &mut Names { out: &mut names, args });
     let mut out: Vec<(&'static str, usize)> = Vec::new();
     for n in names {
         if let (Some(s), false) = (site.slot_of(n), out.iter().any(|(m, _)| *m == n)) {
@@ -486,7 +507,13 @@ fn collect(site: &OsrSite) -> Vec<(&'static str, usize)> {
     out
 }
 
-fn stmt_names(s: S, out: &mut Vec<&'static str>) {
+/// Where `stmt_names` collects, and whether it descends into call arguments.
+struct Names<'a> {
+    out: &'a mut Vec<&'static str>,
+    args: bool,
+}
+
+fn stmt_names(s: S, out: &mut Names) {
     match s {
         Statement::Let { value, .. } => expr_names(value, out),
         Statement::Assignment { target, value, .. } => {
@@ -510,9 +537,11 @@ fn stmt_names(s: S, out: &mut Vec<&'static str>) {
     }
 }
 
-fn expr_names(e: &'static Expression<'static>, out: &mut Vec<&'static str>) {
+/// The names `e` reads, a call's arguments included (the callee is resolved by the closure compiler, `expr.rs::call`;
+/// a statement that calls runs as closure code or inlined, and either reads its arguments from the loop's locals).
+fn expr_names(e: &'static Expression<'static>, out: &mut Names) {
     match e {
-        Expression::Identifier { name, .. } => out.push(name.as_str()),
+        Expression::Identifier { name, .. } => out.out.push(name.as_str()),
         Expression::Binary { left, right, .. } | Expression::Index { object: left, index: right, .. } | Expression::Range { start: left, end: right, .. } => {
             expr_names(left, out);
             expr_names(right, out);
@@ -522,6 +551,7 @@ fn expr_names(e: &'static Expression<'static>, out: &mut Vec<&'static str>) {
             expr_names(object, out);
             arguments.iter().for_each(|(_, a)| expr_names(a, out));
         }
+        Expression::Call { arguments, .. } if out.args => arguments.iter().for_each(|(_, a)| expr_names(a, out)),
         Expression::Block { statements, .. } => statements.iter().for_each(|s| stmt_names(s, out)),
         _ => {}
     }

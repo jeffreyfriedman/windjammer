@@ -314,6 +314,22 @@ exit = 101
 output_has = ["attempt to multiply with overflow"]
 
 [[case]]
+name = "run --for-mut-lower --jit-debug: the writing loop runs as an index loop, same result"
+polarity = "positive"
+files = { "m.wj" = "struct C {\n    x: f32,\n}\nfn bump(v: Vec<C>, k: f32) {\n    for p in mut v {\n        p.x += k * 2.0\n    }\n}\nfn main() {\n    let mut v: Vec<C> = [C { x: 1.0 }, C { x: 2.0 }]\n    bump(v, 0.25)\n    println(\"${v[0].x} ${v[1].x}\")\n}\n" }
+args = ["run", "--interpret", "--engine", "resolved", "--for-mut-lower", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["1.5 2.5"]
+stderr_has = ["forwbdirect 1"]
+
+[[case]]
+name = "run --for-mut-lower takes no value"
+polarity = "negative"
+files = { "m.wj" = "struct C {\n    x: f32,\n}\nfn bump(v: Vec<C>, k: f32) {\n    for p in mut v {\n        p.x += k * 2.0\n    }\n}\nfn main() {\n    let mut v: Vec<C> = [C { x: 1.0 }, C { x: 2.0 }]\n    bump(v, 0.25)\n    println(\"${v[0].x} ${v[1].x}\")\n}\n" }
+args = ["run", "--interpret", "--for-mut-lower=yes", "{w}/m.wj"]
+exit = 2
+output_has = ["unexpected value"]
+
+[[case]]
 name = "run --jit-mutant names a check; a correct program prints the same"
 polarity = "positive"
 files = { "m.wj" = "fn main() {\n    let mut t = 0\n    let mut i = 0\n    while i < 300 {\n        t += i * 3\n        i += 1\n    }\n    println(\"${t}\")\n}\n" }
@@ -327,6 +343,22 @@ files = { "m.wj" = "fn main() {\n    let mut t = 0\n    let mut i = 0\n    while
 args = ["run", "--interpret", "--jit-mutant"]
 exit = 2
 output_has = ["a value is required"]
+
+[[case]]
+name = "run --jit-inline-step inlines a step loop's call and prints what the walker prints"
+polarity = "positive"
+files = { "m.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\nfn main() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 100 {\n        bump(v, s)\n        s += 1\n    }\n    println(\"${v[0]} ${v[1]}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["4951 4952"]
+stderr_has = ["inlines a step call", "stepinline 1"]
+
+[[case]]
+name = "run --jit-inline-step: a call that fails after changing state fails loudly (resuming inside it is stage 3)"
+polarity = "negative"
+files = { "m.wj" = "fn scale(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += 1\n        i += 1\n    }\n    v[0] = v[1] / k\n}\n\nfn main() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 8 {\n        let k = 4 - s\n        scale(v, k)\n        s += 1\n    }\n    println(\"${v[0]}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-step", "{w}/m.wj"]
+exit = 1
+output_has = ["WJ_JIT_INLINE_STEP", "run without the switch"]
 
 [[case]]
 name = "eval prints the value of an expression with std imported"
