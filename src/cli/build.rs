@@ -104,6 +104,20 @@ fn stop_on_iterator_as_list(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// WJ0210: a `for` loop over a value that is not iterable, reported exactly as `wj check` reports it.
+fn stop_on_non_iterable_loop(path: &Path) -> Result<()> {
+    let checked = crate::check::for_iterable(path)?;
+    let source_of = |f: &str| checked.sources.get(f).cloned();
+    for d in &checked.report.diagnostics {
+        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
+    }
+    let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
+    if errors > 0 {
+        anyhow::bail!("{errors} `for` loop(s) over a value that is not iterable (WJ0210): the build stops before generating code");
+    }
+    Ok(())
+}
+
 /// ADR-0009: untrusted data reaching a command, a file path or SQL text (WJ0173), reported exactly as `wj check`
 /// reports it; an error stops the build before code generation.
 fn stop_on_taint(path: &Path) -> Result<()> {
@@ -208,6 +222,7 @@ pub fn execute(
         report_local_mutability(path)?;
         report_missing_modules(path)?;
         stop_on_iterator_as_list(path)?;
+        stop_on_non_iterable_loop(path)?;
         stop_on_taint(path)?;
         follow_lock(path, options.locked)?;
         let config = with_project_facts(config, path, library)?;
