@@ -56,14 +56,15 @@ no `ROW_HITS` store per access (the preheader adds the row count to `row_hits`, 
 There is NO slow path in the fast copy: no `row_build`, no helper that stores, so no register is spilled around a call there.
 
 ### 1.4 What disqualifies a loop (pass A `safe = false`)
-Any `Lo::call` of a helper not in SAFE = {index_get, index_field_get, field_get, len, map_get, int_op, fmod, round}
+Any `Lo::call` of a helper not in SAFE = {index_get, index_field_get, field_get, len, map_get, int_op, fmod, round,
+vec_bind_ok}
 while the loop is active (the call is emitted anywhere in its body, including nested loops and inlined calls), i.e.
 `run_stmt` (a closure-run statement: it clears all views and may share/replace anything), `push`, `index_set`,
 `index_field_set`, `field_set`, `map_insert`. The slow closures INSIDE `row_access` are exempt (they do not exist in the
 fast copy) -- but the packed-vector `view_store` slow path calls `index_set`, which clears rows, so a loop with a
 packed `v[i] = x` store is not safe (conservative). The fast copy asserts the same list at every `call` and, on a
 violation, abandons pass B (A's function is kept). `row_build` itself is only emitted in preheaders.
-Why SAFE is safe: these helpers read (`with_cell`/`with_slot` peek, `lean_map`) and never take a struct's `Rc`
+Why SAFE is safe (`vec_bind_ok`: inline-step.md, "Hoisted vector guard"): these helpers read (`with_cell`/`with_slot` peek, `lean_map`) and never take a struct's `Rc`
 mutably or clone it into a longer-lived value (F14); `index_get` may fill a packed READ view of a different vector
 (a `Vec<f64>` body is not a `Vec<struct>` body) which is not a row view.
 
