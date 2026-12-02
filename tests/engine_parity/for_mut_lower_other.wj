@@ -1,0 +1,18 @@
+// A writing loop that also stores into another vector's field, indexed by the element: the index runs out of range at
+// the third element, after that turn's first store. Under `--for-mut-lower` it keeps the write-back loop
+// (resolved/formut.rs), so the failing turn's first store is not kept and the failure report is the walker's. Mutant
+// `formutother` (accept the body) changes it.
+struct C {
+    x: f32,
+    n: int,
+}
+
+fn main() {
+    let mut v: Vec<C> = [C { x: 1.0, n: 0 }, C { x: 2.0, n: 1 }, C { x: 3.0, n: 5 }]
+    let mut w: Vec<C> = [C { x: 0.0, n: 0 }, C { x: 0.0, n: 0 }]
+    for p in mut v {
+        p.x += 0.5
+        w[p.n].x = p.x
+    }
+    println("not reached")
+}

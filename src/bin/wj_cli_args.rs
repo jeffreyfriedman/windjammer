@@ -236,9 +236,18 @@ pub enum Commands {
         #[arg(long, env = "WJ_JIT_DEBUG", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
         jit_debug: bool,
 
+        /// Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through
+        /// field paths as an index loop over `v`'s element rows (off by default)
+        #[arg(long, env = "WJ_FOR_MUT_LOWER", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+        for_mut_lower: bool,
+
         /// Interpreted runs (debug builds only): leave one machine-code check out (mutation tests)
         #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
         jit_mutant: Option<String>,
+
+        /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
+        #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+        jit_inline_step: bool,
 
         /// Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop
         /// `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still

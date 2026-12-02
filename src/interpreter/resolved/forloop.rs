@@ -88,6 +88,12 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
     if target.is_some() && cx.it.fast_off("forwb") {
         return None;
     }
+    // a body that uses the variable only through field paths may run as an index loop (`formut.rs`; off by default)
+    if let Some(t) = target {
+        if let Some(c) = super::formut::lower(cx, s, pattern, t, body, label) {
+            return Some(c);
+        }
+    }
     let place = match target {
         Some(t) => Some(super::place::resolver(cx, t)?),
         None => None,

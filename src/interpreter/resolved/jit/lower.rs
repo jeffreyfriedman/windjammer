@@ -63,6 +63,8 @@ pub(crate) struct Exit {
     pub(crate) after: bool,
     /// Struct locals held as their fields (`lower_struct.rs`), rebuilt into their slots.
     pub(crate) structs: Vec<StructSpill>,
+    /// Left an inlined call after it changed the program's state (`inline_step.rs`): the run fails loudly.
+    pub(crate) poison: bool,
 }
 
 /// A struct local machine code keeps as one variable per field: written back as a struct value.
@@ -82,6 +84,9 @@ pub(crate) struct StmtRun {
     pub(crate) stmt: S,
     pub(crate) spills: Vec<Spill>,
     pub(crate) structs: Vec<StructSpill>,
+    /// A native call (`rt::call_unit`, `WJ_JIT_INLINE_STEP`): the statement is a call of a function that can be a
+    /// function unit, run through the closure compiler's own call site; it counts as machine code.
+    pub(crate) call: Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>>,
 }
 
 /// A variable an exit writes back: its spill buffer index, slot and type; `fresh` for a `let` of the
@@ -152,6 +157,8 @@ pub(crate) struct Plan {
     pub(crate) live_structs: Vec<StructSpill>,
     /// The unit inlines method calls (entry checks the stack has room for the frames they stand for).
     pub(crate) inlines: bool,
+    /// The unit inlines a call statement (`WJ_JIT_INLINE_STEP`, the `stepinline` counter).
+    pub(crate) stepinl: bool,
     /// The unit has f32 operations (the `f32units` counter).
     pub(crate) f32ops: bool,
     /// The unit uses a loaded f32 cell as known rounded (the `f32cellround` counter).
@@ -221,12 +228,12 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) f32ops: bool,
     /// Some f32 row cell was loaded as known rounded (the `f32cellround` counter).
     pub(super) f32cell: bool,
-    path: Path,
-    exits: Vec<Exit>,
+    pub(super) path: Path,
+    pub(super) exits: Vec<Exit>,
     /// The exit block of each statement being lowered (innermost last), created on first use.
     stmt_exit: Vec<Option<Block>>,
     /// Exit blocks whose bodies are emitted at the end: (block, exit number).
-    pending: Vec<(Block, usize)>,
+    pub(super) pending: Vec<(Block, usize)>,
     sigs: HashMap<&'static str, SigRef>,
     /// The innermost construct that refused the loop (`WJ_JIT_DEBUG`).
     pub(super) why: Option<String>,
@@ -253,6 +260,16 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) broken: bool,
     /// The unit has a push-only loop that pushes: every helper call flushes a pending push length (`call`).
     pub(super) pushfunnel: bool,
+    /// The registry of the call being inlined into the loop (`inline_step.rs`), and that call's state.
+    pub(super) inl_reg: Option<std::rc::Rc<Reg>>,
+    pub(super) inl: Option<super::inline_step::Inl>,
+    /// Exits inside an inlined call and the variable telling whether the call has changed the program's state yet.
+    pub(super) exit_dirty: HashMap<usize, Variable>,
+    /// A call statement was inlined (`Plan::stepinl`); one failed to (its statement must not run in the closures).
+    pub(super) stepinl: bool,
+    pub(super) inl_failed: bool,
+    /// This lowering may inline step calls (the switch is on and this is not the retry without them).
+    pub(super) step_ok: bool,
 }
 
 /// A loop being lowered: where `continue` goes (the head, or a `for` loop's increment), where `break`
@@ -298,17 +315,41 @@ pub(crate) fn lower(
     refs: &[(&'static str, usize, Class)],
     ptr: CTy,
 ) -> Result<Plan, String> {
+    let sig = func.signature.clone();
+    match lower_versioned(func, fctx, it, root, reg, refs, ptr, it.jit_inline_step) {
+        // a step call that could not be inlined refused the unit: lower it again without inlining (`inline_step.rs`)
+        Err(_) if it.jit_inline_step => {
+            *func = Function::new();
+            func.signature = sig;
+            *fctx = FunctionBuilderContext::new();
+            lower_versioned(func, fctx, it, root, reg, refs, ptr, false)
+        }
+        r => r,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_versioned(
+    func: &mut Function,
+    fctx: &mut FunctionBuilderContext,
+    it: &mut Interpreter,
+    root: Root,
+    reg: &Reg,
+    refs: &[(&'static str, usize, Class)],
+    ptr: CTy,
+    step_ok: bool,
+) -> Result<Plan, String> {
     // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
     let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
     let mode = if versioning { Mode::Analyze } else { Mode::Plain };
-    let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new())?;
+    let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok)?;
     if !versioning || !info.values().any(|l| !l.unsafe_ && !l.rows.is_empty()) {
         return Ok(plan);
     }
     let mut f2 = Function::new();
     f2.signature = sig;
-    match lower_pass(&mut f2, fctx, it, root, reg, refs, ptr, Mode::Version, info) {
+    match lower_pass(&mut f2, fctx, it, root, reg, refs, ptr, Mode::Version, info, step_ok) {
         Ok((plan2, _, false)) => {
             *func = f2;
             Ok(plan2)
@@ -328,6 +369,7 @@ fn lower_pass(
     ptr: CTy,
     mode: Mode,
     info: Info,
+    step_ok: bool,
 ) -> Result<(Plan, Info, bool), String> {
     let it_fast_off = it.fast_off("pushinl");
     let mut b = FunctionBuilder::new(func, fctx);
@@ -367,6 +409,12 @@ fn lower_pass(
         hrows: Vec::new(),
         hidx: Vec::new(),
         broken: false,
+        inl_reg: None,
+        inl: None,
+        exit_dirty: HashMap::new(),
+        stepinl: false,
+        inl_failed: false,
+        step_ok,
         pushfunnel: !it_fast_off && match root {
             Root::Loop(s) => super::pushscan::site(s),
             Root::Body(l) => super::pushscan::has_site(l),
@@ -422,8 +470,9 @@ fn lower_pass(
     }
     // every closure-run statement costs a spill and reload of the variables in scope around it: a loop
     // that is mostly such statements runs faster in the closure engine
-    if !lo.stmts.is_empty() && lo.stmts.len() >= lo.natives {
-        return Err(format!("{} of its {} statements run in the closures", lo.stmts.len(), lo.stmts.len() + lo.natives));
+    let closure_run = lo.stmts.iter().filter(|r| r.call.is_none()).count();
+    if closure_run > 0 && closure_run >= lo.natives {
+        return Err(format!("{} of its {} statements run in the closures", closure_run, closure_run + lo.natives));
     }
     for (blk, id) in std::mem::take(&mut lo.pending) {
         lo.b.switch_to_block(blk);
@@ -431,11 +480,16 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
 impl Lo<'_, '_> {
+    /// The registry of the statements being lowered (the inlined callee's inside an inlined call).
+    pub(super) fn reg(&self) -> &Reg {
+        self.inl_reg.as_deref().unwrap_or(self.reg)
+    }
+
     pub(super) fn lookup(&self, name: &str) -> Option<&Bind> {
         let base = self.frames.last().copied().unwrap_or(0);
         self.scopes[base..].iter().rev().flat_map(|s| s.iter().rev()).find(|(n, _)| *n == name).map(|(_, b)| b)
@@ -459,6 +513,8 @@ impl Lo<'_, '_> {
     }
 
     pub(super) fn new_var(&mut self, slot: usize, ty: Ty, fresh: bool) -> usize {
+        // a callee's slots are its frame's: kept apart from the loop's own for the hoisting analysis
+        let slot = if self.inl.is_some() && slot != NO_SLOT { slot + super::inline_step::SLOTS } else { slot };
         let var = self.b.declare_var(cty(ty));
         self.vars.push(Var { var, slot, ty, fresh });
         self.vars.len() - 1
@@ -534,14 +590,25 @@ impl Lo<'_, '_> {
 
     fn new_exit(&mut self, planned: bool) -> usize {
         let (spills, structs) = self.in_scope();
-        self.exits.push(Exit { path: self.path.clone(), spills, planned, after: false, structs });
-        self.exits.len() - 1
+        // inside an inlined call (`inline_step.rs`) the closure engine resumes at the call statement
+        let path = match &self.inl {
+            Some(i) => self.path[..i.path_len].to_vec(),
+            None => self.path.clone(),
+        };
+        self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false });
+        let id = self.exits.len() - 1;
+        if let Some(i) = &self.inl {
+            if !self.it.mutant("inldirty") {
+                self.exit_dirty.insert(id, i.dirty);
+            }
+        }
+        id
     }
 
     /// Run statement `s` with its closure code: spill the variables in scope (the helper writes them
     /// to their slots), call, reload them. A statement that raised (an error, `return`, `break`...)
     /// or left a variable with another type leaves machine code after it.
-    fn run_stmt(&mut self, s: S) -> Option<()> {
+    fn run_stmt(&mut self, s: S, call: Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>>) -> Option<()> {
         if !self.frames.is_empty() {
             return None; // inside an inlined call: the whole caller statement is the unit of resumption
         }
@@ -556,7 +623,7 @@ impl Lo<'_, '_> {
             for (_, bind) in scope {
                 if let Bind::Struct(sid) = bind {
                     let s = &self.vstructs[*sid];
-                    if s.fresh() && self.reg.kind(s.slot()) == Some(crate::interpreter::resolved::osr::SlotKind::Boxed) {
+                    if s.fresh() && self.reg().kind(s.slot()) == Some(crate::interpreter::resolved::osr::SlotKind::Boxed) {
                         if d != depth {
                             return None;
                         }
@@ -566,7 +633,7 @@ impl Lo<'_, '_> {
             }
         }
         // a loop `let` that is a walker slot gets a fresh one per binding: only its own closures can
-        if spills.iter().any(|sp| sp.fresh && sp.slot != NO_SLOT && self.reg.kind(sp.slot) == Some(crate::interpreter::resolved::osr::SlotKind::Boxed)) {
+        if spills.iter().any(|sp| sp.fresh && sp.slot != NO_SLOT && self.reg().kind(sp.slot) == Some(crate::interpreter::resolved::osr::SlotKind::Boxed)) {
             return None;
         }
         for sp in &spills {
@@ -574,17 +641,22 @@ impl Lo<'_, '_> {
             let x = self.to_bits(x, sp.ty);
             self.b.ins().store(MemFlags::trusted(), x, self.buf, (sp.buf * 8) as i32);
         }
-        self.stmts.push(StmtRun { stmt: s, spills: spills.clone(), structs });
+        let native = call.is_some();
+        self.stmts.push(StmtRun { stmt: s, spills: spills.clone(), structs, call });
         for sid in boxing {
             self.vstructs[sid].boxed();
         }
         let k = self.b.ins().iconst(types::I64, (self.stmts.len() - 1) as i64);
         let buf = self.buf;
-        let status = self.call("run_stmt", rt::run_stmt as *const () as usize, &[buf, k], false, false);
+        // a native call clears views like any closure-run statement: `note_call` keeps a loop around it from hoisting
+        let status = match native {
+            true => self.call("call_unit", rt::call_unit as *const () as usize, &[buf, k], false, false),
+            false => self.call("run_stmt", rt::run_stmt as *const () as usize, &[buf, k], false, false),
+        };
         // after the statement: an exit that resumes at the next one
         let mut path = self.path.clone();
         path.last_mut()?.idx += 1;
-        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new() });
+        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: false });
         let id = self.exits.len() - 1;
         let (ex, cont) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(status, ex, &[], cont, &[]);
@@ -600,7 +672,10 @@ impl Lo<'_, '_> {
     }
 
     /// Store the variables of exit `id` and return its number (emitted after the loop is lowered).
-    fn exit_body(&mut self, id: usize) {
+    pub(super) fn exit_body(&mut self, id: usize) {
+        if let Some(dirty) = self.exit_dirty.get(&id).copied() {
+            self.poison_if(id, dirty);
+        }
         let spills = self.exits[id].spills.clone();
         for sp in spills {
             let x = self.b.use_var(self.vars[sp.buf].var);
@@ -701,7 +776,7 @@ impl Lo<'_, '_> {
     /// planned exit that resumes after the last statement, and writes back only what outlives the call (the
     /// parameters: a `&mut` one is the caller's place), not the body's own `let`s.
     fn unit_body(&mut self, list: &'static [S]) -> Option<()> {
-        let ok = list.iter().all(|s| self.reg.code(s).is_some() && loc(s).is_some());
+        let ok = list.iter().all(|s| self.reg().code(s).is_some() && loc(s).is_some());
         if !ok {
             self.refused(|| "a function body the closure engine cannot resume in (an island or no location)".into());
             return None;
@@ -781,6 +856,9 @@ impl Lo<'_, '_> {
             None => self.loops.len().checked_sub(1)?,
             Some(l) => self.loops.iter().rposition(|c| c.label == Some(l))?,
         };
+        if self.inl.as_ref().is_some_and(|i| k < i.loops) {
+            return None; // out of an inlined call's own loops
+        }
         if is_break && self.loops[k].brk.is_none() {
             self.exit_now(true);
             return Some(true);
@@ -799,7 +877,7 @@ impl Lo<'_, '_> {
 
     /// Every statement of `list` can be resumed at (registered code, a location) and the block's scope is known.
     fn check_block(&mut self, list: &'static [S]) -> Option<()> {
-        let ok = self.reg.block(list).is_some() && list.iter().all(|s| self.reg.code(s).is_some() && loc(s).is_some());
+        let ok = self.reg().block(list).is_some() && list.iter().all(|s| self.reg().code(s).is_some() && loc(s).is_some());
         if !ok {
             self.refused(|| "a block the closure engine cannot resume in (an island or no location)".into());
         }
@@ -809,6 +887,11 @@ impl Lo<'_, '_> {
     /// A statement list in its own name scope; `Some(true)`: control always leaves through an exit.
     fn block(&mut self, list: &'static [S]) -> Option<bool> {
         self.check_block(list)?;
+        self.statements(list)
+    }
+
+    /// The statements of `list` in their own name scope; `Some(true)`: control always leaves through an exit.
+    pub(super) fn statements(&mut self, list: &'static [S]) -> Option<bool> {
         self.scopes.push(Vec::new());
         let mut ended = false;
         for (i, s) in list.iter().enumerate() {
@@ -832,6 +915,9 @@ impl Lo<'_, '_> {
         if r.is_none() {
             self.refused(|| format!("{s:?}"));
         }
+        if r == Some(false) && self.inl.is_some() {
+            self.note_commit(s);
+        }
         r
     }
 
@@ -849,16 +935,22 @@ impl Lo<'_, '_> {
         let r = self.native(s);
         self.natives += r.is_some() as usize;
         // a simple statement outside the subset runs in the closures, if nothing was left half-built
-        if r.is_none() && self.open_joins == joins {
+        if r.is_none() && self.open_joins == joins && !std::mem::take(&mut self.inl_failed) {
             // a `let` binds its name to the slot the closure code fills (opaque to machine code)
             let binds = match s {
-                Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), .. } => Some(Some((n.as_str(), self.reg.let_slot(s)?))),
+                Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), .. } => Some(Some((n.as_str(), self.reg().let_slot(s)?))),
                 Statement::Let { .. } => None,
                 Statement::Assignment { .. } | Statement::Expression { .. } => Some(None),
                 _ => None,
             };
             if let Some(bind) = binds {
-                if self.run_stmt(s).is_some() {
+                if let Some(c) = self.native_call(s) {
+                    if self.run_stmt(s, Some(c)).is_some() {
+                        self.natives += 1;
+                        return Some(false);
+                    }
+                }
+                if self.run_stmt(s, None).is_some() {
                     if let Some((n, slot)) = bind {
                         self.scopes.last_mut()?.push((n, Bind::Handle(slot, Class::Opaque)));
                     }
@@ -869,11 +961,35 @@ impl Lo<'_, '_> {
         r
     }
 
+    /// A call statement machine code calls natively (`rt::call_unit`, step 2a of docs/design/interp-call-unit.md;
+    /// `WJ_JIT_INLINE_STEP` only): the closure compiler registered its call site (`Reg::call`: a module function, not
+    /// a local closure of that name), the callee can be a function unit (`compile::fn_unit_ok`), and it is not
+    /// inside an inlined call. Switch `nofast-callunit` (debug builds) leaves it a closure-run statement.
+    fn native_call(&self, s: S) -> Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>> {
+        if !self.it.jit_inline_step || !self.frames.is_empty() || self.inl.is_some() {
+            return None;
+        }
+        let Statement::Expression { expr: e @ Expression::Call { .. }, .. } = s else { return None };
+        let c = self.reg.call(e)?;
+        if !crate::interpreter::resolved::compile::fn_unit_ok(&c.site.f) || self.it.fast_off("callunit") {
+            return None;
+        }
+        Some(c)
+    }
+
     fn native(&mut self, s: S) -> Option<bool> {
+        if self.inl.is_some() && matches!(s, Statement::Return { .. }) && !self.it.mutant("inlret") {
+            return None; // a `return` inside an inlined call (stage 3 resumes in the callee's frame)
+        }
+        if self.step_ok {
+            if let Some(r) = self.step_inline(s) {
+                return r;
+            }
+        }
         match s {
             Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_, value, else_block: None, .. } => {
-                let slot = self.reg.let_slot(s)?;
-                self.reg.kind(slot)?;
+                let slot = self.reg().let_slot(s)?;
+                self.reg().kind(slot)?;
                 if type_.is_none() && self.struct_valued(value) {
                     self.let_struct(n.as_str(), value, slot)?;
                     return Some(false);
@@ -985,11 +1101,11 @@ impl Lo<'_, '_> {
 
     /// The loop variable of an iteration (a fresh binding of the counter's value), in a new scope.
     fn loop_var(&mut self, s: S, pattern: &'static Pattern<'static>, ty: Ty, c: V) -> Option<()> {
-        let info = self.reg.for_info(s)?;
+        let info = self.reg().for_info(s)?;
         self.scopes.push(Vec::new());
         match (pattern, info.slot) {
             (Pattern::Identifier(n) | Pattern::MutBinding(n), Some(slot)) => {
-                self.reg.kind(slot)?;
+                self.reg().kind(slot)?;
                 let id = self.new_var(slot, ty, true);
                 self.def(id, c);
                 self.scopes.last_mut()?.push((n.as_str(), Bind::Var(id)));
