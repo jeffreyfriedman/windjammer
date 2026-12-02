@@ -5,6 +5,22 @@ use super::CodeGenerator;
 
 #[allow(clippy::collapsible_match, clippy::collapsible_if)]
 impl<'ast> CodeGenerator<'ast> {
+    /// `object.method(..)` is an iterator adapter on a sequence (the sequence does not declare `method`, `Iterator`
+    /// does), possibly behind element-preserving adapters (`v.skip(1).take(2)`): its items borrow the sequence.
+    fn adapter_chain_on_collection(&self, object: &Expression, method: &str) -> bool {
+        let surface = self.core_surface();
+        if let Expression::MethodCall { object: inner, method: inner_method, .. } = object {
+            return surface.adapter_preserves_item(method) && self.adapter_chain_on_collection(inner, inner_method);
+        }
+        self.infer_expression_type(object).is_some_and(|ty| {
+            let container = match &ty {
+                Type::Reference(t) | Type::MutableReference(t) => t.as_ref(),
+                other => other,
+            };
+            surface.is_adapter_on_type(container, method)
+        })
+    }
+
     /// TDD FIX for E0507: Check if for-loop should borrow the iterable
     /// Only borrow if the base object is borrowed (not owned)
     pub(crate) fn should_borrow_for_iteration(&self, iterable: &Expression) -> bool {
@@ -110,21 +126,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 // An `Iterator<T>` adapter called on a sequence iterates it by reference (`v.skip(1)` is
                 // `v.iter().skip(1)`, items `&T`), decided by the receiver's declared type and the surface's
-                // declaration of the adapter. An element-preserving adapter on such a chain keeps the items `&T`.
-                let surface = self.core_surface();
-                if let Some(recv_ty) = self.infer_expression_type(object) {
-                    let container = match &recv_ty {
-                        Type::Reference(t) | Type::MutableReference(t) => t.as_ref(),
-                        other => other,
-                    };
-                    if surface.is_adapter_on_type(container, method) {
-                        return true;
-                    }
-                }
-                if matches!(&**object, Expression::MethodCall { .. })
-                    && surface.adapter_preserves_item(method)
-                    && self.is_iterating_over_borrowed(object)
-                {
+                // declarations, link by link (`v.into_iter().rev()` yields what `v.into_iter()` yields).
+                if self.adapter_chain_on_collection(object, method) {
                     return true;
                 }
                 crate::codegen::rust::stdlib_method_traits::method_returns_iterable_qualified(
