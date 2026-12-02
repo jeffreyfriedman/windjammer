@@ -320,3 +320,106 @@ fn the_native_iteration_gate_notices_the_old_recursion() {
     let (_, err, code) = run_source(src, "resolved", Some("iternative"));
     assert!(code.is_none() || !err.contains("not iterable"), "mutant `iternative` survived: {code:?}\n{err}");
 }
+
+// ---- loops that hand their compilation to their function's unit (`OsrSite::defer_to_body`) ----
+//
+// The cases above run with `WJ_JIT_LOOP_HOT=0`, where every unit is entered at its first chance and there is nothing to
+// defer. These run at the default hotness, where a loop with few iterations per call would otherwise be compiled on its
+// own (and again inside the function's unit a few hundred calls later).
+
+/// (stderr's `[jit]` and `[fast]` lines, stdout, exit code) of one run at the default hotness.
+fn run_hot(program: &str, engine: &str, mutant: Option<&str>) -> (String, Vec<u8>, Option<i32>) {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(program);
+    let mut c = Command::new(WJ);
+    c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(&p).stdin(std::process::Stdio::null());
+    c.env_remove("WJ_JIT").env_remove("WJ_JIT_MUTANT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1");
+    if let Some(m) = mutant {
+        c.env("WJ_JIT_MUTANT", m);
+    }
+    let o = c.output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).lines().filter(|l| l.starts_with("[jit]") || l.starts_with("[fast]")).collect::<Vec<_>>().join("\n");
+    (err, o.stdout, o.status.code())
+}
+
+fn fast_count(report: &str, path: &str) -> u64 {
+    let line = report.lines().find_map(|l| l.strip_prefix("[fast] ")).unwrap_or_default();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.chunks(2).find(|w| w.first() == Some(&path)).and_then(|w| w.get(1)?.parse().ok()).unwrap_or(0)
+}
+
+/// Loops of `report` that were compiled as loops (`[jit] loop <file>:<line>: compiled`).
+fn loop_units(report: &str) -> usize {
+    report.lines().filter(|l| l.starts_with("[jit] loop ") && l.ends_with(": compiled")).count()
+}
+
+const DEFER: &str = "tests/engine_parity/jit_loop_defer.wj";
+const DEFER_ONCE: &str = "tests/engine_parity/jit_loop_defer_once.wj";
+const DEFER_UNIT: &str = "tests/engine_parity/jit_loop_defer_unit.wj";
+const DEFER_REFUSED: &str = "tests/engine_parity/jit_loop_defer_refused.wj";
+
+#[test]
+fn hot_loops_of_a_recurring_function_hand_over_to_its_unit() {
+    let (report, out, code) = run_hot(DEFER, "resolved", None);
+    let walker = run_hot(DEFER, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2), "the output is the walker's");
+    assert!(fast_count(&report, "loopdefer") >= 3, "loops that defer to their unit: {report}");
+    assert!(fast_count(&report, "fnunit") >= 3, "the function units that took over: {report}");
+}
+
+#[test]
+fn a_function_called_once_keeps_its_loop_compiled_where_it_is_hot() {
+    let (report, out, code) = run_hot(DEFER_ONCE, "resolved", None);
+    let walker = run_hot(DEFER_ONCE, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2));
+    assert_eq!(fast_count(&report, "loopdefer"), 0, "{report}");
+    assert_eq!(loop_units(&report), 1, "{report}");
+}
+
+#[test]
+fn a_refused_function_unit_defers_a_loop_once_and_the_loop_is_compiled_after() {
+    let (report, out, code) = run_hot(DEFER_REFUSED, "resolved", None);
+    let walker = run_hot(DEFER_REFUSED, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2));
+    assert_eq!(fast_count(&report, "loopdefer"), 1, "{report}");
+    assert_eq!(loop_units(&report), 1, "{report}");
+}
+
+#[test]
+fn the_deferral_switch_restores_the_loop_units() {
+    // the debug-only switch of the firing gate (`nofast-<path>`): the loops are compiled one by one again
+    if cfg!(debug_assertions) {
+        let (report, out, code) = run_hot(DEFER, "resolved", Some("nofast-loopdefer"));
+        let walker = run_hot(DEFER, "walker", None);
+        assert_eq!((&out, code), (&walker.1, walker.2));
+        assert_eq!(fast_count(&report, "loopdefer"), 0, "{report}");
+        assert!(loop_units(&report) >= 3, "{report}");
+    }
+}
+
+/// Mutation self-test (debug builds, `WJ_JIT_MUTANT`): each obligation of the deferral changes a count, never an output.
+/// `deferearly`: no call-count precondition, so a function called once defers its loop to a unit that is never entered.
+/// `deferagain`: no once-only flag, so a loop whose function unit is always refused is never compiled.
+#[test]
+#[cfg(debug_assertions)]
+fn every_obligation_of_the_deferral_is_load_bearing() {
+    let (clean, ..) = run_hot(DEFER_ONCE, "resolved", None);
+    let (mutated, out, code) = run_hot(DEFER_ONCE, "resolved", Some("deferearly"));
+    let walker = run_hot(DEFER_ONCE, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2), "a mutant changes no output");
+    assert_eq!(fast_count(&clean, "loopdefer"), 0);
+    assert!(fast_count(&mutated, "loopdefer") >= 1, "`deferearly` survived: {mutated}");
+
+    let (clean, ..) = run_hot(DEFER_REFUSED, "resolved", None);
+    let (mutated, out, code) = run_hot(DEFER_REFUSED, "resolved", Some("deferagain"));
+    let walker = run_hot(DEFER_REFUSED, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2), "a mutant changes no output");
+    assert_eq!(loop_units(&clean), 1);
+    assert!(fast_count(&mutated, "loopdefer") > 1 && loop_units(&mutated) == 0, "`deferagain` survived: {mutated}");
+
+    let (clean, ..) = run_hot(DEFER_UNIT, "resolved", None);
+    let (mutated, out, code) = run_hot(DEFER_UNIT, "resolved", Some("deferunit"));
+    let walker = run_hot(DEFER_UNIT, "walker", None);
+    assert_eq!((&out, code), (&walker.1, walker.2), "a mutant changes no output");
+    assert_eq!(fast_count(&clean, "loopdefer"), 0);
+    assert!(fast_count(&mutated, "loopdefer") >= 1, "`deferunit` survived: {mutated}");
+}

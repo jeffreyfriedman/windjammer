@@ -55,20 +55,22 @@ impl StdSurface {
     /// takes `U` from the closure's result type) and then from the expected result `want` (`parse<F>`: `Result<i32, string>`
     /// binds `F = i32`).
     pub fn declared_ret(&self, recv: &Ty, name: &str, args: &[PExpr], want: Option<&Ty>) -> Option<Ty> {
-        let (receiver, core_type) = match numeric_receiver(recv) {
-            Some(r) => r,
-            None => {
-                // the type's own rows, the types it adapts (a list has the iterator's), then what every value has
-                let (ct, recv_args) = core_receiver(recv);
-                let (owner, _) = self.lowering.lookup(ct, name)?;
-                let recv_args = if owner == CoreType::Any { Vec::new() } else { recv_args };
-                return self.declared_on_trait(owner, &recv_args, name, args, want);
-            }
-        };
-        // Only a method with a row: the width traits (`f32::to_bits`) are declared too, but have no lowering yet.
-        self.lowering.row(core_type, name)?;
-        let ret = self.core.method_signature(&receiver, name, &[])?.ret?;
-        Some(from_ast(&ret, &[], &Aliases::default()))
+        // Only a numeric method with a row: the width traits (`f32::to_bits`) are declared too, but have no lowering yet.
+        if let Some((receiver, core_type)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
+            let ret = self.core.method_signature(&receiver, name, &[])?.ret?;
+            return Some(from_ast(&ret, &[], &Aliases::default()));
+        }
+        // the type's own rows, the types it adapts (a list has the iterator's), then what every value has (`Any<T>`, `T` the receiver)
+        let (owner, recv_args) = self.owner_of(recv, name)?;
+        self.declared_on_trait(owner, &recv_args, name, args, want)
+    }
+
+    /// The migrated type that declares `recv.name(..)`, with the type arguments of its trait: the receiver's own type, the types it
+    /// adapts, then `Any<T>`, whose `T` is the receiver. A number's own rows are asked for by the callers first.
+    fn owner_of(&self, recv: &Ty, name: &str) -> Option<(CoreType, Vec<Ty>)> {
+        let (ct, recv_args) = core_receiver(recv);
+        let (owner, _) = self.lowering.lookup(ct, name)?;
+        Some((owner, owner_args(owner, recv, recv_args)))
     }
 
     /// The expected type of argument `index` of `recv.name(..)` as the declaration gives it (a string's `contains` takes a
@@ -81,20 +83,17 @@ impl StdSurface {
     /// [`Self::declared_arg`] with the arguments before `index` known: a method generic they fix (`fold<A>(init: A, f: fn(A, T) -> A)`:
     /// `A` is the type of `init`) is fixed in the parameter's type too.
     pub fn declared_arg_after(&self, recv: &Ty, name: &str, index: usize, prev: &[PExpr]) -> Option<Ty> {
-        if *recv == Ty::Str {
-            self.lowering.row(CoreType::String, name)?;
+        if *recv == Ty::Str && self.lowering.row(CoreType::String, name).is_some() {
             let (_, generics, params, _) = self.core.declared(CoreType::String.trait_name(), name)?;
             return Some(from_ast(params.get(index)?, &generics, &Aliases::default()));
         }
-        if let Some((receiver, core_type)) = numeric_receiver(recv) {
+        if let Some((receiver, _)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
             // a numeric method's parameter is the receiver's own type or the type it declares (`pow` takes a `u32`)
-            self.lowering.row(core_type, name)?;
             let sig = self.core.method_signature(&receiver, name, &[])?;
             return Some(from_ast(sig.params.get(index)?, &[], &Aliases::default()));
         }
-        let (ct, recv_args) = core_receiver(recv);
-        let (core_type, _) = self.lowering.lookup(ct, name)?;
-        if matches!(core_type, CoreType::Char | CoreType::Any) {
+        let (core_type, recv_args) = self.owner_of(recv, name)?;
+        if core_type == CoreType::Char {
             return None;
         }
         let (type_generics, method_generics, params, _) = self.core.declared(core_type.trait_name(), name)?;
@@ -240,7 +239,19 @@ pub fn core_receiver(recv: &Ty) -> (Option<CoreType>, Vec<Ty>) {
         Ty::Set(t) => (Some(CoreType::Set), vec![(**t).clone()]),
         Ty::Vec(t) => (Some(CoreType::Vec), vec![(**t).clone()]),
         Ty::Iter(t) | Ty::Range(t) => (Some(CoreType::Iter), vec![(**t).clone()]),
+        // a program's own `Ordering` is a user type: its calls never reach the std rows (`lower::call` resolves them first)
+        t if super::ordering::is_ordering(t) => (Some(CoreType::Ordering), vec![]),
         _ => (None, vec![]),
+    }
+}
+
+/// The type arguments of the trait `owner` whose row a call on `recv` found: the receiver's own (`recv_args`), the receiver itself
+/// for what every value has (`Any<T>`), and the element for `trait Enumerable<T>` (a map's `(key, value)` pair).
+fn owner_args(owner: CoreType, recv: &Ty, recv_args: Vec<Ty>) -> Vec<Ty> {
+    match owner {
+        CoreType::Any => vec![recv.clone()],
+        CoreType::Enumerable => iterated(recv).into_iter().collect(),
+        _ => recv_args,
     }
 }
 

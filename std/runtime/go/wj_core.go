@@ -1237,16 +1237,12 @@ func wjPartialCmp[T any](a, b T) Option[Ordering] {
 	return Option[Ordering]{Ok: true, V: wjCmp(a, b)}
 }
 
-// wjSortBy / wjSortByKey are Rust's stable `sort_by` / `sort_by_key`.
+// wjSortBy is Rust's stable `sort_by`.
 func wjSortBy[T any](v []T, f func(T, T) Ordering) {
 	slices.SortStableFunc(v, func(a, b T) int { return int(f(a, b)) })
 }
 
 func wjSortAny[T any](v []T) { slices.SortStableFunc(v, func(a, b T) int { return int(wjCmp(a, b)) }) }
-
-func wjSortByKey[T, K any](v []T, f func(T) K) {
-	slices.SortStableFunc(v, func(a, b T) int { return int(wjCmp(f(a), f(b))) })
-}
 
 // wjMinMaxBy: `max_by` keeps the last maximum (dir 1), `min_by` the first minimum (dir -1).
 func wjMinMaxBy[T any](v []T, f func(T, T) Ordering, dir int) Option[T] {
@@ -1261,10 +1257,6 @@ func wjMinMaxBy[T any](v []T, f func(T, T) Ordering, dir int) Option[T] {
 		}
 	}
 	return Option[T]{Ok: true, V: best}
-}
-
-func wjMinMaxByKey[T, K any](v []T, f func(T) K, dir int) Option[T] {
-	return wjMinMaxBy(v, func(a, b T) Ordering { return wjCmp(f(a), f(b)) }, dir)
 }
 
 func wjReverseInPlace[T any](v []T) { slices.Reverse(v) }
