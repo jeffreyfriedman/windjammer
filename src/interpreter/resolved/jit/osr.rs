@@ -339,7 +339,8 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     for sp in &unit.plan.live_structs {
         load_struct(it, b + sp.slot, reg.kind(sp.slot), sp, &mut buf)?;
     }
-    if (unit.plan.inlines || unit.plan.pureinl) && !it.stack_room(INLINE_STACK) {
+    // an inlined step call stands for a frame too: the real call checks the depth before the callee runs
+    if (unit.plan.inlines || unit.plan.pureinl || unit.plan.stepinl) && !it.stack_room(INLINE_STACK) {
         return None; // the frames inlined calls stand for might not fit: the closures check
     }
     for (i, x) in init {
