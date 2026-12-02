@@ -28,6 +28,10 @@
 //! runs once per run of a loop that cannot change the vector (`jit/hoist.rs::vec_guard`): the `vbindhoist` counter
 //! fires for `jit_inline_pure_hoist*.wj` and not for `jit_inline_pure_hoist_refused.wj`.
 
+#[path = "common/mutant.rs"]
+mod mutant;
+
+use mutant::Arm;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -76,26 +80,25 @@ fn prog(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity").join(name)
 }
 
+#[derive(Debug)]
 struct Run {
     out: String,
     err: String,
     code: Option<i32>,
 }
 
-/// `step`: the switch; `hot`: `WJ_JIT_LOOP_HOT`; `mutant`: `WJ_JIT_MUTANT`; `debug`: `WJ_JIT_DEBUG`.
-fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, mutant: Option<&str>, debug: bool) -> Run {
+/// `step`: the switch; `hot`: `WJ_JIT_LOOP_HOT`; `arm`: the mutant (`tests/common/mutant.rs`); `debug`: `WJ_JIT_DEBUG`.
+fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool) -> Run {
     let mut c = Command::new(WJ);
-    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_MUTANT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP"] {
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP"] {
         c.env_remove(v);
     }
+    arm.apply(&mut c);
     if step {
         c.env("WJ_JIT_INLINE_STEP", "1");
     }
     if let Some(h) = hot {
         c.env("WJ_JIT_LOOP_HOT", h);
-    }
-    if let Some(m) = mutant {
-        c.env("WJ_JIT_MUTANT", m);
     }
     if debug {
         c.env("WJ_JIT_DEBUG", "1");
@@ -135,11 +138,11 @@ fn compiled_units(err: &str) -> usize {
 fn step_inline_programs_match_the_walker_with_the_switch_on_and_off() {
     for name in PARITY {
         let p = prog(name);
-        let w = run(&p, "walker", false, None, None, false);
+        let w = run(&p, "walker", false, None, Arm::NONE, false);
         assert!(!w.out.is_empty(), "{name} printed nothing");
         for step in [false, true] {
             for hot in [None, Some("0")] {
-                let r = run(&p, "resolved", step, hot, None, false);
+                let r = run(&p, "resolved", step, hot, Arm::NONE, false);
                 let what = format!("{name} (switch {}, hot {hot:?})", if step { "on" } else { "off" });
                 assert_eq!(r.out, w.out, "{what}: stdout differs from the walker");
                 assert_eq!(r.err, w.err, "{what}: stderr differs from the walker");
@@ -152,10 +155,10 @@ fn step_inline_programs_match_the_walker_with_the_switch_on_and_off() {
 #[test]
 fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
     let p = prog("step_inline_trap_after.wj");
-    let w = run(&p, "walker", false, None, None, false);
-    let off = run(&p, "resolved", false, None, None, false);
+    let w = run(&p, "walker", false, None, Arm::NONE, false);
+    let off = run(&p, "resolved", false, None, Arm::NONE, false);
     assert_eq!((&off.out, &off.err, off.code), (&w.out, &w.err, w.code), "switch off: differs from the walker");
-    let on = run(&p, "resolved", true, None, None, false);
+    let on = run(&p, "resolved", true, None, Arm::NONE, false);
     assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "switch on: no loud error: {}", on.err);
     assert_ne!(on.code, Some(0));
 }
@@ -183,13 +186,13 @@ fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
         "step_inline_return_value.wj",
     ];
     for name in inlined {
-        let r = run(&prog(name), "resolved", true, None, None, true);
+        let r = run(&prog(name), "resolved", true, None, Arm::NONE, true);
         assert!(stepinline(&r.err) > 0, "{name}: the step call was not inlined:\n{}", r.err);
-        let off = run(&prog(name), "resolved", false, None, None, true);
+        let off = run(&prog(name), "resolved", false, None, Arm::NONE, true);
         assert_eq!(stepinline(&off.err), 0, "{name}: inlined with the switch off");
     }
     for name in not {
-        let r = run(&prog(name), "resolved", true, None, None, true);
+        let r = run(&prog(name), "resolved", true, None, Arm::NONE, true);
         assert_eq!(stepinline(&r.err), 0, "{name}: a call that must not inline did:\n{}", r.err);
     }
 }
@@ -198,7 +201,7 @@ fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
 /// the callee's own loops never become units: exactly one unit, the step loop, inlining the call.
 #[test]
 fn the_step_loop_is_the_only_unit_of_the_nbody_program() {
-    let r = run(&prog("step_inline_nbody.wj"), "resolved", true, None, None, true);
+    let r = run(&prog("step_inline_nbody.wj"), "resolved", true, None, Arm::NONE, true);
     assert_eq!(compiled_units(&r.err), 1, "{}", r.err);
     assert!(stepinline(&r.err) > 0);
 }
@@ -209,10 +212,13 @@ fn the_step_loop_is_the_only_unit_of_the_nbody_program() {
 #[test]
 fn the_step_inline_gates_fire() {
     let p = prog("step_inline_nbody.wj");
-    let r = run(&p, "resolved", true, None, Some("nofast-stepinline"), true);
-    assert_eq!(stepinline(&r.err), 0, "nofast-stepinline: still inlined");
-    let r = run(&p, "resolved", true, None, Some("deferinl"), true);
-    assert_ne!(compiled_units(&r.err), 1, "mutant `deferinl` survived:\n{}", r.err);
+    let runner = |a: Arm| run(&p, "resolved", true, None, a, true);
+    let inlines = |r: &Run| stepinline(&r.err) > 0;
+    mutant::killed("step_inline_nbody.wj", "nofast-stepinline", &runner, ("the step call inlines", &inlines), &|_, m| stepinline(&m.err) == 0)
+        .unwrap_or_else(|e| panic!("nofast-stepinline: still inlined: {e}"));
+    let one_unit = |r: &Run| compiled_units(&r.err) == 1 && stepinline(&r.err) > 0;
+    mutant::killed("step_inline_nbody.wj", "deferinl", &runner, ("one unit, the step loop, inlining the call", &one_unit), &|_, m| compiled_units(&m.err) != 1)
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// The live-ins of a loop come from the normal analysis (`jit/osr.rs::collect`), which reads call arguments like any
@@ -224,45 +230,71 @@ fn the_step_inline_gates_fire() {
 #[test]
 fn the_loop_analysis_sees_call_arguments() {
     let p = prog("step_inline_nbody.wj");
-    let clean = run(&p, "resolved", true, None, None, true);
-    assert!(stepinline(&clean.err) > 0, "{}", clean.err);
-    let m = run(&p, "resolved", true, None, Some("noargnames"), true);
-    assert_eq!(stepinline(&m.err), 0, "mutant `noargnames` survived:\n{}", m.err);
-    assert_ne!(m.err, clean.err);
-    assert_eq!(m.out, clean.out, "a missing live-in only loses the fast path");
+    let runner = |a: Arm| run(&p, "resolved", true, None, a, true);
+    let inlines = |r: &Run| stepinline(&r.err) > 0;
+    let m = mutant::killed("step_inline_nbody.wj", "noargnames", &runner, ("the step call inlines", &inlines), &|c, m| stepinline(&m.err) == 0 && m.err != c.err)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.out, runner(Arm::NONE).out, "a missing live-in only loses the fast path");
+}
+
+/// A judged run (no `WJ_JIT_DEBUG`: its stdout and stderr are what a mutant must change) and, for the baseline only,
+/// the stderr of the same run with `WJ_JIT_DEBUG`, which shows the program reaches the mutated code.
+#[cfg(debug_assertions)]
+fn judged(p: &Path, hot: Option<&str>, a: Arm) -> (Run, String) {
+    let debug = if a.is_baseline() { run(p, "resolved", true, hot, a, true).err } else { String::new() };
+    (run(p, "resolved", true, hot, a, false), debug)
+}
+
+/// A mutant of `TABLE` (mutant, program, what the baseline's debug stderr shows, its predicate) changes the program's
+/// stdout or stderr, judged on a baseline that shows the reach (`mutant::killed`).
+#[cfg(debug_assertions)]
+fn each_changes_its_program(table: &[(&str, &str, &str, fn(&str) -> bool)], hot: Option<&str>) {
+    for (m, name, what, reach) in table {
+        let p = prog(name);
+        let reached = |o: &(Run, String)| reach(&o.1);
+        mutant::killed(name, m, &|a| judged(&p, hot, a), (what, &reached), &|c, m| (&m.0.out, &m.0.err) != (&c.0.out, &c.0.err))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// Each obligation's mutant with a program whose output (stdout, stderr) it changes with the switch on.
 #[cfg(debug_assertions)]
-const STEP_MUTANTS: &[(&str, &str)] = &[
+const STEP_MUTANTS: &[(&str, &str, &str, fn(&str) -> bool)] = &[
     // two vector parameters bound crosswise
-    ("inlparam", "step_inline_two_vecs.wj"),
+    ("inlparam", "step_inline_two_vecs.wj", "the step call inlines", |e| stepinline(e) > 0),
     // the call resolves to the module function although a local closure shadows it
-    ("inlshadow", "step_inline_shadow.wj"),
+    ("inlshadow", "step_inline_shadow.wj", "the loop calls the shadowing closure", |e| counter(e, "closurescope") > 0 && stepinline(e) == 0),
     // an exit after the callee changed state resumes at the call instead of failing loudly
-    ("inldirty", "step_inline_trap_after.wj"),
+    ("inldirty", "step_inline_trap_after.wj", "the step call inlines", |e| stepinline(e) > 0),
     // an expression argument evaluated in the callee's frame (its names are the callee's parameters)
-    ("inlargscope", "step_inline_argexpr.wj"),
+    ("inlargscope", "step_inline_argexpr.wj", "an expression argument is bound", |e| counter(e, "inlargexpr") > 0),
     // a mutated scalar parameter bound to the caller's variable itself: an exit inside the callee resumes at the call
     // with the variable already written, and the call runs the write again
-    ("inlparamalias", "step_inline_mutscalar_trap.wj"),
+    ("inlparamalias", "step_inline_mutscalar_trap.wj", "a mutated scalar parameter is bound", |e| counter(e, "inlmutparam") > 0),
     // the caller's variable never receives the parameter's last value
-    ("inlnocopyout", "step_inline_mutscalar.wj"),
+    ("inlnocopyout", "step_inline_mutscalar.wj", "a mutated scalar parameter is bound", |e| counter(e, "inlmutparam") > 0),
+    // the same after a `return`: the copy-out runs at the call's join, which every `return` reaches
+    (
+        "inlnocopyout",
+        "step_inline_return_mutscalar.wj",
+        "a mutated scalar parameter is bound and a `return` inlined",
+        |e| counter(e, "inlmutparam") > 0 && counter(e, "inlreturn") > 0,
+    ),
     // one local passed to two mutated parameters, each bound as its own copy: one write is lost
-    ("inlaliasok", "step_inline_args_refused.wj"),
+    ("inlaliasok", "step_inline_args_refused.wj", "the aliased call is refused", |e| e.contains("one local is passed to two parameters the callee mutates")),
     // a field place passed to a mutated parameter bound as a copy: the write never reaches the field
-    ("inlfieldplace", "step_inline_args_refused.wj"),
+    (
+        "inlfieldplace",
+        "step_inline_args_refused.wj",
+        "the field-place call is refused",
+        |e| e.contains("is a field or index place of a parameter the callee mutates"),
+    ),
 ];
 
 #[cfg(debug_assertions)]
 #[test]
 fn every_step_inline_mutant_changes_a_program() {
-    for (mutant, name) in STEP_MUTANTS {
-        let p = prog(name);
-        let clean = run(&p, "resolved", true, None, None, false);
-        let m = run(&p, "resolved", true, None, Some(mutant), false);
-        assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
-    }
+    each_changes_its_program(STEP_MUTANTS, None);
 }
 
 /// Wider arguments: the `inlargexpr` counter fires where an inlined step call binds an expression argument, and
@@ -277,20 +309,20 @@ fn the_argument_counters_fire_exactly_where_the_wider_bindings_inline() {
         ("inlmutparam", "step_inline_return_mutscalar.wj"),
     ] {
         for hot in [None, HOT0] {
-            let r = run(&prog(name), "resolved", true, hot, None, true);
+            let r = run(&prog(name), "resolved", true, hot, Arm::NONE, true);
             assert!(counter(&r.err, counter_name) > 0, "{name} (hot {hot:?}): no {counter_name}:\n{}", r.err);
-            let off = run(&prog(name), "resolved", false, hot, None, true);
+            let off = run(&prog(name), "resolved", false, hot, Arm::NONE, true);
             assert_eq!(counter(&off.err, counter_name), 0, "{name}: {counter_name} with the switch off");
         }
     }
     for name in ["step_inline_nbody.wj", "step_inline_args_refused.wj"] {
-        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        let r = run(&prog(name), "resolved", true, HOT0, Arm::NONE, true);
         for c in ["inlargexpr", "inlmutparam"] {
             assert_eq!(counter(&r.err, c), 0, "{name}: {c} where it must not fire:\n{}", r.err);
         }
     }
     // each refusal reason fires on the program built for it (one loop per call)
-    let r = run(&prog("step_inline_args_refused.wj"), "resolved", true, HOT0, None, true);
+    let r = run(&prog("step_inline_args_refused.wj"), "resolved", true, HOT0, Arm::NONE, true);
     for why in [
         "one local is passed to two parameters the callee mutates",
         "argument 2 is a field or index place of a parameter the callee mutates",
@@ -307,10 +339,13 @@ fn the_argument_counters_fire_exactly_where_the_wider_bindings_inline() {
 fn the_argument_gates_fire() {
     for (gate, name) in [("inlargexpr", "step_inline_argexpr.wj"), ("inlmutparam", "step_inline_mutscalar.wj")] {
         let p = prog(name);
-        let w = run(&p, "walker", false, None, None, false);
-        let r = run(&p, "resolved", true, HOT0, Some(&format!("nofast-{gate}")), true);
-        assert_eq!(counter(&r.err, gate), 0, "nofast-{gate}: still bound:\n{}", r.err);
-        assert!(r.err.contains(&format!("(nofast-{gate})")), "nofast-{gate}: no refusal line:\n{}", r.err);
+        let w = run(&p, "walker", false, None, Arm::NONE, false);
+        let fires = |r: &Run| counter(&r.err, gate) > 0;
+        let refused = format!("(nofast-{gate})");
+        let r = mutant::killed(name, &format!("nofast-{gate}"), &|a| run(&p, "resolved", true, HOT0, a, true), ("the binding fires", &fires), &|_, m| {
+            !fires(m) && m.err.contains(&refused)
+        })
+        .unwrap_or_else(|e| panic!("nofast-{gate}: still bound, or no refusal line: {e}"));
         assert_eq!(r.out, w.out, "nofast-{gate}: stdout differs from the walker");
     }
 }
@@ -322,18 +357,18 @@ fn the_argument_gates_fire() {
 fn the_inlreturn_counter_fires_exactly_where_a_return_is_inlined() {
     for name in ["step_inline_early_return.wj", "step_inline_return_loop.wj", "step_inline_return_trap.wj", "step_inline_return_mutscalar.wj"] {
         for hot in [None, HOT0] {
-            let r = run(&prog(name), "resolved", true, hot, None, true);
+            let r = run(&prog(name), "resolved", true, hot, Arm::NONE, true);
             assert!(counter(&r.err, "inlreturn") > 0, "{name} (hot {hot:?}): the return was not inlined:\n{}", r.err);
             assert!(stepinline(&r.err) > 0, "{name} (hot {hot:?}): the call was not inlined:\n{}", r.err);
-            let off = run(&prog(name), "resolved", false, hot, None, true);
+            let off = run(&prog(name), "resolved", false, hot, Arm::NONE, true);
             assert_eq!(counter(&off.err, "inlreturn"), 0, "{name}: inlined with the switch off");
         }
     }
     for name in ["step_inline_nbody.wj", "step_inline_two_vecs.wj"] {
-        let r = run(&prog(name), "resolved", true, None, None, true);
+        let r = run(&prog(name), "resolved", true, None, Arm::NONE, true);
         assert_eq!(counter(&r.err, "inlreturn"), 0, "{name}: no return to inline:\n{}", r.err);
     }
-    let r = run(&prog("step_inline_return_value.wj"), "resolved", true, HOT0, None, true);
+    let r = run(&prog("step_inline_return_value.wj"), "resolved", true, HOT0, Arm::NONE, true);
     assert!(r.err.contains("a `return` with a value inside an inlined call"), "refusal did not fire:\n{}", r.err);
     assert_eq!(counter(&r.err, "inlreturn"), 0, "{}", r.err);
 }
@@ -343,13 +378,13 @@ fn the_inlreturn_counter_fires_exactly_where_a_return_is_inlined() {
 #[test]
 fn the_inlreturn_gate_fires() {
     let p = prog("step_inline_early_return.wj");
-    let clean = run(&p, "resolved", true, HOT0, None, true);
-    assert!(counter(&clean.err, "inlreturn") > 0, "the program does not reach an inlined return:\n{}", clean.err);
-    let r = run(&p, "resolved", true, HOT0, Some("nofast-inlreturn"), true);
-    assert_eq!(counter(&r.err, "inlreturn"), 0, "nofast-inlreturn: still inlined");
-    assert_eq!(stepinline(&r.err), 0, "nofast-inlreturn: the call was still inlined");
-    assert!(counter(&r.err, "callunit") > 0, "nofast-inlreturn: the call is not native:\n{}", r.err);
-    assert_eq!(r.out, clean.out);
+    let runner = |a: Arm| run(&p, "resolved", true, HOT0, a, true);
+    let inlined = |r: &Run| counter(&r.err, "inlreturn") > 0;
+    let r = mutant::killed("step_inline_early_return.wj", "nofast-inlreturn", &runner, ("an inlined return", &inlined), &|_, m| {
+        !inlined(m) && stepinline(&m.err) == 0 && counter(&m.err, "callunit") > 0
+    })
+    .unwrap_or_else(|e| panic!("nofast-inlreturn: still inlined, or the call is not native: {e}"));
+    assert_eq!(r.out, runner(Arm::NONE).out);
 }
 
 /// Each obligation of the early return with a program its mutant changes (stdout, stderr). Every program is first
@@ -358,42 +393,23 @@ fn the_inlreturn_gate_fires() {
 #[cfg(debug_assertions)]
 #[test]
 fn every_early_return_mutant_changes_a_program() {
-    let muts: &[(&str, &str, &str)] = &[
+    let muts: &[(&str, &str, &str, fn(&str) -> bool)] = &[
         // the return as the unit's exit: it resumes at the call after a store, so the run fails loudly
-        ("inlret", "step_inline_early_return.wj", "inlreturn"),
+        ("inlret", "step_inline_early_return.wj", "an inlined return", |e| counter(e, "inlreturn") > 0),
         // the return goes on with the callee's next statement
-        ("inlretfall", "step_inline_early_return.wj", "inlreturn"),
-        ("inlretfall", "step_inline_return_loop.wj", "inlreturn"),
+        ("inlretfall", "step_inline_early_return.wj", "an inlined return", |e| counter(e, "inlreturn") > 0),
+        ("inlretfall", "step_inline_return_loop.wj", "an inlined return", |e| counter(e, "inlreturn") > 0),
         // a `return` with a value inlined as a jump: the value is not evaluated (its failure is lost)
-        ("inlretval", "step_inline_return_value.wj", "a `return` with a value inside an inlined call"),
+        (
+            "inlretval",
+            "step_inline_return_value.wj",
+            "the `return` with a value is refused",
+            |e| e.contains("a `return` with a value inside an inlined call"),
+        ),
     ];
-    for (mutant, name, reach) in muts {
-        let p = prog(name);
-        let probe = run(&p, "resolved", true, HOT0, None, true);
-        let reached = match counter_opt(&probe.err, reach) {
-            Some(n) => n > 0,
-            None => probe.err.contains(reach),
-        };
-        assert!(reached, "{name} does not reach `{reach}` (mutant `{mutant}` would be judged on nothing):\n{}", probe.err);
-        for hot in [None, HOT0] {
-            let clean = run(&p, "resolved", true, hot, None, false);
-            let m = run(&p, "resolved", true, hot, Some(mutant), false);
-            assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name} (hot {hot:?})");
-        }
+    for hot in [None, HOT0] {
+        each_changes_its_program(muts, hot);
     }
-}
-
-/// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line, if `name` is a counter.
-#[cfg(debug_assertions)]
-fn counter_opt(err: &str, name: &str) -> Option<u64> {
-    let line = err.lines().find_map(|l| l.strip_prefix("[fast] "))?;
-    let mut words = line.split_whitespace();
-    while let Some(w) = words.next() {
-        if w == name {
-            return words.next().and_then(|n| n.parse().ok());
-        }
-    }
-    None
 }
 
 /// Native calls (step 2a): the `callunit` counter fires for every `jit_callunit_*` program but the shadowed one, and
@@ -413,13 +429,13 @@ fn the_callunit_counter_fires_exactly_for_native_calls() {
         "step_inline_return_value.wj",
     ];
     for name in native {
-        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        let r = run(&prog(name), "resolved", true, HOT0, Arm::NONE, true);
         assert!(counter(&r.err, "callunit") > 0, "{name}: no native call:\n{}", r.err);
-        let off = run(&prog(name), "resolved", false, HOT0, None, true);
+        let off = run(&prog(name), "resolved", false, HOT0, Arm::NONE, true);
         assert_eq!(counter(&off.err, "callunit"), 0, "{name}: a native call with the switch off");
     }
     for name in ["jit_callunit_shadow.wj", "step_inline_nbody.wj"] {
-        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        let r = run(&prog(name), "resolved", true, HOT0, Arm::NONE, true);
         assert_eq!(counter(&r.err, "callunit"), 0, "{name}: a native call where none may be:\n{}", r.err);
     }
 }
@@ -427,35 +443,32 @@ fn the_callunit_counter_fires_exactly_for_native_calls() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_callunit_gate_fires() {
-    let r = run(&prog("jit_callunit_return.wj"), "resolved", true, HOT0, Some("nofast-callunit"), true);
-    assert_eq!(counter(&r.err, "callunit"), 0, "nofast-callunit: still a native call");
+    let p = prog("jit_callunit_return.wj");
+    let native = |r: &Run| counter(&r.err, "callunit") > 0;
+    mutant::killed("jit_callunit_return.wj", "nofast-callunit", &|a| run(&p, "resolved", true, HOT0, a, true), ("a native call", &native), &|_, m| !native(m))
+        .unwrap_or_else(|e| panic!("nofast-callunit: still a native call: {e}"));
 }
 
 /// Each obligation of the native call with a program whose output (stdout, stderr) its mutant changes (loops enter
 /// machine code at once).
 #[cfg(debug_assertions)]
-const CALL_MUTANTS: &[(&str, &str)] = &[
+const CALL_MUTANTS: &[(&str, &str, &str, fn(&str) -> bool)] = &[
     // the caller's variables are not written to their slots before the call
-    ("callnospill", "jit_callunit_mutscalar.wj"),
+    ("callnospill", "jit_callunit_mutscalar.wj", "a native call", |e| counter(e, "callunit") > 0),
     // the caller keeps its values from before the call
-    ("callnoreload", "jit_callunit_mutscalar.wj"),
+    ("callnoreload", "jit_callunit_mutscalar.wj", "a native call", |e| counter(e, "callunit") > 0),
     // the caller's row views survive the call
-    ("callkeepviews", "jit_callunit_push.wj"),
+    ("callkeepviews", "jit_callunit_push.wj", "a native call", |e| counter(e, "callunit") > 0),
     // an error the call raised is dropped
-    ("callswallow", "jit_callunit_panic.wj"),
+    ("callswallow", "jit_callunit_panic.wj", "a native call", |e| counter(e, "callunit") > 0),
     // the call's location is not marked (the error's location and backtrace)
-    ("callnomark", "jit_callunit_panic.wj"),
+    ("callnomark", "jit_callunit_panic.wj", "a native call", |e| counter(e, "callunit") > 0),
 ];
 
 #[cfg(debug_assertions)]
 #[test]
 fn every_callunit_mutant_changes_a_program() {
-    for (mutant, name) in CALL_MUTANTS {
-        let p = prog(name);
-        let clean = run(&p, "resolved", true, HOT0, None, false);
-        let m = run(&p, "resolved", true, HOT0, Some(mutant), false);
-        assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
-    }
+    each_changes_its_program(CALL_MUTANTS, HOT0);
 }
 
 /// Pure helpers (S1): the `inlinepure` counter fires for the programs whose helper inlines, never with the switch off,
@@ -464,18 +477,18 @@ fn every_callunit_mutant_changes_a_program() {
 fn the_inlinepure_counter_fires_exactly_where_a_pure_helper_inlines() {
     for name in ["jit_inline_pure_values.wj", "jit_inline_pure_trap.wj", "jit_inline_pure_coerce.wj"] {
         for hot in [None, HOT0] {
-            let r = run(&prog(name), "resolved", true, hot, None, true);
+            let r = run(&prog(name), "resolved", true, hot, Arm::NONE, true);
             assert!(counter(&r.err, "inlinepure") > 0, "{name} (hot {hot:?}): not inlined:\n{}", r.err);
-            let off = run(&prog(name), "resolved", false, hot, None, true);
+            let off = run(&prog(name), "resolved", false, hot, Arm::NONE, true);
             assert_eq!(counter(&off.err, "inlinepure"), 0, "{name}: inlined with the switch off");
         }
     }
     for name in ["jit_inline_pure_shadow.wj", "jit_inline_pure_refused.wj"] {
-        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        let r = run(&prog(name), "resolved", true, HOT0, Arm::NONE, true);
         assert_eq!(counter(&r.err, "inlinepure"), 0, "{name}: a helper that must not inline did:\n{}", r.err);
     }
     // each refusal reason fires on the program built for it
-    let r = run(&prog("jit_inline_pure_refused.wj"), "resolved", true, HOT0, None, true);
+    let r = run(&prog("jit_inline_pure_refused.wj"), "resolved", true, HOT0, Arm::NONE, true);
     for why in [
         "the callee mutates a parameter",
         "a callee statement or expression outside the subset",
@@ -484,15 +497,17 @@ fn the_inlinepure_counter_fires_exactly_where_a_pure_helper_inlines() {
     ] {
         assert!(r.err.contains(why), "refusal `{why}` did not fire:\n{}", r.err);
     }
-    let r = run(&prog("jit_inline_pure_shadow.wj"), "resolved", true, HOT0, None, true);
+    let r = run(&prog("jit_inline_pure_shadow.wj"), "resolved", true, HOT0, Arm::NONE, true);
     assert!(r.err.contains("not a registered module-function call"), "shadow refusal did not fire:\n{}", r.err);
 }
 
 #[cfg(debug_assertions)]
 #[test]
 fn the_inlinepure_gate_fires() {
-    let r = run(&prog("jit_inline_pure_values.wj"), "resolved", true, HOT0, Some("nofast-inlinepure"), true);
-    assert_eq!(counter(&r.err, "inlinepure"), 0, "nofast-inlinepure: still inlined");
+    let p = prog("jit_inline_pure_values.wj");
+    let inlines = |r: &Run| counter(&r.err, "inlinepure") > 0;
+    mutant::killed("jit_inline_pure_values.wj", "nofast-inlinepure", &|a| run(&p, "resolved", true, HOT0, a, true), ("a pure helper inlines", &inlines), &|_, m| !inlines(m))
+        .unwrap_or_else(|e| panic!("nofast-inlinepure: still inlined: {e}"));
 }
 
 /// Each obligation of the pure inline with a program its mutant changes (loops enter machine code at once).
@@ -503,18 +518,24 @@ fn the_inlinepure_gate_fires() {
 #[cfg(debug_assertions)]
 #[test]
 fn every_pure_inline_mutant_changes_a_program() {
-    let p = prog("jit_inline_pure_shadow.wj");
-    let clean = run(&p, "resolved", true, HOT0, None, false);
-    let m = run(&p, "resolved", true, HOT0, Some("pureshadow"), false);
-    assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `pureshadow` survived");
-    for (mutant, name) in [("pureguard", "jit_inline_pure_coerce.wj"), ("puremut", "jit_inline_pure_refused.wj")] {
+    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[(
+        "pureshadow",
+        "jit_inline_pure_shadow.wj",
+        "the shadowed call is refused",
+        |e| e.contains("not a registered module-function call"),
+    )];
+    each_changes_its_program(shadow, HOT0);
+    let verdicts: [(&str, &str, &str, fn(&Run) -> bool); 2] = [
+        ("pureguard", "jit_inline_pure_coerce.wj", "a pure helper inlines", |r| counter(&r.err, "inlinepure") > 0),
+        ("puremut", "jit_inline_pure_refused.wj", "the mutating callee is refused", |r| r.err.contains("the callee mutates a parameter")),
+    ];
+    for (m, name, what, reach) in verdicts {
         let p = prog(name);
-        let clean = run(&p, "resolved", true, HOT0, None, true);
-        let m = run(&p, "resolved", true, HOT0, Some(mutant), true);
-        assert_ne!(m.err, clean.err, "mutant `{mutant}` survived {name}");
-        assert_eq!(m.out, clean.out, "mutant `{mutant}` changed the output of {name}");
+        let runner = |a: Arm| run(&p, "resolved", true, HOT0, a, true);
+        let mutated = mutant::killed(name, m, &runner, (what, &reach), &|c, m| m.err != c.err).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(mutated.out, runner(Arm::NONE).out, "mutant `{m}` changed the output of {name}");
     }
-    let r = run(&prog("jit_inline_pure_coerce.wj"), "resolved", true, HOT0, None, true);
+    let r = run(&prog("jit_inline_pure_coerce.wj"), "resolved", true, HOT0, Arm::NONE, true);
     assert!(counter(&r.err, "vecretag") > 1, "the guard did not leave for a fresh literal vector:\n{}", r.err);
 }
 
@@ -525,19 +546,19 @@ fn every_pure_inline_mutant_changes_a_program() {
 fn the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector() {
     for name in ["jit_inline_pure_hoist.wj", "jit_inline_pure_hoist_trap.wj", "jit_inline_pure_coerce.wj"] {
         for hot in [None, HOT0] {
-            let r = run(&prog(name), "resolved", true, hot, None, true);
+            let r = run(&prog(name), "resolved", true, hot, Arm::NONE, true);
             assert!(counter(&r.err, "vbindhoist") > 0, "{name} (hot {hot:?}): guard not hoisted:\n{}", r.err);
-            let off = run(&prog(name), "resolved", false, hot, None, true);
+            let off = run(&prog(name), "resolved", false, hot, Arm::NONE, true);
             assert_eq!(counter(&off.err, "vbindhoist"), 0, "{name}: hoisted with the switch off");
         }
     }
     for hot in [None, HOT0] {
-        let r = run(&prog("jit_inline_pure_hoist_refused.wj"), "resolved", true, hot, None, true);
+        let r = run(&prog("jit_inline_pure_hoist_refused.wj"), "resolved", true, hot, Arm::NONE, true);
         assert_eq!(counter(&r.err, "vbindhoist"), 0, "a loop that changes the vector hoisted its guard:\n{}", r.err);
         assert!(counter(&r.err, "inlinepure") > 0, "the refused program no longer inlines:\n{}", r.err);
     }
     // a fresh vector of untyped literals per round of the outer loop: the first check of each inner run still leaves
-    let r = run(&prog("jit_inline_pure_hoist.wj"), "resolved", true, HOT0, None, true);
+    let r = run(&prog("jit_inline_pure_hoist.wj"), "resolved", true, HOT0, Arm::NONE, true);
     assert!(counter(&r.err, "vecretag") >= 4, "the hoisted guard did not re-check per run:\n{}", r.err);
 }
 
@@ -547,12 +568,20 @@ fn the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector() {
 #[cfg(debug_assertions)]
 #[test]
 fn the_vbindhoist_gate_and_mutant_fire() {
-    let r = run(&prog("jit_inline_pure_hoist.wj"), "resolved", true, HOT0, Some("nofast-vbindhoist"), true);
-    assert_eq!(counter(&r.err, "vbindhoist"), 0, "nofast-vbindhoist: still hoisted");
+    let p = prog("jit_inline_pure_hoist.wj");
+    let hoisted = |r: &Run| counter(&r.err, "vbindhoist") > 0;
+    mutant::killed("jit_inline_pure_hoist.wj", "nofast-vbindhoist", &|a| run(&p, "resolved", true, HOT0, a, true), ("a hoisted guard", &hoisted), &|_, m| !hoisted(m))
+        .unwrap_or_else(|e| panic!("nofast-vbindhoist: still hoisted: {e}"));
+    // the mutant changes counters only, so the baseline must show the hoisting code live (`vbindhoist` fires on the
+    // n-body-like program) and the per-call guard on the program judged
+    let r = run(&p, "resolved", true, HOT0, Arm::NONE, true);
+    assert!(hoisted(&r), "jit_inline_pure_hoist.wj does not hoist a guard:\n{}", r.err);
     let p = prog("jit_inline_pure_hoist_refused.wj");
-    let clean = run(&p, "resolved", true, HOT0, None, true);
-    let m = run(&p, "resolved", true, HOT0, Some("vbindany"), true);
-    assert!(counter(&m.err, "vbindhoist") > 0, "vbindany: nothing hoisted:\n{}", m.err);
-    assert_ne!(m.err, clean.err, "mutant `vbindany` survived");
-    assert!(counter(&m.err, "vecretag") < counter(&clean.err, "vecretag"), "vbindany: the guard still leaves");
+    let runner = |a: Arm| run(&p, "resolved", true, HOT0, a, true);
+    let reach = |r: &Run| counter(&r.err, "inlinepure") > 0 && counter(&r.err, "vecretag") > 0;
+    let m = mutant::killed("jit_inline_pure_hoist_refused.wj", "vbindany", &runner, ("the per-call guard leaves for the retag", &reach), &|c, m| {
+        hoisted(m) && m.err != c.err && counter(&m.err, "vecretag") < counter(&c.err, "vecretag")
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.out, runner(Arm::NONE).out, "vbindany changes counters only here");
 }
