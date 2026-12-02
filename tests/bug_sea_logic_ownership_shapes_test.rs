@@ -32,6 +32,22 @@ fn main() { println("{}", tail(["a", "b"]).len()) }
     );
 }
 
+/// `v.into_iter().rev()` yields owned items: the chain is decided link by link, so `rev` on an
+/// owning iterator does not turn the items into borrows (rustc E0614 `*i` on a `T`).
+#[test]
+fn test_adapter_on_owning_iterator_chain_keeps_items_owned() {
+    let source = r#"
+fn reversed<T>(items: Vec<T>) -> Vec<T> {
+    let mut out = []
+    for i in items.into_iter().rev() { out.push(i) }
+    out
+}
+fn main() { println("{:?}", reversed([1, 2, 3])) }
+"#;
+    let generated = test_utils::compile_single(source);
+    assert!(generated.contains("out.push(i);"), "owned items are pushed as they are. Got:\n{}", generated);
+}
+
 /// `if let Some(alt) = b.exit_or` where `b` is a loop variable bound by reference matches on
 /// `&b.exit_or`; by value it moves out of the borrow (rustc E0507).
 #[test]
