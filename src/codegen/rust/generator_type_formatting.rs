@@ -29,6 +29,14 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// Whether a type represents a Copy value when moved out from behind a reference.
+    pub(crate) fn is_copy_move_out_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Reference(inner) | Type::MutableReference(inner) => self.is_type_copy(inner),
+            other => self.is_type_copy(other),
+        }
+    }
+
     /// Check if a type implements Copy.
     ///
     /// Handles:

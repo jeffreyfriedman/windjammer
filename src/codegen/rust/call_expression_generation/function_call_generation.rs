@@ -164,6 +164,8 @@ fn apply_owned_string_literal_coercion<'ast>(
             }
         }
     }
+    // Last, after the terminal shared-borrow sanitize: a borrowed field argument whose root a later argument moves.
+    super::argument_generation::copy_fields_borrowed_across_a_move(arguments, signature, args);
 }
 
 fn own_string_literal_args<'ast>(

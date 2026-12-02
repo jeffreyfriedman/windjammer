@@ -533,6 +533,10 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                 }
+                // CLONE-USE-AFTER-MOVE: an array slot consumes its element, as a `vec!` slot does.
+                if matches!(e, Expression::FieldAccess { .. }) {
+                    s = self.copy_if_read_again_at(e, s, super::move_at_last_use::MoveSite::Element);
+                }
                 s
             })
             .collect();

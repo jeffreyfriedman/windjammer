@@ -1167,7 +1167,7 @@ impl<'ast> CodeGenerator<'ast> {
 
             if let Some(guard) = &arm.guard {
                 output.push_str(" if ");
-                output.push_str(&self.generate_expression(guard));
+                output.push_str(&self.generate_guard_with_bindings(&arm.pattern, guard));
             }
 
             output.push_str(" => ");
