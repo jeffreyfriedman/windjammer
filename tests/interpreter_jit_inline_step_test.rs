@@ -154,6 +154,23 @@ fn the_step_inline_gates_fire() {
     assert_ne!(compiled_units(&r.err), 1, "mutant `deferinl` survived:\n{}", r.err);
 }
 
+/// The live-ins of a loop come from the normal analysis (`jit/osr.rs::collect`), which reads call arguments like any
+/// other operand: in the n-body program `bodies` and `dt` appear in the step loop only as the call's arguments, and
+/// the call inlines. Mutant `noargnames` (debug builds) drops call arguments from the analysis: the inline is then
+/// refused (an argument is not a local of the loop) and the counter shows it; stdout cannot change, since a missing
+/// live-in only loses the fast path.
+#[cfg(debug_assertions)]
+#[test]
+fn the_loop_analysis_sees_call_arguments() {
+    let p = prog("step_inline_nbody.wj");
+    let clean = run(&p, "resolved", true, None, None, true);
+    assert!(stepinline(&clean.err) > 0, "{}", clean.err);
+    let m = run(&p, "resolved", true, None, Some("noargnames"), true);
+    assert_eq!(stepinline(&m.err), 0, "mutant `noargnames` survived:\n{}", m.err);
+    assert_ne!(m.err, clean.err);
+    assert_eq!(m.out, clean.out, "a missing live-in only loses the fast path");
+}
+
 /// Each obligation's mutant with a program whose output (stdout, stderr) it changes with the switch on.
 #[cfg(debug_assertions)]
 const STEP_MUTANTS: &[(&str, &str)] = &[
