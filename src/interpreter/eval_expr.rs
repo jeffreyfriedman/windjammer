@@ -4,6 +4,7 @@ use super::engine::{Interpreter, VariantKind};
 use super::error::{panic_ctl, semantic, unsupported, Ctl, RuntimeError, R};
 use super::int::IntTy;
 use super::place::deref_value;
+use super::type_keys::TypeKey;
 use super::value::*;
 use crate::parser::{BinaryOp, Expression, Literal, Statement, Type, UnaryOp};
 use crate::source_map::Location;
@@ -521,8 +522,11 @@ impl Interpreter {
             // two modules declare a type of this name: the written path picks one (`type_keys.rs`)
             let module = self.scope.module;
             name = match name.rsplit_once("::") {
-                Some((head, var)) if self.enums.contains_key(&self.type_key(module, head)) => format!("{}::{}", self.type_key(module, head), var),
-                _ => self.type_key(module, &name),
+                Some((head, var)) if self.enums.contains_key(&*self.type_key(module, head)) => format!("{}::{}", &*self.type_key(module, head), var),
+                _ => match self.type_key(module, &name) {
+                    TypeKey::Key(k) => k.to_string(),
+                    TypeKey::Written(_) => name,
+                },
             };
             is_key = true;
         }
