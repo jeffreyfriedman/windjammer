@@ -8,6 +8,10 @@
 //!   default hotness and with every loop entering machine code at its first iteration.
 //! - Mutants (debug builds): each scan rule, left out, changes the output of a program that pins it.
 
+#[path = "common/mutant.rs"]
+mod mutant;
+
+use mutant::Arm;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -25,28 +29,26 @@ struct Opts<'a> {
     engine: &'a str,
     lower: bool,
     loop_hot: Option<&'a str>,
-    mutant: Option<&'a str>,
+    arm: Arm<'a>,
     debug: bool,
 }
 
-const WALKER: Opts = Opts { engine: "walker", lower: false, loop_hot: None, mutant: None, debug: false };
+const WALKER: Opts = Opts { engine: "walker", lower: false, loop_hot: None, arm: Arm::NONE, debug: false };
 
 /// Runs `program` (killed after 60 s: a mutant can make a loop that never ends; its output is then marked as such).
 fn run(program: &Path, cwd: &Path, o: &Opts) -> Out {
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--deterministic-time", "--engine", o.engine]).arg(program).current_dir(cwd);
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for v in ["WJ_JIT", "WJ_JIT_MUTANT", "WJ_JIT_DEBUG", "WJ_JIT_LOOP_HOT", "WJ_FOR_MUT_LOWER"] {
+    for v in ["WJ_JIT", "WJ_JIT_DEBUG", "WJ_JIT_LOOP_HOT", "WJ_FOR_MUT_LOWER"] {
         c.env_remove(v);
     }
+    o.arm.apply(&mut c);
     if o.lower {
         c.env("WJ_FOR_MUT_LOWER", "1");
     }
     if let Some(h) = o.loop_hot {
         c.env("WJ_JIT_LOOP_HOT", h);
-    }
-    if let Some(m) = o.mutant {
-        c.env("WJ_JIT_MUTANT", m);
     }
     if o.debug {
         c.env("WJ_JIT_DEBUG", "1");
@@ -96,7 +98,7 @@ fn count(o: &Out, name: &str) -> u64 {
 }
 
 fn resolved(lower: bool) -> Opts<'static> {
-    Opts { engine: "resolved", lower, loop_hot: Some("0"), mutant: None, debug: true }
+    Opts { engine: "resolved", lower, loop_hot: Some("0"), arm: Arm::NONE, debug: true }
 }
 
 /// Program and the number of loops it runs as index loops with the switch on.
@@ -146,8 +148,10 @@ fn the_firing_gate_notices_the_disabled_path() {
     let tmp = tempfile::TempDir::new().unwrap();
     let p = program("for_mut_lower.wj");
     let walker = run(&p, tmp.path(), &WALKER);
-    let o = run(&p, tmp.path(), &Opts { mutant: Some("nofast-forwbdirect"), ..resolved(true) });
-    assert_eq!(count(&o, "forwbdirect"), 0);
+    let runner = |a: Arm| run(&p, tmp.path(), &Opts { arm: a, ..resolved(true) });
+    let lowers = |o: &Out| count(o, "forwbdirect") > 0;
+    let o = mutant::killed("for_mut_lower.wj", "nofast-forwbdirect", &runner, ("index loops (`forwbdirect`)", &lowers), &|_, o| !lowers(o))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((&o.stdout, o.code), (&walker.stdout, walker.code));
 }
 
@@ -170,7 +174,7 @@ fn corpus_parity(loop_hot: Option<&str>) {
     for d in ["tests/conformance_programs", "examples/verified", "tests/spec", "tests/engine_parity"] {
         wj_files(&root().join(d), &mut programs);
     }
-    let on = Opts { engine: "resolved", lower: true, loop_hot, mutant: None, debug: false };
+    let on = Opts { engine: "resolved", lower: true, loop_hot, arm: Arm::NONE, debug: false };
     let mut diffs = Vec::new();
     let mut compared = 0;
     for p in &programs {
@@ -200,7 +204,8 @@ fn with_the_switch_on_eager_machine_code_loops_match_the_walker() {
     corpus_parity(Some("0"));
 }
 
-/// Each scan rule, left out, changes the output of the program that pins it (stdout, stderr or exit code).
+/// Each scan rule, left out, changes the output of the program that pins it (stdout, stderr or exit code), judged on a
+/// run without it that prints what the walker prints and takes a `for mut` loop path (`forwb` or `forwbdirect`).
 #[test]
 #[cfg(debug_assertions)]
 fn each_left_out_rule_changes_a_program() {
@@ -219,9 +224,14 @@ fn each_left_out_rule_changes_a_program() {
     for (m, name) in MUTANTS {
         let p = program(name);
         let walker = run(&p, tmp.path(), &WALKER);
-        let o = run(&p, tmp.path(), &Opts { engine: "resolved", lower: true, loop_hot: None, mutant: Some(m), debug: false });
-        if (&o.stdout, &o.stderr, o.code) == (&walker.stdout, &walker.stderr, walker.code) {
-            survivors.push(format!("{m} on {name}"));
+        let runner = |a: Arm| {
+            let on = Opts { engine: "resolved", lower: true, loop_hot: None, arm: a, debug: false };
+            (run(&p, tmp.path(), &on), a.is_baseline().then(|| run(&p, tmp.path(), &Opts { debug: true, ..on })))
+        };
+        let reach = |o: &(Out, Option<Out>)| o.0 == walker && o.1.as_ref().is_some_and(|d| count(d, "forwb") + count(d, "forwbdirect") > 0);
+        let what = "the walker's output, and a `for mut` loop path counted";
+        if let Err(e) = mutant::killed(name, m, &runner, (what, &reach), &|_, o| o.0 != walker) {
+            survivors.push(e);
         }
     }
     assert!(survivors.is_empty(), "mutants the programs do not notice: {survivors:?}");
