@@ -7,7 +7,7 @@ for k in range(100000):
 def get(v, i):
     return v[i]
 s = 0.0
-for c in range(2000):
+for c in range(3000000):
     s += get(v, c % 100000)
 print("STEADY_NS", time.perf_counter_ns() - t0, file=sys.stderr)
 print(int(s * 2.0))
