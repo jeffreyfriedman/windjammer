@@ -41,9 +41,22 @@ unit of its own first. Counter: `stepinline` (units that inline a step call).
    caller's statement. Mutant `inlparam` binds two parameters crosswise. Counters: `inlargexpr` (units whose inlined
    call binds an expression argument) and `inlmutparam` (a parameter the callee mutates), with firing gates
    `nofast-inlargexpr` and `nofast-inlmutparam`.
-3. Body. Every statement must be machine code: `return` (mutant `inlret`), any call (recursion included) and any
+3. Body. Every statement must be machine code: any call (recursion included), `return` with a value and any
    statement the closures would run refuse, and `break`/`continue` reach only the callee's own loops. A refusal
    refuses the unit and `lower::lower` lowers it again without inlining, so the switch never loses a unit.
+   A `return` without a value jumps to the call's join, the end of the body (`inl_return`; counter `inlreturn`,
+   gate `nofast-inlreturn`), which is where the walker's call ends too (`call.rs::call_func`: `Ctl::Return`, then
+   the frame's `defer`s, the unit value discarded by the call statement). It is exact because a return evaluates
+   and commits nothing (it creates no exit and leaves `dirty` as it is), an inlined callee has no `defer` (no
+   machine code for it, and the closures cannot run it inside a frame), the callee's lets and loop counters are
+   machine variables dead after the call, and nothing of the call follows its body. Loops it leaves are left as a
+   `break` leaves them (a pending `push` length is flushed only at helper calls and unit exits; a versioned loop's
+   two copies each jump to their own lowering of the join). The join reconciles the variable types of its edges as
+   an `if` join does: the caller's variables must arrive with one type, else the inline is refused (the only caller
+   variables a callee can write are a mutated struct local's fields, retagged to their current type). A `return`
+   with a value refuses: the walker evaluates the value, which can fail (`step_inline_return_value.wj`); mutant
+   `inlretval` jumps without it. Mutants `inlret` (the return as the unit's exit: the call resumes at its
+   statement after a store and fails loudly) and `inlretfall` (the return goes on with the next statement).
 4. Exits. An exit inside the call resumes the closure engine at the call statement, which runs the whole call
    again. That is exact while nothing the program sees has changed: the call's lets and scalar parameters are its
    own, and the caller's variables are not written by it before its end (a place argument only by the copy-out).
@@ -58,12 +71,15 @@ unit of its own first. Counter: `stepinline` (units that inline a step call).
 `tests/engine_parity/step_inline_*.wj`: walker parity with the switch on and off, default and eager hotness; the
 `stepinline` counter on exactly the inlinable programs (firing gate `nofast-stepinline`); the `inlargexpr` and
 `inlmutparam` counters and their gates, and each argument refusal reason (`step_inline_args_refused.wj`); one unit for
-the n-body program (`deferinl`); mutants `inlparam`, `inlshadow`, `inlret`, `inldirty`, `inlargscope`,
-`inlparamalias`, `inlnocopyout`, `inlaliasok`, `inlfieldplace`.
+the n-body program (`deferinl`); mutants `inlparam`, `inlshadow`, `inldirty`, `inlargscope`, `inlparamalias`,
+`inlnocopyout`, `inlaliasok`, `inlfieldplace`; the `inlreturn` counter on exactly the programs with an inlined
+`return` (`step_inline_early_return.wj`, `step_inline_return_loop.wj`, `step_inline_return_trap.wj`; firing gate
+`nofast-inlreturn`) and mutants `inlret`, `inlretfall`, `inlretval`, each judged only after its program is shown to
+reach the code it changes.
 
 ## Native call (step 2a)
-A call statement the switch does not inline (the callee returns early, calls, prints, or an argument does not bind as
-the walker binds it) is a native call when the closure compiler registered its call site
+A call statement the switch does not inline (the callee returns a value, calls, prints, or an argument does not bind
+as the walker binds it) is a native call when the closure compiler registered its call site
 (`Reg::call`: a module function, never a local closure of that name) and the callee can be a function unit
 (`compile::fn_unit_ok`: no return value, a loop in its body, not `main`). The unit calls `rt::call_unit`, which keeps
 `rt::run_stmt`'s protocol and runs the closure compiler's own call site (`expr.rs::Site::call`), so the callee, its
