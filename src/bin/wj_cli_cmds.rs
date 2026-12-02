@@ -219,8 +219,7 @@ pub fn run(cli: Cli) -> Result<()> {
             no_jit,
             jit,
             jit_loop_hot,
-            jit_debug, for_mut_lower,
-            jit_mutant, jit_inline_step,
+            switches,
             no_lint, no_locals,
             pair_list,
             deterministic_time,
@@ -256,7 +255,7 @@ pub fn run(cli: Cli) -> Result<()> {
             let lint = windjammer::cli_execution::report_build_lints;
             let engine_resolved = engine_is_resolved(&engine)?;
             let jit_on = jit_setting(&jit, no_jit)?;
-            let interp = windjammer::interpreter::runner::RunOptions { sched_seed, hash_seed, deterministic_time, allow_network, mock_http, engine_resolved, sandbox, allow, caps_mode: caps, record, replay, journal, crash_after, binds: bind, limits, result_json, durable_sites: Vec::new(), simulate: simulate.then_some(windjammer::interpreter::effect_port::sim::SimConfig { seed, faults }), no_jit: !jit_on, jit_loop_hot, jit_debug, for_mut_lower, jit_mutant, jit_inline_step, json_errors: error_format.as_deref() == Some("json"), no_locals };
+            let interp = windjammer::interpreter::runner::RunOptions { sched_seed, hash_seed, deterministic_time, allow_network, mock_http, engine_resolved, sandbox, allow, caps_mode: caps, record, replay, journal, crash_after, binds: bind, limits, result_json, durable_sites: Vec::new(), simulate: simulate.then_some(windjammer::interpreter::effect_port::sim::SimConfig { seed, faults }), no_jit: !jit_on, jit_loop_hot, switches, json_errors: error_format.as_deref() == Some("json"), no_locals };
             let code = execute(&RunOptions { path, bin, args, mode, target, hot, interp, lint: Some(lint), no_lint, speculate, fix, output });
             if code != 0 {
                 std::process::exit(code);
@@ -292,6 +291,7 @@ pub fn run(cli: Cli) -> Result<()> {
             watch,
             doc,
             compiled,
+            switches,
         } => {
             if watch {
                 let child_args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--watch").collect();
@@ -313,7 +313,7 @@ pub fn run(cli: Cli) -> Result<()> {
                     // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
                     windjammer::cli::check::share_run_facts();
                 }
-                return windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates);
+                return windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches);
             }
             windjammer::run_tests_with_options(windjammer::TestRunOptions {
                 path,
