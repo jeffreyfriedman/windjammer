@@ -104,6 +104,10 @@ impl Cx<'_> {
         self.loop_depth -= 1;
         r
     }
+    /// Is the statement being compiled registered for machine code (inside a loop, or a function unit's body)?
+    pub(super) fn recording(&self) -> bool {
+        self.loop_depth > 0 || self.record_all
+    }
     /// Open / close a name scope (a `match` arm).
     pub(super) fn enter(&mut self) {
         self.scopes.push(Vec::new());
@@ -455,9 +459,6 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
     let Some((last, init)) = list.split_last() else { return Some((Vec::new(), None)) };
     let mut steps = Vec::with_capacity(init.len());
     for s in init {
-        if cx.loop_depth > 0 && cx.it.jit_inline_step {
-            osr::note_step_call(cx, s);
-        }
         match if guards { guard(cx, s) } else { None } {
             Some(g) => steps.push(g),
             None => {
@@ -468,11 +469,12 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
                 steps.push(Step::Code(stmt_loc(s), c))
             }
         }
+        // after the statement is compiled: its call's registration (`expr.rs::call`) names the callee
+        if cx.loop_depth > 0 && cx.it.jit_inline_step {
+            osr::note_step_call(cx, s);
+        }
     }
     let init = steps;
-    if cx.loop_depth > 0 && cx.it.jit_inline_step {
-        osr::note_step_call(cx, last);
-    }
     let tail = match last {
         Statement::Expression { expr: e, .. } if !cx.boxed_ident(e) => match expr::expr(cx, e) {
             Some(X::I(i, t)) => Tail::Int(i, t),
@@ -493,6 +495,9 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
             if raw { Tail::Raw(fwd) } else { Tail::Code(fwd) }
         }
     };
+    if cx.loop_depth > 0 && cx.it.jit_inline_step {
+        osr::note_step_call(cx, last);
+    }
     Some((init, Some((stmt_loc(last), tail))))
 }
 
