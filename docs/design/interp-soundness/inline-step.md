@@ -146,9 +146,10 @@ Inside a loop that cannot change the guarded vector, the guard of rule 3 runs on
    (`jit_inline_pure_hoist_trap.wj`).
 5. Refused (the guard stays per call, `vbindhoist` 0): L replaces the vector (a closure-run assignment) or pushes to
    it (`jit_inline_pure_hoist_refused.wj`), or calls any helper outside `SAFE_CALLS`; the slot is defined in L
-   (defence in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: after
-   a replacement by a fresh literal vector the guard no longer leaves, and since a float read of an untyped literal
-   gives the converted value, it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only, like `pureguard`.
+   (defence in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: in
+   the refused program's last loop an empty vector (no conversion needed) gets an untyped literal pushed mid-run, and
+   the guard after the push no longer leaves for the walker's retag. A float read of an untyped literal gives the
+   converted value, so like `pureguard` it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only.
 
 Pinned by `jit_inline_pure_hoist{,_trap,_refused}.wj` (walker parity as above) and
 `the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector`, `the_vbindhoist_gate_and_mutant_fire`.
