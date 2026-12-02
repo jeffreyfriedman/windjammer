@@ -67,6 +67,9 @@ pub struct CodeGenerator<'ast> {
     // Global monotonic counter mirroring auto_clone::build_usage_map's counter (needs_clone() lookups into clone_sites).
     pub(crate) current_statement_idx: usize,
     pub(crate) auto_clone_counter: usize,
+    // Where `auto_clone_counter` stood when the last block expression ended, before it restored the
+    // counter: a match-as-value arm block runs on the outer counter in auto_clone, so it resumes here.
+    pub(crate) block_expr_end_counter: usize,
     // Local index within the current block (0-based; variable_is_only_field_accessed and other block-relative analyses).
     pub(crate) current_block_local_idx: usize,
     // OPTION TAKE/REPLACE: Block-local indices of statements to skip because they were folded into a preceding `.take()` or `.replace()`.
@@ -531,6 +534,7 @@ impl<'ast> CodeGenerator<'ast> {
             auto_clone_analysis: None,
             current_statement_idx: 0,
             auto_clone_counter: 0,
+            block_expr_end_counter: 0,
             current_block_local_idx: 0,
             skip_block_indices: std::collections::HashSet::new(),
             current_struct_fields: std::collections::HashSet::new(),
