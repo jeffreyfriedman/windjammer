@@ -1,0 +1,60 @@
+// Writing loops whose bodies read locals the scan cannot vouch for: one without a declared type (an integer), one
+// declared with the other float width, a reference parameter, and last an integer local whose square overflows after
+// the turn's first store. Under `--for-mut-lower` they keep the write-back loop (resolved/formut.rs), so the failing
+// turn's first store is not kept; `bump` (a local declared `f32`) is accepted. Mutant `formutlocal` (accept any
+// local) changes the failure report.
+struct C {
+    x: f32,
+    y: f32,
+}
+
+fn show(v: Vec<C>) {
+    for c in v {
+        println("${c.x.to_bits():08x} ${c.y.to_bits():08x}")
+    }
+}
+
+fn bump(v: Vec<C>, k: f32) {
+    for p in mut v {
+        p.x += k
+    }
+}
+
+fn wide(v: Vec<C>, k: f64) {
+    for p in mut v {
+        p.x = p.x * k
+        p.y -= k * p.y
+    }
+}
+
+fn by_ref(v: Vec<C>, k: &f32) {
+    for p in mut v {
+        p.y += k
+    }
+}
+
+fn main() {
+    let mut v: Vec<C> = [C { x: 1.0, y: 0.1 }, C { x: 2.0, y: 0.3 }]
+    bump(v, 0.5)
+    show(v)
+    let d = 3
+    for p in mut v {
+        p.x += d
+    }
+    show(v)
+    let mut r = 0
+    while r < 3 {
+        wide(v, 0.1)
+        r += 1
+    }
+    show(v)
+    let k: f32 = 0.7
+    by_ref(v, k)
+    show(v)
+    let big = 3037000500
+    for p in mut v {
+        p.x += 1.0
+        p.y += big * big
+    }
+    println("not reached")
+}

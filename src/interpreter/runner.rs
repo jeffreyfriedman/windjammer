@@ -115,6 +115,8 @@ pub struct RunOptions {
     pub jit_loop_hot: Option<u32>,
     /// `WJ_JIT_DEBUG`: report machine-code loop decisions on stderr.
     pub jit_debug: bool,
+    /// `--for-mut-lower` / `WJ_FOR_MUT_LOWER`: run writing loops over field paths as index loops (off by default).
+    pub for_mut_lower: bool,
     /// `WJ_JIT_MUTANT` (debug builds): a machine-code check to leave out, for mutation tests.
     pub jit_mutant: Option<String>,
     /// `WJ_JIT_INLINE_STEP` (debug switch, default off): inline a step loop's call into its machine code, or call it natively (`jit/rt.rs::call_unit`).
@@ -255,6 +257,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             it.jit_loop_hot = n;
         }
         it.jit_debug = opts.jit_debug;
+        it.for_mut_lower = opts.for_mut_lower;
         it.jit_mutant = opts.jit_mutant.clone();
         it.jit_inline_step = opts.jit_inline_step;
         if let Some(p) = &opts.mock_http {
@@ -334,8 +337,8 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         if it.jit_debug {
             let f = it.fast;
             eprintln!(
-                "[fast] inline {} mapget {} mapins {} packed {} unboxed {} fmt {} pushstr {} closureenv {} closurescope {} packedidx {} vecresolve {} pushfmt {} packedstore {} rowview {} matchval {} argcopy {} lenfast {} lencmp {} placeargs {} mapjit {} closurecreate {} closurecopy {} scalarpipe {} scalarbail {} mapleanget {} mapleanins {} packedread {} mapleantyped {} fnunit {} callunit {} rowhandoff {} rowpack {} hoisted {} hoistfail {} pushinl {} pushflush {} vecretag {} f32units {} nestview {} forwb {} forref {} f32cellround {} loopdefer {} stepinline {}",
-                f.inline, f.mapget, f.mapins, f.packed, f.unboxed, f.fmt, f.pushstr, f.closureenv, f.closurescope, f.packedidx, f.vecresolve, f.pushfmt, f.packedstore, f.rowview, f.matchval, f.argcopy, f.lenfast, f.lencmp, f.placeargs, f.mapjit, f.closurecreate, f.closurecopy, f.scalarpipe, f.scalarbail, f.mapleanget, f.mapleanins, f.packedread, f.mapleantyped, f.fnunit, f.callunit, f.rowhandoff, f.rowpack, f.hoisted, f.hoistfail, f.pushinl, f.pushflush, f.vecretag, f.f32units, f.nestview, f.forwb, f.forref, f.f32cellround, f.loopdefer, f.stepinline
+                "[fast] inline {} mapget {} mapins {} packed {} unboxed {} fmt {} pushstr {} closureenv {} closurescope {} packedidx {} vecresolve {} pushfmt {} packedstore {} rowview {} matchval {} argcopy {} lenfast {} lencmp {} placeargs {} mapjit {} closurecreate {} closurecopy {} scalarpipe {} scalarbail {} mapleanget {} mapleanins {} packedread {} mapleantyped {} fnunit {} callunit {} rowhandoff {} rowpack {} hoisted {} hoistfail {} pushinl {} pushflush {} vecretag {} f32units {} nestview {} forwb {} forref {} f32cellround {} loopdefer {} stepinline {} forwbdirect {}",
+                f.inline, f.mapget, f.mapins, f.packed, f.unboxed, f.fmt, f.pushstr, f.closureenv, f.closurescope, f.packedidx, f.vecresolve, f.pushfmt, f.packedstore, f.rowview, f.matchval, f.argcopy, f.lenfast, f.lencmp, f.placeargs, f.mapjit, f.closurecreate, f.closurecopy, f.scalarpipe, f.scalarbail, f.mapleanget, f.mapleanins, f.packedread, f.mapleantyped, f.fnunit, f.callunit, f.rowhandoff, f.rowpack, f.hoisted, f.hoistfail, f.pushinl, f.pushflush, f.vecretag, f.f32units, f.nestview, f.forwb, f.forref, f.f32cellround, f.loopdefer, f.stepinline, f.forwbdirect
             );
             eprintln!("{}", it.fallback.line());
         }
