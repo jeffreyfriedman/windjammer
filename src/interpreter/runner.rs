@@ -27,18 +27,24 @@ pub struct JitSwitches {
     /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
     #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_inline_step: bool,
+
+    /// Interpreted runs (test switch; always on in debug builds): an exit inside an inlined step call checks the
+    /// callee's shadow stores against the exit's own values
+    #[arg(long, env = "WJ_JIT_SHADOW_CHECK", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_shadow_check: bool,
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
         // mutant `switchplumb` (debug builds): the test path forgets the two behaviour switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
+        it.jit_shadow_check = *jit_shadow_check;
     }
 }
 

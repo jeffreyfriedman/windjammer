@@ -95,7 +95,7 @@ fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: b
 /// `run` with more environment variables.
 fn run_env(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool, env: &[(&str, &str)]) -> Run {
     let mut c = Command::new(WJ);
-    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_DEBUG_FRAME_LIMIT"] {
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_JIT_SHADOW_CHECK", "WJ_DEBUG_FRAME_LIMIT"] {
         c.env_remove(v);
     }
     c.envs(env.iter().copied());
@@ -442,6 +442,95 @@ const STEP_MUTANTS: &[(&str, &str, &str, fn(&str) -> bool)] = &[
 #[test]
 fn every_step_inline_mutant_changes_a_program() {
     each_changes_its_program(STEP_MUTANTS, None);
+}
+
+/// A mutant table's row: the mutant, its program, what the baseline's debug stderr shows, and the predicate on it.
+#[cfg(debug_assertions)]
+type MutantRow = (&'static str, &'static str, &'static str, fn(&str) -> bool);
+
+/// The shadow stores' mutants (`jit/shadow.rs`), each with a program whose stderr it changes: the debug-build check's
+/// mismatch replaces the loud error of the exit inside the callee.
+///
+/// These are killed by the check only, not by program output. That is enough for this stage: nothing reads a callee
+/// slot yet (an exit with a callee part resumes before the call, or fails loudly), so no program output can differ.
+/// Before resuming inside the callee uses the slots, each must also be killed by output
+/// (docs/design/interp-soundness/inline-exit.md).
+#[cfg(debug_assertions)]
+const SHADOW_MUTANTS: &[MutantRow] = &[
+    // an assignment's store is left out (a `let`'s stays): the other branch's or the previous step's value is in the
+    // buffer at the exit
+    ("dropstore", "step_inline_shadow_stale.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),
+    // the callee's second variable gets the first one's slot: `p` and `q` share it
+    ("reuseslot", "step_inline_shadow_two_live.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),
+    // pass B's prune drops the assignments' stores it keeps: `v`'s branch value is missing at the exit of the unit
+    // whose callee loop is versioned
+    ("dropkeptb", "step_inline_shadow_passb.wj", "a versioned loop runs and an exit inside the inlined call is taken", |e| {
+        counter(e, "calleeexit") > 0 && counter(e, "hoisted") > 0 && e.contains("shadow stores (pass B)")
+    }),
+];
+
+#[cfg(debug_assertions)]
+#[test]
+fn every_shadow_store_mutant_changes_a_program() {
+    each_changes_its_program(SHADOW_MUTANTS, HOT0);
+}
+
+/// Every exit inside an inlined call finds each callee variable in scope in its spill-buffer slot (debug builds check
+/// it at the exit): values defined before the callee's first state change, an argument temporary, a local never read
+/// again but printed by a trap, a variable redefined in a callee loop, one defined on either branch, two live at once.
+/// The run still ends in the loud error (resuming inside the callee comes later).
+#[test]
+fn shadow_stores_hold_every_callee_value_an_exit_needs() {
+    for name in [
+        "step_inline_shadow_reach.wj",
+        "step_inline_shadow_trap_locals.wj",
+        "step_inline_shadow_loop.wj",
+        "step_inline_shadow_stale.wj",
+        "step_inline_shadow_two_live.wj",
+        "step_inline_shadow_passb.wj",
+    ] {
+        let p = prog(name);
+        let w = run(&p, "walker", false, None, Arm::NONE, false);
+        let off = run(&p, "resolved", false, None, Arm::NONE, false);
+        assert_eq!((&off.out, &off.err, off.code), (&w.out, &w.err, w.code), "{name}: switch off differs from the walker");
+        for hot in [None, HOT0] {
+            let on = run(&p, "resolved", true, hot, Arm::NONE, true);
+            assert!(counter(&on.err, "calleeexit") > 0, "{name} (hot {hot:?}): no exit inside the inlined call:\n{}", on.err);
+            assert!(!on.err.contains("shadow store mismatch"), "{name} (hot {hot:?}):\n{}", on.err);
+            assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "{name} (hot {hot:?}): no loud error:\n{}", on.err);
+        }
+    }
+}
+
+/// The same check in any build (release builds run it under the test switch `WJ_JIT_SHADOW_CHECK`, off by default):
+/// every exit inside an inlined call is checked (`shadowcheck`), with no mismatch, and pass B lowers the versioned
+/// program's unit with its kept stores. The mutants themselves are compiled out of release builds (`WJ_JIT_MUTANT` is
+/// honoured in debug builds only), so killing them stays with `every_shadow_store_mutant_changes_a_program`.
+#[test]
+fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
+    let check = [("WJ_JIT_SHADOW_CHECK", "1")];
+    for name in [
+        "step_inline_shadow_reach.wj",
+        "step_inline_shadow_trap_locals.wj",
+        "step_inline_shadow_loop.wj",
+        "step_inline_shadow_stale.wj",
+        "step_inline_shadow_two_live.wj",
+        "step_inline_shadow_passb.wj",
+    ] {
+        let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
+        let exits = counter(&on.err, "calleeexit");
+        assert!(exits > 0 && counter(&on.err, "shadowcheck") == exits, "{name}: an exit inside the call went unchecked:\n{}", on.err);
+        assert!(!on.err.contains("shadow store mismatch"), "{name}:\n{}", on.err);
+        if name == "step_inline_shadow_passb.wj" {
+            assert!(counter(&on.err, "hoisted") > 0 && on.err.contains("shadow stores (pass B)"), "{name}: not lowered in pass B:\n{}", on.err);
+        }
+    }
+    // off by default in release builds; the switch never changes what the program prints
+    let p = prog("step_inline_shadow_passb.wj");
+    let off = run(&p, "resolved", true, HOT0, Arm::NONE, true);
+    assert_eq!(counter(&off.err, "shadowcheck") > 0, cfg!(debug_assertions), "{}", off.err);
+    let (a, b) = (run(&p, "resolved", true, HOT0, Arm::NONE, false), run_env(&p, "resolved", true, HOT0, Arm::NONE, false, &check));
+    assert_eq!((&a.out, &a.err, a.code), (&b.out, &b.err, b.code));
 }
 
 /// Wider arguments: the `inlargexpr` counter fires where an inlined step call binds an expression argument, and

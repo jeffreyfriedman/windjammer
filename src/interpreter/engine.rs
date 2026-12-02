@@ -198,6 +198,9 @@ pub struct Interpreter {
     /// Debug switch `WJ_JIT_INLINE_STEP` (default off): a step loop's call statement is inlined into the loop's
     /// machine code (`resolved/jit/inline_step.rs`, stage 1 of docs/design/interp-step-loop-unit.md).
     pub(crate) jit_inline_step: bool,
+    /// Test switch `WJ_JIT_SHADOW_CHECK` (default off; always on in debug builds): an exit inside an inlined step call
+    /// checks the callee's shadow stores against its own values (`resolved/jit/shadow.rs`).
+    pub(crate) jit_shadow_check: bool,
     /// How often each fast path ran (reported with `WJ_JIT_DEBUG`, so a gate can tell one that silently stopped).
     pub(crate) fast: FastHits,
     /// The buffer `push_str("${..}")` formats into (`strfast.rs`): taken for the statement, returned cleared; empty while a nested statement holds it.
@@ -357,6 +360,7 @@ impl Interpreter {
             for_mut_lowered: std::collections::HashMap::new(),
             jit_mutant: None,
             jit_inline_step: false,
+            jit_shadow_check: false,
             fast: FastHits::default(),
             fmt_scratch: String::new(),
             fallback: Fallbacks::default(),
@@ -745,6 +749,12 @@ pub(crate) struct FastHits {
     pub(crate) inlmutparam: u64,
     /// Loop units whose inlined step call has an early `return` lowered as a jump to the call's end (`jit/inline_step.rs`).
     pub(crate) inlreturn: u64,
+    /// Machine-code runs left through an exit inside an inlined step call (`jit/shadow.rs`: the callee's variables are
+    /// in the spill buffer there).
+    pub(crate) calleeexit: u64,
+    /// Exits inside an inlined step call whose shadow stores were checked against the exit's own values (`jit/shadow.rs`:
+    /// debug builds, or the test switch `WJ_JIT_SHADOW_CHECK`).
+    pub(crate) shadowcheck: u64,
     /// Entries of a unit with inlined calls (expression, pure or step) refused because the stack might not hold the
     /// frames those calls stand for (`jit/osr.rs::execute`): the closures run the iteration and each call checks the depth.
     pub(crate) stackrefused: u64,
@@ -784,7 +794,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn ovfelide stackrefused boundselide boundsslow nextelide);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck ovfelide stackrefused boundselide boundsslow nextelide);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.

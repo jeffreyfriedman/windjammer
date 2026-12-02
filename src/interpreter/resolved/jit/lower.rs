@@ -65,6 +65,20 @@ pub(crate) struct Exit {
     pub(crate) structs: Vec<StructSpill>,
     /// Left an inlined call after it changed the program's state (`inline_step.rs`): the run fails loudly.
     pub(crate) poison: bool,
+    /// An exit inside an inlined step call: what resuming inside the callee needs
+    /// (docs/design/interp-soundness/inline-exit.md, the resume ticket). Recorded, not yet consumed (debug builds and
+    /// `WJ_JIT_SHADOW_CHECK` check it: `shadow::check`).
+    pub(crate) callee: Option<Box<CalleeExit>>,
+}
+
+/// The callee part of an exit inside an inlined step call. Its variables are in the spill buffer at every exit: each
+/// definition that reaches the exit stored its value there (`shadow.rs`).
+pub(crate) struct CalleeExit {
+    /// The callee's variables in scope (its parameters bound to variables, its lets, its `for` counters); a slot is
+    /// the callee frame's (`NO_SLOT` for a parameter or a hidden variable).
+    pub(crate) spills: Vec<Spill>,
+    /// The name of each of `spills` (a struct local's for its fields; a hidden variable's starts with `\0`).
+    pub(crate) names: Vec<&'static str>,
 }
 
 /// A struct local machine code keeps as one variable per field: written back as a struct value.
@@ -197,6 +211,9 @@ pub(crate) struct Plan {
     pub(crate) exits: Vec<Exit>,
     pub(crate) stmts: Vec<StmtRun>,
     pub(crate) nbuf: usize,
+    /// Debug builds or `WJ_JIT_SHADOW_CHECK`, a unit with an exit inside an inlined step call: where the exit's own values of the callee's
+    /// variables start in the spill buffer (`shadow::check`); 0 otherwise.
+    pub(crate) shadow: usize,
     /// The shapes row views are built for (`rows.rs`; machine code passes their addresses).
     pub(crate) row_shapes: Vec<Box<super::rows::RowPlan>>,
 }
@@ -322,6 +339,12 @@ pub(super) struct Lo<'a, 'i> {
     /// An inlined step call binds an expression argument / a mutated scalar parameter (`Plan::argexpr`, `mutparam`).
     pub(super) argexpr: bool,
     pub(super) mutparam: bool,
+    /// Inside an inlined step call: its first variable (the callee's are this one and every one after it).
+    pub(super) callee_first: Option<usize>,
+    /// The shadow stores of the callee variables' definitions (`shadow.rs`), pruned after lowering.
+    pub(super) shadow: Vec<super::shadow::Store>,
+    /// Debug builds or `WJ_JIT_SHADOW_CHECK`: `Plan::shadow`, set before the exit bodies are emitted.
+    pub(super) shadow_base: usize,
     pub(super) inl_failed: bool,
     /// This lowering may inline step calls (the switch is on and this is not the retry without them).
     pub(super) step_ok: bool,
@@ -339,6 +362,9 @@ pub(super) struct LoopCtx {
     cont_used: bool,
     /// The loop's body is push-only (`pushscan`): its `push` statements may be inline.
     pub(super) push_ok: bool,
+    /// Inside an inlined step call: a `continue` to it is a back edge for the shadow stores (a `while` loop's; a
+    /// `for` loop's increment block has them).
+    shadow: Option<super::shadow::ShadowLoop>,
 }
 
 pub(crate) fn signature(ptr: CTy, call_conv: cranelift_codegen::isa::CallConv) -> cranelift_codegen::ir::Signature {
@@ -484,6 +510,9 @@ fn lower_pass(
         bnd: Default::default(),
         argexpr: false,
         mutparam: false,
+        callee_first: None,
+        shadow: Vec::new(),
+        shadow_base: 0,
         inl_failed: false,
         step_ok,
         pushfunnel: !it_fast_off && match root {
@@ -545,14 +574,28 @@ fn lower_pass(
     if closure_run > 0 && closure_run >= lo.natives {
         return Err(format!("{} of its {} statements run in the closures", closure_run, closure_run + lo.natives));
     }
-    for (blk, id) in std::mem::take(&mut lo.pending) {
+    // debug builds and `WJ_JIT_SHADOW_CHECK`: the exits inside an inlined call also write the callee's values for
+    // `shadow::check`
+    if (cfg!(debug_assertions) || lo.it.jit_shadow_check) && lo.exits.iter().any(|e| e.callee.is_some()) {
+        lo.shadow_base = lo.vars.len();
+    }
+    let pending = std::mem::take(&mut lo.pending);
+    for &(blk, id) in &pending {
         lo.b.switch_to_block(blk);
         lo.exit_body(id);
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
-    Ok((plan, lo.info, lo.broken))
+    let shadow = std::mem::take(&mut lo.shadow);
+    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
+    let base = lo.shadow_base;
+    let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let (info, broken) = (lo.info, lo.broken);
+    // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
+    let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
+    super::shadow::prune(func, &shadow, &pending, &plan.exits, debug, drop_assign);
+    Ok((plan, info, broken))
 }
 
 impl Lo<'_, '_> {
@@ -591,11 +634,18 @@ impl Lo<'_, '_> {
         self.vars.len() - 1
     }
 
-    /// Define program variable `id` (pass A records the definition for the loops being lowered).
+    /// Define program variable `id` (pass A records the definition for the loops being lowered; inside an inlined
+    /// step call, a callee variable's value is also stored to its slot: `shadow.rs`).
     pub(super) fn def(&mut self, id: usize, v: V) {
+        self.def_as(id, v, false);
+    }
+
+    /// `def`; `assign`: an assignment, not a binding (mutant `dropstore`).
+    fn def_as(&mut self, id: usize, v: V, assign: bool) {
         let slot = self.vars[id].slot;
         self.note_def(slot);
         self.b.def_var(self.vars[id].var, v);
+        self.shadow_def(id, v, assign);
     }
 
     pub(super) fn tys(&self) -> Vec<Ty> {
@@ -659,6 +709,39 @@ impl Lo<'_, '_> {
         (spills, structs)
     }
 
+    /// Inside an inlined step call: the callee part of an exit (`CalleeExit`). `caller` are the caller's spills (a
+    /// parameter bound to a caller variable or struct is the caller's, not stored twice).
+    fn callee_exit(&self, caller: &[Spill]) -> Option<Box<CalleeExit>> {
+        self.inl.as_ref()?;
+        let top = self.frames.first().copied().unwrap_or(self.scopes.len());
+        let theirs = |b: usize| caller.iter().any(|sp| sp.buf == b);
+        let (mut spills, mut names) = (Vec::new(), Vec::new());
+        for scope in &self.scopes[top..] {
+            for (name, bind) in scope {
+                match bind {
+                    Bind::Var(id) if !theirs(*id) => {
+                        let v = &self.vars[*id];
+                        let slot = if v.slot == NO_SLOT { NO_SLOT } else { v.slot - super::inline_step::SLOTS };
+                        spills.push(Spill { buf: *id, slot, ty: v.ty, fresh: v.fresh });
+                        names.push(*name);
+                    }
+                    Bind::Struct(sid) => {
+                        let sp = self.struct_spill(*sid);
+                        if sp.fields.iter().any(|(_, b, _)| theirs(*b)) {
+                            continue;
+                        }
+                        for (_, b, t) in &sp.fields {
+                            spills.push(Spill { buf: *b, slot: NO_SLOT, ty: *t, fresh: true });
+                            names.push(*name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(Box::new(CalleeExit { spills, names }))
+    }
+
     fn new_exit(&mut self, planned: bool) -> usize {
         let (spills, structs) = self.in_scope();
         // inside an inlined call (`inline_step.rs`) the closure engine resumes at the call statement
@@ -666,7 +749,8 @@ impl Lo<'_, '_> {
             Some(i) => self.path[..i.path_len].to_vec(),
             None => self.path.clone(),
         };
-        self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false });
+        let callee = self.callee_exit(&spills);
+        self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false, callee });
         let id = self.exits.len() - 1;
         if let Some(i) = &self.inl {
             if !self.it.mutant("inldirty") {
@@ -727,7 +811,7 @@ impl Lo<'_, '_> {
         // after the statement: an exit that resumes at the next one
         let mut path = self.path.clone();
         path.last_mut()?.idx += 1;
-        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: false });
+        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: false, callee: None });
         let id = self.exits.len() - 1;
         let (ex, cont) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(status, ex, &[], cont, &[]);
@@ -742,13 +826,16 @@ impl Lo<'_, '_> {
         Some(())
     }
 
-    /// Store the variables of exit `id` and return its number (emitted after the loop is lowered).
+    /// Store the variables of exit `id` and return its number (emitted after the loop is lowered). An inlined
+    /// callee's variables are already in the buffer (their shadow stores, `shadow.rs`).
     pub(super) fn exit_body(&mut self, id: usize) {
+        if self.shadow_base > 0 {
+            self.shadow_oracle(id);
+        }
         if let Some(dirty) = self.exit_dirty.get(&id).copied() {
             self.poison_if(id, dirty);
         }
-        let spills = self.exits[id].spills.clone();
-        for sp in spills {
+        for sp in self.exits[id].spills.clone() {
             let x = self.b.use_var(self.vars[sp.buf].var);
             let x = self.to_bits(x, sp.ty);
             self.b.ins().store(MemFlags::trusted(), x, self.buf, (sp.buf * 8) as i32);
@@ -909,7 +996,7 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(bb);
         self.b.seal_block(bb);
         let push_ok = super::pushscan::loop_ok(Some(cond), body);
-        self.loops.push(LoopCtx { label: self.unit_label, cont: head, brk: None, tys: tys0.clone(), cont_used: false, push_ok });
+        self.loops.push(LoopCtx { label: self.unit_label, cont: head, brk: None, tys: tys0.clone(), cont_used: false, push_ok, shadow: None });
         let ended = self.block(body)?;
         self.loops.pop();
         self.ovf_leave(ovf);
@@ -944,6 +1031,7 @@ impl Lo<'_, '_> {
         let target = if is_break { self.loops[k].brk? } else { self.loops[k].cont };
         if !is_break {
             self.loops[k].cont_used = true;
+            self.back_stores(self.loops[k].shadow);
         }
         self.b.ins().jump(target, &[]);
         Some(true)
@@ -1157,6 +1245,7 @@ impl Lo<'_, '_> {
         self.b.ins().jump(head, &[]);
         self.b.switch_to_block(head);
         let tys0 = self.tys();
+        let shadow = self.shadow_loop();
         let ovf = self.ovf_enter(cond, body);
         let c = self.cond(cond)?;
         self.ovf_next_arm(ovf);
@@ -1166,7 +1255,7 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(bb);
         self.b.seal_block(bb);
         let push_ok = super::pushscan::loop_ok(Some(cond), body);
-        self.loops.push(LoopCtx { label, cont: head, brk: Some(out), tys: tys0.clone(), cont_used: false, push_ok });
+        self.loops.push(LoopCtx { label, cont: head, brk: Some(out), tys: tys0.clone(), cont_used: false, push_ok, shadow });
         let ended = self.block(body);
         self.loops.pop();
         self.ovf_leave(ovf);
@@ -1175,6 +1264,7 @@ impl Lo<'_, '_> {
             if !self.same_tys(&tys0) {
                 return None;
             }
+            self.back_stores(shadow);
             self.b.ins().jump(head, &[]);
         }
         self.b.seal_block(head);
@@ -1248,7 +1338,7 @@ impl Lo<'_, '_> {
         self.loop_var(s, pattern, t, cv)?;
         let latch = self.b.create_block();
         let push_ok = super::pushscan::own_loop_ok(s);
-        self.loops.push(LoopCtx { label: self.unit_label, cont: latch, brk: None, tys: tys0.clone(), cont_used: false, push_ok });
+        self.loops.push(LoopCtx { label: self.unit_label, cont: latch, brk: None, tys: tys0.clone(), cont_used: false, push_ok, shadow: None });
         let ended = self.block(body);
         let ctx = self.loops.pop()?;
         self.scopes.pop();
@@ -1298,6 +1388,7 @@ impl Lo<'_, '_> {
         self.b.ins().jump(head, &[]);
         self.b.switch_to_block(head);
         let tys0 = self.tys();
+        let shadow = self.shadow_loop();
         let (cv, ev) = (self.b.use_var(self.vars[c].var), self.b.use_var(self.vars[e].var));
         let go = self.below(cv, ev, ty, inclusive);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
@@ -1307,7 +1398,8 @@ impl Lo<'_, '_> {
         self.loop_var(s, pattern, t, cv)?;
         let latch = self.b.create_block();
         let push_ok = super::pushscan::own_loop_ok(s);
-        self.loops.push(LoopCtx { label, cont: latch, brk: Some(out), tys: tys0.clone(), cont_used: false, push_ok });
+        // a `continue` jumps to the increment block, which has the back edge's shadow stores
+        self.loops.push(LoopCtx { label, cont: latch, brk: Some(out), tys: tys0.clone(), cont_used: false, push_ok, shadow: None });
         let ended = self.block(body);
         let ctx = self.loops.pop()?;
         self.scopes.pop();
@@ -1323,6 +1415,7 @@ impl Lo<'_, '_> {
             let (cv, ev) = (self.b.use_var(self.vars[c].var), self.b.use_var(self.vars[e].var));
             let next = self.b.ins().iadd_imm(cv, 1);
             self.def(c, next);
+            self.back_stores(shadow);
             if inclusive {
                 // the last value is the end itself: stop before the counter could pass it
                 let last = self.b.ins().icmp(IntCC::Equal, cv, ev);
@@ -1346,8 +1439,9 @@ impl Lo<'_, '_> {
             return None;
         }
         let v = self.stored32(v);
-        self.def(id, v.v);
+        // the type first: the shadow store converts the value by it
         self.vars[id].ty = v.ty;
+        self.def_as(id, v.v, true);
         Some(())
     }
 }
