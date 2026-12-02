@@ -104,6 +104,10 @@ impl Cx<'_> {
         self.loop_depth -= 1;
         r
     }
+    /// Is the statement being compiled registered for machine code (inside a loop, or a function unit's body)?
+    pub(super) fn recording(&self) -> bool {
+        self.loop_depth > 0 || self.record_all
+    }
     /// Open / close a name scope (a `match` arm).
     pub(super) fn enter(&mut self) {
         self.scopes.push(Vec::new());
@@ -182,7 +186,7 @@ impl Cx<'_> {
 /// Can `f` run as one machine-code unit (`jit/osr.rs::enter_body`)? No declared return (the unit drops the
 /// body's tail value, `finish_value` makes the result `Unit` anyway), a loop in the body, and it is not `main`
 /// (called once, never hot).
-fn fn_unit_ok(f: &FuncDef) -> bool {
+pub(super) fn fn_unit_ok(f: &FuncDef) -> bool {
     fn loops(list: &[S]) -> bool {
         list.iter().any(|s| match s {
             Statement::While { .. } | Statement::For { iterable: Expression::Range { .. }, .. } => true,
@@ -342,6 +346,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
         #[cfg(feature = "jit")]
         jit: std::cell::OnceCell::new(),
         body,
+        unit_reg: cx.record_all.then(|| Rc::downgrade(&cx.reg)),
     })
 }
 
@@ -465,6 +470,10 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
                 steps.push(Step::Code(stmt_loc(s), c))
             }
         }
+        // after the statement is compiled: its call's registration (`expr.rs::call`) names the callee
+        if cx.loop_depth > 0 && cx.it.jit_inline_step {
+            osr::note_step_call(cx, s);
+        }
     }
     let init = steps;
     let tail = match last {
@@ -487,6 +496,9 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
             if raw { Tail::Raw(fwd) } else { Tail::Code(fwd) }
         }
     };
+    if cx.loop_depth > 0 && cx.it.jit_inline_step {
+        osr::note_step_call(cx, last);
+    }
     Some((init, Some((stmt_loc(last), tail))))
 }
 
@@ -807,7 +819,13 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
         Statement::While { condition, body, label, .. } => {
             let site = Rc::new(OsrSite::new(s, cx.all_locals(), Rc::downgrade(&cx.reg)));
             let c = expr::cond(cx, condition, "while", false)?;
+            let list: &'static [S] = body;
             let body = cx.in_loop(|cx| block(cx, body))?;
+            // the deferral rule (`WJ_JIT_INLINE_STEP`): a loop calling a function machine code may inline is tried
+            // at its first iteration, so the callee's own loops never get hot and compile first
+            if cx.it.jit_inline_step && cx.reg.has_step_call(list) {
+                site.prime(cx.it);
+            }
             let label: Option<&'static str> = label.as_deref();
             Box::new(move |it, b| {
                 // a machine-code run that stopped at the head is not retried before the condition

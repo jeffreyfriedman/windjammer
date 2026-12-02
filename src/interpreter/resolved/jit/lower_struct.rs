@@ -228,7 +228,7 @@ impl Lo<'_, '_> {
         r
     }
 
-    fn coerce_param(&mut self, a: E, ty: &Type) -> Option<Val> {
+    pub(super) fn coerce_param(&mut self, a: E, ty: &Type) -> Option<Val> {
         let v = self.expr(a)?;
         self.coerce(v, ty)
     }
