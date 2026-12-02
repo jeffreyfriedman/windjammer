@@ -403,14 +403,15 @@ pub fn merge_wj_meta_signatures_from_dir_inner_pub(
 
 /// Merge one cached `.wj.meta` file and nothing else. `merge_wj_meta_signatures_from_dir_inner_pub` treats its
 /// argument as a source root and merges the whole project cache, which makes a per-file call quadratic.
+/// True when the file was read and merged (it is a current cache entry the build may read).
 pub fn merge_wj_meta_signatures_from_file_pub(
     meta_file: &Path,
     cache_root: &Path,
     registry: &mut crate::analyzer::SignatureRegistry,
     copy_structs: &mut Vec<String>,
     all_struct_fields: &mut HashMap<String, Vec<Vec<String>>>,
-) {
-    merge_single_wj_meta_file(meta_file, Some(cache_root), registry, copy_structs, all_struct_fields);
+) -> bool {
+    merge_single_wj_meta_file(meta_file, Some(cache_root), registry, copy_structs, all_struct_fields)
 }
 
 /// `cache_root`: the shared cache root (`None` only for the trusted `stdlib_meta/` directory, which is not a cache).
@@ -432,7 +433,7 @@ fn merge_wj_meta_signatures_from_dir_inner(
                     all_struct_fields,
                 );
             } else if name.ends_with(".wj.meta") {
-                merge_single_wj_meta_file(root, cache_root, registry, copy_structs, all_struct_fields);
+                let _ = merge_single_wj_meta_file(root, cache_root, registry, copy_structs, all_struct_fields);
             }
         }
         return;
@@ -453,7 +454,7 @@ fn merge_wj_meta_signatures_from_dir_inner(
                 all_struct_fields,
             );
         } else if path.to_string_lossy().ends_with(".wj.meta") {
-            merge_single_wj_meta_file(&path, cache_root, registry, copy_structs, all_struct_fields);
+            let _ = merge_single_wj_meta_file(&path, cache_root, registry, copy_structs, all_struct_fields);
         } else if path
             .file_name()
             .map(|n| n == "metadata.json")
@@ -550,34 +551,35 @@ fn merge_single_wj_meta_file(
     registry: &mut crate::analyzer::SignatureRegistry,
     copy_structs: &mut Vec<String>,
     all_struct_fields: &mut HashMap<String, Vec<Vec<String>>>,
-) {
+) -> bool {
     // Analysis metadata is read from the cache only; a `*.wj.meta` beside a source is a legacy sidecar
     // (`wj clean --sidecars` removes it) and must not influence the build.
     if !TRUSTED_SIDECAR_DIR.with(|c| c.get()) && !crate_metadata::is_cache_location(path, cache_root) {
-        return;
+        return false;
     }
     if OWN_META_PATHS.with(|c| c.borrow().iter().any(|own| same_file(own, path))) {
-        return;
+        return false;
     }
     // Reachability is decided by the file name (the module it describes), so a peer the build does not reach is
     // never opened: a single-file build reads only the metadata of modules it names, however large the project's
     // cache is (docs/economics C12; gate: tests/meta_scan_locality.rs).
     if !PEER_SCOPE.with(|c| c.borrow().as_ref().is_none_or(|scope| scope.reaches(path))) {
-        return;
+        return false;
     }
     scan_stats::meta_file_read();
     let Ok(text) = std::fs::read_to_string(path) else {
-        return;
+        return false;
     };
     let Ok(mod_meta) = serde_json::from_str::<ModuleMetadata>(&text) else {
-        return;
+        return false;
     };
     if !wj_meta_is_current(path, cache_root, &mod_meta) {
-        return;
+        return false;
     }
     let mut mod_meta = mod_meta;
     DECLARED.with(|c| sidecar_policy::drop_declared(c.borrow().as_ref(), &mut mod_meta));
     merge_module_metadata(&mod_meta, registry, copy_structs, all_struct_fields);
+    true
 }
 
 /// Merge one hand-authored `*.wj.meta` sidecar given as bytes (the `stdlib_meta/` files baked into the binary, read from

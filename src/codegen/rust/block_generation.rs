@@ -577,7 +577,7 @@ impl<'ast> CodeGenerator<'ast> {
                     }
 
                     self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
-                    let body_str = self.generate_expression(arm.body);
+                    let body_str = self.generate_match_value_arm_body(arm.body, &bound_vars);
 
                     for (var_name, _) in &match_bound_type_entries {
                         self.local_var_types.remove(var_name);
@@ -633,7 +633,7 @@ impl<'ast> CodeGenerator<'ast> {
                     // Add guard if present
                     if let Some(guard) = &arm.guard {
                         output.push_str(" if ");
-                        output.push_str(&self.generate_expression(guard));
+                        output.push_str(&self.generate_with_locals(guard, &bound_vars));
                     }
 
                     output.push_str(" => ");
@@ -838,7 +838,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.exit_statement_liveness(outer_dying);
         }
 
-        self.auto_clone_counter = saved_auto_clone;
+        self.block_expr_end_counter = std::mem::replace(&mut self.auto_clone_counter, saved_auto_clone);
         self.current_function_body = saved_body;
         self.current_block_local_idx = saved_local_idx;
 
@@ -1009,5 +1009,45 @@ impl<'ast> CodeGenerator<'ast> {
             } if name == var => Some(value),
             _ => None,
         }
+    }
+
+    /// Generate `expr` with `locals` in scope: pattern bindings shadow a same-named field of `self`
+    /// (`Some(h) => h` is the binding, never `self.h`).
+    pub(in crate::codegen::rust) fn generate_with_locals(
+        &mut self,
+        expr: &'ast Expression<'ast>,
+        locals: &std::collections::HashSet<String>,
+    ) -> String {
+        self.local_variable_scopes.push(locals.clone());
+        let out = self.generate_expression(expr);
+        self.local_variable_scopes.pop();
+        out
+    }
+
+    /// A match guard sees its arm's bindings, which shadow same-named fields of `self`.
+    pub(in crate::codegen::rust) fn generate_guard_with_bindings(
+        &mut self,
+        pattern: &Pattern,
+        guard: &'ast Expression<'ast>,
+    ) -> String {
+        let mut locals = std::collections::HashSet::new();
+        self.extract_pattern_bindings(pattern, &mut locals);
+        self.generate_with_locals(guard, &locals)
+    }
+
+    /// A match-as-value arm body with its bindings in scope. auto_clone walks a block arm on the outer
+    /// counter (Statement::Match), so the arm's statements consume indices: `Err(_) => return` then
+    /// `Some(snap)` twice must not shift every later statement off its clone site.
+    fn generate_match_value_arm_body(
+        &mut self,
+        body: &'ast Expression<'ast>,
+        locals: &std::collections::HashSet<String>,
+    ) -> String {
+        self.block_expr_end_counter = self.auto_clone_counter;
+        let out = self.generate_with_locals(body, locals);
+        if matches!(body, Expression::Block { .. }) {
+            self.auto_clone_counter = self.block_expr_end_counter;
+        }
+        out
     }
 }

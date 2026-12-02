@@ -94,8 +94,14 @@ fn for_field_iterables<'a, 'ast>(body: &'a [&'ast Statement<'ast>], f: &mut dyn 
         let stmt = *s as *const Statement<'_> as *const () as usize;
         match s {
             Statement::For { iterable, body, .. } => {
-                if matches!(iterable, Expression::FieldAccess { .. }) {
-                    f(iterable, stmt);
+                match iterable {
+                    Expression::FieldAccess { .. } => f(iterable, stmt),
+                    // `for who in [d.a, d.b]` moves each field into the literal: the same partial move.
+                    Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => elements
+                        .iter()
+                        .filter(|e| matches!(e, Expression::FieldAccess { .. }))
+                        .for_each(|e| f(e, stmt)),
+                    _ => {}
                 }
                 for_field_iterables(body, f);
             }
