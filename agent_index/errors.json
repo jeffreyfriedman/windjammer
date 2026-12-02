@@ -472,6 +472,21 @@
     ],
     "title": "Implementation changes `self` in a method its trait declares `&self`"
   },
+  "WJ0208": {
+    "causes": [
+      "`for mut p in particles { p.x += p.vx }`"
+    ],
+    "code": "WJ0208",
+    "example": null,
+    "explanation": "A `for` loop over a variable, a field or an element walks copies of the elements (ADR-0049) and the body changes the loop variable; the change would be lost, so the loop is refused.",
+    "maturity": "HighConfidence",
+    "rust_codes": [],
+    "solutions": [
+      "Write `for p in mut particles` to change the elements in place",
+      "Write `for mut p in particles.clone()` when a scratch copy is intended"
+    ],
+    "title": "Loop changes a copy of an element"
+  },
   "WJ0210": {
     "causes": [
       "`for t in started` where `started` is an `Instant`",

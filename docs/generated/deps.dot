@@ -154,7 +154,7 @@ digraph deps {
   "check" -> "codegen" [label="2"];
   "check" -> "compiler_config" [label="3"];
   "check" -> "debug_env" [label="29"];
-  "check" -> "diagnostics" [label="45"];
+  "check" -> "diagnostics" [label="46"];
   "check" -> "embedded_assets" [label="4"];
   "check" -> "fuzzy_matcher" [label="6"];
   "check" -> "intrinsics" [label="2"];
@@ -164,7 +164,7 @@ digraph deps {
   "check" -> "metadata" [label="7"];
   "check" -> "module_system" [label="6"];
   "check" -> "package" [label="9"];
-  "check" -> "parser" [label="87"];
+  "check" -> "parser" [label="91"];
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="12"];
   "check" -> "project_paths" [label="2"];
@@ -248,7 +248,7 @@ digraph deps {
   "codegen" -> "lexer" [label="24"];
   "codegen" -> "linter" [label="2",color=red,fontcolor=red];
   "codegen" -> "module_system" [label="2"];
-  "codegen" -> "parser" [label="749"];
+  "codegen" -> "parser" [label="751"];
   "codegen" -> "parser_impl" [label="2"];
   "codegen" -> "resolve" [label="4"];
   "codegen" -> "source_map" [label="9"];
@@ -364,7 +364,7 @@ digraph deps {
   "interpreter" -> "lexer" [label="4"];
   "interpreter" -> "module_system" [label="9"];
   "interpreter" -> "package" [label="4"];
-  "interpreter" -> "parser" [label="149"];
+  "interpreter" -> "parser" [label="150"];
   "interpreter" -> "resolve" [label="15"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];
@@ -381,7 +381,7 @@ digraph deps {
   "ir" -> "debug_env" [label="7"];
   "ir" -> "intrinsics" [label="3"];
   "ir" -> "lexer" [label="26"];
-  "ir" -> "parser" [label="116"];
+  "ir" -> "parser" [label="115"];
   "ir" -> "resolve" [label="9"];
   "ir" -> "source_map" [label="6"];
   "ir" -> "stdlib_surface" [label="2"];
