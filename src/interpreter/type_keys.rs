@@ -5,7 +5,63 @@
 
 use super::engine::{Import, Interpreter};
 use crate::parser::Item;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+
+/// State a type key is computed from. Any mutable access counts as a change, so no writer (a `use`, a lazily loaded module,
+/// a REPL input, a hot reload) has to remember to invalidate [`TypeKeyMemo`].
+#[derive(Default)]
+pub(crate) struct Tracked<T> {
+    value: T,
+    version: u64,
+}
+
+impl<T> Deref for Tracked<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> DerefMut for Tracked<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        self.version += 1;
+        &mut self.value
+    }
+}
+
+type ModuleKeys = HashMap<Box<str>, Option<Rc<str>>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>;
+
+/// The key of every `(module, written name)` asked for since the tracked state last changed. `None`: the key is the written text.
+#[derive(Default)]
+pub(crate) struct TypeKeyMemo {
+    by_module: RefCell<Vec<ModuleKeys>>,
+    /// The state the entries were computed from (`Interpreter::type_key_state`).
+    state: Cell<u64>,
+    /// Keys worked out rather than remembered (a test bounds it).
+    builds: Cell<u64>,
+}
+
+/// What a written type name denotes: the text itself, or a key that differs from it.
+pub(crate) enum TypeKey<'a> {
+    Written(&'a str),
+    Key(Rc<str>),
+}
+
+impl Deref for TypeKey<'_> {
+    type Target = str;
+    #[inline]
+    fn deref(&self) -> &str {
+        match self {
+            TypeKey::Written(s) => s,
+            TypeKey::Key(k) => k,
+        }
+    }
+}
 
 /// The name a type prints as: the last segment of its key.
 pub(crate) fn display_type_name(key: &str) -> &str {
@@ -82,6 +138,9 @@ impl Interpreter {
     /// Does the module path in front of the type name `written` (`state_model` in `state_model::State`) name a module from
     /// `module` (a child, an imported module, `crate`/`self`/`super`, or a dependency crate)? A bare name has no prefix: `true`.
     pub(crate) fn module_prefix_resolves(&self, module: usize, written: &str) -> bool {
+        if !written.contains("::") {
+            return true;
+        }
         let segs: Vec<&str> = written.split("::").collect();
         let Some((_, prefix)) = segs.split_last() else { return true };
         let mut m = module;
@@ -107,10 +166,45 @@ impl Interpreter {
     }
 
     /// The key of the type that `written` (`P`, `b::P`, `crate::b::P`, an alias bound by `use`) denotes in `module`.
-    pub(crate) fn type_key(&self, module: usize, written: &str) -> String {
+    pub(crate) fn type_key<'a>(&self, module: usize, written: &'a str) -> TypeKey<'a> {
         if self.dup_types.is_empty() {
-            return written.to_string();
+            return TypeKey::Written(written);
         }
+        let memo = &self.type_key_memo;
+        let mut by_module = memo.by_module.borrow_mut();
+        let state = self.type_key_state();
+        if memo.state.replace(state) != state {
+            by_module.clear();
+        }
+        if by_module.len() <= module {
+            by_module.resize_with(module + 1, ModuleKeys::default);
+        }
+        let keys = &mut by_module[module];
+        let key = match keys.get(written) {
+            Some(k) => k.clone(),
+            None => {
+                memo.builds.set(memo.builds.get() + 1);
+                let k = self.build_type_key(module, written);
+                let k = (k != written).then(|| Rc::from(k));
+                keys.insert(written.into(), k.clone());
+                k
+            }
+        };
+        key.map_or(TypeKey::Written(written), TypeKey::Key)
+    }
+
+    /// Changes whenever something [`Self::build_type_key`] reads may have changed (each version only grows, so equal sums
+    /// mean equal versions).
+    fn type_key_state(&self) -> u64 {
+        self.modules.version + self.dup_types.version + self.dup_decls.version + self.dep_crates.version
+    }
+
+    /// How many type keys this interpreter has worked out (the rest were remembered).
+    pub fn type_key_builds(&self) -> u64 {
+        self.type_key_memo.builds.get()
+    }
+
+    fn build_type_key(&self, module: usize, written: &str) -> String {
         let segs: Vec<&str> = written.split("::").collect();
         let Some((last, prefix)) = segs.split_last() else { return written.to_string() };
         let mut m = module;
@@ -155,6 +249,6 @@ impl Interpreter {
         if self.dup_types.is_empty() {
             return display_type_name(written) == key;
         }
-        self.type_key(self.scope.module, written) == key
+        *self.type_key(self.scope.module, written) == *key
     }
 }

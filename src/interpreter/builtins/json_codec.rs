@@ -300,7 +300,7 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
                     return Err(de::Error::custom(format!("cannot decode JSON into `{n}`: no module `{}` is in scope", n.rsplit_once("::").map_or(n.as_str(), |(p, _)| p))));
                 }
                 let key = self.it.type_key(self.it.scope.module, n);
-                let base = if self.it.structs.contains_key(&key) || self.it.enums.contains_key(&key) { key } else { leaf(n).to_string() };
+                let base = if self.it.structs.contains_key(&*key) || self.it.enums.contains_key(&*key) { key.to_string() } else { leaf(n).to_string() };
                 if let Some(def) = self.it.structs.get(&base) {
                     let fields: Vec<(&'static str, Type)> = def.fields.iter().map(|(n, t)| (*n, t.clone())).collect();
                     // compiled: `#[serde(deny_unknown_fields)]` is emitted for a struct with named fields only (a struct
