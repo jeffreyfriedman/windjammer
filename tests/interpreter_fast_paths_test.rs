@@ -63,6 +63,7 @@ const CASES: &[(&str, &[&str])] = &[
     ("tests/engine_parity/forin_struct_alias.wj", &["forwb", "forref"]),
     ("tests/engine_parity/f32_cell_rounded.wj", &["f32units", "f32cellround", "rowview", "hoisted", "fnunit"]),
     ("tests/engine_parity/jit_f32_cell_unrounded.wj", &["f32units", "f32cellround"]),
+    ("tests/engine_parity/jit_ovf_elide_widths.wj", &["ovfelide"]),
 ];
 
 #[derive(Debug)]
