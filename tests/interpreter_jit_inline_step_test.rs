@@ -1,0 +1,179 @@
+#![cfg(any(
+    not(any(
+        feature = "parser_tests",
+        feature = "analyzer_tests",
+        feature = "codegen_tests",
+        feature = "interpreter_tests",
+        feature = "conformance_tests",
+        feature = "integration_tests",
+    )),
+    feature = "interpreter_tests",
+))]
+
+//! The forced inline of a step-loop call (`WJ_JIT_INLINE_STEP`, `src/interpreter/resolved/jit/inline_step.rs`;
+//! stage 1 of `docs/design/interp-step-loop-unit.md`, branch `perf-interp-l23-design`). Every `tests/engine_parity/step_inline_*.wj` program must
+//! print what the walker prints (stdout, stderr with locations and backtraces, exit status) with the switch on and
+//! off, at the default hotness and with every loop eager; the `stepinline` counter fires exactly for the programs
+//! whose callee machine code inlines; a mutant of each obligation changes a program's output (debug builds).
+//! `step_inline_trap_after.wj` is the stage-1 limit: a call that fails after changing state fails loudly.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const WJ: &str = env!("CARGO_BIN_EXE_wj");
+
+/// Programs the switch must not change (all but the stage-1 limit).
+const PARITY: &[&str] = &[
+    "step_inline_nbody.wj",
+    "step_inline_two_vecs.wj",
+    "step_inline_shadow.wj",
+    "step_inline_struct_field.wj",
+    "step_inline_early_return.wj",
+    "step_inline_effect.wj",
+    "step_inline_recursion.wj",
+    "step_inline_trap_before.wj",
+];
+
+fn prog(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity").join(name)
+}
+
+struct Run {
+    out: String,
+    err: String,
+    code: Option<i32>,
+}
+
+/// `step`: the switch; `hot`: `WJ_JIT_LOOP_HOT`; `mutant`: `WJ_JIT_MUTANT`; `debug`: `WJ_JIT_DEBUG`.
+fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, mutant: Option<&str>, debug: bool) -> Run {
+    let mut c = Command::new(WJ);
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_MUTANT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP"] {
+        c.env_remove(v);
+    }
+    if step {
+        c.env("WJ_JIT_INLINE_STEP", "1");
+    }
+    if let Some(h) = hot {
+        c.env("WJ_JIT_LOOP_HOT", h);
+    }
+    if let Some(m) = mutant {
+        c.env("WJ_JIT_MUTANT", m);
+    }
+    if debug {
+        c.env("WJ_JIT_DEBUG", "1");
+    }
+    let o = c
+        .args(["run", "--interpret", "--no-lint", "--deterministic-time", "--engine", engine])
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    Run { out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into(), code: o.status.code() }
+}
+
+/// The `stepinline` count of a `WJ_JIT_DEBUG` run's `[fast]` line.
+fn stepinline(err: &str) -> u64 {
+    let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).expect("no [fast] line");
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if w == "stepinline" {
+            return words.next().and_then(|n| n.parse().ok()).expect("stepinline count");
+        }
+    }
+    panic!("no stepinline counter in `{line}`")
+}
+
+/// `[jit] ... compiled` verdicts of a `WJ_JIT_DEBUG` run (one per unit compiled).
+fn compiled_units(err: &str) -> usize {
+    err.lines().filter(|l| l.starts_with("[jit]") && l.trim_end().ends_with("compiled")).count()
+}
+
+#[test]
+fn step_inline_programs_match_the_walker_with_the_switch_on_and_off() {
+    for name in PARITY {
+        let p = prog(name);
+        let w = run(&p, "walker", false, None, None, false);
+        assert!(!w.out.is_empty(), "{name} printed nothing");
+        for step in [false, true] {
+            for hot in [None, Some("0")] {
+                let r = run(&p, "resolved", step, hot, None, false);
+                let what = format!("{name} (switch {}, hot {hot:?})", if step { "on" } else { "off" });
+                assert_eq!(r.out, w.out, "{what}: stdout differs from the walker");
+                assert_eq!(r.err, w.err, "{what}: stderr differs from the walker");
+                assert_eq!(r.code, w.code, "{what}: exit status differs from the walker");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
+    let p = prog("step_inline_trap_after.wj");
+    let w = run(&p, "walker", false, None, None, false);
+    let off = run(&p, "resolved", false, None, None, false);
+    assert_eq!((&off.out, &off.err, off.code), (&w.out, &w.err, w.code), "switch off: differs from the walker");
+    let on = run(&p, "resolved", true, None, None, false);
+    assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "switch on: no loud error: {}", on.err);
+    assert_ne!(on.code, Some(0));
+}
+
+#[test]
+fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
+    let inlined = ["step_inline_nbody.wj", "step_inline_two_vecs.wj", "step_inline_struct_field.wj", "step_inline_trap_before.wj"];
+    let not = ["step_inline_shadow.wj", "step_inline_early_return.wj", "step_inline_effect.wj", "step_inline_recursion.wj"];
+    for name in inlined {
+        let r = run(&prog(name), "resolved", true, None, None, true);
+        assert!(stepinline(&r.err) > 0, "{name}: the step call was not inlined:\n{}", r.err);
+        let off = run(&prog(name), "resolved", false, None, None, true);
+        assert_eq!(stepinline(&off.err), 0, "{name}: inlined with the switch off");
+    }
+    for name in not {
+        let r = run(&prog(name), "resolved", true, None, None, true);
+        assert_eq!(stepinline(&r.err), 0, "{name}: a call that must not inline did:\n{}", r.err);
+    }
+}
+
+/// The deferral rule: with the switch on, the step loop of the n-body program is compiled on its first entry, so
+/// the callee's own loops never become units: exactly one unit, the step loop, inlining the call.
+#[test]
+fn the_step_loop_is_the_only_unit_of_the_nbody_program() {
+    let r = run(&prog("step_inline_nbody.wj"), "resolved", true, None, None, true);
+    assert_eq!(compiled_units(&r.err), 1, "{}", r.err);
+    assert!(stepinline(&r.err) > 0);
+}
+
+/// Firing gates (debug builds): the counter is the fast path's (`nofast-stepinline`), and the deferral rule is what
+/// keeps the callee's loops from compiling first (`deferinl`).
+#[cfg(debug_assertions)]
+#[test]
+fn the_step_inline_gates_fire() {
+    let p = prog("step_inline_nbody.wj");
+    let r = run(&p, "resolved", true, None, Some("nofast-stepinline"), true);
+    assert_eq!(stepinline(&r.err), 0, "nofast-stepinline: still inlined");
+    let r = run(&p, "resolved", true, None, Some("deferinl"), true);
+    assert_ne!(compiled_units(&r.err), 1, "mutant `deferinl` survived:\n{}", r.err);
+}
+
+/// Each obligation's mutant with a program whose output (stdout, stderr) it changes with the switch on.
+#[cfg(debug_assertions)]
+const STEP_MUTANTS: &[(&str, &str)] = &[
+    // two vector parameters bound crosswise
+    ("inlparam", "step_inline_two_vecs.wj"),
+    // the call resolves to the module function although a local closure shadows it
+    ("inlshadow", "step_inline_shadow.wj"),
+    // a `return` in the callee lowered as the unit's exit (resumes at the call: the call runs twice)
+    ("inlret", "step_inline_early_return.wj"),
+    // an exit after the callee changed state resumes at the call instead of failing loudly
+    ("inldirty", "step_inline_trap_after.wj"),
+];
+
+#[cfg(debug_assertions)]
+#[test]
+fn every_step_inline_mutant_changes_a_program() {
+    for (mutant, name) in STEP_MUTANTS {
+        let p = prog(name);
+        let clean = run(&p, "resolved", true, None, None, false);
+        let m = run(&p, "resolved", true, None, Some(mutant), false);
+        assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
+    }
+}

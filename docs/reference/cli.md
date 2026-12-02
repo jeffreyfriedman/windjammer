@@ -136,6 +136,7 @@ Usage: wj run [OPTIONS] [PATH [ARGS]...]...
 | `--jit-loop-hot` | N |  | Interpreted runs: closure-engine iterations before a hot loop enters machine code (testing: 0 makes every loop try at its first iteration) |
 | `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not |
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
+| `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code |
 | `--no-lint` | NO_LINT |  | Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it |
 | `--no-locals` | NO_LOCALS |  | Interpreted runs: leave the bindings of the failing frame out of the error report (they are redacted when they look like secrets, and this drops them altogether) |
 | `--pair-list` | FILE |  | Interpreted runs (internal, hidden from help): run every program listed in FILE (one path per line) under the tree walker and the resolved engine in this one process and print a JSON line per program and engine (exit status, stdout, stderr); the drift fuzz step's batch mode (ADR-0038 C4) |

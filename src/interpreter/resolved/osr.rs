@@ -13,7 +13,8 @@ use crate::interpreter::engine::Interpreter;
 use crate::interpreter::error::R;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::Value;
-use crate::parser::Statement;
+use crate::interpreter::engine::FuncDef;
+use crate::parser::{Expression, Pattern, Statement};
 use crate::source_map::Location;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -58,6 +59,8 @@ pub(crate) struct Reg {
     lets: RefCell<HashMap<usize, usize>>,
     fors: RefCell<HashMap<usize, Rc<ForInfo>>>,
     kinds: RefCell<Vec<SlotKind>>,
+    /// `WJ_JIT_INLINE_STEP`: call statements inside loops and the module function each one calls (`note_step_call`).
+    calls: RefCell<HashMap<usize, Rc<FuncDef>>>,
 }
 
 fn key<T: ?Sized>(p: &T) -> usize {
@@ -104,6 +107,34 @@ impl Reg {
     pub(crate) fn kind(&self, slot: usize) -> Option<SlotKind> {
         self.kinds.borrow().get(slot).copied()
     }
+    /// The function a call statement inside a loop calls, when machine code may inline it (`note_step_call`).
+    pub(crate) fn step_callee(&self, s: S) -> Option<Rc<FuncDef>> {
+        self.calls.borrow().get(&key(s)).cloned()
+    }
+    pub(crate) fn has_step_call(&self, list: &[S]) -> bool {
+        let calls = self.calls.borrow();
+        list.iter().any(|s| calls.contains_key(&key(*s)))
+    }
+}
+
+/// `WJ_JIT_INLINE_STEP` (a debug switch, default off; stage 1 of docs/design/interp-step-loop-unit.md): record a call
+/// statement `f(a, b)` inside a loop whose callee machine code may inline (`jit/inline_step.rs`). Decided from facts
+/// only, at the point the statement is compiled: `f` resolves as `expr.rs::call` resolves it (no local of that name is
+/// in scope, mutant `inlshadow` skips this test; then the module's function), the callee is a plain function without
+/// a return value, type parameters, decorators or `self`, every parameter is a name, and every argument is a name or
+/// a literal. What its body does is decided when it is lowered: every statement must be machine code (a `return`, a
+/// call, recursion included, or a closure-run statement refuses the inlining, `inline_step.rs`).
+pub(crate) fn note_step_call(cx: &super::compile::Cx, s: S) {
+    let Statement::Expression { expr: Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. }, .. } = s else { return };
+    if (cx.local(name).is_some() && !cx.it.mutant("inlshadow")) || arguments.iter().any(|(l, a)| l.is_some() || !matches!(a, Expression::Identifier { .. } | Expression::Literal { .. })) {
+        return;
+    }
+    let Some(f) = cx.it.modules[cx.module].funcs.get(name.as_str()) else { return };
+    let plain = f.ret.is_none() && f.type_params.is_empty() && f.decorators.is_empty() && !f.is_async && !f.is_extern && f.self_ty.is_none();
+    let params = f.params.len() == arguments.len() && f.params.iter().all(|p| p.name != "self" && matches!(p.pattern, None | Some(Pattern::Identifier(_))));
+    if plain && params {
+        cx.reg.calls.borrow_mut().insert(key(s), f.clone());
+    }
 }
 
 /// One `while` loop of compiled code: the locals visible at it, its hotness and its machine code.
@@ -139,6 +170,14 @@ impl OsrSite {
     /// The site of a function body (`jit/osr.rs::enter_body`): armed after `jit_loop_hot` calls.
     pub(crate) fn body(body: &'static [S], params: Vec<(&'static str, usize)>, reg: Weak<Reg>) -> OsrSite {
         OsrSite { body: Some(body), ..OsrSite::new(body[0], params, reg) }
+    }
+
+    /// Try machine code at the next head (`WJ_JIT_INLINE_STEP`: a loop with a call to inline is compiled first, before
+    /// the callee's own loops get hot; mutant `deferinl` leaves the loop to get hot as any other).
+    pub(crate) fn prime(&self, it: &Interpreter) {
+        if !it.mutant("deferinl") {
+            self.hits.set(it.jit_loop_hot);
+        }
     }
 
     /// One more iteration ran in the closure engine.
