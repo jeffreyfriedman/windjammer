@@ -164,7 +164,7 @@ green. The counter assertion goes in `tests/interpreter_fast_paths_test.rs` so t
 
 The kernels: `bench/interp/scaling/templates/ecsf32.wj.tmpl` and `.../gen/100x/nbodyf32.wj`. Their shapes matter for
 what each step can touch.
-- ecsf32: `integrate` is `for mut p in v { p.pos.x += p.vel.x * dt ... }` (the **write-back form, N4**, nested
+- ecsf32: `integrate` is `for p in mut v { p.pos.x += p.vel.x * dt ... }` (the **write-back form, N4**, nested
   `Vec2` fields, f32); `bounce` is a `while` over `v[i].pos.x`, `v[i].vel.x`, `v[i].hp` (**nested row path, N3**,
   f32); `main` ends with a read-only `for p in v` (N2). Per frame per entity: 2 nested updates plus 4 branches, up to 5
   nested stores and one `hp` multiply.

@@ -1,0 +1,28 @@
+// A call-graph cycle (`bump` <-> `all`) through a writing loop (`for p in mut v`, ADR-0049): the walker analyses `all`
+// first, the closure engine `bump` first (the call in the untaken branch), and both must print `2 3`. The loop writes
+// because of its syntax, so no engine decides it from a scan of the body that could read an open cycle.
+struct P { x: int }
+
+fn bump(p: P, d: int) {
+    p.x += d
+    if d > 1 {
+        let mut w = [P { x: 0 }]
+        all(w, d - 1)
+    }
+}
+
+fn all(v: Vec<P>, d: int) {
+    for p in mut v {
+        bump(p, d)
+    }
+}
+
+fn main() {
+    let mut v = [P { x: 1 }, P { x: 2 }]
+    let mut q = P { x: 0 }
+    if v.len() > 5 {
+        bump(q, 1)
+    }
+    all(v, 1)
+    println("${v[0].x} ${v[1].x}")
+}
