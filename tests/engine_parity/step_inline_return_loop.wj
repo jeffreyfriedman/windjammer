@@ -1,0 +1,45 @@
+// A step call whose callee returns from inside nested `while` and `for` loops and from two branches of its last
+// `if`: inlined, every `return` jumps to the end of the call, and the caller goes on after it.
+fn scan(v: Vec<int>, k: int) {
+    let mut i = 0
+    while i < v.len() {
+        let mut j = 0
+        while j < 3 {
+            if v[i] == k * 3 + j {
+                v[i] += 1
+                return
+            }
+            j += 1
+        }
+        for t in 0..2 {
+            if t + i == k % 13 + 1 {
+                return
+            }
+            v[i] = (v[i] + t + k) % 1000
+        }
+        i += 1
+    }
+    if k % 2 == 0 {
+        v[0] += 3
+        return
+    } else if k % 5 == 1 {
+        v[1] += 5
+        return
+    }
+    v[2] += 7
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..4 {
+        v.push(i * 11 + 4)
+    }
+    let mut s = 0
+    let mut acc = 0
+    while s < 60 {
+        scan(v, s)
+        acc += v[0] * 3 + v[1] - v[3]
+        s += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]} ${v[3]} ${acc}")
+}

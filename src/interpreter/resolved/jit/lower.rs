@@ -171,6 +171,8 @@ pub(crate) struct Plan {
     pub(crate) inlines: bool,
     /// The unit inlines a call statement (`WJ_JIT_INLINE_STEP`, the `stepinline` counter).
     pub(crate) stepinl: bool,
+    /// The inlined call statement has an early `return` lowered as a jump to its end (the `inlreturn` counter).
+    pub(crate) retinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
     /// A pure inline's vector guard runs once per run of a loop that keeps the vector invariant (the `vbindhoist` counter).
@@ -291,6 +293,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) exit_dirty: HashMap<usize, Variable>,
     /// A call statement was inlined (`Plan::stepinl`); one failed to (its statement must not run in the closures).
     pub(super) stepinl: bool,
+    /// An inlined call's `return` was lowered as a jump to the call's end (`Plan::retinl`).
+    pub(super) retinl: bool,
     /// A pure helper call was inlined (`Plan::pureinl`).
     pub(super) pureinl: bool,
     /// An inlined step call binds an expression argument / a mutated scalar parameter (`Plan::argexpr`, `mutparam`).
@@ -447,6 +451,7 @@ fn lower_pass(
         inl: None,
         exit_dirty: HashMap::new(),
         stepinl: false,
+        retinl: false,
         pureinl: false,
         argexpr: false,
         mutparam: false,
@@ -517,7 +522,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, pureinl: lo.pureinl, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
@@ -742,7 +747,7 @@ impl Lo<'_, '_> {
     }
 
     /// Leave unconditionally (`break`/`continue`/`return`/the loop's end), resuming at the current path.
-    fn exit_now(&mut self, planned: bool) {
+    pub(super) fn exit_now(&mut self, planned: bool) {
         let id = self.new_exit(planned);
         let blk = self.b.create_block();
         self.b.ins().jump(blk, &[]);
@@ -1015,8 +1020,8 @@ impl Lo<'_, '_> {
     }
 
     fn native(&mut self, s: S) -> Option<bool> {
-        if self.inl.is_some() && matches!(s, Statement::Return { .. }) && !self.it.mutant("inlret") {
-            return None; // a `return` inside an inlined call (stage 3 resumes in the callee's frame)
+        if self.inl.is_some() && matches!(s, Statement::Return { .. }) {
+            return self.inl_return(s); // a `return` inside an inlined call: a jump to the call's end (`inline_step.rs`)
         }
         if self.step_ok {
             if let Some(r) = self.step_inline(s) {
