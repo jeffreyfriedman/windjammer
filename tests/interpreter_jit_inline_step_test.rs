@@ -89,10 +89,16 @@ struct Run {
 
 /// `step`: the switch; `hot`: `WJ_JIT_LOOP_HOT`; `arm`: the mutant (`tests/common/mutant.rs`); `debug`: `WJ_JIT_DEBUG`.
 fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool) -> Run {
+    run_env(p, engine, step, hot, arm, debug, &[])
+}
+
+/// `run` with more environment variables.
+fn run_env(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool, env: &[(&str, &str)]) -> Run {
     let mut c = Command::new(WJ);
-    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP"] {
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_DEBUG_FRAME_LIMIT"] {
         c.env_remove(v);
     }
+    c.envs(env.iter().copied());
     arm.apply(&mut c);
     if step {
         c.env("WJ_JIT_INLINE_STEP", "1");
@@ -163,12 +169,10 @@ fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
     assert_ne!(on.code, Some(0));
 }
 
-/// A step call at the recursion limit. `touch` inlines into `dive`'s loop; both calls are statements of one block,
-/// so the first call to find no room is a `touch` call and the walker's error names its line. The inlined call must
-/// check the depth as the real call does (`osr::execute` asks for room when the unit inlines a step call); without
-/// that check `touch` runs without one and the error names the `dive` line. The recursion runs in a task (a 256 MiB
-/// stack, so the run is short).
-const DEPTH_LIMIT: &str = "use std::thread
+/// A cycle of two functions recursing until the interpreter refuses a call. `touch` inlines into `dive`'s loop with
+/// the switch on; both calls are statements of one block, `touch(xs)` at 14:14 and `dive(xs)` at 15:13. Line 1 and
+/// the rest of `main` are each program's own (`depth_limit`, `frame_limit`).
+const CYCLE: &str = "
 
 fn touch(xs: Vec<int>) {
     let mut j = 0
@@ -192,36 +196,118 @@ fn main() {
     let mut xs: Vec<int> = Vec::new()
     xs.push(0)
     println(\"diving\")
-    let h = thread::spawn(move || dive(xs))
-    h.join()
-    println(\"done\")
-}
 ";
 
-/// stderr without its backtrace frame lines (`  <n>: `<fn>` at <file>:<line>:<col>`), and nothing else: the panic
-/// message, its location, the source excerpt and the failing frame's locals stay exact. The stack is limited by bytes,
-/// so each engine reaches the limit with its own number of frames; the test checks that the resolved engine with the
-/// switch off differs from the walker only in those lines too, so the stripping hides nothing the switch causes.
+/// The two call sites of the cycle (`line:col`, the source excerpt's line): the only places the recursion may stop.
+const TOUCH: (&str, &str) = ("14:14", " 14 |         touch(xs)");
+const DIVE: (&str, &str) = ("15:13", " 15 |         dive(xs)");
+
+const OVERFLOW: &str = "stack overflow: recursion too deep for the interpreter stack";
+
+/// The cycle at the byte limit: the recursion runs in a task (a 256 MiB stack, so the run is short).
+fn depth_limit() -> String {
+    format!("use std::thread{CYCLE}    let h = thread::spawn(move || dive(xs))\n    h.join()\n    println(\"done\")\n}}\n")
+}
+
+/// The cycle on the main thread, for a run under `WJ_DEBUG_FRAME_LIMIT` (tasks keep the byte limit).
+#[cfg(debug_assertions)]
+fn frame_limit() -> String {
+    format!("// recursion on the main thread{CYCLE}    let n = dive(xs)\n    println(\"done ${{n}}\")\n}}\n")
+}
+
+/// stderr without its backtrace frame lines (`  <n>: `<fn>` at <file>:<line>:<col>`), for failure messages: each
+/// engine reaches the byte limit with its own number of frames.
 fn without_frames(err: &str) -> String {
     err.lines().filter(|l| !l.trim_start().split_once(": `").is_some_and(|(n, rest)| n.parse::<u64>().is_ok() && rest.contains("` at "))).collect::<Vec<_>>().join("\n")
 }
 
+/// The `line:col` of the panic report's location in `file` (`panicked at <path>/<file>:<line>:<col>:`, the failing call).
+fn failing_site<'e>(err: &'e str, file: &str) -> Option<&'e str> {
+    let named = format!("{file}:");
+    let line = err.lines().find(|l| l.contains("panicked at ")).or_else(|| err.lines().find(|l| l.contains(&named)))?;
+    let rest = &line[line.find(&named)? + named.len()..];
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != ':').unwrap_or(rest.len());
+    Some(rest[..end].trim_end_matches(':'))
+}
+
+/// Where the recursion stops at the byte limit is not part of the contract (`docs/testing/INTERPRETER_CONTRACT.md`):
+/// each engine and build reaches the limit with its own frame sizes, so the first call to find no room may be either
+/// call of the cycle. Everything else is: the panic text, the failing call being one of the cycle's two (named), the
+/// output (`main` goes on after the task fails), the exit status (0), and no crash; for the walker and the resolved
+/// engine with the switch on and off, at the default hotness and with every loop eager.
 #[test]
-fn an_inlined_step_call_checks_the_depth_as_the_call_does() {
+fn the_recursion_limit_stops_a_cycle_at_one_of_its_calls() {
     let dir = tempfile::TempDir::new().unwrap();
     let p = dir.path().join("step_inline_depth_limit.wj");
-    std::fs::write(&p, DEPTH_LIMIT).unwrap();
+    std::fs::write(&p, depth_limit()).unwrap();
     let w = run(&p, "walker", false, None, Arm::NONE, false);
-    assert!(w.err.contains("recursion too deep") && w.err.contains(" 14 |         touch(xs)"), "walker: not the depth error at the touch call:\n{}", without_frames(&w.err));
-    for (step, hot) in [(false, None), (false, HOT0), (true, None), (true, HOT0)] {
-        let r = run(&p, "resolved", step, hot, Arm::NONE, false);
-        let what = format!("switch {}, hot {hot:?}", if step { "on" } else { "off" });
-        assert_eq!(r.out, w.out, "{what}: stdout differs from the walker");
-        assert_eq!(without_frames(&r.err), without_frames(&w.err), "{what}: stderr differs from the walker");
-        assert_eq!(r.code, w.code, "{what}: exit status differs from the walker");
+    // the panic is the task's: `h.join()` hands it back as a value the program ignores (as a Rust join does), so `main`
+    // goes on, prints `done` and exits 0; the error report on stderr is the task's
+    assert_eq!((w.code, w.out.as_str()), (Some(0), "diving\ndone\n"), "walker: the task's panic did not leave `main` running:\n{}", without_frames(&w.err));
+    let (code, out) = (w.code, w.out.clone());
+    let arms = [(false, None), (false, HOT0), (true, None), (true, HOT0)];
+    let runs = [("walker".to_string(), w)].into_iter().chain(arms.into_iter().map(|(step, hot)| {
+        (format!("resolved, switch {}, hot {hot:?}", if step { "on" } else { "off" }), run(&p, "resolved", step, hot, Arm::NONE, false))
+    }));
+    for (what, r) in runs {
+        let shown = without_frames(&r.err);
+        assert!(r.err.contains(OVERFLOW), "{what}: not the depth error:\n{shown}");
+        let site = failing_site(&r.err, "step_inline_depth_limit.wj");
+        let call = [TOUCH, DIVE].into_iter().find(|(at, _)| site == Some(*at));
+        assert!(call.is_some_and(|(_, line)| r.err.contains(line)), "{what}: the failing call {site:?} is not `touch(xs)` at 14:14 or `dive(xs)` at 15:13:\n{shown}");
+        assert_eq!(r.out, out, "{what}: stdout differs from the walker's");
+        assert_eq!(r.code, code, "{what}: exit status differs from the walker's");
+        for crash in ["has overflowed its stack", "interpreter thread crashed", "RUST_BACKTRACE", "internal:"] {
+            assert!(!r.err.contains(crash), "{what}: crashed (`{crash}`):\n{shown}");
+        }
     }
     let r = run(&p, "resolved", true, None, Arm::NONE, true);
     assert!(stepinline(&r.err) > 0, "the step call did not inline:\n{}", without_frames(&r.err));
+}
+
+/// A run of `frame_limit()` with `WJ_DEBUG_FRAME_LIMIT` (`FRAMES` nested calls): the recursion stops at a frame count,
+/// the same in every engine and build.
+#[cfg(debug_assertions)]
+fn run_frames(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool) -> Run {
+    run_env(p, engine, step, hot, arm, debug, &[("WJ_DEBUG_FRAME_LIMIT", FRAMES)])
+}
+
+/// Far more than the 64 frames `stack_room` keeps in reserve without a byte limit, far fewer than a stack holds.
+#[cfg(debug_assertions)]
+const FRAMES: &str = "300";
+
+/// The fix's claim, independent of frame sizes: an inlined step call never runs past the point where the real call
+/// would refuse. Under a frame limit (debug builds), the calls of one level check the same depth, so the first to be
+/// refused is `touch(xs)` in every engine. With the switch on, the unit that inlines `touch` refuses to run where its
+/// frames might not fit (`osr::execute`, counted as `stackrefused`), so the closures run the call and it checks. Mutant
+/// `stepinlnoroom` drops that check for a unit that inlines a step call: the inlined `touch` then runs at the depth
+/// the real call refuses, and the run stops at `dive(xs)` instead.
+#[cfg(debug_assertions)]
+#[test]
+fn an_inlined_step_call_checks_the_depth_as_the_call_does() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let p = dir.path().join("step_inline_frame_limit.wj");
+    std::fs::write(&p, frame_limit()).unwrap();
+    let file = "step_inline_frame_limit.wj";
+    let w = run_frames(&p, "walker", false, None, Arm::NONE, false);
+    let arms = [(false, None), (false, HOT0), (true, None), (true, HOT0)];
+    let runs = [("walker".to_string(), w)].into_iter().chain(arms.into_iter().map(|(step, hot)| {
+        (format!("resolved, switch {}, hot {hot:?}", if step { "on" } else { "off" }), run_frames(&p, "resolved", step, hot, Arm::NONE, false))
+    }));
+    for (what, r) in runs {
+        assert!(r.err.contains(OVERFLOW), "{what}: not the depth error:\n{}", r.err);
+        assert_eq!(failing_site(&r.err, file), Some(TOUCH.0), "{what}: the recursion did not stop at `touch(xs)`:\n{}", r.err);
+        assert!(r.err.contains(TOUCH.1), "{what}: no excerpt of `touch(xs)`:\n{}", r.err);
+        assert_eq!(r.out, "diving\n", "{what}: stdout");
+    }
+    let runner = |a: Arm| run_frames(&p, "resolved", true, HOT0, a, true);
+    let refused = |r: &Run| counter(&r.err, "stackrefused") > 0 && stepinline(&r.err) > 0 && failing_site(&r.err, file) == Some(TOUCH.0);
+    let m = mutant::killed(file, "stepinlnoroom", &runner, ("the inlining unit refuses to run without room, the run stops at `touch(xs)`", &refused), &|c, m| {
+        failing_site(&m.err, file) != failing_site(&c.err, file)
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(failing_site(&m.err, file), Some(DIVE.0), "the inlined `touch` ran past the limit, so `dive(xs)` is refused:\n{}", m.err);
+    assert_eq!(counter(&m.err, "stackrefused"), 0, "{}", m.err);
 }
 
 #[test]
