@@ -41,6 +41,10 @@ const PARITY: &[&str] = &[
     "step_inline_effect.wj",
     "step_inline_recursion.wj",
     "step_inline_trap_before.wj",
+    "step_inline_argexpr.wj",
+    "step_inline_mutscalar.wj",
+    "step_inline_mutscalar_trap.wj",
+    "step_inline_args_refused.wj",
     "jit_callunit_return.wj",
     "jit_callunit_mutscalar.wj",
     "jit_callunit_push.wj",
@@ -149,8 +153,22 @@ fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
 
 #[test]
 fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
-    let inlined = ["step_inline_nbody.wj", "step_inline_two_vecs.wj", "step_inline_struct_field.wj", "step_inline_trap_before.wj"];
-    let not = ["step_inline_shadow.wj", "step_inline_early_return.wj", "step_inline_effect.wj", "step_inline_recursion.wj"];
+    let inlined = [
+        "step_inline_nbody.wj",
+        "step_inline_two_vecs.wj",
+        "step_inline_struct_field.wj",
+        "step_inline_trap_before.wj",
+        "step_inline_argexpr.wj",
+        "step_inline_mutscalar.wj",
+        "step_inline_mutscalar_trap.wj",
+    ];
+    let not = [
+        "step_inline_shadow.wj",
+        "step_inline_early_return.wj",
+        "step_inline_effect.wj",
+        "step_inline_recursion.wj",
+        "step_inline_args_refused.wj",
+    ];
     for name in inlined {
         let r = run(&prog(name), "resolved", true, None, None, true);
         assert!(stepinline(&r.err) > 0, "{name}: the step call was not inlined:\n{}", r.err);
@@ -212,6 +230,17 @@ const STEP_MUTANTS: &[(&str, &str)] = &[
     ("inlret", "step_inline_early_return.wj"),
     // an exit after the callee changed state resumes at the call instead of failing loudly
     ("inldirty", "step_inline_trap_after.wj"),
+    // an expression argument evaluated in the callee's frame (its names are the callee's parameters)
+    ("inlargscope", "step_inline_argexpr.wj"),
+    // a mutated scalar parameter bound to the caller's variable itself: an exit inside the callee resumes at the call
+    // with the variable already written, and the call runs the write again
+    ("inlparamalias", "step_inline_mutscalar_trap.wj"),
+    // the caller's variable never receives the parameter's last value
+    ("inlnocopyout", "step_inline_mutscalar.wj"),
+    // one local passed to two mutated parameters, each bound as its own copy: one write is lost
+    ("inlaliasok", "step_inline_args_refused.wj"),
+    // a field place passed to a mutated parameter bound as a copy: the write never reaches the field
+    ("inlfieldplace", "step_inline_args_refused.wj"),
 ];
 
 #[cfg(debug_assertions)]
@@ -222,6 +251,55 @@ fn every_step_inline_mutant_changes_a_program() {
         let clean = run(&p, "resolved", true, None, None, false);
         let m = run(&p, "resolved", true, None, Some(mutant), false);
         assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
+    }
+}
+
+/// Wider arguments: the `inlargexpr` counter fires where an inlined step call binds an expression argument, and
+/// `inlmutparam` where it binds a parameter the callee mutates (a copy, or a local's place copied in and out); never
+/// with the switch off, and neither for the n-body program (names only, no mutated scalar).
+#[test]
+fn the_argument_counters_fire_exactly_where_the_wider_bindings_inline() {
+    for (counter_name, name) in [
+        ("inlargexpr", "step_inline_argexpr.wj"),
+        ("inlmutparam", "step_inline_mutscalar.wj"),
+        ("inlmutparam", "step_inline_mutscalar_trap.wj"),
+    ] {
+        for hot in [None, HOT0] {
+            let r = run(&prog(name), "resolved", true, hot, None, true);
+            assert!(counter(&r.err, counter_name) > 0, "{name} (hot {hot:?}): no {counter_name}:\n{}", r.err);
+            let off = run(&prog(name), "resolved", false, hot, None, true);
+            assert_eq!(counter(&off.err, counter_name), 0, "{name}: {counter_name} with the switch off");
+        }
+    }
+    for name in ["step_inline_nbody.wj", "step_inline_args_refused.wj"] {
+        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        for c in ["inlargexpr", "inlmutparam"] {
+            assert_eq!(counter(&r.err, c), 0, "{name}: {c} where it must not fire:\n{}", r.err);
+        }
+    }
+    // each refusal reason fires on the program built for it (one loop per call)
+    let r = run(&prog("step_inline_args_refused.wj"), "resolved", true, HOT0, None, true);
+    for why in [
+        "one local is passed to two parameters the callee mutates",
+        "argument 2 is a field or index place of a parameter the callee mutates",
+        "argument 2 is a struct value (a copy)",
+    ] {
+        assert!(r.err.contains(why), "refusal `{why}` did not fire:\n{}", r.err);
+    }
+}
+
+/// Firing gates (debug builds): each counter is its binding's fast path; `nofast-<name>` refuses the binding (the
+/// call keeps its native route) and the program still prints what the walker prints.
+#[cfg(debug_assertions)]
+#[test]
+fn the_argument_gates_fire() {
+    for (gate, name) in [("inlargexpr", "step_inline_argexpr.wj"), ("inlmutparam", "step_inline_mutscalar.wj")] {
+        let p = prog(name);
+        let w = run(&p, "walker", false, None, None, false);
+        let r = run(&p, "resolved", true, HOT0, Some(&format!("nofast-{gate}")), true);
+        assert_eq!(counter(&r.err, gate), 0, "nofast-{gate}: still bound:\n{}", r.err);
+        assert!(r.err.contains(&format!("(nofast-{gate})")), "nofast-{gate}: no refusal line:\n{}", r.err);
+        assert_eq!(r.out, w.out, "nofast-{gate}: stdout differs from the walker");
     }
 }
 
