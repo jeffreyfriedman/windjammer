@@ -24,15 +24,9 @@ impl<'m> Go<'m> {
             }
         }
         let a: Vec<String> = args.iter().map(|e| self.expr(e)).collect::<PResult<_>>()?;
-        if let Some(go) = self.enumerable_method(recv, name, &a)? {
-            return Ok(go);
-        }
         let r = self.expr(recv)?;
-        if let Some(s) = self.ordering_method(recv, name, &r, &a) {
-            return Ok(s);
-        }
         match (found, core_type(&recv.ty)) {
-            (Some((owner, _)), _) => self.lowered(owner, recv, name, &a, args, ty),
+            (Some((owner, _)), _) => self.lowered(owner, recv, name, &r, &a, args, ty),
             (None, Some(ct)) => self.unsupported(format!("{} method `{name}`", ct.noun())),
             (None, None) => self.unsupported(format!("method `{name}` on `{}`", recv.ty.describe())),
         }
@@ -51,14 +45,10 @@ impl<'m> Go<'m> {
         Ok(format!("{r}.{}({a})", ident(name)))
     }
 
-    fn rv(&mut self, recv: &PExpr) -> PResult<String> {
-        self.expr(recv)
-    }
-
-    /// A call of a std method of a migrated type: print the receiver's row for Go (`std/rust_core.wji`). `args` are the call's
-    /// arguments (a `char` where the row wants a string is converted), `a` the same, printed.
-    fn lowered(&mut self, ct: CoreType, recv: &PExpr, name: &str, a: &[String], args: &[PExpr], ty: &Ty) -> PResult<String> {
-        let r = self.rv(recv)?;
+    /// A call of a std method of a migrated type: print the receiver's row for Go (`std/rust_core.wji`). `r` is the receiver,
+    /// printed; `args` are the call's arguments (a `char` where the row wants a string is converted), `a` the same, printed.
+    #[allow(clippy::too_many_arguments)]
+    fn lowered(&mut self, ct: CoreType, recv: &PExpr, name: &str, r: &str, a: &[String], args: &[PExpr], ty: &Ty) -> PResult<String> {
         let m = self.m;
         let Some(row) = m.lowering.row(ct, name) else { return self.unsupported(format!("{} method `{name}`", ct.noun())) };
         let elem = recv.ty.elem().unwrap_or(Ty::Unknown);
@@ -75,7 +65,7 @@ impl<'m> Go<'m> {
                 // the receiver's address, for a row that changes it (`{&self}`)
                 let place = if template.contains("{&self}") { Some(self.addr(recv)?) } else { None };
                 let mut go_ty = |t: &Ty| self.ty(t);
-                let out = template::render_emit(template, &row.params, &mut GoOperands { receiver: &r, place, args: a, arg_exprs: args, widen, recv: &recv.ty, result: ty, go_ty: &mut go_ty })?;
+                let out = template::render_emit(template, &row.params, &mut GoOperands { receiver: r, place, args: a, arg_exprs: args, widen, recv: &recv.ty, result: ty, go_ty: &mut go_ty })?;
                 Ok(if widen.is_some() && row.returns_receiver { format!("float32({out})") } else { out })
             }
             Some(Rule::Assign(_)) => self.unsupported(format!("{} method `{name}`: `assign` is a JavaScript place update", ct.noun())),
@@ -90,9 +80,6 @@ impl<'m> Go<'m> {
     /// A call of an associated function or constant of a std type (`Vec::new`, `i64::MAX`): print its row for Go. `ty` is the
     /// call's type, which is also the type the function is on (`{R.max}`, `{R.go}`).
     pub fn builtin_static(&mut self, owner: &str, name: &str, a: &[String], args: &[PExpr], ty: &Ty) -> PResult<String> {
-        if let Some(c) = self.ordering_const(owner, name) {
-            return Ok(c);
-        }
         let m = self.m;
         let Some((_, row)) = m.lowering.static_row(owner, name) else { return self.unsupported(format!("`{owner}::{name}`")) };
         match row.select(Target::Go, |g| template::type_guard(g, ty, ty)) {
@@ -136,6 +123,8 @@ impl GoOperands<'_> {
             // a `char` is a rune: the string functions take its text
             (Some(Modifier::Str), _) => Ok(if ty == Some(&Ty::Char) { format!("string(rune({text}))") } else { text.to_string() }),
             (Some(Modifier::Num), _) => unsupported("this target has no `num` operand modifier for the template"),
+            // a Go sequence helper takes the slice itself; a set or map receiver is refused by its row (`t_seq`)
+            (Some(Modifier::Arr), _) => unsupported("this target has no `arr` operand modifier for the template"),
         }
     }
 }
