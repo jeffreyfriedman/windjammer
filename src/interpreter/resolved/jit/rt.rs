@@ -842,28 +842,52 @@ pub(crate) unsafe extern "C" fn int_op(c: *mut Ctx, op: i64, a: i64, at: i64, b:
 /// as `seq` marks it), and they come back to the spill buffer. Nonzero: leave after the statement (it
 /// raised, `raised` holds what; or a variable no longer has its type).
 pub(crate) unsafe extern "C" fn run_stmt(c: *mut Ctx, buf: i64, k: i64) -> i64 {
-    // SAFETY: as in `with_slot`; `plan`/`reg` outlive the call, `buf` has `nbuf` slots.
+    // SAFETY: as in `with_slot`; the caller's contract is `around`'s.
+    unsafe { around(c, buf, k, false) }
+}
+
+/// Native call `k` of the plan (`StmtRun::call`, step 2a of docs/design/interp-call-unit.md): exactly `run_stmt`'s
+/// protocol (views cleared, variables to their slots, marked, back after), but the statement's call site
+/// (`expr.rs::Site::call`, the closure compiler's own) runs directly: the callee frame is built by `fill_frame`
+/// and the callee's function unit, if any, runs above this frame. `callunit` counts the calls that completed.
+/// Test-only mutants (debug builds): `callkeepviews` keeps the caller's views, `callnospill` leaves the slots
+/// stale, `callnomark` leaves the location unmarked, `callswallow` drops a raised error, `callnoreload` keeps the
+/// spill buffer's values.
+pub(crate) unsafe extern "C" fn call_unit(c: *mut Ctx, buf: i64, k: i64) -> i64 {
+    // SAFETY: as in `with_slot`; the caller's contract is `around`'s.
+    unsafe { around(c, buf, k, true) }
+}
+
+/// `run_stmt` and `call_unit`. SAFETY: `c` is the running unit's context; `plan`/`reg` outlive the call, `buf` has
+/// `nbuf` slots, `k` indexes `plan.stmts` (a native call's `call` is set).
+unsafe fn around(c: *mut Ctx, buf: i64, k: i64, native: bool) -> i64 {
     let ctx = unsafe { &mut *c };
+    let itp = ctx.it;
+    let m = |name: &str| native && mutant(unsafe { &*itp }, name);
     // closure code may rebind a reference the unit resolved (`r = &mut b`, `Ctx::cells`): resolve again after it
     // (test-only mutant `vecstale`, debug builds: keep the stale resolution)
-    if !mutant(unsafe { &*ctx.it }, "vecstale") {
+    let keep = m("callkeepviews");
+    if !mutant(unsafe { &*ctx.it }, "vecstale") && !keep {
         ctx.cells.clear();
         // (test-only mutant `cellhitstale`: the hit table keeps pointing at the old resolution)
         if !mutant(unsafe { &*ctx.it }, "cellhitstale") {
             ctx.cell_hit = [(0, 0); CELL_HITS];
         }
     }
-    ctx.views = Default::default();
+    if !keep {
+        ctx.views = Default::default();
+    }
     // closure code may share, replace or retype an element a row view points into
     // (test-only mutant `rowstale`, debug builds: the views are kept)
-    if !mutant(unsafe { &*ctx.it }, "rowstale") {
+    if !mutant(unsafe { &*ctx.it }, "rowstale") && !keep {
         ctx.clear_rows();
     }
+    let (nospill, nomark, swallow, noreload) = (m("callnospill"), m("callnomark"), m("callswallow"), m("callnoreload"));
     let (it, plan, reg, b) = unsafe { (&mut *ctx.it, &*ctx.plan, &*ctx.reg, ctx.base) };
     let buf = buf as *mut i64;
     let st = &plan.stmts[k as usize];
     let at = |i: usize| unsafe { buf.add(i) };
-    for sp in st.spills.iter().filter(|sp| sp.slot != super::lower::NO_SLOT) {
+    for sp in st.spills.iter().filter(|sp| sp.slot != super::lower::NO_SLOT && !nospill) {
         let v = value(unsafe { *at(sp.buf) }, sp.ty);
         super::osr::write(it, b + sp.slot, reg.kind(sp.slot), v, false);
     }
@@ -872,30 +896,45 @@ pub(crate) unsafe extern "C" fn run_stmt(c: *mut Ctx, buf: i64, k: i64) -> i64 {
         let all = unsafe { std::slice::from_raw_parts_mut(buf, plan.nbuf.max(1)) };
         // test-only mutant `box`: the first write after a struct `let` fills the previous binding's box
         let reuse = mutant(it, "box");
-        for sp in &st.structs {
+        for sp in st.structs.iter().filter(|_| !nospill) {
             super::osr::write(it, b + sp.slot, reg.kind(sp.slot), super::osr::make_struct(sp, all), sp.fresh && !reuse);
         }
     }
-    it.mark(crate::interpreter::resolved::osr::loc(st.stmt));
-    let r = match reg.code(st.stmt) {
-        Some(code) => code(it, b),
-        None => Err(crate::interpreter::error::semantic("internal: a machine-code loop ran an unregistered statement")),
+    if !nomark {
+        it.mark(crate::interpreter::resolved::osr::loc(st.stmt));
+    }
+    let r = match &st.call {
+        Some(call) => {
+            // machine code never runs under `--hot` (`OsrSite::armed`), so a native call needs no hot safe point
+            debug_assert!(it.hot.is_none(), "a native call under --hot");
+            call.site.call(it, b, if nomark { None } else { call.loc }).map(|_| crate::interpreter::value::Value::Unit)
+        }
+        None => match reg.code(st.stmt) {
+            Some(code) => code(it, b),
+            None => Err(crate::interpreter::error::semantic("internal: a machine-code loop ran an unregistered statement")),
+        },
     };
     if let Err(e) = r {
+        if swallow {
+            return 0;
+        }
         ctx.raised = Some(e);
         return 1;
     }
-    for sp in st.spills.iter().filter(|sp| sp.slot != super::lower::NO_SLOT) {
+    for sp in st.spills.iter().filter(|sp| sp.slot != super::lower::NO_SLOT && !noreload) {
         match super::osr::read(it, b + sp.slot, reg.kind(sp.slot)).and_then(|v| bits(&v, sp.ty)) {
             Some(x) => unsafe { *at(sp.buf) = x },
             None => return 1,
         }
     }
     let all = unsafe { std::slice::from_raw_parts_mut(buf, plan.nbuf.max(1)) };
-    for sp in &st.structs {
+    for sp in st.structs.iter().filter(|_| !noreload) {
         if super::osr::load_struct(it, b + sp.slot, reg.kind(sp.slot), sp, all).is_none() {
             return 1;
         }
+    }
+    if native {
+        it.fast.callunit += 1;
     }
     0
 }

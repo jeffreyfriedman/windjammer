@@ -298,6 +298,12 @@ path = "tests/interpreter_packed_vec_test.rs"
 name = "jit_loops"
 path = "tests/interpreter_jit_loops_test.rs"
 
+# The forced inline of a step-loop call (WJ_JIT_INLINE_STEP) vs the tree walker, standalone:
+#   cargo test --release --test jit_inline_step
+[[test]]
+name = "jit_inline_step"
+path = "tests/interpreter_jit_inline_step_test.rs"
+
 # Mutation checks of the shared builtin classes (drift gate step `builtin-mutants`; the mutants are debug-build only):
 #   cargo test --test builtin_mutants
 [[test]]

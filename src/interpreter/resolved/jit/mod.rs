@@ -28,6 +28,7 @@ mod lower_rows;
 mod hoist;
 mod pushscan;
 mod lower_map;
+mod inline_step;
 pub(crate) mod osr;
 mod rt;
 mod rows;
