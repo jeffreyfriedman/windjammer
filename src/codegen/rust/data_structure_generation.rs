@@ -585,6 +585,7 @@ impl<'ast> CodeGenerator<'ast> {
         // e.g., players[i].score → no need to clone the whole Player
         self.in_field_access_object = true;
         let obj_str = self.generate_expression_with_precedence(object);
+        let obj_str = self.peel_mut_scalar_read(object, obj_str);
         self.in_field_access_object = prev_field_access;
         self.suppress_borrowed_clone = prev_suppress;
 
@@ -1228,7 +1229,14 @@ impl<'ast> CodeGenerator<'ast> {
             self.assignment_int_target_type = Some(Type::Custom("usize".into()));
         }
         self.in_index_context = true;
-        let mut idx_str = crate::codegen::rust::solver_widths::bare_index_conversion(self.generate_expression(index));
+        // A scalar index of an assignment target is read, not written.
+        let target = self.generating_assignment_target;
+        if self.infer_expression_type(index).is_some_and(|t| self.is_type_copy(&t)) {
+            self.generating_assignment_target = false;
+        }
+        let index_text = self.generate_expression(index);
+        self.generating_assignment_target = target;
+        let mut idx_str = crate::codegen::rust::solver_widths::bare_index_conversion(index_text);
         self.in_index_context = prev_index_ctx;
         self.assignment_int_target_type = prev_index_assign_int;
 
