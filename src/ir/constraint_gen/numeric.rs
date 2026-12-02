@@ -513,6 +513,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Unary { op: crate::parser::ast::operators::UnaryOp::Ref, operand, .. } => {
                 self.static_type(operand).map(|t| Type::Reference(Box::new(t)))
             }
+            // `&mut v`, and the writing loop `for p in mut v` (ADR-0049): the loop variable is typed by `v`'s elements
+            Expression::Unary { op: crate::parser::ast::operators::UnaryOp::MutRef, operand, .. } => {
+                self.static_type(operand).map(|t| Type::MutableReference(Box::new(t)))
+            }
             Expression::StructLiteral { name, .. } => Some(Type::Custom(name.clone())),
             Expression::MethodCall { object, method, type_args, arguments, .. } => {
                 // `strings.split(text, "-")`: a module function's declared return type.

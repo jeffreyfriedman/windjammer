@@ -48,25 +48,24 @@ changes it (`push`, `insert`, or a method of your own that changes `self`). A lo
 
 ## Loop variables, too
 
-The rule is the same for the variable of a `for` loop. A loop over a collection reaches the elements themselves, so
-assigning to the variable changes the element, and the declaration says so: write `for mut x in ...`. The loop's borrow
-stays inferred; the `mut` is your signal, and the reader's, that the loop writes.
+The same marker says where a `for` loop writes. To change the elements of a collection, put `mut` on the collection:
+`for x in mut xs`. The variable then names each element in turn, so assigning to it changes the element.
 
 ```wj
 // expect: [10, 20, 30]
 fn main() {
     let mut xs = [1, 2, 3]
-    for mut x in xs {
+    for x in mut xs {
         x = x * 10
     }
     println("${xs:?}")
 }
 ```
 
-[Run this in the playground](../playground/index.html#lang=wj&code=Ly8gZXhwZWN0OiBbMTAsIDIwLCAzMF0KZm4gbWFpbigpIHsKICAgIGxldCBtdXQgeHMgPSBbMSwgMiwgM10KICAgIGZvciBtdXQgeCBpbiB4cyB7CiAgICAgICAgeCA9IHggKiAxMAogICAgfQogICAgcHJpbnRsbigiJHt4czo_fSIpCn0K)
+[Run this in the playground](../playground/index.html#lang=wj&code=Ly8gZXhwZWN0OiBbMTAsIDIwLCAzMF0KZm4gbWFpbigpIHsKICAgIGxldCBtdXQgeHMgPSBbMSwgMiwgM10KICAgIGZvciB4IGluIG11dCB4cyB7CiAgICAgICAgeCA9IHggKiAxMAogICAgfQogICAgcHJpbnRsbigiJHt4czo_fSIpCn0K)
 
-Patterns carry the marker where it applies: `for (id, mut qty) in items`. Leave it out and `WJ0051` points at the loop
-variable and offers the fix; `wj fix` writes it for you ([Tooling](tooling.md#fix-wj-fix)).
+A plain `for x in xs` walks copies, so changing `x` there would be lost: `WJ0208` points at the change and offers
+`for x in mut xs`, or `for mut x in xs.clone()` when a scratch copy is what you meant.
 
 ## The everyday types
 

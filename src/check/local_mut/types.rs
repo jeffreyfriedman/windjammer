@@ -26,7 +26,9 @@ pub fn is_reference(t: &Type) -> bool {
 /// The user type a (dereferenced) type names, by its last path segment, when the program declares it.
 pub fn user_type<'t>(facts: &Facts, t: &'t Type) -> Option<&'t str> {
     match strip_refs(t) {
-        Type::Custom(n) | Type::Parameterized(n, _) => {
+        // a box changes what it holds: `Box<dyn System>` takes the trait's declared receivers
+        Type::Parameterized(n, args) if type_name_leaf(n) == "Box" && args.len() == 1 => user_type(facts, &args[0]),
+        Type::Custom(n) | Type::Parameterized(n, _) | Type::TraitObject(n) => {
             let leaf = type_name_leaf(n);
             facts.types.contains(leaf).then_some(leaf)
         }

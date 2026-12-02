@@ -16,7 +16,6 @@
 
 use crate::analyzer::{AnalyzedFunction, FunctionSignature, OwnershipMode, SignatureRegistry};
 pub(crate) mod numeric;
-mod loop_writes;
 mod stored;
 mod opaque_receiver;
 mod structure;
@@ -32,7 +31,7 @@ use crate::ir::node::{
 use crate::ir::safety_type::{BaseType, EffectSet, ExecutionMode, OwnedType, Region};
 use crate::parser::ast::core::{Expression, Pattern, Statement};
 use crate::parser::ast::literals::Literal;
-use crate::parser::ast::operators::BinaryOp;
+use crate::parser::ast::operators::{BinaryOp, UnaryOp};
 use crate::parser::ast::types::Type;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -109,8 +108,6 @@ pub struct FunctionConstraints {
     /// Each read of a local or parameter (by the identifier's source position) and the variable of the binding it
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
-    /// OWN-LOOP-WRITE: `for` statements (by source position) whose binding is written through.
-    pub loop_writes: std::collections::BTreeSet<(usize, usize)>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -139,7 +136,6 @@ struct AstConstraintWalker<'a, 'ast> {
     element_stores: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar, ConstraintVar)>,
     index_use_keys: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
     ident_uses: Vec<((usize, usize), ConstraintVar)>,
-    loop_writes: loop_writes::LoopWrites,
     /// Declared types of annotated locals (`let q: VecDeque<int> = ...`), for receiver classification.
     local_decl_types: HashMap<String, BaseType>,
     /// Names bound by `for v in a..b`.
@@ -358,7 +354,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             element_stores: Vec::new(),
             index_use_keys: Vec::new(),
             ident_uses: Vec::new(),
-            loop_writes: Default::default(),
             local_decl_types: HashMap::new(),
             range_loop_vars: std::collections::HashSet::new(),
             bind_counts: std::collections::BTreeMap::new(),
@@ -879,7 +874,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 let _ = self.walk_match_arms(value_var, value, arms);
             }
 
-            Statement::For { pattern, iterable, body, location, .. } => {
+            Statement::For { pattern, iterable, body, .. } => {
                 self.scopes.push(HashMap::new());
                 if let Expression::Range { start, end, .. } = iterable {
                     // `for i in a..b`: the loop variable has the bounds' integer type (NUM-MIXED), so a
@@ -894,13 +889,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     let loop_var = self.bind_pattern(pattern);
                     self.cs.add_because(Constraint::TypeEquals(loop_var, s), tagged("TY-UNIFY"));
                 } else {
+                    if let Expression::Unary { op: UnaryOp::MutRef, operand, .. } = iterable {
+                        self.writing_loop_target(operand);
+                    }
                     let it = self.walk_expression(iterable);
                     let loop_var = self.bind_loop_pattern(pattern, iterable);
                     self.type_loop_element(loop_var, it, iterable);
                 }
-                self.loop_writes_scope(Some(location));
                 self.walk_statements(body);
-                self.loop_writes_scope(None);
                 self.scopes.pop();
             }
 
@@ -1336,7 +1332,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// Detect mutation target and emit OwnershipIs(MutRef) on the root object.
     fn detect_mutation_target(&mut self, target: &Expression<'ast>) {
-        self.loop_writes_target(target);
         match target {
             Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
                 let root_name = self.root_identifier(object);
@@ -1372,6 +1367,17 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 
     /// Extract the root identifier name from a chain of field accesses / indexing.
+    /// OWN-WRITING-LOOP (ADR-0049): `for p in mut v` writes `v`'s elements, so a parameter at the root of `v` is `&mut`.
+    fn writing_loop_target(&mut self, place: &Expression<'ast>) {
+        let Some(name) = self.root_identifier(place) else { return };
+        let Some(var) = self.param_var(&name) else { return };
+        let r = self.fresh_region();
+        self.cs.add_because(
+            Constraint::OwnershipIs(var, OwnedType::MutRef(r)),
+            origin("OWN-WRITING-LOOP", format!("`for .. in mut` writes the elements of `{}`", name), &place.location()),
+        );
+    }
+
     fn root_identifier(&self, expr: &Expression<'ast>) -> Option<String> {
         match expr {
             Expression::Identifier { name, .. } => Some(name.clone()),
@@ -1498,7 +1504,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             element_stores: self.element_stores,
             index_use_keys: self.index_use_keys,
             ident_uses: self.ident_uses,
-            loop_writes: self.loop_writes.written,
             execution_constraints: self.execution_constraints,
         }
     }

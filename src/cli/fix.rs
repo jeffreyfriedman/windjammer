@@ -160,7 +160,8 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
     for f in &outcome.files_skipped {
         eprintln!("warning: {f}: adding `mut` would not parse; left unchanged");
     }
-    for d in &checked.report.diagnostics {
+    // only a diagnostic with a fix gets a `mut`: a changed loop copy (WJ0208) is the author's choice of two rewrites
+    for d in checked.report.diagnostics.iter().filter(|d| !d.fixes.is_empty()) {
         let Some(decl) = d.secondary_spans.first().filter(|s| !outcome.files_skipped.contains(&s.file)) else { continue };
         let name = checked.sources.get(&decl.file).and_then(|t| t.get(decl.byte_start..decl.byte_end)).unwrap_or("?");
         let verb = if check { "is missing" } else { "added" };

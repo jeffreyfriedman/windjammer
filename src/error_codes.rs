@@ -534,6 +534,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0208".to_string(),
+            title: "Loop changes a copy of an element".to_string(),
+            explanation: "A `for` loop over a variable, a field or an element walks copies of the elements (ADR-0049) and the body changes the loop variable; the change would be lost, so the loop is refused.".to_string(),
+            causes: vec!["`for mut p in particles { p.x += p.vx }`".to_string()],
+            solutions: vec!["Write `for p in mut particles` to change the elements in place".to_string(), "Write `for mut p in particles.clone()` when a scratch copy is intended".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0210".to_string(),
             title: "`for` loop over a value that is not iterable".to_string(),
             explanation: "A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool, a project struct or enum that implements no iterator, or a standard-library value type such as `Instant`. The compiled build rejects it and the interpreter has nothing to walk. The type is read from a declaration, never guessed from a name; lists, maps, sets, ranges, strings, iterators and values of unknown type are never reported.".to_string(),

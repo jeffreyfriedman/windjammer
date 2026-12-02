@@ -358,7 +358,13 @@ impl<'e> Lowerer<'e> {
                 return self.for_range("_", start, end, *inclusive, body);
             }
         }
+        let by_mut = matches!(iterable, Expression::Unary { op: UnaryOp::MutRef, .. });
         let it = self.expr(iterable, None)?;
+        // ADR-0049: `for p in mut v` (parsed as `&mut v`) writes the elements; a backend that cannot write through
+        // refuses it, never iterates copies.
+        if by_mut && !matches!(it.ty, Ty::Vec(_)) {
+            return self.err(format!("a writing loop (`for .. in mut`) over `{}`", it.ty.describe()));
+        }
         let elem = match &it.ty {
             Ty::Map(k, v) => Ty::Tuple(vec![(**k).clone(), (**v).clone()]),
             Ty::Vec(t) | Ty::Iter(t) | Ty::Set(t) | Ty::Range(t) | Ty::Option(t) => (**t).clone(),
@@ -368,7 +374,7 @@ impl<'e> Lowerer<'e> {
         let pat = self.pattern(pattern, &elem)?;
         let body = self.stmts(body);
         self.pop();
-        Ok(vec![PStmt::ForIn { pat, iter: it, body: body? }])
+        Ok(vec![PStmt::ForIn { pat, iter: it, body: body?, by_mut }])
     }
 
     fn for_range(&mut self, var: &str, start: &Expression, end: &Expression, inclusive: bool, body: &[&Statement]) -> PResult<Vec<PStmt>> {

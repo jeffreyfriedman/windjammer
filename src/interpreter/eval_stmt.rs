@@ -305,10 +305,10 @@ impl Interpreter {
         body: &'static [&'static Statement<'static>],
         label: Option<&'static str>,
     ) -> R {
-        // `for mut p in ps` / `for (id, mut qty) in self.items`: the variable writes through to its element (the
-        // compiled build iterates by `&mut` when the body changes the variable); a range or a temporary is a copy
-        if Self::is_place_expr(iterable) && super::analysis::loop_var_mutated(self, self.scope.module, pattern, body) {
-            if let Some(place) = self.resolve_place(iterable)? {
+        // ADR-0049: `for p in mut ps` (parsed as `&mut ps`) is the writing loop: the variable writes through to its
+        // element, as the compiled `iter_mut` does; changing the variable of a by-value loop over a place is WJ0208
+        if let Some(target) = Self::writing_loop_place(iterable) {
+            if let Some(place) = self.resolve_place(target)? {
                 if let Value::Vec(items) = place.read()? {
                     let n = items.len();
                     drop(items);

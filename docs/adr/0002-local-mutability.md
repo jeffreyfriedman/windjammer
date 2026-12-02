@@ -45,6 +45,10 @@ Choose A, B or C. This is a user-visible language decision.
 
 ## Addendum (2026-11): loop variables
 
+> Amended by [ADR-0049](0049-for-loop-writes-and-copies.md): a loop writes the elements of a collection only as
+> `for p in mut v`. `for mut p in v` over a place is WJ0208; `mut` on the variable is for loops over a value of their
+> own (`for mut i in 0..n`, `for mut p in v.clone()`). The examples below show the earlier form.
+
 Owner decision: a `for` loop variable that is assigned or changed through is declared `mut`, over a range or a
 collection alike (`for mut qty in quantities { qty = qty + 1 }`, `for (id, mut qty) in items { .. }`), and WJ0051
 reports it otherwise. Reason: the same as for `let`. A loop over a collection writes through to its elements, and that
