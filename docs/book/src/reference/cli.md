@@ -134,7 +134,7 @@ Usage: wj run [OPTIONS] [PATH [ARGS]...]...
 | `--no-jit` | NO_JIT |  | Interpreted runs: do not compile hot integer functions to machine code (ADR-0020; the same as `WJ_JIT=0`); they run in the resolved engine's closures |
 | `--jit` | on\|off | on | Interpreted runs: `on` (default) or `off`: machine code for hot integer functions (ADR-0020) |
 | `--jit-loop-hot` | N |  | Interpreted runs: closure-engine iterations before a hot loop enters machine code (testing: 0 makes every loop try at its first iteration) |
-| `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not |
+| `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not (`wj test`: the counters of the whole run, once) |
 | `--for-mut-lower` | FOR_MUT_LOWER |  | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (off by default) |
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
 | `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
@@ -238,6 +238,10 @@ Usage: wj test [OPTIONS] [PATH]
 | `--watch` | WATCH |  | Re-run the tests on every source change |
 | `--doc` | DOC |  | Run only the doctests (```wj examples in `///` doc comments) |
 | `--compiled` | COMPILED |  | Also build and run each doctest through the Rust backend (default: interpreter only) |
+| `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not (`wj test`: the counters of the whole run, once) |
+| `--for-mut-lower` | FOR_MUT_LOWER |  | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (off by default) |
+| `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
+| `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
 
 ## `wj replay`
 
