@@ -1,4 +1,4 @@
-// A step call whose callee returns early after changing state: the return must not be inlined.
+// A step call whose callee returns early after changing state: inlined, the `return` jumps to the end of the call.
 fn tick(v: Vec<int>, k: int) {
     let mut i = 0
     while i < v.len() {
