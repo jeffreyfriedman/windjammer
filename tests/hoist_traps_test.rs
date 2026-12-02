@@ -6,6 +6,9 @@
 //! and the resolved engine in every program, so those lines are dropped), and the eager run must have taken the
 //! fast copy (`hoisted`).
 
+#[path = "common/mutant.rs"]
+mod mutant;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -14,7 +17,7 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 fn run(program: &Path, engine: &str, hot0: bool) -> (Vec<u8>, Option<i32>, String, u64) {
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(program).stdin(std::process::Stdio::null());
-    c.env_remove("WJ_JIT").env_remove("WJ_JIT_MUTANT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1").env("WJ_NO_STALE_WARN", "1");
+    mutant::Arm::NONE.apply(&mut c).env_remove("WJ_JIT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1").env("WJ_NO_STALE_WARN", "1");
     if hot0 {
         c.env("WJ_JIT_LOOP_HOT", "0");
     }
