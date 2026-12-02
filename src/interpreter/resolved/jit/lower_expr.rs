@@ -601,6 +601,7 @@ impl Lo<'_, '_> {
             let Bind::Handle(slot, Class::Vec(_)) = self.lookup(name)?.clone() else { return None };
             let s = self.k(slot as i64);
             let r = self.call("len", rt::len as *const () as usize, &[s], false, true);
+            self.ovf_lencall = Some(object); // a `Vec`'s own length, at most `isize::MAX` (`ovf_elide.rs`)
             return Some(Val::of(r, Ty::Int(IntTy::Usize)));
         }
         let v = self.expr(object)?;
