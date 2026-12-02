@@ -162,3 +162,40 @@ fn a_test_path_that_drops_the_switches_is_caught() {
             .unwrap_or_else(|e| panic!("{e}"));
     }
 }
+
+/// The paths that ignore the switches are listed in the promise for `wj test --jit-inline-step`, and the list stays
+/// true: the switches are applied at exactly two places in the sources, `run_entry` (`wj run`) and `run_one_test`
+/// (`wj test --interpret`), and the promise names every other interpreter route as ignoring them.
+#[test]
+fn the_paths_that_ignore_the_switches_are_listed_and_stay_the_only_others() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let promises = std::fs::read_to_string(root.join("docs/promises.toml")).unwrap();
+    let at = promises.find("id = \"wj test --jit-inline-step\"").expect("promise entry");
+    let entry = &promises[at..promises[at..].find("[[promise]]").map_or(promises.len(), |e| at + e)];
+    for ignored in ["src/doctest/check.rs", "pair_run", "code_mode", "hot", "debugger", "repl"] {
+        assert!(entry.contains(ignored), "the promise must list `{ignored}` as ignoring the switches:\n{entry}");
+    }
+    let mut sites = Vec::new();
+    let mut stack = vec![root.join("src")];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let mut func = String::new();
+                for line in text.lines() {
+                    if let Some(i) = line.find("fn ") {
+                        func = line[i + 3..].split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("").to_string();
+                    }
+                    if line.contains("switches.apply(") {
+                        sites.push(format!("{}::{func}", p.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+    }
+    sites.sort();
+    assert_eq!(sites, ["runner.rs::run_entry", "runner.rs::run_one_test"], "a new place applies the switches: update the promise list");
+}
