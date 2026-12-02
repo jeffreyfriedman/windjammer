@@ -1,0 +1,24 @@
+// A closure captures and writes the counter: the top-level increment overflows.
+// The overflow check stays (`jit/ovf_elide.rs`) and fires: the walker's panic, location and locals.
+fn run() -> i64 {
+    let mut j: i64 = 9223372036854775804
+    let e: i64 = 9223372036854775807
+    let mut bump = || {
+        j += 1
+    }
+    let mut n = 0
+    while j < e {
+        n += 1
+        if n > 5 {
+            break
+        }
+        bump()
+        j += 1
+    }
+    j
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}
