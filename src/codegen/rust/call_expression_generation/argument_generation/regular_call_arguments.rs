@@ -895,3 +895,40 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
         })
         .collect()
 }
+
+/// Arguments are evaluated left to right and all live until the call: `check_claim(d, &c.topic, c)` borrows
+/// `c.topic` for a borrowed formal, then moves `c` into an owned one (rustc E0505). The borrowed argument
+/// reads a copy of the field instead. Decided from the signature's ownership of both formals and the
+/// emitted move (the later argument is the bare binding, so it is moved, not copied). Runs after the
+/// terminal shared-borrow sanitize, which reads `&x.clone()` as a stale copy and drops it.
+pub(in crate::codegen::rust) fn copy_fields_borrowed_across_a_move(
+    arguments: &[(Option<String>, &Expression<'_>)],
+    signature: &Option<crate::analyzer::FunctionSignature>,
+    emitted: &mut [String],
+) {
+    let Some(sig) = signature.as_ref() else { return };
+    if emitted.len() != arguments.len() {
+        return;
+    }
+    let ownership = |i: usize| crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(sig, i);
+    for i in 0..arguments.len() {
+        let Expression::FieldAccess { object, .. } = arguments[i].1 else { continue };
+        let Expression::Identifier { name: root, .. } = &**object else { continue };
+        let borrowed = matches!(ownership(i), OwnershipMode::Borrowed)
+            || sig.param_types.get(sig.arg_param_index(i)).is_some_and(|t| {
+                crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
+                    || crate::codegen::rust::string_utilities::param_is_rust_string_ref(t)
+            });
+        if !borrowed {
+            continue;
+        }
+        let moved_later = (i + 1..arguments.len()).any(|j| {
+            matches!(arguments[j].1, Expression::Identifier { name, .. } if name == root)
+                && matches!(ownership(j), OwnershipMode::Owned)
+                && emitted[j] == *root
+        });
+        if moved_later {
+            emitted[i] = format!("{}.clone()", emitted[i]);
+        }
+    }
+}

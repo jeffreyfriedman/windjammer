@@ -1,5 +1,6 @@
 //! Multi-file library build with global multi-pass analysis.
 
+use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::codegen::rust::CodeGenerator;
 use crate::metadata::{metadata_function_sig_from_analyzer, CrateMetadata};
@@ -786,16 +787,24 @@ pub(crate) fn build_library_multipass(
         );
         report.phase("Step 4B-a prep");
     }
-    for i in &user_file_indices {
+    let mut restored_signatures = RestoredModuleSignatures::new(sources.iter().map(|(f, _)| f.as_path()).zip(&parsed_programs));
+    // Unchanged modules first: an analyzed caller reads their recorded signatures, not their stubs, wherever they sort.
+    let mut analysis_order = user_file_indices.clone();
+    analysis_order.sort_by_key(|i| dirty_set.contains(i) || reanalysis_set.contains(i));
+    for i in &analysis_order {
         let file = &sources[*i].0;
         step_done += 1;
 
-        // Skip full analysis for files that are NOT dirty and NOT in the reanalysis set.
-        // Their registry is already merged from Step 3, and codegen will be skipped too.
-        // However, their .wj.meta converged signatures must be loaded into
-        // local_converged_sigs so the promotion step can install correct ownership
-        // (e.g. Borrowed for &str params) into final_global_registry.
-        if !dirty_set.contains(i) && !reanalysis_set.contains(i) {
+        // Skip full analysis for files that are NOT dirty and NOT in the reanalysis set, but only
+        // when their converged signatures come back from this file's `.wj.meta`: Step 3 leaves
+        // declaration stubs (every value formal owned) in the registry, so a skipped file whose
+        // metadata is missing or not current would hand its callers those stubs, and a caller's
+        // formals would then depend on which earlier build left the output tree behind
+        // (`to_world(input: Input)` owned under `wj test`, borrowed in a clean build).
+        let restored = (!dirty_set.contains(i) && !reanalysis_set.contains(i))
+            .then(|| restore_converged_file_signatures(file, &cache_root))
+            .flatten();
+        if let Some(meta_registry) = restored {
             let file_stem = file
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -809,50 +818,16 @@ pub(crate) fn build_library_multipass(
                 crate::project_paths::resolve_wj_output_path_library(&src_base, file, output)
                     .unwrap_or_else(|_| output.join(file_stem.clone()).with_extension("rs"));
 
-            // Load converged signatures from this file's .wj.meta and install them
-            // directly into final_global_registry. These signatures are the converged
-            // output from the previous build, so they're authoritative and don't need
-            // the prefer_converged_over_stub promotion check.
-            let meta_path = crate::metadata::meta_cache_path(file, &cache_root);
-            if meta_path.exists() {
-                let mut meta_registry = SignatureRegistry::empty();
-                let mut meta_copy = Vec::new();
-                let mut meta_fields: HashMap<String, Vec<Vec<String>>> = HashMap::new();
-                crate::metadata::merge_wj_meta_signatures_from_file_pub(
-                    &meta_path,
-                    &cache_root,
-                    &mut meta_registry,
-                    &mut meta_copy,
-                    &mut meta_fields,
-                );
-                let reg = global_mut(&report, &mut final_global_registry);
-                for (name, sig) in &meta_registry.signatures {
-                    if sig.param_ownership.is_empty() {
-                        continue;
-                    }
-                    let is_local =
-                        crate::metadata::signature_targets_local_struct(name, &local_struct_names)
-                            || (!name.contains("::")
-                                && crate_metadata.functions.contains_key(name));
-                    if !is_local {
-                        continue;
-                    }
-                    // Install under all key variants: short, file-stem-qualified,
-                    // and module-path-qualified.
-                    let mut keys = vec![name.clone()];
-                    if !file_stem.is_empty() && !name.starts_with(&format!("{}::", file_stem)) {
-                        keys.push(format!("{}::{}", file_stem, name));
-                    }
-                    if !module_path.is_empty() && !name.starts_with(&format!("{}::", module_path)) {
-                        keys.push(format!("{}::{}", module_path, name));
-                        keys.push(format!("crate::{}::{}", module_path, name));
-                    }
-                    for key in keys {
-                        reg.signatures.insert(key.clone(), sig.clone());
-                    }
-                    local_converged_sigs.insert(name.clone(), sig.clone());
-                }
-            }
+            restored_signatures.install(
+                &SkippedModule { program: &parsed_programs[*i], file_stem: &file_stem, module_path: &module_path },
+                &meta_registry,
+                |name| {
+                    crate::metadata::signature_targets_local_struct(name, &local_struct_names)
+                        || (!name.contains("::") && crate_metadata.functions.contains_key(name))
+                },
+                global_mut(&report, &mut final_global_registry),
+                &mut local_converged_sigs,
+            );
 
             step4b_analyses[*i] = Some(Step4bFileAnalysis {
                 registry: SignatureRegistry::empty(),
@@ -933,6 +908,7 @@ pub(crate) fn build_library_multipass(
 
         step4b_analyses[*i] = Some(analysis);
     }
+    restored_signatures.assert_into(global_mut(&report, &mut final_global_registry));
     if step4b_skipped_count > 0 {
         eprintln!(
             "⚡ Step 4B-a: analyzed {}, skipped {} unchanged files",
@@ -1022,6 +998,8 @@ pub(crate) fn build_library_multipass(
     {
         let reg = global_mut(&report, &mut final_global_registry);
         crate::metadata::merge_external_crate_metadata_with_aliases(external_paths, reg, None);
+        // The predictions above may not move a formal of a module whose Rust is already emitted.
+        restored_signatures.assert_into(reg);
     }
 
     // Step 4B-a-IR: Lower converged analyses to IR using the merged global registry.
@@ -1080,7 +1058,9 @@ pub(crate) fn build_library_multipass(
         reg.restore_runtime_borrowed_strings_signatures();
         // The restores above predict formals; the spelled value formals are the IR's: it has the last word.
         publish_value_formals(&formal_scope, reg, &sources, &ir_functions_by_index, &step4b_analyses);
+        restored_signatures.assert_into(reg);
         publish_into_file_registries(&formal_scope, &sources, &ir_functions_by_index, &mut step4b_analyses);
+        restored_signatures.assert_into_holders(step4b_analyses.iter_mut().flatten().map(|a| &mut a.registry));
     }
     profile_phase(&report, "Step 4B-a-IR: IR lowering", step4b_ir_start);
 
@@ -1830,7 +1810,6 @@ fn keep_own_definitions(
 
 type FieldTypes = HashMap<String, HashMap<String, crate::parser::ast::types::Type>>;
 
-
 /// Field and variant-payload types of every file of the library (an enum declared in another module types
 /// `Shape::Sphere(0.5)`), over the merged struct fields; the first declaration of a name is kept.
 fn library_field_types(global: &FieldTypes, programs: &[crate::parser::Program<'static>]) -> FieldTypes {
@@ -1950,4 +1929,19 @@ fn copy_types_for_codegen(
     let mut types = (**copy).clone();
     types.extend(crate::codegen::rust::trait_derivation::crate_copy_enums(programs, copy, non_copy));
     std::sync::Arc::new(types)
+}
+
+/// The converged signatures an earlier build recorded for `file` in its `.wj.meta`, or `None` when that sidecar is
+/// missing or not current. `None` means the file must be analyzed: a skipped file keeps its declaration stubs.
+fn restore_converged_file_signatures(file: &Path, cache_root: &Path) -> Option<SignatureRegistry> {
+    let meta_path = crate::metadata::meta_cache_path(file, cache_root);
+    let mut registry = SignatureRegistry::empty();
+    let merged = crate::metadata::merge_wj_meta_signatures_from_file_pub(
+        &meta_path,
+        cache_root,
+        &mut registry,
+        &mut Vec::new(),
+        &mut HashMap::new(),
+    );
+    merged.then_some(registry)
 }
