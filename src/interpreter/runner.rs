@@ -117,7 +117,7 @@ pub struct RunOptions {
     pub jit_debug: bool,
     /// `WJ_JIT_MUTANT` (debug builds): a machine-code check to leave out, for mutation tests.
     pub jit_mutant: Option<String>,
-    /// `WJ_JIT_INLINE_STEP` (debug switch, default off): inline a step loop's call into its machine code.
+    /// `WJ_JIT_INLINE_STEP` (debug switch, default off): inline a step loop's call into its machine code, or call it natively (`jit/rt.rs::call_unit`).
     pub jit_inline_step: bool,
     /// `--error-format json`: a failed run prints one diagnostics-schema report line on stderr (ADR-0036).
     pub json_errors: bool,

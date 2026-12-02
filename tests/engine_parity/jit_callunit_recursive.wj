@@ -1,0 +1,23 @@
+// A recursive callee (never inlined): every level is a native call from the level above's function unit.
+fn spread(v: Vec<int>, d: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += d
+        i += 1
+    }
+    if d > 0 {
+        spread(v, d - 1)
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    v.push(5)
+    v.push(7)
+    let mut s = 0
+    while s < 30 {
+        spread(v, s % 6)
+        s += 1
+    }
+    println("${v[0]} ${v[1]}")
+}

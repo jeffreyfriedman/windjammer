@@ -1,0 +1,28 @@
+// A step call whose callee returns early (not inlined): with WJ_JIT_INLINE_STEP the step loop calls it natively
+// (jit/rt.rs::call_unit) and continues after the call.
+fn tick(v: Vec<int>, k: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += k
+        i += 1
+    }
+    if k % 4 == 1 {
+        return
+    }
+    v[1] -= 7
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..4 {
+        v.push(i * 10)
+    }
+    let mut s = 0
+    let mut acc = 0
+    while s < 40 {
+        tick(v, s)
+        acc += v[1]
+        s += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]} ${v[3]} ${acc}")
+}
