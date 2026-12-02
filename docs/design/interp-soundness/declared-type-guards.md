@@ -33,7 +33,9 @@ type is not the receiver no longer matches.
 
 **Pinned by.** `a_for_over_a_native_that_is_not_iterable_is_an_error_not_a_crash` and
 `a_receiver_is_iterated_by_type` in `tests/interpreter_fast_paths_test.rs` (one program per native kind constructible
-in a test: `Instant`, `Duration`, `Mutex`, `Condvar`, `Sender`, `JoinHandle`; both engines; an error, never a signal);
+in a test: `Instant`, `Duration`, `Mutex`, `Condvar`, `Sender`, `JoinHandle`; both engines; an error, never a signal; each loop
+runs over a generic parameter, which `wj check` does not judge, because a loop over a declared native is stopped by
+WJ0210 before the interpreter runs);
 mutant `iternative` (send the native back to `to_items`) in `the_native_iteration_gate_notices_the_old_recursion`
 (`--test fast_paths`, debug). The by-name half has no mutant: a native named `Receiver` that is not a receiver exists
 only behind a crate host.
