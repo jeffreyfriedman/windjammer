@@ -29,7 +29,9 @@ fn apply_callee_mut_borrow_to_call_args<'ast>(
         let Some((_, arg_expr)) = arguments.get(i) else {
             continue;
         };
-        if !matches!(arg_expr, Expression::Identifier { .. }) {
+        let string_literal =
+            crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr);
+        if !string_literal && !matches!(arg_expr, Expression::Identifier { .. }) {
             continue;
         }
         let refreshed_sig =
@@ -131,9 +133,11 @@ fn apply_callee_mut_borrow_to_call_args<'ast>(
                     *arg_str =
                         crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str)
                             .to_string();
+                    *arg_str = gen.peel_mut_scalar_read(arg_expr, std::mem::take(arg_str));
                     continue;
                 }
             }
+            CodeGenerator::own_string_literal_text(arg_expr, arg_str);
             // Skip re-borrow when user wrote `&mut x` or arg already carries a borrow.
             if arg_str.starts_with('&') {
                 continue;
