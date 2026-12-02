@@ -1,0 +1,28 @@
+// A `let mut` bound to a length is no length bound (`jit/ovf_elide.rs`): it is reassigned past `i64::MAX`, and the
+// untyped counter overflows below it. The overflow check stays and fires: the walker's panic, location and locals.
+fn run(v: Vec<int>) -> int {
+    let half: usize = 9223372036854775807
+    let mut j = 9223372036854775806
+    let mut k = 0
+    let mut rep = 0
+    while rep <= 0 {
+        let mut n = v.len()
+        n = n + half * 2
+        while j < n {
+            k += 1
+            if k > 5 {
+                break
+            }
+            j += 1
+        }
+        rep += 1
+    }
+    j
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    v.push(1)
+    println("start")
+    println("${run(v)}")
+}

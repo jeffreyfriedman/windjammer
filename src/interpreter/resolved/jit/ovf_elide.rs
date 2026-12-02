@@ -22,18 +22,40 @@
 //! - `j` is a plain local of the loop's machine code (`Bind::Var`): not a field, a global or a handle.
 //!
 //! So `t::MIN < j + 1 <= t::MAX`: the result is in `t`'s range, exactly what the checked add computes, without the
-//! exit. `e` may change
-//! anywhere in the loop: only its value at the check matters. Not covered (the check is kept): `<=`, a step other
-//! than `1`, a counter of another width than the bound (an `i64` literal counter against a `usize` bound may be at
-//! `i64::MAX` while the bound is larger), `||`.
+//! exit. `e` may change anywhere in the loop: only its value at the check matters.
+//!
+//! Length bounds. A `Vec`'s length is at most `isize::MAX`: its elements are `Value`s or, packed, `bool`s, `i64`s or
+//! `f64`s (`interpreter/vecbody.rs:16-27`, `interpreter/value.rs:248`), none zero-sized, and a Rust `Vec` of a
+//! non-zero-sized type holds at most `isize::MAX` bytes; `VecBody::len` is that `Vec`'s length
+//! (`interpreter/vecbody.rs:136-141`). So when `e` is a length, `e <= isize::MAX = i64::MAX`, and a 64-bit counter
+//! (`i64`, `isize`, `usize`, or an unsuffixed integer, which the walker keeps as an `i64`) cannot overflow at
+//! `j < e`, whatever their widths. `e` is a length when it is
+//! - `v.len()` written in the condition itself, `v` a `Vec` handle of the loop: machine code computes it at each check
+//!   with the runtime `len` of a `Vec`, which leaves machine code on any other value (`lower_expr.rs::method`,
+//!   `rt.rs::len`), or
+//! - a local bound by an immutable `let e = v.len()` that machine code lowered the same way (`ovf_len_let`): that `let`
+//!   is its only definition (the front end refuses an assignment to a local not declared `mut`, WJ0051).
+//!
+//! The method is decided by how it was lowered, never by its name: a struct's own `len` (inlined as a method of a
+//! struct value) is no bound, nor a length the walker computed (it dispatches `len` by the receiver's run-time value,
+//! and a parameter's declared type does not constrain the value passed), a map's or a string's (machine code does not
+//! lower them), or a parameter, a field or arithmetic. A counter narrower than 64 bits keeps its check.
+//!
+//! Not covered (the check is kept): `<=`, a step other than `1`, a counter of another width than its bound other than
+//! the length case (an `i64` literal counter against a `usize` local may be at `i64::MAX` while the bound is larger),
+//! `||`.
 //!
 //! Test-only mutants (debug builds), one per dropped condition: `ovfle` (`<=`), `ovfstep` (any positive step),
 //! `ovfor` (a `||` operand), `ovftop` (an increment in a nested block), `ovfdefs` (other definitions), `ovfalias`
 //! (`j` handed out), `ovfboxed` (a walker slot), `ovfwidth` (the widths). `ovfalias` drops a second guard: the walker
 //! boxes every local it hands to a writing callee as a place, so no program reaches it while `ovfboxed` holds.
+//! Length bounds: `ovflenvec` (`x.len()` in the condition, whatever `x`), `ovflenmut` (a `let mut`), `ovflenname` (a
+//! `let` of a method named `len`, however lowered), `ovflenany` (any immutable `let`), `ovflen64` (any counter width).
+//! Two cannot be killed: `ovflen64` needs a `Vec` of more than `i32::MAX` elements to overflow, and `ovflenname` needs
+//! a `let e = x.len()` machine code lowers other than as a `Vec`'s, and there is none (`ovf_len_let`).
 //! `nofast-ovfelide` keeps every check.
 
-use super::kinds::{mutant, Ty};
+use super::kinds::{mutant, Class, Ty};
 use super::lower::{Bind, Lo, Val, E, S};
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::int::IntTy;
@@ -41,11 +63,12 @@ use crate::interpreter::resolved::osr::SlotKind;
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, UnaryOp};
 use cranelift_codegen::ir::InstBuilder;
 
-/// The loop's bound: a local, or an unsuffixed integer literal.
+/// The loop's bound: a local, an unsuffixed integer literal, or `v.len()` of a local `v`.
 #[derive(Clone, Copy)]
 enum Bound {
     Var(&'static str),
     Lit(i64),
+    Len(&'static str),
 }
 
 /// An increment the syntax allows to elide: the statement, the counter's name, the bound.
@@ -74,14 +97,39 @@ impl Lo<'_, '_> {
             return mark;
         }
         let any = mutant(self.it, "ovfwidth");
+        // a length bound is at most `isize::MAX`: it covers the 64-bit counters (`ovflen64`: any width)
+        let wide = mutant(self.it, "ovflen64") || matches!(t, IntTy::Lit | IntTy::I64 | IntTy::Isize | IntTy::Usize);
         let ok = match c.bound {
-            Bound::Var(e) => matches!(self.lookup(e), Some(Bind::Var(b)) if any || self.vars[*b].ty == Ty::Int(t)),
+            Bound::Var(e) => matches!(self.lookup(e), Some(Bind::Var(b)) if any || self.vars[*b].ty == Ty::Int(t) || (wide && self.ovf_len.contains(b))),
             Bound::Lit(k) => any || (k as i128) <= t.max(),
+            // lowered by `lower_expr.rs::method` only for a `Vec` handle: the runtime `len`, which leaves on anything else
+            Bound::Len(v) => wide && (mutant(self.it, "ovflenvec") || matches!(self.lookup(v), Some(Bind::Handle(_, Class::Vec(_))))),
         };
         if ok {
             self.ovf.push((c.inc as *const _ as usize, id));
         }
         mark
+    }
+
+    /// After `let n = value` bound variable `id`: note `n` as a length bound when the `let` is immutable and its value
+    /// is exactly the runtime `len` of a `Vec` (`len_call`: the receiver `lower_expr.rs::method` lowered it for; a
+    /// struct's own `len`, a map's or a string's never is one). `ovflenname` cannot be killed: machine code lowers no
+    /// other `let e = x.len()` (an untyped `let` of a struct receiver binds a struct value, which a scalar result
+    /// refuses; a typed `let` of any call is refused: `lower.rs`, `Statement::Let`). Test-only mutants: `ovflenmut` (a `let mut` too), `ovflenname` (any method
+    /// named `len`, however it was lowered), `ovflenany` (any value).
+    pub(super) fn ovf_len_let(&mut self, id: usize, s: S, len_call: Option<E>) {
+        let Statement::Let { pattern, mutable, value, .. } = s else { return };
+        let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || mutant(self.it, "ovflenmut");
+        let is_len = match value {
+            Expression::MethodCall { object, method, arguments, type_args: None, .. } if method == "len" && arguments.is_empty() => {
+                len_call.is_some_and(|o| std::ptr::eq(o, *object)) || mutant(self.it, "ovflenname")
+            }
+            _ => false,
+        };
+        let len = is_len || mutant(self.it, "ovflenany");
+        if fixed && len && self.vars[id].ty == Ty::Int(IntTy::Usize) {
+            self.ovf_len.push(id);
+        }
     }
 
     pub(super) fn ovf_leave(&mut self, mark: usize) {
@@ -134,6 +182,11 @@ fn candidate(it: &Interpreter, cond: E, body: &'static [S]) -> Option<Cand> {
         let bound = match right {
             Expression::Identifier { name: e, .. } if e != name => Bound::Var(e.as_str()),
             Expression::Literal { value: Literal::Int(k), .. } => Bound::Lit(*k),
+            Expression::MethodCall { object: Expression::Identifier { name: v, .. }, method, arguments, type_args: None, .. }
+                if method == "len" && arguments.is_empty() && v != name =>
+            {
+                Bound::Len(v.as_str())
+            }
             _ => continue,
         };
         let name = name.as_str();

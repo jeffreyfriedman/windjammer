@@ -303,6 +303,10 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) ovf: Vec<(usize, usize)>,
     /// One was lowered without its check (`Plan::ovfelide`).
     pub(super) ovfelide: bool,
+    /// Variables bound by an immutable `let` to a `Vec`'s length (`ovf_elide.rs::ovf_len_let`).
+    pub(super) ovf_len: Vec<usize>,
+    /// The receiver of the last runtime `len` of a `Vec` lowered (`lower_expr.rs::method`).
+    pub(super) ovf_lencall: Option<E>,
     /// An inlined step call binds an expression argument / a mutated scalar parameter (`Plan::argexpr`, `mutparam`).
     pub(super) argexpr: bool,
     pub(super) mutparam: bool,
@@ -461,6 +465,8 @@ fn lower_pass(
         pureinl: false,
         ovf: Vec::new(),
         ovfelide: false,
+        ovf_len: Vec::new(),
+        ovf_lencall: None,
         argexpr: false,
         mutparam: false,
         inl_failed: false,
@@ -1052,7 +1058,9 @@ impl Lo<'_, '_> {
                 if type_.is_some() && self.it.jit_inline_step && matches!(value, Expression::Call { .. }) {
                     return None; // refused below anyway: do not inline a pure helper call first (`inline_pure.rs`)
                 }
+                self.ovf_lencall = None;
                 let mut v = self.expr(value)?;
+                let len_call = self.ovf_lencall;
                 if let Some(t) = type_ {
                     if matches!(value, Expression::Call { .. } | Expression::MethodCall { .. }) {
                         return None; // the walker hands such a value an expected type
@@ -1063,6 +1071,7 @@ impl Lo<'_, '_> {
                 let id = self.new_var(slot, v.ty, true);
                 self.def(id, v.v);
                 self.scopes.last_mut()?.push((n.as_str(), Bind::Var(id)));
+                self.ovf_len_let(id, s, len_call);
             }
             Statement::Assignment { target, value, compound_op, .. } => self.assign(target, value, *compound_op)?,
             Statement::Match { value, arms, .. } => {

@@ -1,0 +1,36 @@
+// A struct's own `len` is no length bound (`jit/ovf_elide.rs`): machine code inlines it into the condition, it
+// returns more than `i64::MAX`, and the untyped counter overflows below it. The overflow check stays and fires: the
+// walker's panic, location and locals.
+struct Big {
+    n: int,
+    m: int,
+}
+
+impl Big {
+    fn len(self) -> usize {
+        (self.n as usize) * 2 + 1
+    }
+}
+
+fn run() -> int {
+    let mut j = 9223372036854775806
+    let mut k = 0
+    let mut rep = 0
+    while rep <= 0 {
+        let b = Big { n: 9223372036854775807 - rep, m: rep }
+        while j < b.len() {
+            k += 1
+            if k > 5 {
+                break
+            }
+            j += 1
+        }
+        rep += 1
+    }
+    j
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}
