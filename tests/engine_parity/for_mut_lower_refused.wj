@@ -1,0 +1,105 @@
+// Writing loops that `--for-mut-lower` must leave to the write-back loop (resolved/formut.rs): the variable used whole,
+// a body that declares a name (here one that shadows the variable), a nested loop whose inner body reads the outer variable, an
+// early `continue`, an assignment to another vector's field, a local without a declared float type, and integer
+// fields. Each prints what the walker prints; `tests/for_mut_lower_test.rs` checks that none of them ran as an index
+// loop, and that each scan rule, left out, changes this output.
+struct C {
+    x: f32,
+    y: f32,
+    n: int,
+}
+
+fn make(n: int) -> Vec<C> {
+    let mut v: Vec<C> = Vec::new()
+    let mut i = 0
+    while i < n {
+        v.push(C { x: i as f32 * 0.5, y: 1.0 - i as f32, n: i })
+        i += 1
+    }
+    v
+}
+
+fn show(tag: string, v: Vec<C>) {
+    let mut s: f32 = 0.0
+    let mut k = 0
+    for c in v {
+        s += c.x * 3.0 + c.y
+        k += c.n
+    }
+    println("${tag} ${s.to_bits():08x} ${k}")
+}
+
+// the variable is replaced whole
+fn whole(v: Vec<C>) {
+    for p in mut v {
+        p.x += 1.0
+        p = C { x: p.x * 2.0, y: p.y, n: p.n + 1 }
+    }
+}
+
+// a `let` that shadows the variable: the writes after it go to the copy, not to the element
+fn shadow(v: Vec<C>, other: C) {
+    for p in mut v {
+        p.x += 0.5
+        let mut p = other
+        p.y = p.y * 4.0
+    }
+}
+
+// a nested loop whose body reads the outer variable: neither loop is accepted
+fn nested(v: Vec<C>, w: Vec<C>) {
+    for b in mut v {
+        b.y = b.y * 0.5
+        for a in mut w {
+            a.x += b.y
+        }
+    }
+}
+
+// an early `continue`
+fn skip(v: Vec<C>) {
+    for p in mut v {
+        p.x += 1.0
+        continue
+    }
+}
+
+// another vector's field
+fn other_vec(v: Vec<C>, w: Vec<C>) {
+    for p in mut v {
+        p.y += 1.0
+        w[0].x = p.y
+    }
+}
+
+// a local the body reads without a declared float type, and an integer field
+fn untyped(v: Vec<C>) {
+    let k = 0.25
+    for p in mut v {
+        p.x += k
+    }
+    for p in mut v {
+        p.n += 1
+    }
+}
+
+fn main() {
+    let mut v = make(6)
+    whole(v)
+    show("whole", v)
+    let o = C { x: 7.0, y: 8.0, n: 9 }
+    shadow(v, o)
+    show("shadow", v)
+    println("other ${o.y}")
+    let mut w = make(4)
+    nested(v, w)
+    show("nested-v", v)
+    show("nested-w", w)
+    skip(v)
+    show("skip", v)
+    other_vec(v, w)
+    show("other-v", v)
+    show("other-w", w)
+    untyped(v)
+    show("untyped", v)
+}
