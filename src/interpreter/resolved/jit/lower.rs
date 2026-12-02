@@ -84,6 +84,9 @@ pub(crate) struct StmtRun {
     pub(crate) stmt: S,
     pub(crate) spills: Vec<Spill>,
     pub(crate) structs: Vec<StructSpill>,
+    /// A native call (`rt::call_unit`, `WJ_JIT_INLINE_STEP`): the statement is a call of a function that can be a
+    /// function unit, run through the closure compiler's own call site; it counts as machine code.
+    pub(crate) call: Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>>,
 }
 
 /// A variable an exit writes back: its spill buffer index, slot and type; `fresh` for a `let` of the
@@ -467,8 +470,9 @@ fn lower_pass(
     }
     // every closure-run statement costs a spill and reload of the variables in scope around it: a loop
     // that is mostly such statements runs faster in the closure engine
-    if !lo.stmts.is_empty() && lo.stmts.len() >= lo.natives {
-        return Err(format!("{} of its {} statements run in the closures", lo.stmts.len(), lo.stmts.len() + lo.natives));
+    let closure_run = lo.stmts.iter().filter(|r| r.call.is_none()).count();
+    if closure_run > 0 && closure_run >= lo.natives {
+        return Err(format!("{} of its {} statements run in the closures", closure_run, closure_run + lo.natives));
     }
     for (blk, id) in std::mem::take(&mut lo.pending) {
         lo.b.switch_to_block(blk);
@@ -604,7 +608,7 @@ impl Lo<'_, '_> {
     /// Run statement `s` with its closure code: spill the variables in scope (the helper writes them
     /// to their slots), call, reload them. A statement that raised (an error, `return`, `break`...)
     /// or left a variable with another type leaves machine code after it.
-    fn run_stmt(&mut self, s: S) -> Option<()> {
+    fn run_stmt(&mut self, s: S, call: Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>>) -> Option<()> {
         if !self.frames.is_empty() {
             return None; // inside an inlined call: the whole caller statement is the unit of resumption
         }
@@ -637,13 +641,18 @@ impl Lo<'_, '_> {
             let x = self.to_bits(x, sp.ty);
             self.b.ins().store(MemFlags::trusted(), x, self.buf, (sp.buf * 8) as i32);
         }
-        self.stmts.push(StmtRun { stmt: s, spills: spills.clone(), structs });
+        let native = call.is_some();
+        self.stmts.push(StmtRun { stmt: s, spills: spills.clone(), structs, call });
         for sid in boxing {
             self.vstructs[sid].boxed();
         }
         let k = self.b.ins().iconst(types::I64, (self.stmts.len() - 1) as i64);
         let buf = self.buf;
-        let status = self.call("run_stmt", rt::run_stmt as *const () as usize, &[buf, k], false, false);
+        // a native call clears views like any closure-run statement: `note_call` keeps a loop around it from hoisting
+        let status = match native {
+            true => self.call("call_unit", rt::call_unit as *const () as usize, &[buf, k], false, false),
+            false => self.call("run_stmt", rt::run_stmt as *const () as usize, &[buf, k], false, false),
+        };
         // after the statement: an exit that resumes at the next one
         let mut path = self.path.clone();
         path.last_mut()?.idx += 1;
@@ -935,7 +944,13 @@ impl Lo<'_, '_> {
                 _ => None,
             };
             if let Some(bind) = binds {
-                if self.run_stmt(s).is_some() {
+                if let Some(c) = self.native_call(s) {
+                    if self.run_stmt(s, Some(c)).is_some() {
+                        self.natives += 1;
+                        return Some(false);
+                    }
+                }
+                if self.run_stmt(s, None).is_some() {
                     if let Some((n, slot)) = bind {
                         self.scopes.last_mut()?.push((n, Bind::Handle(slot, Class::Opaque)));
                     }
@@ -944,6 +959,22 @@ impl Lo<'_, '_> {
             }
         }
         r
+    }
+
+    /// A call statement machine code calls natively (`rt::call_unit`, step 2a of docs/design/interp-call-unit.md;
+    /// `WJ_JIT_INLINE_STEP` only): the closure compiler registered its call site (`Reg::call`: a module function, not
+    /// a local closure of that name), the callee can be a function unit (`compile::fn_unit_ok`), and it is not
+    /// inside an inlined call. Switch `nofast-callunit` (debug builds) leaves it a closure-run statement.
+    fn native_call(&self, s: S) -> Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>> {
+        if !self.it.jit_inline_step || !self.frames.is_empty() || self.inl.is_some() {
+            return None;
+        }
+        let Statement::Expression { expr: e @ Expression::Call { .. }, .. } = s else { return None };
+        let c = self.reg.call(e)?;
+        if !crate::interpreter::resolved::compile::fn_unit_ok(&c.site.f) || self.it.fast_off("callunit") {
+            return None;
+        }
+        Some(c)
     }
 
     fn native(&mut self, s: S) -> Option<bool> {
