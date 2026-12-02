@@ -140,7 +140,7 @@ impl Counter {
 }
 
 fn increment_all(counters: Vec<Counter>) {
-    for mut counter in counters {
+    for counter in mut counters {
         counter.increment()  // increment mutates self
     }
 }
