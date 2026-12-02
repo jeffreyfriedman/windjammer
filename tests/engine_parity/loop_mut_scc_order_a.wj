@@ -1,0 +1,24 @@
+// Statement order of the cycle test: `bump` is analysed first. Must print `2 3` like `loop_mut_scc_order_b.wj`.
+struct P { x: int }
+
+fn bump(p: P, d: int) {
+    p.x += d
+    if d > 1 {
+        let mut w = [P { x: 0 }]
+        all(w, d - 1)
+    }
+}
+
+fn all(v: Vec<P>, d: int) {
+    for p in mut v {
+        bump(p, d)
+    }
+}
+
+fn main() {
+    let mut v = [P { x: 1 }, P { x: 2 }]
+    let mut q = P { x: 0 }
+    bump(q, 1)
+    all(v, 1)
+    println("${v[0].x} ${v[1].x}")
+}
