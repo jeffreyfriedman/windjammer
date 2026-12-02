@@ -461,7 +461,7 @@ digraph deps {
   "test_runner" -> "compiler_config" [label="1"];
   "test_runner" -> "config" [label="5"];
   "test_runner" -> "diagnostics" [label="1"];
-  "test_runner" -> "interpreter" [label="4"];
+  "test_runner" -> "interpreter" [label="5"];
   "test_runner" -> "lexer" [label="2"];
   "test_runner" -> "module_system" [label="1"];
   "test_runner" -> "package" [label="1"];

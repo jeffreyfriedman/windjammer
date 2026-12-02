@@ -43,7 +43,8 @@ pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
 }
 
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
-/// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`).
+/// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`
+/// (`--jit-debug`, `--for-mut-lower`, `--jit-inline-step`), applied to every test's interpreter.
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
@@ -52,6 +53,7 @@ pub fn run_interpreted(
     json: bool,
     sim: Option<crate::interpreter::runner::SimRun>,
     crates: Option<crate::interpreter::crate_host::CrateHost>,
+    switches: crate::interpreter::runner::JitSwitches,
 ) -> Result<()> {
     let test_dir = path.unwrap_or_else(|| Path::new("."));
     if !test_dir.exists() {
@@ -80,7 +82,7 @@ pub fn run_interpreted(
             discovery.test_count()
         );
     }
-    let results = crate::interpreter::runner::run_specs_with(specs, sim, crates);
+    let results = crate::interpreter::runner::run_specs_with(specs, sim, crates, switches);
     if json {
         let failed = results.iter().filter(|r| !r.passed).count();
         let tests: Vec<_> = results
