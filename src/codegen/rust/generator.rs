@@ -67,8 +67,7 @@ pub struct CodeGenerator<'ast> {
     // Global monotonic counter mirroring auto_clone::build_usage_map's counter (needs_clone() lookups into clone_sites).
     pub(crate) current_statement_idx: usize,
     pub(crate) auto_clone_counter: usize,
-    // Where `auto_clone_counter` stood when the last block expression ended, before it restored the
-    // counter: a match-as-value arm block runs on the outer counter in auto_clone, so it resumes here.
+    // `auto_clone_counter` at the end of the last block expression (a match-as-value arm block resumes there).
     pub(crate) block_expr_end_counter: usize,
     // Local index within the current block (0-based; variable_is_only_field_accessed and other block-relative analyses).
     pub(crate) current_block_local_idx: usize,
@@ -4161,15 +4160,6 @@ impl<'ast> CodeGenerator<'ast> {
     /// Traces through nested field accesses (e.g. `stack.item.id`) to find the root,
     /// then checks if it's borrowed (iterator var, inferred borrow, or explicit `Ref` hint).
     /// Appends `.clone()` for non-Copy types that don't already have it.
-    /// Whether a type represents a Copy value when moved out from behind a reference.
-    pub(crate) fn is_copy_move_out_type(&self, ty: &crate::parser::Type) -> bool {
-        match ty {
-            crate::parser::Type::Reference(inner)
-            | crate::parser::Type::MutableReference(inner) => self.is_type_copy(inner),
-            other => self.is_type_copy(other),
-        }
-    }
-
     pub(crate) fn maybe_clone_borrowed_field_for_owned_param(
         &self,
         arg: &crate::parser::Expression,
