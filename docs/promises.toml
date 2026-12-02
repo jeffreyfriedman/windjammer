@@ -828,6 +828,10 @@ id = "wj run --jit-loop-hot"
 statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_LOOP_HOT): closure-engine iterations before a hot loop enters machine code; 0 makes every loop try at its first iteration (stress tests)"
 
 [[promise]]
+id = "wj run --for-mut-lower"
+statement = "Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; off by default): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged"
+
+[[promise]]
 id = "wj run --jit-debug"
 statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_DEBUG): report on stderr which loops run as machine code and why others do not"
 

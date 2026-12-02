@@ -17,6 +17,7 @@ mod compile;
 mod expr;
 mod fast;
 mod forloop;
+mod formut;
 mod island;
 #[cfg(feature = "jit")]
 pub(crate) mod jit;
