@@ -219,7 +219,7 @@ pub fn run(cli: Cli) -> Result<()> {
             no_jit,
             jit,
             jit_loop_hot,
-            jit_debug,
+            jit_debug, for_mut_lower,
             jit_mutant, jit_inline_step,
             no_lint, no_locals,
             pair_list,
@@ -256,7 +256,7 @@ pub fn run(cli: Cli) -> Result<()> {
             let lint = windjammer::cli_execution::report_build_lints;
             let engine_resolved = engine_is_resolved(&engine)?;
             let jit_on = jit_setting(&jit, no_jit)?;
-            let interp = windjammer::interpreter::runner::RunOptions { sched_seed, hash_seed, deterministic_time, allow_network, mock_http, engine_resolved, sandbox, allow, caps_mode: caps, record, replay, journal, crash_after, binds: bind, limits, result_json, durable_sites: Vec::new(), simulate: simulate.then_some(windjammer::interpreter::effect_port::sim::SimConfig { seed, faults }), no_jit: !jit_on, jit_loop_hot, jit_debug, jit_mutant, jit_inline_step, json_errors: error_format.as_deref() == Some("json"), no_locals };
+            let interp = windjammer::interpreter::runner::RunOptions { sched_seed, hash_seed, deterministic_time, allow_network, mock_http, engine_resolved, sandbox, allow, caps_mode: caps, record, replay, journal, crash_after, binds: bind, limits, result_json, durable_sites: Vec::new(), simulate: simulate.then_some(windjammer::interpreter::effect_port::sim::SimConfig { seed, faults }), no_jit: !jit_on, jit_loop_hot, jit_debug, for_mut_lower, jit_mutant, jit_inline_step, json_errors: error_format.as_deref() == Some("json"), no_locals };
             let code = execute(&RunOptions { path, bin, args, mode, target, hot, interp, lint: Some(lint), no_lint, speculate, fix, output });
             if code != 0 {
                 std::process::exit(code);

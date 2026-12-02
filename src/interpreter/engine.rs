@@ -188,6 +188,11 @@ pub struct Interpreter {
     pub(crate) jit_loop_hot: u32,
     /// Report machine-code loop decisions on stderr (`WJ_JIT_DEBUG`).
     pub(crate) jit_debug: bool,
+    /// Run a writing loop whose body uses its variable only through field paths as an index loop
+    /// (`--for-mut-lower` / `WJ_FOR_MUT_LOWER`; off by default; `resolved/formut.rs`).
+    pub(crate) for_mut_lower: bool,
+    /// The lowered form of each accepted writing loop, by statement address (built once; `resolved/formut.rs`).
+    pub(crate) for_mut_lowered: std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
     /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honoured in debug builds only).
     pub(crate) jit_mutant: Option<String>,
     /// Debug switch `WJ_JIT_INLINE_STEP` (default off): a step loop's call statement is inlined into the loop's
@@ -348,6 +353,8 @@ impl Interpreter {
             osr_regs: Vec::new(),
             jit_loop_hot: 256,
             jit_debug: false,
+            for_mut_lower: false,
+            for_mut_lowered: std::collections::HashMap::new(),
             jit_mutant: None,
             jit_inline_step: false,
             fast: FastHits::default(),
@@ -685,6 +692,9 @@ pub(crate) struct FastHits {
     pub(crate) forwb: u64,
     /// `for` loops over a boxed local or a value that may be a reference, run as compiled code.
     pub(crate) forref: u64,
+    /// Writing loops (`for p in mut v`) run as an index loop over `v`'s element rows (`resolved/formut.rs`, switch
+    /// `--for-mut-lower`; docs/design/interp-soundness/for-mut-lower.md).
+    pub(crate) forwbdirect: u64,
     /// Machine-code units that use a loaded f32 row cell as a known rounded operand
     /// (docs/design/interp-soundness/f32-cell-rounded.md).
     pub(crate) f32cellround: u64,

@@ -176,6 +176,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj run --no-jit` | Interpreted runs: do not compile hot integer functions to machine code (ADR-0020; the same as `WJ_JIT=0`); they run in the resolved engine's closures | tested |
 | `wj run --jit` | Interpreted runs: `on` (default) or `off`: machine code for hot integer functions (ADR-0020) | tested |
 | `wj run --jit-loop-hot` | Interpreted runs (internal, hidden from help; env WJ_JIT_LOOP_HOT): closure-engine iterations before a hot loop enters machine code; 0 makes every loop try at its first iteration (stress tests) | tested |
+| `wj run --for-mut-lower` | Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; off by default): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged | tested |
 | `wj run --jit-debug` | Interpreted runs (internal, hidden from help; env WJ_JIT_DEBUG): report on stderr which loops run as machine code and why others do not | tested |
 | `wj run --jit-mutant` | Interpreted runs (internal, hidden from help; env WJ_JIT_MUTANT): in debug builds, leave one machine-code check out for the mutation gate; release builds ignore it | tested |
 | `wj run --jit-inline-step` | Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code, or call it natively (a measurement switch) | tested |
