@@ -75,7 +75,11 @@ fn build_in_order(order: &[&str]) -> Vec<String> {
             .args(["--no-cargo", "--no-lint"])
             .output()
             .unwrap();
-        assert!(o.status.success(), "wj build {entry} failed: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.status.success(),
+            "wj build {entry} failed: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
     }
     signature_lines(&out)
 }
@@ -87,7 +91,11 @@ fn signature_lines(out: &Path) -> Vec<String> {
         lines.extend(
             text.lines()
                 .map(str::trim)
-                .filter(|l| l.contains("fn to_world(") || l.contains("fn step(") || l.contains("world::step("))
+                .filter(|l| {
+                    l.contains("fn to_world(")
+                        || l.contains("fn step(")
+                        || l.contains("world::step(")
+                })
                 .map(|l| format!("{file}: {l}")),
         );
     }
@@ -100,9 +108,138 @@ fn skipped_callee_module_keeps_converged_formals_in_both_build_orders() {
     let callee_first = build_in_order(&["world.wj", "host.wj"]);
     let caller_first = build_in_order(&["host.wj", "world.wj", "host.wj"]);
     assert!(
-        caller_alone.iter().any(|l| l.contains("fn to_world(&mut self, input: &world::Input)")),
+        caller_alone
+            .iter()
+            .any(|l| l.contains("fn to_world(&mut self, input: &world::Input)")),
         "a clean build borrows the forwarded formal: {caller_alone:#?}"
     );
-    assert_eq!(caller_alone, callee_first, "building the callee's module first changed the emitted signatures");
-    assert_eq!(caller_alone, caller_first, "rebuilding after the callee's module changed the emitted signatures");
+    assert_eq!(
+        caller_alone, callee_first,
+        "building the callee's module first changed the emitted signatures"
+    );
+    assert_eq!(
+        caller_alone, caller_first,
+        "rebuilding after the callee's module changed the emitted signatures"
+    );
+}
+
+// A package, so a skipped module's recorded signatures come back from `.wj-cache`. `board::step` is a homonym of
+// `world::step` whose formal at the same index is forwarded to a function that consumes it: the bare-pass prediction
+// reads that body for `world::step`. The prediction must not move the formal of a module already emitted.
+const BOARD: &str = r#"pub struct State {
+    pub cards: Vec<int>,
+}
+
+pub struct Input {
+    pub kind: string,
+}
+
+pub fn step(data: int, state: State, input: Input) -> State {
+    apply(data, state, input)
+}
+
+fn apply(data: int, state: State, input: Input) -> State {
+    let mut s = state
+    if input.kind == "add" { s.cards.push(data) }
+    s
+}
+"#;
+
+const WORLD_TEST: &str = r#"use world
+
+@test
+fn world_steps() {
+    let s = world::step(world::State { n: 0 }, world::Input { kind: "go" })
+    assert_eq(s.n, 1)
+}
+"#;
+
+const BOARD_TEST: &str = r#"use board
+
+@test
+fn board_steps() {
+    let s = board::step(1, board::State { cards: [] }, board::Input { kind: "add" })
+    assert_eq(s.cards.len(), 1)
+}
+"#;
+
+const HOST_TEST: &str = r#"use host
+use world
+use board
+
+@test
+fn host_steps() {
+    let mut r = host::Run { world: world::State { n: 0 } }
+    r.to_world(world::Input { kind: "go" })
+    assert_eq(r.world.n, 1)
+}
+"#;
+
+/// Build `entries` in turn into one output directory, with the homonym module named `board_module`.
+fn build_package_in_order(entries: &[&str], board_module: &str) -> Vec<String> {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let src = tmp.path().join("pkg");
+    std::fs::create_dir_all(&src).unwrap();
+    let host = HOST.replace("fn main()", "pub fn demo()");
+    let renamed = |text: &str| {
+        text.replace("use board", &format!("use {board_module}"))
+            .replace("board::", &format!("{board_module}::"))
+    };
+    for (name, text) in [
+        (
+            "wj.toml",
+            "[package]\nname = \"order\"\nversion = \"0.1.0\"\n",
+        ),
+        ("world.wj", WORLD),
+        ("host.wj", host.as_str()),
+        ("world_test.wj", WORLD_TEST),
+        (&format!("{board_module}.wj"), BOARD),
+        ("board_test.wj", &renamed(BOARD_TEST)),
+        ("host_test.wj", &renamed(HOST_TEST)),
+    ] {
+        std::fs::write(src.join(name), text).unwrap();
+    }
+    let out = tmp.path().join("out");
+    for entry in entries {
+        let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+            .current_dir(&src)
+            .env("WJ_CARGO_TARGET_ROOT", tmp.path().join("cache"))
+            .args(["build", entry, "-o"])
+            .arg(&out)
+            .args(["--no-cargo", "--no-lint"])
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "wj build {entry} failed: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    signature_lines(&out)
+}
+
+#[test]
+fn a_homonym_body_never_moves_a_formal_of_a_module_already_emitted() {
+    for board_module in ["board", "zboard"] {
+        let alone = build_package_in_order(&["host_test.wj"], board_module);
+        assert!(
+            alone
+                .iter()
+                .any(|l| l.contains("fn to_world(&mut self, input: &world::Input)")),
+            "a clean build borrows the forwarded formal: {alone:#?}"
+        );
+        for order in [
+            &["world_test.wj", "host_test.wj"][..],
+            &["board_test.wj", "host_test.wj"],
+            &["board_test.wj", "world_test.wj", "host_test.wj"],
+            &["world_test.wj", "board_test.wj", "host_test.wj"],
+            &["host_test.wj", "world_test.wj", "host_test.wj"],
+        ] {
+            assert_eq!(
+                alone,
+                build_package_in_order(order, board_module),
+                "{board_module} built in the order {order:?}"
+            );
+        }
+    }
 }
