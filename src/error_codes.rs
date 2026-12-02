@@ -533,6 +533,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec!["E0594".to_string()],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0210".to_string(),
+            title: "`for` loop over a value that is not iterable".to_string(),
+            explanation: "A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool, a project struct or enum that implements no iterator, or a standard-library value type such as `Instant`. The compiled build rejects it and the interpreter has nothing to walk. The type is read from a declaration, never guessed from a name; lists, maps, sets, ranges, strings, iterators and values of unknown type are never reported.".to_string(),
+            causes: vec!["`for t in started` where `started` is an `Instant`".to_string(), "`for i in n` where `n` is an `int`".to_string()],
+            solutions: vec!["Loop over a list, a map, a set, a range or an iterator: `for i in 0..n` repeats a body `n` times".to_string(), "To wait on a clock, use a `while` loop that compares `elapsed()`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).
