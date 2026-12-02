@@ -1022,6 +1022,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
     apply_owned_string_literal_coercion(gen, func_name, &signature, arguments, &mut args);
+    let args = super::argument_generation::copy_fields_borrowed_across_a_move(arguments, &signature, args);
 
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")
