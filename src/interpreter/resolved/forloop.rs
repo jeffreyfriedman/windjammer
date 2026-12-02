@@ -83,12 +83,15 @@ fn mutant(it: &Interpreter, name: &str) -> bool {
 }
 
 pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, iterable: E, body: &'static [S], label: Option<&'static str>) -> Option<Code> {
-    // a loop variable the body changes, over a place, writes through to its element
-    let writes = Interpreter::is_place_expr(iterable) && crate::interpreter::analysis::loop_var_mutated(cx.it, cx.module, pattern, body);
-    if writes && cx.it.fast_off("forwb") {
+    // ADR-0049: `for p in mut v` writes through to each element of `v`
+    let target = Interpreter::writing_loop_place(iterable);
+    if target.is_some() && cx.it.fast_off("forwb") {
         return None;
     }
-    let place = if writes { Some(super::place::resolver(cx, iterable)?) } else { None };
+    let place = match target {
+        Some(t) => Some(super::place::resolver(cx, t)?),
+        None => None,
+    };
     // a boxed local may hold a reference, which the walker iterates by reference (a `&mut` parameter)
     let boxed = match iterable {
         Expression::Identifier { name, .. } if cx.boxed_ident(iterable) => Some((name.as_str(), cx.local(name)?)),
@@ -211,17 +214,13 @@ type Turn<'a> = (&'a Code, &'a BlockInfo, &'a [(&'static str, usize)], usize);
 /// The write-back form over the `n` elements `place` had when the loop started: the walker's loop
 /// (`eval_stmt.rs::exec_for`, `run_iteration_wb`), statement for statement.
 fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot, kind): (Option<usize>, Kind), (body, scope, names, body_from): Turn, label: Option<&'static str>) -> R {
-    // test-only mutants (debug builds). `wbstale`: every element is read when the loop starts; `wblen`: the length is
-    // read again every turn (up to twice the first); `wbskip`: the variable is not stored back
-    let stale = if mutant(it, "wbstale") { Some(place.read()?) } else { None };
-    let (relen, skip) = (mutant(it, "wblen"), mutant(it, "wbskip"));
+    // test-only mutant (debug builds). `wbskip`: the variable is not stored back. When an element is read and how often
+    // the length is read cannot be observed: the body of a writing loop cannot name its collection (WJ0202, ADR-0049)
+    let skip = mutant(it, "wbskip");
     let mut i = 0;
-    while i < n || (relen && i < 2 * n && matches!(place.read()?, Value::Vec(xs) if i < xs.len())) {
+    while i < n {
         let elem = place.proj(Proj::Index(i));
-        let item = match &stale {
-            Some(Value::Vec(xs)) => xs.get_value(i).unwrap_or(Value::Unit),
-            _ => elem.read()?,
-        };
+        let item = elem.read()?;
         if let Some(s) = slot {
             store(it, b + s, item, kind);
         }
