@@ -1506,6 +1506,16 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 ""
             }
+        } else if self.borrowed_iterator_vars.contains(root)
+            && !matches!(value, Expression::Identifier { .. })
+        {
+            // A field of a loop variable bound by reference (`for b in &beats`) is behind that reference:
+            // destructuring `b.exit_or` by value would move out of it (E0507), so match on `&b.exit_or`.
+            if self.mut_borrowed_iterator_vars.contains(root) {
+                "&mut "
+            } else {
+                "&"
+            }
         } else {
             self.owned_param_option_in_loop_prefix(value)
         }
