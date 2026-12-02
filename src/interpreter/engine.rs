@@ -8,6 +8,7 @@
 use super::builtins::Registry;
 use super::failure_locals::MainErrSite;
 use super::error::{ErrorKind, Frame, RuntimeError, Span, R};
+use super::type_keys::{Tracked, TypeKeyMemo};
 use super::value::{Slot, Value};
 use crate::parser::{Decorator, Parameter, Program, Statement, Type};
 use crate::source_map::Location;
@@ -146,7 +147,7 @@ impl Epoch {
 pub struct Interpreter {
     // SAFETY note for `retained`: it is declared last, so it is dropped after every field that holds `&'static` AST
     // references (fields drop in declaration order); see `retain_program`.
-    pub(crate) modules: Vec<Module>,
+    pub(crate) modules: Tracked<Vec<Module>>,
     pub(crate) structs: HashMap<String, StructDef>,
     pub(crate) enums: HashMap<String, EnumDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
@@ -159,8 +160,9 @@ pub struct Interpreter {
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct/enum names declared in several modules, and the key (`module::Name`) of each declaration (`type_keys.rs`).
-    pub(crate) dup_types: HashSet<String>,
-    pub(crate) dup_decls: HashSet<String>,
+    pub(crate) dup_types: Tracked<HashSet<String>>,
+    pub(crate) dup_decls: Tracked<HashSet<String>>,
+    pub(crate) type_key_memo: TypeKeyMemo,
     pub(crate) from_impls: HashMap<String, Vec<(Type, Rc<FuncDef>)>>,
     /// `impl Mul<R> for T`: every impl of one operator method of a type with its declared right-hand type.
     pub(crate) op_impls: HashMap<(String, String), Vec<(Type, Rc<FuncDef>)>>,
@@ -302,7 +304,7 @@ pub struct Interpreter {
     pub(crate) missing_modules: HashSet<(usize, String)>,
     /// `(module, address of the `use` statement)` -> the module that adds that function-body import.
     /// Names of the dependency crates mounted as top-level modules (reachable by name from any module; package attribution for grants).
-    pub(crate) dep_crates: HashSet<String>,
+    pub(crate) dep_crates: Tracked<HashSet<String>>,
     pub(crate) body_use_modules: HashMap<(usize, usize), usize>,
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
@@ -331,7 +333,7 @@ const OUT_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis
 impl Interpreter {
     pub fn new() -> Self {
         let mut s = Interpreter {
-            modules: Vec::new(),
+            modules: Default::default(),
             structs: HashMap::new(),
             enums: HashMap::new(),
             traits: HashMap::new(),
@@ -341,8 +343,9 @@ impl Interpreter {
             methods: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
-            dup_types: HashSet::new(),
-            dup_decls: HashSet::new(),
+            dup_types: Default::default(),
+            dup_decls: Default::default(),
+            type_key_memo: TypeKeyMemo::default(),
             user_mutating: HashSet::new(),
             type_aliases: HashMap::new(),
             globals: HashMap::new(),
@@ -421,7 +424,7 @@ impl Interpreter {
             retained: Vec::new(),
             expected: None,
             missing_modules: HashSet::new(),
-            dep_crates: HashSet::new(),
+            dep_crates: Default::default(),
             body_use_modules: HashMap::new(),
             project_loading: false,
             host: None,

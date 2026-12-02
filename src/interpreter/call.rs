@@ -5,6 +5,7 @@ use super::builtins::{Kind, MethodImpl};
 use super::engine::*;
 use super::error::{semantic, unsupported, Ctl, R};
 use super::place::deref_value;
+use super::type_keys::TypeKey;
 use super::value::*;
 use crate::parser::{Expression, Pattern, Type};
 use crate::source_map::Location;
@@ -145,7 +146,9 @@ impl Interpreter {
             first = n.clone();
         }
         if !is_key && !self.dup_types.is_empty() {
-            first = self.type_key(module, &first);
+            if let TypeKey::Key(k) = self.type_key(module, &first) {
+                first = k.to_string();
+            }
         }
         if rest.is_empty() {
             if let Some(f) = self.modules[module].funcs.get(&first) {

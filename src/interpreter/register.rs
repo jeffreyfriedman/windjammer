@@ -197,7 +197,7 @@ impl Interpreter {
                         .insert(decl.name.clone(), decl.methods.iter().collect());
                 }
                 Item::Impl { block, .. } => {
-                    let ty = self.type_key(module, &base_type_name(&block.type_name));
+                    let ty = self.type_key(module, &base_type_name(&block.type_name)).to_string();
                     if block.trait_name.as_deref() == Some("Drop") {
                         self.drop_types.insert(ty.clone());
                     }

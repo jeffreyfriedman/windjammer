@@ -48,7 +48,7 @@ impl Interpreter {
                 } else if self.structs.contains_key(n.as_str()) {
                     n.clone()
                 } else {
-                    self.type_key(self.scope.module, n)
+                    self.type_key(self.scope.module, n).to_string()
                 };
                 if let Some(f) = self.methods.get(&(base.clone(), "default".to_string())).cloned() {
                     return self.call_func(&f, vec![], None);

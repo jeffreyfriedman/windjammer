@@ -130,7 +130,7 @@ impl Interpreter {
                     }
                 }
                 Item::Impl { block, .. } => {
-                    let ty = super::register::base_type_name(&block.type_name);
+                    let ty = self.type_key(m, &super::register::base_type_name(&block.type_name)).to_string();
                     for func in &block.functions {
                         let key = match &block.trait_name {
                             Some(tr) => (ty.clone(), format!("{}::{}", super::register::base_type_name(tr), func.name)),
@@ -243,6 +243,31 @@ mod tests {
             // `compute` resolved its body, then the safe point of its own call swapped the module's table: that call is old; `tally`'s is new
             assert_eq!(first, (OLD.0, NEW.1), "the call that meets the edit keeps the body it resolved");
             assert_eq!(run(&mut it), NEW);
+        });
+    }
+
+    /// Two modules each declare `P` with a method of the same signature: an edit of `b.wj` swaps the method of `b`'s `P`, and
+    /// leaves the other `P` (declared in the root, and in `a`) as it was.
+    #[test]
+    fn a_swap_changes_the_method_of_the_edited_modules_own_type() {
+        in_a_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let module = |k: &str| format!("pub struct P {{\n    pub x: int,\n}}\n\nimpl P {{\n    pub fn get(self) -> int {{\n        self.x + {k}\n    }}\n}}\n\npub fn of(n: int) -> int {{\n    let p = P {{ x: n }}\n    p.get()\n}}\n");
+            let main = format!("use a\nuse b\n\n{}\nfn all(n: int) -> int {{\n    of(n) * 1000000 + a::of(n) * 1000 + b::of(n)\n}}\n\nfn main() {{\n    println(\"${{all(1)}}\")\n}}\n", module("1"));
+            for (f, text) in [("main.wj", main), ("a.wj", module("2")), ("b.wj", module("3"))] {
+                std::fs::write(dir.path().join(f), text).unwrap();
+            }
+            let mut it = Interpreter::new_capturing();
+            it.load_program_at(&dir.path().join("main.wj")).expect("load");
+            let mut all = |it: &mut Interpreter| {
+                let f = it.modules[0].funcs.get("all").cloned().expect("function");
+                int(it.call_func(&f, vec![Value::Int(1, crate::interpreter::int::IntTy::I64)], None))
+            };
+            assert_eq!(all(&mut it), 2_003_004);
+            let b = it.modules.iter().map(|m| m.file.clone()).find(|f| f.ends_with("b.wj")).expect("module b");
+            std::fs::write(&b, module("50")).unwrap();
+            it.reload_file(&b);
+            assert_eq!(all(&mut it), 2_003_051);
         });
     }
 }
