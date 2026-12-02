@@ -1,0 +1,23 @@
+// A recursive step callee: the call inside it is not machine code, so the step call is not inlined.
+fn walk(v: Vec<int>, d: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += d
+        i += 1
+    }
+    if d > 0 {
+        walk(v, d - 1)
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    v.push(0)
+    v.push(5)
+    let mut s = 0
+    while s < 20 {
+        walk(v, 3)
+        s += 1
+    }
+    println("${v[0]} ${v[1]}")
+}

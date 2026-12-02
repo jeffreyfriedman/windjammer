@@ -1,0 +1,26 @@
+// A local closure shadows the module function of the same name: the call in the loop is the closure's.
+fn bump(v: Vec<int>, k: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += k
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..3 {
+        v.push(i)
+    }
+    bump(v, 1)
+    let mut total = 0
+    let bump = |w: Vec<int>, k: int| {
+        total += w[0] * k
+    }
+    let mut s = 0
+    while s < 40 {
+        bump(v, s)
+        s += 1
+    }
+    println("${v[0]} ${v[2]} ${total}")
+}

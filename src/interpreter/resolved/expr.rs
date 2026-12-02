@@ -345,7 +345,7 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
                 Ok(Value::str(it.format_args(&vals)?))
             }))
         }
-        Expression::Call { function, arguments, location } => call(cx, function, arguments, location.as_ref())?,
+        Expression::Call { function, arguments, location } => call(cx, e, function, arguments, location.as_ref())?,
         // the walker's construction (declaration order, coercions, `..base`), compiled fields
         Expression::StructLiteral { name, fields, location } => X::V(super::literal::struct_literal(cx, name.as_str(), fields.as_slice(), location.as_ref())?),
         _ => return None,
@@ -418,7 +418,7 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
     })
 }
 
-fn call(cx: &mut Cx, function: E, arguments: &'static [(Option<String>, E)], loc: Loc) -> Option<X> {
+fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)], loc: Loc) -> Option<X> {
     let Expression::Identifier { name, location: callee, .. } = function else { return None };
     // a call is located at its callee's name, as the walker marks it (a backtrace's call site)
     let loc = callee.as_ref().or(loc);
@@ -482,7 +482,12 @@ fn call(cx: &mut Cx, function: E, arguments: &'static [(Option<String>, E)], loc
         }
         let ret = f.ret.and_then(IntTy::from_type).filter(|t| small(*t) && !f.is_async && !f.is_extern);
         let widths = args.iter().map(|a| if let X::I(_, u) = a { Some(*u) } else { None }).collect();
-        let site = Site { f, args, widths, target: std::cell::OnceCell::new() };
+        let site = Rc::new(Site { f, args, widths, target: std::cell::OnceCell::new() });
+        // `WJ_JIT_INLINE_STEP`: a recorded call of a function whose result is a plain value is registered with its
+        // site, so machine code calls (or inlines) exactly the function this closure calls (`osr::CallReg`)
+        if ret.is_none() && cx.it.jit_inline_step && cx.recording() {
+            cx.reg.record_call(e, super::osr::CallReg { site: site.clone(), loc });
+        }
         return Some(match ret {
             Some(t) => X::I(
                 I::Code(Box::new(move |it, b| {
@@ -497,16 +502,7 @@ fn call(cx: &mut Cx, function: E, arguments: &'static [(Option<String>, E)], loc
                 })),
                 t,
             ),
-            None => X::V(Box::new(move |it, b| {
-                it.mark(loc);
-                match site.target(it) {
-                    Some((c, bound)) => {
-                        let base = fill_frame(it, b, c, &site.args)?;
-                        it.run_compiled_at(&site.f, c, base, *bound)
-                    }
-                    None => site.walk(it, b),
-                }
-            })),
+            None => X::V(Box::new(move |it, b| site.call(it, b, loc))),
         });
     }
     if cx.it.modules[cx.module].imports.contains_key(name.as_str()) {
@@ -538,7 +534,7 @@ fn call(cx: &mut Cx, function: E, arguments: &'static [(Option<String>, E)], loc
 }
 
 /// `Vec<f64>`, `Vec<float>`, `Vec<int>` and the other integer widths: the parameter types `retag_arg` serves.
-fn vec_retag(t: &Type) -> Option<Retag> {
+pub(crate) fn vec_retag(t: &Type) -> Option<Retag> {
     let inner = match t {
         Type::Vec(inner) => &**inner,
         Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => &args[0],
@@ -589,9 +585,9 @@ fn retag_boxed_arg(slot: usize, read: X, to: Retag) -> X {
     }))
 }
 
-/// A call site of a module function.
-struct Site {
-    f: Rc<FuncDef>,
+/// A call site of a module function (shared with the registry, `osr::CallReg`, when machine code may call it).
+pub(crate) struct Site {
+    pub(crate) f: Rc<FuncDef>,
     args: Vec<X>,
     /// Static width of each argument (`None`: not a typed integer).
     widths: Vec<Option<IntTy>>,
@@ -611,6 +607,21 @@ impl Site {
                 Some((c, bound))
             })
             .as_ref()
+    }
+
+    /// The call, as its closure makes it: mark the call site, open the callee's frame with the arguments (left to
+    /// right) and run its compiled body, or the walker's call when it is not compiled. The one code path of a call
+    /// whose result is not a small integer, for the closure engine and for machine code (`jit/rt.rs::call_unit`).
+    #[inline(always)]
+    pub(crate) fn call(&self, it: &mut Interpreter, b: usize, loc: Loc) -> R {
+        it.mark(loc);
+        match self.target(it) {
+            Some((c, bound)) => {
+                let base = fill_frame(it, b, c, &self.args)?;
+                it.run_compiled_at(&self.f, c, base, *bound)
+            }
+            None => self.walk(it, b),
+        }
     }
 
     /// The walker's call (the callee is not compiled).
