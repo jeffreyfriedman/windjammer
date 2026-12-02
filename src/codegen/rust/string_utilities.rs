@@ -887,7 +887,7 @@ pub fn finalize_borrowed_text_call_site_arg<'ast>(
             sig.arg_param_index(arg_index),
         )
     {
-        while arg_str.starts_with('&') {
+        while arg_str.starts_with('&') && !arg_str.starts_with("&mut ") {
             *arg_str = arg_str[1..].to_string();
         }
         return;

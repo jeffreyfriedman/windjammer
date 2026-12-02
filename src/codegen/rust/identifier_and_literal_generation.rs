@@ -169,6 +169,10 @@ impl<'ast> CodeGenerator<'ast> {
             };
         }
 
+        if self.reads_through_mut_scalar_param(name) {
+            return format!("*{base_name}");
+        }
+
         // P3.574: only Copy match payloads skip the rest of this path's
         // auto-clone noise (`r.clone()` on f32). Non-Copy match bindings (e.g.
         // `HashMap`/`Map::get` → `&String`) must fall through so owned returns clone.

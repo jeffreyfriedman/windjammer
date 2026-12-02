@@ -42,7 +42,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_explicit_clone_call = true;
             self.coerce_string_literals_to_owned = false;
         }
-        let mut obj_str = self.generate_expression_with_precedence(object);
+        let mut obj_str = self.mut_scalar_receiver(object);
         self.coerce_string_literals_to_owned = prev_coerce;
         self.in_field_access_object = prev_field_access;
         self.in_explicit_clone_call = prev_explicit_clone;

@@ -161,14 +161,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 }
                                 return arg_str;
                             }
-                            let base =
-                                crate::codegen::rust::expression_utilities::borrow_base_expr(
-                                    &arg_str,
-                                );
-                            if !arg_str.starts_with("&mut ") {
-                                return format!("&mut {base}");
-                            }
-                            return arg_str;
+                            return self.mut_place_arg(name, arg_str);
                         }
                         // P3.674: AST bare `Value`/`Vec` must not force an owned slot when
                         // codegen emits `&T` (apply_patch_put `value: &Value`). P3.647's
