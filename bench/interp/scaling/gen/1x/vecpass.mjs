@@ -4,6 +4,6 @@ const v = [];
 for (let k = 0; k < 100000; k++) v.push(1.5);
 const get = (v, i) => v[i];
 let s = 0.0;
-for (let c = 0; c < 300000; c++) s += get(v, c % 100000);
+for (let c = 0; c < 1200000; c++) s += get(v, c % 100000);
 console.error(`STEADY_NS ${process.hrtime.bigint() - t0}`);
 console.log(String(Math.trunc(s * 2.0)));

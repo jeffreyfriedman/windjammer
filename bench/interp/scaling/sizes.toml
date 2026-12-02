@@ -101,18 +101,18 @@ work = 40
 iters = 12000000
 
 # vecpass: a Vec<float> of 100k float literals passed by value to a read-only function; calls scale with the work
-# (about 190 ns per call in the resolved engine, so 1x is about 55 ms, well above the ~18 ms start-up floor; python3 about 4.5 s at 100x)
+# (about 150 ns per call in the resolved engine, so 1x is about 0.2 s, well above the ~18 ms start-up floor; python3 about 16 s at 100x)
 [vecpass.1x]
 work = 1
-calls = 300000
+calls = 1200000
 len = 100000
 [vecpass.10x]
 work = 10
-calls = 3000000
+calls = 12000000
 len = 100000
 [vecpass.100x]
 work = 100
-calls = 30000000
+calls = 120000000
 len = 100000
 
 # nbodyf32: the nbody kernel in f32 (node: Math.fround at every operation; python3: struct pack/unpack rounding,
