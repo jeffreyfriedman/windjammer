@@ -16,7 +16,9 @@
 //! prints what the walker prints. Each `tests/engine_parity/jit_ovf_elide_refused_*.wj` program breaks one condition of
 //! the proof and its increment really overflows: the check stays (`ovfelide` is 0) and the run matches the walker's
 //! panic, location and locals. A mutant of each condition elides the check there and changes the program's output
-//! (debug builds).
+//! (debug builds). `tests/engine_parity/jit_ovf_elide_len.wj` bounds untyped counters by a `Vec`'s length (a `let` of
+//! it and `v.len()` in the condition): those units elide; the refused programs bound them by a struct's own `len`, a
+//! `let mut` of a length, arithmetic and a parameter, and an `i32` counter keeps its check against a length.
 
 #[path = "common/mutant.rs"]
 mod mutant;
@@ -48,7 +50,21 @@ const REFUSED: &[(&str, Option<&str>)] = &[
     ("jit_ovf_elide_refused_width.wj", Some("ovfwidth")),
     ("jit_ovf_elide_refused_or.wj", Some("ovfor")),
     ("jit_ovf_elide_refused_mutref.wj", None),
+    ("jit_ovf_elide_refused_user_len.wj", Some("ovflenvec")),
+    ("jit_ovf_elide_refused_len_mut.wj", Some("ovflenmut")),
+    ("jit_ovf_elide_refused_len_arith.wj", Some("ovflenany")),
+    ("jit_ovf_elide_refused_len_param.wj", Some("ovfwidth")),
 ];
+
+const LEN: &str = "jit_ovf_elide_len.wj";
+
+/// The units of the length program that elide: the outer loop of `neg` (its `let n = v.len()`, lowered in machine
+/// code, bounds the inner loop) and the loop of `direct` (`j < v.len()`). With `n` bound by `let n: usize = 2`
+/// instead, `neg` elides nothing: its count comes from the length rule alone.
+const LEN_UNITS: u64 = 2;
+
+/// An `i32` counter against a length: it keeps its check, and no program can show the overflow (`ovflen64`).
+const LEN_I32: &str = "jit_ovf_elide_refused_len_i32.wj";
 
 fn prog(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity").join(name)
@@ -103,7 +119,7 @@ fn compiled_units(err: &str) -> usize {
 /// status) with the step-inline switch on and off, at the default hotness and with every loop eager.
 #[test]
 fn ovf_elide_programs_match_the_walker() {
-    let names = std::iter::once(WIDTHS).chain(REFUSED.iter().map(|(n, _)| *n));
+    let names = [WIDTHS, LEN, LEN_I32].into_iter().chain(REFUSED.iter().map(|(n, _)| *n));
     for name in names {
         let p = prog(name);
         let w = run(&p, "walker", false, None, Arm::NONE, false);
@@ -132,6 +148,8 @@ fn the_edges_are_reached() {
         assert!(w.out.contains(line), "widths: no `{line}`:\n{}", w.out);
     }
     assert_eq!(w.code, Some(0), "widths: {}", w.err);
+    let w = run(&prog(LEN), "walker", false, None, Arm::NONE, false);
+    assert_eq!((w.out.as_str(), w.code), ("-10\n0\n", Some(0)), "length program: {}", w.err);
     for (name, _) in REFUSED {
         let r = run(&prog(name), "walker", false, None, Arm::NONE, false);
         assert!(r.err.contains("overflow"), "{name}: the walker does not overflow:\n{}", r.err);
@@ -146,6 +164,11 @@ fn the_ovfelide_counter_fires_exactly_where_the_check_cannot_fire() {
     for step in [false, true] {
         let r = run(&prog(WIDTHS), "resolved", step, HOT0, Arm::NONE, true);
         assert_eq!(counter(&r.err, "ovfelide"), WIDTH_LOOPS, "widths (switch {step}): not every loop elides:\n{}", r.err);
+        let r = run(&prog(LEN), "resolved", step, HOT0, Arm::NONE, true);
+        assert_eq!(counter(&r.err, "ovfelide"), LEN_UNITS, "length program (switch {step}): not every length-bound unit elides:\n{}", r.err);
+        let r = run(&prog(LEN_I32), "resolved", step, HOT0, Arm::NONE, true);
+        assert!(compiled_units(&r.err) > 0, "{LEN_I32}: no loop compiled:\n{}", r.err);
+        assert_eq!(counter(&r.err, "ovfelide"), 0, "{LEN_I32} (switch {step}): an i32 counter elided against a length:\n{}", r.err);
         for (name, _) in REFUSED {
             let r = run(&prog(name), "resolved", step, HOT0, Arm::NONE, true);
             assert!(compiled_units(&r.err) > 0, "{name}: no loop compiled:\n{}", r.err);
@@ -208,4 +231,18 @@ fn the_double_guarded_programs_survive_each_single_mutant() {
             .unwrap_or_else(|e| panic!("{e}"));
         }
     }
+}
+
+/// `ovflen64` (every counter width against a length) cannot be killed: an `i32` counter overflows below a length only
+/// when the `Vec` holds more than `i32::MAX` elements. The mutant reaches the `i32` program (its check is elided) and
+/// leaves the output unchanged.
+#[cfg(debug_assertions)]
+#[test]
+fn ovflen64_elides_the_i32_counter_without_a_visible_change() {
+    let p = prog(LEN_I32);
+    let reached = |o: &(Run, String)| compiled_units(&o.1) > 0;
+    mutant::spared(LEN_I32, "ovflen64", &|a| judged(&p, a), ("a loop compiles", &reached), &|c, m| {
+        counter(&c.1, "ovfelide") == 0 && counter(&m.1, "ovfelide") > 0 && (&m.0.out, &m.0.err) == (&c.0.out, &c.0.err)
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
 }
