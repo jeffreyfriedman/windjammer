@@ -47,6 +47,10 @@ const PARITY: &[&str] = &[
     "step_inline_mutscalar.wj",
     "step_inline_mutscalar_trap.wj",
     "step_inline_args_refused.wj",
+    "step_inline_return_loop.wj",
+    "step_inline_return_trap.wj",
+    "step_inline_return_value.wj",
+    "step_inline_return_mutscalar.wj",
     "jit_callunit_return.wj",
     "jit_callunit_mutscalar.wj",
     "jit_callunit_push.wj",
@@ -166,13 +170,17 @@ fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
         "step_inline_argexpr.wj",
         "step_inline_mutscalar.wj",
         "step_inline_mutscalar_trap.wj",
+        "step_inline_early_return.wj",
+        "step_inline_return_loop.wj",
+        "step_inline_return_trap.wj",
+        "step_inline_return_mutscalar.wj",
     ];
     let not = [
         "step_inline_shadow.wj",
-        "step_inline_early_return.wj",
         "step_inline_effect.wj",
         "step_inline_recursion.wj",
         "step_inline_args_refused.wj",
+        "step_inline_return_value.wj",
     ];
     for name in inlined {
         let r = run(&prog(name), "resolved", true, None, None, true);
@@ -231,8 +239,6 @@ const STEP_MUTANTS: &[(&str, &str)] = &[
     ("inlparam", "step_inline_two_vecs.wj"),
     // the call resolves to the module function although a local closure shadows it
     ("inlshadow", "step_inline_shadow.wj"),
-    // a `return` in the callee lowered as the unit's exit (resumes at the call: the call runs twice)
-    ("inlret", "step_inline_early_return.wj"),
     // an exit after the callee changed state resumes at the call instead of failing loudly
     ("inldirty", "step_inline_trap_after.wj"),
     // an expression argument evaluated in the callee's frame (its names are the callee's parameters)
@@ -268,6 +274,7 @@ fn the_argument_counters_fire_exactly_where_the_wider_bindings_inline() {
         ("inlargexpr", "step_inline_argexpr.wj"),
         ("inlmutparam", "step_inline_mutscalar.wj"),
         ("inlmutparam", "step_inline_mutscalar_trap.wj"),
+        ("inlmutparam", "step_inline_return_mutscalar.wj"),
     ] {
         for hot in [None, HOT0] {
             let r = run(&prog(name), "resolved", true, hot, None, true);
@@ -308,6 +315,87 @@ fn the_argument_gates_fire() {
     }
 }
 
+/// Early `return` (`inline_step.rs::inl_return`): a `return` without a value in an inlined callee jumps to the end of
+/// the call. The `inlreturn` counter fires exactly for the programs with one, never with the switch off; a `return`
+/// with a value refuses the inline (the call is native, the walker's failure at the value is kept) and says why.
+#[test]
+fn the_inlreturn_counter_fires_exactly_where_a_return_is_inlined() {
+    for name in ["step_inline_early_return.wj", "step_inline_return_loop.wj", "step_inline_return_trap.wj", "step_inline_return_mutscalar.wj"] {
+        for hot in [None, HOT0] {
+            let r = run(&prog(name), "resolved", true, hot, None, true);
+            assert!(counter(&r.err, "inlreturn") > 0, "{name} (hot {hot:?}): the return was not inlined:\n{}", r.err);
+            assert!(stepinline(&r.err) > 0, "{name} (hot {hot:?}): the call was not inlined:\n{}", r.err);
+            let off = run(&prog(name), "resolved", false, hot, None, true);
+            assert_eq!(counter(&off.err, "inlreturn"), 0, "{name}: inlined with the switch off");
+        }
+    }
+    for name in ["step_inline_nbody.wj", "step_inline_two_vecs.wj"] {
+        let r = run(&prog(name), "resolved", true, None, None, true);
+        assert_eq!(counter(&r.err, "inlreturn"), 0, "{name}: no return to inline:\n{}", r.err);
+    }
+    let r = run(&prog("step_inline_return_value.wj"), "resolved", true, HOT0, None, true);
+    assert!(r.err.contains("a `return` with a value inside an inlined call"), "refusal did not fire:\n{}", r.err);
+    assert_eq!(counter(&r.err, "inlreturn"), 0, "{}", r.err);
+}
+
+/// Firing gate (debug builds): `nofast-inlreturn` keeps the return refused, so the call is native and prints the same.
+#[cfg(debug_assertions)]
+#[test]
+fn the_inlreturn_gate_fires() {
+    let p = prog("step_inline_early_return.wj");
+    let clean = run(&p, "resolved", true, HOT0, None, true);
+    assert!(counter(&clean.err, "inlreturn") > 0, "the program does not reach an inlined return:\n{}", clean.err);
+    let r = run(&p, "resolved", true, HOT0, Some("nofast-inlreturn"), true);
+    assert_eq!(counter(&r.err, "inlreturn"), 0, "nofast-inlreturn: still inlined");
+    assert_eq!(stepinline(&r.err), 0, "nofast-inlreturn: the call was still inlined");
+    assert!(counter(&r.err, "callunit") > 0, "nofast-inlreturn: the call is not native:\n{}", r.err);
+    assert_eq!(r.out, clean.out);
+}
+
+/// Each obligation of the early return with a program its mutant changes (stdout, stderr). Every program is first
+/// shown to reach the code the mutant changes, with the mutant off: the `inlreturn` counter for the jump, the refusal
+/// line for a `return` with a value.
+#[cfg(debug_assertions)]
+#[test]
+fn every_early_return_mutant_changes_a_program() {
+    let muts: &[(&str, &str, &str)] = &[
+        // the return as the unit's exit: it resumes at the call after a store, so the run fails loudly
+        ("inlret", "step_inline_early_return.wj", "inlreturn"),
+        // the return goes on with the callee's next statement
+        ("inlretfall", "step_inline_early_return.wj", "inlreturn"),
+        ("inlretfall", "step_inline_return_loop.wj", "inlreturn"),
+        // a `return` with a value inlined as a jump: the value is not evaluated (its failure is lost)
+        ("inlretval", "step_inline_return_value.wj", "a `return` with a value inside an inlined call"),
+    ];
+    for (mutant, name, reach) in muts {
+        let p = prog(name);
+        let probe = run(&p, "resolved", true, HOT0, None, true);
+        let reached = match counter_opt(&probe.err, reach) {
+            Some(n) => n > 0,
+            None => probe.err.contains(reach),
+        };
+        assert!(reached, "{name} does not reach `{reach}` (mutant `{mutant}` would be judged on nothing):\n{}", probe.err);
+        for hot in [None, HOT0] {
+            let clean = run(&p, "resolved", true, hot, None, false);
+            let m = run(&p, "resolved", true, hot, Some(mutant), false);
+            assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name} (hot {hot:?})");
+        }
+    }
+}
+
+/// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line, if `name` is a counter.
+#[cfg(debug_assertions)]
+fn counter_opt(err: &str, name: &str) -> Option<u64> {
+    let line = err.lines().find_map(|l| l.strip_prefix("[fast] "))?;
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if w == name {
+            return words.next().and_then(|n| n.parse().ok());
+        }
+    }
+    None
+}
+
 /// Native calls (step 2a): the `callunit` counter fires for every `jit_callunit_*` program but the shadowed one, and
 /// for the step-inline programs whose call is not inlined; never with the switch off; switch `nofast-callunit`
 /// (debug builds) turns it off. The programs are short, so their loops enter machine code at once
@@ -322,7 +410,7 @@ fn the_callunit_counter_fires_exactly_for_native_calls() {
         "jit_callunit_order.wj",
         "jit_callunit_recursive.wj",
         "jit_callunit_nested.wj",
-        "step_inline_early_return.wj",
+        "step_inline_return_value.wj",
     ];
     for name in native {
         let r = run(&prog(name), "resolved", true, HOT0, None, true);
