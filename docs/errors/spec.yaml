@@ -74,6 +74,9 @@ codes:
   - code: WJ0208
     title: Loop changes a copy of an element
     rust_codes: []
+  - code: WJ0209
+    title: Unsupported on this backend
+    rust_codes: []
   - code: WJ0210
     title: "`for` loop over a value that is not iterable"
     rust_codes: []

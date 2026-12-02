@@ -301,6 +301,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
         (_, tail) if cx.record_all => {
             // the whole body as one machine-code unit once the function is hot (`osr::enter_body`), after the prologue
             let site = Rc::new(OsrSite::body(f.body, site_names, Rc::downgrade(&cx.reg)));
+            cx.reg.set_body_site(&site);
             let rest = seq(init, tail.map(|(l, t)| (l, t.code())));
             Body::V(poisoning(
                 Box::new(move |it, b| {

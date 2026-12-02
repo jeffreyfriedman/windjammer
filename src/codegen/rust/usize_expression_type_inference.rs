@@ -1,6 +1,7 @@
 //! `usize` detection and inferred-type reference-structure checks.
 
 use crate::codegen::rust::CodeGenerator;
+use crate::ir::safety_type::BaseType;
 use crate::parser::{BinaryOp, Expression, Literal, Type};
 
 impl<'ast> CodeGenerator<'ast> {
@@ -659,16 +660,12 @@ impl<'ast> CodeGenerator<'ast> {
             }
             _ => return false,
         };
-        // `strings.len(s)` — registry `strings::len` → usize (module is not a receiver type).
-        // Prefer the runtime/stdlib scanner baseline over WJ stubs that declare `-> int`
-        // (`json.len` → `usize` in windjammer_runtime).
+        // `strings.len(s)` — registry `strings::len` → usize (module is not a receiver type). The registry's own
+        // entry is read before its global chain (`get_signature`), so `json.len` → `usize` from windjammer_runtime.
         if let Expression::Identifier { name, .. } = object {
             let key = format!("{name}::{method}");
             let stdlib = crate::analyzer::SignatureRegistry::stdlib();
-            if let Some(baseline) = stdlib
-                .get_signature(&key)
-                .or_else(|| stdlib.get_fallback_signature(&key))
-            {
+            if let Some(baseline) = stdlib.get_signature(&key) {
                 if baseline
                     .return_type
                     .as_ref()
@@ -845,10 +842,7 @@ impl<'ast> CodeGenerator<'ast> {
         {
             if *n >= 0 {
                 // Bounds may be pre-emitted with `_i64` before this cast runs (e.g. substring).
-                if idx_str.ends_with("_i64")
-                    || idx_str.ends_with("_i32")
-                    || idx_str.ends_with("_int")
-                {
+                if matches!(self.trailing_printed_width(index), Some(BaseType::I64 | BaseType::I32)) {
                     *idx_str = n.to_string();
                 }
                 return;
@@ -868,7 +862,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return;
             }
         }
-        if idx_str.contains(" as usize") || idx_str.ends_with("_usize") {
+        if idx_str.contains(" as usize") || self.ends_with_printed(index, BaseType::Usize) {
             return;
         }
         if self.infer_expression_type_is_usize(index) {
@@ -1031,10 +1025,7 @@ impl<'ast> CodeGenerator<'ast> {
             return;
         }
         // Already emitted at target width — never `0_i32 as i32` / `1_i32 as i32`.
-        if to == IntType::I32 && expr_str.ends_with("_i32") {
-            return;
-        }
-        if to == IntType::I64 && expr_str.ends_with("_i64") {
+        if matches!(to, IntType::I32 | IntType::I64) && self.ends_with_printed_int(expr, to) {
             return;
         }
         let mut from = self.natural_int_emission_type(expr).unwrap_or_else(|| {
@@ -1072,7 +1063,7 @@ impl<'ast> CodeGenerator<'ast> {
                 } | Expression::Binary { .. }
             ) {
                 // Peer-suffixed i32 lits (`0_i32`) already match `-> i32` — keep from=I32.
-                if !expr_str.ends_with("_i32") {
+                if !self.ends_with_printed(expr, BaseType::I32) {
                     from = IntType::I64;
                 }
             }
@@ -1129,14 +1120,9 @@ impl<'ast> CodeGenerator<'ast> {
             return;
         }
         // Already emitted at unified width — never `0_i32 as i32`.
-        let already_at_width = match unified {
-            crate::type_inference::IntType::I32 => expr_str.ends_with("_i32"),
-            crate::type_inference::IntType::I64 => expr_str.ends_with("_i64"),
-            crate::type_inference::IntType::U32 => expr_str.ends_with("_u32"),
-            crate::type_inference::IntType::U64 => expr_str.ends_with("_u64"),
-            crate::type_inference::IntType::Usize => expr_str.ends_with("_usize"),
-            _ => false,
-        };
+        use crate::type_inference::IntType as It;
+        let already_at_width = matches!(unified, It::I32 | It::I64 | It::U32 | It::U64 | It::Usize)
+            && self.ends_with_printed_int(expr, unified);
         if already_at_width {
             return;
         }

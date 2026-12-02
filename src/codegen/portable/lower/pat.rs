@@ -130,10 +130,11 @@ impl<'e> Lowerer<'e> {
             return self.struct_pattern(&nominal, binding, ty);
         }
         if let Some((owner, var)) = name.rsplit_once("::") {
-            if crate::codegen::portable::ordering::is_path(owner) && !self.env.enums.contains_key(crate::codegen::portable::ordering::NAME) {
-                if crate::codegen::portable::ordering::variant_value(var).is_some() {
-                    let t = crate::codegen::portable::ordering::ty();
-                    return Ok(PPat::Lit(PExpr::new(t, PK::StaticCall { owner: "Ordering".into(), name: var.to_string(), args: vec![] })));
+            // a constant of the built-in `Ordering` (`Ordering::Less`): a std associated constant whose declared type is it
+            use crate::codegen::portable::ordering;
+            if !self.env.enums.contains_key(ordering::NAME) {
+                if let Some(t) = self.env.surface.declared_static_ret(owner, var, &[], None).filter(ordering::is_ordering) {
+                    return Ok(PPat::Lit(PExpr::new(t, PK::StaticCall { owner: ordering::NAME.into(), name: var.to_string(), args: vec![] })));
                 }
             }
         }
