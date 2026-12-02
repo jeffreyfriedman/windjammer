@@ -65,3 +65,37 @@ statement a closure-run one.
 4. Machine code never runs under `--hot`; a debug assertion pins it in `call_unit`.
 Pinned by the `jit_callunit_*.wj` programs in the same test file: walker parity, the `callunit` counter on exactly the
 native calls, and the five mutants.
+
+## Pure helpers (S1)
+A call of a module function in expression position (`s += get(v, i)`) is lowered into the loop's unit as its value
+(`src/interpreter/resolved/jit/inline_pure.rs`, the `Expression::Call` arm of `expr_in` in `lower_expr.rs`; the same
+switch). It is the rule `lower_struct.rs::inline_call` already applies to a pure struct method (p3.md), for a module
+function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` leaves the call to the closures.
+1. Which call. The callee is the site the closure compiler registered for this call expression (`Reg::call`; with the
+   switch on, a small-integer result is registered too: the statement consumers of the registry require no return
+   value). A local of that name in scope makes it a call of the local, which is never registered (mutant
+   `pureshadow` looks the name up in the module instead). Facts only.
+2. Shape. A declared return type; no type parameters, decorators, `self`, `async` or `extern`; every parameter a
+   plain name; arity matches, no labels; no parameter the body mutates (`param_mutation`); a body of `let`s and a
+   tail expression that machine code lowers; at most `MAX_INLINE` frames deep. A call inside the callee is not
+   registered (its body is compiled outside the recording loop), so nested calls and recursion refuse. A struct
+   result refuses. With `WJ_JIT_DEBUG` each refusal prints `[jit] call at FILE:LINE: not inlined (pure helper): WHY`.
+3. Binding. A scalar argument is coerced to the parameter type as the walker coerces it; a struct local passed by
+   value binds a copy of its fields; a map or struct handle binds the caller's slot (`coerce` passes them through).
+   A vector handle binds the caller's slot only for a vector-typed parameter (a string, option, result or set/map type
+   converts it), and every call checks that its first element needs no coercion (`rt::vec_bind_ok`): the walker
+   rebuilds or retags a vector exactly when it does (`coerce.rs::needs_coerce`, `VecBody::retagged`). When it does,
+   the unit leaves at the caller statement and the closure engine makes the call, which retags the caller's vector in
+   place. The recording iteration already makes that call once, so the check trips only on a vector built after the
+   unit compiled (`jit_inline_pure_coerce.wj` builds a fresh one each outer round: `vecretag` counts every round).
+   A float read of an untyped literal gives the converted value, so today the check is defence in depth: mutant
+   `pureguard` drops it and changes only the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`).
+4. Exits. Nothing in the callee stores, so at an exit inside it the program state is the caller statement's start:
+   the exit resumes at the caller statement, whose real call reproduces any error with its location and backtrace
+   (`jit_inline_pure_trap.wj`). The depth check the call stands for is the unit-entry stack check of `inline_call`.
+5. The mutated-parameter refusal is defence in depth: a body of `let`s and a tail cannot store, so no lowered body
+   mutates a parameter; mutant `puremut` only changes the `WJ_JIT_DEBUG` refusal reason.
+
+Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
+switch on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
+`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`.
