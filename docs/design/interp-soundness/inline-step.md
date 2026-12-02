@@ -4,7 +4,7 @@ last_verified: fb043d743a24
 ---
 # Soundness: inlining a step-loop call into the loop's unit (`WJ_JIT_INLINE_STEP`, stage 1)
 
-Design: stage 1 of `docs/design/interp-step-loop-unit.md` (branch `perf-interp-l23-design`, not yet merged). Code: `src/interpreter/resolved/jit/inline_step.rs`, with
+Design: stage 1 of the step-loop unit plan (interp-step-loop-unit.md on branch `perf-interp-l23-design`, not yet merged). Code: `src/interpreter/resolved/jit/inline_step.rs`, with
 `note_step_call` and `OsrSite::prime` in `src/interpreter/resolved/osr.rs`, the exit and registry hooks in
 `src/interpreter/resolved/jit/lower.rs` (`new_exit`, `exit_body`, `reg`, `native`) and the poisoned exit in
 `execute` (`src/interpreter/resolved/jit/osr.rs`). It is a DEBUG switch, off by default (`WJ_JIT_INLINE_STEP=1` or
