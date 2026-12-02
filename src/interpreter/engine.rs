@@ -729,6 +729,8 @@ pub(crate) struct FastHits {
     pub(crate) stepinline: u64,
     /// Loop units that inline a pure helper call in expression position (`jit/inline_pure.rs`).
     pub(crate) inlinepure: u64,
+    /// Loop units whose inlined step call has an early `return` lowered as a jump to the call's end (`jit/inline_step.rs`).
+    pub(crate) inlreturn: u64,
     /// Native calls of a compiled function from machine code (`jit/rt.rs::call_unit`, step 2).
     pub(crate) callunit: u64,
     /// Row views and packed views handed from a caller's `Ctx` to its callee's and back (step 2).
