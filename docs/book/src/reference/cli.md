@@ -135,6 +135,7 @@ Usage: wj run [OPTIONS] [PATH [ARGS]...]...
 | `--jit` | on\|off | on | Interpreted runs: `on` (default) or `off`: machine code for hot integer functions (ADR-0020) |
 | `--jit-loop-hot` | N |  | Interpreted runs: closure-engine iterations before a hot loop enters machine code (testing: 0 makes every loop try at its first iteration) |
 | `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not |
+| `--for-mut-lower` | FOR_MUT_LOWER |  | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (off by default) |
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
 | `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
 | `--no-lint` | NO_LINT |  | Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it |
