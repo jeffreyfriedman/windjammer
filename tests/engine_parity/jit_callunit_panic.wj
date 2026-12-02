@@ -1,0 +1,28 @@
+// A callee that fails at call 9 (an index out of bounds inside its loop, after changing the vector): the error,
+// its location, the backtrace and the failing frame's locals are the walker's. The early `return` keeps the call
+// from inlining, and the arguments are plain locals, so the call's own location is what the backtrace shows for
+// `main`.
+fn walk(v: Vec<int>, n: int) {
+    if n < 0 {
+        return
+    }
+    let mut i = 0
+    while i < n {
+        v[i] += 1
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..6 {
+        v.push(i)
+    }
+    let mut s = 0
+    while s < 20 {
+        println("${s} ${v[0]} ${v[5]}")
+        let n = s - 3
+        walk(v, n)
+        s += 1
+    }
+}
