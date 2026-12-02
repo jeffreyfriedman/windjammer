@@ -1,0 +1,21 @@
+// An untyped counter against a `usize` bound above `i64::MAX`: the counter overflows below the bound.
+// The overflow check stays (`jit/ovf_elide.rs`) and fires: the walker's panic, location and locals.
+fn run() -> i64 {
+    let mut j = 9223372036854775806
+    let half: usize = 9223372036854775807
+    let e: usize = half * 2 + 1
+    let mut n = 0
+    while j < e {
+        n += 1
+        if n > 5 {
+            break
+        }
+        j += 1
+    }
+    j
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}

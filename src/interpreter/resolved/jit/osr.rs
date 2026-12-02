@@ -255,6 +255,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inlinepure += 1;
                         debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_STEP)");
                     }
+                    if u.plan.ovfelide {
+                        it.fast.ovfelide += 1;
+                    }
                     if u.plan.vbindhoist {
                         it.fast.vbindhoist += 1;
                         debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_STEP)");

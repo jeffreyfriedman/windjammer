@@ -175,6 +175,8 @@ pub(crate) struct Plan {
     pub(crate) retinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
+    /// A loop counter's increment has no overflow check (`ovf_elide.rs`, the `ovfelide` counter).
+    pub(crate) ovfelide: bool,
     /// A pure inline's vector guard runs once per run of a loop that keeps the vector invariant (the `vbindhoist` counter).
     pub(crate) vbindhoist: bool,
     /// An inlined step call binds an expression argument (the `inlargexpr` counter).
@@ -297,6 +299,10 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) retinl: bool,
     /// A pure helper call was inlined (`Plan::pureinl`).
     pub(super) pureinl: bool,
+    /// The increments of the loops being lowered whose overflow check cannot fire (`ovf_elide.rs`): (statement, variable).
+    pub(super) ovf: Vec<(usize, usize)>,
+    /// One was lowered without its check (`Plan::ovfelide`).
+    pub(super) ovfelide: bool,
     /// An inlined step call binds an expression argument / a mutated scalar parameter (`Plan::argexpr`, `mutparam`).
     pub(super) argexpr: bool,
     pub(super) mutparam: bool,
@@ -453,6 +459,8 @@ fn lower_pass(
         stepinl: false,
         retinl: false,
         pureinl: false,
+        ovf: Vec::new(),
+        ovfelide: false,
         argexpr: false,
         mutparam: false,
         inl_failed: false,
@@ -522,7 +530,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
@@ -866,6 +874,7 @@ impl Lo<'_, '_> {
         self.b.seal_block(entry);
         self.b.switch_to_block(head);
         let tys0 = self.tys();
+        let ovf = self.ovf_enter(cond, body);
         // a failed check in the condition resumes at the head (the closure engine evaluates it)
         self.stmt_exit.push(None);
         let c = self.cond(cond)?;
@@ -881,6 +890,7 @@ impl Lo<'_, '_> {
         self.loops.push(LoopCtx { label: self.unit_label, cont: head, brk: None, tys: tys0.clone(), cont_used: false, push_ok });
         let ended = self.block(body)?;
         self.loops.pop();
+        self.ovf_leave(ovf);
         if !ended {
             if !self.same_tys(&tys0) {
                 return None;
@@ -1023,6 +1033,9 @@ impl Lo<'_, '_> {
         if self.inl.is_some() && matches!(s, Statement::Return { .. }) {
             return self.inl_return(s); // a `return` inside an inlined call: a jump to the call's end (`inline_step.rs`)
         }
+        if let Some(r) = self.ovf_increment(s) {
+            return r.map(|_| false); // a loop counter's `+ 1` that cannot overflow (`ovf_elide.rs`)
+        }
         if self.step_ok {
             if let Some(r) = self.step_inline(s) {
                 return r;
@@ -1114,6 +1127,7 @@ impl Lo<'_, '_> {
         self.b.ins().jump(head, &[]);
         self.b.switch_to_block(head);
         let tys0 = self.tys();
+        let ovf = self.ovf_enter(cond, body);
         let c = self.cond(cond)?;
         let (bb, out) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(c, bb, &[], out, &[]);
@@ -1123,6 +1137,7 @@ impl Lo<'_, '_> {
         self.loops.push(LoopCtx { label, cont: head, brk: Some(out), tys: tys0.clone(), cont_used: false, push_ok });
         let ended = self.block(body);
         self.loops.pop();
+        self.ovf_leave(ovf);
         if !ended? {
             if !self.same_tys(&tys0) {
                 return None;

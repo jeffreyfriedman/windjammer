@@ -1,0 +1,26 @@
+// A second increment of the counter in a nested loop: the top-level one overflows.
+// (The inner loop is `k <= ...` so that it elides nothing itself.)
+// The overflow check stays (`jit/ovf_elide.rs`) and fires: the walker's panic, location and locals.
+fn run() -> i64 {
+    let mut j: i64 = 9223372036854775804
+    let e: i64 = 9223372036854775807
+    let mut n = 0
+    while j < e {
+        n += 1
+        if n > 5 {
+            break
+        }
+        let mut k = 0
+        while k <= 0 {
+            j += 1
+            k += 1
+        }
+        j += 1
+    }
+    j
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}

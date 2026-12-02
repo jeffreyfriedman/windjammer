@@ -304,6 +304,12 @@ path = "tests/interpreter_jit_loops_test.rs"
 name = "jit_inline_step"
 path = "tests/interpreter_jit_inline_step_test.rs"
 
+# A loop counter's increment without its overflow check vs the tree walker, standalone:
+#   cargo test --release --test jit_ovf_elide
+[[test]]
+name = "jit_ovf_elide"
+path = "tests/interpreter_jit_ovf_elide_test.rs"
+
 # Mutation checks of the shared builtin classes (drift gate step `builtin-mutants`; the mutants are debug-build only):
 #   cargo test --test builtin_mutants
 [[test]]
