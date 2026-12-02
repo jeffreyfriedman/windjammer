@@ -163,6 +163,67 @@ fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
     assert_ne!(on.code, Some(0));
 }
 
+/// A step call at the recursion limit. `touch` inlines into `dive`'s loop; both calls are statements of one block,
+/// so the first call to find no room is a `touch` call and the walker's error names its line. The inlined call must
+/// check the depth as the real call does (`osr::execute` asks for room when the unit inlines a step call); without
+/// that check `touch` runs without one and the error names the `dive` line. The recursion runs in a task (a 256 MiB
+/// stack, so the run is short).
+const DEPTH_LIMIT: &str = "use std::thread
+
+fn touch(xs: Vec<int>) {
+    let mut j = 0
+    while j < 1 {
+        xs[0] = 1
+        j += 1
+    }
+}
+
+fn dive(xs: Vec<int>) -> int {
+    let mut i = 0
+    while i < 2 {
+        touch(xs)
+        dive(xs)
+        i += 1
+    }
+    i
+}
+
+fn main() {
+    let mut xs: Vec<int> = Vec::new()
+    xs.push(0)
+    println(\"diving\")
+    let h = thread::spawn(move || dive(xs))
+    h.join()
+    println(\"done\")
+}
+";
+
+/// stderr without its backtrace frame lines (`  <n>: `<fn>` at <file>:<line>:<col>`), and nothing else: the panic
+/// message, its location, the source excerpt and the failing frame's locals stay exact. The stack is limited by bytes,
+/// so each engine reaches the limit with its own number of frames; the test checks that the resolved engine with the
+/// switch off differs from the walker only in those lines too, so the stripping hides nothing the switch causes.
+fn without_frames(err: &str) -> String {
+    err.lines().filter(|l| !l.trim_start().split_once(": `").is_some_and(|(n, rest)| n.parse::<u64>().is_ok() && rest.contains("` at "))).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn an_inlined_step_call_checks_the_depth_as_the_call_does() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let p = dir.path().join("step_inline_depth_limit.wj");
+    std::fs::write(&p, DEPTH_LIMIT).unwrap();
+    let w = run(&p, "walker", false, None, Arm::NONE, false);
+    assert!(w.err.contains("recursion too deep") && w.err.contains(" 14 |         touch(xs)"), "walker: not the depth error at the touch call:\n{}", without_frames(&w.err));
+    for (step, hot) in [(false, None), (false, HOT0), (true, None), (true, HOT0)] {
+        let r = run(&p, "resolved", step, hot, Arm::NONE, false);
+        let what = format!("switch {}, hot {hot:?}", if step { "on" } else { "off" });
+        assert_eq!(r.out, w.out, "{what}: stdout differs from the walker");
+        assert_eq!(without_frames(&r.err), without_frames(&w.err), "{what}: stderr differs from the walker");
+        assert_eq!(r.code, w.code, "{what}: exit status differs from the walker");
+    }
+    let r = run(&p, "resolved", true, None, Arm::NONE, true);
+    assert!(stepinline(&r.err) > 0, "the step call did not inline:\n{}", without_frames(&r.err));
+}
+
 #[test]
 fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
     let inlined = [
