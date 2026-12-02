@@ -3013,6 +3013,15 @@
   {
     "kind": "error",
     "module": "",
+    "name": "WJ0209",
+    "signature": "Unsupported on this backend",
+    "source": "",
+    "summary": "A Go or JavaScript build reached a construct the portable backend does not lower (an enumerable method on a set or map, `async`, `scope`, ...); the build stops ",
+    "tags": []
+  },
+  {
+    "kind": "error",
+    "module": "",
     "name": "WJ0210",
     "signature": "`for` loop over a value that is not iterable",
     "source": "",
