@@ -228,6 +228,14 @@ impl Interpreter {
         }
     }
 
+    /// The place a writing loop (`for p in mut v`, ADR-0049) writes: the operand of the `&mut` the parser records.
+    pub(crate) fn writing_loop_place(iterable: &'static Expression<'static>) -> Option<&'static Expression<'static>> {
+        match iterable {
+            Expression::Unary { op: crate::parser::UnaryOp::MutRef, operand, .. } if Self::is_place_expr(operand) => Some(*operand),
+            _ => None,
+        }
+    }
+
     /// Resolve an expression to a place, following references. `None` for rvalues.
     pub(crate) fn resolve_place(&mut self, e: &'static Expression<'static>) -> R<Option<Place>> {
         self.resolve_place_in(e, &mut WalkerEnv)

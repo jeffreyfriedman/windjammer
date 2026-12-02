@@ -276,7 +276,6 @@ impl IrPipeline {
 
                 // Write local variable types from solver, per binding (`local_types.rs`).
                 crate::ir::local_types::publish(&fc, &result, ir_fn);
-                ir_fn.write_through_loops = fc.loop_writes.clone();
             }
         }
 

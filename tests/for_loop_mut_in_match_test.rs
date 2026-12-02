@@ -58,7 +58,7 @@ pub struct World {
 
 impl World {
     pub fn apply_velocities(self, dt: f32) {
-        for entity in self.entities {
+        for entity in mut self.entities {
             if let Some(vel) = entity.velocity {
                 entity.transform.x = entity.transform.x + vel.dx * dt
                 entity.transform.y = entity.transform.y + vel.dy * dt
@@ -94,7 +94,7 @@ pub struct Inventory {
 
 impl Inventory {
     pub fn apply_bonus(self, bonus: i32) {
-        for item in self.items {
+        for item in mut self.items {
             match item.name {
                 "potion" => {
                     item.count = item.count + bonus
