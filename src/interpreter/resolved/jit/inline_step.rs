@@ -21,9 +21,11 @@
 //! argument (a literal, a name, an expression) is a value: it is evaluated in the caller's frame before the callee's
 //! is pushed and binds a fresh variable coerced to the parameter type, which the callee may write. A field or index
 //! place passed to a mutated parameter and a struct value refuse. Expressions machine code lowers only read, so
-//! evaluating an argument commits nothing. Every statement of the body must lower to machine code: `return`, any
-//! call (recursion included) and statements the closures would run refuse (`run_stmt` refuses inside a frame). A
-//! refused inlining refuses the unit and `lower::lower` lowers it again without it.
+//! evaluating an argument commits nothing. Every statement of the body must lower to machine code: any call
+//! (recursion included), `return` with a value and statements the closures would run refuse (`run_stmt` refuses
+//! inside a frame). A `return` without a value jumps to the call's join, the end of the body, before the copy-out
+//! (`inl_return`; counter `inlreturn`). A refused inlining refuses the unit and `lower::lower` lowers it again
+//! without it.
 //!
 //! Resumption (the soundness argument). Machine code leaves an inlined call only through an exit: an exit inside
 //! the call resumes the closure engine AT THE CALL STATEMENT (its path is cut to the caller's), which runs the
@@ -33,16 +35,17 @@
 //! statement; handles are written only through committed stores). A flag variable `dirty` (0 at the call's start)
 //! is set after every statement that can commit (anything but a `let`, an assignment to a name of the frame, or a
 //! compound statement, whose own statements set it). An exit taken with `dirty` set does not resume: it raises a
-//! loud internal error (`Exit::poison`), since resuming inside the callee is stage 3. Mutants: `deferinl`,
-//! `inlshadow` (`osr.rs`), `inlparam`, `inlret`, `inldirty` (here and `lower.rs`); for the argument bindings
-//! `inlargscope`, `inlparamalias`, `inlnocopyout`, `inlaliasok`, `inlfieldplace`. Counters `inlargexpr`, `inlmutparam`.
+//! loud internal error (`Exit::poison`), since resuming inside the callee is stage 3. A `return` creates no exit and
+//! commits nothing. Mutants: `deferinl`, `inlshadow` (`osr.rs`), `inlparam`, `inlret`, `inlretfall`, `inlretval`,
+//! `inldirty` (here and `lower.rs`); for the argument bindings `inlargscope`, `inlparamalias`, `inlnocopyout`,
+//! `inlaliasok`, `inlfieldplace`. Counters `inlargexpr`, `inlmutparam`, `inlreturn`.
 
-use super::kinds::Class;
+use super::kinds::{Class, Ty};
 use super::lower::{Bind, Exit, Lo, Val, E, S};
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::resolved::expr::vec_retag;
 use crate::parser::{Expression, Statement};
-use cranelift_codegen::ir::{types, InstBuilder};
+use cranelift_codegen::ir::{types, Block, InstBuilder};
 use cranelift_frontend::Variable;
 
 /// Offset of an inlined callee's slots in the hoisting analysis (its frame's slots are not the loop's).
@@ -56,6 +59,12 @@ pub(super) struct Inl {
     pub(super) dirty: Variable,
     /// `Lo::loops` at the call: `break`/`continue` inside reach only the callee's own loops.
     pub(super) loops: usize,
+    /// `Lo::frames` inside the call: a `return` belongs to the call only at this depth.
+    frames: usize,
+    /// Where a `return` of the callee goes: the end of its body, before anything emitted after it.
+    join: Block,
+    /// The variable types on each `return` edge (the join reconciles them as an `if` join does).
+    rets: Vec<Vec<Ty>>,
 }
 
 /// How an argument binds its parameter.
@@ -139,6 +148,7 @@ impl Lo<'_, '_> {
         // every argument is evaluated in the caller's frame, before the callee's is pushed (mutant `inlargscope`
         // evaluates expression arguments inside the callee's frame, after the other parameters are bound)
         let late_scope = self.it.mutant("inlargscope");
+        let caller_vars = self.vars.len();
         let mut bound = Vec::new();
         let mut late = Vec::new();
         let mut outs = Vec::new();
@@ -189,14 +199,41 @@ impl Lo<'_, '_> {
             None => false,
         });
         let saved = self.inl_reg.replace(callee);
-        self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len() });
+        let join = self.b.create_block();
+        self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len(), frames: self.frames.len(), join, rets: Vec::new() });
         let r = if late_ok { self.statements(list) } else { None };
-        self.inl = None;
+        let rets = self.inl.take().map(|i| i.rets).unwrap_or_default();
         self.inl_reg = saved;
         while self.scope_count() > base {
             self.pop_scope();
         }
         self.frames.pop();
+        // the join of the callee's `return`s and the end of its body: the caller's variables and the frame variables
+        // of place arguments (the copy-out below reads them) must arrive with one type on every edge (the `if` join
+        // rule); the callee's others are dead here
+        let live: Vec<usize> = (0..caller_vars).chain(outs.iter().map(|&(_, p)| p)).collect();
+        let pick = |t: &[Ty]| live.iter().map(|&k| t[k]).collect::<Vec<Ty>>();
+        let r = r.and_then(|ended| match rets.first() {
+            None => Some(ended),
+            Some(first) => {
+                let tys = pick(first);
+                if !ended {
+                    self.b.ins().jump(join, &[]);
+                }
+                let same = rets.iter().all(|t| pick(t) == tys) && (ended || pick(&self.tys()) == tys);
+                if !same {
+                    self.refused(|| "a local's width differs between a `return` of the inlined call and its end".into());
+                    return None;
+                }
+                for (&k, &t) in live.iter().zip(&tys) {
+                    self.vars[k].ty = t;
+                }
+                self.b.switch_to_block(join);
+                self.b.seal_block(join);
+                self.retinl = true;
+                Some(false)
+            }
+        });
         let Some(ended) = r else {
             if self.it.jit_debug {
                 eprintln!("[jit] step call at {}: not inlined: {}", at(s), self.why.as_deref().unwrap_or("a callee statement is outside the subset"));
@@ -219,6 +256,40 @@ impl Lo<'_, '_> {
         self.argexpr |= argexpr;
         self.mutparam |= mutparam;
         Some(Some(ended))
+    }
+
+    /// A `return` inside an inlined call (`native`): without a value, a jump to the call's join; the call ends there
+    /// as at the end of its body (a return evaluates and commits nothing, and an inlined callee has no `defer`).
+    /// `None` refuses the inline (the unit is lowered again with the call native).
+    pub(super) fn inl_return(&mut self, s: S) -> Option<bool> {
+        let Statement::Return { value, .. } = s else { return None };
+        let frames = self.frames.len();
+        let inl = self.inl.as_ref()?;
+        if inl.frames != frames {
+            return None; // not the step call's own statement (expression inlines lower no statements: unreachable)
+        }
+        if value.is_some() && !self.it.mutant("inlretval") {
+            // the walker evaluates the value (it can trap there): the native call keeps that exact
+            self.refused(|| "a `return` with a value inside an inlined call".into());
+            return None;
+        }
+        if self.it.fast_off("inlreturn") {
+            self.refused(|| "a `return` inside an inlined call (nofast-inlreturn)".into());
+            return None;
+        }
+        if self.it.mutant("inlret") {
+            self.exit_now(true); // the return as the unit's exit: it resumes at the call, which runs again
+            return Some(true);
+        }
+        if self.it.mutant("inlretfall") {
+            return Some(false); // the return goes on with the callee's next statement
+        }
+        let tys = self.tys();
+        let inl = self.inl.as_mut()?;
+        inl.rets.push(tys);
+        let join = inl.join;
+        self.b.ins().jump(join, &[]);
+        Some(true)
     }
 
     /// The step call `s` is lowered as before (`WJ_JIT_DEBUG` says why).
