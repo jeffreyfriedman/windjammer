@@ -21,21 +21,34 @@ unit of its own first. Counter: `stepinline` (units that inline a step call).
 
 ## Why it is observationally the closure engine
 1. Which call. The callee is the one `expr.rs::call` resolves: no local of that name is in scope, then the module's
-   function (mutant `inlshadow`). It has no return value, type parameters, decorators or `self`; arguments are names
-   or literals. Facts only: no callee is chosen by its name.
+   function (mutant `inlshadow`). It has no return value, type parameters, decorators or `self`; no argument is
+   labelled. Facts only: no callee is chosen by its name.
 2. Binding. A vector, map or struct handle binds the parameter to the caller's own slot: a parameter the callee
    mutates is the caller's place (`place::arg`), one it does not is a shared read, and for the latter a type the
    walker retags at binding (`vec_retag`) refuses. A struct local held as fields binds the same fields only for a
-   mutated parameter (its place). A scalar binds a fresh variable coerced to the parameter type as the walker
-   coerces it; a mutated scalar parameter refuses. Mutant `inlparam` binds two parameters crosswise.
+   mutated parameter (its place). A scalar local passed to a parameter the callee mutates is the walker's
+   reference (`place::arg`, not coerced): a frame variable starts as the local's value and type, and after the
+   callee's last statement the local receives the parameter's last value (copy-in, copy-out; mutant `inlnocopyout`
+   drops the copy-out). Until then the local is unchanged, so an exit inside the callee still restarts the call from
+   the original argument (mutant `inlparamalias` binds the local itself, and the restart runs the write twice). The
+   callee sees no other path to the local: a module function reaches only its parameters. One local passed to two
+   such parameters refuses (two references to one place; mutant `inlaliasok`), and so does a field or element place
+   passed to one (the write-back is a store; mutant `inlfieldplace` binds a copy). Any other argument (a literal, a
+   name, an expression) is a value: it is evaluated in the caller's frame before the callee's is pushed (mutant
+   `inlargscope` evaluates expressions in the callee's frame) and binds a fresh variable coerced to the parameter type
+   as the walker coerces it, which the callee may write as its own. A struct value refuses. Expressions machine code
+   lowers only read, so evaluating an argument commits nothing, and a trap while evaluating one is an exit of the
+   caller's statement. Mutant `inlparam` binds two parameters crosswise. Counters: `inlargexpr` (units whose inlined
+   call binds an expression argument) and `inlmutparam` (a parameter the callee mutates), with firing gates
+   `nofast-inlargexpr` and `nofast-inlmutparam`.
 3. Body. Every statement must be machine code: `return` (mutant `inlret`), any call (recursion included) and any
    statement the closures would run refuse, and `break`/`continue` reach only the callee's own loops. A refusal
    refuses the unit and `lower::lower` lowers it again without inlining, so the switch never loses a unit.
 4. Exits. An exit inside the call resumes the closure engine at the call statement, which runs the whole call
    again. That is exact while nothing the program sees has changed: the call's lets and scalar parameters are its
-   own, and the caller's variables are not written by it. A flag (`dirty`, 0 at the call's start) is set after every
-   statement that can commit a change (all but a `let`, an assignment to a name of the frame, and compound
-   statements, whose own statements set it). An exit taken with the flag set leaves through a poisoned exit: the run
+   own, and the caller's variables are not written by it before its end (a place argument only by the copy-out).
+   A flag (`dirty`, 0 at the call's start) is set after every statement that can commit a change (all but a `let`,
+   an assignment to a name of the frame, and compound statements, whose own statements set it). An exit taken with the flag set leaves through a poisoned exit: the run
    fails loudly with an internal error naming the switch, never silently runs part of the call twice (mutant
    `inldirty`). Resuming inside the callee is stage 3.
 5. Deferral. The primed loop is compiled at its first entry (mutant `deferinl` leaves it to the hotness counter).
@@ -43,12 +56,14 @@ unit of its own first. Counter: `stepinline` (units that inline a step call).
 ## Pinned by
 `tests/interpreter_jit_inline_step_test.rs` (`cargo test --release --test jit_inline_step`) over
 `tests/engine_parity/step_inline_*.wj`: walker parity with the switch on and off, default and eager hotness; the
-`stepinline` counter on exactly the inlinable programs (firing gate `nofast-stepinline`); one unit for the n-body
-program (`deferinl`); mutants `inlparam`, `inlshadow`, `inlret`, `inldirty`.
+`stepinline` counter on exactly the inlinable programs (firing gate `nofast-stepinline`); the `inlargexpr` and
+`inlmutparam` counters and their gates, and each argument refusal reason (`step_inline_args_refused.wj`); one unit for
+the n-body program (`deferinl`); mutants `inlparam`, `inlshadow`, `inlret`, `inldirty`, `inlargscope`,
+`inlparamalias`, `inlnocopyout`, `inlaliasok`, `inlfieldplace`.
 
 ## Native call (step 2a)
-A call statement the switch does not inline (the callee returns early, calls, prints, binds a mutated scalar, or an
-argument is not a name or a literal) is a native call when the closure compiler registered its call site
+A call statement the switch does not inline (the callee returns early, calls, prints, or an argument does not bind as
+the walker binds it) is a native call when the closure compiler registered its call site
 (`Reg::call`: a module function, never a local closure of that name) and the callee can be a function unit
 (`compile::fn_unit_ok`: no return value, a loop in its body, not `main`). The unit calls `rt::call_unit`, which keeps
 `rt::run_stmt`'s protocol and runs the closure compiler's own call site (`expr.rs::Site::call`), so the callee, its
@@ -99,3 +114,42 @@ function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` 
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
 switch on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
 `nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`.
+
+### Hoisted vector guard
+Inside a loop that cannot change the guarded vector, the guard of rule 3 runs once per run of the loop
+(`jit/hoist.rs::vec_guard`, `vbind_enter`; the same switch). Counter: `vbindhoist` (units with such a guard);
+`nofast-vbindhoist` keeps every guard per call.
+1. What the guard computes. `rt::vec_bind_ok` reads the caller's slot (`with_slot`, following a `Value::Ref`) and
+   answers from (a) the value the slot holds, (b) the body's element tag, (c) whether the body is empty and (d) for an
+   unpacked body, whether its first element is an untyped literal. It only reads (no `Rc::make_mut`, no view
+   cleared), so it is in `SAFE_CALLS` by that list's own definition (hoist.md 1.4): a loop that calls it can still
+   be versioned.
+2. When. Pass A (hoist.md 1.1) records, for every loop L (a statement loop, and now the unit's own loop, whose
+   preheader is the unit entry), the guarded slots (`LoopInfo::vbind`), whether any helper outside `SAFE_CALLS` is
+   called inside L (`unsafe_`: closure-run statements, `call_unit`, `push`, the storing helpers) and the slots of the
+   variables L defines (`defs`). The guard of `slot` is hoisted to L when `!unsafe_(L)` and `slot` is not in
+   `defs(L)` (`LoopInfo::guards`); the outermost such loop owns it. Facts only: no callee or variable name is
+   consulted. A loop body lowered twice in pass A (one callee inlined at two sites) keeps the union of both
+   lowerings' facts.
+3. Why the value cannot change within a run. (a) a new value in the slot is an assignment or a re-pointed reference:
+   a closure-run statement (unsafe), or a native def (in `defs`). (b) a retag happens only in the walker's call
+   binding (a closure-engine call: `run_stmt`, `call_unit`). (c) emptiness changes only through `push`, `pop`,
+   `clear`, `insert`, `remove`, `truncate` or assignment: helpers outside the list or closure-run statements. (d) a
+   native store writes payload bits only (a packed buffer keeps its tag and length; a struct row never needs
+   coercion); an element store into an unpacked body is `index_set` (unsafe).
+4. Form. At L's preheader a machine-code flag (a Cranelift variable, never a program value) is cleared; each guard
+   becomes "if the flag is clear: call `vec_bind_ok` (fallible, unchanged) and set it". The first guard of each run
+   is today's guard at today's place, so a failing check leaves at the same caller statement with the same state;
+   the later ones would compute the same answer (3). A loop that runs zero times checks nothing; every unit entry
+   and every new run of L checks again (`jit_inline_pure_hoist.wj` builds a fresh literal vector each outer round:
+   `vecretag` counts every round). The element read keeps its own bound check per call
+   (`jit_inline_pure_hoist_trap.wj`).
+5. Refused (the guard stays per call, `vbindhoist` 0): L replaces the vector (a closure-run assignment) or pushes to
+   it (`jit_inline_pure_hoist_refused.wj`), or calls any helper outside `SAFE_CALLS`; the slot is defined in L
+   (defence in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: in
+   the refused program's last loop an empty vector (no conversion needed) gets an untyped literal pushed mid-run, and
+   the guard after the push no longer leaves for the walker's retag. A float read of an untyped literal gives the
+   converted value, so like `pureguard` it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only.
+
+Pinned by `jit_inline_pure_hoist{,_trap,_refused}.wj` (walker parity as above) and
+`the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector`, `the_vbindhoist_gate_and_mutant_fire`.

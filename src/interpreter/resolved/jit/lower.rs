@@ -110,6 +110,17 @@ pub(crate) struct LoopInfo {
     pub(crate) cands: Vec<(usize, Shape, &'static str, usize)>,
     /// Walker slots of the variables defined (assigned, bound) anywhere inside it.
     pub(crate) defs: Vec<usize>,
+    /// Slots of the vectors a pure-helper inline guards inside it (`rt::vec_bind_ok`; `hoist.rs::vec_guard`).
+    pub(crate) vbind: Vec<usize>,
+}
+
+impl LoopInfo {
+    /// The guarded vector slots whose guard may run once per run of this loop: no helper in it can change a vector
+    /// (`!unsafe_`: no closure-run statement, no storing or retagging helper) and no variable it defines has the slot.
+    /// Test-only mutant `vbindany` (debug builds) ignores both facts.
+    pub(crate) fn guards(&self, any: bool) -> impl Iterator<Item = usize> + '_ {
+        self.vbind.iter().copied().filter(move |s| any || (!self.unsafe_ && !self.defs.contains(s)))
+    }
 }
 
 pub(crate) type Info = HashMap<usize, LoopInfo>;
@@ -144,11 +155,12 @@ pub(super) struct HIdx {
     pub(super) fields: V,
 }
 
-/// Helpers that never clear a row view or mutate vec/struct storage.
+/// Helpers that never clear a row view or mutate vec/struct storage. `vec_bind_ok` (the pure inline's vector guard) only
+/// reads the slot (`with_slot` + `peek`): docs/design/interp-soundness/inline-step.md, "Hoisted vector guard".
 // index_set is deliberately absent and adding it is an EQUIVALENT mutant (docs/design/interp-soundness/hoist.md 7): whole-element stores
 // are closure-run statements (run_stmt, the disqualified case), and the stores that do call it (narrow-scalar and packed
 // slow paths) only clear row keys (tables stay allocated) of vecs that are never row vecs, so a hoisted loop stays valid.
-pub(super) const SAFE_CALLS: [&str; 10] = ["index_get", "index_field_get", "index_nested_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build"];
+pub(super) const SAFE_CALLS: [&str; 11] = ["index_get", "index_field_get", "index_nested_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build", "vec_bind_ok"];
 
 pub(crate) struct Plan {
     /// Scalars read from their slots at entry: (spill buffer index, slot, type).
@@ -161,6 +173,12 @@ pub(crate) struct Plan {
     pub(crate) stepinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
+    /// A pure inline's vector guard runs once per run of a loop that keeps the vector invariant (the `vbindhoist` counter).
+    pub(crate) vbindhoist: bool,
+    /// An inlined step call binds an expression argument (the `inlargexpr` counter).
+    pub(crate) argexpr: bool,
+    /// An inlined step call binds a parameter the callee mutates (the `inlmutparam` counter).
+    pub(crate) mutparam: bool,
     /// The unit has f32 operations (the `f32units` counter).
     pub(crate) f32ops: bool,
     /// The unit uses a loaded f32 cell as known rounded (the `f32cellround` counter).
@@ -258,6 +276,10 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) in_row_slow: bool,
     pub(super) hrows: Vec<HRow>,
     pub(super) hidx: Vec<HIdx>,
+    /// Pass B: the vector guards checked once per run of an enclosing loop: (slot, flag "checked in this run").
+    pub(super) vcache: Vec<(usize, Variable)>,
+    /// A guard used `vcache` (`Plan::vbindhoist`).
+    pub(super) vbindhoist: bool,
     /// Fast copy: something the soundness argument excludes was emitted (the whole pass is abandoned).
     pub(super) broken: bool,
     /// The unit has a push-only loop that pushes: every helper call flushes a pending push length (`call`).
@@ -271,6 +293,9 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) stepinl: bool,
     /// A pure helper call was inlined (`Plan::pureinl`).
     pub(super) pureinl: bool,
+    /// An inlined step call binds an expression argument / a mutated scalar parameter (`Plan::argexpr`, `mutparam`).
+    pub(super) argexpr: bool,
+    pub(super) mutparam: bool,
     pub(super) inl_failed: bool,
     /// This lowering may inline step calls (the switch is on and this is not the retry without them).
     pub(super) step_ok: bool,
@@ -348,7 +373,10 @@ fn lower_versioned(
     let sig = func.signature.clone();
     let mode = if versioning { Mode::Analyze } else { Mode::Plain };
     let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok)?;
-    if !versioning || !info.values().any(|l| !l.unsafe_ && !l.rows.is_empty()) {
+    // a loop with hoistable vector guards (`hoist.rs::vbind_enter`; switch `nofast-vbindhoist`) also needs pass B
+    let any = super::kinds::mutant(it, "vbindany");
+    let vbind = !it.fast_off("vbindhoist");
+    if !versioning || !info.values().any(|l| (!l.unsafe_ && !l.rows.is_empty()) || (vbind && l.guards(any).next().is_some())) {
         return Ok(plan);
     }
     let mut f2 = Function::new();
@@ -412,12 +440,16 @@ fn lower_pass(
         in_row_slow: false,
         hrows: Vec::new(),
         hidx: Vec::new(),
+        vcache: Vec::new(),
+        vbindhoist: false,
         broken: false,
         inl_reg: None,
         inl: None,
         exit_dirty: HashMap::new(),
         stepinl: false,
         pureinl: false,
+        argexpr: false,
+        mutparam: false,
         inl_failed: false,
         step_ok,
         pushfunnel: !it_fast_off && match root {
@@ -455,14 +487,14 @@ fn lower_pass(
     }
     let (ok, counter) = match root {
         Root::Body(list) => (lo.unit_body(list).is_some(), None),
-        Root::Loop(Statement::While { condition, body, .. }) => (lo.unit_loop(condition, body).is_some(), None),
+        Root::Loop(Statement::While { condition, body, .. }) => (lo.root_loop(body, |lo| lo.unit_loop(condition, body)).is_some(), None),
         Root::Loop(stmt @ Statement::For { pattern, body, .. }) => {
             let ty = match refs.last() {
                 Some((_, _, Class::Scalar(Ty::Int(t)))) => *t,
                 _ => return Err("no counter type".into()),
             };
             let c = lo.vars.len();
-            (lo.unit_for(stmt, pattern, body, ty).is_some(), Some(c))
+            (lo.root_loop(body, |lo| lo.unit_for(stmt, pattern, body, ty)).is_some(), Some(c))
         }
         _ => return Err("not a loop".into()),
     };
@@ -485,7 +517,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, pureinl: lo.pureinl, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, pureinl: lo.pureinl, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 

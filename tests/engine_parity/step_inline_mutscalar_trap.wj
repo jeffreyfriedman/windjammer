@@ -1,0 +1,26 @@
+// A step call that writes its scalar parameter (the caller's place) and then fails before changing anything else:
+// the closure engine runs the call again from the caller's unchanged local and reports the walker's error.
+fn probe(v: Vec<int>, n: int) {
+    n += 1
+    let mut i = 0
+    while i < 2 {
+        let x = v[n as usize]
+        v[i] += x
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..4 {
+        let x: int = i
+        v.push(x)
+    }
+    let mut n: int = 0
+    let mut s: int = 0
+    while s < 6 {
+        println("${n} ${v[0]}")
+        probe(v, n)
+        s += 1
+    }
+}
