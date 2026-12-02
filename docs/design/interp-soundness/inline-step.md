@@ -8,7 +8,9 @@ Design: stage 1 of the step-loop unit plan (interp-step-loop-unit.md on branch `
 `note_step_call` and `OsrSite::prime` in `src/interpreter/resolved/osr.rs`, the exit and registry hooks in
 `src/interpreter/resolved/jit/lower.rs` (`new_exit`, `exit_body`, `reg`, `native`) and the poisoned exit in
 `execute` (`src/interpreter/resolved/jit/osr.rs`). It is a DEBUG switch, off by default (`WJ_JIT_INLINE_STEP=1` or
-the hidden `wj run --jit-inline-step`); off, no call is recorded, no loop is primed and no unit changes.
+the hidden `wj run --jit-inline-step`); off, no call is recorded and no loop is primed. A loop's live-ins come from
+the ordinary analysis (`collect` in `jit/osr.rs`), which reads a call's arguments like any other operand, switch on or
+off (mutant `noargnames` leaves them out: the n-body call is then not inlined).
 
 ## What it does
 A loop whose body calls a plain module function (`while step < n { advance(bodies, dt); step += 1 }`) spends its time

@@ -205,8 +205,8 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
         return None;
     }
     let reg = site.reg.upgrade()?;
-    let step = it.jit_inline_step.then_some(&*reg);
-    let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site, step))).clone();
+    let args = !it.mutant("noargnames");
+    let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site, args))).clone();
     // the classification a unit was compiled for, checked in place (no class is built on the way in)
     let found = site.units.borrow().list.iter().find(|e| sig_is(it, b, &reg, &refs, counter, &e.sig)).map(|e| e.unit.clone());
     let unit = match found {
@@ -472,16 +472,14 @@ fn classify_is(v: &Value, kind: Option<SlotKind>, c: &Class) -> bool {
     super::rt::peek(v, |x| Some(class_of_is(x, c))).unwrap_or(*c == Class::Opaque)
 }
 
-/// The locals the loop names (its own `let`s shadow them inside; that is resolved when lowering).
-fn collect(site: &OsrSite, step: Option<&Reg>) -> Vec<(&'static str, usize)> {
+/// The locals the loop names (its own `let`s shadow them inside; that is resolved when lowering), the arguments of
+/// its calls included (`args`; test-only mutant `noargnames`, debug builds, leaves them out).
+fn collect(site: &OsrSite, args: bool) -> Vec<(&'static str, usize)> {
     if site.body.is_some() {
         return site.names.clone(); // a function unit's locals at entry are its parameters
     }
     let mut names = Vec::new();
-    stmt_names(site.stmt, &mut names);
-    if let Some(reg) = step {
-        step_args(site.stmt, reg, &mut names); // `WJ_JIT_INLINE_STEP`: the arguments of the calls it may inline
-    }
+    stmt_names(site.stmt, &mut Names { out: &mut names, args });
     let mut out: Vec<(&'static str, usize)> = Vec::new();
     for n in names {
         if let (Some(s), false) = (site.slot_of(n), out.iter().any(|(m, _)| *m == n)) {
@@ -491,7 +489,13 @@ fn collect(site: &OsrSite, step: Option<&Reg>) -> Vec<(&'static str, usize)> {
     out
 }
 
-fn stmt_names(s: S, out: &mut Vec<&'static str>) {
+/// Where `stmt_names` collects, and whether it descends into call arguments.
+struct Names<'a> {
+    out: &'a mut Vec<&'static str>,
+    args: bool,
+}
+
+fn stmt_names(s: S, out: &mut Names) {
     match s {
         Statement::Let { value, .. } => expr_names(value, out),
         Statement::Assignment { target, value, .. } => {
@@ -515,21 +519,11 @@ fn stmt_names(s: S, out: &mut Vec<&'static str>) {
     }
 }
 
-/// The argument names of the step calls (`Reg::step_callee`, `inline_step.rs`) in `s`'s blocks.
-fn step_args(s: S, reg: &Reg, out: &mut Vec<&'static str>) {
-    match s {
-        Statement::Expression { expr: Expression::Call { arguments, .. }, .. } if reg.step_callee(s).is_some() => {
-            arguments.iter().for_each(|(_, a)| expr_names(a, out));
-        }
-        Statement::If { then_block, else_block, .. } => then_block.iter().chain(else_block.iter().flatten()).for_each(|s| step_args(s, reg, out)),
-        Statement::While { body, .. } | Statement::For { body, .. } => body.iter().for_each(|s| step_args(s, reg, out)),
-        _ => {}
-    }
-}
-
-fn expr_names(e: &'static Expression<'static>, out: &mut Vec<&'static str>) {
+/// The names `e` reads, a call's arguments included (the callee is resolved by the closure compiler, `expr.rs::call`;
+/// a statement that calls runs as closure code or inlined, and either reads its arguments from the loop's locals).
+fn expr_names(e: &'static Expression<'static>, out: &mut Names) {
     match e {
-        Expression::Identifier { name, .. } => out.push(name.as_str()),
+        Expression::Identifier { name, .. } => out.out.push(name.as_str()),
         Expression::Binary { left, right, .. } | Expression::Index { object: left, index: right, .. } | Expression::Range { start: left, end: right, .. } => {
             expr_names(left, out);
             expr_names(right, out);
@@ -539,6 +533,7 @@ fn expr_names(e: &'static Expression<'static>, out: &mut Vec<&'static str>) {
             expr_names(object, out);
             arguments.iter().for_each(|(_, a)| expr_names(a, out));
         }
+        Expression::Call { arguments, .. } if out.args => arguments.iter().for_each(|(_, a)| expr_names(a, out)),
         Expression::Block { statements, .. } => statements.iter().for_each(|s| stmt_names(s, out)),
         _ => {}
     }
