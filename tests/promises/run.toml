@@ -361,6 +361,22 @@ exit = 1
 output_has = ["WJ_JIT_INLINE_STEP", "run without the switch"]
 
 [[case]]
+name = "run --jit-inline-step inlines a pure helper called in an expression and prints what the walker prints"
+polarity = "positive"
+files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["49500"]
+stderr_has = ["inlines a pure helper call", "inlinepure 1"]
+
+[[case]]
+name = "run --jit-inline-step: a local closure that shadows a helper is not inlined"
+polarity = "positive"
+files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let get = |w: Vec<float>, i: int| { w[i as usize] * 10.0 }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["495000"]
+stderr_has = ["not inlined (pure helper)", "inlinepure 0"]
+
+[[case]]
 name = "eval prints the value of an expression with std imported"
 polarity = "positive"
 args = ["eval", "let x = 6; strings.to_upper(\"ok\") + \" ${x * 7}\""]

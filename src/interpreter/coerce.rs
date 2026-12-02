@@ -199,7 +199,7 @@ impl Interpreter {
     }
 }
 
-fn needs_coerce(v: &Value) -> bool {
+pub(crate) fn needs_coerce(v: &Value) -> bool {
     match v {
         Value::Int(_, IntTy::Lit) => true,
         Value::Float(_, FloatTy::Lit) => true,
@@ -231,6 +231,35 @@ mod tests {
         match &v {
             Value::Vec(b) => assert!(!b.unpacked_cache_built()),
             _ => unreachable!(),
+        }
+    }
+
+    /// `VecBody::first_needs_coerce` (the pure-helper inline's guard, `jit/rt.rs::vec_bind_ok`) agrees with
+    /// `needs_coerce` on packed and unpacked bodies of every element kind, empty ones included.
+    #[test]
+    fn first_needs_coerce_agrees_with_needs_coerce() {
+        use crate::interpreter::int::IntTy;
+        let firsts = [
+            None,
+            Some(Value::Float(1.5, FloatTy::Lit)),
+            Some(Value::Float(1.5, FloatTy::F64)),
+            Some(Value::Float(1.5, FloatTy::F32)),
+            Some(Value::Int(3, IntTy::Lit)),
+            Some(Value::Int(3, IntTy::I64)),
+            Some(Value::Bool(true)),
+            Some(Value::Tuple(Rc::new(vec![Value::Int(1, IntTy::Lit)]))),
+        ];
+        for first in firsts {
+            let mut packed = VecBody::default();
+            if let Some(x) = &first {
+                packed.push_value(x.clone());
+                packed.push_value(x.clone());
+            }
+            let values = VecBody::Values(first.iter().cloned().collect());
+            for b in [packed, values] {
+                let want = b.first_is(needs_coerce);
+                assert_eq!(b.first_needs_coerce(), want, "{first:?}");
+            }
         }
     }
 }

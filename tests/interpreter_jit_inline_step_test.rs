@@ -21,6 +21,10 @@
 //! `docs/design/interp-call-unit.md`, `jit/rt.rs::call_unit`): the `tests/engine_parity/jit_callunit_*.wj` programs
 //! must match the walker in the same way, the `callunit` counter fires exactly for them, and a mutant of each of its
 //! obligations changes a program's output.
+//!
+//! A pure helper call in expression position (stage S1, `jit/inline_pure.rs`) is inlined as its value: the
+//! `tests/engine_parity/jit_inline_pure_*.wj` programs must match the walker in the same way, the `inlinepure` counter
+//! fires exactly for the programs whose helper inlines, and its mutants change a program's output.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -45,6 +49,11 @@ const PARITY: &[&str] = &[
     "jit_callunit_recursive.wj",
     "jit_callunit_nested.wj",
     "jit_callunit_shadow.wj",
+    "jit_inline_pure_values.wj",
+    "jit_inline_pure_trap.wj",
+    "jit_inline_pure_shadow.wj",
+    "jit_inline_pure_coerce.wj",
+    "jit_inline_pure_refused.wj",
 ];
 
 /// `WJ_JIT_LOOP_HOT=0`: every loop enters machine code on its first iteration.
@@ -276,4 +285,64 @@ fn every_callunit_mutant_changes_a_program() {
         let m = run(&p, "resolved", true, HOT0, Some(mutant), false);
         assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `{mutant}` survived {name}");
     }
+}
+
+/// Pure helpers (S1): the `inlinepure` counter fires for the programs whose helper inlines, never with the switch off,
+/// and not for a shadowed or refused helper.
+#[test]
+fn the_inlinepure_counter_fires_exactly_where_a_pure_helper_inlines() {
+    for name in ["jit_inline_pure_values.wj", "jit_inline_pure_trap.wj", "jit_inline_pure_coerce.wj"] {
+        for hot in [None, HOT0] {
+            let r = run(&prog(name), "resolved", true, hot, None, true);
+            assert!(counter(&r.err, "inlinepure") > 0, "{name} (hot {hot:?}): not inlined:\n{}", r.err);
+            let off = run(&prog(name), "resolved", false, hot, None, true);
+            assert_eq!(counter(&off.err, "inlinepure"), 0, "{name}: inlined with the switch off");
+        }
+    }
+    for name in ["jit_inline_pure_shadow.wj", "jit_inline_pure_refused.wj"] {
+        let r = run(&prog(name), "resolved", true, HOT0, None, true);
+        assert_eq!(counter(&r.err, "inlinepure"), 0, "{name}: a helper that must not inline did:\n{}", r.err);
+    }
+    // each refusal reason fires on the program built for it
+    let r = run(&prog("jit_inline_pure_refused.wj"), "resolved", true, HOT0, None, true);
+    for why in [
+        "the callee mutates a parameter",
+        "a callee statement or expression outside the subset",
+        "a struct result",
+        "not a registered module-function call",
+    ] {
+        assert!(r.err.contains(why), "refusal `{why}` did not fire:\n{}", r.err);
+    }
+    let r = run(&prog("jit_inline_pure_shadow.wj"), "resolved", true, HOT0, None, true);
+    assert!(r.err.contains("not a registered module-function call"), "shadow refusal did not fire:\n{}", r.err);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_inlinepure_gate_fires() {
+    let r = run(&prog("jit_inline_pure_values.wj"), "resolved", true, HOT0, Some("nofast-inlinepure"), true);
+    assert_eq!(counter(&r.err, "inlinepure"), 0, "nofast-inlinepure: still inlined");
+}
+
+/// Each obligation of the pure inline with a program its mutant changes (loops enter machine code at once).
+/// `pureshadow` changes the output. `pureguard` and `puremut` are defence in depth: a float read of a vector of untyped
+/// literals gives the same value as the converted read, and no lowered body can mutate a parameter, so they change
+/// the debug verdict only (`pureguard`: the unit no longer leaves for the walker's in-place retag, `jitexit` and
+/// `vecretag` drop; `puremut`: the refusal line).
+#[cfg(debug_assertions)]
+#[test]
+fn every_pure_inline_mutant_changes_a_program() {
+    let p = prog("jit_inline_pure_shadow.wj");
+    let clean = run(&p, "resolved", true, HOT0, None, false);
+    let m = run(&p, "resolved", true, HOT0, Some("pureshadow"), false);
+    assert_ne!((&m.out, &m.err), (&clean.out, &clean.err), "mutant `pureshadow` survived");
+    for (mutant, name) in [("pureguard", "jit_inline_pure_coerce.wj"), ("puremut", "jit_inline_pure_refused.wj")] {
+        let p = prog(name);
+        let clean = run(&p, "resolved", true, HOT0, None, true);
+        let m = run(&p, "resolved", true, HOT0, Some(mutant), true);
+        assert_ne!(m.err, clean.err, "mutant `{mutant}` survived {name}");
+        assert_eq!(m.out, clean.out, "mutant `{mutant}` changed the output of {name}");
+    }
+    let r = run(&prog("jit_inline_pure_coerce.wj"), "resolved", true, HOT0, None, true);
+    assert!(counter(&r.err, "vecretag") > 1, "the guard did not leave for a fresh literal vector:\n{}", r.err);
 }

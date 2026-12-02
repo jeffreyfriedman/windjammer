@@ -483,9 +483,10 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         let ret = f.ret.and_then(IntTy::from_type).filter(|t| small(*t) && !f.is_async && !f.is_extern);
         let widths = args.iter().map(|a| if let X::I(_, u) = a { Some(*u) } else { None }).collect();
         let site = Rc::new(Site { f, args, widths, target: std::cell::OnceCell::new() });
-        // `WJ_JIT_INLINE_STEP`: a recorded call of a function whose result is a plain value is registered with its
-        // site, so machine code calls (or inlines) exactly the function this closure calls (`osr::CallReg`)
-        if ret.is_none() && cx.it.jit_inline_step && cx.recording() {
+        // `WJ_JIT_INLINE_STEP`: a recorded call is registered with its site, so machine code calls (or inlines)
+        // exactly the function this closure calls (`osr::CallReg`); a small-integer result included (a pure helper,
+        // `jit/inline_pure.rs`; the statement consumers require no return value)
+        if cx.it.jit_inline_step && cx.recording() {
             cx.reg.record_call(e, super::osr::CallReg { site: site.clone(), loc });
         }
         return Some(match ret {

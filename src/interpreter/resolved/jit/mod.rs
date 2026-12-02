@@ -29,6 +29,7 @@ mod hoist;
 mod pushscan;
 mod lower_map;
 mod inline_step;
+mod inline_pure;
 pub(crate) mod osr;
 mod rt;
 mod rows;
