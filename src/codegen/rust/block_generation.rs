@@ -580,8 +580,15 @@ impl<'ast> CodeGenerator<'ast> {
                     // The arm's bindings are locals of its body: they shadow a same-named field
                     // of `self` (`Some(h) => h` is the binding, never `self.h`).
                     self.local_variable_scopes.push(bound_vars.clone());
+                    self.block_expr_end_counter = self.auto_clone_counter;
                     let body_str = self.generate_expression(arm.body);
                     self.local_variable_scopes.pop();
+                    // auto_clone walks a block arm on the outer counter (Statement::Match), so the
+                    // arm's statements consume indices: `Err(_) => return` then `Some(snap)` twice
+                    // must not shift every later statement off its clone site.
+                    if matches!(arm.body, Expression::Block { .. }) {
+                        self.auto_clone_counter = self.block_expr_end_counter;
+                    }
 
                     for (var_name, _) in &match_bound_type_entries {
                         self.local_var_types.remove(var_name);
@@ -845,6 +852,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.exit_statement_liveness(outer_dying);
         }
 
+        self.block_expr_end_counter = self.auto_clone_counter;
         self.auto_clone_counter = saved_auto_clone;
         self.current_function_body = saved_body;
         self.current_block_local_idx = saved_local_idx;
