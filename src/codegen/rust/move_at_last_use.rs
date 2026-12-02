@@ -80,7 +80,7 @@ impl<'ast> CodeGenerator<'ast> {
         known && name != "self" && !self.binding_emits_owned_value(name)
     }
 
-    fn binding_emits_owned_value(&self, name: &str) -> bool {
+    pub(in crate::codegen::rust) fn binding_emits_owned_value(&self, name: &str) -> bool {
         let is_ref = |t: &Type| matches!(t, Type::Reference(_) | Type::MutableReference(_));
         // Emission truth only: `inferred_*` can lag signature promotion.
         if self.emitted_rust_ref_formals.contains(name)
