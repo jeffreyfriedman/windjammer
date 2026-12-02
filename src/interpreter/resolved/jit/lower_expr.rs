@@ -115,6 +115,8 @@ impl Lo<'_, '_> {
                 }
             }
             Expression::MethodCall { object, method, type_args: None, arguments, .. } if arguments.is_empty() => self.method(object, method)?,
+            // a pure helper call, inlined (`inline_pure.rs`; `WJ_JIT_INLINE_STEP` only)
+            Expression::Call { .. } => self.pure_call(e)?,
             // `let c = match m.get(&k) { .. }`: a block whose only statement is the `match`
             Expression::Block { statements, .. } => match statements.as_slice() {
                 [Statement::Match { value, arms, .. }] => self.map_match(value, arms, true)??,

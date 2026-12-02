@@ -1,0 +1,50 @@
+// Pure helpers called in expression position inside hot loops: a vector read (float), integer arithmetic, an f32
+// result, a struct passed by value, two vectors in one expression. With WJ_JIT_INLINE_STEP each call is lowered into
+// the loop's machine code (`jit/inline_pure.rs`); the output must be the walker's.
+struct P {
+    x: float,
+    y: float,
+}
+
+fn get(v: Vec<float>, i: int) -> float {
+    v[i as usize]
+}
+
+fn mix(a: int, b: int) -> int {
+    let t = a * 31 + b
+    t % 1000003
+}
+
+fn half(x: f32) -> f32 {
+    x * 0.5
+}
+
+fn len2(p: P, k: float) -> float {
+    let a = p.x * k
+    a * a + p.y * p.y
+}
+
+fn main() {
+    let mut v: Vec<float> = []
+    let mut w: Vec<float> = []
+    let mut k = 0
+    while k < 1000 {
+        v.push(k as float * 0.25)
+        w.push(1000.0 - k as float)
+        k += 1
+    }
+    let mut s = 0.0
+    let mut h = 0
+    let mut f: f32 = 1.0
+    let mut q = 0.0
+    let p = P { x: 1.5, y: -2.0 }
+    let mut c = 0
+    while c < 3000 {
+        s += get(v, c % 1000) + get(w, (c * 7) % 1000) * 0.5
+        h = mix(h, c)
+        f = half(f) + 1.0
+        q += len2(p, c as float * 0.001)
+        c += 1
+    }
+    println("${s} ${h} ${f} ${q}")
+}

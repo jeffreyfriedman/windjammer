@@ -43,7 +43,7 @@ pub(super) enum Out {
 }
 
 /// Nested inlined calls at most.
-const MAX_INLINE: usize = 4;
+pub(super) const MAX_INLINE: usize = 4;
 
 impl VStruct {
     /// Does the next write of the local make its slot's box (a `let` in the loop not yet written)?
@@ -87,7 +87,7 @@ impl Lo<'_, '_> {
     }
 
     /// Bind `name` to a new struct local holding `v` (`slot`: its `let`'s slot, or none inside a call).
-    fn bind_struct(&mut self, name: &'static str, v: VVal, slot: usize) -> usize {
+    pub(super) fn bind_struct(&mut self, name: &'static str, v: VVal, slot: usize) -> usize {
         let mut fields = Vec::new();
         for (n, x) in v.fields {
             let id = self.new_var(NO_SLOT, x.ty, true);
@@ -247,7 +247,7 @@ impl Lo<'_, '_> {
     }
 
     /// The callee's `let`s and tail, its result coerced to the declared return type.
-    fn inline_body(&mut self, f: &Rc<FuncDef>) -> Option<Out> {
+    pub(super) fn inline_body(&mut self, f: &Rc<FuncDef>) -> Option<Out> {
         let (last, init) = f.body.split_last()?;
         for s in init {
             let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_: None, value, else_block: None, .. } = s else { return None };
