@@ -23,6 +23,8 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 `discover_nested_modules`, `generate_lib_rs`, `generate_mod_rs_for_submodule` (src/module_system/mod.rs).
 `sources::{wj_files_under, program_sources}`: the one `.wj` walker (behind `compiler::find_wj_files`) and the files +
 module paths of a program, shared by the compiler, the resolver and the interpreter.
+`sources::{entry_files, build_inputs}`: the files a compiled build of a path translates (a lone file plus the sibling
+modules its `use` lines reach), shared by `wj build` and the `wj test` harness so both declare the same modules.
 `project::{resolve_run_target, bin_targets, find_manifest_dir}`: go-style `wj run` discovery (`wj.toml` upward,
 `--bin`, `cmd/<name>/main.wj`, `src/bin/<name>.wj`), shared by interpreted and compiled runs.
 `project::{entry_module_roots, script_module_roots, is_crate_root_entry}`: where a single-file run or build looks its

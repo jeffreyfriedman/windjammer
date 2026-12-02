@@ -277,7 +277,7 @@ digraph deps {
   "compiler" -> "linter" [label="3"];
   "compiler" -> "mem_report" [label="10"];
   "compiler" -> "metadata" [label="54"];
-  "compiler" -> "module_system" [label="10"];
+  "compiler" -> "module_system" [label="11"];
   "compiler" -> "optimizer" [label="1"];
   "compiler" -> "package" [label="1"];
   "compiler" -> "parser" [label="121"];
@@ -463,6 +463,7 @@ digraph deps {
   "test_runner" -> "diagnostics" [label="1"];
   "test_runner" -> "interpreter" [label="4"];
   "test_runner" -> "lexer" [label="2"];
+  "test_runner" -> "module_system" [label="1"];
   "test_runner" -> "package" [label="1"];
   "test_runner" -> "parser" [label="3"];
   "test_runner" -> "rust_integration_tests" [label="1"];

@@ -1,0 +1,5 @@
+use lib_a::double
+
+fn test_double_from_sibling_module() {
+    assert_eq(double(3), 6)
+}
