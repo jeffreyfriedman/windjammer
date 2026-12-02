@@ -440,8 +440,10 @@ Gates common to every stage:
 S1 as built (branch `perf-interp-s1`, behind `--jit-inline-step`): [interp-soundness/inline-step.md](interp-soundness/inline-step.md)
 "Pure helpers (S1)" holds the rules. The parity programs are `jit_inline_pure_{values,trap,shadow,coerce,refused}.wj`
 and the mutants are `pureshadow` (resolve by name), `pureguard` (skip the vector-argument coerce guard; debug counters only) and `puremut`
-(ignore parameter mutation). `inlpurebarrier` has no counterpart: the guard helper is a call the loop already treats
-as a hoisting barrier. Struct results stay refused (S4). vecpass falls from 2,182 to 107 marginal Ir/call.
+(ignore parameter mutation). `inlpurebarrier` has no counterpart: the guard helper only reads, so it is in the
+hoisting pass's safe list and no barrier. Struct results stay refused (S4). vecpass falls from 2,182 to 107 marginal Ir/call.
+The guard then runs once per run of a loop that cannot change the vector (inline-step.md, "Hoisted vector guard";
+counter `vbindhoist`, mutant `vbindany`).
 
 Separate track, M-pure: extend the int function compiler to `f64`/`bool` pure functions. The gates are its own
 parity program (`jit_pure_float_fn.wj`: overflow and NaN edge cases, bail and re-run), a `bail` mutant, and E6.

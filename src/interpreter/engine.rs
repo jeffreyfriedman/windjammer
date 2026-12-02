@@ -729,6 +729,8 @@ pub(crate) struct FastHits {
     pub(crate) stepinline: u64,
     /// Loop units that inline a pure helper call in expression position (`jit/inline_pure.rs`).
     pub(crate) inlinepure: u64,
+    /// Loop units whose pure-inline vector guard runs once per run of an invariant loop (`jit/hoist.rs::vec_guard`).
+    pub(crate) vbindhoist: u64,
     /// Loop units whose inlined step call binds an expression argument (`jit/inline_step.rs`).
     pub(crate) inlargexpr: u64,
     /// Loop units whose inlined step call binds a parameter the callee mutates (`jit/inline_step.rs`).

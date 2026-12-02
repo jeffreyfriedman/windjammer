@@ -114,3 +114,41 @@ function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` 
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
 switch on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
 `nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`.
+
+### Hoisted vector guard
+Inside a loop that cannot change the guarded vector, the guard of rule 3 runs once per run of the loop
+(`jit/hoist.rs::vec_guard`, `vbind_enter`; the same switch). Counter: `vbindhoist` (units with such a guard);
+`nofast-vbindhoist` keeps every guard per call.
+1. What the guard computes. `rt::vec_bind_ok` reads the caller's slot (`with_slot`, following a `Value::Ref`) and
+   answers from (a) the value the slot holds, (b) the body's element tag, (c) whether the body is empty and (d) for an
+   unpacked body, whether its first element is an untyped literal. It only reads (no `Rc::make_mut`, no view
+   cleared), so it is in `SAFE_CALLS` by that list's own definition (hoist.md 1.4): a loop that calls it can still
+   be versioned.
+2. When. Pass A (hoist.md 1.1) records, for every loop L (a statement loop, and now the unit's own loop, whose
+   preheader is the unit entry), the guarded slots (`LoopInfo::vbind`), whether any helper outside `SAFE_CALLS` is
+   called inside L (`unsafe_`: closure-run statements, `call_unit`, `push`, the storing helpers) and the slots of the
+   variables L defines (`defs`). The guard of `slot` is hoisted to L when `!unsafe_(L)` and `slot` is not in
+   `defs(L)` (`LoopInfo::guards`); the outermost such loop owns it. Facts only: no callee or variable name is
+   consulted. A loop body lowered twice in pass A (one callee inlined at two sites) keeps the union of both
+   lowerings' facts.
+3. Why the value cannot change within a run. (a) a new value in the slot is an assignment or a re-pointed reference:
+   a closure-run statement (unsafe), or a native def (in `defs`). (b) a retag happens only in the walker's call
+   binding (a closure-engine call: `run_stmt`, `call_unit`). (c) emptiness changes only through `push`, `pop`,
+   `clear`, `insert`, `remove`, `truncate` or assignment: helpers outside the list or closure-run statements. (d) a
+   native store writes payload bits only (a packed buffer keeps its tag and length; a struct row never needs
+   coercion); an element store into an unpacked body is `index_set` (unsafe).
+4. Form. At L's preheader a machine-code flag (a Cranelift variable, never a program value) is cleared; each guard
+   becomes "if the flag is clear: call `vec_bind_ok` (fallible, unchanged) and set it". The first guard of each run
+   is today's guard at today's place, so a failing check leaves at the same caller statement with the same state;
+   the later ones would compute the same answer (3). A loop that runs zero times checks nothing; every unit entry
+   and every new run of L checks again (`jit_inline_pure_hoist.wj` builds a fresh literal vector each outer round:
+   `vecretag` counts every round). The element read keeps its own bound check per call
+   (`jit_inline_pure_hoist_trap.wj`).
+5. Refused (the guard stays per call, `vbindhoist` 0): L replaces the vector (a closure-run assignment) or pushes to
+   it (`jit_inline_pure_hoist_refused.wj`), or calls any helper outside `SAFE_CALLS`; the slot is defined in L
+   (defence in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: after
+   a replacement by a fresh literal vector the guard no longer leaves, and since a float read of an untyped literal
+   gives the converted value, it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only, like `pureguard`.
+
+Pinned by `jit_inline_pure_hoist{,_trap,_refused}.wj` (walker parity as above) and
+`the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector`, `the_vbindhoist_gate_and_mutant_fire`.

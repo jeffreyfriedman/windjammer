@@ -24,7 +24,9 @@
 //!
 //! A pure helper call in expression position (stage S1, `jit/inline_pure.rs`) is inlined as its value: the
 //! `tests/engine_parity/jit_inline_pure_*.wj` programs must match the walker in the same way, the `inlinepure` counter
-//! fires exactly for the programs whose helper inlines, and its mutants change a program's output.
+//! fires exactly for the programs whose helper inlines, and its mutants change a program's output. Its vector guard
+//! runs once per run of a loop that cannot change the vector (`jit/hoist.rs::vec_guard`): the `vbindhoist` counter
+//! fires for `jit_inline_pure_hoist*.wj` and not for `jit_inline_pure_hoist_refused.wj`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -58,6 +60,9 @@ const PARITY: &[&str] = &[
     "jit_inline_pure_shadow.wj",
     "jit_inline_pure_coerce.wj",
     "jit_inline_pure_refused.wj",
+    "jit_inline_pure_hoist.wj",
+    "jit_inline_pure_hoist_trap.wj",
+    "jit_inline_pure_hoist_refused.wj",
 ];
 
 /// `WJ_JIT_LOOP_HOT=0`: every loop enters machine code on its first iteration.
@@ -423,4 +428,43 @@ fn every_pure_inline_mutant_changes_a_program() {
     }
     let r = run(&prog("jit_inline_pure_coerce.wj"), "resolved", true, HOT0, None, true);
     assert!(counter(&r.err, "vecretag") > 1, "the guard did not leave for a fresh literal vector:\n{}", r.err);
+}
+
+/// The hoisted vector guard: `vbindhoist` fires where a loop keeps the guarded vector invariant, never with the switch
+/// off, and not for loops that replace the vector or push to it (`jit_inline_pure_hoist_refused.wj`), whose helper
+/// still inlines with its per-call guard.
+#[test]
+fn the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector() {
+    for name in ["jit_inline_pure_hoist.wj", "jit_inline_pure_hoist_trap.wj", "jit_inline_pure_coerce.wj"] {
+        for hot in [None, HOT0] {
+            let r = run(&prog(name), "resolved", true, hot, None, true);
+            assert!(counter(&r.err, "vbindhoist") > 0, "{name} (hot {hot:?}): guard not hoisted:\n{}", r.err);
+            let off = run(&prog(name), "resolved", false, hot, None, true);
+            assert_eq!(counter(&off.err, "vbindhoist"), 0, "{name}: hoisted with the switch off");
+        }
+    }
+    for hot in [None, HOT0] {
+        let r = run(&prog("jit_inline_pure_hoist_refused.wj"), "resolved", true, hot, None, true);
+        assert_eq!(counter(&r.err, "vbindhoist"), 0, "a loop that changes the vector hoisted its guard:\n{}", r.err);
+        assert!(counter(&r.err, "inlinepure") > 0, "the refused program no longer inlines:\n{}", r.err);
+    }
+    // a fresh vector of untyped literals per round of the outer loop: the first check of each inner run still leaves
+    let r = run(&prog("jit_inline_pure_hoist.wj"), "resolved", true, HOT0, None, true);
+    assert!(counter(&r.err, "vecretag") >= 4, "the hoisted guard did not re-check per run:\n{}", r.err);
+}
+
+/// Firing gate and mutant of the hoisted guard (debug builds). `nofast-vbindhoist` keeps every guard per call.
+/// `vbindany` hoists regardless of the loop's facts: after a replacement by a fresh literal vector the guard no
+/// longer leaves for the walker's retag (the read gives the same value, so only `jitexit`/`vecretag` change).
+#[cfg(debug_assertions)]
+#[test]
+fn the_vbindhoist_gate_and_mutant_fire() {
+    let r = run(&prog("jit_inline_pure_hoist.wj"), "resolved", true, HOT0, Some("nofast-vbindhoist"), true);
+    assert_eq!(counter(&r.err, "vbindhoist"), 0, "nofast-vbindhoist: still hoisted");
+    let p = prog("jit_inline_pure_hoist_refused.wj");
+    let clean = run(&p, "resolved", true, HOT0, None, true);
+    let m = run(&p, "resolved", true, HOT0, Some("vbindany"), true);
+    assert!(counter(&m.err, "vbindhoist") > 0, "vbindany: nothing hoisted:\n{}", m.err);
+    assert_ne!(m.err, clean.err, "mutant `vbindany` survived");
+    assert!(counter(&m.err, "vecretag") < counter(&clean.err, "vecretag"), "vbindany: the guard still leaves");
 }

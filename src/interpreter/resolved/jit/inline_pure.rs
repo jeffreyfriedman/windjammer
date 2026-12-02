@@ -17,6 +17,7 @@
 //! vector is the one handle the walker may change at the call: it retags or rebuilds the vector when its FIRST
 //! element is an untyped literal (`expr.rs::retag_arg`, `coerce.rs::needs_coerce`), so every call checks that it is
 //! not (`rt::vec_bind_ok`); otherwise the unit leaves at the caller statement and the closure engine makes the call.
+//! Inside a loop that keeps the vector invariant the check runs once per run of the loop (`hoist.rs::vec_guard`).
 //!
 //! Exits. The callee has no statement that stores, so at any exit inside it nothing the program sees has changed
 //! since the caller statement began: the exit resumes AT THE CALLER STATEMENT (the statement path is the caller's),
@@ -29,7 +30,6 @@
 use super::kinds::Class;
 use super::lower::{Bind, Lo, Val, E};
 use super::lower_struct::Out;
-use super::rt;
 use crate::interpreter::engine::FuncDef;
 use crate::parser::{Expression, Pattern, Type};
 use std::rc::Rc;
@@ -81,8 +81,7 @@ impl Lo<'_, '_> {
         for (_, arg) in &bound {
             if let Arg::Handle(slot, Class::Vec(_)) = arg {
                 if !super::kinds::mutant(self.it, "pureguard") {
-                    let s = self.k(*slot as i64);
-                    self.call("vec_bind_ok", rt::vec_bind_ok as *const () as usize, &[s], false, true);
+                    self.vec_guard(*slot);
                 }
             }
         }
