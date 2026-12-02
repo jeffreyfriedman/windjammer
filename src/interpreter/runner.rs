@@ -45,6 +45,18 @@ fn host_env() -> Vec<(String, String)> {
     }
 }
 
+/// `WJ_DEBUG_FRAME_LIMIT=N` (debug builds only; release builds ignore it): the main thread's recursion is limited to
+/// `N` nested calls instead of stack bytes (a task spawned by the program keeps its byte limit). The byte limit makes
+/// the failing call depend on frame sizes, so on the engine and build; a frame count makes it the same everywhere, which
+/// a test of where recursion stops needs (`tests/interpreter_jit_inline_step_test.rs`). Read from the run's snapshot of
+/// the environment, like `env::vars`.
+fn frame_limit(env: &[(String, String)]) -> Option<usize> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    env.iter().find(|(k, _)| k == "WJ_DEBUG_FRAME_LIMIT").and_then(|(_, v)| v.trim().parse().ok())
+}
+
 pub fn entry_file(path: &Path) -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().unwrap_or_default();
     crate::module_system::project::resolve_run_target(Some(path), &cwd, None).map(|t| t.entry)
@@ -248,6 +260,9 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("interp-new");
         it.set_env_snapshot(host_env()); // host input, like `args`
         it.guard_stack();
+        if let Some(n) = frame_limit(&it.env_snapshot) {
+            (it.stack_guard, it.max_depth) = (None, n);
+        }
         it.hash_seed = opts.hash_seed;
         it.set_sched_seed(opts.sched_seed);
         it.set_deterministic_time(opts.deterministic_time);
@@ -337,8 +352,8 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         if it.jit_debug {
             let f = it.fast;
             eprintln!(
-                "[fast] inline {} mapget {} mapins {} packed {} unboxed {} fmt {} pushstr {} closureenv {} closurescope {} packedidx {} vecresolve {} pushfmt {} packedstore {} rowview {} matchval {} argcopy {} lenfast {} lencmp {} placeargs {} mapjit {} closurecreate {} closurecopy {} scalarpipe {} scalarbail {} mapleanget {} mapleanins {} packedread {} mapleantyped {} fnunit {} callunit {} rowhandoff {} rowpack {} hoisted {} hoistfail {} pushinl {} pushflush {} vecretag {} f32units {} nestview {} forwb {} forref {} f32cellround {} loopdefer {} stepinline {} forwbdirect {} inlinepure {} inlargexpr {} inlmutparam {} vbindhoist {} inlreturn {} ovfelide {}",
-                f.inline, f.mapget, f.mapins, f.packed, f.unboxed, f.fmt, f.pushstr, f.closureenv, f.closurescope, f.packedidx, f.vecresolve, f.pushfmt, f.packedstore, f.rowview, f.matchval, f.argcopy, f.lenfast, f.lencmp, f.placeargs, f.mapjit, f.closurecreate, f.closurecopy, f.scalarpipe, f.scalarbail, f.mapleanget, f.mapleanins, f.packedread, f.mapleantyped, f.fnunit, f.callunit, f.rowhandoff, f.rowpack, f.hoisted, f.hoistfail, f.pushinl, f.pushflush, f.vecretag, f.f32units, f.nestview, f.forwb, f.forref, f.f32cellround, f.loopdefer, f.stepinline, f.forwbdirect, f.inlinepure, f.inlargexpr, f.inlmutparam, f.vbindhoist, f.inlreturn, f.ovfelide
+                "[fast] inline {} mapget {} mapins {} packed {} unboxed {} fmt {} pushstr {} closureenv {} closurescope {} packedidx {} vecresolve {} pushfmt {} packedstore {} rowview {} matchval {} argcopy {} lenfast {} lencmp {} placeargs {} mapjit {} closurecreate {} closurecopy {} scalarpipe {} scalarbail {} mapleanget {} mapleanins {} packedread {} mapleantyped {} fnunit {} callunit {} rowhandoff {} rowpack {} hoisted {} hoistfail {} pushinl {} pushflush {} vecretag {} f32units {} nestview {} forwb {} forref {} f32cellround {} loopdefer {} stepinline {} forwbdirect {} inlinepure {} inlargexpr {} inlmutparam {} vbindhoist {} inlreturn {} ovfelide {} stackrefused {}",
+                f.inline, f.mapget, f.mapins, f.packed, f.unboxed, f.fmt, f.pushstr, f.closureenv, f.closurescope, f.packedidx, f.vecresolve, f.pushfmt, f.packedstore, f.rowview, f.matchval, f.argcopy, f.lenfast, f.lencmp, f.placeargs, f.mapjit, f.closurecreate, f.closurecopy, f.scalarpipe, f.scalarbail, f.mapleanget, f.mapleanins, f.packedread, f.mapleantyped, f.fnunit, f.callunit, f.rowhandoff, f.rowpack, f.hoisted, f.hoistfail, f.pushinl, f.pushflush, f.vecretag, f.f32units, f.nestview, f.forwb, f.forref, f.f32cellround, f.loopdefer, f.stepinline, f.forwbdirect, f.inlinepure, f.inlargexpr, f.inlmutparam, f.vbindhoist, f.inlreturn, f.ovfelide, f.stackrefused
             );
             eprintln!("{}", it.fallback.line());
         }
