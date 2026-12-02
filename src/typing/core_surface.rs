@@ -457,6 +457,21 @@ impl CoreSurface {
             && self.has(ITERATOR, method)
     }
 
+    /// Whether `Iterator::method` is declared to yield the items it is given (`skip`, `take`, `filter`, `rev`: it
+    /// returns `Iterator<T>` of the iterator's own `T`), so a chain of such adapters keeps its items' type.
+    pub fn adapter_preserves_item(&self, method: &str) -> bool {
+        self.get(ITERATOR, method).is_some_and(|e| {
+            !e.is_static
+                && e.method_generics.is_empty()
+                && e.type_generics.len() == 1
+                && e.ret.as_ref().and_then(head).is_some_and(|(name, args)| {
+                    name == ITERATOR
+                        && args.len() == 1
+                        && matches!(&args[0], Type::Generic(g) | Type::Custom(g) if *g == e.type_generics[0])
+                })
+        })
+    }
+
     /// [`Self::is_adapter_on_collection`] for a receiver given as a type.
     pub fn is_adapter_on_type(&self, receiver: &Type, method: &str) -> bool {
         surface_type_name(receiver).is_some_and(|name| self.is_adapter_on_collection(name, method))
