@@ -572,8 +572,9 @@ fn the_vbindhoist_gate_and_mutant_fire() {
     let hoisted = |r: &Run| counter(&r.err, "vbindhoist") > 0;
     mutant::killed("jit_inline_pure_hoist.wj", "nofast-vbindhoist", &|a| run(&p, "resolved", true, HOT0, a, true), ("a hoisted guard", &hoisted), &|_, m| !hoisted(m))
         .unwrap_or_else(|e| panic!("nofast-vbindhoist: still hoisted: {e}"));
-    // the mutant changes counters only, so the baseline must show the hoisting code live (`vbindhoist` fires on the
-    // n-body-like program) and the per-call guard on the program judged
+    // the mutant changes counters only (and none on `jit_inline_pure_hoist.wj`, whose loops all keep their vectors):
+    // the baselines show the hoisting code live (`vbindhoist` fires there) and, on the program judged, the per-call
+    // guard leaving for the walker's retag
     let r = run(&p, "resolved", true, HOT0, Arm::NONE, true);
     assert!(hoisted(&r), "jit_inline_pure_hoist.wj does not hoist a guard:\n{}", r.err);
     let p = prog("jit_inline_pure_hoist_refused.wj");
