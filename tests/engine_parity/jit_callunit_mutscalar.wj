@@ -1,10 +1,12 @@
 // A callee that changes an integer parameter (an inferred `&mut`): the caller's value goes to its slot before the
-// native call and comes back after it. The early `return` keeps the call native with `WJ_JIT_INLINE_STEP` too (a
-// callee with a `return` does not inline).
+// native call and comes back after it. The callee's own call keeps the call native with `WJ_JIT_INLINE_STEP` too (a
+// callee that calls does not inline).
+fn settle(v: Vec<int>) {
+    v[0] += 0
+}
+
 fn bump(v: Vec<int>, c: int) {
-    if c < 0 {
-        return
-    }
+    settle(v)
     let mut i = 0
     while i < v.len() {
         v[i] += c
