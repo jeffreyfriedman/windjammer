@@ -374,7 +374,7 @@ polarity = "positive"
 files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
 args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
 stdout_has = ["49500"]
-stderr_has = ["inlines a pure helper call", "inlinepure 1"]
+stderr_has = ["inlines a pure helper call", "inlinepure 1", "checks a pure helper's vector argument once per loop run", "vbindhoist 1"]
 
 [[case]]
 name = "run --jit-inline-step: a local closure that shadows a helper is not inlined"
