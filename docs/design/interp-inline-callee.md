@@ -437,6 +437,12 @@ Gates common to every stage:
 | **S6** | inline depth 2 (a stack of `InlineExit`s, materialised outermost first) | `jit_inline_depth2.wj` | `inlorder` | | G6 | |
 | **S7** (optional) | closure-run statements in **cold** branches of a callee: an unconditional exit with materialisation | `jit_inline_cold_print.wj` | | `inlineexit` per call under 1% on the corpus | | `inlineexit`/`inlinecall` above 1% on any game kernel |
 
+S1 as built (branch `perf-interp-s1`, behind `--jit-inline-step`): [interp-soundness/inline-step.md](interp-soundness/inline-step.md)
+"Pure helpers (S1)" holds the rules. The parity programs are `jit_inline_pure_{values,trap,shadow,coerce,refused}.wj`
+and the mutants are `pureshadow` (resolve by name), `pureguard` (skip the vector-argument coerce guard; debug counters only) and `puremut`
+(ignore parameter mutation). `inlpurebarrier` has no counterpart: the guard helper is a call the loop already treats
+as a hoisting barrier. Struct results stay refused (S4). vecpass falls from 2,182 to 107 marginal Ir/call.
+
 Separate track, M-pure: extend the int function compiler to `f64`/`bool` pure functions. The gates are its own
 parity program (`jit_pure_float_fn.wj`: overflow and NaN edge cases, bail and re-run), a `bail` mutant, and E6.
 

@@ -1,0 +1,55 @@
+// Helpers the pure inline refuses, each in a loop of its own: one changes its vector argument (a parameter the walker
+// passes as the caller's place), one is recursive (its inner call is not registered), one has a statement that is
+// not a `let`, one returns a struct. Each call stays a real call; the output must be the walker's.
+struct P {
+    x: int,
+    y: int,
+}
+
+fn grow(v: Vec<int>, k: int) -> int {
+    v.push(k)
+    v.len() as int
+}
+
+fn down(n: int) -> bool {
+    n <= 0 || down(n - 1)
+}
+
+fn bump(mut x: int) -> int {
+    x += 1
+    x
+}
+
+fn mk(a: int) -> P {
+    P { x: a, y: a + 1 }
+}
+
+fn main() {
+    let mut v: Vec<int> = []
+    let mut s = 0
+    let mut c = 0
+    while c < 1000 {
+        s += grow(v, c)
+        c += 1
+    }
+    let mut b = 0
+    c = 0
+    while c < 1000 {
+        if down(c % 4) {
+            b += 1
+        }
+        c += 1
+    }
+    c = 0
+    while c < 1000 {
+        s += bump(c)
+        c += 1
+    }
+    c = 0
+    while c < 1000 {
+        let p = mk(c)
+        s += p.y - p.x
+        c += 1
+    }
+    println("${s} ${b} ${v.len()}")
+}

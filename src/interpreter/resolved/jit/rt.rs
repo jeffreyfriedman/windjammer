@@ -818,6 +818,20 @@ pub(crate) unsafe extern "C" fn len(c: *mut Ctx, slot: i64) -> i64 {
     }
 }
 
+/// A pure-helper inline binds a vector parameter to the caller's slot (`inline_pure.rs`): fails (the unit leaves at the
+/// caller statement) when binding it in the walker could rebuild or retag the vector, that is when its first element
+/// needs a coercion (`coerce.rs::needs_coerce`). Reads only.
+pub(crate) unsafe extern "C" fn vec_bind_ok(c: *mut Ctx, slot: i64) -> i64 {
+    unsafe {
+        with_slot(c, slot, |v| {
+            peek(v, |v| match v {
+                Value::Vec(xs) if !xs.first_needs_coerce() => Some(0),
+                _ => None,
+            })
+        })
+    }
+}
+
 pub(crate) const OPS: [BinaryOp; 8] =
     [BinaryOp::Add, BinaryOp::Sub, BinaryOp::Mul, BinaryOp::Div, BinaryOp::Mod, BinaryOp::BitAnd, BinaryOp::BitOr, BinaryOp::BitXor];
 

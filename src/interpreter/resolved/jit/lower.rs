@@ -159,6 +159,8 @@ pub(crate) struct Plan {
     pub(crate) inlines: bool,
     /// The unit inlines a call statement (`WJ_JIT_INLINE_STEP`, the `stepinline` counter).
     pub(crate) stepinl: bool,
+    /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
+    pub(crate) pureinl: bool,
     /// The unit has f32 operations (the `f32units` counter).
     pub(crate) f32ops: bool,
     /// The unit uses a loaded f32 cell as known rounded (the `f32cellround` counter).
@@ -267,6 +269,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) exit_dirty: HashMap<usize, Variable>,
     /// A call statement was inlined (`Plan::stepinl`); one failed to (its statement must not run in the closures).
     pub(super) stepinl: bool,
+    /// A pure helper call was inlined (`Plan::pureinl`).
+    pub(super) pureinl: bool,
     pub(super) inl_failed: bool,
     /// This lowering may inline step calls (the switch is on and this is not the retry without them).
     pub(super) step_ok: bool,
@@ -413,6 +417,7 @@ fn lower_pass(
         inl: None,
         exit_dirty: HashMap::new(),
         stepinl: false,
+        pureinl: false,
         inl_failed: false,
         step_ok,
         pushfunnel: !it_fast_off && match root {
@@ -480,7 +485,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, pureinl: lo.pureinl, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
@@ -993,6 +998,9 @@ impl Lo<'_, '_> {
                 if type_.is_none() && self.struct_valued(value) {
                     self.let_struct(n.as_str(), value, slot)?;
                     return Some(false);
+                }
+                if type_.is_some() && self.it.jit_inline_step && matches!(value, Expression::Call { .. }) {
+                    return None; // refused below anyway: do not inline a pure helper call first (`inline_pure.rs`)
                 }
                 let mut v = self.expr(value)?;
                 if let Some(t) = type_ {

@@ -156,6 +156,17 @@ impl VecBody {
     /// vector is about to be coerced to (same values, new tags), as a NEW body. `None`: no element is an untyped
     /// literal of that family, a non-scalar or another width is present, or an integer literal does not fit `to`
     /// (the generic coercion then runs, and raises its range error). See `docs/design/interp-soundness/vecretag.md`.
+    /// `first_is(coerce::needs_coerce)` without building the first element of a packed body: a packed body's elements
+    /// all carry its width, so its first needs a coercion exactly when the width is the untyped literal's.
+    pub fn first_needs_coerce(&self) -> bool {
+        match self {
+            VecBody::Packed(Packed::Int(v, t), _) => *t == IntTy::Lit && !v.is_empty(),
+            VecBody::Packed(Packed::Float(v, t), _) => *t == FloatTy::Lit && !v.is_empty(),
+            VecBody::Packed(Packed::Bool(_), _) => false,
+            VecBody::Values(v) => v.first().is_some_and(super::coerce::needs_coerce),
+        }
+    }
+
     pub fn retagged(&self, to: Retag) -> Option<VecBody> {
         match (self, to) {
             (VecBody::Packed(Packed::Float(v, FloatTy::Lit), _), Retag::F64) => {
