@@ -1,0 +1,27 @@
+// A step call whose callee returns a value without declaring a return type: the walker evaluates the value (here it
+// fails), so the call is not inlined and the failure at the value is the walker's.
+fn tick(v: Vec<int>, k: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += k
+        i += 1
+    }
+    if k == 5 {
+        return v[k]
+    }
+    v[0] += 1
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..3 {
+        v.push(i)
+    }
+    println("start ${v[2]}")
+    let mut s = 0
+    while s < 8 {
+        tick(v, s)
+        s += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]}")
+}

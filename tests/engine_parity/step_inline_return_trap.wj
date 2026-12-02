@@ -1,0 +1,28 @@
+// A step call that returns early on some steps and traps before any store on a later one: the trap leaves machine
+// code at the call statement, and the program fails as in the walker (message, location, backtrace, locals).
+fn step(v: Vec<int>, k: int) {
+    let n = v.len()
+    if k % 3 == 0 {
+        return
+    }
+    let x = v[k % 7]
+    let mut i = 0
+    while i < n {
+        v[i] += x + k
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    for i in 0..4 {
+        v.push(i + 1)
+    }
+    println("start ${v[0]} ${v[3]}")
+    let mut s = 0
+    while s < 12 {
+        step(v, s)
+        s += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]} ${v[3]}")
+}

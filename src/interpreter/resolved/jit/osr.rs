@@ -259,6 +259,10 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.stepinline += 1;
                         debug(it, site, "inlines a step call (WJ_JIT_INLINE_STEP)");
                     }
+                    if u.plan.retinl {
+                        it.fast.inlreturn += 1;
+                        debug(it, site, "inlines a step call's early return (WJ_JIT_INLINE_STEP)");
+                    }
                     if u.plan.stmts.iter().any(|r| r.call.is_some()) {
                         debug(it, site, "calls a function unit natively (WJ_JIT_INLINE_STEP)");
                     }
