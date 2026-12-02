@@ -17,7 +17,7 @@ last_verified: 6d8565486439
 | 1 | struct identity by `same_name` (first element, row views) | no: the name is not load-bearing | none needed; **invariant recorded, no code change** ([note](interp-soundness/declared-type-guards.md)); pointer-only compare is a non-goal unless Ir shows it matters | done |
 | 2 | `Shape::nested_field` by field name | no: the walker also finds fields by name | none needed | none |
 | 3 | `boxed_ident` as "may hold a reference" | **yes**, for programs `wj check` rejects (W0004) but `wj run` runs | deopt a call whose unboxed parameter receives a reference | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
-| 4 | `loop_var_mutated` (syntactic) | no: walker and closure engine share the predicate | decide by the compiler's per-loop fact (iterate by `&mut` or not) | opus (compiler API) |
+| 4 | `loop_var_mutated` (syntactic) | no: walker and closure engine share the predicate | none left: ADR-0049 picks the writing loop by syntax (`for p in mut v`) and removed the scan | **retired** |
 | 5 | `read_boxed_raw` falls back to a lookup by name | **yes**, in programs `wj check` accepts | do not declare value-pattern names as locals | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
 | 6 | `as_iter` matches `type_name() == "Receiver"` | no engine divergence; the same code also overflows the stack on a non-iterable native | downcast instead of the name; error for a non-iterable native | **fixed** ([note](interp-soundness/declared-type-guards.md)) |
 
@@ -126,6 +126,11 @@ API is needed.
 the walker's stdout).
 
 ## 4. `loop_var_mutated` is syntactic
+
+**Status: retired by [ADR-0049](../adr/0049-for-loop-writes-and-copies.md).** A loop writes its elements only when
+it is spelled `for p in mut v`; a by-value loop that changes its variable is WJ0208. `loop_var_mutated`, its cache
+and the cache fix for call-graph cycles are gone; the cycle programs `tests/engine_parity/loop_mut_scc_order*.wj`
+stay as parity programs in the new spelling. The rest of this section is the analysis as it stood before.
 
 **Where.** `src/interpreter/analysis.rs:124`, used by the walker (`eval_stmt.rs:310`) and by the closure engine
 (`forloop.rs:87`). It is cached per loop body in `loop_mut_cache`.
