@@ -1,0 +1,44 @@
+// Step calls whose arguments are expressions. Each is evaluated in the caller's frame and binds its parameter by
+// value, coerced to the parameter's type. The callee's parameters `b` and `a` are the caller's locals `a` and `b`
+// crosswise, so an argument evaluated in the callee's frame would compute a different value.
+fn drift(v: Vec<float>, b: float, a: float, n: int) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] += b * 0.5 + a - n as float * 0.25
+        i += 1
+    }
+}
+
+fn half(x: float) -> float {
+    x * 0.5
+}
+
+fn nudge(v: Vec<float>, k: float) {
+    let mut i = 0
+    while i < v.len() {
+        v[i] = v[i] * 0.5 + k
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v: Vec<float> = Vec::new()
+    for i in 0..4 {
+        let x: float = i as float
+        v.push(x)
+    }
+    let a = 1.5
+    let b = 4.0
+    let mut s: int = 0
+    while s < 40 {
+        drift(v, a * 2.0, b, s)
+        s += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]} ${v[3]}")
+    let mut t: int = 0
+    while t < 30 {
+        nudge(v, half(b) + 0.125 * 2.0)
+        t += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]} ${v[3]}")
+}

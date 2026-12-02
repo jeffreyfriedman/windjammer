@@ -8,29 +8,38 @@
 //! it sees only its parameters and lets) against the callee's statement registry (`CompiledFn::unit_reg`).
 //!
 //! Which calls (all facts, no names): `osr::note_step_call` records a call statement in a loop whose callee is a
-//! plain module function (no return value, type parameters, decorators, `self`) with name parameters and name or
-//! literal arguments; the loop is then compiled on its first entry (the deferral rule: `OsrSite::prime`, so the
-//! callee never runs often enough in the closures to become a unit of its own). Here, an argument binds as follows:
-//! a vector, map or struct handle of the caller binds the parameter to the same slot (a parameter the callee
-//! mutates is the caller's place, one it does not is a shared read; for the latter a parameter type the walker
-//! would retag, `Vec<f64>` and the integer vectors, refuses); a struct local of the caller held as its fields binds
-//! the same fields when the callee mutates the parameter (its place; a copied one refuses); a scalar binds a fresh variable coerced to the parameter type, as
-//! the walker binds it (a scalar parameter the callee mutates refuses). Every statement of the body must lower to
-//! machine code: `return`, any call (recursion included) and statements the closures would run refuse (`run_stmt`
-//! refuses inside a frame). A refused inlining refuses the unit and `lower::lower` lowers it again without it.
+//! plain module function (no return value, type parameters, decorators, `self`) with name parameters and unlabelled
+//! arguments; the loop is then compiled on its first entry (the deferral rule: `OsrSite::prime`, so the callee never
+//! runs often enough in the closures to become a unit of its own). Here, an argument binds as the walker binds it
+//! (`call.rs::eval_args`, `place::arg`): a vector, map or struct handle of the caller binds the parameter to the same
+//! slot (a parameter the callee mutates is the caller's place, one it does not is a shared read; for the latter a
+//! parameter type the walker would retag, `Vec<f64>` and the integer vectors, refuses); a struct local of the caller
+//! held as its fields binds the same fields when the callee mutates the parameter (its place; a copied one refuses);
+//! a scalar local passed to a parameter the callee mutates is a place too: a frame variable starts as its value and
+//! type (the walker's reference is not coerced) and the caller's variable receives the parameter's last value after
+//! the callee's last statement (copy-in, copy-out; one local passed to two such parameters refuses); any other
+//! argument (a literal, a name, an expression) is a value: it is evaluated in the caller's frame before the callee's
+//! is pushed and binds a fresh variable coerced to the parameter type, which the callee may write. A field or index
+//! place passed to a mutated parameter and a struct value refuse. Expressions machine code lowers only read, so
+//! evaluating an argument commits nothing. Every statement of the body must lower to machine code: `return`, any
+//! call (recursion included) and statements the closures would run refuse (`run_stmt` refuses inside a frame). A
+//! refused inlining refuses the unit and `lower::lower` lowers it again without it.
 //!
 //! Resumption (the soundness argument). Machine code leaves an inlined call only through an exit: an exit inside
 //! the call resumes the closure engine AT THE CALL STATEMENT (its path is cut to the caller's), which runs the
 //! whole call again. That is exact while the call has not changed anything the program can see: its lets and
-//! scalar parameters are its own (discarded), and the caller's variables are not written by it (scalar parameters
-//! are copies; handles are written only through committed stores). A flag variable `dirty` (0 at the call's start)
+//! scalar parameters are its own (discarded), and the caller's variables are not written by it before its end
+//! (scalar parameters are frame variables, a place argument is written only by the copy-out after the last
+//! statement; handles are written only through committed stores). A flag variable `dirty` (0 at the call's start)
 //! is set after every statement that can commit (anything but a `let`, an assignment to a name of the frame, or a
 //! compound statement, whose own statements set it). An exit taken with `dirty` set does not resume: it raises a
 //! loud internal error (`Exit::poison`), since resuming inside the callee is stage 3. Mutants: `deferinl`,
-//! `inlshadow` (`osr.rs`), `inlparam`, `inlret`, `inldirty` (here and `lower.rs`).
+//! `inlshadow` (`osr.rs`), `inlparam`, `inlret`, `inldirty` (here and `lower.rs`); for the argument bindings
+//! `inlargscope`, `inlparamalias`, `inlnocopyout`, `inlaliasok`, `inlfieldplace`. Counters `inlargexpr`, `inlmutparam`.
 
 use super::kinds::Class;
-use super::lower::{Bind, Exit, Lo, E, S};
+use super::lower::{Bind, Exit, Lo, Val, E, S};
+use crate::interpreter::engine::Interpreter;
 use crate::interpreter::resolved::expr::vec_retag;
 use crate::parser::{Expression, Statement};
 use cranelift_codegen::ir::{types, InstBuilder};
@@ -54,7 +63,12 @@ enum Arg {
     Handle(usize, Class),
     /// A struct local of the caller held as its fields, for a parameter the callee mutates (its place).
     Struct(usize),
-    Scalar(E),
+    /// A value the walker passes by value, coerced to the parameter type; `true`: an expression other than a name or
+    /// a literal, evaluated in the caller's frame.
+    Scalar(E, bool),
+    /// A scalar local of the caller passed to a parameter the callee mutates: the walker passes its place
+    /// (`place::arg`, not coerced). Copied in, copied out after the callee's last statement.
+    Place(usize),
 }
 
 impl Lo<'_, '_> {
@@ -72,13 +86,16 @@ impl Lo<'_, '_> {
         };
         let mutated = self.it.param_mutation(&f);
         let mut args = Vec::new();
+        let (mut argexpr, mut mutparam) = (false, false);
         for (i, (p, (_, a))) in f.params.iter().zip(arguments.iter()).enumerate() {
             let m = mutated.get(i).copied().unwrap_or(false);
             let arg = match a {
                 Expression::Identifier { name, .. } => match self.lookup(name) {
                     Some(Bind::Handle(slot, c @ (Class::Vec(_) | Class::Map(_) | Class::Struct(_)))) if m || vec_retag(&p.type_).is_none() => Arg::Handle(*slot, c.clone()),
                     Some(Bind::Struct(sid)) if m => Arg::Struct(*sid),
-                    Some(Bind::Var(_)) if !m && !self.struct_valued(a) => Arg::Scalar(a),
+                    Some(Bind::Var(_)) if !m && !self.struct_valued(a) => Arg::Scalar(a, false),
+                    Some(Bind::Var(id)) if m && !self.it.fast_off("inlmutparam") => Arg::Place(*id),
+                    Some(Bind::Var(_)) if m => return self.not_inlined(s, "a mutated scalar parameter (nofast-inlmutparam)"),
                     b => {
                         let what = match b {
                             None => "not a local of the loop".to_string(),
@@ -89,10 +106,25 @@ impl Lo<'_, '_> {
                         return self.not_inlined(s, &format!("argument `{name}` (parameter mutated: {m}) is {what}"));
                     }
                 },
-                Expression::Literal { .. } if !m => Arg::Scalar(a),
-                _ => return self.not_inlined(s, "an argument binds as neither a handle, a mutated struct local nor a scalar copy"),
+                // a field or index place of a mutated parameter: the walker passes the place and the callee's writes
+                // reach it (a store to a handle, not modelled here; mutant `inlfieldplace` binds a copy)
+                _ if m && Interpreter::is_place_expr(a) && !self.it.mutant("inlfieldplace") => {
+                    return self.not_inlined(s, &format!("argument {} is a field or index place of a parameter the callee mutates", i + 1));
+                }
+                _ if self.struct_valued(a) => return self.not_inlined(s, &format!("argument {} is a struct value (a copy)", i + 1)),
+                _ if m && self.it.fast_off("inlmutparam") => return self.not_inlined(s, "a mutated scalar parameter (nofast-inlmutparam)"),
+                Expression::Literal { .. } => Arg::Scalar(a, false),
+                _ if self.it.fast_off("inlargexpr") => return self.not_inlined(s, "an expression argument (nofast-inlargexpr)"),
+                _ => Arg::Scalar(a, true),
             };
+            argexpr |= matches!(arg, Arg::Scalar(_, true));
+            mutparam |= m && matches!(arg, Arg::Scalar(..) | Arg::Place(_));
             args.push((p.name.as_str(), &p.type_, arg));
+        }
+        // two references to one local: a copy each would lose a write (mutant `inlaliasok`)
+        let places: Vec<usize> = args.iter().filter_map(|(_, _, a)| if let Arg::Place(id) = a { Some(*id) } else { None }).collect();
+        if places.iter().enumerate().any(|(k, id)| places[..k].contains(id)) && !self.it.mutant("inlaliasok") {
+            return self.not_inlined(s, "one local is passed to two parameters the callee mutates");
         }
         let list: &'static [S] = &f.body;
         if args.len() != f.params.len() || !list.iter().all(|s| callee.code(s).is_some() && crate::interpreter::resolved::osr::loc(s).is_some()) {
@@ -104,16 +136,36 @@ impl Lo<'_, '_> {
         }
         // code is emitted from here: a failure refuses the unit (`stmt_in` must not run the call in the closures)
         self.inl_failed = true;
+        // every argument is evaluated in the caller's frame, before the callee's is pushed (mutant `inlargscope`
+        // evaluates expression arguments inside the callee's frame, after the other parameters are bound)
+        let late_scope = self.it.mutant("inlargscope");
         let mut bound = Vec::new();
+        let mut late = Vec::new();
+        let mut outs = Vec::new();
         for (name, ty, arg) in args {
             let b = match arg {
                 Arg::Handle(slot, c) => Bind::Handle(slot, c),
                 Arg::Struct(sid) => Bind::Struct(sid),
-                Arg::Scalar(a) => {
+                Arg::Scalar(a, true) if late_scope => {
+                    late.push((name, ty, a));
+                    continue;
+                }
+                Arg::Scalar(a, _) => {
                     let Some(x) = self.coerce_param(a, ty) else { return Some(None) };
                     let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
                     self.def(id, x.v);
                     Bind::Var(id)
+                }
+                // mutant `inlparamalias`: the parameter is the caller's variable itself (an exit inside the callee
+                // then resumes at the call with the caller's variable already written)
+                Arg::Place(id) if self.it.mutant("inlparamalias") => Bind::Var(id),
+                Arg::Place(id) => {
+                    // the walker's reference is not coerced: the frame variable starts as the caller's value and type
+                    let (v, ty) = (self.b.use_var(self.vars[id].var), self.vars[id].ty);
+                    let p = self.new_var(super::lower::NO_SLOT, ty, true);
+                    self.def(p, v);
+                    outs.push((id, p));
+                    Bind::Var(p)
                 }
             };
             bound.push((name, b));
@@ -127,9 +179,18 @@ impl Lo<'_, '_> {
         for (n, b) in bound {
             self.bind(n, b);
         }
+        let late_ok = late.into_iter().all(|(n, ty, a)| match self.coerce_param(a, ty) {
+            Some(x) => {
+                let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
+                self.def(id, x.v);
+                self.bind(n, Bind::Var(id));
+                true
+            }
+            None => false,
+        });
         let saved = self.inl_reg.replace(callee);
         self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len() });
-        let r = self.statements(list);
+        let r = if late_ok { self.statements(list) } else { None };
         self.inl = None;
         self.inl_reg = saved;
         while self.scope_count() > base {
@@ -143,8 +204,20 @@ impl Lo<'_, '_> {
             self.inl_failed = true; // a statement inside may have consumed the flag: the call must not run in the closures
             return Some(None);
         };
+        // the end of the call: each place argument receives its parameter's last value, as the walker's writes
+        // through the reference left it (mutant `inlnocopyout` drops this)
+        if !ended && !self.it.mutant("inlnocopyout") {
+            for (id, p) in outs {
+                let v = Val::of(self.b.use_var(self.vars[p].var), self.vars[p].ty);
+                if self.set_var(id, v).is_none() {
+                    return Some(None); // `inl_failed` is still set: the unit is lowered again without inlining
+                }
+            }
+        }
         self.inl_failed = false;
         self.stepinl = true;
+        self.argexpr |= argexpr;
+        self.mutparam |= mutparam;
         Some(Some(ended))
     }
 
