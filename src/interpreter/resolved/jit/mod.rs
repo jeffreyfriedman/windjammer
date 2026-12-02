@@ -32,6 +32,7 @@ mod inline_step;
 mod inline_pure;
 mod ovf_elide;
 mod bounds_elide;
+mod shadow;
 pub(crate) mod osr;
 mod rt;
 mod rows;
