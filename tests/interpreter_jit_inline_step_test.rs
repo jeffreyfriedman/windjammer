@@ -454,8 +454,8 @@ fn the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector() {
 }
 
 /// Firing gate and mutant of the hoisted guard (debug builds). `nofast-vbindhoist` keeps every guard per call.
-/// `vbindany` hoists regardless of the loop's facts: after a replacement by a fresh literal vector the guard no
-/// longer leaves for the walker's retag (the read gives the same value, so only `jitexit`/`vecretag` change).
+/// `vbindany` hoists regardless of the loop's facts: after an untyped literal is pushed to an empty vector mid-run the
+/// guard no longer leaves for the walker's retag (the read gives the same value, so only `jitexit`/`vecretag` change).
 #[cfg(debug_assertions)]
 #[test]
 fn the_vbindhoist_gate_and_mutant_fire() {
