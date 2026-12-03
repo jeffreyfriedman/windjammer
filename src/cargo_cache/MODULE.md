@@ -23,6 +23,8 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 - `evict` (size budget, `WJ_CACHE_MAX_GIB`): evicts only at the granularity cargo can rebuild: a whole `incremental/<session>` directory, or a whole unit (`.fingerprint/<name>-<hash>`, `build/<name>-<hash>` and every `deps/` file with that hash, removed together), least recently used first. It never deletes a single file from `build/` or `deps/` (that leaves cargo's fingerprints saying "fresh" over missing `bindgen.rs`, rlibs, linker inputs). It sweeps only a tree carrying the `.wj-cache-root` marker, which wj writes into the trees it creates (`cargo-target/shared`, `verify`); a compiler's own `debug/` / `release/` and any directory wj did not create have none and are never touched. A tree over budget that cannot be evicted safely gives one warning line. Gate: tests/cargo_cache_evict_test.rs.
 
+- `build_profile::own_bin_names`: the `[[bin]]` names of a run work directory carry its identity, because the version above separates build units but not the final executable path (`<profile>/<bin name>`). `wj build` keeps its documented names and holds `hold_final_executables` until it has copied the executable. Gate: tests/run_exe_identity_test.rs.
+
 - `entries`: directories of content-addressed `<key>.json` entries shared by checkouts (`analysis/`, `verdicts/`). Writers hold the directory's shared lock; `wj cache prune` skips a held directory and drops entries older than 30 days. Gate: tests/shared_analysis_cache_test.rs.
 
 ## Entry points

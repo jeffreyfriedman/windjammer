@@ -82,6 +82,7 @@ pub(crate) fn write_cargo_toml(
     lib_or_bin_section: &str,
     config: &crate::compiler_config::CompilerConfig,
 ) -> Result<()> {
+    let lib_or_bin_section = crate::cargo_cache::build_profile::own_bin_names(output_dir, lib_or_bin_section);
     let (wj_config, wj_dir) = find_wj_config_with_dir(source_dir);
 
     let runtime_path = find_windjammer_runtime_path_with(config.runtime_path.as_deref());
