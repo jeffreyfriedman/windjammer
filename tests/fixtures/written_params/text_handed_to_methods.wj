@@ -1,0 +1,27 @@
+struct C { n: int }
+impl C {
+    fn o(self, s: string) { s = s + "o" }
+    fn twice(self, s: string) {
+        for i in 0..2 {
+            self.o(s)
+        }
+    }
+}
+fn both(s: string, c: C) {
+    c.twice(s)
+    if s.len() > 0 {
+        c.o(s)
+    }
+}
+fn read_first(s: string, c: C) -> int {
+    let k = s.len()
+    c.o(s)
+    k as int
+}
+fn main() {
+    let c = C { n: 1 }
+    let mut s = "a"
+    both(s, c)
+    let k = read_first(s, c)
+    println("${s} ${k}")
+}
