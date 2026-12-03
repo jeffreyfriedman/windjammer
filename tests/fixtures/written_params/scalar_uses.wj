@@ -1,0 +1,75 @@
+fn look(x: int) -> int { x + 100 }
+fn arms(x: int) -> int {
+    x += 1
+    match x {
+        2 => x * 10,
+        _ => 0 - x,
+    }
+}
+fn early(x: int) -> bool {
+    x += 1
+    if x > 1 { return x < 5 }
+    false
+}
+fn casts(x: int, f: f32) -> f64 {
+    x += 1
+    f = f * 2.0
+    x as f64 + f as f64
+}
+fn sum(x: int, v: Vec<int>) -> int {
+    x = x + 1
+    v.push(x + 1)
+    let t = x + 1
+    let y = x
+    let mut z = 0
+    z = x
+    v[0] + t + y + z
+}
+fn gcd(a: int, b: int) -> int {
+    while b != 0 {
+        let t = b
+        b = a % b
+        a = t
+    }
+    a.abs()
+}
+fn flip(b: bool) -> string {
+    b = !b
+    "is ${b}"
+}
+fn reads(x: int) -> int {
+    x += 1
+    let v = [7, 8, 9]
+    for i in 0..x { println("turn ${i}") }
+    println("${look(x)} ${v[x]} ${x.min(9)} ${9.min(x)}")
+    look(x)
+}
+fn some(x: int) -> Option<int> {
+    x += 1
+    Some(x + 1)
+}
+fn main() {
+    let mut a = 1
+    let m = arms(a)
+    println("${a} ${m}")
+    let e = early(a)
+    println("${a} ${e}")
+    let mut f: f32 = 1.5
+    let c = casts(a, f)
+    println("${a} ${f} ${c}")
+    let mut v = [1]
+    let s = sum(a, v)
+    println("${a} ${s} ${v[1]}")
+    let mut g = 12
+    let mut h = 18
+    let d = gcd(g, h)
+    println("${g} ${h} ${d} ${gcd(21, 14)}")
+    let mut b = true
+    let n = flip(b)
+    println("${b} ${n}")
+    a = 1
+    let r = reads(a)
+    println("${a} ${r}")
+    let o = some(a)
+    println("${a} ${o ?? 0}")
+}

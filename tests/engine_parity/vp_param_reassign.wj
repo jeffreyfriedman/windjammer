@@ -1,7 +1,5 @@
-// Value position: a parameter the body reassigns whole (`slot = twice(slot)`) is passed the way the
-// compiled code passes it. Code generation takes some such parameters by value (one also passed on to an
-// owned formal, one returned) and others by `&mut` (`slot = slot + 1`), so the caller's variable changes
-// exactly when it does in the compiled program. A compound assignment and a field write are `&mut` in both.
+// SPEC-OWN-004: a number parameter the body writes is the caller's variable, whatever the write is (a compound
+// assignment, `slot = slot + 1`, `slot = twice(slot)`) and whatever the body computes from it or whom it passes it to for reading. A field write of a struct parameter is the caller's too.
 struct P {
     n: int,
 }
@@ -22,18 +20,16 @@ fn c_compound(slot: int) {
     slot += 1
 }
 
-
-
-
 fn g_field(p: P) {
     p.n = 7
 }
 
 
 
+// Returning `slot` itself would be WJ0211: the caller's variable cannot also be given away.
 fn j_read_after(slot: int) -> int {
     slot = slot * 3
-    slot
+    slot + 1
 }
 
 impl P {

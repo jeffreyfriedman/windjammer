@@ -1,0 +1,12 @@
+// expect: WJ0211
+fn next(n: int) -> int {
+    n += 1
+//~@5+1 ERROR WJ0211 parameter `n` is changed and also returned
+    n
+}
+
+fn main() {
+    let mut a = 1
+    println("${next(a)}")
+    println("${a}")
+}

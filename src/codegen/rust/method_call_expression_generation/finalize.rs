@@ -156,10 +156,7 @@ impl<'ast> CodeGenerator<'ast> {
                             // `&mut csr` → `&&mut DenseCsr` (P3.681 method passthrough).
                             // Peel IR MutBorrow that prefixed despite MutRef actual.
                             if self.identifier_already_mut_ref(name) {
-                                if let Some(bare) = arg_str.strip_prefix("&mut ") {
-                                    return bare.to_string();
-                                }
-                                return arg_str;
+                                return self.bare_mut_ref_arg(arg_expr, arg_str);
                             }
                             return self.mut_place_arg(name, arg_str);
                         }

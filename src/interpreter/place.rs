@@ -228,6 +228,25 @@ impl Interpreter {
         }
     }
 
+    /// Is the argument `e` (a place expression) rooted in a `const`? A constant is a value: the callee writes a
+    /// temporary. `is_local`: the name is a variable in scope, which shadows the constant.
+    pub(crate) fn is_const_rooted(&self, module: usize, e: &Expression<'static>, is_local: &dyn Fn(&str) -> bool) -> bool {
+        match e {
+            Expression::Identifier { name, .. } => {
+                let mut m = Some(module);
+                while let Some(i) = m {
+                    if self.modules[i].consts.contains_key(name.as_str()) {
+                        return self.modules[i].const_values.contains(name.as_str()) && !is_local(name);
+                    }
+                    m = self.modules[i].fallback;
+                }
+                false
+            }
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => self.is_const_rooted(module, object, is_local),
+            _ => false,
+        }
+    }
+
     /// The place a writing loop (`for p in mut v`, ADR-0049) writes: the operand of the `&mut` the parser records.
     pub(crate) fn writing_loop_place(iterable: &'static Expression<'static>) -> Option<&'static Expression<'static>> {
         match iterable {

@@ -1,0 +1,8 @@
+fn f(s: string) {
+    s = s + "!"
+}
+fn main() {
+    let mut b = "a"
+    f(b)
+    println("${b}")
+}

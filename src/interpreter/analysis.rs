@@ -101,12 +101,16 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
     for p in f.params.iter().filter(|p| p.name != "self") {
         let by_type = matches!(p.type_, Type::MutableReference(_));
         let name = p.name.as_str();
-        // only reassigned whole (`slot = f(slot)`): the compiler takes some such parameters by value
-        // (one it also passes on or returns), so its own decision answers (test-only mutant `paramassign`,
-        // debug builds: always `&mut`)
+        // only reassigned whole (`slot = f(slot)`): a scalar is the caller's, by the analyzer's own predicate; the compiler
+        // takes some other such parameters by value, so its own decision answers (test-only mutant `paramassign`,
+        // debug builds: a reassigned scalar is the callee's copy)
         let mutated = set.contains(name)
             || (set.rebound.contains(name)
-                && ((cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("paramassign")) || it.compiled_mut_ref(f, name).unwrap_or(true)));
+                && if crate::analyzer::written_params::is_shared_scalar_formal(p) {
+                    !(cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("paramassign"))
+                } else {
+                    it.compiled_mut_ref(f, name).unwrap_or(true)
+                });
         // a `mut` parameter is an owned local copy (Rust: by value); only inferred `&mut` writes through
         out.push(by_type || (!p.is_mutable && mutated));
     }
