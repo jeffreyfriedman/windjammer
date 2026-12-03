@@ -21,9 +21,14 @@ pub fn compiler_key() -> Option<String> {
 /// Variable naming the shared cache root (cargo targets, analysis entries, manifest-less metadata).
 pub const CACHE_ROOT_ENV: &str = "WJ_CARGO_TARGET_ROOT";
 
-/// The process environment as a lookup: the one place this module reads it.
+/// The process environment as a lookup.
 fn env_lookup(key: &str) -> Option<String> {
-    std::env::var(key).ok()
+    env_value(key)?.into_string().ok()
+}
+
+/// The one place this module reads the environment. A variable of the host, uninterpreted: what a program `wj` starts inherits (its library search path).
+pub fn env_value(key: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(key)
 }
 
 /// A switch read from the environment: set to anything but empty or `0` (the linter's `WJ_RUN_LINTS_WARN`).

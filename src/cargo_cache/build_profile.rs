@@ -26,6 +26,16 @@ pub fn executables_from_cargo_json(stdout: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Held from a `cargo build` in the shared tree until its executables are copied out by `publish_executables`: the final
+/// path of a `wj build` executable is its package name, which another build's program may also have. Builds in one
+/// profile already wait for each other on cargo's own lock, so this costs no parallelism.
+#[must_use = "the final executables are held only while this value lives"]
+pub fn hold_final_executables() -> Option<std::fs::File> {
+    let file = std::fs::File::create(super::shared_target_dir().join(".wj-publish.lock")).ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 /// Copy built executables to `<output_dir>/target/<profile>/` (the documented location), skipping
 /// copies whose bytes are already identical so unchanged builds touch nothing.
 pub fn publish_executables(output_dir: &Path, release: bool, exes: &[PathBuf]) -> std::io::Result<()> {
@@ -87,6 +97,44 @@ pub fn run_workdir(source: &Path) -> PathBuf {
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join(".used"), b""); // refreshes mtime for age-based pruning
     dir
+}
+
+/// The identity of the run work directory `dir` (its own name under `<cache>/run`); `None` for any other directory.
+fn run_workdir_id(dir: &Path) -> Option<String> {
+    let canon = |p: &Path| std::fs::canonicalize(p).ok();
+    let dir = canon(dir)?;
+    (dir.parent()? == canon(&super::cache_root().join("run"))?).then(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()))?
+}
+
+/// What a run work directory appends to the name of its executables (`_` and not `-`: eviction reads `-<hash>` as a
+/// cargo unit's hash).
+fn own_bin_suffix(dir: &Path) -> Option<String> {
+    run_workdir_id(dir).map(|id| format!("_wj{id}"))
+}
+
+/// The target sections of a generated manifest, with each `[[bin]]` named after the run work directory it is written
+/// to: all programs share one target tree, whose final executable path is `<profile>/<bin name>`, so equal names would
+/// let one program's build replace another's executable. Unchanged for any other directory (`wj build`).
+pub fn own_bin_names(output_dir: &Path, sections: &str) -> String {
+    let Some(suffix) = own_bin_suffix(output_dir) else { return sections.to_string() };
+    let mut out = String::with_capacity(sections.len() + suffix.len());
+    let mut in_bin = false;
+    for line in sections.split_inclusive('\n') {
+        if line.starts_with('[') {
+            in_bin = line.trim_end() == "[[bin]]";
+        }
+        match line.trim_end().strip_prefix("name = \"").and_then(|l| l.strip_suffix('"')) {
+            Some(name) if in_bin => out.push_str(&format!("name = \"{name}{suffix}\"\n")),
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// The program's own name, given the cargo target name it was built under in `workdir` (undoes `own_bin_names`).
+pub fn program_name(workdir: &Path, target: &str) -> String {
+    let own = own_bin_suffix(workdir).and_then(|s| target.strip_suffix(&s).map(str::to_string));
+    own.unwrap_or_else(|| target.to_string())
 }
 
 #[cfg(test)]

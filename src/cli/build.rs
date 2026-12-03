@@ -224,6 +224,7 @@ pub fn execute(
                 crate::cargo_cache::build_profile::apply_fast_dev_env(&mut cargo);
             }
             let _tree = crate::cargo_cache::configure_cargo_command(&mut cargo, crate::cargo_cache::TargetKind::Shared);
+            let published = crate::cargo_cache::build_profile::hold_final_executables();
             let cargo_status = cargo
                 .current_dir(output_dir)
                 .stdout(std::process::Stdio::piped())
@@ -239,6 +240,7 @@ pub fn execute(
                     }
                     Ok(out.status)
                 });
+            drop(published);
             match cargo_status {
                 Ok(status) if status.success() => {
                     println!("{} Cargo build complete!", "✅".green().bold());
