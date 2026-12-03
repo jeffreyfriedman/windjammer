@@ -1,0 +1,14 @@
+// expect: WJ0212
+struct P { n: int }
+
+fn add(p: P) {
+    p.n += 1
+}
+
+fn main() {
+    let mut a = P { n: 1 }
+//~@13+3 ERROR WJ0212 `add` changes its parameter `p`, so it cannot be used as a value
+    let f = add
+    f(a)
+    println("${a.n}")
+}
