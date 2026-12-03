@@ -45,7 +45,7 @@ fn fixtures() -> Vec<PathBuf> {
 #[test]
 fn every_engine_writes_the_callers_value() {
     let programs = fixtures();
-    assert!(programs.len() >= 11, "only {} programs", programs.len());
+    assert!(programs.len() >= 20, "only {} programs", programs.len());
     let mut bad = Vec::new();
     for p in &programs {
         let want = std::fs::read_to_string(p.with_extension("out")).unwrap();
@@ -236,6 +236,7 @@ fn a_changed_parameter_that_stays_is_allowed() {
         ("change_method", "impl C {\n    fn mark(self, s: string) {\n        s.push_str(\"#\")\n    }\n    fn own(s: string) {\n        s.push_str(\"+\")\n    }\n    fn f(self, s: string) {\n        s.push_str(\"!\")\n        self.mark(s)\n        C.own(s)\n    }\n}", "c.f(a)", "a!#+ 1 1 t 4 1 true 1.5"),
         ("change_recursive", "struct Tree { v: Vec<int> }\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn fwd(t: Tree, k: int) {\n    grow(t, k)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 5 true 1.5"),
         ("change_forwarded", "struct Tree { v: Vec<int> }\nfn fwd(t: Tree, k: int) {\n    t.v.push(9)\n    grow(t, k)\n}\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 6 true 1.5"),
+        ("change_forwarded_then", "struct Tree { v: Vec<int> }\nfn fwd(t: Tree, k: int) {\n    t.v.push(9)\n    grow(t, k)\n}\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 6 true 1.5"),
         ("passed_again", "impl C {\n    fn mark(self, s: string) {\n        s.push_str(\"#\")\n    }\n    fn f(self, s: string) {\n        s.push_str(\"!\")\n        self.mark(s)\n        g(s)\n        bang(s)\n        bang(s)\n    }\n}\nfn g(s: string) {\n    s = s + \"x\"\n    bang(s)\n    if s.len() > 0 {\n        bang(s)\n    }\n}", "c.f(a)", "a!#x???? 1 1 t 8 1 true 1.5"),
         ("read_closure", "fn f(s: string) -> int {\n    s.push_str(\"!\")\n    let g = |k: int| k + s.len() as int\n    g(1)\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
         ("map_key", "use std::collections::HashMap\nfn f(s: string, m: HashMap<string, int>) -> bool {\n    s.push_str(\"!\")\n    m.contains_key(s)\n}", "let m: HashMap<string, int> = HashMap::new()\n    let r = f(a, m)", "a! 1 1 t 2 1 true 1.5"),

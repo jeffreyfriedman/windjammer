@@ -384,8 +384,6 @@ impl<'ast> Analyzer<'ast> {
             // the common pattern of passing a &mut parameter to both mutating and read-only functions.
             inferred_mode = Some(match (inferred_mode, ownership) {
                 (None, mode) => mode,
-                // a reader takes a copy of a number or a bool; the writer's change is still the caller's
-                (Some(OwnershipMode::MutBorrowed), _) | (_, OwnershipMode::MutBorrowed) if crate::type_classification::is_copy_pass_by_value_formal(param_type) => OwnershipMode::MutBorrowed,
                 (Some(OwnershipMode::Owned), _) | (_, OwnershipMode::Owned) => OwnershipMode::Owned,
                 (Some(OwnershipMode::MutBorrowed), _) | (_, OwnershipMode::MutBorrowed) => {
                     OwnershipMode::MutBorrowed

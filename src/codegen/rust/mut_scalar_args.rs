@@ -101,7 +101,7 @@ impl<'ast> CodeGenerator<'ast> {
         let place = emitted.trim_start_matches("&mut ").trim_start_matches('&');
         match expr {
             // an earlier pass may have copied it for an owned slot
-            Expression::Identifier { name, .. } if place == format!("{name}.clone()") || place == format!("{name}.to_string()") => name.clone(),
+            Expression::Identifier { name, .. } if place == format!("{name}.to_string()") => name.clone(),
             _ => self.peel_mut_scalar_read(expr, place.to_string()),
         }
     }
