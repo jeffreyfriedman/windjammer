@@ -109,14 +109,14 @@ pub fn execute(path: Option<&Path>, bin: Option<&str>, args: &[String], no_lint:
             return if interp_code != 0 { interp_code } else { 1 };
         }
     };
-    let (workdir, failed) = match crate::cli::run::build_native(&input, "rust", false, out) {
+    let native = match crate::cli::run::build_native(&input, "rust", false, out) {
         Ok(r) => r,
         Err(e) => {
             say(&format!("the compiled build could not run: {e:#}"));
             return if interp_code != 0 { interp_code } else { 1 };
         }
     };
-    if failed.is_some() {
+    if matches!(native, crate::cli::run::Native::Failed(_)) {
         // a recorded rejection is rustc's verdict on this content; any other failure (a toolchain, a fetch) is no verdict
         let rejected = matches!(crate::cli::verdict::lookup(&input).map(|v| v.outcome), Some(crate::cli::verdict::Outcome::Rejected { .. }));
         if rejected {
@@ -135,7 +135,11 @@ pub fn execute(path: Option<&Path>, bin: Option<&str>, args: &[String], no_lint:
         return interp_code;
     }
     let _tree = crate::cargo_cache::active::hold(crate::cargo_cache::TargetKind::Shared);
-    let mut compiled = crate::cli::run::compiled_command(&workdir, false, args);
+    let crate::cli::run::Native::Built(program) = native else {
+        say("compiled build OK; it made no program to run");
+        return interp_code;
+    };
+    let mut compiled = program.command(args);
     compiled.stdout(Stdio::piped()).stderr(Stdio::piped());
     let out = match run_with_stdin(compiled, stdin.as_deref()) {
         Ok(o) => o,
