@@ -573,6 +573,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0212".to_string(),
+            title: "Function that changes its parameter used as a value".to_string(),
+            explanation: "A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it. Changing a parameter changes the caller's variable (SPEC-OWN-004), and a call through a value has no variable of the caller to change, so the change would be lost. Call the function directly with the caller's variable, or make it return the new value. A function that changes nothing of its caller's, or works on a copy (`mut p`, `let mut p = p`), is a value like any other, and the items of `iter_mut()` can be changed in a closure.".to_string(),
+            causes: vec!["`let f = add` where `fn add(p: P) { p.n += 1 }`: `f(a)` could not change `a`.".to_string()],
+            solutions: vec!["Call the function directly with the caller's variable".to_string(), "Make the function return the new value".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).
