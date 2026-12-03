@@ -1,7 +1,7 @@
 //! The mode of a scalar or string parameter the body writes: one decision for the signature, the IR, code generation,
 //! the interpreter and the mutability check.
 
-use super::{Analyzer, OwnershipMode, SignatureRegistry};
+use super::{AnalyzedFunction, Analyzer, OwnershipMode, SignatureRegistry};
 use crate::parser::{FunctionDecl, Parameter, Type};
 use crate::type_classification::is_copy_pass_by_value_formal;
 use std::collections::{HashMap, HashSet};
@@ -16,16 +16,25 @@ pub fn is_shared_scalar_formal(param: &Parameter<'_>) -> bool {
         && is_copy_pass_by_value_formal(&param.type_)
 }
 
+fn is_text_formal(param: &Parameter<'_>) -> bool {
+    let text = matches!(param.type_, Type::String) || matches!(&param.type_, Type::Custom(n) if n == "string");
+    text && !param.is_mutable && param.pattern.is_none()
+}
+
 /// A formal whose written mode is `&mut` whatever else the body does: a number (those uses read a copy), or a string
 /// (moving a changed one out is refused: WJ0211).
 pub fn is_written_through_formal(param: &Parameter<'_>) -> bool {
-    let text = matches!(param.type_, Type::String) || matches!(&param.type_, Type::Custom(n) if n == "string");
-    is_shared_scalar_formal(param) || text && !param.is_mutable && param.pattern.is_none()
+    is_shared_scalar_formal(param) || is_text_formal(param)
+}
+
+/// The signature keeps the mode the body's writes decided.
+pub(super) fn writes_through(func: &AnalyzedFunction<'_>, param: &Parameter<'_>) -> bool {
+    is_written_through_formal(param) && func.inferred_ownership.get(&param.name) == Some(&OwnershipMode::MutBorrowed)
 }
 
 impl<'ast> Analyzer<'ast> {
-    /// The last word on written parameters. An earlier pass makes any `name + ..` an owned use,
-    /// whatever the type; reading an operand asks nothing of the mode.
+    /// The last word on written strings. An earlier pass makes any `name + ..` an owned use; reading an operand asks
+    /// nothing of the mode.
     pub(super) fn settle_written_params(
         &self,
         func: &FunctionDecl<'ast>,
@@ -35,16 +44,11 @@ impl<'ast> Analyzer<'ast> {
     ) {
         for param in &func.parameters {
             // a changed string that is also returned is refused (WJ0211); its mode stays the solver's
-            if returned.contains(&param.name) && !is_shared_scalar_formal(param) {
+            if !is_text_formal(param) || returned.contains(&param.name) {
                 continue;
             }
             let live = Self::param_live_body(&param.name, &func.body);
-            if !is_written_through_formal(param) {
-                continue;
-            }
-            let written = self.is_mutated(&param.name, &live, registry, Some(&param.type_))
-                || is_shared_scalar_formal(param) && self.infer_passthrough_ownership(&param.name, &param.type_, &live, registry, &func.name, func) == Some(OwnershipMode::MutBorrowed);
-            if written {
+            if self.is_mutated(&param.name, &live, registry, Some(&param.type_)) {
                 modes.insert(param.name.clone(), OwnershipMode::MutBorrowed);
             }
         }
