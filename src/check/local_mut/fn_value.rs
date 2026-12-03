@@ -294,9 +294,10 @@ const NOTE: &str = "changing a parameter changes the caller's variable (SPEC-OWN
 
 fn function_diagnostic(function: &str, changed: &str, at: Span) -> Diagnostic {
     let what = if changed == "self" { "its receiver".to_string() } else { format!("its parameter `{changed}`") };
+    let copy = if changed == "self" { String::new() } else { format!(" (`mut {changed}` works on a copy)") };
     let d = Diagnostic::error(CODE, format!("`{function}` changes {what}, so it cannot be used as a value"))
         .at(at.with_label("used as a value here: the change would be lost"))
-        .with_help(format!("call `{function}` directly with the caller's variable, or make it return the new value"));
+        .with_help(format!("call `{function}` directly with the caller's variable, or make it return the new value{copy}"));
     d.with_note(NOTE)
 }
 
