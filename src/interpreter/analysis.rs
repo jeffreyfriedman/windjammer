@@ -9,11 +9,13 @@ use crate::parser::{EnumPatternBinding, Expression, Pattern, Statement, Type, Un
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Names the body mutates (`all`), and names it only reassigns whole with `=` (`rebound`).
+/// Names the body mutates (`all`), names it only reassigns whole with `=` (`rebound`), and names it passes to a method
+/// some but not every user type's version of which mutates (`asked`).
 #[derive(Default)]
 struct Muts {
     all: HashSet<&'static str>,
     rebound: HashSet<&'static str>,
+    asked: HashSet<&'static str>,
 }
 
 impl Muts {
@@ -110,7 +112,8 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
                     !(cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("paramassign"))
                 } else {
                     it.compiled_mut_ref(f, name).unwrap_or(true)
-                });
+                })
+            || set.asked.contains(name) && it.compiled_mut_ref(f, name).unwrap_or(true);
         // a `mut` parameter is an owned local copy (Rust: by value); only inferred `&mut` writes through
         out.push(by_type || (!p.is_mutable && mutated));
     }
@@ -273,6 +276,20 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
             scan_expr(it, module, object, out);
             for (_, a) in arguments {
                 scan_expr(it, module, a, out);
+            }
+            if arguments.iter().any(|(_, a)| root(a).is_some()) {
+                let cands: Vec<Rc<FuncDef>> = it.methods.iter().filter(|((_, m), _)| m == method).map(|(_, f)| f.clone()).collect();
+                let writes: Vec<Rc<Vec<bool>>> = cands.iter().map(|g| it.param_mutation(g)).collect();
+                for (i, (_, a)) in arguments.iter().enumerate() {
+                    let writers = writes.iter().filter(|w| w.get(i) == Some(&true)).count();
+                    if let Some(r) = root(a).filter(|_| writers > 0) {
+                        if writers == writes.len() {
+                            out.insert(r);
+                        } else {
+                            out.asked.insert(r);
+                        }
+                    }
+                }
             }
             if let Some(r) = root(object) {
                 let mut mutating = it.builtins.is_mutating_name(method);

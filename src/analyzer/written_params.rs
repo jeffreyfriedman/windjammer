@@ -39,7 +39,12 @@ impl<'ast> Analyzer<'ast> {
                 continue;
             }
             let live = Self::param_live_body(&param.name, &func.body);
-            if is_written_through_formal(param) && self.is_mutated(&param.name, &live, registry, Some(&param.type_)) {
+            if !is_written_through_formal(param) {
+                continue;
+            }
+            let written = self.is_mutated(&param.name, &live, registry, Some(&param.type_))
+                || is_shared_scalar_formal(param) && self.infer_passthrough_ownership(&param.name, &param.type_, &live, registry, &func.name, func) == Some(OwnershipMode::MutBorrowed);
+            if written {
                 modes.insert(param.name.clone(), OwnershipMode::MutBorrowed);
             }
         }
