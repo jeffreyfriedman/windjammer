@@ -24,6 +24,13 @@
 //! So `t::MIN < j + 1 <= t::MAX`: the result is in `t`'s range, exactly what the checked add computes, without the
 //! exit. `e` may change anywhere in the loop: only its value at the check matters.
 //!
+//! The same holds for the expression `j + 1` anywhere in the body before the increment (counter `nextelide`, as in
+//! `let k = j + 1` of a triangular loop): it runs after the condition held in the same iteration and before the only
+//! statement that defines `j`, so `j` still has the value compared below `e`. It is elided only while lowering is
+//! between the condition and the increment (`ovf_next_arm`, `ovf_next_stmt`): not in the condition itself, where `j`
+//! may already equal `e` after the last increment, and not after the increment, which is top-level, so everything
+//! lowered after it runs after it in the same iteration. `j` is the counter's variable, not its name.
+//!
 //! Length bounds. A `Vec`'s length is at most `isize::MAX`: its elements are `Value`s or, packed, `bool`s, `i64`s or
 //! `f64`s (`interpreter/vecbody.rs:16-27`, `interpreter/value.rs:248`), none zero-sized, and a Rust `Vec` of a
 //! non-zero-sized type holds at most `isize::MAX` bytes; `VecBody::len` is that `Vec`'s length
@@ -53,6 +60,8 @@
 //! `let` of a method named `len`, however lowered), `ovflenany` (any immutable `let`), `ovflen64` (any counter width).
 //! Two cannot be killed: `ovflen64` needs a `Vec` of more than `i32::MAX` elements to overflow, and `ovflenname` needs
 //! a `let e = x.len()` machine code lowers other than as a `Vec`'s, and there is none (`ovf_len_let`).
+//! `j + 1`: `ovfnxttop` (still elided after the increment), `ovfnxtcond` (elided in the condition).
+//! `nofast-nextelide` keeps every check of `j + 1`.
 //! `nofast-ovfelide` keeps every check.
 
 use super::kinds::{mutant, Class, Ty};
@@ -107,8 +116,54 @@ impl Lo<'_, '_> {
         };
         if ok {
             self.ovf.push((c.inc as *const _ as usize, id));
+            // `ovfnxtcond`: active in the condition too
+            if !self.it.fast_off("nextelide") {
+                self.nxt.push((mark, mutant(self.it, "ovfnxtcond")));
+            }
         }
         mark
+    }
+
+    /// The condition of the loop `ovf_enter` returned `mark` for is lowered: its counter's `j + 1` needs no check from
+    /// here up to the increment (`ovf_next`).
+    pub(super) fn ovf_next_arm(&mut self, mark: usize) {
+        for e in self.nxt.iter_mut().filter(|e| e.0 >= mark) {
+            e.1 = true;
+        }
+    }
+
+    /// Statement `s` is about to be lowered: when it is a noted increment, its counter's `j + 1` keeps its check from
+    /// here on (test-only mutant `ovfnxttop`: it does not).
+    pub(super) fn ovf_next_stmt(&mut self, s: S) {
+        if self.nxt.is_empty() || mutant(self.it, "ovfnxttop") {
+            return;
+        }
+        let key = s as *const _ as usize;
+        for e in &mut self.nxt {
+            if self.ovf[e.0].0 == key {
+                e.1 = false;
+            }
+        }
+    }
+
+    /// `left op right` is `j + 1`, `j` the counter of an active entry of `nxt`: the sum without the overflow check
+    /// (`None`: lower it as usual). Proof (E3): the entry is active only between the loop's condition and its
+    /// increment, in the same iteration; there `j < e` held at the head and nothing defined `j` since (the conditions
+    /// of the increment's own elision, above), so `j + 1 <= e <= t::MAX` and `j + 1 > t::MIN`.
+    pub(super) fn ovf_next(&mut self, op: BinaryOp, left: E, right: E) -> Option<Val> {
+        if self.nxt.is_empty() || op != BinaryOp::Add || !matches!(right, Expression::Literal { value: Literal::Int(1), .. }) {
+            return None;
+        }
+        let Expression::Identifier { name, .. } = left else { return None };
+        let Some(Bind::Var(id)) = self.lookup(name).cloned() else { return None };
+        if !self.nxt.iter().any(|&(k, active)| active && self.ovf[k].1 == id) {
+            return None;
+        }
+        let ty = self.vars[id].ty;
+        let cur = self.b.use_var(self.vars[id].var);
+        let r = self.b.ins().iadd_imm(cur, 1);
+        self.nextelide = true;
+        Some(Val::of(r, ty))
     }
 
     /// After `let n = value` bound variable `id`: note `n` as a length bound when the `let` is immutable and its value
@@ -134,6 +189,7 @@ impl Lo<'_, '_> {
 
     pub(super) fn ovf_leave(&mut self, mark: usize) {
         self.ovf.truncate(mark);
+        self.nxt.retain(|e| e.0 < mark);
     }
 
     /// Statement `s` is a noted increment: `j + 1` without the overflow check (`None`: lower it as usual).

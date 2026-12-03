@@ -1,0 +1,102 @@
+// A loop counter's `j + 1` before its increment, under `while j < e`, cannot overflow (`jit/ovf_elide.rs`, counter
+// `nextelide`): the counter starts two below the width's maximum and the bound is that maximum, so the last `j + 1` is
+// exactly the maximum. `tri` is the triangular loop of an n-body step: `let mut j = i + 1` under `while i < n`, `n` a length.
+fn n_i8() {
+    let mut j: i8 = 125
+    let e: i8 = 127
+    let mut last: i8 = 0
+    while j < e {
+        let k = j + 1
+        last = k
+        j += 1
+    }
+    println("i8 ${j} ${last}")
+}
+
+fn n_i32() {
+    let mut j: i32 = 2147483645
+    let e: i32 = 2147483647
+    let mut last: i32 = 0
+    while j < e {
+        let k = j + 1
+        last = k
+        j += 1
+    }
+    println("i32 ${j} ${last}")
+}
+
+fn n_i64() {
+    let mut j: i64 = 9223372036854775805
+    let e: i64 = 9223372036854775807
+    let mut last: i64 = 0
+    while j < e {
+        let k = j + 1
+        last = k
+        j += 1
+    }
+    println("i64 ${j} ${last}")
+}
+
+fn n_u8() {
+    let mut j: u8 = 253
+    let e: u8 = 255
+    let mut last: u8 = 0
+    while j < e {
+        let k = j + 1
+        last = k
+        j += 1
+    }
+    println("u8 ${j} ${last}")
+}
+
+fn n_u64() {
+    let half: u64 = 9223372036854775807
+    let e: u64 = half * 2 + 1
+    let mut j: u64 = e - 2
+    let mut last: u64 = 0
+    while j < e {
+        let k = j + 1
+        last = k
+        j += 1
+    }
+    println("u64 ${j} ${last}")
+}
+
+fn n_usize() {
+    let half: usize = 9223372036854775807
+    let e: usize = half * 2 + 1
+    let mut j: usize = e - 2
+    let mut last: usize = 0
+    while j < e {
+        let k = j + 1
+        last = k
+        j += 1
+    }
+    println("usize ${j} ${last}")
+}
+
+fn tri() {
+    let v = [1, 2, 3, 4]
+    let n = v.len()
+    let mut i = 0
+    let mut s = 0
+    while i < n {
+        let mut j = i + 1
+        while j < n {
+            s += v[i] * v[j]
+            j += 1
+        }
+        i += 1
+    }
+    println("tri ${s}")
+}
+
+fn main() {
+    n_i8()
+    n_i32()
+    n_i64()
+    n_u8()
+    n_u64()
+    n_usize()
+    tri()
+}
