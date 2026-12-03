@@ -1,0 +1,23 @@
+fn a(s: string, k: int) -> string {
+    if k > 0 { s.push_str("!")
+        b(s, k - 1) }
+    "x"
+}
+fn b(s: string, k: int) {
+    s.push_str("?")
+    a(s, k - 1)
+}
+fn c(s: string) { s.push_str("c")
+    b(s, 2) }
+struct Q { v: Vec<int> }
+fn d(v: Vec<int>, k: int) { if k > 0 { v.push(k)
+        e(v, k) } }
+fn e(v: Vec<int>, k: int) { v.push(9)
+    d(v, k - 1) }
+fn main() {
+    let mut s = "a"
+    c(s)
+    let mut v = [1]
+    d(v, 2)
+    println("${s} ${v.len()}")
+}
