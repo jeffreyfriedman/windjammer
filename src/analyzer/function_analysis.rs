@@ -1374,7 +1374,7 @@ impl<'ast> Analyzer<'ast> {
             } else {
                 std::collections::HashSet::new()
             };
-            for (idx, param) in func.decl.parameters.iter().enumerate().filter(|(_, p)| !writes_through(func, p)) {
+            for (idx, param) in func.decl.parameters.iter().enumerate().filter(|(_, p)| Self::is_windjammer_text_param_type(&p.type_) && !writes_through(func, p)) {
                 if self.module_string_in_mutual_recursion_owned_contract(
                     &param.name,
                     &func.decl,

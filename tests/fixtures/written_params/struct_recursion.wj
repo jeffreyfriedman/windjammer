@@ -1,0 +1,63 @@
+struct T { n: int }
+struct U { v: Vec<int>, n: int }
+fn at(t: T, k: int) { t.n += 1
+    if k > 0 { at(t, k - 1) } }
+fn fat(t: T) { at(t, 3) }
+fn au(t: U, k: int) { t.n += 1
+    if k > 0 { au(t, k - 1) } }
+fn fau(t: U) { au(t, 3) }
+fn faw(t: U) { fau(t) }
+fn rv(v: Vec<int>, k: int) { v.push(k)
+    if k > 0 { rv(v, k - 1) } }
+fn frv(v: Vec<int>) { rv(v, 3) }
+fn rs(s: string, k: int) { s = s + "x"
+    if k > 0 { rs(s, k - 1) } }
+fn frs(s: string) { rs(s, 3) }
+fn rn(n: int, k: int) { n += 1
+    if k > 0 { rn(n, k - 1) } }
+fn frn(n: int) { rn(n, 3) }
+fn ping(t: U, k: int) { t.n += 1
+    if k > 0 { pong(t, k - 1) } }
+fn pong(t: U, k: int) { if k > 0 { ping(t, k - 1) } }
+fn fping(t: U) { ping(t, 4) }
+fn fpong(t: U) { pong(t, 4) }
+struct W { k: int }
+impl W {
+    fn go(self, t: U, k: int) { t.n += 1
+        if k > 0 { self.go(t, k - 1) } }
+    fn fgo(self, t: U) { self.go(t, 3) }
+    fn st(t: U, k: int) { t.n += 1
+        if k > 0 { W::st(t, k - 1) } }
+    fn fst(t: U) { W::st(t, 3) }
+}
+fn fm(w: W, t: U) { w.go(t, 3) }
+fn main() {
+    let mut x = T { n: 0 }
+    fat(x)
+    println("fat ${x.n}")
+    let mut u = U { v: [], n: 0 }
+    fau(u)
+    println("fau ${u.n}")
+    faw(u)
+    println("faw ${u.n}")
+    let mut v = [1]
+    frv(v)
+    println("frv ${v.len()}")
+    let mut s = ""
+    frs(s)
+    println("frs ${s}")
+    let mut n = 0
+    frn(n)
+    println("frn ${n}")
+    fping(u)
+    println("fping ${u.n}")
+    fpong(u)
+    println("fpong ${u.n}")
+    let w = W { k: 1 }
+    w.fgo(u)
+    println("fgo ${u.n}")
+    W::fst(u)
+    println("fst ${u.n}")
+    fm(w, u)
+    println("fm ${u.n}")
+}

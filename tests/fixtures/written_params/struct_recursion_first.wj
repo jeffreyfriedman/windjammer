@@ -1,0 +1,13 @@
+struct T { v: Vec<int>, n: int }
+fn inner(t: T, k: int) {
+    if k > 0 { inner(t, k - 1) }
+    t.n = t.n + 1
+}
+fn merge(t: T, k: int) {
+    inner(t, k)
+}
+fn main() {
+    let mut a = T { v: [], n: 0 }
+    merge(a, 3)
+    println("${a.n}")
+}
