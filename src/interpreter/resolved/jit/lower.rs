@@ -180,6 +180,8 @@ pub(crate) struct Plan {
     pub(crate) ovfelide: bool,
     /// A row bounds check was left out (`bounds_elide.rs`, the `boundselide` counter).
     pub(crate) boundselide: bool,
+    /// A loop counter's `j + 1` before its increment has no overflow check (`ovf_elide.rs`, the `nextelide` counter).
+    pub(crate) nextelide: bool,
     /// A pure inline's vector guard runs once per run of a loop that keeps the vector invariant (the `vbindhoist` counter).
     pub(crate) vbindhoist: bool,
     /// An inlined step call binds an expression argument (the `inlargexpr` counter).
@@ -308,6 +310,11 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) ovfelide: bool,
     /// Variables bound by an immutable `let` to a `Vec`'s length (`ovf_elide.rs::ovf_len_let`).
     pub(super) ovf_len: Vec<usize>,
+    /// The entries of `ovf` whose counter's `j + 1` needs no check while active (`ovf_elide.rs::ovf_next`): (index into
+    /// `ovf`, active: lowering is between the loop's condition and its increment).
+    pub(super) nxt: Vec<(usize, bool)>,
+    /// One was lowered without its check (`Plan::nextelide`).
+    pub(super) nextelide: bool,
     /// The receiver of the last runtime `len` of a `Vec` lowered (`lower_expr.rs::method`).
     pub(super) ovf_lencall: Option<E>,
     /// The facts of row bounds check elision (`bounds_elide.rs`).
@@ -471,6 +478,8 @@ fn lower_pass(
         ovf: Vec::new(),
         ovfelide: false,
         ovf_len: Vec::new(),
+        nxt: Vec::new(),
+        nextelide: false,
         ovf_lencall: None,
         bnd: Default::default(),
         argexpr: false,
@@ -542,7 +551,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
@@ -890,6 +899,7 @@ impl Lo<'_, '_> {
         // a failed check in the condition resumes at the head (the closure engine evaluates it)
         self.stmt_exit.push(None);
         let c = self.cond(cond)?;
+        self.ovf_next_arm(ovf);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(c, bb, &[], out, &[]);
         self.stmt_exit.pop();
@@ -996,6 +1006,7 @@ impl Lo<'_, '_> {
 
     fn stmt_in(&mut self, s: S) -> Option<bool> {
         self.bnd_stmt(s);
+        self.ovf_next_stmt(s);
         let joins = self.open_joins;
         let r = self.native(s);
         self.natives += r.is_some() as usize;
@@ -1147,6 +1158,7 @@ impl Lo<'_, '_> {
         let tys0 = self.tys();
         let ovf = self.ovf_enter(cond, body);
         let c = self.cond(cond)?;
+        self.ovf_next_arm(ovf);
         let bnd = self.bnd_enter(cond, body);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(c, bb, &[], out, &[]);

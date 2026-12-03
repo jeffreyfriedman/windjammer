@@ -261,6 +261,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     if u.plan.boundselide {
                         it.fast.boundselide += 1;
                     }
+                    if u.plan.nextelide {
+                        it.fast.nextelide += 1;
+                    }
                     if u.plan.vbindhoist {
                         it.fast.vbindhoist += 1;
                         debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_STEP)");
