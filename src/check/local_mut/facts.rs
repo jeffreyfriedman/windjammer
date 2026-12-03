@@ -35,7 +35,7 @@ pub struct Facts {
     fns: HashMap<String, Option<Callable>>,
     /// Per function, `(owner, name)`: the value parameters the solver makes the callee's own.
     /// `None`: two declarations disagree.
-    kept: HashMap<(Option<String>, String), Option<Vec<bool>>>,
+    pub(super) kept: HashMap<(Option<String>, String), Option<Vec<bool>>>,
     /// The same for number and bool parameters, by what their bodies do (`param_moved.rs`): `true` when any
     /// declaration of the name gives the parameter away.
     kept_scalars: HashMap<(Option<String>, String), Vec<bool>>,

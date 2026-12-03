@@ -303,3 +303,22 @@ fn diagnostic(name: &str, function: &str, u: &Use, declared: Option<Span>, fix: 
         None => d,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `last` changes nothing in a pass; `first` still needs the pass after the one that cleared `second`.
+    #[test]
+    fn lending_is_settled_whatever_the_order() {
+        let text = "fn first(s: string) {\n    s = s + \"a\"\n    second(s)\n}\nfn second(s: string) {\n    s = s + \"b\"\n}\nfn last(s: string) -> string {\n    s\n}\n";
+        let parsed = crate::check::front::parse("t.wj", text, &mut Vec::new()).unwrap();
+        let mut facts = Facts::default();
+        for name in ["first", "second", "last"] {
+            facts.kept.insert((None, name.to_string()), Some(vec![true]));
+        }
+        lent_parameters(&[&parsed], &mut facts);
+        let kept = |name| facts.kept(None, name).unwrap()[0];
+        assert_eq!((kept("first"), kept("second"), kept("last")), (false, false, true));
+    }
+}
