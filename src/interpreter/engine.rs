@@ -731,6 +731,10 @@ pub(crate) struct FastHits {
     pub(crate) inlinepure: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
     pub(crate) ovfelide: u64,
+    /// Loop units with a row bounds check left out (`jit/bounds_elide.rs`).
+    pub(crate) boundselide: u64,
+    /// Versioned loops entered through their slow copy because a bounds fact failed at the preheader (`jit/bounds_elide.rs`).
+    pub(crate) boundsslow: u64,
     /// Loop units whose pure-inline vector guard runs once per run of an invariant loop (`jit/hoist.rs::vec_guard`).
     pub(crate) vbindhoist: u64,
     /// Loop units whose inlined step call binds an expression argument (`jit/inline_step.rs`).
@@ -778,7 +782,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn ovfelide stackrefused);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn ovfelide stackrefused boundselide boundsslow);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.
@@ -809,10 +813,10 @@ impl Fallbacks {
 }
 
 impl Interpreter {
-    /// Test-only switch (debug builds, `WJ_JIT_MUTANT=<class>`): the named builtin class is deliberately broken, so the
+    /// Test-only switch (debug builds, `WJ_JIT_MUTANT=<class>`, `a+b` for several): the named builtin class is deliberately broken, so the
     /// drift gate's mutation checks can show they would notice (`tests/interpreter_builtin_mutants_test.rs`).
     pub(crate) fn mutant(&self, class: &str) -> bool {
-        cfg!(debug_assertions) && self.jit_mutant.as_deref() == Some(class)
+        cfg!(debug_assertions) && self.jit_mutant.as_deref().is_some_and(|m| m.split('+').any(|p| p == class))
     }
 
     /// Test-only switch (debug builds, `WJ_JIT_MUTANT=nofast-<path>`): the named fast path is not taken,
