@@ -1,0 +1,35 @@
+struct Doc { text: string, parts: Vec<string> }
+struct Ed { n: int }
+impl Ed {
+    fn add(self, s: string) {
+        s.push_str("!")
+        println("in ${s} ${self.n}")
+    }
+}
+fn main() {
+    let ed = Ed { n: 1 }
+    let mut local = "a"
+    ed.add(local)
+    println("local ${local} ${local.len()}")
+    ed.add(local)
+    let after = local
+    println("after ${after}")
+    let mut d = Doc { text: "f", parts: ["p", "q"] }
+    ed.add(d.text)
+    println("field ${d.text}")
+    ed.add(d.parts[1])
+    println("field elem ${d.parts[0]} ${d.parts[1]}")
+    let mut v = ["x", "y"]
+    ed.add(v[0])
+    println("elem ${v[0]} ${v[1]}")
+    let mut acc = "l"
+    for i in 0..3 {
+        ed.add(acc)
+        ed.add(v[1])
+    }
+    println("loop ${acc} ${v[0]} ${v[1]}")
+    let mut w = "w"
+    let copy = w
+    ed.add(w)
+    println("copy ${copy} ${w}")
+}

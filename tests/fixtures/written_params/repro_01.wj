@@ -1,0 +1,8 @@
+const K: int = 4
+fn g(x: int) {
+    x += 10
+}
+fn main() {
+    g(K)
+    println("${K}")
+}

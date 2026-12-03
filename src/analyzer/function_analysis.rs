@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::auto_clone::AutoCloneAnalysis;
 use crate::parser::*;
 
-use super::{
+use super::{written_params::writes_through,
     AnalyzedFunction, Analyzer, FunctionSignature, ImplSelfFieldContext, OwnershipMode,
     SignatureRegistry,
 };
@@ -742,8 +742,7 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        str_ref_optimizable_params
-            .retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
+        str_ref_optimizable_params.retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
 
         // Signature-registry passthrough: readonly/mut-borrow callees win over stale Owned stubs.
         for param in &func.parameters {
@@ -820,6 +819,7 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
+        self.settle_written_params(func, registry, &mut inferred_ownership, &returned_parameters);
         let inferred_param_types: Vec<Type> = func
             .parameters
             .iter()
@@ -1269,7 +1269,7 @@ impl<'ast> Analyzer<'ast> {
                     ) {
                         param_types[idx] = formal.clone();
                     }
-                    if let Some(slot) = param_ownership.get_mut(idx) {
+                    if let Some(slot) = param_ownership.get_mut(idx).filter(|_| !func.decl.parameters.get(idx - decl_offset).is_some_and(|p| writes_through(func, p))) {
                         *slot = OwnershipMode::Owned;
                     }
                     continue;
@@ -1374,7 +1374,7 @@ impl<'ast> Analyzer<'ast> {
             } else {
                 std::collections::HashSet::new()
             };
-            for (idx, param) in func.decl.parameters.iter().enumerate() {
+            for (idx, param) in func.decl.parameters.iter().enumerate().filter(|(_, p)| !writes_through(func, p)) {
                 if self.module_string_in_mutual_recursion_owned_contract(
                     &param.name,
                     &func.decl,
