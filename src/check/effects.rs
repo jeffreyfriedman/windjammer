@@ -104,38 +104,43 @@ fn crate_effects(manifest_dir: &Path) -> crate::ir::effect_facts::CrateEffects {
 }
 
 /// Parse the application's `.wj` files under `path` (a file or a project directory) for the effect pass.
-/// Module paths are relative to the source root; a single file is its own root module.
+/// Module paths are the program's (`module_paths`).
 pub fn parse_app_inputs(path: &Path) -> anyhow::Result<Vec<ParsedFile<'static>>> {
     let files = super::files::collect(path)?;
     if files.is_empty() {
         anyhow::bail!("no .wj files under {}", path.display());
     }
-    let base = module_base(path);
-    let single_root = path.is_file() && base == path.parent().unwrap_or(path);
-    let mut out = Vec::new();
+    let mut programs: Vec<(PathBuf, &'static crate::parser::ast::core::Program<'static>)> = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).map_err(|e| anyhow::anyhow!("reading {}: {e}", f.display()))?;
         let mut lexer = crate::lexer::Lexer::new(&src);
         let tokens = lexer.tokenize_with_locations();
         let mut parser = crate::parser::Parser::new_with_source(tokens, f.display().to_string(), src.clone());
         let program = parser.parse().map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
-        let program: &'static crate::parser::ast::core::Program<'static> = Box::leak(Box::new(program));
-        let module_path = if single_root { Vec::new() } else { resolve::module_path_from_file(&base, f) };
-        out.push(ParsedFile::new(module_path, f.clone(), program));
+        programs.push((f.clone(), Box::leak(Box::new(program))));
     }
-    Ok(out)
+    let placed: Vec<(&Path, &crate::parser::Program<'static>)> = programs.iter().map(|(f, p)| (f.as_path(), *p)).collect();
+    let paths = module_paths(path, &placed);
+    Ok(programs.into_iter().zip(paths).map(|((f, p), m)| ParsedFile::new(m, f, p)).collect())
+}
+
+/// The module path of every file of the program at `root`: as `placement` has it for a file, else relative to [`module_base`].
+pub(super) fn module_paths(root: &Path, files: &[(&Path, &crate::parser::Program<'static>)]) -> Vec<Vec<String>> {
+    super::placement::module_paths(root, files).unwrap_or_else(|| {
+        let base = module_base(root);
+        files.iter().map(|(f, _)| resolve::module_path_from_file(&base, f)).collect()
+    })
+}
+
+/// The resolver's inputs for the parsed files of the program at `root`.
+pub(super) fn resolver_inputs<'a>(root: &Path, parsed: &[&'a Parsed]) -> Vec<ParsedFile<'a>> {
+    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
+    let paths = module_paths(root, &files);
+    parsed.iter().zip(paths).map(|(p, m)| ParsedFile::new(m, PathBuf::from(&p.file), &p.program)).collect()
 }
 
 pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
-    let base = module_base(root);
-    let base = base.as_path();
-    let inputs: Vec<ParsedFile<'_>> = parsed
-        .iter()
-        .map(|p| {
-            let path = Path::new(&p.file);
-            ParsedFile::new(resolve::module_path_from_file(base, path), path.to_path_buf(), &p.program)
-        })
-        .collect();
+    let inputs = resolver_inputs(root, parsed);
     let a = analyze_project(root, inputs, false);
     for (code, m) in &a.manifest_errors {
         out.push(Diagnostic::error(code, m.clone()).with_help("fix wj.toml [capabilities] / [policy] / .wj-capabilities.lock"));
