@@ -33,8 +33,8 @@ pub(super) fn writes_through(func: &AnalyzedFunction<'_>, param: &Parameter<'_>)
 }
 
 impl<'ast> Analyzer<'ast> {
-    /// The last word on written strings. An earlier pass makes any `name + ..` an owned use; reading an operand asks
-    /// nothing of the mode.
+    /// The last word on written parameters. An earlier pass makes any `name + ..` an owned use, whatever the type;
+    /// reading an operand asks nothing of the mode.
     pub(super) fn settle_written_params(
         &self,
         func: &FunctionDecl<'ast>,
@@ -44,7 +44,7 @@ impl<'ast> Analyzer<'ast> {
     ) {
         for param in &func.parameters {
             // a changed string that is also returned is refused (WJ0211); its mode stays the solver's
-            if !is_text_formal(param) || returned.contains(&param.name) {
+            if !is_written_through_formal(param) || is_text_formal(param) && returned.contains(&param.name) {
                 continue;
             }
             let live = Self::param_live_body(&param.name, &func.body);
