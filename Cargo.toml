@@ -310,6 +310,12 @@ path = "tests/interpreter_jit_inline_step_test.rs"
 name = "jit_ovf_elide"
 path = "tests/interpreter_jit_ovf_elide_test.rs"
 
+# A row access without its bounds check vs the tree walker, standalone (the mutants and the oracle are debug-build only):
+#   cargo test --test jit_bounds_elide
+[[test]]
+name = "jit_bounds_elide"
+path = "tests/interpreter_jit_bounds_elide_test.rs"
+
 # The interpreter switches of `wj run` on `wj test --interpret` (counters; mutant `switchplumb` is debug-build only):
 #   cargo test --test test_switches
 [[test]]

@@ -1,0 +1,37 @@
+// Bounds check elision (`jit/bounds_elide.rs`): `n` is no length and exceeds the `Vec`'s, but the loop breaks before
+// the end. Nothing is proved (no bounds fact, so no compare at the preheader): the fast copy runs with every check.
+struct P {
+    x: f64,
+    y: f64,
+}
+
+fn make(k: int) -> Vec<P> {
+    let mut v: Vec<P> = Vec::new()
+    let mut i = 0
+    let mut f = 0.5
+    while i < k {
+        v.push(P { x: f, y: f + 0.25 })
+        f += 1.0
+        i += 1
+    }
+    v
+}
+
+fn main() {
+    let v = make(5)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 2 {
+        let n = 7
+        let mut j = 0
+        while j < n {
+            if j == 4 {
+                break
+            }
+            s += v[j].x
+            j += 1
+        }
+        rep += 1
+    }
+    println("${s}")
+}

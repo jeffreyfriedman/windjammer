@@ -93,7 +93,7 @@ impl Lo<'_, '_> {
         let Some(c) = candidate(self.it, cond, body) else { return mark };
         let Some(Bind::Var(id)) = self.lookup(c.name).cloned() else { return mark };
         let Ty::Int(t) = self.vars[id].ty else { return mark };
-        if !WIDTHS.contains(&t) || !self.unshared(id) {
+        if !WIDTHS.contains(&t) || !self.unshared(id, "ovfboxed") {
             return mark;
         }
         let any = mutant(self.it, "ovfwidth");
@@ -152,10 +152,10 @@ impl Lo<'_, '_> {
         Some(self.set_var(id, Val::of(r, ty)))
     }
 
-    /// Variable `id` is a local of a known slot that is not a walker slot (test-only mutant `ovfboxed`: any slot).
-    fn unshared(&self, id: usize) -> bool {
+    /// Variable `id` is a local of a known slot that is not a walker slot (test-only mutant `any`: any slot).
+    pub(super) fn unshared(&self, id: usize, any: &str) -> bool {
         let slot = self.vars[id].slot;
-        if mutant(self.it, "ovfboxed") {
+        if mutant(self.it, any) {
             return true;
         }
         // an inlined callee's slots are offset (`Lo::new_var`); a caller variable bound to a callee parameter is not
@@ -191,7 +191,7 @@ fn candidate(it: &Interpreter, cond: E, body: &'static [S]) -> Option<Cand> {
         };
         let name = name.as_str();
         let Some(inc) = find_inc(body, name, m("ovfstep"), m("ovftop")) else { continue };
-        let scan = Scan { name, inc, defs: !m("ovfdefs"), alias: !m("ovfalias") };
+        let scan = Scan { name, inc: Some(inc), defs: !m("ovfdefs"), alias: !m("ovfalias") };
         if scan.expr(cond) && scan.block(body) {
             return Some(Cand { inc, name, bound });
         }
@@ -200,7 +200,7 @@ fn candidate(it: &Interpreter, cond: E, body: &'static [S]) -> Option<Cand> {
 }
 
 /// The operands of an `&&` chain (test-only mutant `ovfor`: of `||` too).
-fn conjuncts(e: E, or: bool, out: &mut Vec<E>) {
+pub(super) fn conjuncts(e: E, or: bool, out: &mut Vec<E>) {
     match e {
         Expression::Binary { left, op: BinaryOp::And, right, .. } => {
             conjuncts(left, or, out);
@@ -216,7 +216,7 @@ fn conjuncts(e: E, or: bool, out: &mut Vec<E>) {
 
 /// The first top-level statement of `body` that is `j += 1` or `j = j + 1` (mutants: `any_step`, any positive
 /// literal; `nested`, at any depth).
-fn find_inc(body: &'static [S], j: &str, any_step: bool, nested: bool) -> Option<S> {
+pub(super) fn find_inc(body: &'static [S], j: &str, any_step: bool, nested: bool) -> Option<S> {
     for s in body {
         if inc_step(s, j, any_step).is_some() {
             return Some(s);
@@ -238,7 +238,7 @@ fn find_inc(body: &'static [S], j: &str, any_step: bool, nested: bool) -> Option
 }
 
 /// The step of `s` when it is `j += k` or `j = j + k` with `k` an unsuffixed literal: 1, or any positive one.
-fn inc_step(s: S, j: &str, any_step: bool) -> Option<i64> {
+pub(super) fn inc_step(s: S, j: &str, any_step: bool) -> Option<i64> {
     let Statement::Assignment { target: Expression::Identifier { name, .. }, value, compound_op, .. } = s else { return None };
     if name != j {
         return None;
@@ -259,21 +259,22 @@ fn inc_step(s: S, j: &str, any_step: bool) -> Option<i64> {
     (k == 1 || (any_step && k > 0)).then_some(k)
 }
 
-/// The syntax check of a loop body for counter `name` (each flag off is a test-only mutant).
-struct Scan {
-    name: &'static str,
-    inc: S,
-    defs: bool,
-    alias: bool,
+/// The syntax check of a loop body for counter `name`, whose one definition may be `inc` (each flag off is a test-only
+/// mutant).
+pub(super) struct Scan {
+    pub(super) name: &'static str,
+    pub(super) inc: Option<S>,
+    pub(super) defs: bool,
+    pub(super) alias: bool,
 }
 
 impl Scan {
-    fn block(&self, list: &[S]) -> bool {
+    pub(super) fn block(&self, list: &[S]) -> bool {
         list.iter().all(|s| self.stmt(s))
     }
 
     /// A pattern that binds nothing but plain names, none of them the counter.
-    fn pattern(&self, p: &Pattern) -> bool {
+    pub(super) fn pattern(&self, p: &Pattern) -> bool {
         match p {
             Pattern::Identifier(n) | Pattern::MutBinding(n) => n != self.name,
             Pattern::Wildcard => true,
@@ -282,7 +283,7 @@ impl Scan {
     }
 
     fn stmt(&self, s: S) -> bool {
-        if std::ptr::eq(s, self.inc) {
+        if self.inc.is_some_and(|i| std::ptr::eq(s, i)) {
             return true;
         }
         match s {
@@ -316,7 +317,7 @@ impl Scan {
         args.iter().all(|(_, a)| !self.handed(a) && self.expr(a))
     }
 
-    fn expr(&self, e: E) -> bool {
+    pub(super) fn expr(&self, e: E) -> bool {
         match e {
             Expression::Literal { .. } | Expression::Identifier { .. } => true,
             Expression::Binary { left, right, .. } => self.expr(left) && self.expr(right),
