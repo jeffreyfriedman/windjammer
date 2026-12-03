@@ -87,7 +87,8 @@ impl<'ast> Analyzer<'ast> {
                     if by_value(trait_param)
                         && by_value(impl_param)
                         && trait_fn.inferred_ownership.get(&trait_param.name) != Some(&OwnershipMode::MutBorrowed)
-                        && self.is_mutated_in_place(&impl_param.name, &func.body, registry, Some(&impl_param.type_))
+                        && (self.is_mutated_in_place(&impl_param.name, &func.body, registry, Some(&impl_param.type_))
+                            || super::written_params::is_shared_scalar_formal(impl_param) && self.is_mutated(&impl_param.name, &func.body, registry, Some(&impl_param.type_)))
                     {
                         raised.push((trait_name.to_string(), key.to_string(), func.name.clone(), trait_param.name.clone()));
                     }

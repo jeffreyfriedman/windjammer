@@ -1,0 +1,11 @@
+fn g(x: int) { x += 10 }
+fn f(y: int) {
+    y = y * 2
+    g(y + 1)
+}
+fn main() {
+    let mut b = 2
+    f(b)
+    f(b)
+    println("${b}")
+}

@@ -1,0 +1,12 @@
+// oracle: check
+fn f(x: int) -> int {
+    x += 1
+//~@5+1 ERROR WJ0211 parameter `x` is changed
+    return x
+//~@5+6 WARN W0009 trailing `return` is redundant
+}
+fn main() {
+    let mut a = 5
+    let b = f(a)
+    println("${a} ${b}")
+}

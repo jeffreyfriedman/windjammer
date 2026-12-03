@@ -1,0 +1,12 @@
+// oracle: check
+fn opt(x: int) -> Option<int> {
+    x += 1
+//~@5+1 ERROR WJ0211 parameter `x` is changed
+    if x > 1 { return Some(x) }
+    None
+}
+fn main() {
+    let mut a = 1
+    let r = opt(a)
+    println("${a} ${r.is_some()}")
+}

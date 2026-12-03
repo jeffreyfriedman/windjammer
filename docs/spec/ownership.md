@@ -69,7 +69,7 @@ Output:
 
 ## Mutation through parameters
 
-**SPEC-OWN-004** A function that mutates a parameter in its body mutates the caller's value (the compiler infers `&mut`); no `&`/`&mut` is written at the call site or in the parameter type.
+**SPEC-OWN-004** A function that mutates a parameter in its body mutates the caller's value (the compiler infers `&mut`); no `&`/`&mut` is written at the call site or in the parameter type. This holds for a number, `bool` or `char` too. A parameter that is changed and whose value also leaves the body (returned, stored, given to a function that keeps it; for a number, `bool` or `char` also captured by a closure) is the compile error WJ0211; `let mut s = s` as the first statement makes a local copy and leaves the caller's variable alone. A value computed from a changed number (`n * 2`), a local copy of it (`let t = n`) and passing it to a function that only reads it are allowed.
 
 <!-- example: tests/spec/ownership/SPEC-OWN-004.wj -->
 ```windjammer

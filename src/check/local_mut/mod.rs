@@ -12,6 +12,7 @@
 mod decl;
 pub mod facts;
 pub mod loop_copy;
+pub mod param_moved;
 pub mod receiver;
 mod types;
 mod walk;
@@ -28,12 +29,16 @@ pub const CODE: &str = "WJ0051";
 
 
 /// `WJ0051` diagnostics for every file of one program.
+/// Also the `WJ0211` diagnostics (`param_moved.rs`): parameters that are changed and given away.
 /// Also the `WJ0203` diagnostics (`receiver.rs`): the same facts and the same walk, with `self` as the watched binding.
 /// `root`: where the program's `wj.toml` is looked for.
 pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::program_analysis::ProgramAnalysis, root: Option<&std::path::Path>) -> Vec<Diagnostic> {
     let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
-    let facts = facts::Facts::build(&files, tables, session);
+    let mut facts = facts::Facts::build(&files, tables, session);
     let mut out = Vec::new();
+    param_moved::kept_scalars(parsed, &mut facts);
+    param_moved::lent_parameters(parsed, &mut facts);
+    param_moved::run(parsed, &mut facts, &mut out);
     for p in parsed {
         if facts.unanalyzed.contains(&p.file) {
             continue;
