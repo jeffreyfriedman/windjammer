@@ -60,13 +60,9 @@ pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare
 /// reaches sibling modules. The source root is `<project>/src` when it exists, else the project directory
 /// (the same layout `module_system::project` uses). A file outside any project is a script.
 pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<(Vec<super::project::LoadedFile>, Vec<String>, PathBuf), RuntimeError> {
-    use crate::module_system::{project, sources::SourceFile};
+    use crate::module_system::sources::SourceFile;
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    let crate_entry = project::find_manifest_dir(&file).and_then(|proj| {
-        let root = if proj.join("src").is_dir() { proj.join("src") } else { proj };
-        ["lib.wj", "main.wj", "mod.wj"].iter().map(|n| root.join(n)).find(|e| e.is_file()).map(|e| (root, e))
-    });
-    let Some((root, entry)) = crate_entry.filter(|(_, e)| !same_file(e, &file)) else {
+    let Some((root, entry)) = crate::module_system::sources::package_crate_root(&file) else {
         return Ok((program_files(&file, share)?, Vec::new(), file));
     };
     let mut sources = crate::module_system::sources::program_sources(&root, &entry)
