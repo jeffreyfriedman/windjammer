@@ -190,6 +190,23 @@ fn an_item_lent_by_iter_mut_may_be_passed_on() {
     }
 }
 
+/// A cleanup callback that changes its own argument works on a copy; the error says how to write that, and what it
+/// says compiles and runs.
+#[test]
+fn the_help_names_the_copy_that_works() {
+    let scratch = Scratch::new("fn_value_copy");
+    let p = scratch.join("main.wj");
+    let items = |param: &str| program(&format!("fn close({param}: P) {{\n    close_all({param_name})\n}}\nfn close_all(q: P) {{\n    q.n = 0\n}}\nfn run(f: fn(P), q: P) {{\n    f(q)\n}}", param_name = "db"), "run(close, p.clone())");
+    std::fs::write(&p, items("db")).unwrap();
+    for (engine, out) in engines(&p, &scratch) {
+        assert!(text(&out).contains("(`mut db` works on a copy)"), "{engine}: {}", text(&out));
+    }
+    std::fs::write(&p, items("mut db")).unwrap();
+    let walked = wj(&["run", "--interpret", "--engine", "walker"], &p);
+    assert_eq!(String::from_utf8_lossy(&walked.stdout).trim(), "1 1", "{}", text(&walked));
+    assert_eq!(compiled(&p, &scratch).as_deref().map(str::trim), Ok("1 1"));
+}
+
 /// Two files declare `step`; a name means the one its own file declares or imports.
 #[test]
 fn a_function_of_another_file_is_judged_by_its_own_declaration() {
