@@ -82,6 +82,8 @@ pub fn run_interpreted(
             discovery.test_count()
         );
     }
+    // what stops the compiled tests before code is generated stops the interpreted ones before any runs
+    crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
     let results = crate::interpreter::runner::run_specs_with(specs, sim, crates, switches);
     if json {
         let failed = results.iter().filter(|r| !r.passed).count();

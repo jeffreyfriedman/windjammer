@@ -9,6 +9,7 @@ In: a `.wj` file or project directory. Out: `Checked { report, sources }` in the
 ## Invariants
 - Never invokes cargo or rustc.
 - Semantic checks are conservative: a program the build accepts must pass (`check_has_no_false_positives_on_the_build_corpus`).
+- A program is checked whole: `files.rs` gives the files of a program started from one file (every module it reaches), and `build_gates.rs` runs the checks that stop a build over the same files for `wj build`, `wj run --compiled` and `wj test`; `placement.rs` gives those files their module paths. Gate: tests/script_module_checks_test.rs.
 - Caches never change diagnostics (gate: tests/check_cache_differential_test.rs, with a recorded mutation check in ADR-0020 round 3 rung 4). Two layers, both under `<project>/.wj-cache/`:
   - `cache.rs`, whole run: SHA-256 over all paths + contents, manifest, lock file, dependency sources, plus the compiler build and the ambient `.wj.meta` sidecars (`ambient.rs`); any change anywhere is a miss.
   - `file_cache.rs`, per file: the analysis phase (analyzer, numeric inference, IR solvers) reads one file and the stdlib only, so it is keyed on path + SHA-256 of the text, under a header of build + ambient digest. Resolution, effects and the semantic index always run. If the analysis phase ever reads another file or project signatures, that input must join the key.

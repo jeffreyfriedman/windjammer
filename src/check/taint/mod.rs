@@ -9,7 +9,7 @@ use super::front::Parsed;
 use super::locate::Locator;
 use crate::diagnostics::{Diagnostic, SourceIndex, Span};
 use crate::parser::ast::core::Item;
-use crate::resolve::{self, DefKind, ParsedFile};
+use crate::resolve::{self, DefKind};
 use flow::{Finding, Pragma, Summary};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -100,14 +100,7 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
     if !flows {
         return;
     }
-    let base = super::effects::module_base(root);
-    let inputs: Vec<ParsedFile<'_>> = parsed
-        .iter()
-        .map(|p| {
-            let path = Path::new(&p.file);
-            ParsedFile::new(resolve::module_path_from_file(&base, path), path.to_path_buf(), &p.program)
-        })
-        .collect();
+    let inputs = super::effects::resolver_inputs(root, parsed);
     let resolved = resolve::resolve_program(&inputs);
     let prog = flow::Program::new(&resolved);
     let defs = resolved.defs();

@@ -15,7 +15,7 @@ pub fn discover_split(entry: &Path) -> Result<(Vec<(PathBuf, usize, usize)>, Vec
     // A `durable fn` the program can call is in its own sources: the entry and the modules it loads. Look there first:
     // the manifest found above the entry may be a stray one far up the tree (a `wj.toml` in a shared temp directory
     // made this scan read every `.wj` file below it, 2.5G instructions for a 200-line program, ADR-0038 agent loop).
-    let own = if entry.is_file() && !entry.file_name().is_some_and(|n| n == "main.wj" || n == "lib.wj") { Ok(super::files::reachable(entry)) } else { super::files::collect(entry) };
+    let own = super::files::collect(entry);
     let local_mentions = own.map_err(|e| e.to_string())?.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("durable fn")));
     if !local_mentions {
         return Ok((Vec::new(), Vec::new()));
