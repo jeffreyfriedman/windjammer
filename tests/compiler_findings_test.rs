@@ -360,12 +360,13 @@ fn trait_receiver_widens_to_mutating_impl_across_modules() {
 
 /// F8 (not reproduced on this tip): a by-value `f32` argument forwarded through `self.items[i].m(v)` into
 /// another module must stay by value. Guards the shape; the original failure needs a larger program.
+// Owner, 2026-12-02: a parameter that is changed and also stored or returned is an error unless it is the callee's own copy, so the program says `mut`.
 #[test]
 fn by_value_scalar_forwarded_through_indexed_receiver_across_modules() {
     project_compiles(&[
         (
             "src/channel.wj",
-            "pub struct Channel {\n    pub volume: f32,\n}\n\nimpl Channel {\n    pub fn set_volume(self, volume: f32) {\n        volume = volume * 0.5\n        self.volume = volume\n    }\n}\n",
+            "pub struct Channel {\n    pub volume: f32,\n}\n\nimpl Channel {\n    pub fn set_volume(self, mut volume: f32) {\n        volume = volume * 0.5\n        self.volume = volume\n    }\n}\n",
         ),
         (
             "src/mixer.wj",
@@ -396,6 +397,7 @@ fn owned_vec_and_struct_args_across_modules_reused_after_call() {
 
 /// A by-value `Vec` parameter that is mutated and then moved into a field is emitted as `&mut Vec`
 /// (E0308 at the field assignment). Ownership decision: convergence stream.
+// Owner, 2026-12-02: a parameter that is changed and also stored or returned is an error unless it is the callee's own copy, so the program says `mut`.
 #[test]
 fn mutated_by_value_param_moved_into_field_stays_owned() {
     agree(
@@ -404,7 +406,7 @@ fn mutated_by_value_param_moved_into_field_stays_owned() {
 }
 
 impl Bus {
-    pub fn set_levels(self, volume: Vec<f32>) {
+    pub fn set_levels(self, mut volume: Vec<f32>) {
         volume.push(1.0)
         self.levels = volume
     }

@@ -33,6 +33,7 @@ pub fn smoke_lint_driver() -> i32 {
     let (_generated, _stderr) = test_utils::compile_via_cli_with_stderr(source);
 }
 
+// Owner, 2026-12-02: a parameter that is changed and also stored or returned is an error unless it is the callee's own copy, so the program says `mut`.
 #[test]
 fn test_lint_owned_and_returned_no_warning() {
     // THE WINDJAMMER WAY: Owned parameter mutated AND returned → no warning
@@ -48,7 +49,7 @@ impl Counter {
 }
 
 /// This should NOT trigger lint: owned param mutated and returned
-pub fn increment_counter(counter: Counter) -> Counter {
+pub fn increment_counter(mut counter: Counter) -> Counter {
     counter.increment()
     counter
 }
