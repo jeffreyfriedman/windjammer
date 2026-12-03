@@ -124,6 +124,16 @@ pub fn program_sources(source_root: &Path, entry: &Path) -> std::io::Result<Vec<
     Ok(out)
 }
 
+/// The package a test file runs in: its source root (`<project>/src` when it exists, else the project directory) and
+/// crate root. `None` for a file outside any project, in a project without a crate root, or the crate root itself.
+pub fn package_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
+    let project = super::project::find_manifest_dir(file)?;
+    let src = project.join(super::project::PACKAGE_SOURCE_DIR);
+    let root = if src.is_dir() { src } else { project };
+    let entry = ["lib.wj", "main.wj", "mod.wj"].iter().map(|n| root.join(n)).find(|e| e.is_file())?;
+    (canon(&entry) != canon(file)).then_some((root, entry))
+}
+
 fn canon(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
