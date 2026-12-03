@@ -1,7 +1,9 @@
-// Bounds check elision: a negative `k` visible at the preheader; its `k >= 0` fails there and the slow copy runs (mutant `bndnnp`).
-// The out-of-range index is reached where `bad` holds: in iteration `at` of the versioned loop `while r < n`, in the
-// last run of the unit's loop (by then it runs in machine code; the test also runs the program with `at` the middle
-// and the last iteration). The check stays and fires: the walker's error.
+// Bounds check elision: `k` is declared `0` and only incremented before the preheader in source order, so it is
+// eligible (`jit/bounds_elide.rs`, F6), but the statement after the versioned loop makes it negative and the enclosing
+// loop's back edge brings that value to the preheader. Its `k >= 0` fails there and the slow copy runs (mutant
+// `bndnnp`: no compare, the check is elided). The out-of-range index is reached in the second run of `while q < 2`
+// in the last run of the unit's loop, where `r == at` (the test also runs the program with `at` the middle and the
+// last iteration). The check stays and fires: the walker's error.
 struct P {
     x: f64,
     y: f64,
@@ -22,24 +24,36 @@ fn make(k: int) -> Vec<P> {
 fn main() {
     let at = 0
     let v = make(5)
+    let mut w: Vec<int> = Vec::new()
     let mut s = 0.0
     let mut rep = 0
     while rep < 3 {
         let n = v.len()
         let mut k: i64 = 0
-        if rep == 2 {
-            k = 0 - 3
-        }
-        let mut r = 0
-        while r < n {
-            let bad = rep == 2 && r == at
-            while k < n {
-                s += v[k].x
-                k += 1
+        let mut q = 0
+        while q < 2 {
+            if q > 5 {
+                w.push(q)
             }
-            r += 1
+            let mut r = 0
+            while r < n {
+                s += v[r].y
+                if r == at {
+                    while k < n {
+                        s += v[k].x
+                        k += 1
+                    }
+                }
+                r += 1
+            }
+            if rep == 2 {
+                k = 0 - 3
+            } else {
+                k = 0
+            }
+            q += 1
         }
         rep += 1
     }
-    println("${s}")
+    println("${s} ${w.len()}")
 }
