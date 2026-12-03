@@ -93,6 +93,8 @@ pub struct Module {
     pub children: HashMap<String, usize>,
     pub consts: HashMap<String, &'static crate::parser::Expression<'static>>,
     pub const_types: HashMap<String, &'static Type>,
+    /// The `consts` declared `const`: values, not places (SPEC-ITEM-005), unlike a `static`.
+    pub const_values: HashSet<String>,
     /// Names a function-body `use` added on top of this module (lookups fall through to `fallback`).
     pub fallback: Option<usize>,
     /// Standard-library modules glob-imported here (`use std::log::*`), as `std::log`.
@@ -624,6 +626,7 @@ impl Module {
             children: HashMap::new(),
             consts: HashMap::new(),
             const_types: HashMap::new(),
+            const_values: HashSet::new(),
             fallback: None,
             std_globs: Vec::new(),
         }

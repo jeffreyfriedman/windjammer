@@ -563,6 +563,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0211".to_string(),
+            title: "Parameter changed and also moved out".to_string(),
+            explanation: "A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it. Changing a parameter changes the caller's variable (SPEC-OWN-004), so its value cannot also be taken away. Passing it to a function that only reads or only changes it is allowed, and so is an expression computed from it (`n * 2`). `wj fix` adds `let mut s = s` as the first statement: the function then works on a local copy and the caller's variable stays as it was.".to_string(),
+            causes: vec!["`s.push_str(\"!\")` and then `s` as the result, where `s` is a parameter".to_string()],
+            solutions: vec!["Make `let mut s = s` the first statement of the body (`wj fix`) to work on a local copy".to_string(), "Return nothing and let the change reach the caller's variable".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).
