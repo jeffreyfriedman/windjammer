@@ -517,5 +517,20 @@
       "To wait on a clock, use a `while` loop that compares `elapsed()`"
     ],
     "title": "`for` loop over a value that is not iterable"
+  },
+  "WJ0211": {
+    "causes": [
+      "`s.push_str(\"!\")` and then `s` as the result, where `s` is a parameter"
+    ],
+    "code": "WJ0211",
+    "example": null,
+    "explanation": "A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it. Changing a parameter changes the caller's variable (SPEC-OWN-004), so its value cannot also be taken away. Passing it to a function that only reads or only changes it is allowed, and so is an expression computed from it (`n * 2`). `wj fix` adds `let mut s = s` as the first statement: the function then works on a local copy and the caller's variable stays as it was.",
+    "maturity": "HighConfidence",
+    "rust_codes": [],
+    "solutions": [
+      "Make `let mut s = s` the first statement of the body (`wj fix`) to work on a local copy",
+      "Return nothing and let the change reach the caller's variable"
+    ],
+    "title": "Parameter changed and also moved out"
   }
 }
