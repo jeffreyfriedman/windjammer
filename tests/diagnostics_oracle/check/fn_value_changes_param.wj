@@ -7,8 +7,8 @@ fn add(p: P) {
 
 fn main() {
     let mut a = P { n: 1 }
-//~@13+3 ERROR WJ0212 `add` changes its parameter `p`, so it cannot be used as a value
     let f = add
+//~@13+3 ERROR WJ0212 `add` changes its parameter `p`, so it cannot be used as a value
     f(a)
     println("${a.n}")
 }
