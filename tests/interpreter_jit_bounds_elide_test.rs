@@ -40,6 +40,10 @@ const ACCEPT_UNITS: u64 = 9;
 /// No bound proved: `n` is no length (and exceeds it), the loop breaks first. The fast copy runs with its checks.
 const NOLEN: &str = "jit_bounds_elide_nolen_break.wj";
 
+/// A live-in `k` declared `-1` (F6: not eligible). Its fast copy keeps the check, so the preheader compares nothing
+/// for it and never sends it to the slow copy; with `k` declared `0` (`decl_variant`) the same loop elides.
+const DECL: &str = "jit_bounds_elide_decl_neg.wj";
+
 /// How a refused program keeps its check.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Keep {
@@ -62,7 +66,10 @@ const REFUSED: &[Refused] = &[
     ("jit_bounds_elide_refused_after_inc_hoist.wj", Keep::Static, &["bndtop", "bndhoist"], &[], false),
     ("jit_bounds_elide_refused_defs.wj", Keep::Static, &["bnddefs"], &[], false),
     ("jit_bounds_elide_refused_white.wj", Keep::Static, &["bndwhite"], &[], false),
+    // `k` turns negative through a back edge after the versioned loop: eligible by F6, the preheader's compare fails
     ("jit_bounds_elide_refused_nnp.wj", Keep::Preheader, &["bndnnp"], &[], false),
+    // `k` reset to a negative value before the preheader: not eligible (F6); `bnddecl` only moves it to the slow copy
+    ("jit_bounds_elide_refused_decl.wj", Keep::Static, &[], &["bnddecl"], false),
     ("jit_bounds_elide_refused_nninit.wj", Keep::Static, &["bndnninit"], &[], false),
     ("jit_bounds_elide_refused_name.wj", Keep::Static, &["bndname"], &[], false),
     ("jit_bounds_elide_refused_mut.wj", Keep::Static, &["bndmut"], &[], false),
@@ -141,9 +148,21 @@ fn compiled_units(err: &str) -> usize {
     err.lines().filter(|l| l.starts_with("[jit]") && l.trim_end().ends_with("compiled")).count()
 }
 
+/// The `DECL` program with `k` declared `0` (a copy in the test's temporary directory).
+fn decl_variant() -> PathBuf {
+    let src = std::fs::read_to_string(prog(DECL)).unwrap();
+    assert!(src.contains("let mut k: i64 = -1\n"), "{DECL}: no `let mut k: i64 = -1`");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jit_bounds_elide");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("decl_zero.wj");
+    std::fs::write(&p, src.replace("let mut k: i64 = -1\n", "let mut k: i64 = 0\n")).unwrap();
+    p
+}
+
 /// Every program and every out-of-range iteration of the refused ones.
 fn all_programs() -> Vec<(String, PathBuf)> {
-    let mut v: Vec<(String, PathBuf)> = [ACCEPT, NOLEN].iter().map(|n| (n.to_string(), prog(n))).collect();
+    let mut v: Vec<(String, PathBuf)> = [ACCEPT, NOLEN, DECL].iter().map(|n| (n.to_string(), prog(n))).collect();
+    v.push(("decl_zero".to_string(), decl_variant()));
     for (name, ..) in REFUSED {
         v.extend(AT.iter().map(|&at| (format!("{name} (at {at})"), variant(name, at))));
     }
@@ -172,7 +191,7 @@ fn bounds_elide_programs_match_the_walker() {
 /// iteration it is run for (so a check that is wrongly dropped there shows).
 #[test]
 fn the_edges_are_reached() {
-    for name in [ACCEPT, NOLEN] {
+    for name in [ACCEPT, NOLEN, DECL] {
         let w = run(&prog(name), "walker", false, None, Arm::NONE, false);
         assert_eq!(w.code, Some(0), "{name}: {}", w.err);
     }
@@ -219,6 +238,39 @@ fn the_counters_fire_exactly_where_the_checks_cannot_fire() {
             }
         }
     }
+}
+
+/// F6: a `k` declared negative is not eligible. Its versioned loop elides nothing, never takes the slow edge, and runs
+/// its fast copy exactly as often as the same program with `k` declared `0`, which elides.
+#[test]
+fn a_negative_start_takes_no_slow_edge() {
+    for step in [false, true] {
+        let neg = run(&prog(DECL), "resolved", step, HOT0, Arm::NONE, true);
+        let zero = run(&decl_variant(), "resolved", step, HOT0, Arm::NONE, true);
+        let what = format!("{DECL} (switch {step})");
+        for c in ["boundselide", "boundsslow"] {
+            assert_eq!(counter(&neg.err, c), 0, "{what}: `{c}`:\n{}", neg.err);
+        }
+        assert!(counter(&zero.err, "boundselide") > 0, "{what}, `k` 0: not elided:\n{}", zero.err);
+        assert_eq!(counter(&zero.err, "boundsslow"), 0, "{what}, `k` 0: a slow copy ran:\n{}", zero.err);
+        let hoisted = counter(&neg.err, "hoisted");
+        assert!(hoisted > 0, "{what}: no fast copy ran:\n{}", neg.err);
+        assert_eq!(hoisted, counter(&zero.err, "hoisted"), "{what}: the fast copy ran less often than with `k` 0");
+        assert_eq!(counter(&neg.err, "hoistfail"), counter(&zero.err, "hoistfail"), "{what}: the slow copy ran more often");
+    }
+}
+
+/// `bnddecl` (F6 off) compares the negative `k` at the preheader again: the compare fails and the slow copy runs. The
+/// output cannot change (the slow copy keeps every check, and the fast copy kept this one), so the counters judge it.
+#[cfg(debug_assertions)]
+#[test]
+fn bnddecl_sends_a_negative_start_to_the_slow_copy() {
+    let p = prog(DECL);
+    let runner = |a: Arm| run(&p, "resolved", false, HOT0, a, true);
+    let fast = |r: &Run| counter(&r.err, "boundsslow") == 0 && counter(&r.err, "hoisted") > 0;
+    let m = mutant::killed(DECL, "bnddecl", &runner, ("the fast copy runs", &fast), &|_, m| counter(&m.err, "boundsslow") > 0)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.out, run(&p, "walker", false, None, Arm::NONE, false).out);
 }
 
 /// Firing gate (debug builds): `nofast-boundselide` keeps every check, and the program still prints what the walker
@@ -269,7 +321,8 @@ fn every_bounds_elide_mutant_is_caught_by_the_oracle() {
 }
 
 /// The doubly guarded conditions (`len`, `slot`: the length rule and the preheader's compare; `alias`: the syntax rule
-/// and the walker's slot kind) survive each single mutant. Each run is unchanged.
+/// and the walker's slot kind) survive each single mutant, and so does `decl` under `bnddecl` (the preheader's compare
+/// then sends it to the slow copy, which keeps the check). Each run is unchanged.
 #[cfg(debug_assertions)]
 #[test]
 fn the_double_guarded_programs_survive_each_single_mutant() {
