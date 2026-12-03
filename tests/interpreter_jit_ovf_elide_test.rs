@@ -19,6 +19,9 @@
 //! (debug builds). `tests/engine_parity/jit_ovf_elide_len.wj` bounds untyped counters by a `Vec`'s length (a `let` of
 //! it and `v.len()` in the condition): those units elide; the refused programs bound them by a struct's own `len`, a
 //! `let mut` of a length, arithmetic and a parameter, and an `i32` counter keeps its check against a length.
+//! `tests/engine_parity/jit_ovf_elide_next.wj` computes the counter's `j + 1` before its increment at the width's
+//! maximum (counter `nextelide`); the `jit_ovf_elide_refused_next_*` programs compute it after the increment and in the
+//! condition, where it overflows: the check stays there, and its mutant drops it.
 
 #[path = "common/mutant.rs"]
 mod mutant;
@@ -65,6 +68,14 @@ const LEN_UNITS: u64 = 2;
 
 /// An `i32` counter against a length: it keeps its check, and no program can show the overflow (`ovflen64`).
 const LEN_I32: &str = "jit_ovf_elide_refused_len_i32.wj";
+
+/// `j + 1` before the increment, at six widths and in a triangular loop bounded by a length: one unit each.
+const NEXT: &str = "jit_ovf_elide_next.wj";
+const NEXT_UNITS: u64 = 7;
+
+/// Programs whose `j + 1` keeps its check (the increment's own check is elided), with the mutant that drops it.
+const REFUSED_NEXT: &[(&str, &str)] =
+    &[("jit_ovf_elide_refused_next_top.wj", "ovfnxttop"), ("jit_ovf_elide_refused_next_cond.wj", "ovfnxtcond")];
 
 fn prog(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity").join(name)
@@ -119,7 +130,7 @@ fn compiled_units(err: &str) -> usize {
 /// status) with the step-inline switch on and off, at the default hotness and with every loop eager.
 #[test]
 fn ovf_elide_programs_match_the_walker() {
-    let names = [WIDTHS, LEN, LEN_I32].into_iter().chain(REFUSED.iter().map(|(n, _)| *n));
+    let names = [WIDTHS, LEN, LEN_I32, NEXT].into_iter().chain(REFUSED.iter().map(|(n, _)| *n)).chain(REFUSED_NEXT.iter().map(|(n, _)| *n));
     for name in names {
         let p = prog(name);
         let w = run(&p, "walker", false, None, Arm::NONE, false);
@@ -245,4 +256,66 @@ fn ovflen64_elides_the_i32_counter_without_a_visible_change() {
         counter(&c.1, "ovfelide") == 0 && counter(&m.1, "ovfelide") > 0 && (&m.0.out, &m.0.err) == (&c.0.out, &c.0.err)
     })
     .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `j + 1` reaches each width's maximum before the increment without a panic, and overflows in the walker after the
+/// increment and in the condition.
+#[test]
+fn the_next_edges_are_reached() {
+    let w = run(&prog(NEXT), "walker", false, None, Arm::NONE, false);
+    for line in ["i8 127 127", "i32 2147483647 2147483647", "i64 9223372036854775807 9223372036854775807", "u8 255 255"] {
+        assert!(w.out.contains(line), "next: no `{line}`:\n{}", w.out);
+    }
+    for line in ["u64 18446744073709551615 18446744073709551615", "usize 18446744073709551615 18446744073709551615", "tri 35"] {
+        assert!(w.out.contains(line), "next: no `{line}`:\n{}", w.out);
+    }
+    assert_eq!(w.code, Some(0), "next: {}", w.err);
+    for (name, _) in REFUSED_NEXT {
+        let r = run(&prog(name), "walker", false, None, Arm::NONE, false);
+        assert!(r.err.contains("overflow"), "{name}: the walker does not overflow:\n{}", r.err);
+        assert_ne!(r.code, Some(0), "{name}");
+    }
+}
+
+/// Every unit of the next program elides its `j + 1` check, with the switch on and off; the refused programs elide
+/// their increment's check (`ovfelide`) but not the `j + 1`.
+#[test]
+fn the_nextelide_counter_fires_exactly_where_the_check_cannot_fire() {
+    for step in [false, true] {
+        let r = run(&prog(NEXT), "resolved", step, HOT0, Arm::NONE, true);
+        assert_eq!(counter(&r.err, "nextelide"), NEXT_UNITS, "next (switch {step}): not every unit elides:\n{}", r.err);
+        for (name, _) in REFUSED_NEXT {
+            let r = run(&prog(name), "resolved", step, HOT0, Arm::NONE, true);
+            assert!(counter(&r.err, "ovfelide") > 0, "{name}: no loop elided its increment:\n{}", r.err);
+            assert_eq!(counter(&r.err, "nextelide"), 0, "{name} (switch {step}): a check that can fire was elided:\n{}", r.err);
+        }
+    }
+}
+
+/// Firing gate (debug builds): `nofast-nextelide` keeps every `j + 1` check, and the program still prints what the
+/// walker prints.
+#[cfg(debug_assertions)]
+#[test]
+fn the_nextelide_gate_fires() {
+    let p = prog(NEXT);
+    let runner = |a: Arm| run(&p, "resolved", false, HOT0, a, true);
+    let elides = |r: &Run| counter(&r.err, "nextelide") == NEXT_UNITS;
+    let m = mutant::killed(NEXT, "nofast-nextelide", &runner, ("every unit elides", &elides), &|_, m| counter(&m.err, "nextelide") == 0)
+        .unwrap_or_else(|e| panic!("nofast-nextelide: still elided: {e}"));
+    assert_eq!(m.out, run(&p, "walker", false, None, Arm::NONE, false).out);
+}
+
+/// Each `j + 1` mutant elides the check of the program that breaks its condition, and the run changes: the overflow
+/// panic is gone.
+#[cfg(debug_assertions)]
+#[test]
+fn every_next_mutant_changes_its_program() {
+    for (name, m) in REFUSED_NEXT {
+        let p = prog(name);
+        let reached = |o: &(Run, String)| compiled_units(&o.1) > 0 && o.0.err.contains("overflow");
+        mutant::killed(name, m, &|a| judged(&p, a), ("a loop compiles and `j + 1` overflows", &reached), &|c, m| {
+            (&m.0.out, &m.0.err) != (&c.0.out, &c.0.err)
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
 }

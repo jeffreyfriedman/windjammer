@@ -94,10 +94,13 @@ impl Lo<'_, '_> {
                 Bind::Handle(..) | Bind::Struct(_) => return None,
             },
             Expression::Binary { left, op: op @ (BinaryOp::And | BinaryOp::Or), right, .. } => self.logic(*op, left, right)?,
-            Expression::Binary { left, op, right, .. } => {
-                let (l, r) = (self.expr(left)?, self.expr(right)?);
-                self.binary(*op, l, r)?
-            }
+            Expression::Binary { left, op, right, .. } => match self.ovf_next(*op, left, right) {
+                Some(v) => v,
+                None => {
+                    let (l, r) = (self.expr(left)?, self.expr(right)?);
+                    self.binary(*op, l, r)?
+                }
+            },
             Expression::Unary { op, operand, .. } if !matches!(operand, Expression::Range { .. }) => self.unary(*op, operand)?,
             Expression::Cast { expr, type_, .. } => {
                 let v = self.expr(expr)?;
