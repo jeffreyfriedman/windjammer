@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::auto_clone::AutoCloneAnalysis;
 use crate::parser::*;
 
-use super::{
+use super::{written_params::writes_through,
     AnalyzedFunction, Analyzer, FunctionSignature, ImplSelfFieldContext, OwnershipMode,
     SignatureRegistry,
 };
@@ -1130,7 +1130,7 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
 
-                if func.inferred_ownership.get(&param.name) != Some(&OwnershipMode::MutBorrowed) && self.is_only_hashmap_lookup_key_param(&param.name, &func.decl.body, &func.decl) {
+                if self.is_only_hashmap_lookup_key_param(&param.name, &func.decl.body, &func.decl) {
                     if self.is_copy_type(&param.type_) {
                         return OwnershipMode::Owned;
                     }
@@ -1269,7 +1269,7 @@ impl<'ast> Analyzer<'ast> {
                     ) {
                         param_types[idx] = formal.clone();
                     }
-                    if let Some(slot) = param_ownership.get_mut(idx).filter(|_| func.decl.parameters.get(idx - decl_offset).and_then(|p| func.inferred_ownership.get(&p.name)) != Some(&OwnershipMode::MutBorrowed)) {
+                    if let Some(slot) = param_ownership.get_mut(idx).filter(|_| !func.decl.parameters.get(idx - decl_offset).is_some_and(|p| writes_through(func, p))) {
                         *slot = OwnershipMode::Owned;
                     }
                     continue;
@@ -1374,7 +1374,7 @@ impl<'ast> Analyzer<'ast> {
             } else {
                 std::collections::HashSet::new()
             };
-            for (idx, param) in func.decl.parameters.iter().enumerate() {
+            for (idx, param) in func.decl.parameters.iter().enumerate().filter(|(_, p)| !writes_through(func, p)) {
                 if self.module_string_in_mutual_recursion_owned_contract(
                     &param.name,
                     &func.decl,

@@ -1,0 +1,34 @@
+struct C { n: int }
+impl C {
+    fn b(self, n: int) { n += self.n }
+    fn look(self, n: int) -> int { n + 1 }
+}
+fn bump(n: int) { n += 10 }
+fn look(n: int) -> int { n + 1 }
+fn f1(n: int, c: C) { look(n)
+    c.b(n) }
+fn f2(n: int, c: C) { c.look(n)
+    bump(n) }
+fn f3(n: int) { if look(n) > 0 { bump(n) } }
+fn f4(n: int) -> int { for i in 0..2 { f3(n) }
+    look(n) }
+fn f5(n: int) -> int { let g = look(n) + look(n + 1)
+    f4(n)
+    n + g }
+fn f6(b: bool) { f7(b) }
+fn f7(b: bool) { b = !b }
+fn f8(n: int) { match n { 0 => bump(n), _ => f5x(n) } }
+fn f5x(n: int) { bump(n) }
+fn main() {
+    let mut n = 1
+    let c = C { n: 3 }
+    f1(n, c)
+    f2(n, c)
+    f3(n)
+    let a = f4(n)
+    let b = f5(n)
+    let mut t = true
+    f6(t)
+    f8(n)
+    println("${n} ${a} ${b} ${t}")
+}
