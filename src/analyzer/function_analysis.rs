@@ -1269,7 +1269,7 @@ impl<'ast> Analyzer<'ast> {
                     ) {
                         param_types[idx] = formal.clone();
                     }
-                    if let Some(slot) = param_ownership.get_mut(idx) {
+                    if let Some(slot) = param_ownership.get_mut(idx).filter(|_| func.decl.parameters.get(idx - decl_offset).and_then(|p| func.inferred_ownership.get(&p.name)) != Some(&OwnershipMode::MutBorrowed)) {
                         *slot = OwnershipMode::Owned;
                     }
                     continue;
