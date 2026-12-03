@@ -27,112 +27,6 @@ fn parse_external_metadata_args(metadata: &[String]) -> Result<Vec<(&str, &Path)
     Ok(out)
 }
 
-fn stop_on_rust_crate_errors(path: &Path) -> Result<()> {
-    let checked = crate::check::rust_crate_calls(path)?;
-    let errors: Vec<_> = checked.report.diagnostics.iter().filter(|d| d.is_error()).collect();
-    if errors.is_empty() {
-        return Ok(());
-    }
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    for d in &errors {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    anyhow::bail!("{} error(s) in calls into Rust crates: the build stops before generating code", errors.len())
-}
-
-/// A call with the wrong number of arguments (WJ0013, from the callee's declaration) stops the build before code
-/// generation, reported exactly as `wj check` reports it.
-fn stop_on_resolver_errors(path: &Path) -> Result<()> {
-    let checked = crate::check::resolver_errors(path)?;
-    let errors: Vec<_> = checked.report.diagnostics.iter().filter(|d| d.is_error()).collect();
-    if errors.is_empty() {
-        return Ok(());
-    }
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    for d in &errors {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    anyhow::bail!("{} call(s) or item use(s) the resolver rejects (wrong argument count, private item): the build stops before generating code", errors.len())
-}
-
-/// ADR-0002: local bindings changed without `mut` (WJ0051), reported exactly as `wj check` reports them. A warning
-/// during the migration; an error stops the build before code generation.
-fn report_local_mutability(path: &Path) -> Result<()> {
-    let checked = crate::check::local_mutability(path)?;
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    for d in &checked.report.diagnostics {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
-    if errors > 0 {
-        // WJ0203 (a trait implementation that changes `self` under `&self`) comes with the same report
-        if checked.report.diagnostics.iter().filter(|d| d.is_error()).any(|d| d.code != crate::check::local_mut::CODE) {
-            anyhow::bail!("{errors} error(s) in what the program changes: the build stops before generating code");
-        }
-        anyhow::bail!("{errors} local binding(s) changed without `mut`: the build stops before generating code (`wj fix` adds the `mut`)");
-    }
-    Ok(())
-}
-
-/// A bare `use` of a module that does not exist stops the build before code generation (WJ0006, with the modules
-/// that do exist as suggestions), as `wj check` reports it.
-fn report_missing_modules(path: &Path) -> Result<()> {
-    let checked = crate::check::missing_modules(path)?;
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    for d in &checked.report.diagnostics {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
-    if errors > 0 {
-        anyhow::bail!("{errors} import(s) name a module that does not exist: the build stops before generating code");
-    }
-    Ok(())
-}
-
-/// ADR-0039 decision H: an iterator used as a list (WJ0035), reported exactly as `wj check` reports it, with its fix;
-/// an error stops the build before code generation.
-fn stop_on_iterator_as_list(path: &Path) -> Result<()> {
-    let checked = crate::check::iterator_as_list(path)?;
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    for d in &checked.report.diagnostics {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
-    if errors > 0 {
-        anyhow::bail!("{errors} iterator(s) used as a list (WJ0035): the build stops before generating code (`wj check --fix` adds the `.collect()`)");
-    }
-    Ok(())
-}
-
-/// WJ0210: a `for` loop over a value that is not iterable, reported exactly as `wj check` reports it.
-fn stop_on_non_iterable_loop(path: &Path) -> Result<()> {
-    let checked = crate::check::for_iterable(path)?;
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    for d in &checked.report.diagnostics {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
-    if errors > 0 {
-        anyhow::bail!("{errors} `for` loop(s) over a value that is not iterable (WJ0210): the build stops before generating code");
-    }
-    Ok(())
-}
-
-/// ADR-0009: untrusted data reaching a command, a file path or SQL text (WJ0173), reported exactly as `wj check`
-/// reports it; an error stops the build before code generation.
-fn stop_on_taint(path: &Path) -> Result<()> {
-    let checked = crate::check::taint_findings(path)?;
-    let source_of = |f: &str| checked.sources.get(f).cloned();
-    let errors = checked.report.diagnostics.iter().filter(|d| d.is_error()).count();
-    for d in &checked.report.diagnostics {
-        eprintln!("{}", crate::diagnostics::render::render(d, &source_of));
-    }
-    if errors > 0 {
-        anyhow::bail!("{errors} flow(s) of untrusted data into a command, file path or query (WJ0173): the build stops before generating code");
-    }
-    Ok(())
-}
-
 /// ADR-0010: a build follows `wj.lock` when there is one. Git dependencies stay at the recorded commit, a manifest that
 /// disagrees with the lock stops the build with the command that fixes it, and path dependencies whose files changed since
 /// the lock was written are reported (an error with `wj build --locked`).
@@ -216,14 +110,8 @@ pub fn execute(
                 }
             }
         }
-        // ADR-0026: a call that does not match a Rust crate's signature surface stops the build before code generation
-        stop_on_rust_crate_errors(path)?;
-        stop_on_resolver_errors(path)?;
-        report_local_mutability(path)?;
-        report_missing_modules(path)?;
-        stop_on_iterator_as_list(path)?;
-        stop_on_non_iterable_loop(path)?;
-        stop_on_taint(path)?;
+        // the error checks of every file of the program, the list `wj test` stops on too
+        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| eprintln!("{text}"))?;
         follow_lock(path, options.locked)?;
         let config = with_project_facts(config, path, library)?;
 
