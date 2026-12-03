@@ -1,0 +1,40 @@
+fn look(x: int) -> int { x + 100 }
+fn ret(n: int) -> int {
+    n = look(n) - 98
+    return n + 1
+}
+fn bound(n: int) -> int {
+    n = look(n) - 98
+    let t = n + 1
+    t
+}
+fn some(n: int) -> Option<int> {
+    if n > 0 { n = look(n) - 98 }
+    Some(n + 1)
+}
+fn pushed(n: int, o: Vec<int>) {
+    n = look(n) - 98
+    o.push(n + 1)
+}
+struct C { z: int }
+impl C {
+    fn ret(self, n: int) -> int {
+        n = look(n) - 98
+        return n + 1
+    }
+}
+fn main() {
+    let mut n = 1
+    let a = ret(n)
+    println("${a} ${n}")
+    let b = bound(n)
+    println("${b} ${n}")
+    let c = some(n).unwrap()
+    println("${c} ${n}")
+    let mut o: Vec<int> = Vec::new()
+    pushed(n, o)
+    println("${o[0]} ${n}")
+    let d = C { z: 0 }
+    let e = d.ret(n)
+    println("${e} ${n}")
+}
