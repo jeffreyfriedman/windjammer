@@ -98,20 +98,31 @@ pub fn execute_status(path: &Path, args: &[String], target_str: &str, release: b
     }
 
     // Rust/wasm: a stable per-source directory keeps the program crate warm between runs.
-    let (workdir, failed) = build_native(path, target_str, release, out)?;
-    if let Some(code) = failed {
-        return Ok(code);
-    }
+    let program = match build_native(path, target_str, release, out)? {
+        Native::Failed(code) => return Ok(code),
+        Native::Built(program) => program,
+        Native::NoProgram(workdir) => return Ok(cargo_run(&workdir, release, args).status()?.code().unwrap_or(1)),
+    };
     let _tree = crate::cargo_cache::active::hold(crate::cargo_cache::TargetKind::Shared);
     if let Some(inputs) = crate::cli::stdin_text::compiled_inputs() {
-        return Ok(crate::cli::stdin_text::each_input(inputs, |bytes| crate::cli::stdin_text::feed(compiled_command(&workdir, release, args), bytes)));
+        return Ok(crate::cli::stdin_text::each_input(inputs, |bytes| crate::cli::stdin_text::feed(program.command(args), bytes)));
     }
-    let status = compiled_command(&workdir, release, args).status()?;
+    let status = program.command(args).status()?;
     Ok(status.code().unwrap_or(1))
 }
 
-/// The command that runs a program `build_native` built (cargo's own build is then a no-op), with its arguments.
-pub fn compiled_command(workdir: &Path, release: bool, args: &[String]) -> Command {
+/// What `build_native` made of a program.
+pub enum Native {
+    /// The executable this build produced (`run_exe`): no other build can replace it.
+    Built(crate::cli::run_exe::RunExe),
+    /// The build succeeded but made no program (the wasm target makes a library); its work directory.
+    NoProgram(std::path::PathBuf),
+    /// The build failed (diagnostics already printed): the exit status to use.
+    Failed(i32),
+}
+
+/// `cargo run` in `workdir`, for a build that made no program: cargo says why there is nothing to run.
+fn cargo_run(workdir: &Path, release: bool, args: &[String]) -> Command {
     let mut cmd = Command::new("cargo");
     cmd.args(["run", "--quiet", "--manifest-path"]).arg(workdir.join("Cargo.toml"));
     if release {
@@ -122,9 +133,7 @@ pub fn compiled_command(workdir: &Path, release: bool, args: &[String]) -> Comma
     }
     // the caller holds the tree while the command runs (`cargo_cache::active::hold`)
     drop(crate::cargo_cache::configure_cargo_command(&mut cmd, crate::cargo_cache::TargetKind::Shared));
-    // The crate was built by `compile_or_report`; cargo would replay rustc's warnings about the generated Rust
-    // (unused runtime imports, extra parentheses) on every run. They are not about the `.wj` source and cost an
-    // agent tokens on every call (ADR-0037), so the run step never shows them.
+    // rustc's warnings about the generated Rust are not about the `.wj` source: never replayed (ADR-0037)
     cmd.env("CARGO_BUILD_WARNINGS", "allow");
     // Forward arguments to the program
     if !args.is_empty() {
@@ -134,9 +143,8 @@ pub fn compiled_command(workdir: &Path, release: bool, args: &[String]) -> Comma
 }
 
 /// Transpile and `cargo build` the program into its stable per-source directory, without running it (`wj run
-/// --compiled` and `wj run --verify`). Returns the directory and, when the build failed, the exit status to use (the
-/// diagnostics are already printed). Records the compiled verdict (ADR-0033).
-pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -> Result<(std::path::PathBuf, Option<i32>)> {
+/// --compiled` and `wj run --verify`). Records the compiled verdict (ADR-0033).
+pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -> Result<Native> {
     let workdir = crate::cargo_cache::build_profile::run_workdir(path);
     let output_dir = workdir.as_path();
     // Build to temp directory (build_project handles both files and directories)
@@ -152,19 +160,24 @@ pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -
     if matches!(target, crate::CompilationTarget::Rust) {
         build_windjammer_dependencies(path, out)?;
     }
-    // Concurrent runs of one source share this directory: serialize the transpile step so no process
-    // compiles a half-written file (cargo's own build lock serializes the compile).
+    // Concurrent runs of one source share this directory: transpile, compile and taking the executable are one step,
+    // so no process compiles a half-written file and each run executes the program of the source it read.
     let lock = std::fs::File::create(output_dir.join(".lock"))?;
     lock.lock()?;
-    let built = build_quietly(path, output_dir, target, out);
-    let _ = lock.unlock();
-    built?;
+    build_quietly(path, output_dir, target, out)?;
 
     // Compile first with machine-readable output, so a rustc error reaches the user as a Windjammer
     // diagnostic on the `.wj` source (code, hint, location) and never as raw Rust compiler text.
     let _ = crate::cargo_cache::reclaim();
-    let failed = compile_or_report(output_dir, release, path, out.format)?;
-    Ok((workdir, failed))
+    let native = match compile_or_report(output_dir, release, path, out.format)? {
+        Err(code) => Native::Failed(code),
+        Ok(cargo_json) => match crate::cli::run_exe::RunExe::take(output_dir, &cargo_json)? {
+            Some(program) => Native::Built(program),
+            None => Native::NoProgram(workdir),
+        },
+    };
+    let _ = lock.unlock();
+    Ok(native)
 }
 
 /// Transpile with the compiler's progress output on stderr, so `wj run --compiled` keeps stdout for the program
@@ -346,18 +359,21 @@ fn links_generated_crates(gen: &Path, dependencies: &[std::path::PathBuf]) -> bo
     })
 }
 
-/// `cargo build` the generated crate; on failure print translated diagnostics and return exit status 1.
-fn compile_or_report(output_dir: &Path, release: bool, source: &Path, format: crate::diagnostics::render::Format) -> Result<Option<i32>> {
+/// `cargo build` the generated crate: cargo's JSON messages, or (diagnostics printed) the exit status of a failed build.
+fn compile_or_report(output_dir: &Path, release: bool, source: &Path, format: crate::diagnostics::render::Format) -> Result<std::result::Result<String, i32>> {
     let mut build = Command::new("cargo");
     build.args(["build", "--quiet", "--message-format=json"]).current_dir(output_dir);
     if release {
         build.arg("--release");
+    } else {
+        // the profile of `wj build`, whose dependency artifacts are then reused
+        crate::cargo_cache::build_profile::apply_fast_dev_env(&mut build);
     }
     let _tree = crate::cargo_cache::configure_cargo_command(&mut build, crate::cargo_cache::TargetKind::Shared);
     let out = build.output()?;
     if out.status.success() {
         crate::cli::verdict::record(source, crate::cli::verdict::Outcome::Accepted, release);
-        return Ok(None);
+        return Ok(Ok(String::from_utf8_lossy(&out.stdout).into_owned()));
     }
     let text = format!("{}{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
     let diags = crate::cli::build_json::map_cargo_failure_in(output_dir, &text, Some(if source.is_dir() { source } else { source.parent().unwrap_or(Path::new(".")) }));
@@ -375,5 +391,5 @@ fn compile_or_report(output_dir: &Path, release: bool, source: &Path, format: cr
         // Not a compile error (for example a dependency could not be fetched): cargo's own text is the diagnostic.
         eprintln!("{}", String::from_utf8_lossy(&out.stderr));
     }
-    Ok(Some(1))
+    Ok(Err(1))
 }
