@@ -132,7 +132,7 @@ prompt wording is the wrong lever: the one command should be cheap (L5), not avo
 
 | Gate | Status at this commit |
 |---|---|
-| Run identity: same-named projects never share a compiled binary (`docs/drift/pilot6-repros/same_dir_name_runs_other_binary.md`) | open: no fix on `next/v0.50.0` yet (the harness runs trials one at a time, which avoids it, but the gate stays) |
+| Run identity: same-named projects never share a compiled binary (`docs/drift/pilot6-repros/same_dir_name_runs_other_binary.md`) | done: `tests/run_identity_test.rs` (one after the other), `tests/run_exe_identity_test.rs` (at the same time) |
 | Pilot-6 compiler bugs fixed (`bench/agent-dx/friction/open-bugs.md` has no t104 entry) | open: every t104 class still fails on the current compiler (closure values, ownership, adapters); owner streams in `open-bugs.md` |
 | Noise-free compiled runs (`cost.noise.lines_per_build` = 0) | met on this branch (gated by the ratchet) |
 | `--error-format agent` and W0017 merged | on this branch, awaiting merge |
