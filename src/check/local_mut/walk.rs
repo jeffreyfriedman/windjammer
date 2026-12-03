@@ -74,7 +74,7 @@ pub struct Walker<'f> {
     pub(super) watch_parameters: bool,
     /// Where the value of the statement walked next goes, when it is the last of such a block.
     tail: Option<Leaves>,
-    /// Bindings older than this are captured where they are named: the walk is inside a closure or a task.
+    /// The walk is inside a closure or a task, which captures the parameters it names.
     pub(super) captures: bool,
     pub(super) uses: std::collections::HashMap<usize, super::param_moved::Use>,
     /// ADR-0049: loop variables of a by-value loop over a place (binding id -> the loop it belongs to).
