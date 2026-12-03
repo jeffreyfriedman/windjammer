@@ -45,6 +45,15 @@
 //!    a non-negative literal, a variable known non-negative, or a sum of such (`bnd_let`; an overflowing sum leaves,
 //!    and a typed `let` keeps the value or leaves).
 //!
+//! F6 (eligibility, not proof). A signed `j` visible at `P` gets its compare only when a `let` lowered in the same
+//! unit declared it with a non-negative start (a non-negative literal, a variable so declared or known non-negative,
+//! or a sum of such) and every statement lowered between that `let` and `P` defines it only by a `let` or `j += c` /
+//! `j = j + c` and never hands it out (`Bnd::decl`, `bnd_decl_stmt`). Any other `j` (declared negative, as in
+//! `let mut j = -1`; reset since; a parameter; a live-in of a loop unit) is not eligible: its fast copy keeps the check
+//! and `P` compares nothing for it, so it never takes the slow edge. The compare at `P` stays the proof: the lowering
+//! order is the source order, which misses a definition reached through an enclosing loop's back edge (program
+//! `refused_nnp`).
+//!
 //! So `j <u n <=u L` when `j` is unsigned, and `0 <= j < n <= L` otherwise: `j <u L`, the element exists and the
 //! check would not fire. An index hoisted to a loop `X`'s preheader inside the fast copy (`hoist_idx`: an index `X`
 //! never defines) is elided the same way, at that preheader: the records active there prove `j <u L` once, and every
@@ -53,6 +62,12 @@
 //! Debug builds keep every elided compare as an oracle: when it holds they leave machine code with the error
 //! `internal: bounds` (`rt::bounds_trap`, raised like a closure-run statement's error) before the load or store, so a
 //! wrong proof shows in the differential tests as that error instead of the walker's. Release builds emit no compare.
+//!
+//! The slow edge (`boundsslow`) costs the whole fast copy for that entry: the slow copy is the first pass's code (every
+//! check kept, nothing hoisted), measured at about 10% more instructions than the unversioned loop on a program whose
+//! compare always fails. After F6 what is left there is a `j` made negative through a back edge, and `n > L` after the
+//! `Vec` shrank between `let n = v.len()` and `P` outside the lowered code (accepted: both are rare, and the run is
+//! the same as without this module, only slower).
 //!
 //! Not covered (the check is kept): an index that is not a local itself, a nested row, `<=`, a bound that is not an
 //! immutable length of the accessed `Vec`, a `for` loop's counter, an access after the increment. Nothing is claimed
@@ -64,9 +79,11 @@
 //! (any immutable integer `let` is a length, of every row), `bndmut` (a `let mut` length), `bndslot` (a length
 //! compared with every row of `V`), `bndguard` (`P` does not compare `n <= L`), `bndname` (`n` matched by name),
 //! `bndwhite` (any definition of `j` in `V`), `bndnnp` (`P` does not compare `j >= 0`), `bndnninit` (any `let` value
-//! is non-negative), `bndhoist` (every hoisted index elided). `bndlen` and `bndslot` leave the runtime compare at `P`,
-//! which sends their programs to the slow copy: each is killed paired with `bndguard`, which has no program of its
-//! own (no lowered statement shrinks a `Vec`, so `n <= L` fails at `P` only for a bound that is no length of the row).
+//! is non-negative), `bndhoist` (every hoisted index elided), `bnddecl` (F6 off: every signed live-in `j` gets its
+//! compare at `P`; it changes no output, only the counters, so its test checks them). `bndlen` and `bndslot` leave
+//! the runtime compare at `P`, which sends their programs to the slow copy: each is killed paired with `bndguard`,
+//! which has no program of its own (no lowered statement shrinks a `Vec`, so `n <= L` fails at `P` only for a bound
+//! that is no length of the row).
 //! `bndalias` and `bndboxed` guard each other (the walker boxes a local it hands to a writing callee) and are killed
 //! as a pair. `bndcond` cannot be killed: a fast copy calls no function that could write `j` (`SAFE_CALLS`), so the
 //! mutant elides a check that cannot fire; its test checks the counter.
@@ -114,6 +131,8 @@ pub(super) enum Fact {
 pub(super) struct LetFacts {
     len: Option<usize>,
     nn: bool,
+    /// The name it binds when its value starts non-negative (`decl_nn`; F6).
+    decl: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -127,6 +146,9 @@ pub(super) struct Bnd {
     /// The fast copy's variables known non-negative, and the `let`s that may add one.
     nn: Vec<usize>,
     lets: Vec<usize>,
+    /// The unit's variables a `let` lowered in it bound to a non-negative start, defined since then only by
+    /// whitelisted statements (F6; not cleared between fast copies: the lowering order is the source order).
+    decl: Vec<(usize, &'static str)>,
     /// A check was elided (`Plan::boundselide`).
     pub(super) elided: bool,
 }
@@ -136,7 +158,7 @@ impl Lo<'_, '_> {
     /// `lower_expr.rs::method` lowered a runtime `len` for) and whether its value is known non-negative (proof, 3).
     /// Test-only mutants: `bndmut` (a `let mut`), `bndlen` (any value, of every slot), `bndnninit` (any value).
     pub(super) fn bnd_let(&self, s: S, len_call: Option<E>) -> LetFacts {
-        let Statement::Let { pattern, mutable, value, .. } = s else { return LetFacts { len: None, nn: false } };
+        let Statement::Let { pattern, mutable, value, .. } = s else { return LetFacts { len: None, nn: false, decl: None } };
         let m = |n: &str| mutant(self.it, n);
         let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || m("bndmut");
         let vec = match value {
@@ -162,7 +184,11 @@ impl Lo<'_, '_> {
         };
         let key = s as *const _ as usize;
         let nn = self.mode == Mode::Fast && self.bnd.lets.contains(&key) && (m("bndnninit") || self.nonneg(value));
-        LetFacts { len, nn }
+        let decl = match pattern {
+            Pattern::Identifier(n) | Pattern::MutBinding(n) if self.decl_nn(value) => Some(n.as_str()),
+            _ => None,
+        };
+        LetFacts { len, nn, decl }
     }
 
     /// After a `let` bound variable `id`: keep what `bnd_let` found (a length is a `usize`; `bndlen`: any integer).
@@ -178,6 +204,31 @@ impl Lo<'_, '_> {
         }
         if f.nn {
             self.bnd.nn.push(id);
+        }
+        if let (Some(name), Ty::Int(_)) = (f.decl, self.vars[id].ty) {
+            self.bnd.decl.push((id, name));
+        }
+    }
+
+    /// `e` starts a variable non-negative for F6: a non-negative literal, a variable of `Bnd::decl` or `Bnd::nn`, or a
+    /// sum of such.
+    fn decl_nn(&self, e: E) -> bool {
+        match e {
+            Expression::Literal { value: Literal::Int(k), .. } => *k >= 0,
+            Expression::Identifier { name, .. } => {
+                matches!(self.lookup(name), Some(Bind::Var(id)) if self.bnd.nn.contains(id) || self.bnd.decl.iter().any(|d| d.0 == *id))
+            }
+            Expression::Binary { left, op: BinaryOp::Add, right, .. } => self.decl_nn(left) && self.decl_nn(right),
+            _ => false,
+        }
+    }
+
+    /// Statement `s` is about to be lowered: a variable of `Bnd::decl` it may define otherwise than by a whitelisted
+    /// increment, or hand out, leaves it (F6; only `s`'s own expressions: the statements of its blocks come here
+    /// themselves).
+    pub(super) fn bnd_decl_stmt(&mut self, s: S) {
+        if !self.bnd.decl.is_empty() {
+            self.bnd.decl.retain(|&(_, name)| defs_ok(s, name));
         }
     }
 
@@ -203,8 +254,8 @@ impl Lo<'_, '_> {
         if self.it.fast_off("boundselide") {
             return facts;
         }
-        let [or, le, any_slot, guard, nnp, alias, white] =
-            ["bndor", "bndle", "bndslot", "bndguard", "bndnnp", "bndalias", "bndwhite"].map(|n| mutant(self.it, n));
+        let [or, le, any_slot, guard, nnp, alias, white, any_decl] =
+            ["bndor", "bndle", "bndslot", "bndguard", "bndnnp", "bndalias", "bndwhite", "bnddecl"].map(|n| mutant(self.it, n));
         let mut ps = Vec::new();
         pairs(cond, body, or, le, &mut ps);
         let mut js: Vec<&'static str> = Vec::new();
@@ -233,6 +284,10 @@ impl Lo<'_, '_> {
             }
             let Some(Bind::Var(jid)) = self.lookup(j).cloned() else { continue };
             if matches!(self.vars[jid].ty, Ty::Int(t) if !unsigned_repr(t)) && !self.bnd.nn.contains(&jid) {
+                // F6: a live-in `j` the unit declared non-negative and has only incremented since, else no compare
+                if !any_decl && !self.bnd.decl.iter().any(|d| d.0 == jid) {
+                    continue;
+                }
                 self.bnd.nn.push(jid);
                 if !nnp {
                     facts.push(Fact::NonNeg(jid));
@@ -426,6 +481,17 @@ fn nn_ok(j: &'static str, cond: Option<E>, body: &'static [S], alias: bool, whit
         lets.extend(found);
     }
     ok
+}
+
+/// `s`'s own part (a block statement's head; the statements of its blocks are lowered one by one) neither defines
+/// the variable named `j` but by a `let` or a whitelisted increment nor hands it out (F6).
+fn defs_ok(s: S, j: &'static str) -> bool {
+    let nn = Nn { scan: Scan { name: j, inc: None, defs: true, alias: true }, any: false };
+    match s {
+        Statement::If { condition, .. } | Statement::While { condition, .. } => nn.scan.expr(condition),
+        Statement::For { pattern, iterable, .. } => nn.scan.pattern(pattern) && nn.scan.expr(iterable),
+        _ => nn.stmt(s, &mut Vec::new()),
+    }
 }
 
 struct Nn {

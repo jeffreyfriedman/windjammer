@@ -1,0 +1,44 @@
+// Bounds check elision: `k` is declared `-1` (`jit/bounds_elide.rs`, F6: not eligible), so the versioned loop
+// `while r < n` keeps its check of `v[k]` in the fast copy and its preheader compares nothing for `k`: the fast copy
+// runs every time and nothing is elided or sent to the slow copy (mutant `bnddecl` compares `k >= 0` there, which
+// fails: the slow copy runs). The test also runs it with `k` declared `0`: eligible, elided, the fast copy as often.
+// The loop's own row access is `v[0]` (no local index), so `k`'s is the only one that could be elided.
+struct P {
+    x: f64,
+    y: f64,
+}
+
+fn make(k: int) -> Vec<P> {
+    let mut v: Vec<P> = Vec::new()
+    let mut i = 0
+    let mut f = 0.5
+    while i < k {
+        v.push(P { x: f, y: f + 0.25 })
+        f += 1.0
+        i += 1
+    }
+    v
+}
+
+fn main() {
+    let v = make(64)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 200 {
+        let n = v.len()
+        let mut k: i64 = -1
+        let mut r = 0
+        while r < n {
+            s += v[0].y
+            while k < n {
+                if k >= 0 {
+                    s += v[k].x
+                }
+                k += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    println("${s}")
+}

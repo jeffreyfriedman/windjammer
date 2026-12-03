@@ -1006,6 +1006,7 @@ impl Lo<'_, '_> {
 
     fn stmt_in(&mut self, s: S) -> Option<bool> {
         self.bnd_stmt(s);
+        self.bnd_decl_stmt(s);
         self.ovf_next_stmt(s);
         let joins = self.open_joins;
         let r = self.native(s);
