@@ -8,7 +8,6 @@
 
 use super::engine::*;
 use super::error::{ErrorKind, RuntimeError, Span};
-use super::loader::parse_source;
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
 use crate::resolve::{noun, Collected, Def, DefId, DefKind, Found, ResolvedProgram};
@@ -103,111 +102,21 @@ fn private_struct_renames(files: &[LoadedFile]) -> Vec<HashMap<String, String>> 
     out
 }
 
-/// Files reachable from a loose script through `use` / `mod` (a script does not own its directory).
+impl crate::module_system::script_modules::Walked for LoadedFile {
+    fn items(&self) -> &[Item<'_>] {
+        &self.program.items
+    }
+}
+
+/// Files reachable from a loose script through `use` / `mod` (a script does not own its directory): the walk
+/// `wj check` covers a script by (`module_system::script_modules`).
 pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<LoadedFile>, RuntimeError> {
-    // a module is found next to the script, else in its package (the manifest's directory) or the package's source
-    // directory: the rule compiled builds follow too (`module_system::project::script_module_roots`)
-    let roots = crate::module_system::project::script_module_roots(entry);
-    let first = parse_files(&[SourceFile { module_path: Vec::new(), file: entry.to_path_buf() }], share)?;
-    let mut out: Vec<LoadedFile> = first;
-    let mut seen: HashSet<Vec<String>> = HashSet::from([Vec::new()]);
-    let mut i = 0;
-    while i < out.len() {
-        let base = out[i].module_path.clone();
-        let mut wanted: Vec<Vec<String>> = Vec::new();
-        referenced_modules(&out[i].program.items, &base, &mut wanted);
-        for path in wanted {
-            for k in 1..=path.len() {
-                let prefix = path[..k].to_vec();
-                if seen.contains(&prefix) {
-                    continue;
-                }
-                let Some(file) = roots.iter().find_map(|r| module_file(r, &prefix)) else {
-                    if roots.iter().any(|r| r.join(prefix.join("/")).is_dir()) {
-                        continue; // a directory module without mod.wj: keep walking
-                    }
-                    break;
-                };
-                seen.insert(prefix.clone());
-                out.extend(parse_files(&[SourceFile { module_path: prefix, file }], share)?);
-            }
-        }
-        i += 1;
-    }
-    Ok(out)
-}
-
-fn module_file(root: &Path, path: &[String]) -> Option<PathBuf> {
-    let rel = path.join("/");
-    [root.join(format!("{}.wj", rel)), root.join(&rel).join("mod.wj")].into_iter().find(|p| p.is_file())
-}
-
-/// Module paths a file's `use`/`mod` items may refer to, relative to the file's module and to the root.
-fn referenced_modules(items: &[Item<'_>], base: &[String], out: &mut Vec<Vec<String>>) {
-    for item in items {
-        match item {
-            Item::Use { path, .. } => {
-                let mut segs: Vec<String> = Vec::new();
-                for (i, s) in path.iter().enumerate() {
-                    let s = s.split("::{").next().unwrap_or(s);
-                    for part in s.split("::").filter(|p| !p.is_empty()) {
-                        if i == 0 && segs.is_empty() {
-                            if let Some(r) = part.strip_prefix("./") {
-                                segs.push("self".into());
-                                segs.push(r.into());
-                                continue;
-                            }
-                            if part.starts_with("../") {
-                                for _ in 0..part.matches("../").count() {
-                                    segs.push("super".into());
-                                }
-                                let r = part.trim_start_matches("../");
-                                if !r.is_empty() {
-                                    segs.push(r.into());
-                                }
-                                continue;
-                            }
-                        }
-                        segs.push(part.to_string());
-                    }
-                }
-                let mut cur: Vec<String> = base.to_vec();
-                let mut rel = segs.as_slice();
-                let mut anchored = false;
-                while let Some((h, t)) = rel.split_first() {
-                    match h.as_str() {
-                        "crate" => cur.clear(),
-                        "self" => {}
-                        "super" => {
-                            cur.pop();
-                        }
-                        _ => break,
-                    }
-                    anchored = true;
-                    rel = t;
-                }
-                if rel.first().is_some_and(|h| matches!(h.as_str(), "std" | "core" | "alloc")) {
-                    continue;
-                }
-                let mut p = cur.clone();
-                p.extend(rel.iter().filter(|s| *s != "*").cloned());
-                out.push(p);
-                if !anchored && !base.is_empty() {
-                    out.push(rel.iter().filter(|s| *s != "*").cloned().collect());
-                }
-            }
-            Item::Mod { name, items, .. } => {
-                let mut p = base.to_vec();
-                p.push(name.clone());
-                if items.is_empty() {
-                    out.push(p);
-                } else {
-                    referenced_modules(items, &p, out);
-                }
-            }
-            _ => {}
-        }
-    }
+    use crate::module_system::{project::script_module_roots, script_modules};
+    let start = script_modules::Start { module_path: Vec::new(), roots: script_module_roots(entry) };
+    let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, |s| {
+        parse_files(std::slice::from_ref(s), share).map(|mut one| one.pop())
+    })?;
+    Ok(found.into_iter().map(|(_, f)| f).collect())
 }
 
 impl Interpreter {

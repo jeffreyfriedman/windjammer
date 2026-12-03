@@ -15,28 +15,47 @@ pub fn collect_scoped(path: &Path, no_ignore: bool) -> Result<(Vec<PathBuf>, sup
     if !path.exists() {
         bail!("Path does not exist: {}", path.display());
     }
-    // A lone script (no `wj.toml` above it) is checked as the program it starts: the file and the sibling
-    // modules it names with `mod`/`use`, as the interpreter and `wj build` load them; unrelated `.wj` files
-    // next to it are not part of it.
-    if path.is_file() && crate::module_system::project::find_manifest_dir(path).is_none() {
-        return Ok((reachable(path), none()));
-    }
-    // A crate root (`main.wj` / `lib.wj`) is checked as the whole program it starts: its bodiless `mod x`
-    // declarations load sibling files, exactly as the interpreter and the compiler see them.
-    if path.is_file() && path.file_name().is_some_and(|n| n == "main.wj" || n == "lib.wj") {
-        use crate::module_system::{project, sources};
-        let root = project::source_root_for(path, project::find_manifest_dir(path).as_deref());
-        if let Ok(files) = sources::program_sources(&root, path) {
-            let mut out: Vec<PathBuf> = files.into_iter().map(|f| f.file).collect();
-            out.sort();
-            out.dedup();
-            return Ok((out, none()));
-        }
-    }
     if path.is_file() {
-        return Ok((if path.extension().is_some_and(|e| e == "wj") { vec![path.to_path_buf()] } else { Vec::new() }, none()));
+        return Ok((if path.extension().is_some_and(|e| e == "wj") { program_of(path) } else { Vec::new() }, none()));
     }
     super::scope::walk(path, no_ignore)
+}
+
+/// The files of the program the file `entry` starts. The crate root of a package (`main.wj` / `lib.wj`) is the whole
+/// program of its source tree, as the interpreter and a project build see it; any other file (a script, a declared
+/// binary, a module) is that file and every module it reaches (`module_system::script_modules`): unrelated `.wj`
+/// files next to it are not part of it. Either way the set holds every file that is interpreted or compiled.
+fn program_of(entry: &Path) -> Vec<PathBuf> {
+    use crate::module_system::{project, script_modules, sources};
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(manifest) = project::find_manifest_dir(entry).filter(|_| entry.file_name().is_some_and(|n| n == "main.wj" || n == "lib.wj")) {
+        let root = project::source_root_for(entry, Some(&manifest));
+        out.extend(sources::program_sources(&root, entry).unwrap_or_default().into_iter().map(|f| f.file));
+    }
+    for f in script_modules::reached_files(entry) {
+        let file = spelled_like(entry, f.file);
+        if !out.contains(&file) && !out.iter().any(|o| script_modules::same_file(o, &file)) {
+            out.push(file);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `file` spelled from the directories `entry` is spelled with, so `wj check tools/t.wj` names `src/a.wj` and not its
+/// absolute path.
+fn spelled_like(entry: &Path, file: PathBuf) -> PathBuf {
+    if entry.is_absolute() || !file.is_absolute() {
+        return file;
+    }
+    entry
+        .ancestors()
+        .skip(1)
+        .find_map(|a| {
+            let dir = if a.as_os_str().is_empty() { Path::new(".") } else { a };
+            file.strip_prefix(dir.canonicalize().ok()?).ok().map(|rel| a.join(rel))
+        })
+        .unwrap_or(file)
 }
 
 #[cfg(test)]
@@ -58,60 +77,4 @@ mod tests {
         assert_eq!(names, ["a.wj", "b.wj"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// `entry` and the files reachable from it through `mod name` and `use a::b::..` (each segment tried as
-/// `a.wj` and `a/mod.wj` below the entry's directory, then below each found module's own directory).
-pub(crate) fn reachable(entry: &Path) -> Vec<PathBuf> {
-    let root = entry.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let mut out: Vec<PathBuf> = vec![entry.to_path_buf()];
-    let mut i = 0;
-    while i < out.len() {
-        let file = out[i].clone();
-        i += 1;
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        // a module's own children live next to it (`a/mod.wj` -> `a/`, `a.wj` -> `a/`)
-        let here = if file.file_name().is_some_and(|n| n == "mod.wj") || file == entry {
-            file.parent().unwrap_or(&root).to_path_buf()
-        } else {
-            file.with_extension("")
-        };
-        for segs in module_paths(&text) {
-            for base in [&root, &here] {
-                let mut dir = base.clone();
-                for s in &segs {
-                    for cand in [dir.join(format!("{s}.wj")), dir.join(s).join("mod.wj")] {
-                        if cand.is_file() && !out.contains(&cand) {
-                            out.push(cand);
-                        }
-                    }
-                    dir = dir.join(s);
-                }
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
-/// The module paths a source names: `mod a` and `use a::b::..` (`std`, `crate`, `self`, `super` heads and the
-/// last segment of a `use`, which names an item, are left out of the search).
-fn module_paths(text: &str) -> Vec<Vec<String>> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let l = line.trim().trim_start_matches("pub ").trim();
-        if let Some(rest) = l.strip_prefix("mod ") {
-            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            if !name.is_empty() {
-                out.push(vec![name]);
-            }
-        } else if let Some(rest) = l.strip_prefix("use ") {
-            let path: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
-            let segs: Vec<String> = path.split("::").filter(|s| !s.is_empty()).map(String::from).collect();
-            if segs.first().is_some_and(|h| !matches!(h.as_str(), "std" | "crate" | "self" | "super")) {
-                out.push(segs);
-            }
-        }
-    }
-    out
 }

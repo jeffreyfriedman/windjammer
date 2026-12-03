@@ -9,6 +9,9 @@ In: `TestRunOptions` (path, filter, `list`, `allow_empty`, library/layout flags)
 Out: process exit status (non-zero on test failure, scan errors, or zero tests),
 human or JSON report.
 
+Before either engine runs a test, `check::build_gates::stop_tests` runs the checks that stop a build over the program of
+the selected test files.
+
 ## Files
 - `test_discovery.rs` — walks the root, decides which files to parse, returns `Discovery`
   (files with tests, per-file errors) and assigns collision-free module names.

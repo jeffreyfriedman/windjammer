@@ -133,14 +133,16 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     }
 }
 
-/// Name resolution of every file, module paths relative to the package's source root: `src/shapes.wj` is module
-/// `shapes` whether the check starts at the package root or at `src`.
-/// A lone script (no wj.toml above it) is its own crate root.
-fn is_lone_root(root: &Path, path: &Path) -> bool {
-    root.is_file() && path == root && !root.ancestors().any(|d| d.join(crate::module_system::project::MANIFEST).is_file())
+/// The module path of every file: where the program puts it when a file is checked (`placement.rs`), else relative to the
+/// package's source root (`src/shapes.wj` is module `shapes` whether the check starts at the package root or at `src`).
+fn module_paths(root: &Path, base: &Path, parsed: &[&Parsed]) -> Vec<Vec<String>> {
+    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
+    super::placement::module_paths(root, &files)
+        .unwrap_or_else(|| parsed.iter().map(|p| resolve::module_path_from_file(base, Path::new(&p.file))).collect())
 }
 
-fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedProgram<'a>, std::path::PathBuf) {
+/// Name resolution of every file, the directory the modules are found in, and the files' module paths.
+fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedProgram<'a>, std::path::PathBuf, Vec<Vec<String>>) {
     let package_src = root.join("src");
     let base = if root.is_file() {
         root.parent().unwrap_or(root)
@@ -149,17 +151,10 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
     } else {
         root
     };
-    let inputs: Vec<ParsedFile<'_>> = parsed
-        .iter()
-        .map(|p| {
-            let path = Path::new(&p.file);
-            // A lone script (no wj.toml above it) is its own crate root: its `mod dep` declares `dep` (dep.wj beside it).
-            let lone_root = is_lone_root(root, path);
-            let module = if lone_root { Vec::new() } else { resolve::module_path_from_file(base, path) };
-            ParsedFile::new(module, path.to_path_buf(), &p.program)
-        })
-        .collect();
-    (resolve::resolve_program(&inputs), base.to_path_buf())
+    let paths = module_paths(root, base, parsed);
+    let inputs: Vec<ParsedFile<'_>> =
+        parsed.iter().zip(&paths).map(|(p, module)| ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)).collect();
+    (resolve::resolve_program(&inputs), base.to_path_buf(), paths)
 }
 
 /// `use state_model` where nothing is named `state_model`: no module of the program, no module file beside the
@@ -215,7 +210,7 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
 pub(super) fn module_imports_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
     let by_file: HashMap<String, &Parsed> = parsed.iter().map(|p| (p.file.clone(), *p)).collect();
-    let (r, base) = resolve_files(root, &parsed);
+    let (r, base, _) = resolve_files(root, &parsed);
     let mut out = Vec::new();
     missing_module_imports(root, &parsed, &by_file, &r, &base, &mut out);
     out
@@ -246,7 +241,7 @@ pub(super) fn for_iterable_only(all: &[Parsed]) -> Vec<Diagnostic> {
 }
 
 pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
-    let (r, base) = resolve_files(root, parsed);
+    let (r, base, paths) = resolve_files(root, parsed);
     missing_module_imports(root, parsed, by_file, &r, &base, out);
     let span_for = |loc: &Option<crate::source_map::Location>, word: &str| {
         let l = loc.as_ref()?;
@@ -398,7 +393,7 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
         }
         out.push(d.with_help(pu.help(&r)));
     }
-    implicit_reexport_diagnostics(&r, root, &base, parsed, by_file, out);
+    implicit_reexport_diagnostics(&r, &paths, parsed, by_file, out);
     for rd in &r.report.diagnostics {
         if rd.kind == DiagnosticKind::BadImport {
             let word = rd.message.rsplit("::").next().unwrap_or("").trim_matches('`').to_string();
@@ -510,15 +505,11 @@ fn reexport_insertion_offset(text: &str) -> usize {
 
 /// WJ0194 (ADR-0040): a use that depends on a module re-exporting its child's item without a `pub use`. One
 /// diagnostic per (re-exporting module, item), at the first use; its fix inserts the `pub use` line in the module file.
-fn implicit_reexport_diagnostics(r: &resolve::ResolvedProgram<'_>, root: &Path, base: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
-    let module_files: HashMap<String, &Parsed> = parsed
-        .iter()
-        .map(|p| (resolve::module_path_from_file(base, Path::new(&p.file)).join("::"), *p))
-        .collect();
+fn implicit_reexport_diagnostics(r: &resolve::ResolvedProgram<'_>, paths: &[Vec<String>], parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
+    let module_files: HashMap<String, &Parsed> = paths.iter().zip(parsed).map(|(m, p)| (m.join("::"), *p)).collect();
     // A lone source is its own crate: module paths in the message start at its tree, never at where it was found.
-    let crate_root: Vec<String> = match parsed {
-        [only] if is_lone_root(root, Path::new(&only.file)) => Vec::new(),
-        [only] => resolve::module_path_from_file(base, Path::new(&only.file)),
+    let crate_root: Vec<String> = match paths {
+        [only] => only.clone(),
         _ => Vec::new(),
     };
     let mut seen: Vec<(resolve::DefId, resolve::DefId)> = Vec::new();
