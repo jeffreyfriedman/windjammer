@@ -146,12 +146,13 @@ pub(super) struct HRow {
     pub(super) tbl: V,
 }
 
-/// The field-array address of element `var` of a row, computed at a loop's preheader (`bad`: the index is out of range).
+/// The field-array address of element `var` of a row, computed at a loop's preheader (`bad`: the index is out of range;
+/// `None`: proved in range, `bounds_elide.rs`).
 pub(super) struct HIdx {
     pub(super) slot: usize,
     pub(super) idx: usize,
     pub(super) var: usize,
-    pub(super) bad: V,
+    pub(super) bad: Option<V>,
     pub(super) fields: V,
 }
 
@@ -177,6 +178,8 @@ pub(crate) struct Plan {
     pub(crate) pureinl: bool,
     /// A loop counter's increment has no overflow check (`ovf_elide.rs`, the `ovfelide` counter).
     pub(crate) ovfelide: bool,
+    /// A row bounds check was left out (`bounds_elide.rs`, the `boundselide` counter).
+    pub(crate) boundselide: bool,
     /// A pure inline's vector guard runs once per run of a loop that keeps the vector invariant (the `vbindhoist` counter).
     pub(crate) vbindhoist: bool,
     /// An inlined step call binds an expression argument (the `inlargexpr` counter).
@@ -307,6 +310,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) ovf_len: Vec<usize>,
     /// The receiver of the last runtime `len` of a `Vec` lowered (`lower_expr.rs::method`).
     pub(super) ovf_lencall: Option<E>,
+    /// The facts of row bounds check elision (`bounds_elide.rs`).
+    pub(super) bnd: super::bounds_elide::Bnd,
     /// An inlined step call binds an expression argument / a mutated scalar parameter (`Plan::argexpr`, `mutparam`).
     pub(super) argexpr: bool,
     pub(super) mutparam: bool,
@@ -467,6 +472,7 @@ fn lower_pass(
         ovfelide: false,
         ovf_len: Vec::new(),
         ovf_lencall: None,
+        bnd: Default::default(),
         argexpr: false,
         mutparam: false,
         inl_failed: false,
@@ -536,7 +542,7 @@ fn lower_pass(
     }
     lo.b.seal_all_blocks();
     lo.b.finalize();
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf: lo.vars.len(), exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     Ok((plan, lo.info, lo.broken))
 }
 
@@ -989,6 +995,7 @@ impl Lo<'_, '_> {
     }
 
     fn stmt_in(&mut self, s: S) -> Option<bool> {
+        self.bnd_stmt(s);
         let joins = self.open_joins;
         let r = self.native(s);
         self.natives += r.is_some() as usize;
@@ -1068,10 +1075,12 @@ impl Lo<'_, '_> {
                     v = self.coerce(v, t)?;
                 }
                 let v = self.stored32(v);
+                let bl = self.bnd_let(s, len_call);
                 let id = self.new_var(slot, v.ty, true);
                 self.def(id, v.v);
                 self.scopes.last_mut()?.push((n.as_str(), Bind::Var(id)));
                 self.ovf_len_let(id, s, len_call);
+                self.bnd_bind(id, bl);
             }
             Statement::Assignment { target, value, compound_op, .. } => self.assign(target, value, *compound_op)?,
             Statement::Match { value, arms, .. } => {
@@ -1128,7 +1137,7 @@ impl Lo<'_, '_> {
     }
 
     fn while_stmt(&mut self, cond: E, body: &'static [S], label: Option<&'static str>) -> Option<()> {
-        self.loop_versioned(body, |lo| lo.while_once(cond, body, label))
+        self.loop_versioned(Some(cond), body, |lo| lo.while_once(cond, body, label))
     }
 
     fn while_once(&mut self, cond: E, body: &'static [S], label: Option<&'static str>) -> Option<()> {
@@ -1138,6 +1147,7 @@ impl Lo<'_, '_> {
         let tys0 = self.tys();
         let ovf = self.ovf_enter(cond, body);
         let c = self.cond(cond)?;
+        let bnd = self.bnd_enter(cond, body);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(c, bb, &[], out, &[]);
         self.b.switch_to_block(bb);
@@ -1147,6 +1157,7 @@ impl Lo<'_, '_> {
         let ended = self.block(body);
         self.loops.pop();
         self.ovf_leave(ovf);
+        self.bnd_leave(bnd);
         if !ended? {
             if !self.same_tys(&tys0) {
                 return None;
@@ -1248,7 +1259,7 @@ impl Lo<'_, '_> {
 
     /// `for x in a..b` / `a..=b` inside a unit.
     fn for_stmt(&mut self, s: S, pattern: &'static Pattern<'static>, range: (E, E, bool), body: &'static [S], label: Option<&'static str>) -> Option<()> {
-        self.loop_versioned(body, |lo| lo.for_once(s, pattern, range, body, label))
+        self.loop_versioned(None, body, |lo| lo.for_once(s, pattern, range, body, label))
     }
 
     fn for_once(&mut self, s: S, pattern: &'static Pattern<'static>, (start, end, inclusive): (E, E, bool), body: &'static [S], label: Option<&'static str>) -> Option<()> {

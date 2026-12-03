@@ -258,6 +258,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     if u.plan.ovfelide {
                         it.fast.ovfelide += 1;
                     }
+                    if u.plan.boundselide {
+                        it.fast.boundselide += 1;
+                    }
                     if u.plan.vbindhoist {
                         it.fast.vbindhoist += 1;
                         debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_STEP)");
@@ -371,6 +374,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.rowview += ctx.row_hits as u64;
     it.fast.hoisted += ctx.hoisted as u64;
     it.fast.hoistfail += ctx.hoistfail as u64;
+    it.fast.boundsslow += ctx.bounds_slow as u64;
     it.fast.packedread += ctx.view_reads as u64;
     it.fast.pushinl += ctx.push_inl as u64;
     it.fast.pushflush += ctx.push_flush as u64;
