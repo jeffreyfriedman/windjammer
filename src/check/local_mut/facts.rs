@@ -39,6 +39,10 @@ pub struct Facts {
     /// The same for number and bool parameters, by what their bodies do (`param_moved.rs`): `true` when any
     /// declaration of the name gives the parameter away.
     kept_scalars: HashMap<(Option<String>, String), Vec<bool>>,
+    /// Every function with a body, as each file declares it (two files may declare one name): `fn_value.rs`.
+    pub(super) declared: super::fn_value::Declarations,
+    /// Declared value parameters of `owner::name`. `None`: two declarations disagree.
+    formals: HashMap<(Option<String>, String), Option<Vec<(String, Type)>>>,
     /// Struct name -> field -> declared type.
     pub fields: HashMap<String, HashMap<String, Type>>,
     /// Enum name -> variant -> tuple payload types.
@@ -171,7 +175,7 @@ impl Facts {
             match solved {
                 Some(modes) => {
                     for (decl, modes) in modes {
-                        facts.record(&decl, &modes);
+                        facts.record(f.name, &decl, &modes);
                     }
                 }
                 None => {
@@ -252,7 +256,20 @@ impl Facts {
                 ret: m.return_type.as_ref().map(|t| self_to(t, &name)),
             };
             insert(&mut self.methods, (name.clone(), m.name.clone()), c);
+            self.record_formals(Some(name.clone()), &m.name, &m.parameters);
         }
+    }
+
+    fn record_formals(&mut self, owner: Option<String>, name: &str, parameters: &[crate::parser::ast::core::Parameter<'_>]) {
+        let types: Vec<(String, Type)> = parameters.iter().filter(|p| p.name != "self").map(|p| (p.name.clone(), p.type_.clone())).collect();
+        self.formals
+            .entry((owner, name.to_string()))
+            .and_modify(|known| {
+                if known.as_ref() != Some(&types) {
+                    *known = None;
+                }
+            })
+            .or_insert(Some(types));
     }
 
     /// A trait method declared with a bare `self` changes its receiver when an implementation's method does (the
@@ -278,7 +295,7 @@ impl Facts {
         }
     }
 
-    fn record(&mut self, decl: &FunctionDecl<'static>, modes: &HashMap<String, OwnedType>) {
+    fn record(&mut self, file: &str, decl: &FunctionDecl<'static>, modes: &HashMap<String, OwnedType>) {
         let owner = decl.parent_type.as_deref().map(|p| strip_generics(p).to_string());
         let has_self = decl.parameters.iter().any(|p| p.name == "self");
         let lends = |name: &str, declared: &Type| matches!(modes.get(name), Some(OwnedType::MutRef(_))) || matches!(declared, Type::MutableReference(_));
@@ -303,6 +320,8 @@ impl Facts {
                 }
             })
             .or_insert(Some(kept));
+        self.declared.entry((owner.clone(), decl.name.clone())).or_default().push(super::fn_value::Declared::new(file, decl, &c));
+        self.record_formals(owner.clone(), &decl.name, &decl.parameters);
         match owner {
             Some(o) => insert(&mut self.methods, (o, decl.name.clone()), c),
             None => insert(&mut self.fns, decl.name.clone(), c),
@@ -349,6 +368,11 @@ impl Facts {
         let before = known.clone();
         gives.iter().enumerate().for_each(|(i, g)| known[i] |= g);
         *known != before
+    }
+
+    /// The declared value parameters of `owner::name` (or the free function), when its declarations agree.
+    pub fn formals(&self, owner: Option<&str>, name: &str) -> Option<&Vec<(String, Type)>> {
+        self.formals.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))?.as_ref()
     }
 
     /// The free function `name` (last path segment), when one declaration decides it.

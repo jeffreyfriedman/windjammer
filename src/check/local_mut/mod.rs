@@ -11,6 +11,7 @@
 
 mod decl;
 pub mod facts;
+pub mod fn_value;
 pub mod loop_copy;
 pub mod param_moved;
 pub mod receiver;
@@ -30,6 +31,7 @@ pub const CODE: &str = "WJ0051";
 
 /// `WJ0051` diagnostics for every file of one program.
 /// Also the `WJ0211` diagnostics (`param_moved.rs`): parameters that are changed and given away.
+/// Also the `WJ0212` diagnostics (`fn_value.rs`): a function that changes a parameter, reached through a value.
 /// Also the `WJ0203` diagnostics (`receiver.rs`): the same facts and the same walk, with `self` as the watched binding.
 /// `root`: where the program's `wj.toml` is looked for.
 pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::program_analysis::ProgramAnalysis, root: Option<&std::path::Path>) -> Vec<Diagnostic> {
@@ -59,6 +61,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
             }
         }
     }
+    fn_value::run(parsed, &facts, &mut out);
     receiver::run(parsed, &facts, root, &mut out);
     out
 }
