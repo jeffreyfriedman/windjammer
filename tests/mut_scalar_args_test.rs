@@ -44,6 +44,8 @@ fn mismatch(name: &str, source: &Path, want: &str) -> Option<String> {
     (!ok(&w) || !ok(&c)).then(|| format!("{name}: expected {want:?}\n  walker   {w:?}\n  compiled {c:?}\n"))
 }
 
+// Owner, 2026-12-02 (rc.5): "An unmarked scalar parameter that is written AND returned, stored or captured is the same
+// compile error on every engine". So a program that stores or captures one names a local copy first.
 const CASES: &[(&str, &str, &str)] = &[
     (
         "int: literal, negative literal, expression, call, field, element, loop",
@@ -127,7 +129,8 @@ struct P { x: int }
 impl P {
     fn m(self, d: int) {
         d += self.x
-        self.x = d
+        let total = d
+        self.x = total
     }
     fn s(self, t: string, d: f32, b: bool) {
         t.push_str("!")
@@ -137,7 +140,8 @@ impl P {
     }
     fn make(n: int) -> P {
         n += 1
-        P { x: n }
+        let x = n
+        P { x: x }
     }
 }
 fn main() {
@@ -171,7 +175,8 @@ fn f(x: int, y: int) {
     x += y
     y *= 2
     let mut arr = [0, 0, 0, 0, 0, 0, 0, 0]
-    arr[x] = y
+    let last = y
+    arr[x] = last
     g(x)
     g(y + 1)
     g(2)
@@ -194,7 +199,8 @@ fn main() {
         r#"
 fn g(x: int, v: Vec<int>) {
     x += 1
-    let r: int = v.map(|k| k + x).sum()
+    let by = x
+    let r: int = v.map(|k| k + by).sum()
     let ok = v.any(|x| x > 2)
     println("${r} ${ok}")
     for x in v { println("${x}") }

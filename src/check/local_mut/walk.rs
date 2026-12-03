@@ -7,6 +7,7 @@
 //! unknown, is only judged by assignments to the binding itself.
 
 use super::facts::Facts;
+use super::param_moved::Leaves;
 use super::types::{self, is_reference, strip_refs, user_type, Env};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, FunctionDecl, Pattern, Statement};
 use crate::parser::{SourceLocation, Type, UnaryOp};
@@ -19,6 +20,8 @@ pub enum Kind {
     For,
     /// Parameters, closure parameters, match arm and other pattern bindings: never reported.
     Other,
+    /// A parameter whose uses are recorded (`param_moved.rs`, WJ0211).
+    Parameter,
     /// `self` in a method whose receiver is declared shared (`&self`), watched by `receiver_mut` (WJ0203).
     Receiver,
 }
@@ -53,9 +56,9 @@ pub struct Found {
 }
 
 pub struct Walker<'f> {
-    facts: &'f Facts,
+    pub(super) facts: &'f Facts,
     scopes: Vec<Vec<usize>>,
-    bindings: Vec<Binding>,
+    pub(super) bindings: Vec<Binding>,
     reported: Vec<bool>,
     pub found: Vec<Found>,
     macro_locs: Vec<SourceLocation>,
@@ -65,6 +68,15 @@ pub struct Walker<'f> {
     loop_mut: std::collections::HashSet<(usize, usize, String)>,
     /// `self` is a watched binding (a value of the impl type that must not change): see [`Kind::Receiver`].
     watch_receiver: bool,
+    /// The traits each type parameter of the walked function is bound by.
+    bounds: std::collections::HashMap<String, Vec<String>>,
+    /// Parameters are watched bindings: see [`Kind::Parameter`].
+    pub(super) watch_parameters: bool,
+    /// Where the value of the statement walked next goes, when it is the last of such a block.
+    tail: Option<Leaves>,
+    /// The walk is inside a closure or a task, which captures the parameters it names.
+    pub(super) captures: bool,
+    pub(super) uses: std::collections::HashMap<usize, super::param_moved::Use>,
     /// ADR-0049: loop variables of a by-value loop over a place (binding id -> the loop it belongs to).
     by_value: std::collections::HashMap<usize, LoopCopy>,
     /// WJ0208: the first change of each such variable, with the loop it copies in.
@@ -148,6 +160,11 @@ impl<'f> Walker<'f> {
             self_type: None,
             loop_mut: Default::default(),
             watch_receiver: false,
+            bounds: Default::default(),
+            watch_parameters: false,
+            tail: None,
+            captures: false,
+            uses: Default::default(),
             by_value: Default::default(),
             copies: Vec::new(),
         }
@@ -165,7 +182,7 @@ impl<'f> Walker<'f> {
         self
     }
 
-    fn lookup(&self, name: &str) -> Option<usize> {
+    pub(super) fn lookup(&self, name: &str) -> Option<usize> {
         self.scopes.iter().rev().flat_map(|s| s.iter().rev()).copied().find(|&i| self.bindings[i].name == name)
     }
 
@@ -184,6 +201,7 @@ impl<'f> Walker<'f> {
 
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
         self.self_type = decl.parent_type.as_ref().map(|p| Type::Custom(crate::type_classification::type_name_leaf(p).to_string()));
+        self.bounds = decl.type_params.iter().map(|t| (t.name.clone(), t.bounds.clone())).collect();
         self.scopes.push(Vec::new());
         if self.watch_receiver && decl.parameters.iter().any(|p| p.name == "self") {
             let ty = self.self_type.clone();
@@ -195,16 +213,22 @@ impl<'f> Walker<'f> {
             }
             match &p.pattern {
                 Some(pat) => self.bind_pattern(pat, None, Kind::Other, false, &None),
-                None => self.bind(Binding { name: p.name.clone(), kind: Kind::Other, declared_mut: false, ty: Some(p.type_.clone()), stmt_end: None }),
+                None => {
+                    let judged = self.watch_parameters && !is_reference(&p.type_);
+                    let kind = if judged { Kind::Parameter } else { Kind::Other };
+                    self.bind(Binding { name: p.name.clone(), kind, declared_mut: p.is_mutable, ty: Some(p.type_.clone()), stmt_end: None })
+                }
             }
         }
-        self.block(&decl.body);
+        self.block(&decl.body, Some(Leaves::Returned));
         self.scopes.pop();
     }
 
-    fn block(&mut self, stmts: &[&Statement<'_>]) {
+    /// `leaves`: where the block's value goes (seen with the block's own bindings in scope).
+    pub(super) fn block(&mut self, stmts: &[&Statement<'_>], leaves: Option<Leaves>) {
         self.scopes.push(Vec::new());
-        for s in stmts {
+        for (i, s) in stmts.iter().enumerate() {
+            self.tail = leaves.clone().filter(|_| i + 1 == stmts.len());
             self.stmt(s);
         }
         self.scopes.pop();
@@ -286,11 +310,12 @@ impl<'f> Walker<'f> {
     }
 
     fn stmt(&mut self, s: &Statement<'_>) {
+        let tail = self.tail.take();
         match s {
             Statement::Let { pattern, mutable, type_, value, else_block, location } => {
-                self.expr(value);
+                self.value(value, Leaves::Bound);
                 if let Some(b) = else_block {
-                    self.block(b);
+                    self.block(b, None);
                 }
                 let ty = type_.clone().or_else(|| types::type_of(self.facts, self, value));
                 self.bind_pattern(pattern, ty, Kind::Let, *mutable, location);
@@ -300,20 +325,27 @@ impl<'f> Walker<'f> {
                 self.bind_other(name);
             }
             Statement::Assignment { target, value, compound_op, .. } => {
-                self.expr(value);
+                match compound_op {
+                    None if matches!(target, Expression::Identifier { .. }) => self.value(value, Leaves::Bound),
+                    None => self.value(value, Leaves::Stored),
+                    Some(_) => self.expr(value),
+                }
                 self.assigned(target, compound_op.is_some());
             }
             Statement::Return { value, .. } | Statement::Break { value, .. } => {
                 if let Some(v) = value {
-                    self.expr(v);
+                    self.value(v, Leaves::Returned);
                 }
             }
-            Statement::Expression { expr, .. } => self.expr(expr),
+            Statement::Expression { expr, .. } => match tail {
+                Some(how) => self.value(expr, how),
+                None => self.expr(expr),
+            },
             Statement::If { condition, then_block, else_block, .. } => {
                 self.expr(condition);
-                self.block(then_block);
+                self.block(then_block, tail.clone());
                 if let Some(b) = else_block {
-                    self.block(b);
+                    self.block(b, tail);
                 }
             }
             Statement::Match { value, arms, .. } => {
@@ -324,7 +356,10 @@ impl<'f> Walker<'f> {
                     if let Some(g) = arm.guard {
                         self.expr(g);
                     }
-                    self.expr(arm.body);
+                    match &tail {
+                        Some(how) => self.value(arm.body, how.clone()),
+                        None => self.expr(arm.body),
+                    }
                     self.scopes.pop();
                 }
             }
@@ -360,14 +395,14 @@ impl<'f> Walker<'f> {
                         self.by_value.insert(id, LoopCopy { place: place.clone(), pattern: plain, pattern_mut });
                     }
                 }
-                self.block(body);
+                self.block(body, None);
                 self.scopes.pop();
             }
             Statement::While { condition, body, .. } => {
                 self.expr(condition);
-                self.block(body);
+                self.block(body, None);
             }
-            Statement::Loop { body, .. } => self.block(body),
+            Statement::Loop { body, .. } => self.block(body, None),
             Statement::Defer { statement, .. } => self.stmt(statement),
             Statement::Continue { .. } | Statement::Use { .. } => {}
         }
@@ -381,7 +416,7 @@ impl<'f> Walker<'f> {
                 self.place_reads(object);
                 self.expr(index);
             }
-            Expression::Identifier { .. } => {}
+            Expression::Identifier { name, location } => self.named(name, location),
             other => self.expr(other),
         }
     }
@@ -445,19 +480,29 @@ impl<'f> Walker<'f> {
             return;
         }
         let judged_through = match b.kind {
-            Kind::Let | Kind::Receiver => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
+            Kind::Let | Kind::Receiver | Kind::Parameter => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
             Kind::For => true,
             Kind::Other => false,
         };
         if through && !judged_through {
             return;
         }
-        let at = match (at, self.macro_locs.last()) {
+        let at = self.written_at(at);
+        self.reported[id] = true;
+        let found = Found { binding: b.clone(), change, at, in_closure: self.closure_depth > 0 };
+        if found.binding.kind == Kind::Parameter {
+            self.uses.entry(id).or_default().changed = Some(found);
+        } else {
+            self.found.push(found);
+        }
+    }
+
+    /// A location inside `${..}` is the enclosing macro's.
+    pub(super) fn written_at(&self, at: &SourceLocation) -> SourceLocation {
+        match (at, self.macro_locs.last()) {
             (Some(l), Some(m)) if l.file.as_os_str().is_empty() => m.clone(),
             _ => at.clone(),
-        };
-        self.reported[id] = true;
-        self.found.push(Found { binding: b.clone(), change, at, in_closure: self.closure_depth > 0 });
+        }
     }
 
     fn args_lent(&mut self, lends: &[bool], callee: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
@@ -468,7 +513,7 @@ impl<'f> Walker<'f> {
         }
     }
 
-    fn expr(&mut self, e: &Expression<'_>) {
+    pub(super) fn expr(&mut self, e: &Expression<'_>) {
         match e {
             Expression::MethodCall { object, method, arguments, .. } => {
                 self.method_call(object, method, arguments);
@@ -489,6 +534,7 @@ impl<'f> Walker<'f> {
                             let lends = c.lends_param.clone();
                             self.args_lent(&lends, f, arguments);
                         }
+                        self.call_leaves(name, arguments);
                     }
                 } else {
                     self.expr(function);
@@ -512,11 +558,11 @@ impl<'f> Walker<'f> {
                     }
                 }
                 self.closure_depth += 1;
-                self.expr(body);
+                self.capturing(body);
                 self.closure_depth -= 1;
                 self.scopes.pop();
             }
-            Expression::Block { statements, .. } => self.block(statements),
+            Expression::Block { statements, .. } => self.block(statements, None),
             Expression::MacroInvocation { args, location, .. } => {
                 self.macro_locs.push(location.clone());
                 for a in args {
@@ -528,7 +574,8 @@ impl<'f> Walker<'f> {
                 self.expr(left);
                 self.expr(right);
             }
-            Expression::FieldAccess { object, .. } | Expression::Cast { expr: object, .. } | Expression::TryOp { expr: object, .. } | Expression::Await { expr: object, .. } | Expression::AsyncCall { expr: object, .. } | Expression::SpawnCall { expr: object, .. } | Expression::Scope { body: object, .. } => self.expr(object),
+            Expression::FieldAccess { object, .. } | Expression::Cast { expr: object, .. } | Expression::TryOp { expr: object, .. } | Expression::Await { expr: object, .. } | Expression::Scope { body: object, .. } => self.expr(object),
+            Expression::AsyncCall { expr: task, .. } | Expression::SpawnCall { expr: task, .. } => self.capturing(task),
             Expression::Select { arms, .. } => {
                 for a in arms {
                     if let Some(s) = a.source {
@@ -550,28 +597,30 @@ impl<'f> Walker<'f> {
             }
             Expression::StructLiteral { fields, .. } => {
                 for (_, v) in fields {
-                    self.expr(v);
+                    self.value(v, Leaves::Stored);
                 }
             }
             Expression::MapLiteral { pairs, .. } => {
                 for (k, v) in pairs {
-                    self.expr(k);
-                    self.expr(v);
+                    for x in [k, v] {
+                        self.value(x, Leaves::Stored);
+                    }
                 }
             }
             Expression::Tuple { elements, .. } | Expression::Array { elements, .. } => {
                 for x in elements {
-                    self.expr(x);
+                    self.value(x, Leaves::Stored);
                 }
             }
-            Expression::Identifier { .. } | Expression::Literal { .. } => {}
+            Expression::Identifier { name, location } => self.named(name, location),
+            Expression::Literal { .. } => {}
         }
     }
 
     /// Reads inside a receiver chain (`a[i].f`, `make().g`), without counting the chain itself again.
     fn receiver_reads(&mut self, object: &Expression<'_>) {
         match object {
-            Expression::Identifier { .. } => {}
+            Expression::Identifier { name, location } => self.named(name, location),
             Expression::FieldAccess { object, .. } => self.receiver_reads(object),
             Expression::Index { object, index, .. } => {
                 self.receiver_reads(object);
@@ -589,22 +638,33 @@ impl<'f> Walker<'f> {
                     let lends = c.lends_param.clone();
                     self.args_lent(&lends, method, arguments);
                 }
+                self.call_leaves(&format!("{name}::{method}"), arguments);
                 return;
             }
         }
         let Some(recv) = types::type_of(self.facts, self, object) else { return };
-        if let Some(owner) = user_type(self.facts, &recv) {
+        let bound = match strip_refs(&recv) {
+            Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| b.iter().find(|t| self.facts.method(t, method).is_some()).cloned()),
+            _ => None,
+        };
+        if let Some(owner) = bound.as_deref().or_else(|| user_type(self.facts, &recv)) {
             let Some(c) = self.facts.method(owner, method).cloned() else { return };
             if c.changes_receiver && !is_reference(&recv) {
                 self.changed_through(object, Change::Method(method.to_string()));
             }
             self.args_lent(&c.lends_param, method, arguments);
+            self.user_call_leaves(Some(owner), method, arguments);
             return;
         }
         let changes = self.facts.core.as_ref().and_then(|core| core.changes_receiver(&recv, method));
         if changes == Some(true) && !is_reference(&recv) {
             self.changed_through(object, Change::Method(method.to_string()));
         }
+        // a declared formal that is not a reference takes the value
+        let Some(sig) = self.facts.core.as_ref().and_then(|core| core.method_signature(&recv, method, &[])) else { return };
+        let kept: Vec<bool> = sig.params.iter().map(|t| !is_reference(t)).collect();
+        let keeps_scalar = self.core_keeps_scalar(&recv, method);
+        self.arguments_leave(&kept, &keeps_scalar, method, arguments);
     }
 }
 

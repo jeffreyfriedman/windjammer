@@ -49,6 +49,7 @@ mod trait_analysis;
 mod type_checking;
 pub mod type_collector;
 mod usage_tracking;
+pub(crate) mod written_params;
 
 pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
 

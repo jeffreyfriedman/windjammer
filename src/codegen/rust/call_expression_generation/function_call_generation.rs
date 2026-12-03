@@ -130,10 +130,7 @@ fn apply_callee_mut_borrow_to_call_args<'ast>(
                     || gen.emitted_rust_ref_formals.contains(name)
                 {
                     // Binding is already `&mut T` / `&T` — peel stale shared `&`.
-                    *arg_str =
-                        crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str)
-                            .to_string();
-                    *arg_str = gen.peel_mut_scalar_read(arg_expr, std::mem::take(arg_str));
+                    *arg_str = gen.bare_mut_ref_arg(arg_expr, std::mem::take(arg_str));
                     continue;
                 }
             }

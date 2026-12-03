@@ -1,0 +1,32 @@
+struct P { n: int, v: Vec<int> }
+impl P {
+    fn m(self, d: int) { d = d + self.n }
+}
+fn g(x: int, y: f32, b: bool) {
+    x = x + 1
+    if x > 1 { y = y * 2.0 }
+    b = !b
+    println("${x} ${y} ${b}")
+}
+fn inc(x: int) { x = x + 1 }
+fn loc(x: int) {
+    x = x + 1
+    let x = 100
+    println("${x}")
+}
+fn main() {
+    let mut a = 1
+    let mut f: f32 = 1.5
+    let mut b = true
+    g(a, f, b)
+    g(5, 2.5, false)
+    let mut p = P { n: 3, v: [1, 2] }
+    let mut q = P { n: 4, v: [7] }
+    q.m(p.n)
+    q.m(p.v[1])
+    let copy = a
+    inc(a)
+    for i in 0..2 { inc(a) }
+    loc(a)
+    println("${a} ${copy} ${f} ${b} ${p.n} ${p.v[1]} ${q.n}")
+}

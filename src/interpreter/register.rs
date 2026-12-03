@@ -209,6 +209,9 @@ impl Interpreter {
                 Item::Const { name, value, type_, .. } | Item::Static { name, value, type_, .. } => {
                     self.modules[module].consts.insert(name.clone(), value);
                     self.modules[module].const_types.insert(name.clone(), type_);
+                    if matches!(item, Item::Const { .. }) {
+                        self.modules[module].const_values.insert(name.clone());
+                    }
                 }
                 Item::TypeAlias { name, target, .. } => {
                     self.type_aliases.insert(name.clone(), target.clone());

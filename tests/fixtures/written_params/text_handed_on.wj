@@ -1,0 +1,30 @@
+struct C { n: int }
+impl C {
+    fn mark(self, s: string) { s.push_str("#") }
+    fn f(self, s: string) { s.push_str("!")
+        self.mark(s)
+        keep(s.clone())
+        other(s) }
+}
+fn keep(s: string) -> Vec<string> { [s] }
+fn other(s: string) { s = s + "o" }
+fn h(s: string) { s.push_str("h")
+    other(s)
+    other(s) }
+fn l(s: string) { for i in 0..2 { other(s) } }
+fn only(s: string) { other(s) }
+fn v1(v: Vec<int>) { v.push(1) }
+fn v2(v: Vec<int>) { v.push(2)
+    v1(v)
+    v1(v) }
+fn main() {
+    let mut s = "a"
+    let c = C { n: 1 }
+    c.f(s)
+    h(s)
+    l(s)
+    only(s)
+    let mut v = [1]
+    v2(v)
+    println("${s} ${v.len()}")
+}

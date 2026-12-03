@@ -92,10 +92,12 @@ fn an_argument_the_callee_changes_and_a_transitive_receiver() {
 #[test]
 fn unchanged_explicit_shadowed_and_undecided_bindings_are_not_reported() {
     // read only; already `mut`; a changed inner shadow declared `mut`; a builder that consumes its receiver;
-    // a scalar passed by value to a parameter the callee changes; a loop variable changed through a field;
+    // a scalar passed to a parameter the callee owns (`mut x`) and changes; a loop variable changed through a field;
     // a match binding; a reference taken from `get_mut`; a parameter
+    // Without `mut` that function is refused (owner, 2026-12-02: "An unmarked scalar parameter that is written AND
+    // returned, stored or captured is the same compile error on every engine"), so `twice` says `mut x`.
     let src = with_counter(
-        "struct P {\n    x: int,\n}\nfn twice(x: int) -> int {\n    x += x\n    x\n}\nfn touch(c: Counter) {\n    c.bump()\n}\nfn main() {\n    let a = Counter { n: 1 }\n    println(\"${a.get()}\")\n    let mut b = Counter { n: 2 }\n    b.bump()\n    let x = 1\n    if x > 0 {\n        let mut x = 5\n        x += 1\n        println(\"${x}\")\n    }\n    let c = Counter { n: 0 }\n    let d = c.with(4)\n    let k = 3\n    let t = twice(k)\n    let ps = [P { x: 1 }]\n    for p in ps {\n        println(\"${p.x}\")\n    }\n    let o = Some(Counter { n: 0 })\n    match o {\n        Some(q) => println(\"${q.get()}\"),\n        None => println(\"none\"),\n    }\n    let mut v = [P { x: 1 }]\n    let e = v.get_mut(0).unwrap()\n    e.x = 2\n    touch(b)\n    println(\"${x} ${d.get()} ${t} ${k}\")\n}\n",
+        "struct P {\n    x: int,\n}\nfn twice(mut x: int) -> int {\n    x += x\n    x\n}\nfn touch(c: Counter) {\n    c.bump()\n}\nfn main() {\n    let a = Counter { n: 1 }\n    println(\"${a.get()}\")\n    let mut b = Counter { n: 2 }\n    b.bump()\n    let x = 1\n    if x > 0 {\n        let mut x = 5\n        x += 1\n        println(\"${x}\")\n    }\n    let c = Counter { n: 0 }\n    let d = c.with(4)\n    let k = 3\n    let t = twice(k)\n    let ps = [P { x: 1 }]\n    for p in ps {\n        println(\"${p.x}\")\n    }\n    let o = Some(Counter { n: 0 })\n    match o {\n        Some(q) => println(\"${q.get()}\"),\n        None => println(\"none\"),\n    }\n    let mut v = [P { x: 1 }]\n    let e = v.get_mut(0).unwrap()\n    e.x = 2\n    touch(b)\n    println(\"${x} ${d.get()} ${t} ${k}\")\n}\n",
     );
     assert_eq!(names(&src), Vec::<String>::new());
 }

@@ -1,0 +1,298 @@
+//! A scalar or string parameter the callee writes is the caller's value (SPEC-OWN-004) in the walker, the resolved interpreter and compiled Rust. Each `tests/fixtures/written_params/*.wj` prints its
+//! `.out` on all three; a program the rule refuses is refused by all three with the same code.
+
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const WJ: &str = env!("CARGO_BIN_EXE_wj");
+
+fn interpreted(p: &Path, engine: &str) -> Output {
+    Command::new(WJ).args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(p).stdin(Stdio::null()).output().unwrap()
+}
+
+fn built(p: &Path, out: &Path) -> Output {
+    std::fs::create_dir_all(out).unwrap();
+    Command::new(WJ).args(["build", "--no-cargo", "--no-lint", "-o"]).arg(out).arg(p).stdin(Stdio::null()).output().unwrap()
+}
+
+fn printed(o: Output) -> Result<String, String> {
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).into())
+    }
+}
+
+fn compiled(p: &Path, scratch: &Scratch) -> Result<String, String> {
+    let out = scratch.join("out");
+    printed(built(p, &out))?;
+    let rs = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.path()).find(|f| f.extension().is_some_and(|e| e == "rs")).expect("no .rs emitted");
+    let bin = scratch.join("prog");
+    printed(Command::new("rustc").args(["--edition", "2021", "-A", "warnings", "-o"]).arg(&bin).arg(&rs).output().unwrap())?;
+    printed(Command::new(&bin).output().unwrap())
+}
+
+fn fixtures() -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/written_params");
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wj")).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn every_engine_writes_the_callers_value() {
+    let programs = fixtures();
+    assert!(programs.len() >= 20, "only {} programs", programs.len());
+    let mut bad = Vec::new();
+    for p in &programs {
+        let want = std::fs::read_to_string(p.with_extension("out")).unwrap();
+        let scratch = Scratch::new("written_params");
+        for (engine, got) in [
+            ("walker", printed(interpreted(p, "walker"))),
+            ("resolved", printed(interpreted(p, "resolved"))),
+            ("compiled", compiled(p, &scratch)),
+        ] {
+            if got.as_deref() != Ok(want.trim_end()) {
+                bad.push(format!("{} {engine}: want {want:?}, got {got:?}", p.file_stem().unwrap().to_string_lossy()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Writing through needs a variable declared `mut` (ADR-0002); a written scalar parameter is no exception.
+#[test]
+fn an_immutable_local_is_refused_by_every_engine() {
+    let scratch = Scratch::new("written_params_immut");
+    for (i, (body, call)) in [("x += 1", "f(a)"), ("x = x + 1", "f(a)"), ("x += 1\n    return x * 2", "println(\"${f(a)}\")")].iter().enumerate() {
+        let p = scratch.join(&format!("immut{i}.wj"));
+        std::fs::write(&p, format!("fn f(x: int){} {{\n    {body}\n}}\nfn main() {{\n    let a = 1\n    {call}\n    println(\"${{a}}\")\n}}\n", if body.contains("return") { " -> int" } else { "" })).unwrap();
+        for (engine, o) in [
+            ("walker", interpreted(&p, "walker")),
+            ("resolved", interpreted(&p, "resolved")),
+            ("compiled", built(&p, &scratch.join(&format!("out{i}")))),
+        ] {
+            let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            assert!(!o.status.success() && all.contains("WJ0051"), "{engine} case {i}: {all}");
+        }
+    }
+}
+
+/// Through a trait, an implementation's write is the trait's: a generic or `dyn` caller needs `mut` as well.
+#[test]
+fn an_immutable_local_is_refused_through_a_trait() {
+    let scratch = Scratch::new("written_params_trait");
+    let p = scratch.join("m.wj");
+    for call in ["fn go(t: &dyn T, d: int) -> int { t.m(d) }", "fn go<U: T>(t: &U, d: int) -> int { t.m(d) }"] {
+        let call = call.replace(", d: int) -> int { t", ") -> int {\n    let d = 1\n    t").replace("m(d) }", "m(d)\n}");
+        std::fs::write(&p, format!("trait T {{\n    fn m(self, d: int) -> int\n}}\nstruct P {{ n: int }}\nimpl T for P {{\n    fn m(self, d: int) -> int {{\n        d += self.n\n        d * 2\n    }}\n}}\n{call}\nfn main() {{\n    let p = P {{ n: 2 }}\n    println(\"${{go(&p)}}\")\n}}\n")).unwrap();
+        let o = interpreted(&p, "walker");
+        let all = text(&o);
+        assert!(!o.status.success() && all.contains("WJ0051"), "{call}: {all}");
+    }
+}
+
+/// A local that shadows a constant is a variable; the interpreters must not take it for the constant.
+#[test]
+fn a_local_that_shadows_a_constant_is_written() {
+    let scratch = Scratch::new("written_params_shadow");
+    let p = scratch.join("m.wj");
+    std::fs::write(&p, "const K: int = 4\nfn g(x: int) { x += 10 }\nfn main() {\n    g(K)\n    let mut K = 1\n    g(K)\n    println(\"${K}\")\n}\n").unwrap();
+    for engine in ["walker", "resolved"] {
+        assert_eq!(printed(interpreted(&p, engine)).as_deref(), Ok("11"), "{engine}");
+    }
+}
+
+/// The reports whose parameter is changed and given away: refused by every engine; `.out` is the program after `wj fix`.
+#[test]
+fn the_reports_that_give_a_changed_number_away_are_refused_and_fixed() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/written_params/moved");
+    let mut programs: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wj")).collect();
+    programs.sort();
+    assert_eq!(programs.len(), 6, "{programs:?}");
+    let mut bad = Vec::new();
+    for original in &programs {
+        let scratch = Scratch::new("written_params_reports");
+        let p = scratch.join("m.wj");
+        std::fs::copy(original, &p).unwrap();
+        for (engine, o) in [("walker", interpreted(&p, "walker")), ("resolved", interpreted(&p, "resolved")), ("compiled", built(&p, &scratch.join("out0")))] {
+            if o.status.success() || !text(&o).contains("WJ0211") {
+                bad.push(format!("{} {engine} is not refused: {}", original.display(), text(&o)));
+            }
+        }
+        Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+        let want = std::fs::read_to_string(original.with_extension("out")).unwrap();
+        for (engine, got) in every_engine(&p, &scratch) {
+            if got.as_deref() != Ok(want.trim_end()) {
+                bad.push(format!("{} {engine} after the fix: {got:?}", original.display()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+const HELPERS: &str = "struct B { s: string }\nstruct C { n: int, t: string }\nfn keep(s: string) -> B { B { s: s } }\nfn look(s: string) -> int { s.len() }\nfn bang(s: string) { s.push_str(\"?\") }\nstruct N { n: int }\nenum E { V(int), W }\nfn seen(n: int) -> int { n + 100 }\nfn hand_on(n: int) -> N { keep_n(n) }\nfn keep_n(n: int) -> N { N { n: n } }\nfn id<T>(x: T) -> T { x }\nstruct W(string)\nfn same(n: int) -> int { n }\nfn hold(n: int, o: Vec<int>) { o.push(n) }\n";
+
+/// Changed and moved out: `(function, call)` of `a: string`, `v: Vec<int>` or `c: C`, all `let mut` in `main`.
+const MOVED: &[(&str, &str, &str)] = &[
+    ("returned", "fn f(s: string) -> string {\n    s.push_str(\"!\")\n    s\n}", "let r = f(a)"),
+    ("returned_early", "fn f(s: string) -> string {\n    s = s + \"!\"\n    return s\n}", "let r = f(a)"),
+    ("branch", "fn f(s: string) -> string {\n    s.push_str(\"!\")\n    if s.len() > 9 {\n        \"long\"\n    } else {\n        s\n    }\n}", "let r = f(a)"),
+    ("bound", "fn f(s: string) {\n    s.push_str(\"!\")\n    let t = s\n    println(t)\n}", "f(a)"),
+    ("assigned", "fn f(s: string) {\n    let mut t = \"\"\n    s.push_str(\"!\")\n    t = s\n    println(t)\n}", "f(a)"),
+    ("tuple_struct", "fn f(s: string) -> W {\n    s.push_str(\"!\")\n    W(s)\n}", "let r = f(a)"),
+    ("n_then", "fn f(n: int) -> int {\n    n += 1\n    if n < 100 {\n        n\n    } else {\n        0\n    }\n}", "let r = f(n)"),
+    ("n_generic", "fn f(n: int) {\n    n += 1\n    println(\"${id(n)}\")\n}", "f(n)"),
+    ("some", "fn f(s: string) -> Option<string> {\n    s.push_str(\"!\")\n    Some(s)\n}", "let r = f(a)"),
+    ("field", "fn f(s: string) -> B {\n    s.push_str(\"!\")\n    B { s: s }\n}", "let r = f(a)"),
+    ("list", "fn f(s: string) -> Vec<string> {\n    s.push_str(\"!\")\n    [s]\n}", "let r = f(a)"),
+    ("pushed", "fn f(s: string, out: Vec<string>) {\n    s.push_str(\"!\")\n    out.push(s)\n}", "let mut o: Vec<string> = Vec::new()\n    f(a, o)"),
+    ("callee", "fn f(s: string) -> B {\n    s.push_str(\"!\")\n    keep(s)\n}", "let r = f(a)"),
+    ("method", "impl C {\n    fn f(self, s: string) -> string {\n        s.push_str(\"!\")\n        s\n    }\n}", "let r = c.f(a)"),
+    ("vec", "fn f(v: Vec<int>) -> Vec<int> {\n    v.push(1)\n    v\n}", "let r = f(v)"),
+    ("record", "fn f(c: C) -> C {\n    c.n += 1\n    c\n}", "let r = f(c)"),
+    ("two", "fn f(s: string, v: Vec<int>) -> (string, Vec<int>) {\n    s.push_str(\"!\")\n    v.push(1)\n    (s, v)\n}", "let r = f(a, v)"),
+    ("n_returned", "fn f(n: int) -> int {\n    n += 1\n    n\n}", "let r = f(n)"),
+    ("n_returned_first", "fn f(n: int) -> int {\n    if n > 5 {\n        return n\n    }\n    n += 1\n    0\n}", "let r = f(n)"),
+    ("n_branch", "fn f(n: int) -> int {\n    n = n * 3\n    if n > 100 {\n        0\n    } else {\n        n\n    }\n}", "let r = f(n)"),
+    ("n_arm", "fn f(n: int) -> int {\n    n += 1\n    match n > 1 {\n        true => n,\n        false => 0,\n    }\n}", "let r = f(n)"),
+    ("n_bool", "fn f(b: bool) -> bool {\n    b = !b\n    b\n}", "let r = f(b)"),
+    ("n_float", "fn f(x: f64) -> f64 {\n    x += 1.0\n    x\n}", "let r = f(x)"),
+    ("n_some", "fn f(n: int) -> Option<int> {\n    n += 1\n    Some(n)\n}", "let r = f(n)"),
+    ("n_struct", "fn f(n: int) -> N {\n    n += 1\n    N { n: n }\n}", "let r = f(n)"),
+    ("n_enum", "fn f(n: int) -> E {\n    n += 1\n    E::V(n)\n}", "let r = f(n)"),
+    ("n_tuple", "fn f(n: int) -> (int, int) {\n    n += 1\n    (n, 1)\n}", "let r = f(n)"),
+    ("n_list", "fn f(n: int) -> Vec<int> {\n    n += 1\n    [n]\n}", "let r = f(n)"),
+    ("n_pushed", "fn f(n: int, o: Vec<int>) {\n    n += 1\n    o.push(n)\n}", "let mut o: Vec<int> = Vec::new()\n    f(n, o)"),
+    ("n_field", "fn f(n: int, d: N) {\n    n += 1\n    d.n = n\n}", "let mut d = N { n: 0 }\n    f(n, d)"),
+    ("n_element", "fn f(n: int, o: Vec<int>) {\n    n += 1\n    o[0] = n\n}", "let mut o = [0]\n    f(n, o)"),
+    ("n_closure", "fn f(n: int) -> int {\n    n += 1\n    let g = |k: int| k + n\n    g(1)\n}", "let r = f(n)"),
+    ("n_keeper", "fn f(n: int) -> N {\n    n += 1\n    keep_n(n)\n}", "let r = f(n)"),
+    ("n_keeper_of_keeper", "fn f(n: int) {\n    n += 1\n    println(\"${hand_on(n).n}\")\n}", "f(n)"),
+    ("n_holder", "fn f(n: int, o: Vec<int>) {\n    n += 1\n    hold(n, o)\n}", "let mut o: Vec<int> = Vec::new()\n    f(n, o)"),
+    ("n_returner", "fn f(n: int) {\n    n += 1\n    println(\"${same(n)}\")\n}", "f(n)"),
+    ("n_method", "impl N {\n    fn f(self, n: int) -> int {\n        n += self.n\n        n\n    }\n}", "let d = N { n: 3 }\n    let r = d.f(n)"),
+    ("n_fallback", "fn f(n: int, o: Option<int>) {\n    n += 1\n    println(\"${o.unwrap_or(n)}\")\n}", "f(n, None)"),
+    ("one_line", "fn f(s: string) -> string { s.push_str(\"!\"); s }", "let r = f(a)"),
+];
+
+fn program(function: &str, call: &str) -> String {
+    format!("{HELPERS}{function}\nfn main() {{\n    let mut a = \"a\"\n    let mut v = [1]\n    let mut c = C {{ n: 1, t: \"t\" }}\n    let mut n = 1\n    let mut b = true\n    let mut x = 1.5\n    {call}\n    println(\"${{a}} ${{v.len()}} ${{c.n}} ${{c.t}} ${{look(a)}} ${{n}} ${{b}} ${{x}}\")\n    bang(a)\n    v.push(2)\n    c.n += 5\n    n += 1\n    b = !b\n    x += 1.0\n}}\n")
+}
+
+fn every_engine(p: &Path, scratch: &Scratch) -> [(&'static str, Result<String, String>); 3] {
+    [("walker", printed(interpreted(p, "walker"))), ("resolved", printed(interpreted(p, "resolved"))), ("compiled", compiled(p, scratch))]
+}
+
+/// A parameter that is changed and moved out is refused by every engine with one code, and the fix is a local copy
+/// that leaves the caller's variable alone on every engine.
+#[test]
+fn a_parameter_changed_and_moved_out_is_refused_and_fixed_by_a_local_copy() {
+    let mut bad = Vec::new();
+    for (name, function, call) in MOVED {
+        let scratch = Scratch::new("written_params_moved");
+        let p = scratch.join("m.wj");
+        std::fs::write(&p, program(function, call)).unwrap();
+        for (engine, o) in [
+            ("walker", interpreted(&p, "walker")),
+            ("resolved", interpreted(&p, "resolved")),
+            ("compiled", built(&p, &scratch.join("out0"))),
+        ] {
+            let all = text(&o);
+            if o.status.success() || !all.contains("WJ0211") || !all.contains("let mut") {
+                bad.push(format!("{name} {engine} is not refused: {all}"));
+            }
+        }
+        let fix = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+        let fixed = std::fs::read_to_string(&p).unwrap();
+        if !["s", "v", "c", "n", "b", "x"].iter().any(|p| fixed.contains(&format!("let mut {p} = {p}\n"))) || fixed.contains("(mut ") {
+            bad.push(format!("{name}: {}\n{fixed}", text(&fix)));
+        }
+        for (engine, got) in every_engine(&p, &scratch) {
+            let got = got.map(|g| g.lines().last().unwrap_or("").to_string());
+            if got.as_deref() != Ok("a 1 1 t 1 1 true 1.5") {
+                bad.push(format!("{name} {engine} after the fix: {got:?}\n{fixed}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Read, changed, passed to a reader or a changer, declared `mut`, or copied first: allowed, and the same everywhere.
+#[test]
+fn a_changed_parameter_that_stays_is_allowed() {
+    let mut bad = Vec::new();
+    for (name, function, call, want) in [
+        ("read_callee", "fn f(s: string) -> int {\n    s.push_str(\"!\")\n    look(s)\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
+        ("change_callee", "fn f(s: string) {\n    s.push_str(\"!\")\n    bang(s)\n}", "f(a)", "a!? 1 1 t 3 1 true 1.5"),
+        ("change_callee_only", "fn f(s: string) {\n    bang(s)\n}", "f(a)", "a? 1 1 t 2 1 true 1.5"),
+        ("change_method", "impl C {\n    fn mark(self, s: string) {\n        s.push_str(\"#\")\n    }\n    fn own(s: string) {\n        s.push_str(\"+\")\n    }\n    fn f(self, s: string) {\n        s.push_str(\"!\")\n        self.mark(s)\n        C.own(s)\n    }\n}", "c.f(a)", "a!#+ 1 1 t 4 1 true 1.5"),
+        ("change_recursive", "struct Tree { v: Vec<int> }\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn fwd(t: Tree, k: int) {\n    grow(t, k)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 5 true 1.5"),
+        ("change_forwarded", "struct Tree { v: Vec<int> }\nfn fwd(t: Tree, k: int) {\n    t.v.push(9)\n    grow(t, k)\n}\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 6 true 1.5"),
+        ("change_forwarded_then", "struct Tree { v: Vec<int> }\nfn fwd(t: Tree, k: int) {\n    t.v.push(9)\n    if k > 5 {\n        fwd(t, k - 1)\n    }\n    grow(t, k)\n}\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 6 true 1.5"),
+        ("passed_again", "impl C {\n    fn mark(self, s: string) {\n        s.push_str(\"#\")\n    }\n    fn f(self, s: string) {\n        s.push_str(\"!\")\n        self.mark(s)\n        g(s)\n        bang(s)\n        bang(s)\n    }\n}\nfn g(s: string) {\n    s = s + \"x\"\n    bang(s)\n    if s.len() > 0 {\n        bang(s)\n    }\n}", "c.f(a)", "a!#x???? 1 1 t 8 1 true 1.5"),
+        ("read_closure", "fn f(s: string) -> int {\n    s.push_str(\"!\")\n    let g = |k: int| k + s.len() as int\n    g(1)\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
+        ("map_key", "use std::collections::HashMap\nfn f(s: string, m: HashMap<string, int>) -> bool {\n    s.push_str(\"!\")\n    m.contains_key(s)\n}", "let m: HashMap<string, int> = HashMap::new()\n    let r = f(a, m)", "a! 1 1 t 2 1 true 1.5"),
+        ("n_forwarded", "fn f(n: int) {\n    bump(n)\n    let t = n * 2\n}\nfn bump(n: int) { n += 10 }", "f(n)", "a 1 1 t 1 11 true 1.5"),
+        ("n_forwarded_first", "fn bump(n: int) { n += 10 }\nfn f(n: int) {\n    if seen(n) > 0 {\n        bump(n)\n    }\n}", "f(n)", "a 1 1 t 1 11 true 1.5"),
+        ("n_forwarded_twice", "fn f(n: int) {\n    g(n)\n}\nfn g(n: int) {\n    bump(n)\n}\nfn bump(n: int) { n += 10 }", "f(n)", "a 1 1 t 1 11 true 1.5"),
+        ("n_forwarded_round", "fn f(n: int) {\n    if n < 10 {\n        g(n)\n    }\n}\nfn g(n: int) {\n    n += 3\n    f(n)\n}", "f(n)", "a 1 1 t 1 10 true 1.5"),
+        ("n_forwarded_method", "impl C {\n    fn b(self, n: int) {\n        n += self.n\n    }\n    fn g(self, n: int) {\n        self.b(n)\n        let t = n * 2\n    }\n}\nfn f(n: int, c: C) {\n    c.g(n)\n    c.b(n)\n}", "f(n, c)", "a 1 1 t 1 3 true 1.5"),
+        ("n_forwarded_homonym", "impl C {\n    fn b(self, n: int) {\n        n += self.n\n    }\n}\nimpl N {\n    fn b(self, n: int) -> int {\n        n + self.n\n    }\n}\nfn f(n: int, c: C) {\n    c.b(n)\n}\nfn h(n: int, d: N) -> int {\n    d.b(n)\n}", "f(n, c)\n    let r = h(n, N { n: 5 })", "a 1 1 t 1 2 true 1.5"),
+        ("forwarded_method", "impl C {\n    fn b(self, s: string) {\n        s.push_str(\"#\")\n    }\n}\nfn f(s: string, c: C) {\n    c.b(s)\n}", "f(a, c)", "a# 1 1 t 2 1 true 1.5"),
+        ("mut_param", "fn f(mut s: string) -> string {\n    s.push_str(\"!\")\n    s\n}", "let r = f(a)", "a 1 1 t 1 1 true 1.5"),
+        ("local_copy", "fn f(s: string) -> string {\n    let mut s = s\n    s.push_str(\"!\")\n    s\n}", "let r = f(a)", "a 1 1 t 1 1 true 1.5"),
+        ("cloned_out", "fn f(s: string) -> string {\n    s.push_str(\"!\")\n    s.clone()\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
+        ("only_returned", "fn f(s: string) -> string {\n    s\n}", "let r = f(a)", "a 1 1 t 1 1 true 1.5"),
+        ("compared", "fn f(s: string) -> bool {\n    s.push_str(\"!\")\n    s == \"a!\"\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
+        ("n_copied", "fn f(n: int) -> int {\n    let mut n = n\n    n += 1\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
+        ("n_mut", "fn f(mut n: int) -> int {\n    n += 1\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
+        ("n_computed", "fn f(n: int) -> int {\n    n += 1\n    n * 2\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_reader", "fn f(n: int) -> int {\n    n += 1\n    seen(n)\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_local", "fn f(n: int) -> int {\n    n += 1\n    let t = n\n    t * 2\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_truncate", "fn f(n: int, o: Vec<int>) {\n    n += 1\n    o.truncate(n as usize)\n}", "let mut o = [1, 2, 3]\n    f(n, o)", "a 1 1 t 1 2 true 1.5"),
+        ("n_usize", "fn f(k: usize, o: Vec<int>) {\n    k += 1\n    o.truncate(k)\n}", "let mut o = [1, 2, 3]\n    f(1, o)", "a 1 1 t 1 1 true 1.5"),
+        ("n_operand", "fn f(n: int) -> int {\n    n += 1\n    9.min(n)\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_only_returned", "fn f(n: int) -> int {\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
+        ("n_changed_by_callee", "fn bump(n: int) { n += 10 }\nfn f(n: int) {\n    n += 1\n    bump(n)\n}", "f(n)", "a 1 1 t 1 12 true 1.5"),
+        ("n_shadowed_tail", "fn f(n: int, o: Option<int>) -> int {\n    n += 1\n    match o {\n        Some(n) => n,\n        None => 0,\n    }\n}", "let r = f(n, None)", "a 1 1 t 1 2 true 1.5"),
+        ("shadowed_tail", "fn f(s: string, o: Option<string>) -> string {\n    s.push_str(\"!\")\n    match o {\n        Some(s) => s,\n        None => \"none\",\n    }\n}", "let r = f(a, None)", "a! 1 1 t 2 1 true 1.5"),
+    ] {
+        let scratch = Scratch::new("written_params_stays");
+        let p = scratch.join("m.wj");
+        std::fs::write(&p, program(function, call)).unwrap();
+        for (engine, got) in every_engine(&p, &scratch) {
+            if got.as_deref() != Ok(want) {
+                bad.push(format!("{name} {engine}: {got:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The local copy `wj fix` adds leaves the caller's variable alone, so a call of a refused function is no change of it:
+/// nothing asks for `mut` there.
+#[test]
+fn a_call_of_a_refused_function_is_not_also_reported() {
+    let scratch = Scratch::new("written_params_once");
+    let p = scratch.join("m.wj");
+    for callee in ["fn f(m: N, n: int) -> int {\n    n += 1\n    n + m.n\n    n\n}", "impl N {\n    fn f(self, n: int) -> int {\n        n += self.n\n        n\n    }\n}", "fn f(m: N, n: int) -> int {\n    n += 1\n    let mut o: Vec<int> = Vec::new()\n    o.push(n)\n    o[0] + m.n - 3\n}", "impl N {\n    fn f(self, n: int) -> int {\n        n += self.n\n        let mut o: Vec<int> = Vec::new()\n        o.push(n)\n        o[0]\n    }\n}"] {
+        let call = if callee.starts_with("impl") { "d.f(k)" } else { "f(d, k)" };
+        std::fs::write(&p, format!("struct N {{ n: int }}\n{callee}\nfn main() {{\n    let d = N {{ n: 3 }}\n    let k = 1\n    println(\"${{{call}}} ${{k}}\")\n}}\n")).unwrap();
+        let o = Command::new(WJ).arg("check").arg(&p).stdin(Stdio::null()).output().unwrap();
+        let all = text(&o);
+        assert!(all.contains("error[WJ0211]") && !all.contains("WJ0051"), "{all}");
+        assert!(Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap().status.success());
+        for (engine, got) in every_engine(&p, &scratch) {
+            let want = if callee.starts_with("impl") { "4 1" } else { "2 1" };
+            assert_eq!(got.unwrap().trim_end(), want, "{engine}");
+        }
+    }
+}
