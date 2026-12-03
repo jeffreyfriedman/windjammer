@@ -93,7 +93,8 @@ tokio, axum, reqwest, clap, regex and the crypto crates were unconditional. They
 * The embedded runtime is unpacked into the wj cache root (`<cache>/embedded/...`) instead of the OS temp
   directory, so an OS temp purge cannot invalidate the compiled runtime. Disk cost: about 1 MiB.
 * `wj cache warm` builds a trivial program once so the first real build is already warm.
-* Concurrent `wj run --compiled` of one source serialize the transpile step with a file lock.
+* Concurrent `wj run --compiled` of one source serialize with a file lock from the transpile step until the run has
+  taken its executable out of the shared tree (`src/cli/run_exe.rs`); programs run at the same time.
 
 | scenario (small program, no network code) | wall s | CPU s | cache on disk | load |
 |---|---|---|---|---|

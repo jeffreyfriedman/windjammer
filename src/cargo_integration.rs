@@ -528,7 +528,7 @@ edition = "2021"
 [workspace]
 
 {}{}{}"#,
-        project_name, crate::cargo_cache::crate_version(output_dir), deps_section, lib_or_bin_section, release_profile
+        project_name, crate::cargo_cache::crate_version(output_dir), deps_section, crate::cargo_cache::build_profile::own_bin_names(output_dir, &lib_or_bin_section), release_profile
     );
 
     eprintln!(

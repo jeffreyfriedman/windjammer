@@ -35,6 +35,7 @@ pub mod replay;
 pub mod lock;
 pub mod remove;
 pub mod run;
+pub mod run_exe;
 pub mod rust_surface;
 pub mod run_dev;
 pub mod self_install;

@@ -1,5 +1,11 @@
 # `wj run --compiled` (and `--verify`) runs the other program when two project directories share a name
 
+Status: closed. Sequential runs since afd3eb1cd (`cargo_cache::crate_version`: cargo no longer takes one project's
+program for the other's fresh build; gate `tests/run_identity_test.rs`). Concurrent runs since the run executes its own
+executable (`cli::run_exe`; gate `tests/run_exe_identity_test.rs`): the version makes the build units distinct, but the
+final path `<profile>/<package>` that cargo links them to was still one path per name, so a run could execute what
+another build had just put there.
+
 Two projects whose directories have the same final name (`app` below) share one cargo package name, and so one binary in the shared target directory.
 Running project X, then project Y, then project X again (unchanged) prints Y's output for the second run of X.
 
