@@ -56,7 +56,7 @@ impl<'ast> CodeGenerator<'ast> {
         if param.name == "self" {
             return Some(self.self_receiver(analyzed).unwrap_or("&self").to_string());
         }
-        self.ir_value_formal(param, analyzed, unused)
+        self.written_scalar_formal(param, analyzed).or_else(|| self.ir_value_formal(param, analyzed, unused))
     }
 
     /// O4 (convergence C5): a plain value formal (a non-Copy user type or a `Vec`, declared by value,

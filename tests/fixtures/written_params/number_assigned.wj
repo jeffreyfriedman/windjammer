@@ -1,0 +1,37 @@
+fn look(n: int) -> int { n + 1 }
+fn f(n: int) -> int {
+    n = n * 2 + 1
+    let t = n + 1
+    look(n + 1)
+}
+fn g(n: int) { n = n + 1 }
+fn h(x: f64, b: bool) {
+    x = x + 1.0
+    b = !b
+}
+fn p(n: int, o: Vec<int>) {
+    n = n + 2
+    o.push(n + 1)
+}
+fn q(n: int) -> int {
+    let mut t = 0
+    while n > 0 {
+        t = t + n
+        n = n - 1
+    }
+    t
+}
+fn main() {
+    let mut n = 1
+    let a = f(n)
+    println("${a} ${n}")
+    g(n)
+    let mut x = 1.5
+    let mut b = true
+    h(x, b)
+    let mut o: Vec<int> = Vec::new()
+    p(n, o)
+    println("${n} ${x} ${b} ${o[0]}")
+    let z = q(n)
+    println("${z} ${n}")
+}

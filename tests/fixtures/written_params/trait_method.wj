@@ -1,0 +1,23 @@
+trait T {
+    fn m(&self, d: int) -> int
+    fn w(&self, d: int) -> int
+}
+struct P { n: int }
+impl T for P {
+    fn m(self, d: int) -> int {
+        d += self.n
+        d * 10
+    }
+    fn w(self, d: int) -> int {
+        d = d * self.n
+        d + 1
+    }
+}
+fn main() {
+    let p = P { n: 2 }
+    let mut d = 1
+    let r = p.m(d)
+    println("${d} ${r}")
+    let q = p.w(d)
+    println("${d} ${q}")
+}

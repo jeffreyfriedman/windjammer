@@ -1,0 +1,9 @@
+fn f(mut x: int) -> int {
+    x += 1
+    x
+}
+fn main() {
+    let a = 1
+    let b = f(a)
+    println("${a} ${b}")
+}

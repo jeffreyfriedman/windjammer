@@ -165,7 +165,8 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
         let Some(decl) = d.secondary_spans.first().filter(|s| !outcome.files_skipped.contains(&s.file)) else { continue };
         let name = checked.sources.get(&decl.file).and_then(|t| t.get(decl.byte_start..decl.byte_end)).unwrap_or("?");
         let verb = if check { "is missing" } else { "added" };
-        println!("{}:{}: `{name}` is changed: `mut` {verb} ({})", decl.file, decl.line_start, d.code);
+        let what = if d.code == crate::check::local_mut::param_moved::CODE { "a local copy" } else { "`mut`" };
+        println!("{}:{}: `{name}` is changed: {what} {verb} ({})", decl.file, decl.line_start, d.code);
     }
     let (mut files, mut edits) = (outcome.files_changed, outcome.edits_applied);
     if docs {

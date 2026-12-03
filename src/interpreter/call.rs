@@ -358,7 +358,7 @@ impl Interpreter {
                 }
                 _ => false,
             };
-            if want_ref && Self::is_place_expr(a) {
+            if want_ref && Self::is_place_expr(a) && !self.is_const_rooted(self.scope.module, a, &|n| self.lookup_var(n).is_some()) {
                 if let Some(p) = self.resolve_place(a)? {
                     out.push(Value::Ref(Box::new(p)));
                     continue;

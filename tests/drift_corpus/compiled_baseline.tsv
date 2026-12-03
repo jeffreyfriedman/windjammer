@@ -1490,7 +1490,7 @@ tests/engine_parity/vp_enum_values.wj	exit0:68:860566548
 tests/engine_parity/vp_loop_exits.wj	exit0:58:158929211	
 tests/engine_parity/vp_nested_matches.wj	exit0:91:735208628	
 tests/engine_parity/vp_option_fields.wj	exit0:83:426708712	
-tests/engine_parity/vp_param_reassign.wj	exit0:29:167047742	
+tests/engine_parity/vp_param_reassign.wj	exit0:32:605673002	
 tests/engine_parity/vp_ref_rebind.wj	exit0:97:101093170	
 tests/engine_parity/vp_result_values.wj	exit0:105:696378321	
 tests/engine_parity/vp_shadowing.wj	exit0:63:249324170	

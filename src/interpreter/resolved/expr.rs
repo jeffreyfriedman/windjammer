@@ -454,7 +454,7 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         let args: Vec<X> = arg_exprs()
             .enumerate()
             .map(|(i, e)| match mutated.get(i) {
-                Some(true) if Interpreter::is_place_expr(e) => Some(X::V(super::place::arg(cx, e)?)),
+                Some(true) if Interpreter::is_place_expr(e) && !cx.it.is_const_rooted(cx.module, e, &|n| cx.local(n).is_some()) => Some(X::V(super::place::arg(cx, e)?)),
                 _ => {
                     let to = if mutated.get(i).copied().unwrap_or(false) || cx.it.fast_off("vecretag") {
                         None

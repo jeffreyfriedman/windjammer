@@ -36,7 +36,9 @@ Notation: modes are ordered `&` < `&mut` < `owned` (the lattice of OWN-LATTICE).
 `&` < `&mut` < `owned`. A use never lowers the requirement of another use.
 **Why.** An owned requirement (the value is returned or stored) cannot be met by a borrow; a mutation cannot be met
 by a shared borrow. Taking the maximum is the smallest mode that makes every use valid, and it is order-independent.
-**Example.** `fn f(v: Vec<int>) -> Vec<int> { v.push(1); v }` pushes (`&mut`) and returns (`owned`): emitted `mut v: Vec<i64>`.
+**Example.** `fn f(v: Vec<int>, w: Vec<int>) -> Vec<int> { println("${v.len()}"); w.push(1); v }`: `v` is read (`&`) and returned (`owned`), so
+owned; `w` is changed, so `&mut`. A written parameter that is also moved out is refused (WJ0211, SPEC-OWN-004); every
+other written number, `bool` or `char` is `&mut`.
 **Status.** Conforms in `src/ir/solver.rs` (`Solver::process_constraint`, `OwnershipIs`), but see D-SOLVER-UNION:
 constraints that arrive through a `TypeEquals` union are lost, and D-OWNERS-OWN: the final mode is decided by four
 components, not by the join.
