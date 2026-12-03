@@ -154,7 +154,7 @@ digraph deps {
   "check" -> "codegen" [label="2"];
   "check" -> "compiler_config" [label="3"];
   "check" -> "debug_env" [label="29"];
-  "check" -> "diagnostics" [label="48"];
+  "check" -> "diagnostics" [label="49"];
   "check" -> "embedded_assets" [label="4"];
   "check" -> "fuzzy_matcher" [label="6"];
   "check" -> "intrinsics" [label="2"];
@@ -164,7 +164,7 @@ digraph deps {
   "check" -> "metadata" [label="7"];
   "check" -> "module_system" [label="6"];
   "check" -> "package" [label="9"];
-  "check" -> "parser" [label="98"];
+  "check" -> "parser" [label="103"];
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="12"];
   "check" -> "project_paths" [label="2"];
@@ -172,8 +172,8 @@ digraph deps {
   "check" -> "source_map" [label="7"];
   "check" -> "stdlib_surface" [label="9"];
   "check" -> "test_module_gate" [label="1"];
-  "check" -> "type_classification" [label="21"];
-  "check" -> "typing" [label="9"];
+  "check" -> "type_classification" [label="22"];
+  "check" -> "typing" [label="10"];
   "cli" -> "analyzer" [label="2"];
   "cli" -> "auto_fix" [label="1"];
   "cli" -> "build_utils" [label="1"];

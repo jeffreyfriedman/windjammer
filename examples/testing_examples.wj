@@ -386,7 +386,7 @@ fn setup() -> TestDatabase {
     TestDatabase::new()
 }
 
-fn teardown(db: TestDatabase) {
+fn teardown(mut db: TestDatabase) {
     db.disconnect();
 }
 
