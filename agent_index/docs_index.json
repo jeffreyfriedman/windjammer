@@ -3038,6 +3038,15 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0212",
+    "signature": "Function that changes its parameter used as a value",
+    "source": "",
+    "summary": "A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option`",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",

@@ -52,6 +52,7 @@ impl Walker<'_> {
         match e {
             Expression::Block { statements, .. } => self.block(statements, Some(how)),
             _ => {
+                self.values.expect_by_value(e);
                 self.expr(e);
                 self.leaves(e, how);
             }
@@ -67,6 +68,11 @@ impl Walker<'_> {
 
     /// `name` is read or written here.
     pub(super) fn named(&mut self, name: &str, location: &SourceLocation) {
+        self.function_value(name, location);
+        self.captured(name, location);
+    }
+
+    pub(super) fn captured(&mut self, name: &str, location: &SourceLocation) {
         if self.captures {
             self.left(name, location, Leaves::Captured);
         }
@@ -127,7 +133,10 @@ impl Walker<'_> {
         let leaf = type_name_leaf(name);
         let variant = owner.is_some_and(|o| self.facts.variants.get(type_name_leaf(o)).is_some_and(|vs| vs.contains_key(leaf)));
         if variant || is_option_result_payload_constructor(leaf) || self.facts.types.contains(leaf) {
-            arguments.iter().for_each(|(_, a)| self.leaves(a, Leaves::Stored));
+            for (_, a) in arguments {
+                self.values.expect_by_value(a);
+                self.leaves(a, Leaves::Stored);
+            }
         } else {
             self.user_call_leaves(owner, f, arguments);
         }

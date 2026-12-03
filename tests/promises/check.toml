@@ -436,6 +436,29 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects a function that changes its parameter as a value (WJ0212)"
+polarity = "negative"
+files = { "m.wj" = "struct P { n: int }\n\nfn add(p: P) {\n    p.n += 1\n}\n\nfn main() {\n    let mut a = P { n: 1 }\n    let f = add\n    f(a)\n    println(\"${a.n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0212\"", "cannot be used as a value", "return the new value"]
+
+[[case]]
+name = "check rejects a closure that forwards its parameter to such a function (WJ0212)"
+polarity = "negative"
+files = { "m.wj" = "struct P { n: int }\n\nfn add(p: P) {\n    p.n += 1\n}\n\nfn main() {\n    let mut a = P { n: 1 }\n    let f = |x: P| add(x)\n    f(a)\n    println(\"${a.n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0212\"", "the closure changes its parameter `x`", "return the new value"]
+
+[[case]]
+name = "check accepts a function that changes nothing of its caller's as a value (WJ0212)"
+polarity = "positive"
+files = { "m.wj" = "struct P { n: int }\n\nfn add(n: int) -> int {\n    n + 1\n}\n\nfn copy(mut n: int) -> int {\n    n += 1\n    n\n}\n\nfn main() {\n    let f = add\n    let g = copy\n    println(\"${f(1)} ${g(1)}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check leaves out generated directories and says so"
 polarity = "positive"
 files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }
