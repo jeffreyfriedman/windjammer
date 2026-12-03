@@ -2,13 +2,13 @@
 //!
 //! Parameter passing: most mutations (`p.x = ..`, `v.push(..)`, `n += 1`) make a parameter `&mut` in both
 //! the interpreter and the generated Rust. A plain reassignment of the whole parameter (`slot = f(slot)`)
-//! does not always: the IR keeps it `&mut`, then code generation takes some such parameters by value (one
-//! it also passes on or returns; `wj explain-ownership` shows the stages). The decision is the emitted
+//! of a number or bool does too (`analyzer::written_params`). Of another type it does not always: code generation
+//! takes some such parameters by value (`wj explain-ownership` shows the stages). The decision is the emitted
 //! signature itself, so for such parameters the interpreter reads it: the module's file is generated to
 //! Rust in-process (no cargo) and its signatures parsed (`ir::explain::emitted`, the reader
 //! `explain-ownership` uses).
 //!
-//! Computed once per module, and only for programs that reassign a parameter.
+//! Computed once per module, and only for programs that reassign such a parameter.
 //!
 //! Integer widths (ADR-0028, ADR-0038 rung C6b): an unsuffixed integer literal is `int` unless the numeric solver
 //! fixes another width for it (an index counter is `usize`), and the generated Rust prints that width

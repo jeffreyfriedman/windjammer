@@ -742,8 +742,7 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        str_ref_optimizable_params
-            .retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
+        str_ref_optimizable_params.retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
 
         // Signature-registry passthrough: readonly/mut-borrow callees win over stale Owned stubs.
         for param in &func.parameters {
@@ -820,6 +819,7 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
+        self.settle_written_params(func, registry, &mut inferred_ownership, &returned_parameters);
         let inferred_param_types: Vec<Type> = func
             .parameters
             .iter()
@@ -1130,7 +1130,7 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
 
-                if self.is_only_hashmap_lookup_key_param(&param.name, &func.decl.body, &func.decl) {
+                if func.inferred_ownership.get(&param.name) != Some(&OwnershipMode::MutBorrowed) && self.is_only_hashmap_lookup_key_param(&param.name, &func.decl.body, &func.decl) {
                     if self.is_copy_type(&param.type_) {
                         return OwnershipMode::Owned;
                     }

@@ -1,0 +1,16 @@
+// oracle: check
+fn g(x: int) { x += 10 }
+fn h(x: int) -> int { x * 2 }
+fn f(x: int, y: int, out: Vec<int>) {
+x += y
+//~@1+1 ERROR WJ0211 parameter `x` is changed
+y = y * 2
+out.push(x)
+println("${x as f64} ${(x + 1).abs()}")
+}
+fn main() { 
+let mut a = 1
+let mut b = 2
+    let mut o: Vec<int> = []
+f(a, b, o)
+println("${a} ${b}") }

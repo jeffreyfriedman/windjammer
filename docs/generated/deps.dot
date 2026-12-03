@@ -117,11 +117,11 @@ digraph deps {
   "analyzer" -> "ir" [label="12",color=red,fontcolor=red];
   "analyzer" -> "lexer" [label="9"];
   "analyzer" -> "metadata" [label="1",color=red,fontcolor=red];
-  "analyzer" -> "parser" [label="151"];
+  "analyzer" -> "parser" [label="152"];
   "analyzer" -> "stdlib_scanner" [label="5"];
   "analyzer" -> "stdlib_surface" [label="2"];
   "analyzer" -> "test_utils" [label="1"];
-  "analyzer" -> "type_classification" [label="37"];
+  "analyzer" -> "type_classification" [label="38"];
   "analyzer" -> "type_inference" [label="2"];
   "auto_clone" -> "analyzer" [label="15"];
   "auto_clone" -> "codegen" [label="3",color=red,fontcolor=red];
@@ -154,7 +154,7 @@ digraph deps {
   "check" -> "codegen" [label="2"];
   "check" -> "compiler_config" [label="3"];
   "check" -> "debug_env" [label="29"];
-  "check" -> "diagnostics" [label="46"];
+  "check" -> "diagnostics" [label="47"];
   "check" -> "embedded_assets" [label="4"];
   "check" -> "fuzzy_matcher" [label="6"];
   "check" -> "intrinsics" [label="2"];
@@ -164,7 +164,7 @@ digraph deps {
   "check" -> "metadata" [label="7"];
   "check" -> "module_system" [label="6"];
   "check" -> "package" [label="9"];
-  "check" -> "parser" [label="91"];
+  "check" -> "parser" [label="93"];
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="12"];
   "check" -> "project_paths" [label="2"];
@@ -172,14 +172,14 @@ digraph deps {
   "check" -> "source_map" [label="7"];
   "check" -> "stdlib_surface" [label="9"];
   "check" -> "test_module_gate" [label="1"];
-  "check" -> "type_classification" [label="20"];
-  "check" -> "typing" [label="8"];
+  "check" -> "type_classification" [label="21"];
+  "check" -> "typing" [label="9"];
   "cli" -> "analyzer" [label="2"];
   "cli" -> "auto_fix" [label="1"];
   "cli" -> "build_utils" [label="1"];
   "cli" -> "cargo_cache" [label="51"];
   "cli" -> "cargo_toml" [label="6"];
-  "cli" -> "check" [label="38"];
+  "cli" -> "check" [label="39"];
   "cli" -> "codegen" [label="7"];
   "cli" -> "compiler" [label="6"];
   "cli" -> "compiler_config" [label="7"];
@@ -234,7 +234,7 @@ digraph deps {
   "cli_project_build" -> "parser_impl" [label="1"];
   "cli_project_build" -> "project_paths" [label="1"];
   "cli_project_build" -> "type_classification" [label="1"];
-  "codegen" -> "analyzer" [label="665"];
+  "codegen" -> "analyzer" [label="667"];
   "codegen" -> "auto_clone" [label="6"];
   "codegen" -> "compiler" [label="6",color=red,fontcolor=red];
   "codegen" -> "compiler_config" [label="5"];
@@ -355,7 +355,7 @@ digraph deps {
   "ide_analysis" -> "type_display" [label="1"];
   "inference" -> "parser" [label="9"];
   "inference" -> "test_utils" [label="1"];
-  "interpreter" -> "analyzer" [label="7"];
+  "interpreter" -> "analyzer" [label="8"];
   "interpreter" -> "codegen" [label="1"];
   "interpreter" -> "debug_env" [label="6"];
   "interpreter" -> "error" [label="2"];
