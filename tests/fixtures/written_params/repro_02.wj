@@ -1,0 +1,10 @@
+fn rec(n: int, acc: int) {
+    if n == 0 { return }
+    acc += n
+    rec(n - 1, acc)
+}
+fn main() {
+    let mut t = 0
+    rec(4, t)
+    println("${t}")
+}
