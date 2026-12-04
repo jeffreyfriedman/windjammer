@@ -679,8 +679,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let Expression::Identifier { name, .. } = object else { return None };
         let registry = self.registry?;
         let mut traits = self.analyzed.param_traits.get(name)?.iter();
-        let builder = crate::analyzer::trait_receivers::hands_back_receiver;
-        traits.find_map(|t| registry.signature_declared_at(&format!("{t}::{method}")).filter(|s| s.has_self_receiver && !builder(s)))
+        traits.find_map(|t| registry.signature_declared_at(&format!("{t}::{method}")).filter(|s| s.has_self_receiver))
     }
 
     /// `Type::member` by the type's identity (C3): the path the file imports the type from (`use crate::a::Mesh`), or
