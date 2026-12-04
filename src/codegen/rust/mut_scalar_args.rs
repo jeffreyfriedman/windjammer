@@ -1,4 +1,4 @@
-//! Scalar and string formals the solver made `&mut` (SPEC-OWN-004): the callee reads them through the reference, a
+//! Scalar, string and Copy struct formals the solver made `&mut` (SPEC-OWN-004): the callee reads them through the reference, a
 //! place argument is written through, and a value argument becomes a fresh temporary whose writes stay in the callee.
 //! Every decision reads the declared formal type and the solved parameter mode.
 
@@ -7,11 +7,12 @@ use crate::analyzer::{AnalyzedFunction, OwnershipMode};
 use crate::parser::{Expression, Parameter, Type};
 
 impl<'ast> CodeGenerator<'ast> {
-    /// A scalar or string formal the analysis decided is `&mut` (`Analyzer::settle_written_params`) is spelled so.
+    /// A scalar, string or Copy struct formal the analysis decided is `&mut` (`Analyzer::settle_written_params`) is spelled so.
     /// A trait impl spells its trait's formal.
     pub(in crate::codegen::rust) fn written_scalar_formal(&mut self, param: &Parameter<'ast>, analyzed: &AnalyzedFunction<'ast>) -> Option<String> {
+        let spelled = crate::analyzer::written_params::is_written_through_formal(param) || self.written_copy_struct_formal(param, analyzed);
         if self.in_trait_impl
-            || !crate::analyzer::written_params::is_written_through_formal(param)
+            || !spelled
             || analyzed.inferred_ownership.get(&param.name) != Some(&OwnershipMode::MutBorrowed)
         {
             return None;
@@ -23,6 +24,15 @@ impl<'ast> CodeGenerator<'ast> {
             self.current_fn_emitted_mut_arg_indices.insert(i);
         }
         Some(format!("{}: &mut {}", param.name, self.type_to_rust(&param.type_)))
+    }
+
+    /// A Copy struct formal the solver made `&mut`: whatever the body hands a writing callee (`f(h.part)`) is the caller's.
+    fn written_copy_struct_formal(&self, param: &Parameter<'ast>, analyzed: &AnalyzedFunction<'ast>) -> bool {
+        matches!(&param.type_, Type::Custom(n) if !analyzed.decl.type_params.iter().any(|t| t.name == *n))
+            && !param.is_mutable
+            && crate::ir::formal_predicates::ir_spells_value_formal(param)
+            && self.is_type_copy(&param.type_)
+            && self.ir_param_ownership_definitive(&param.name) == Some(OwnershipMode::MutBorrowed)
     }
 
     /// A by-value scalar formal the solver made `&mut` (SPEC-OWN-004): reading it is `*name`.

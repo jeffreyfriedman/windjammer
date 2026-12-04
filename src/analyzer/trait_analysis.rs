@@ -34,13 +34,19 @@ impl<'ast> Analyzer<'ast> {
         func: &FunctionDecl<'ast>,
         registry: &SignatureRegistry,
         trait_method_returns_self: bool,
+        trait_name: &str,
     ) -> OwnershipMode {
         if trait_method_returns_self && self.function_returns_self(func) {
             return OwnershipMode::Owned;
         }
+        // an implementation writes, or the default body does through another method of the trait
+        let this = Type::TraitObject(trait_name.to_string());
+        if self.trait_receivers.is_written(trait_name, &func.name)
+            || self.is_mutated_in_place("self", &func.body, registry, Some(&this))
+        {
+            return OwnershipMode::MutBorrowed;
+        }
         if func.body.is_empty() {
-            // Abstract trait methods: safe object-safe default is &self.
-            // Impl merging upgrades to &mut self when any impl body mutates.
             return OwnershipMode::Borrowed;
         }
         self.infer_trait_self_receiver_from_body(func, registry)
@@ -150,6 +156,8 @@ impl<'ast> Analyzer<'ast> {
     ) -> Result<(), String> {
         use std::collections::HashMap;
 
+        self.raise_trait_receivers_written_by_impls(program, registry);
+
         // Step 1: Collect all trait implementations WITH their impl blocks
         // THE WINDJAMMER WAY: We need the impl block for proper ownership analysis
         // Map: trait_name -> Vec<(ImplBlock, functions)>
@@ -239,27 +247,12 @@ impl<'ast> Analyzer<'ast> {
                     }
 
                     let mut merged_from_impls: Option<OwnershipMode> = None;
-                    let mut any_impl_mutates_self_fields = false;
 
                     for impl_block in &impl_blocks {
-                        self.current_impl_functions = Some(Self::merged_impl_methods_for_type(
-                            program,
-                            &impl_block.type_name,
-                        ));
-                        let impl_base = impl_block
-                            .type_name
-                            .split('<')
-                            .next()
-                            .unwrap_or(impl_block.type_name.as_str())
-                            .to_string();
-                        self.self_impl_context =
-                            Some(super::ImplSelfFieldContext::new(impl_base, program));
+                        self.enter_impl_body(impl_block, program);
 
                         for func in &impl_block.functions {
                             if func.name == method_name {
-                                if self.trait_impl_body_mutates_self_fields(func, registry) {
-                                    any_impl_mutates_self_fields = true;
-                                }
                                 let impl_analysis = self.analyze_function_in_impl(
                                     func, impl_block, program, registry,
                                 )?;
@@ -278,8 +271,7 @@ impl<'ast> Analyzer<'ast> {
                             }
                         }
 
-                        self.self_impl_context = None;
-                        self.current_impl_functions = None;
+                        self.leave_impl_body();
                     }
 
                     if let Some(merged_self) = merged_from_impls {
@@ -291,11 +283,8 @@ impl<'ast> Analyzer<'ast> {
                                 Self::merge_borrow_trait_receivers(existing, merged_self)
                             })
                             .unwrap_or(merged_self);
-                        let widen_key = (trait_lookup_key.to_string(), method_name.clone());
-                        if any_impl_mutates_self_fields {
-                            self.trait_receiver_widened_by_impl.insert(widen_key);
-                        } else if matches!(final_self, OwnershipMode::MutBorrowed)
-                            && !self.trait_receiver_widened_by_impl.contains(&widen_key)
+                        if matches!(final_self, OwnershipMode::MutBorrowed)
+                            && !self.trait_receivers.is_written(trait_lookup_key, &method_name)
                         {
                             final_self = OwnershipMode::Borrowed;
                         }
@@ -354,12 +343,8 @@ impl<'ast> Analyzer<'ast> {
                     OwnershipHint::Mut => OwnershipMode::MutBorrowed,
                     OwnershipHint::Owned => OwnershipMode::Owned,
                     OwnershipHint::Inferred => {
-                        if trait_name.is_some() {
-                            self.infer_trait_self_receiver(
-                                func,
-                                registry,
-                                trait_method_returns_self,
-                            )
+                        if let Some(name) = trait_name {
+                            self.infer_trait_self_receiver(func, registry, trait_method_returns_self, name)
                         } else {
                             self.infer_trait_self_receiver_from_body(func, registry)
                         }
@@ -416,8 +401,8 @@ impl<'ast> Analyzer<'ast> {
         );
         let is_associated_fn = !has_explicit_self && returns_associated_type;
         if !analyzed.inferred_ownership.contains_key("self") && !is_associated_fn {
-            let receiver = if trait_name.is_some() {
-                self.infer_trait_self_receiver(func, registry, trait_method_returns_self)
+            let receiver = if let Some(name) = trait_name {
+                self.infer_trait_self_receiver(func, registry, trait_method_returns_self, name)
             } else {
                 self.infer_trait_self_receiver_from_body(func, registry)
             };
