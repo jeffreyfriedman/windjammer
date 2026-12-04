@@ -246,7 +246,7 @@ impl OsrSite {
             return false;
         }
         // a loop that already has a unit (it ran hot in an earlier call) keeps it: entering it is cheaper than compiling the body
-        if self.units.borrow().any() && !it.mutant("deferunit") {
+        if self.has_unit() && !it.mutant("deferunit") {
             return false;
         }
         let Some(reg) = self.reg.upgrade() else { return false };
@@ -262,6 +262,17 @@ impl OsrSite {
         }
         self.cool();
         true
+    }
+
+    /// Has this loop compiled a unit of its own? Never without the `jit` feature: there is no machine code to hold.
+    #[cfg(feature = "jit")]
+    fn has_unit(&self) -> bool {
+        self.units.borrow().any()
+    }
+
+    #[cfg(not(feature = "jit"))]
+    fn has_unit(&self) -> bool {
+        false
     }
 
     /// The slot a name in the loop refers to, if it is a local visible at the loop.
