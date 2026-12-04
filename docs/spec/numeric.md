@@ -527,6 +527,13 @@ Output:
 141 54 177
 ```
 
+Numbers have `min`, `max` and `clamp` built in. Any other value has them only when its type declares them: a struct
+lists `Ord` in `@derive(..)` or implements it (its own `cmp` then decides), or defines the method itself, and a type
+parameter has them through a bound such as `T: Ord`. Without that, `a.min(b)` is `WJ0015` (no method `min` for the
+type) on every engine, and passing such a value where `T: Ord` is required is `WJ0017`. The same holds for `cmp`,
+`partial_cmp`, `lt`/`le`/`gt`/`ge`, and for `Iterator::min`/`max`, whose items need `Ord` (`float` has `PartialOrd`
+only: use `min_by` with `partial_cmp`, or `fold` with `float.min`).
+
 ## Parsing numbers
 
 **SPEC-NUM-027** `parse` accepts an optional sign and digits for integers (no spaces, no underscores), rejects values outside the target width, accepts decimal and exponent forms for floats, and accepts only `true` and `false` for `bool`; the error texts are Rust's.

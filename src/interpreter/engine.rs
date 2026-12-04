@@ -152,6 +152,9 @@ pub struct Interpreter {
     pub(crate) traits: HashMap<String, TraitDef>,
     pub(crate) trait_methods: HashMap<String, Vec<&'static crate::parser::TraitMethod<'static>>>,
     pub(crate) trait_impls: Vec<(String, String)>,
+    /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
+    /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
+    pub(crate) declared_traits: HashSet<(String, String)>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
@@ -334,6 +337,7 @@ impl Interpreter {
             traits: HashMap::new(),
             trait_methods: HashMap::new(),
             trait_impls: Vec::new(),
+            declared_traits: HashSet::new(),
             methods: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
