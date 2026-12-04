@@ -1,11 +1,11 @@
 {
  "schema_version": 1,
- "commit": "ad491e830218",
- "generated_epoch": 1796002027,
+ "commit": "198b0780ff43",
+ "generated_epoch": 1796418160,
  "max_age_days": 8.0,
  "green": 25,
- "amber": 7,
- "red": 11,
+ "amber": 8,
+ "red": 10,
  "stale": 4,
  "missing": 2,
  "criteria": [
@@ -105,7 +105,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "live 18 vs ratchet 19; results/explain-counts.json, 3.86 days old"
+   "note": "live 18 vs ratchet 19; results/explain-counts.json, 0.02 days old"
   },
   {
    "id": "heuristic_surface",
@@ -117,7 +117,7 @@
    "amber": 1200.0,
    "source": "file docs/heuristic-allowlist.toml",
    "state": "ok",
-   "value": 990.0,
+   "value": 749.0,
    "status": "AMBER",
    "note": "docs/heuristic-allowlist.toml"
   },
@@ -133,7 +133,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "published 990 vs allow-list 990"
+   "note": "published 749 vs allow-list 749"
   },
   {
    "id": "ownership_conflicts",
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 24.68 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -285,9 +285,9 @@
    "amber": 8.0,
    "source": "results build-meter.json",
    "state": "ok",
-   "value": 2.3392857142857144,
+   "value": 2.4166666666666665,
    "status": "GREEN",
-   "note": "n200_rss_mb/n50_rss_mb; results/build-meter.json, 3.86 days old"
+   "note": "n200_rss_mb/n50_rss_mb; results/build-meter.json, 0.02 days old"
   },
   {
    "id": "build_wall_growth",
@@ -299,9 +299,9 @@
    "amber": 8.0,
    "source": "results build-meter.json",
    "state": "ok",
-   "value": 8.227272727272727,
-   "status": "RED",
-   "note": "n200_wall_s/n50_wall_s; results/build-meter.json, 3.86 days old"
+   "value": 8.0,
+   "status": "AMBER",
+   "note": "n200_wall_s/n50_wall_s; results/build-meter.json, 0.02 days old"
   },
   {
    "id": "build_rss_n200_mb",
@@ -313,9 +313,9 @@
    "amber": 6144.0,
    "source": "results build-meter.json",
    "state": "ok",
-   "value": 131.0,
+   "value": 145.0,
    "status": "GREEN",
-   "note": "results/build-meter.json, 3.86 days old"
+   "note": "results/build-meter.json, 0.02 days old"
   },
   {
    "id": "build_wall_n200_s",
@@ -327,9 +327,9 @@
    "amber": 600.0,
    "source": "results build-meter.json",
    "state": "ok",
-   "value": 18.1,
+   "value": 20.8,
    "status": "GREEN",
-   "note": "results/build-meter.json, 3.86 days old"
+   "note": "results/build-meter.json, 0.02 days old"
   },
   {
    "id": "engine_rss_mb",
@@ -341,9 +341,9 @@
    "amber": 6144.0,
    "source": "results engine-transpile.json",
    "state": "ok",
-   "value": 947.0,
+   "value": 1399.0,
    "status": "GREEN",
-   "note": "results/engine-transpile.json, 3.85 days old"
+   "note": "results/engine-transpile.json, 0.02 days old"
   },
   {
    "id": "engine_wall_s",
@@ -355,9 +355,9 @@
    "amber": 900.0,
    "source": "results engine-transpile.json",
    "state": "ok",
-   "value": 178.0,
+   "value": 171.0,
    "status": "GREEN",
-   "note": "results/engine-transpile.json, 3.85 days old"
+   "note": "results/engine-transpile.json, 0.02 days old"
   },
   {
    "id": "agent_cost_ratio",
@@ -371,7 +371,7 @@
    "state": "ok",
    "value": 1.7232635060639472,
    "status": "RED",
-   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json, 3.86 days old"
+   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json, 0.02 days old"
   },
   {
    "id": "agent_pass_rate",
@@ -385,7 +385,7 @@
    "state": "ok",
    "value": 0.975,
    "status": "GREEN",
-   "note": "results/pilot7.json, 3.86 days old"
+   "note": "results/pilot7.json, 0.02 days old"
   },
   {
    "id": "agent_token_ratio",
@@ -427,7 +427,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "9 of 9 verify; results/pilot7.json, 3.86 days old"
+   "note": "9 of 9 verify; results/pilot7.json, 0.02 days old"
   },
   {
    "id": "engine_native_errors",
@@ -441,7 +441,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "results/targets.json, 3.85 days old"
+   "note": "results/targets.json, 0.02 days old"
   },
   {
    "id": "web_stage",
@@ -511,7 +511,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "70 of 70 pass; results/ecosystem.json, 3.86 days old"
+   "note": "70 of 70 pass; results/ecosystem.json, 0.02 days old"
   },
   {
    "id": "orphan_tests",
@@ -525,7 +525,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "results/docs.json, 3.86 days old"
+   "note": "results/docs.json, 0.02 days old"
   },
   {
    "id": "book_pages",
@@ -567,7 +567,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "results/docs.json, 3.86 days old"
+   "note": "results/docs.json, 0.02 days old"
   },
   {
    "id": "roadmap_open_gaps",
@@ -593,9 +593,9 @@
    "amber": 20.0,
    "source": "results fmt.json",
    "state": "ok",
-   "value": 924.0,
+   "value": 952.0,
    "status": "RED",
-   "note": "results/fmt.json, 3.86 days old"
+   "note": "results/fmt.json, 0.02 days old"
   },
   {
    "id": "hygiene_allowlist",
@@ -663,9 +663,9 @@
    "amber": 14.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 3.857037037037037,
+   "value": 0.016446759259259258,
    "status": "GREEN",
-   "note": "full suite at 6a86387f94e3"
+   "note": "full suite at 061924cac843"
   },
   {
    "id": "suite_commits_behind",
@@ -677,9 +677,9 @@
    "amber": 100.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 13.0,
+   "value": 1.0,
    "status": "GREEN",
-   "note": "6a86387f94e3 .. HEAD"
+   "note": "061924cac843 .. HEAD"
   },
   {
    "id": "suite_new_failures",
@@ -691,9 +691,9 @@
    "amber": 0.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 29.0,
+   "value": 31.0,
    "status": "RED",
-   "note": "results/suite.json, 3.86 days old"
+   "note": "results/suite.json, 0.02 days old"
   }
  ]
 }
