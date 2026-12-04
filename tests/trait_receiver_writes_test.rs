@@ -228,6 +228,14 @@ fn a_method_of_the_same_name_elsewhere_says_nothing() {
     differences(&programs);
 }
 
+/// A bare call `f(x)` is a free function, never a method that happens to share its name.
+#[test]
+fn a_free_function_is_not_a_method_of_the_same_name() {
+    let dropped = "struct G { n: int }\nimpl Drop for G {\n    fn drop(&mut self) { println(\"drop ${self.n}\") }\n}\nfn consume(g: G) {\n    drop(g)\n    println(\"consumed\")\n}\nfn main() {\n    let a = G { n: 1 }\n    consume(a)\n}\n";
+    let free = format!("{}fn tick(d: Pump) {{ println(\"${{d.n}}\") }}\nfn main() {{\n    let p = Pump {{ n: 1 }}\n    tick(p)\n    println(\"${{p.n}}\")\n}}\n", head("fn tick(self)", WRITES, true));
+    differences(&[("drop".to_string(), dropped.to_string(), "drop 1|consumed".to_string()), ("free".to_string(), free, "1|1".to_string())]);
+}
+
 /// A builder hands back the receiver it takes (`fn with(self) -> Self`): the caller's value is not written, and its
 /// variable needs no `mut`.
 #[test]
