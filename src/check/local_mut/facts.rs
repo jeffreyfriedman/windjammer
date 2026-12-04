@@ -91,6 +91,22 @@ fn quiet<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
+/// The most analyzer rounds the facts take (the build's convergence limit is 10).
+const MAX_ROUNDS: usize = 10;
+
+type Modes = Vec<(FunctionDecl<'static>, HashMap<String, OwnedType>)>;
+
+/// The solver's modes of one file's functions, and the file's registry, from its analysis.
+fn solve_file(analysis: &crate::program_analysis::Analysis, tables: &Arc<StdlibTables>, struct_fields: &HashMap<String, HashMap<String, Type>>) -> Option<(Modes, SignatureRegistry)> {
+    let Ok(Analyzed { functions: analyzed, registry, .. }) = &analysis.result else {
+        return None;
+    };
+    let module = crate::ir::IrPipeline::new().with_stdlib_tables(tables.clone()).lower_to_ir(analyzed, registry, Some(struct_fields));
+    let lent = |irf: &crate::ir::IrFunction| -> HashMap<String, OwnedType> { irf.param_types.iter().map(|(n, st)| (n.clone(), st.ownership.clone())).collect() };
+    let modes = analyzed.iter().zip(module.functions.iter()).map(|(af, irf)| (af.decl.clone(), lent(irf))).collect();
+    Some((modes, registry.clone()))
+}
+
 /// One file of the program: its name, the text that was parsed and the parse.
 pub struct SourceFile<'a> {
     pub name: &'a str,
@@ -100,7 +116,7 @@ pub struct SourceFile<'a> {
 
 impl Facts {
     /// Facts for every file of one program: two analyzer passes (the second with the signatures of all files, as
-    /// the build does), then the IR solver per file. The first pass is the analysis the rest of the check already
+    /// the build does; more rounds while a trait method's write still travels), then the IR solver per file. The first pass is the analysis the rest of the check already
     /// has (`session`), the second is computed here once per program.
     pub fn build(
         files: &[SourceFile<'_>],
@@ -138,51 +154,44 @@ impl Facts {
                 }
             }
         }
-        let global = Arc::new(global);
         let trait_receivers = Arc::new(trait_receivers);
-        let globals = Globals::Merged(merged);
         let struct_fields: HashMap<String, HashMap<String, Type>> = facts.fields.clone();
-        for (f, key) in files.iter().zip(&keys) {
-            if facts.unanalyzed.contains(f.name) {
-                continue;
-            }
-            let solved = quiet(|| {
-                let second = session.second_pass(key, f.program, globals.clone(), &global, &trait_receivers);
-                let Ok(Analyzed {
-                    functions: analyzed,
-                    registry,
-                    ..
-                }) = &second.result
-                else {
+        let round = |n: usize, global: &Arc<SignatureRegistry>, unanalyzed: &HashSet<String>| {
+            let globals = if n == 2 { Globals::Merged(merged.clone()) } else { Globals::Round(merged.clone(), n) };
+            let solve = |(f, key): (&SourceFile<'_>, &FileKey)| {
+                if unanalyzed.contains(f.name) {
                     return None;
-                };
-                let module = crate::ir::IrPipeline::new()
-                    .with_stdlib_tables(tables.clone())
-                    .lower_to_ir(analyzed, registry, Some(&struct_fields));
-                let modes: Vec<(FunctionDecl<'static>, HashMap<String, OwnedType>)> = analyzed
-                    .iter()
-                    .zip(module.functions.iter())
-                    .map(|(af, irf): (&AnalyzedFunction<'static>, _)| {
-                        let lent = irf
-                            .param_types
-                            .iter()
-                            .map(|(n, st)| {
-                                (n.clone(), st.ownership.clone())
-                            })
-                            .collect();
-                        (af.decl.clone(), lent)
-                    })
-                    .collect();
-                Some(modes)
-            })
-            .flatten();
-            match solved {
-                Some(modes) => {
+                }
+                quiet(|| solve_file(&session.second_pass(key, f.program, globals.clone(), global, &trait_receivers), &tables, &struct_fields)).flatten()
+            };
+            files.iter().zip(&keys).map(solve).collect::<Vec<_>>()
+        };
+        let mut global = Arc::new(global);
+        let mut solved = round(2, &global, &facts.unanalyzed);
+        // A parameter written through a trait method another file implements is known to its function's file only
+        // from the second pass on; its forwarders in other files learn it from the rounds after (SPEC-OWN-004).
+        for n in 3..=MAX_ROUNDS {
+            if !trait_receivers.writes_any() {
+                break;
+            }
+            let mut next = (*global).clone();
+            solved.iter().flatten().for_each(|(_, registry)| next.merge(registry));
+            global = Arc::new(next);
+            let again = round(n, &global, &facts.unanalyzed);
+            let settled = again.iter().map(|s| s.as_ref().map(|s| &s.0)).eq(solved.iter().map(|s| s.as_ref().map(|s| &s.0)));
+            solved = again;
+            if settled {
+                break;
+            }
+        }
+        for (f, file) in files.iter().zip(solved) {
+            match file {
+                Some((modes, _)) if !facts.unanalyzed.contains(f.name) => {
                     for (decl, modes) in modes {
                         facts.record(f.name, &decl, &modes);
                     }
                 }
-                None => {
+                _ => {
                     facts.unanalyzed.insert(f.name.to_string());
                 }
             }
