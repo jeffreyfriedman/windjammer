@@ -13,7 +13,7 @@ fn canonical(value: &impl std::fmt::Debug) -> Vec<String> {
 
 fn dump(a: &Analysis) -> Vec<String> {
     match &a.result {
-        Ok(ok) => canonical(&(&ok.functions, &ok.registry, &ok.trait_methods)),
+        Ok(ok) => canonical(&(&ok.functions, &ok.registry, &ok.trait_methods, &ok.trait_receivers)),
         Err(e) => vec![format!("error: {e}")],
     }
 }

@@ -230,8 +230,8 @@ fn the_second_pass_is_keyed_by_the_files_whose_signatures_it_read() {
         global.merge(&session.first_pass(k, p).result.as_ref().expect("analyzes").registry);
     }
     let global = std::sync::Arc::new(global);
-    let alone = session.second_pass(&main_key, &main_p, Globals::Merged(vec![main_key.clone()]), &std::sync::Arc::new(windjammer::analyzer::SignatureRegistry::new()));
-    let both = session.second_pass(&main_key, &main_p, Globals::Merged(vec![dep_key.clone(), main_key.clone()]), &global);
+    let alone = session.second_pass(&main_key, &main_p, Globals::Merged(vec![main_key.clone()]), &std::sync::Arc::new(windjammer::analyzer::SignatureRegistry::new()), &Default::default());
+    let both = session.second_pass(&main_key, &main_p, Globals::Merged(vec![dep_key.clone(), main_key.clone()]), &global, &Default::default());
     assert!(!std::sync::Arc::ptr_eq(&alone, &both), "different globals, different derivation");
     let first = session.first_pass(&main_key, &main_p);
     assert!(!std::sync::Arc::ptr_eq(&first, &both), "the second pass is not the first");

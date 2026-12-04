@@ -495,10 +495,16 @@ pub(crate) fn build_library_multipass(
     let mut pass_number = 1;
     let step3_start = Instant::now();
     let mut global_registry = std::sync::Arc::new(global_registry);
+    // Trait receivers join over the implementations of every file, also the ones not analyzed again.
+    let pass_analyzer =
+        || Analyzer::for_library_pass(global_copy_structs.clone(), global_struct_fields.clone(), struct_defining_module_paths.clone());
+    let mut trait_facts = pass_analyzer();
+    trait_facts.raise_trait_receivers_written_by_files(&parsed_programs, &global_registry);
 
     loop {
         let round_start = Instant::now();
         let global_arc = std::sync::Arc::clone(&global_registry);
+        let trait_receivers = trait_facts.trait_receivers.clone();
         let mut pass_changed = false;
 
         if sources.len() > 16 {
@@ -524,23 +530,13 @@ pub(crate) fn build_library_multipass(
                     }
                     let (file, _source) = &sources[i];
                     let program = &parsed_programs[i];
-                    let mut analyzer = Analyzer::for_library_pass(
-                        global_copy_structs.clone(),
-                        global_struct_fields.clone(),
-                        struct_defining_module_paths.clone(),
-                    );
+                    let mut analyzer = pass_analyzer();
                     analyzer.convergence_only = true;
+                    analyzer.trait_receivers = trait_receivers.clone();
                     analyzer
                         .analyze_program_with_global_arc(program, &global_arc)
                         .map(|(_, file_registry, _)| (i, file_registry))
-                        .map_err(|e| {
-                            format!(
-                                "Analysis error in pass {} for {}: {}",
-                                pass_number,
-                                file.display(),
-                                e
-                            )
-                        })
+                        .map_err(|e| format!("Analysis error in pass {pass_number} for {}: {e}", file.display()))
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| anyhow::anyhow!(e))?;
@@ -612,6 +608,7 @@ pub(crate) fn build_library_multipass(
         // Restore the runtime borrow contract after every convergence round.
         global_mut(&report, &mut global_registry)
             .restore_runtime_borrowed_strings_signatures();
+        pass_changed |= trait_facts.raise_trait_receivers_written_by_files(&parsed_programs, &global_registry);
 
         profile_phase(&report, &format!("Step 3 round {}", pass_number), round_start);
 
@@ -621,6 +618,7 @@ pub(crate) fn build_library_multipass(
 
         pass_number += 1;
     }
+    let trait_receivers = trait_facts.trait_receivers.clone();
     profile_phase(&report, "Step 3 total", step3_start);
 
     let reexports_start = Instant::now();
@@ -681,6 +679,7 @@ pub(crate) fn build_library_multipass(
     let step4b_pre_start = Instant::now();
     let global_analyzed_trait_methods = {
         let mut shared_analyzer = Analyzer::new_with_copy_structs((*global_copy_structs).clone());
+        shared_analyzer.trait_receivers = trait_receivers.clone();
 
         for program in &parsed_programs {
             shared_analyzer
@@ -866,6 +865,7 @@ pub(crate) fn build_library_multipass(
             &global_struct_fields,
             &struct_defining_module_paths,
             &library_consts,
+            &trait_receivers,
             enable_lint,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
@@ -1587,6 +1587,7 @@ fn analyze_file_for_step4b(
     >,
     struct_defining_module_paths: &std::sync::Arc<HashMap<String, Vec<Vec<String>>>>,
     library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
+    trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
     enable_lint: bool,
 ) -> Result<Step4bFileAnalysis, String> {
     let (file, _source) = &sources[i];
@@ -1605,6 +1606,7 @@ fn analyze_file_for_step4b(
     );
     analyzer.ownership_preconverged = true;
     analyzer.seed_module_const_types(library_consts.clone());
+    analyzer.trait_receivers = trait_receivers.clone();
 
     analyzer
         .register_traits_from_program(program)

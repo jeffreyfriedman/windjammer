@@ -2,6 +2,7 @@
 //! lent for change, decided by the IR solver (user code) and by the `&mut self` declarations of
 //! `std/rust_core.wji` (core types); declared field, payload and result types. Nothing here matches names.
 
+use crate::analyzer::trait_receivers::TraitReceivers;
 use crate::analyzer::{AnalyzedFunction, SignatureRegistry};
 use crate::program_analysis::{Analyzed, FileKey, Globals, ProgramAnalysis};
 use crate::ir::safety_type::OwnedType;
@@ -121,12 +122,14 @@ impl Facts {
         }
         let keys: Vec<FileKey> = files.iter().map(|f| FileKey::new(f.name, f.text)).collect();
         let mut global = SignatureRegistry::new();
+        let mut trait_receivers = TraitReceivers::default();
         let mut merged = Vec::new();
         for (f, key) in files.iter().zip(&keys) {
             match quiet(|| session.first_pass(key, f.program)) {
                 Some(first) if first.result.is_ok() => {
                     if let Ok(ok) = &first.result {
                         global.merge(&ok.registry);
+                        trait_receivers.merge(&ok.trait_receivers);
                     }
                     merged.push(key.clone());
                 }
@@ -136,6 +139,7 @@ impl Facts {
             }
         }
         let global = Arc::new(global);
+        let trait_receivers = Arc::new(trait_receivers);
         let globals = Globals::Merged(merged);
         let struct_fields: HashMap<String, HashMap<String, Type>> = facts.fields.clone();
         for (f, key) in files.iter().zip(&keys) {
@@ -143,7 +147,7 @@ impl Facts {
                 continue;
             }
             let solved = quiet(|| {
-                let second = session.second_pass(key, f.program, globals.clone(), &global);
+                let second = session.second_pass(key, f.program, globals.clone(), &global, &trait_receivers);
                 let Ok(Analyzed {
                     functions: analyzed,
                     registry,

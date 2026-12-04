@@ -15,6 +15,7 @@ pub use verify::mismatch;
 
 pub use keys::{FileKey, Globals};
 
+use crate::analyzer::trait_receivers::TraitReceivers;
 use crate::analyzer::{AnalyzedFunction, Analyzer, SignatureRegistry};
 use crate::debug_env::{count, Stage};
 use crate::ir::numeric_bridge::UnifiedNumericInference;
@@ -43,6 +44,8 @@ pub struct Analyzed {
     pub functions: Vec<AnalyzedFunction<'static>>,
     pub registry: SignatureRegistry,
     pub trait_methods: HashMap<String, HashMap<String, AnalyzedFunction<'static>>>,
+    /// Trait methods whose implementations write their receiver, as far as this derivation knows.
+    pub trait_receivers: Arc<TraitReceivers>,
 }
 
 type Slot<T> = Arc<OnceLock<Arc<T>>>;
@@ -88,20 +91,22 @@ impl ProgramAnalysis {
     /// every consumer ran the analyzer itself, and stores nothing.
     pub fn first_pass(&self, file: &FileKey, program: &Program<'static>) -> Arc<Analysis> {
         let key = keys::AnalysisKey::first_pass(file);
-        self.analysis(key, program, || self.stdlib())
+        self.analysis(key, program, || self.stdlib(), &Arc::default())
     }
 
-    /// A2: `file` analyzed with `globals`, the stdlib signatures merged with every first-pass registry of the program
-    /// (`global`, which the caller built by merging the products named by `globals`).
+    /// A2: `file` analyzed with `globals`, the stdlib signatures merged with every first-pass registry of the program,
+    /// and the trait receivers of those first passes (`global` and `trait_receivers`, which the caller built by merging
+    /// the products named by `globals`).
     pub fn second_pass(
         &self,
         file: &FileKey,
         program: &Program<'static>,
         globals: Globals,
         global: &Arc<SignatureRegistry>,
+        trait_receivers: &Arc<TraitReceivers>,
     ) -> Arc<Analysis> {
         let key = keys::AnalysisKey::second_pass(file, globals);
-        self.analysis(key, program, || global.clone())
+        self.analysis(key, program, || global.clone(), trait_receivers)
     }
 
     fn analysis(
@@ -109,15 +114,18 @@ impl ProgramAnalysis {
         key: keys::AnalysisKey,
         program: &Program<'static>,
         globals: impl Fn() -> Arc<SignatureRegistry>,
+        trait_receivers: &Arc<TraitReceivers>,
     ) -> Arc<Analysis> {
         let compute = || {
             let mut analyzer = Analyzer::new();
+            analyzer.trait_receivers = trait_receivers.clone();
             let result = analyzer
                 .analyze_program_with_global_arc(program, &globals())
                 .map(|(functions, registry, trait_methods)| Analyzed {
                     functions,
                     registry,
                     trait_methods,
+                    trait_receivers: analyzer.trait_receivers.clone(),
                 });
             Arc::new(Analysis { result })
         };
