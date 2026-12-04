@@ -212,6 +212,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let typed = receiver_type.clone().or_else(|| self.user_receiver_type(object));
         let sig = typed
             .and_then(|t| self.resolve_type_member(&t, method, arguments.len()))
+            .or_else(|| self.resolve_bound_method(object, method))
             .or_else(|| self.resolve_callee_signature(&qualified, arguments.len()))
             .or_else(|| {
                 // Runtime-std `json::to_string` must not fall back to the first
@@ -671,6 +672,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             return None;
         }
         crate::ir::receiver_type::type_to_struct_base(t)
+    }
+
+    /// The trait method a call on a bound-typed parameter names: never a same-named method of another trait.
+    fn resolve_bound_method(&self, object: &Expression<'ast>, method: &str) -> Option<&FunctionSignature> {
+        let Expression::Identifier { name, .. } = object else { return None };
+        let registry = self.registry?;
+        let mut traits = self.analyzed.param_traits.get(name)?.iter();
+        traits.find_map(|t| registry.signature_declared_at(&format!("{t}::{method}")).filter(|s| s.has_self_receiver))
     }
 
     /// `Type::member` by the type's identity (C3): the path the file imports the type from (`use crate::a::Mesh`), or

@@ -117,11 +117,11 @@ digraph deps {
   "analyzer" -> "ir" [label="12",color=red,fontcolor=red];
   "analyzer" -> "lexer" [label="9"];
   "analyzer" -> "metadata" [label="1",color=red,fontcolor=red];
-  "analyzer" -> "parser" [label="152"];
+  "analyzer" -> "parser" [label="154"];
   "analyzer" -> "stdlib_scanner" [label="5"];
   "analyzer" -> "stdlib_surface" [label="2"];
   "analyzer" -> "test_utils" [label="1"];
-  "analyzer" -> "type_classification" [label="38"];
+  "analyzer" -> "type_classification" [label="40"];
   "analyzer" -> "type_inference" [label="2"];
   "auto_clone" -> "analyzer" [label="15"];
   "auto_clone" -> "codegen" [label="3",color=red,fontcolor=red];
@@ -150,7 +150,7 @@ digraph deps {
   "cargo_toml" -> "config" [label="7"];
   "cargo_toml" -> "embedded_assets" [label="2"];
   "cargo_toml" -> "package" [label="1"];
-  "check" -> "analyzer" [label="6"];
+  "check" -> "analyzer" [label="7"];
   "check" -> "codegen" [label="2"];
   "check" -> "compiler_config" [label="3"];
   "check" -> "debug_env" [label="29"];
@@ -244,7 +244,7 @@ digraph deps {
   "codegen" -> "embedded_assets" [label="2"];
   "codegen" -> "inference" [label="2"];
   "codegen" -> "intrinsics" [label="3",color=red,fontcolor=red];
-  "codegen" -> "ir" [label="468"];
+  "codegen" -> "ir" [label="469"];
   "codegen" -> "lexer" [label="24"];
   "codegen" -> "linter" [label="2",color=red,fontcolor=red];
   "codegen" -> "module_system" [label="2"];
@@ -259,7 +259,7 @@ digraph deps {
   "codegen" -> "wjsl" [label="3",color=red,fontcolor=red];
   "compilation_error_handling" -> "errors" [label="1"];
   "compilation_error_handling" -> "parser" [label="1"];
-  "compiler" -> "analyzer" [label="38"];
+  "compiler" -> "analyzer" [label="39"];
   "compiler" -> "build_utils" [label="4"];
   "compiler" -> "cargo_cache" [label="3"];
   "compiler" -> "cargo_toml" [label="5"];
@@ -280,11 +280,11 @@ digraph deps {
   "compiler" -> "module_system" [label="11"];
   "compiler" -> "optimizer" [label="1"];
   "compiler" -> "package" [label="1"];
-  "compiler" -> "parser" [label="122"];
+  "compiler" -> "parser" [label="124"];
   "compiler" -> "project_paths" [label="14"];
   "compiler" -> "resolve" [label="4",color=red,fontcolor=red];
   "compiler" -> "rust_integration_tests" [label="2"];
-  "compiler" -> "type_classification" [label="7"];
+  "compiler" -> "type_classification" [label="8"];
   "compiler" -> "type_inference" [label="8"];
   "compiler_config" -> "codegen" [label="1",color=red,fontcolor=red];
   "compiler_database" -> "analyzer" [label="3"];
@@ -441,7 +441,7 @@ digraph deps {
   "parser_impl" -> "lexer" [label="5"];
   "parser_impl" -> "parser" [label="8"];
   "parser_impl" -> "source_map" [label="2"];
-  "program_analysis" -> "analyzer" [label="1"];
+  "program_analysis" -> "analyzer" [label="2"];
   "program_analysis" -> "debug_env" [label="1"];
   "program_analysis" -> "ir" [label="2"];
   "program_analysis" -> "parser" [label="1"];

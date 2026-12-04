@@ -263,6 +263,7 @@ impl<'ast> Analyzer<'ast> {
         let mut pass_number = 1;
 
         if self.ownership_preconverged {
+            self.raise_trait_receivers_written_by_impls(program, &registry);
             self.raise_trait_params_mutated_by_impls(program, &registry);
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
             self.infer_trait_signatures_from_impls(program, &new_registry)?;
@@ -277,7 +278,8 @@ impl<'ast> Analyzer<'ast> {
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
 
             // Check for convergence: did any signatures change? (a trait formal an impl raised is a change)
-            let raised = self.raise_trait_params_mutated_by_impls(program, &new_registry);
+            let raised = self.raise_trait_receivers_written_by_impls(program, &new_registry)
+                | self.raise_trait_params_mutated_by_impls(program, &new_registry);
             let converged = !raised && self.signatures_converged(&registry, &new_registry);
 
             if converged {

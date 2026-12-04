@@ -6,7 +6,7 @@ use crate::auto_clone::AutoCloneAnalysis;
 use crate::parser::*;
 
 use super::{written_params::writes_through,
-    AnalyzedFunction, Analyzer, FunctionSignature, ImplSelfFieldContext, OwnershipMode,
+    AnalyzedFunction, Analyzer, FunctionSignature, OwnershipMode,
     SignatureRegistry,
 };
 
@@ -59,17 +59,7 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> Result<AnalyzedFunction<'ast>, String> {
         // Same-type impl merge: trait impl methods can call inherent helpers on the same type.
-        self.current_impl_functions = Some(Self::merged_impl_methods_for_type(
-            program,
-            &impl_block.type_name,
-        ));
-        let impl_base = impl_block
-            .type_name
-            .split('<')
-            .next()
-            .unwrap_or(impl_block.type_name.as_str())
-            .to_string();
-        self.self_impl_context = Some(ImplSelfFieldContext::new(impl_base, program));
+        self.enter_impl_body(impl_block, program);
         let mut analyzed = self.analyze_function(func, registry)?;
 
         // Inherent impls: `for x in self.field` + `x.foo()` where `foo` is `&mut self` on a trait object
@@ -94,8 +84,7 @@ impl<'ast> Analyzer<'ast> {
         }
 
         // Clear impl block after analysis
-        self.self_impl_context = None;
-        self.current_impl_functions = None;
+        self.leave_impl_body();
 
         Ok(analyzed)
     }
@@ -237,6 +226,7 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> Result<AnalyzedFunction<'ast>, String> {
         let mut inferred_ownership = HashMap::new();
+        self.enter_type_bounds(func);
 
         let is_game_decorator = func.decorators.iter().any(|d| d.kind().is_some_and(DecoratorKind::is_game_lifecycle));
         let is_render3d = func.decorators.iter().any(|d| d.is(DecoratorKind::Render3d));
@@ -533,7 +523,8 @@ impl<'ast> Analyzer<'ast> {
                 Vec::new(),
                 AutoCloneAnalysis::default(),
                 HashSet::new(),
-                HashSet::new(),
+                // Nothing else in this pass says a bound-typed formal is lent (it is `Owned` above).
+                self.written_parameters(func, registry, |p| Self::is_generic_type_param(&p.type_)),
                 returned_parameters,
                 field_extract_parameters,
                 field_mutated_parameters,
@@ -555,28 +546,8 @@ impl<'ast> Analyzer<'ast> {
             self.track_mutations(&func.body, registry);
             let mutated_variables = self.mutated_variables.clone();
 
-            let mut mutated_parameters = HashSet::new();
-            for param in &func.parameters {
-                if self.is_mutated(&param.name, &Self::param_live_body(&param.name, &func.body), registry, Some(&param.type_)) {
-                    mutated_parameters.insert(param.name.clone());
-                }
-            }
+            let mutated_parameters = self.written_parameters(func, registry, |_| true);
             let (returned_parameters, field_extract_parameters, field_mutated_parameters) = self.param_return_and_field_facts(func);
-            for param in &func.parameters {
-                let live_body = Self::param_live_body(&param.name, &func.body);
-                let body = &*live_body;
-                if mutated_parameters.contains(&param.name) && !self.is_copy_type(&param.type_) // storing a Copy value copies it (SPEC-OWN-004)
-                    && (self.is_stored(&param.name, body, registry)
-                        || self.is_stored_requiring_owned(
-                            &param.name,
-                            &param.type_,
-                            body,
-                            registry,
-                        ))
-                {
-                    mutated_parameters.remove(&param.name);
-                }
-            }
 
             let const_static_optimizations = Vec::new();
             let smallvec_optimizations = Vec::new();
@@ -860,7 +831,7 @@ impl<'ast> Analyzer<'ast> {
             cow_optimizations,
             cache_locality,
             str_ref_optimizable_params,
-            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), imported_paths: self.imported_paths.clone(),
+            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), imported_paths: self.imported_paths.clone(), param_traits: self.param_traits(func),
         })
     }
 
@@ -875,20 +846,9 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> Result<AnalyzedFunction<'ast>, String> {
         // Trait impl bodies may call `self.inherent_helper()` from `impl Type` — merge those decls.
-        self.current_impl_functions = Some(Self::merged_impl_methods_for_type(
-            program,
-            &impl_block.type_name,
-        ));
-        let impl_base = impl_block
-            .type_name
-            .split('<')
-            .next()
-            .unwrap_or(impl_block.type_name.as_str())
-            .to_string();
-        self.self_impl_context = Some(ImplSelfFieldContext::new(impl_base, program));
+        self.enter_impl_body(impl_block, program);
         let analyzed_base = self.analyze_function(func, registry);
-        self.self_impl_context = None;
-        self.current_impl_functions = None;
+        self.leave_impl_body();
         let mut analyzed = analyzed_base?;
 
         // Look up the trait definition

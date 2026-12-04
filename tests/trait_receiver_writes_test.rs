@@ -1,0 +1,304 @@
+//! A parameter whose type is a trait bound (`impl Meter`, `<D: Meter>`, `where D: Meter`, `dyn Meter`) is written when the
+//! body calls a method of the trait that some implementation writes through (SPEC-OWN-004): the caller's value changes
+//! in the walker, the resolved interpreter and compiled Rust, and the caller's variable needs `mut` (WJ0051).
+
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const WJ: &str = env!("CARGO_BIN_EXE_wj");
+
+fn interpreted(p: &Path, engine: &str) -> Output {
+    Command::new(WJ).args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(p).stdin(Stdio::null()).output().unwrap()
+}
+
+fn built(p: &Path, out: &Path) -> Output {
+    std::fs::create_dir_all(out).unwrap();
+    Command::new(WJ).args(["build", "--no-cargo", "--no-lint", "-o"]).arg(out).arg(p).stdin(Stdio::null()).output().unwrap()
+}
+
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+fn printed(o: Output) -> Result<String, String> {
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).trim_end().replace('\n', "|"))
+    } else {
+        Err(text(&o))
+    }
+}
+
+fn compiled(p: &Path, scratch: &Scratch) -> Result<String, String> {
+    let out = scratch.join("out");
+    printed(built(p, &out))?;
+    let bin = scratch.join("prog");
+    printed(Command::new("rustc").args(["--edition", "2021", "-A", "warnings", "-o"]).arg(&bin).arg(out.join("main.rs")).output().unwrap())?;
+    printed(Command::new(&bin).output().unwrap())
+}
+
+fn every_engine(p: &Path, scratch: &Scratch) -> [(&'static str, Result<String, String>); 3] {
+    [("walker", printed(interpreted(p, "walker"))), ("resolved", printed(interpreted(p, "resolved"))), ("compiled", compiled(p, scratch))]
+}
+
+/// `trait` is what the trait declares, `imp` the implementation's methods; `fields` is the struct's.
+fn head(decl: &str, imp: &str, copy: bool) -> String {
+    let (field, _) = value(copy);
+    format!("trait Meter {{\n    {decl}\n}}\nstruct Pump {{ n: int{field} }}\nimpl Meter for Pump {{\n    {imp}\n}}\n")
+}
+
+/// A struct the compiler copies, and one it moves.
+fn value(copy: bool) -> (&'static str, &'static str) {
+    if copy {
+        ("", "Pump { n: 1 }")
+    } else {
+        (", tag: string", "Pump { n: 1, tag: \"a\" }")
+    }
+}
+
+const WRITES: &str = "fn tick(self) { self.n += 5 }";
+
+/// How the trait declares the method.
+const DECLARED: &[(&str, &str)] = &[
+    ("no_body", "fn tick(self)"),
+    ("empty_body", "fn tick(self) {}"),
+    ("mut_self", "fn tick(&mut self)"),
+    ("mut_self_empty_body", "fn tick(&mut self) {}"),
+];
+
+/// `(name, functions, body of main, printed)`; `@` is a `Pump` literal. The variable the program changes is `p`.
+const PROGRAMS: &[(&str, &str, &str, &str)] = &[
+    ("impl", "fn go(d: impl Meter) { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("generic", "fn go<Dev: Meter>(d: Dev) { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("where", "fn go<Dev>(d: Dev) where Dev: Meter { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("dyn", "fn go(d: dyn Meter) { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("ref_dyn", "fn go(d: &mut dyn Meter) { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("forwarded", "fn go(d: impl Meter) { d.tick() }\nfn on(d: impl Meter) { go(d) }", "let mut p = @\n    on(p)", "6"),
+    ("forwarded_first", "fn on(d: impl Meter) { go(d) }\nfn go(d: impl Meter) { d.tick() }", "let mut p = @\n    on(p)", "6"),
+    ("forwarded_generic", "fn on<Dev: Meter>(d: Dev) { go(d) }\nfn go<Dev: Meter>(d: Dev) { d.tick() }", "let mut p = @\n    on(p)", "6"),
+    ("forwarded_dyn", "fn on(d: dyn Meter) { go(d) }\nfn go(d: dyn Meter) { d.tick() }", "let mut p = @\n    on(p)", "6"),
+    ("recursive", "fn go(d: impl Meter, k: int) {\n    if k > 0 {\n        d.tick()\n        go(d, k - 1)\n    }\n}", "let mut p = @\n    go(p, 2)", "11"),
+    ("twice", "fn go(d: impl Meter) { d.tick() }", "let mut p = @\n    go(p)\n    go(p)", "11"),
+    ("element", "fn go(d: impl Meter) { d.tick() }", "let mut p = [@]\n    go(p[0])", "[0]6"),
+    ("field", "struct Rig { pump: Pump }\nfn go<Dev: Meter>(d: Dev) { d.tick() }", "let mut p = Rig { pump: @ }\n    go(p.pump)", ".pump6"),
+    ("field_of_parameter", "struct Rig { pump: Pump }\nfn go(d: impl Meter) { d.tick() }\nfn on(r: Rig) { go(r.pump) }", "let mut p = Rig { pump: @ }\n    on(p)", ".pump6"),
+    ("element_of_parameter", "fn go(d: impl Meter) { d.tick() }\nfn on(v: Vec<Pump>) { go(v[0]) }", "let mut p = [@]\n    on(p)", "[0]6"),
+    ("own_field", "struct Rig { pump: Pump }\nimpl Rig {\n    fn on(self) { go(self.pump) }\n}\nfn go(d: impl Meter) { d.tick() }", "let mut p = Rig { pump: @ }\n    p.on()", ".pump6"),
+    ("method_argument", "struct Hand { k: int }\nimpl Hand {\n    fn turn(self, d: impl Meter) { d.tick() }\n}", "let mut p = @\n    let h = Hand { k: 1 }\n    h.turn(p)", "6"),
+    ("associated_argument", "struct Hand { k: int }\nimpl Hand {\n    fn turn(d: impl Meter) { d.tick() }\n}", "let mut p = @\n    Hand::turn(p)", "6"),
+    ("in_a_loop", "fn go(d: impl Meter) { d.tick() }", "let mut p = @\n    for i in 0..3 {\n        go(p)\n    }", "16"),
+    ("generic_struct", "struct Case<Dev> { dev: Dev }\nimpl<Dev: Meter> Case<Dev> {\n    fn run(self) { self.dev.tick() }\n}", "let mut p = Case { dev: @ }\n    p.run()", ".dev6"),
+    ("generic_impl", "struct Hand<Dev> { k: int, at: Option<Dev> }\nimpl<Dev: Meter> Hand<Dev> {\n    fn turn(self, d: Dev) { d.tick() }\n}", "let mut p = @\n    let h: Hand<Pump> = Hand { k: 1, at: None }\n    h.turn(p)", "6"),
+    ("two_bounds", "trait Seen {\n    fn seen(self) -> int\n}\nimpl Seen for Pump {\n    fn seen(self) -> int { self.n }\n}\nfn go<Dev: Seen + Meter>(d: Dev) { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("supertrait", "trait Gauge: Meter {\n    fn gauge(self) -> int\n}\nimpl Gauge for Pump {\n    fn gauge(self) -> int { self.n }\n}\nfn go(d: impl Gauge) { d.tick() }", "let mut p = @\n    go(p)", "6"),
+    ("in_text", "trait Shown {\n    fn shown(self) -> int\n}\nimpl Shown for Pump {\n    fn shown(self) -> int {\n        self.n += 5\n        self.n\n    }\n}\nfn go(d: impl Shown) { println(\"${d.shown()}\") }", "let mut p = @\n    go(p)", "6|6"),
+    ("path_call", "fn go<Dev: Meter>(d: Dev) { Meter::tick(d) }", "let mut p = @\n    go(p)", "6"),
+    ("mut_is_a_copy", "fn go(mut d: impl Meter) { d.tick() }", "let mut p = @\n    go(p)", "1"),
+];
+
+fn main_of(body: &str, want: &str, copy: bool) -> (String, String) {
+    let (place, want) = match want.find(|c: char| c.is_ascii_digit()) {
+        Some(_) if want.starts_with("[0]") => ("[0]", &want[3..]),
+        Some(i) => (&want[..i], &want[i..]),
+        None => ("", want),
+    };
+    let body = body.replace('@', value(copy).1);
+    (format!("fn main() {{\n    {body}\n    println(\"${{p{place}.n}}\")\n}}\n"), want.to_string())
+}
+
+fn differences(programs: &[(String, String, String)]) {
+    let mut bad = Vec::new();
+    for (name, source, want) in programs {
+        let scratch = Scratch::new("trait_receivers");
+        let p = scratch.join("main.wj");
+        std::fs::write(&p, source).unwrap();
+        for (engine, got) in every_engine(&p, &scratch) {
+            if got.as_ref() != Ok(want) {
+                bad.push(format!("{name} {engine}: want {want}, got {got:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn a_write_through_a_trait_method_is_the_callers_on_every_engine() {
+    let mut programs = Vec::new();
+    for copy in [true, false] {
+        for (name, items, body, want) in PROGRAMS {
+            // a moved value passed to `mut d` is a move: the copy is the Copy struct's
+            if !copy && (*name == "mut_is_a_copy" || *name == "in_text") {
+                continue;
+            }
+            let (main, want) = main_of(body, want, copy);
+            programs.push((format!("{name} copy={copy}"), format!("{}{items}\n{main}", head("fn tick(self)", WRITES, copy)), want));
+        }
+    }
+    differences(&programs);
+}
+
+/// The trait's declaration says nothing of the write, has an empty body, or declares it.
+#[test]
+fn every_way_to_declare_the_method_is_the_same() {
+    let mut programs = Vec::new();
+    for (declared, decl) in DECLARED {
+        for (name, items, body, want) in &PROGRAMS[..4] {
+            let (main, want) = main_of(body, want, true);
+            programs.push((format!("{declared} {name}"), format!("{}{items}\n{main}", head(decl, WRITES, true)), want));
+        }
+    }
+    differences(&programs);
+}
+
+/// One implementation writes and one does not; a default body writes; an implementation writes through its own method.
+#[test]
+fn any_implementation_that_writes_makes_the_method_a_write() {
+    let two = "struct Idle { n: int }\nimpl Meter for Idle {\n    fn tick(self) { println(\"${self.n}\") }\n}\n";
+    let mut programs = Vec::new();
+    for (name, items, body, _) in &PROGRAMS[..4] {
+        let body = body.replace("go(p)", "go(p)\n    let mut i = Idle { n: 9 }\n    go(i)");
+        let (main, _) = main_of(&body, "6", true);
+        programs.push((format!("two {name}"), format!("{}{two}{items}\n{main}", head("fn tick(self)", WRITES, true)), "9|6".to_string()));
+        let (main, _) = main_of(&body.replace("\n    let mut i = Idle { n: 9 }\n    go(i)", ""), "6", true);
+        programs.push((
+            format!("default {name}"),
+            format!("{}{items}\n{main}", head("fn add(self, k: int)\n    fn tick(self) { self.add(5) }", "fn add(self, k: int) { self.n += k }", true)),
+            "6".to_string(),
+        ));
+        programs.push((
+            format!("own_method {name}"),
+            format!("impl Pump {{\n    fn bump(self) {{ self.n += 5 }}\n}}\n{}{items}\n{main}", head("fn tick(self)", "fn tick(self) { self.bump() }", true)),
+            "6".to_string(),
+        ));
+    }
+    differences(&programs);
+}
+
+/// No implementation writes: the parameter is read, and the caller's variable needs no `mut`. A method of the same name
+/// in a trait that is not the bound says nothing.
+#[test]
+fn a_trait_whose_implementations_only_read_asks_for_nothing() {
+    let reads = "fn tick(self) { println(\"${self.n}\") }";
+    let other = "trait Other {\n    fn tick(self)\n}\nstruct Busy { n: int }\nimpl Other for Busy {\n    fn tick(self) { self.n += 5 }\n}\nfn busy(d: impl Other) { d.tick() }\n";
+    let mut programs = Vec::new();
+    for (name, items, _, _) in &PROGRAMS[..4] {
+        for (kind, other) in [("alone", ""), ("homonym", other)] {
+            for copy in [true, false] {
+                let (main, _) = main_of("let p = @\n    go(p)\n    go(p)", "1", copy);
+                programs.push((format!("{name} {kind} copy={copy}"), format!("{}{other}{items}\n{main}", head("fn tick(self)", reads, copy)), "1|1|1".to_string()));
+            }
+        }
+    }
+    differences(&programs);
+}
+
+fn refused(p: &Path, scratch: &Scratch, code: &str, what: &str) -> Vec<String> {
+    let check = Command::new(WJ).arg("check").arg(p).stdin(Stdio::null()).output().unwrap();
+    [("check", check), ("walker", interpreted(p, "walker")), ("resolved", interpreted(p, "resolved")), ("build", built(p, &scratch.join("refused")))]
+        .into_iter()
+        .filter(|(_, o)| o.status.success() || !text(o).contains(code))
+        .map(|(engine, o)| format!("{what} {engine}: {}", text(&o)))
+        .collect()
+}
+
+/// Without `mut`, every engine says so, and `wj fix` adds it.
+#[test]
+fn an_immutable_local_is_refused_by_every_engine() {
+    let mut bad = Vec::new();
+    for (name, items, body, want) in PROGRAMS.iter().filter(|p| p.0 != "mut_is_a_copy") {
+        let scratch = Scratch::new("trait_receivers_immut");
+        let p = scratch.join("main.wj");
+        let (main, want) = main_of(&body.replace("let mut p", "let p"), want, true);
+        std::fs::write(&p, format!("{}{items}\n{main}", head("fn tick(self)", WRITES, true))).unwrap();
+        bad.extend(refused(&p, &scratch, "WJ0051", name));
+        Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+        let got = printed(interpreted(&p, "walker"));
+        if got.as_ref() != Ok(&want) {
+            bad.push(format!("{name} after the fix: {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// A trait that declares `&self` refuses the writing implementation (WJ0203); a written bound parameter that is also
+/// given away is WJ0211.
+#[test]
+fn what_cannot_be_the_callers_is_one_error_on_every_engine() {
+    let mut bad = Vec::new();
+    for (name, items, body, _) in &PROGRAMS[..4] {
+        let scratch = Scratch::new("trait_receivers_ref");
+        let p = scratch.join("main.wj");
+        let (main, _) = main_of(body, "6", true);
+        std::fs::write(&p, format!("{}{items}\n{main}", head("fn tick(&self)", WRITES, true))).unwrap();
+        bad.extend(refused(&p, &scratch, "WJ0203", name));
+    }
+    let scratch = Scratch::new("trait_receivers_moved");
+    let p = scratch.join("main.wj");
+    let (main, _) = main_of("let mut p = @\n    let q = go(p)\n    println(\"${q.n}\")", "6", true);
+    std::fs::write(&p, format!("{}fn go<Dev: Meter>(d: Dev) -> Dev {{\n    d.tick()\n    d\n}}\n{main}", head("fn tick(self)", WRITES, true))).unwrap();
+    bad.extend(refused(&p, &scratch, "WJ0211", "returned"));
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The trait, the implementation, the function and its forwarder are in four files, the forwarder's first.
+fn package(scratch: &Scratch, function: &str, forwarder: &str, imp: &str) -> PathBuf {
+    let src = scratch.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(scratch.join("wj.toml"), "[package]\nname = \"meters\"\nversion = \"0.1.0\"\n").unwrap();
+    for (file, body) in [
+        ("meter.wj", "pub trait Meter {\n    fn tick(self)\n}\n".to_string()),
+        ("pump.wj", format!("use crate::meter::Meter\npub struct Pump {{ pub n: int }}\nimpl Meter for Pump {{\n    {imp}\n}}\n")),
+        ("drive.wj", format!("use crate::meter::Meter\npub {function}\n")),
+        ("ahead.wj", format!("use crate::meter::Meter\nuse crate::drive::go\npub {forwarder}\n")),
+        ("main.wj", "mod meter\nmod pump\nmod drive\nmod ahead\nuse crate::pump::Pump\nuse crate::ahead::on\nfn main() {\n    let mut p = Pump { n: 1 }\n    on(p)\n    println(\"${p.n}\")\n}\n".to_string()),
+    ] {
+        std::fs::write(src.join(file), body).unwrap();
+    }
+    src
+}
+
+fn package_compiled(src: &Path, scratch: &Scratch) -> Result<String, String> {
+    let out = scratch.join("out");
+    printed(built(src, &out))?;
+    let (bin, lib) = (scratch.join("prog"), scratch.join("libmeters.rlib"));
+    let rustc = |args: &[&str], file: &str, to: &Path| {
+        printed(Command::new("rustc").args(["--edition", "2021", "-A", "warnings"]).args(args).arg("-o").arg(to).arg(out.join(file)).output().unwrap())
+    };
+    rustc(&["--crate-type", "lib", "--crate-name", "meters"], "lib.rs", &lib)?;
+    rustc(&["--extern", &format!("meters={}", lib.display())], "main.rs", &bin)?;
+    printed(Command::new(&bin).output().unwrap())
+}
+
+#[test]
+fn a_write_in_another_file_is_the_callers_whatever_the_file_order() {
+    let mut bad = Vec::new();
+    for (name, function, forwarder) in [
+        ("impl", "fn go(d: impl Meter) { d.tick() }", "fn on(d: impl Meter) { go(d) }"),
+        ("generic", "fn go<Dev: Meter>(d: Dev) { d.tick() }", "fn on<Dev: Meter>(d: Dev) { go(d) }"),
+        ("dyn", "fn go(d: dyn Meter) { d.tick() }", "fn on(d: dyn Meter) { go(d) }"),
+    ] {
+        let scratch = Scratch::new("trait_receivers_files");
+        let src = package(&scratch, function, forwarder, WRITES);
+        let main = src.join("main.wj");
+        for (engine, got) in [
+            ("walker", printed(interpreted(&main, "walker"))),
+            ("resolved", printed(interpreted(&main, "resolved"))),
+            ("compiled", package_compiled(&src, &scratch)),
+        ] {
+            if got.as_deref() != Ok("6") {
+                bad.push(format!("{name} {engine}: {got:?}"));
+            }
+        }
+        // the implementation edited from writing to reading, and back: nothing of the other answer is kept
+        package(&scratch, function, forwarder, "fn tick(self) { println(\"${self.n}\") }");
+        let reads = package_compiled(&src, &scratch);
+        package(&scratch, function, forwarder, WRITES);
+        let writes = package_compiled(&src, &scratch);
+        if (reads.as_deref(), writes.as_deref()) != (Ok("1|1"), Ok("6")) {
+            bad.push(format!("{name} edited: {reads:?} {writes:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}

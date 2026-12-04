@@ -13,6 +13,7 @@ independent copy. The compiler picks the cheapest implementation that preserves 
 | assigning, passing or returning a value gives an independent copy | mutating one name never changes another |
 | elements stored in a list or field are independent of the variable they came from | later changes on either side are not seen by the other |
 | a function that changes a parameter in its body changes the caller's value | no `&mut` in the signature or at the call |
+| a parameter known by a trait is changed by calling a method some implementation of the trait changes its receiver in | the caller holds the argument in `let mut`, whichever implementation it is |
 | a function that changes a parameter or its receiver is called, never held as a value | `let f = add` is the error `WJ0212`; call `add(p)` or return the new value |
 | a method that assigns to `self`'s fields, or calls a mutating method on them, mutates its receiver | the caller holds the receiver in `let mut` |
 | a method that returns `self`, or a value built from it, consumes its receiver | builders chain |

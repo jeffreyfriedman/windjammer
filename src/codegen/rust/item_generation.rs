@@ -685,29 +685,8 @@ impl<'ast> CodeGenerator<'ast> {
 
                 // Associated function: `fn create() -> Self` has no receiver — do not emit &mut self.
                 if !(self_ownership.is_none() && returns_bare_self) {
-                    let trait_only_self = analyzed
-                        .iter()
-                        .find(|f| f.decl.name == method.name)
-                        .and_then(|a| a.inferred_ownership.get("self").copied());
-                    let impl_upgraded_mut = matches!(
-                        (trait_only_self, self_ownership),
-                        (
-                            Some(OwnershipMode::Borrowed),
-                            Some(OwnershipMode::MutBorrowed)
-                        )
-                    );
-                    let default_body_readonly = analyzed
-                        .iter()
-                        .find(|f| f.decl.name == method.name)
-                        .map(|a| !self.function_modifies_self(&a.decl))
-                        .unwrap_or(method.body.is_none());
                     let self_param = match self_ownership {
                         Some(OwnershipMode::Borrowed) => "&self",
-                        Some(OwnershipMode::MutBorrowed)
-                            if default_body_readonly && !impl_upgraded_mut =>
-                        {
-                            "&self"
-                        }
                         Some(OwnershipMode::MutBorrowed) | None => "&mut self",
                         Some(OwnershipMode::Owned) => "self",
                     };

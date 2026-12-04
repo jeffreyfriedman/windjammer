@@ -458,6 +458,16 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
+    /// `name` itself, or a field or an element of it: what a callee that writes its parameter writes through.
+    fn is_place_of(name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Identifier { name: id, .. } => id == name,
+            Expression::FieldAccess { object, .. } => Self::is_place_of(name, object),
+            Expression::Index { object, index, .. } => !matches!(index, Expression::Range { .. }) && Self::is_place_of(name, object),
+            _ => false,
+        }
+    }
+
     /// Resolve the type at the end of a field-access chain rooted at `param_name`.
     pub(super) fn resolve_field_chain_type_for_param(
         &self,
@@ -565,7 +575,7 @@ impl<'ast> Analyzer<'ast> {
         param_type_hint: Option<&Type>,
     ) -> bool {
         for (i, (_, arg)) in arguments.iter().enumerate() {
-            if !matches!(arg, Expression::Identifier { name: id, .. } if id == name) {
+            if !Self::is_place_of(name, arg) {
                 continue;
             }
             let func_name = Self::call_expr_qualified_name(function)
@@ -573,6 +583,14 @@ impl<'ast> Analyzer<'ast> {
             let Some(func_name) = func_name else {
                 continue;
             };
+            // `Trait::method(x, ..)` is `x.method(..)`: argument 0 is the receiver
+            let method = Self::lookup_call_signature(registry, &func_name).filter(|sig| sig.has_self_receiver && arguments.len() == sig.param_ownership.len());
+            if let Some(sig) = method {
+                if sig.param_ownership[i] == OwnershipMode::MutBorrowed {
+                    return true;
+                }
+                continue;
+            }
             if self.arg_passed_to_mut_borrowed_callee(
                 name,
                 &func_name,
@@ -673,6 +691,10 @@ impl<'ast> Analyzer<'ast> {
                 ..
             } => {
                 if self.is_in_receiver_chain(name, object) {
+                    let bounded = self.resolve_field_chain_type_for_param(name, object, param_type_hint);
+                    if let Some(writes) = bounded.and_then(|ty| self.bound_method_writes(&ty, method, registry)) {
+                        return writes;
+                    }
                     let receiver_base =
                         self.receiver_base_by_declaration(name, object, registry, param_type_hint);
                     if super::stdlib_method_traits::method_call_mutates_receiver(
@@ -698,7 +720,7 @@ impl<'ast> Analyzer<'ast> {
                 // Module-qualified free calls parse as MethodCall (`station_builder.set_if`).
                 if let Some(func_name) = Self::method_call_module_qualified_name(object, method) {
                     for (i, (_, arg)) in arguments.iter().enumerate() {
-                        if matches!(arg, Expression::Identifier { name: id, .. } if id == name)
+                        if Self::is_place_of(name, arg)
                             && self.arg_passed_to_mut_borrowed_callee(
                                 name,
                                 &func_name,
@@ -717,7 +739,7 @@ impl<'ast> Analyzer<'ast> {
                 // Signature loop below decides MutBorrowed from param_ownership — do not
                 // short-circuit on method-name lists (Vec::remove shares "remove").
                 for (i, (_, arg)) in arguments.iter().enumerate() {
-                    if matches!(arg, Expression::Identifier { name: id, .. } if id == name) {
+                    if Self::is_place_of(name, arg) {
                         // Receiver type for the *object*, not the checked arg name.
                         // `receiver_type_base_for_param_method_call(arg, …)` is wrong here:
                         // `loader.load(path)` checks `path` but the receiver is `loader`.
@@ -751,6 +773,9 @@ impl<'ast> Analyzer<'ast> {
             }
             Expression::TryOp { expr, .. } => {
                 self.has_mutable_method_call(name, expr, registry, param_type_hint)
+            }
+            Expression::MacroInvocation { args, .. } => {
+                args.iter().any(|arg| self.has_mutable_method_call(name, arg, registry, param_type_hint))
             }
             Expression::Block { statements, .. } => {
                 for s in statements {

@@ -424,11 +424,9 @@ impl<'ast> Analyzer<'ast> {
             }
             // PRIORITY: Type-qualified lookup (e.g. MannequinCache::clear)
             // prevents collision with Vec::clear, HashMap::clear, etc.
-            let sig = super::stdlib_method_traits::lookup_callable_signature(
-                method_name,
-                type_base.as_deref(),
-                registry,
-            );
+            // A bound-typed parameter's method is the trait's, never a same-named method of another trait.
+            let declared = param_type.and_then(|ty| self.bound_method_signature(ty, method_name, registry));
+            let sig = declared.or_else(|| super::stdlib_method_traits::lookup_callable_signature(method_name, type_base.as_deref(), registry));
             if let Some(sig) = sig {
                 if let Some(&self_ownership) = sig.param_ownership.first() {
                     max_mode = Some(match max_mode {

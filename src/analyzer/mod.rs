@@ -42,6 +42,7 @@ mod implicit_self;
 mod self_return_and_consumption;
 mod signature_registry;
 mod trait_key_set;
+pub(crate) mod trait_receivers;
 pub mod simd_loops;
 pub mod stdlib_method_traits;
 mod string_optimization;
@@ -117,6 +118,8 @@ pub struct AnalyzedFunction<'ast> {
     pub type_aliases: TypeAliases,
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
+    /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
+    pub param_traits: HashMap<String, Vec<String>>,
 }
 
 /// `type` aliases by name: (the alias's generic parameters, its target type).
@@ -359,9 +362,12 @@ pub struct Analyzer<'ast> {
     // Track analyzed trait methods (trait_name -> method_name -> AnalyzedFunction)
     // PUBLIC: The generator needs this for trait signature inference
     pub analyzed_trait_methods: HashMap<String, HashMap<String, AnalyzedFunction<'ast>>>,
-    /// `(trait, method)` whose `&mut self` receiver was required by some impl seen so far. A later
-    /// program whose impls only read must not downgrade it (the receiver is the join over ALL impls).
-    pub(crate) trait_receiver_widened_by_impl: std::collections::HashSet<(String, String)>,
+    /// What the implementations seen so far do to the receivers of trait methods (the join over ALL impls: a later
+    /// program whose impls only read does not take it back). Shared by the files of a library.
+    pub(crate) trait_receivers: Arc<trait_receivers::TraitReceivers>,
+    /// Bounds of the type parameters in scope of the impl block, and of the function, being analyzed.
+    impl_type_bounds: trait_receivers::TypeBounds,
+    type_bounds: trait_receivers::TypeBounds,
     // Track which local variables are mutated (for automatic mut inference)
     mutated_variables: HashSet<String>,
     /// `false` while asking "is this parameter mutated other than by rebinding the whole name"
@@ -411,7 +417,9 @@ impl<'ast> Analyzer<'ast> {
             explicit_copy_structs: Arc::new(HashSet::new()),
             trait_definitions: HashMap::new(),
             analyzed_trait_methods: HashMap::new(),
-            trait_receiver_widened_by_impl: std::collections::HashSet::new(),
+            trait_receivers: Arc::default(),
+            impl_type_bounds: HashMap::new(),
+            type_bounds: HashMap::new(),
             mutated_variables: HashSet::new(),
             rebind_is_mutation: std::cell::Cell::new(true),
             current_impl_functions: None,

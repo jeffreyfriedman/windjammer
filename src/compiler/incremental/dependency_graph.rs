@@ -12,6 +12,9 @@ pub struct DependencyGraph {
     reverse: HashMap<usize, HashSet<usize>>,
     /// Forward edges: file index → indices it directly depends on (imports)
     depends_on: HashMap<usize, HashSet<usize>>,
+    /// Implementing file → the files that declare the traits it implements: an inferred trait receiver is the join over
+    /// its implementations. Invalidation only, never an emission order.
+    implemented_traits: HashMap<usize, HashSet<usize>>,
     /// File indices whose stem is `mod.wj` (package directory modules).
     dir_mod_indices: HashSet<usize>,
 }
@@ -92,6 +95,7 @@ impl DependencyGraph {
         Self {
             reverse,
             depends_on: edges,
+            implemented_traits: implemented_trait_files(parsed_programs),
             dir_mod_indices,
         }
     }
@@ -188,15 +192,49 @@ impl DependencyGraph {
         let mut result = dirty.clone();
         let mut queue: VecDeque<usize> = dirty.iter().copied().collect();
         while let Some(idx) = queue.pop_front() {
-            if let Some(importers) = self.reverse.get(&idx) {
-                for &importer in importers {
-                    if result.insert(importer) {
-                        queue.push_back(importer);
-                    }
+            for &next in self.reverse.get(&idx).into_iter().chain(self.implemented_traits.get(&idx)).flatten() {
+                if result.insert(next) {
+                    queue.push_back(next);
                 }
             }
         }
         result
+    }
+}
+
+/// `DependencyGraph::implemented_traits`, for the traits that leave a receiver to their implementations.
+fn implemented_trait_files(programs: &[Program<'static>]) -> HashMap<usize, HashSet<usize>> {
+    let mut declared: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, program) in programs.iter().enumerate() {
+        for_each_item(&program.items, &mut |item| match item {
+            Item::Trait { decl, .. } if decl.methods.iter().any(|m| m.parameters.first().is_none_or(receiver_is_inferred)) => {
+                declared.entry(decl.name.as_str()).or_default().push(i);
+            }
+            _ => {}
+        });
+    }
+    let mut edges: HashMap<usize, HashSet<usize>> = HashMap::new();
+    for (i, program) in programs.iter().enumerate() {
+        for_each_item(&program.items, &mut |item| {
+            let Item::Impl { block, .. } = item else { return };
+            let files = block.trait_name.as_deref().and_then(|t| declared.get(crate::type_classification::type_name_leaf(t)));
+            edges.entry(i).or_default().extend(files.into_iter().flatten().filter(|f| **f != i));
+        });
+    }
+    edges
+}
+
+/// No receiver written (`fn tick()`), or a plain `self`.
+fn receiver_is_inferred(first: &crate::parser::Parameter<'_>) -> bool {
+    first.name != "self" || matches!(first.ownership, crate::parser::OwnershipHint::Inferred)
+}
+
+fn for_each_item<'p>(items: &'p [Item<'static>], f: &mut impl FnMut(&'p Item<'static>)) {
+    for item in items {
+        f(item);
+        if let Item::Mod { items, .. } = item {
+            for_each_item(items, f);
+        }
     }
 }
 

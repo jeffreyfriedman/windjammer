@@ -458,6 +458,9 @@ impl Interpreter {
                     let args = self.eval_crate_args(name, arguments)?;
                     return self.call_crate_fn(name, args); // `strsim::levenshtein(..)` with no `use`
                 }
+                if let Some(r) = self.call_trait_path(&segs, arguments) {
+                    return r;
+                }
                 let args = self.eval_args(arguments, None, false)?;
                 // `Trait::method(x, ..)` / `Type::method(x)` on builtin types: dispatch on first argument
                 if segs.len() >= 2 {
@@ -494,6 +497,29 @@ impl Interpreter {
                 Err(semantic(format!("cannot find function `{}` in this scope", name)))
             }
         }
+    }
+
+    /// `Trait::method(x, ..)` is `x.method(..)`: an implementation that writes `self` changes `x`. `None`: the first
+    /// argument is no place, or its type has no such method.
+    fn call_trait_path(&mut self, segs: &[&str], arguments: &'static [(Option<String>, &'static Expression<'static>)]) -> Option<R> {
+        let [.., ty, method] = segs else { return None };
+        let ((_, object), rest) = arguments.split_first()?;
+        if !self.traits.contains_key(*ty) || !Self::is_place_expr(object) {
+            return None;
+        }
+        let place = match self.resolve_place(object) {
+            Ok(place) => place?,
+            Err(e) => return Some(Err(e)),
+        };
+        let recv = match place.read().and_then(deref_value) {
+            Ok(recv) => recv,
+            Err(e) => return Some(Err(e)),
+        };
+        let f = self.find_user_method(&recv, method)?;
+        Some(self.eval_args(rest, Some(&f), true).and_then(|args| {
+            self.prepare_arg_moves(&f, rest, 0);
+            self.call_user_method(&f, recv, Some(place), args)
+        }))
     }
 
     /// `drop(x)`: a local argument is moved out (its slot emptied) and destructors run.
