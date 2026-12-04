@@ -17,6 +17,8 @@ use windjammer::ir::effect_facts::grant::{DirAllOp, EntryOp, OpenError};
 use windjammer::ir::effect_facts::{EffectKind, Grant};
 
 const STRESS: Duration = Duration::from_millis(1500);
+/// Upper bound for a writer stress that has not yet seen the swap race both ways (see `run_writer`).
+const RACE_DEADLINE: Duration = Duration::from_secs(20);
 
 struct World {
     dir: PathBuf,
@@ -191,7 +193,11 @@ fn run_writer(w: &World, act: &dyn Fn(&Grant, &str, &Path) -> Option<bool>) -> T
     let start = Instant::now();
     let mut t = Tally::default();
     let via = w.dir.join("l").to_string_lossy().to_string();
-    while start.elapsed() < STRESS {
+    // Run at least STRESS, then keep going until the swap has raced both ways, up to RACE_DEADLINE: an action that
+    // samples the link twice (copy, rename) rarely sees "granted" both times on a loaded box. The thresholds the
+    // callers assert are unchanged; only the time allowed to reach them grows.
+    let covered = |t: &Tally| t.denied > 50 && t.io > 50;
+    while start.elapsed() < STRESS || (!covered(&t) && start.elapsed() < RACE_DEADLINE) {
         // Some(true): the action ran; Some(false): denied; None: an I/O error. The caller reports a leak by returning Some(true)
         // only when the denied directory was touched (it checks that itself).
         match act(&g, &via, &w.dir) {
