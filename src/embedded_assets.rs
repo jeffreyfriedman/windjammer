@@ -53,8 +53,12 @@ impl Asset {
 /// purges) call [`materialize_in`]. If the dir is unwritable, materializing falls back to a private
 /// per-process dir.
 fn cache_root() -> PathBuf {
-    std::env::temp_dir().join("wj-embedded")
+    std::env::temp_dir().join(SHARED_CACHE_DIR)
 }
+
+/// Name of the shared cache under the OS temp dir. Many `wj` processes read it at once, so the
+/// stale-scratch janitor must never treat it as scratch.
+pub const SHARED_CACHE_DIR: &str = "wj-embedded";
 
 /// The runtime crate's manifest inherits `version`/`authors`/`license` from the compiler
 /// workspace; a standalone copy needs them spelled out.
@@ -162,25 +166,53 @@ pub fn materialize_in(asset: Asset, root: &Path) -> std::io::Result<PathBuf> {
     Ok(private)
 }
 
+/// A name no other writer uses at the same moment: process id plus thread id, so two threads of
+/// one process (the interpreter runs many in parallel) never share a staging dir. One thread runs
+/// one populate at a time, and each removes its own staging dir before returning.
+fn private_sibling(dir: &Path, kind: &str) -> PathBuf {
+    let thread: String = format!("{:?}", std::thread::current().id()).chars().filter(char::is_ascii_digit).collect();
+    dir.with_extension(format!("{kind}{}-{thread}", std::process::id()))
+}
+
+/// Writers stage a whole tree, mark it `.complete`, then rename it into place in one step, so a
+/// directory at the final name is always complete and is never deleted: another caller may be
+/// reading it. Only a leftover without the marker (an older `wj` that wrote in place, or a crash
+/// of one) is moved aside, and only after the move shows it was still incomplete.
 fn try_populate(asset: Asset, dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.parent().unwrap_or(Path::new(".")))?;
-    let tmp = dir.with_extension(format!("tmp{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
+    let tmp = private_sibling(dir, "tmp");
+    let _ = std::fs::remove_dir_all(&tmp); // ours alone: a crashed run with a reused pid may have left it
     write_tree(asset, &tmp)?;
     std::fs::write(tmp.join(".complete"), b"")?;
-    if dir.join(".complete").is_file() {
-        let _ = std::fs::remove_dir_all(&tmp);
-        return Ok(());
-    }
-    let _ = std::fs::remove_dir_all(dir);
-    if std::fs::rename(&tmp, dir).is_err() {
-        // Lost a race with another process: theirs is complete, drop ours.
-        let _ = std::fs::remove_dir_all(&tmp);
-        if !dir.join(".complete").is_file() {
-            return Err(std::io::Error::other("embedded asset cache is unwritable"));
+    for _ in 0..2 {
+        if dir.join(".complete").is_file() || std::fs::rename(&tmp, dir).is_ok() {
+            break;
+        }
+        if dir.exists() && !dir.join(".complete").is_file() {
+            set_aside_incomplete(dir);
         }
     }
-    Ok(())
+    let _ = std::fs::remove_dir_all(&tmp);
+    if dir.join(".complete").is_file() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("embedded asset cache is unwritable"))
+    }
+}
+
+fn set_aside_incomplete(dir: &Path) {
+    let aside = private_sibling(dir, "stale");
+    if std::fs::rename(dir, &aside).is_err() {
+        return;
+    }
+    if aside.join(".complete").is_file() {
+        // A writer finished between our check and the move: put its tree back, or keep the one
+        // that took the name meanwhile.
+        if std::fs::rename(&aside, dir).is_ok() {
+            return;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&aside);
 }
 
 /// Like [`materialize`], but `None` (with a warning on stderr) when the cache is unwritable.
