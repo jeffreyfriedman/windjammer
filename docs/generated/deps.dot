@@ -164,7 +164,7 @@ digraph deps {
   "check" -> "metadata" [label="7"];
   "check" -> "module_system" [label="6"];
   "check" -> "package" [label="9"];
-  "check" -> "parser" [label="103"];
+  "check" -> "parser" [label="106"];
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="13"];
   "check" -> "project_paths" [label="2"];
@@ -364,7 +364,7 @@ digraph deps {
   "interpreter" -> "lexer" [label="4"];
   "interpreter" -> "module_system" [label="11"];
   "interpreter" -> "package" [label="4"];
-  "interpreter" -> "parser" [label="154"];
+  "interpreter" -> "parser" [label="156"];
   "interpreter" -> "resolve" [label="15"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];

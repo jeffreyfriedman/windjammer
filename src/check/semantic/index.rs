@@ -16,6 +16,9 @@ pub struct FnInfo {
     pub generic: bool,
     /// The declaration has a `self` receiver (`params` never lists it).
     pub has_self: bool,
+    /// Per parameter: the bounds of its type when that type is one of the function's type parameters
+    /// (`fn lo<T: Ord>(a: T)` gives `["Ord"]` for `a`), from `<..>` lists and `where` clauses.
+    pub bounds: Vec<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -35,6 +38,13 @@ pub struct Index {
     /// Enum names (method checks apply to them too).
     pub enums: HashSet<String>,
     traits: HashMap<String, Vec<String>>,
+    /// Struct/enum name -> the traits it declares: listed in `@derive(..)` / `@auto(..)` or implemented in an
+    /// `impl Trait for Type` block (last path segment).
+    pub declared_traits: HashMap<String, HashSet<String>>,
+    /// Traits with a blanket implementation (`impl<T> Trait for T`): every type may have them.
+    pub blanket_traits: HashSet<String>,
+    /// Project trait -> its supertraits (`trait Ranked: Ord`), as written.
+    supertraits: HashMap<String, Vec<String>>,
     /// Project trait -> methods without a default body (an impl must define them).
     pub required: HashMap<String, Vec<String>>,
     /// Enum -> variant names (only enums declared once).
@@ -60,7 +70,40 @@ const STD_TRAIT_METHODS: &[(&str, &[&str])] = &[
     ("Hash", &["hash"]),
     ("Default", &["default"]),
     ("Drop", &["drop"]),
+    ("Send", &[]),
+    ("Sync", &[]),
+    ("Sized", &[]),
+    ("Unpin", &[]),
 ];
+
+/// Standard traits a user type has only when it declares them (`@derive(Ord)` or `impl Ord for V`): the Rust backend
+/// never infers them (it infers Debug, Clone, Copy, PartialEq, Eq, Hash and Default, `codegen/rust/trait_derivation.rs`).
+pub const DECLARED_ONLY_STD_TRAITS: &[&str] = &["PartialOrd", "Ord"];
+
+/// The last path segment of a bound or trait name, without its type arguments (`std::cmp::Ord`, `Into<String>`).
+fn trait_base(b: &str) -> &str {
+    let b = b.split(['<', '(']).next().unwrap_or(b).trim();
+    b.rsplit("::").next().unwrap_or(b)
+}
+
+/// The traits a struct lists in `@derive(..)` / `@auto(..)` (the Rust backend reads the same list).
+fn derived_traits(decl: &crate::parser::StructDecl<'_>) -> Vec<String> {
+    use crate::parser::{DecoratorKind, Expression};
+    fn walk(e: &Expression<'_>, out: &mut Vec<String>) {
+        match e {
+            Expression::Identifier { name, .. } => out.push(trait_base(name).to_string()),
+            Expression::Tuple { elements, .. } => elements.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for d in decl.decorators.iter().filter(|d| d.is(DecoratorKind::Derive) || d.is(DecoratorKind::Auto)) {
+        for (_, v) in &d.arguments {
+            walk(v, &mut out);
+        }
+    }
+    out
+}
 
 /// Names visible in one file without being declared in a function body.
 #[derive(Default)]
@@ -98,8 +141,22 @@ fn fn_info(d: &FunctionDecl<'_>) -> FnInfo {
         .filter(|p| p.name != "self")
         .map(|p| p.type_.clone())
         .collect();
+    let mut generics: HashMap<&str, Vec<String>> = d.type_params.iter().map(|t| (t.name.as_str(), t.bounds.clone())).collect();
+    for (n, bs) in &d.where_clause {
+        if let Some(e) = generics.get_mut(n.as_str()) {
+            e.extend(bs.iter().cloned());
+        }
+    }
+    let bounds = params
+        .iter()
+        .map(|t| match t {
+            Type::Generic(n) | Type::Custom(n) => generics.get(n.as_str()).cloned().unwrap_or_default(),
+            _ => Vec::new(),
+        })
+        .collect();
     FnInfo {
         params,
+        bounds,
         ret: d.return_type.clone(),
         generic: !d.type_params.is_empty() || d.parameters.iter().any(|p| p.pattern.is_some()),
         has_self: d.parameters.iter().any(|p| p.name == "self"),
@@ -131,6 +188,54 @@ impl Index {
             || self.fns.contains_key(name)
     }
 
+    /// The methods a value of a type parameter has through its bounds (`T: Ord + Display`), with the supertraits of
+    /// project traits. `None` when a bound is a trait this index does not know (its methods are unknown).
+    pub fn bound_methods(&self, bounds: &[String]) -> Option<HashSet<String>> {
+        let mut out = HashSet::new();
+        let mut todo: Vec<String> = bounds.to_vec();
+        let mut seen = HashSet::new();
+        while let Some(b) = todo.pop() {
+            let b = b.trim();
+            if b.is_empty() || b.starts_with('\'') || b.starts_with('?') {
+                continue;
+            }
+            let base = trait_base(b).to_string();
+            if !seen.insert(base.clone()) {
+                continue;
+            }
+            if let Some(ms) = self.traits.get(&base) {
+                out.extend(ms.iter().cloned());
+                todo.extend(self.supertraits.get(&base).into_iter().flatten().cloned());
+            } else if let Some((_, ms)) = STD_TRAIT_METHODS.iter().find(|(n, _)| *n == base) {
+                out.extend(ms.iter().map(|m| m.to_string()));
+            } else {
+                return None;
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether a value of project type `ty` satisfies the bound `b`, judged only when the answer is a declaration
+    /// fact: `Some(false)` for a project trait or a declared-only std trait (`Ord`) that `ty` neither derives nor
+    /// implements; `None` (not judged) for other bounds, blanket-implemented traits and types with opaque impls.
+    pub fn satisfies(&self, ty: &str, b: &str) -> Option<bool> {
+        let base = trait_base(b);
+        let judged = (self.traits.contains_key(base) && !self.blanket_traits.contains(base)) || DECLARED_ONLY_STD_TRAITS.contains(&base);
+        if !judged || self.opaque_impls.contains(ty) || !(self.structs.contains_key(ty) || self.enums.contains(ty)) {
+            return None;
+        }
+        Some(self.declared_traits.get(ty).is_some_and(|ts| ts.contains(base)))
+    }
+
+    /// Traits (project or std) that declare a method of this name, sorted: what a bound would need to name.
+    pub fn traits_declaring(&self, method: &str) -> Vec<String> {
+        let mut v: Vec<String> = self.traits.iter().filter(|(_, ms)| ms.iter().any(|m| m == method)).map(|(t, _)| t.clone()).collect();
+        v.extend(STD_TRAIT_METHODS.iter().filter(|(_, ms)| ms.contains(&method)).map(|(t, _)| t.to_string()));
+        v.sort();
+        v.dedup();
+        v
+    }
+
     fn collect_traits(&mut self, items: &[Item<'_>]) {
         for item in items {
             match item {
@@ -139,6 +244,7 @@ impl Index {
                     self.traits.insert(decl.name.clone(), ms);
                     let req = decl.methods.iter().filter(|m| m.body.is_none()).map(|m| m.name.clone()).collect();
                     self.required.insert(decl.name.clone(), req);
+                    self.supertraits.insert(decl.name.clone(), decl.supertraits.clone());
                 }
                 Item::Mod { items, .. } => self.collect_traits(items),
                 _ => {}
@@ -182,7 +288,12 @@ impl Index {
         let blanket = block.type_params.iter().any(|t| t.name == ty);
         let mut names: Vec<String> = block.functions.iter().map(|f| f.name.clone()).collect();
         if let Some(tr) = &block.trait_name {
-            let tr = tr.rsplit("::").next().unwrap_or(tr);
+            let tr = trait_base(tr);
+            if blanket {
+                self.blanket_traits.insert(tr.to_string());
+            } else {
+                self.declared_traits.entry(ty.clone()).or_default().insert(tr.to_string());
+            }
             if tr == "Display" {
                 self.display.insert(ty.clone());
             }
@@ -212,6 +323,13 @@ impl Index {
             match item {
                 Item::Struct { decl, .. } => {
                     self.types.insert(decl.name.clone());
+                    // `@derive(Ord)`: the derived trait's methods are the type's methods, as with an `impl Ord` block
+                    for tr in derived_traits(decl) {
+                        self.declared_traits.entry(decl.name.clone()).or_default().insert(tr.clone());
+                        if let Some(ms) = self.traits.get(&tr).cloned().or_else(|| STD_TRAIT_METHODS.iter().find(|(n, _)| *n == tr).map(|(_, ms)| ms.iter().map(|m| m.to_string()).collect())) {
+                            self.methods.entry(decl.name.clone()).or_default().extend(ms);
+                        }
+                    }
                     self.structs
                         .entry(decl.name.clone())
                         .or_default()

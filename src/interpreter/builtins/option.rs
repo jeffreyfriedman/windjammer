@@ -38,14 +38,145 @@ fn option_unwrap_or(it: &mut Interpreter, v: &Value, a: Vec<Value>) -> R {
     }
 }
 
-fn register_min_max(r: &mut Registry) {
-    r.pure(Kind::Any, "min", |_, v, a| {
-        let o = arg(&a, 0, "min")?;
-        Ok(if o.structural_cmp(v) == Ordering::Less { o } else { v.clone() })
+/// Does the user type `ty` declare the trait `Ord` (`partial`: `PartialOrd` or `Ord`), by `@derive(..)` or an `impl`?
+fn declares_order(it: &Interpreter, ty: &str, partial: bool) -> bool {
+    let is = |tr: &str| {
+        let tr = tr.rsplit("::").next().unwrap_or(tr);
+        tr == "Ord" || (partial && tr == "PartialOrd")
+    };
+    it.declared_traits.iter().any(|(t, tr)| t == ty && is(tr))
+}
+
+/// The universal ordering methods (`min`, `max`, `cmp`; `partial_cmp`, `lt`.. with `partial`) exist on a value only when
+/// its type has `Ord` (`PartialOrd`), as in compiled code: a user struct or enum must declare it, a container needs it
+/// of its contents, and a float is `PartialOrd` only. `Err` names the receiver's type for the no-such-method error.
+pub(super) fn require_order(it: &Interpreter, v: &Value, partial: bool) -> Result<(), String> {
+    let seq = |xs: &[Value]| xs.iter().try_for_each(|x| require_order(it, x, partial));
+    match v {
+        Value::Struct(s) if &*s.name != "__Entry" => {
+            if declares_order(it, &s.name, partial) {
+                Ok(())
+            } else {
+                Err(s.name.to_string())
+            }
+        }
+        Value::Enum(e) if matches!(&*e.ty, "Option" | "Result") => match &e.payload {
+            Payload::Tuple(p) => seq(p).map_err(|t| match (&*e.ty, e.idx) {
+                ("Option", _) => format!("Option<{t}>"),
+                (_, 0) => format!("Result<{t}, _>"),
+                _ => format!("Result<_, {t}>"),
+            }),
+            _ => Ok(()),
+        },
+        Value::Enum(e) if &*e.ty != "Ordering" => {
+            if declares_order(it, &e.ty, partial) {
+                Ok(())
+            } else {
+                Err(e.ty.to_string())
+            }
+        }
+        Value::Float(..) if !partial => Err(v.type_name()),
+        Value::Vec(xs) => seq(xs).map_err(|t| format!("Vec<{t}>")),
+        Value::Tuple(xs) => seq(xs).map_err(|_| {
+            let parts: Vec<String> = xs.iter().map(|x| require_order(it, x, partial).err().unwrap_or_else(|| x.type_name())).collect();
+            format!("({})", parts.join(", "))
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// `recv.method(other)` of a universal ordering method: both sides must have the ordering trait (see `require_order`).
+fn ordered_operands(it: &Interpreter, v: &Value, a: &[Value], method: &str, partial: bool) -> R {
+    let o = arg(a, 0, method)?;
+    for x in [v, &o] {
+        if let Err(t) = require_order(it, x, partial) {
+            return Err(semantic(format!("no method named `{method}` found for value of type `{t}`")));
+        }
+    }
+    Ok(o)
+}
+
+/// `Ord::cmp` of two values whose types have `Ord`: a user type's own `impl Ord` decides for it (also inside a derived
+/// type, an `Option` or a list), everything else compares by structure, field by field, as `@derive(Ord)` does.
+pub(super) fn ord_cmp(it: &mut Interpreter, a: &Value, b: &Value) -> Result<Ordering, crate::interpreter::error::Ctl> {
+    let user = match a {
+        Value::Struct(s) if &*s.name != "__Entry" => Some(s.name.to_string()),
+        Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => Some(e.ty.to_string()),
+        _ => None,
+    };
+    if let Some(ty) = user {
+        let own = it.declared_traits.iter().filter(|(t, tr)| *t == ty && tr.rsplit("::").next() == Some("Ord")).find_map(|(_, tr)| it.methods.get(&(ty.clone(), format!("{tr}::cmp"))).cloned());
+        if let Some(f) = own {
+            let r = it.call_user_method(&f, a.clone(), None, vec![b.clone()])?;
+            return ordering_of(&r).ok_or_else(|| semantic(format!("`{ty}::cmp` returned `{}`, not an `Ordering`", r.type_name())));
+        }
+    }
+    let seq = |it: &mut Interpreter, x: &[Value], y: &[Value]| -> Result<Ordering, crate::interpreter::error::Ctl> {
+        for (p, q) in x.iter().zip(y.iter()) {
+            let o = ord_cmp(it, p, q)?;
+            if o != Ordering::Equal {
+                return Ok(o);
+            }
+        }
+        Ok(x.len().cmp(&y.len()))
+    };
+    match (a, b) {
+        (Value::Struct(x), Value::Struct(y)) if x.name == y.name => {
+            let (p, q): (Vec<Value>, Vec<Value>) = (x.fields.iter().map(|f| f.1.clone()).collect(), y.fields.iter().map(|f| f.1.clone()).collect());
+            seq(it, &p, &q)
+        }
+        (Value::Enum(x), Value::Enum(y)) if x.ty == y.ty => match x.idx.cmp(&y.idx) {
+            Ordering::Equal => match (&x.payload, &y.payload) {
+                (Payload::Tuple(p), Payload::Tuple(q)) => seq(it, p, q),
+                (Payload::Struct(p), Payload::Struct(q)) => {
+                    let (p, q): (Vec<Value>, Vec<Value>) = (p.iter().map(|f| f.1.clone()).collect(), q.iter().map(|f| f.1.clone()).collect());
+                    seq(it, &p, &q)
+                }
+                _ => Ok(Ordering::Equal),
+            },
+            o => Ok(o),
+        },
+        (Value::Vec(x), Value::Vec(y)) => {
+            let (x, y): (Vec<Value>, Vec<Value>) = (x.to_vec(), y.to_vec());
+            seq(it, &x, &y)
+        }
+        (Value::Tuple(x), Value::Tuple(y)) => {
+            let (x, y) = (x.clone(), y.clone());
+            seq(it, &x, &y)
+        }
+        _ => Ok(a.structural_cmp(b)),
+    }
+}
+
+/// The `Ord` / `PartialOrd` methods every value of a type that declares them has (`ordered_operands` refuses the
+/// others, as the compiled build does).
+fn register_ordering(r: &mut Registry) {
+    r.pure(Kind::Any, "lt", |it, v, a| it.binary(crate::parser::BinaryOp::Lt, v.clone(), ordered_operands(it, v, &a, "lt", true)?));
+    r.pure(Kind::Any, "le", |it, v, a| it.binary(crate::parser::BinaryOp::Le, v.clone(), ordered_operands(it, v, &a, "le", true)?));
+    r.pure(Kind::Any, "gt", |it, v, a| it.binary(crate::parser::BinaryOp::Gt, v.clone(), ordered_operands(it, v, &a, "gt", true)?));
+    r.pure(Kind::Any, "ge", |it, v, a| it.binary(crate::parser::BinaryOp::Ge, v.clone(), ordered_operands(it, v, &a, "ge", true)?));
+    r.pure(Kind::Any, "cmp", |it, v, a| {
+        let o = ordered_operands(it, v, &a, "cmp", false)?;
+        Ok(ordering(ord_cmp(it, v, &o)?))
     });
-    r.pure(Kind::Any, "max", |_, v, a| {
-        let o = arg(&a, 0, "max")?;
-        Ok(if o.structural_cmp(v) == Ordering::Less { v.clone() } else { o })
+    r.pure(Kind::Any, "partial_cmp", |it, v, a| {
+        let o = ordered_operands(it, v, &a, "partial_cmp", true)?;
+        if let (Value::Float(x, _), Value::Float(y, _)) = (v, &o) {
+            return Ok(match x.partial_cmp(y) {
+                Some(c) => Value::some(ordering(c)),
+                None => Value::none(),
+            });
+        }
+        Ok(Value::some(ordering(ord_cmp(it, v, &o)?)))
+    });
+    // `Ord::min` / `Ord::max`: the first argument wins a tie for `min`, the second for `max`
+    r.pure(Kind::Any, "min", |it, v, a| {
+        let o = ordered_operands(it, v, &a, "min", false)?;
+        Ok(if ord_cmp(it, &o, v)? == Ordering::Less { o } else { v.clone() })
+    });
+    r.pure(Kind::Any, "max", |it, v, a| {
+        let o = ordered_operands(it, v, &a, "max", false)?;
+        Ok(if ord_cmp(it, &o, v)? == Ordering::Less { v.clone() } else { o })
     });
 }
 
@@ -337,22 +468,7 @@ pub fn register(r: &mut Registry) {
     r.pure(Kind::Any, "to_string", |it, v, _| Ok(Value::str(it.display_string(v)?)));
     r.pure(Kind::Any, "eq", |it, v, a| it.binary(crate::parser::BinaryOp::Eq, v.clone(), arg(&a, 0, "eq")?));
     r.pure(Kind::Any, "ne", |it, v, a| it.binary(crate::parser::BinaryOp::Ne, v.clone(), arg(&a, 0, "ne")?));
-    r.pure(Kind::Any, "lt", |it, v, a| it.binary(crate::parser::BinaryOp::Lt, v.clone(), arg(&a, 0, "lt")?));
-    r.pure(Kind::Any, "le", |it, v, a| it.binary(crate::parser::BinaryOp::Le, v.clone(), arg(&a, 0, "le")?));
-    r.pure(Kind::Any, "gt", |it, v, a| it.binary(crate::parser::BinaryOp::Gt, v.clone(), arg(&a, 0, "gt")?));
-    r.pure(Kind::Any, "ge", |it, v, a| it.binary(crate::parser::BinaryOp::Ge, v.clone(), arg(&a, 0, "ge")?));
-    r.pure(Kind::Any, "cmp", |_, v, a| Ok(ordering(v.structural_cmp(&arg(&a, 0, "cmp")?))));
-    r.pure(Kind::Any, "partial_cmp", |_, v, a| {
-        let o = arg(&a, 0, "partial_cmp")?;
-        if let (Value::Float(x, _), Value::Float(y, _)) = (v, &o) {
-            return Ok(match x.partial_cmp(y) {
-                Some(c) => Value::some(ordering(c)),
-                None => Value::none(),
-            });
-        }
-        Ok(Value::some(ordering(v.structural_cmp(&o))))
-    });
-    register_min_max(r);
+    register_ordering(r);
     r.pure(Kind::Any, "hash", |_, _, _| Ok(Value::Unit));
 }
 

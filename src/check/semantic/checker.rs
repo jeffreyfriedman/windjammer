@@ -48,12 +48,29 @@ struct Cx<'a, 'o> {
     aliases: HashMap<String, String>,
 }
 
+/// Methods every value has, whatever its type declares.
+const UNIVERSAL: &[&str] = &["clone", "to_string", "eq", "ne", "into", "try_into", "to_owned", "borrow", "borrow_mut", "as_ref", "hash", "fmt"];
+
 fn type_name(ty: &Type) -> Option<&str> {
     match ty {
-        Type::Custom(n) => Some(n.as_str()),
+        Type::Custom(n) | Type::Generic(n) => Some(n.as_str()),
         Type::Reference(t) | Type::MutableReference(t) => type_name(t),
         _ => None,
     }
+}
+
+/// Type parameter -> bounds, from `<T: A + B>` lists and `where T: C` clauses.
+fn generic_bounds(params: &[&Vec<crate::parser::TypeParam>], wheres: &[&Vec<(String, Vec<String>)>]) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for tp in params.iter().flat_map(|p| p.iter()) {
+        out.entry(tp.name.clone()).or_default().extend(tp.bounds.iter().cloned());
+    }
+    for (n, bs) in wheres.iter().flat_map(|w| w.iter()) {
+        if let Some(e) = out.get_mut(n) {
+            e.extend(bs.iter().cloned());
+        }
+    }
+    out
 }
 
 impl Cx<'_, '_> {
@@ -66,7 +83,8 @@ impl Cx<'_, '_> {
                     if top_level {
                         self.duplicate("fn", &decl.name, &mut seen_values);
                     }
-                    self.body(&decl.parameters, &decl.body, None, decl.return_type.as_ref());
+                    let generics = generic_bounds(&[&decl.type_params], &[&decl.where_clause]);
+                    self.body(&decl.parameters, &decl.body, None, decl.return_type.as_ref(), generics);
                 }
                 Item::Impl { block, .. } => {
                     if let Some((tr, missing)) = rules::missing_trait_items(self.idx, block) {
@@ -79,7 +97,8 @@ impl Cx<'_, '_> {
                     }
                     let self_ty = block.type_name.split('<').next().unwrap_or("").to_string();
                     for f in &block.functions {
-                        self.body(&f.parameters, &f.body, Some(&self_ty), f.return_type.as_ref());
+                        let generics = generic_bounds(&[&block.type_params, &f.type_params], &[&block.where_clause, &f.where_clause]);
+                        self.body(&f.parameters, &f.body, Some(&self_ty), f.return_type.as_ref(), generics);
                     }
                 }
                 Item::Trait { decl, .. } => {
@@ -88,7 +107,7 @@ impl Cx<'_, '_> {
                     }
                     for m in &decl.methods {
                         if let Some(body) = &m.body {
-                            self.body(&m.parameters, body, None, m.return_type.as_ref());
+                            self.body(&m.parameters, body, None, m.return_type.as_ref(), HashMap::new());
                         }
                     }
                 }
@@ -147,6 +166,7 @@ impl Cx<'_, '_> {
         body: &[&Statement<'_>],
         self_ty: Option<&str>,
         ret: Option<&Type>,
+        generics: HashMap<String, Vec<String>>,
     ) {
         let mut col = Collect::new(self.idx, &self.aliases, self.idx.declared.as_ref());
         let mut typed: HashMap<String, String> = HashMap::new();
@@ -158,6 +178,9 @@ impl Cx<'_, '_> {
             if let Some(t) = type_name(&p.type_) {
                 typed.insert(p.name.clone(), t.to_string());
             }
+            if let Some(t) = col.user_element(&p.type_) {
+                col.seq_elems.insert(p.name.clone(), t);
+            }
             if let Some(k) = rules::type_kind(&p.type_) {
                 col.scalars.insert(p.name.clone(), (k, true));
             }
@@ -166,7 +189,11 @@ impl Cx<'_, '_> {
             }
         }
         walk_block(&mut col, body);
-        let Collect { names, counts, let_types, scalars, iter_locals, surface_of, uses, elems, .. } = col;
+        let Collect { names, counts, mut let_types, scalars, iter_locals, surface_of, uses, elems, closure_args, .. } = col;
+        // an untyped closure parameter has the type its calls give it (`let f = |a, b| ..` then `f(V { .. }, w)`)
+        for (n, t) in closure_args.into_iter().filter_map(|(n, t)| Some((n, t?))) {
+            let_types.entry(n).or_insert(t);
+        }
         let mut list_elems: HashMap<String, Kind> = elems
             .into_iter()
             .filter(|(n, k)| matches!(k, Kind::Int | Kind::Float) && counts.get(n).copied().unwrap_or(0) == 1)
@@ -190,6 +217,7 @@ impl Cx<'_, '_> {
             }
         }
         let mut ck = Checker::new(self, &names, typed, self_ty.map(str::to_string));
+        ck.generics = generics;
         ck.ret_ty = ret.cloned();
         ck.scalars = scalars;
         ck.list_elems = list_elems;
@@ -232,6 +260,12 @@ struct Collect<'i> {
     names: HashSet<String>,
     counts: HashMap<String, usize>,
     let_types: HashMap<String, String>,
+    /// Bindings that hold a list of one user struct or enum (`vs: Vec<V>`, `let vs = [V { .. }]`), by declaration.
+    seq_elems: HashMap<String, String>,
+    /// Untyped parameters of closures bound with `let f = |a, b| ..`: closure name -> parameter names.
+    closures: HashMap<String, Vec<Option<String>>>,
+    /// Untyped closure parameter -> the user type every call passes for it (`None` once two calls disagree).
+    closure_args: HashMap<String, Option<String>>,
     /// `let x: int = ..` / `let s = "lit"`: scalar kind and whether it was declared.
     scalars: HashMap<String, (Kind, bool)>,
     /// Bindings initialised with a std iterator (`let parts = "a,b".split(",")`), by the std declaration.
@@ -251,6 +285,9 @@ impl<'i> Collect<'i> {
             names: HashSet::new(),
             counts: HashMap::new(),
             let_types: HashMap::new(),
+            seq_elems: HashMap::new(),
+            closures: HashMap::new(),
+            closure_args: HashMap::new(),
             scalars: HashMap::new(),
             iter_locals: HashMap::new(),
             surface_of: HashMap::new(),
@@ -273,12 +310,72 @@ impl<'i> Collect<'i> {
         self.names.insert(n.to_string());
         *self.counts.entry(n.to_string()).or_default() += 1;
     }
+
+    /// A project struct or enum named by a type (`V`, `&V`).
+    fn user_type(&self, t: &Type) -> Option<String> {
+        let n = type_name(t)?;
+        (self.idx.structs.contains_key(n) || self.idx.enums.contains(n)).then(|| n.to_string())
+    }
+
+    /// The project struct or enum a list type holds (`Vec<V>`, `[V; 3]`, `&Vec<V>`).
+    fn user_element(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Vec(e) | Type::Array(e, _) => self.user_type(e),
+            Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => self.user_type(&args[0]),
+            Type::Reference(i) | Type::MutableReference(i) => self.user_element(i),
+            _ => None,
+        }
+    }
+
+    /// The project type of an expression, when its declaration says so: a struct literal or a typed local.
+    fn expr_user_type(&self, e: &Expression<'_>) -> Option<String> {
+        match e {
+            Expression::StructLiteral { name, .. } if !name.contains("::") && self.idx.structs.contains_key(name) => Some(name.clone()),
+            // `E::A` / `E::B(1)` of a project enum
+            Expression::Identifier { name, .. } if name.contains("::") => self.enum_of_path(name),
+            Expression::Call { function, .. } => match &**function {
+                Expression::Identifier { name, .. } if name.contains("::") => self.enum_of_path(name),
+                _ => None,
+            },
+            Expression::Identifier { name, .. } => self.let_types.get(name).cloned(),
+            _ => None,
+        }
+    }
+
+    /// The project enum a variant path `E::A` names (exactly two segments, the first a declared enum).
+    fn enum_of_path(&self, path: &str) -> Option<String> {
+        let (e, _) = path.split_once("::")?;
+        (!path[e.len() + 2..].contains("::") && self.idx.enums.contains(e)).then(|| e.to_string())
+    }
+
+    /// The element type of a list expression: a list-typed binding, or `&list` / `list.iter()` of one.
+    fn list_element(&self, e: &Expression<'_>) -> Option<String> {
+        match e {
+            Expression::Identifier { name, .. } => self.seq_elems.get(name).cloned(),
+            Expression::Unary { operand, .. } => self.list_element(operand),
+            _ => None,
+        }
+    }
 }
 
 impl Visitor for Collect<'_> {
     fn expr(&mut self, e: &Expression<'_>) {
         if let Expression::Identifier { name, .. } = e {
             *self.uses.entry(name.clone()).or_default() += 1;
+        }
+        // `f(V { .. }, w)` of a closure `let f = |a, b| ..`: its untyped parameters take the arguments' types
+        if let Expression::Call { function, arguments, .. } = e {
+            if let Expression::Identifier { name, .. } = &**function {
+                if let Some(params) = self.closures.get(name).cloned() {
+                    for (p, (_, a)) in params.iter().zip(arguments.iter()) {
+                        let (Some(p), Some(t)) = (p, self.expr_user_type(a)) else { continue };
+                        let slot = self.closure_args.entry(p.clone()).or_insert_with(|| Some(t.clone()));
+                        if slot.as_deref() != Some(t.as_str()) {
+                            *slot = None;
+                        }
+                    }
+                }
+            }
         }
     }
     fn pattern(&mut self, p: &Pattern<'_>) {
@@ -291,6 +388,16 @@ impl Visitor for Collect<'_> {
         }
     }
     fn closure(&mut self, params: &[String]) {
+        // `|a: V|`: the parameter has its declared type
+        for p in params {
+            if let Some((n, t)) = p.split_once(':') {
+                let t = t.trim().trim_start_matches('&').trim();
+                let t = t.strip_prefix("mut ").unwrap_or(t).trim();
+                if self.idx.structs.contains_key(t) || self.idx.enums.contains(t) {
+                    self.let_types.insert(n.trim().to_string(), t.to_string());
+                }
+            }
+        }
         // A parameter may be a pattern such as `(k, v)`: bind every identifier in it.
         for p in params {
             p.split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -299,6 +406,27 @@ impl Visitor for Collect<'_> {
         }
     }
     fn stmt(&mut self, s: &Statement<'_>) {
+        // `for v in vs` over a list of a project type: the binding has that type
+        if let Statement::For { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), iterable, .. } = s {
+            if let Some(t) = self.list_element(iterable) {
+                self.let_types.insert(n.clone(), t);
+            }
+        }
+        if let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_, value, .. } = s {
+            let elem = match (type_, value) {
+                (Some(t), _) => self.user_element(t),
+                (None, Expression::Array { elements, .. }) => elements.first().and_then(|e| self.expr_user_type(e)),
+                _ => None,
+            };
+            match elem {
+                Some(t) => self.seq_elems.insert(n.clone(), t),
+                None => self.seq_elems.remove(n),
+            };
+            if let Expression::Closure { parameters, .. } = value {
+                let untyped = parameters.iter().map(|p| (!p.contains([':', '(', '&'])).then(|| p.trim().to_string())).collect();
+                self.closures.insert(n.clone(), untyped);
+            }
+        }
         // `for ch in strings.chars(text)`: the binding has the declared element kind.
         if let Statement::For { pattern: Pattern::Identifier(n), iterable, .. } = s {
             let found = self.declared.and_then(|declared| {
@@ -344,6 +472,8 @@ impl Visitor for Collect<'_> {
                 // `let u = get(..)?` / `.unwrap()` / `.expect(..)` / `.unwrap_or(..)`
                 Expression::TryOp { expr, .. } => wrapped_struct(self.idx, expr),
                 Expression::MethodCall { object, method, .. } if matches!(method.as_str(), "unwrap" | "expect" | "unwrap_or" | "unwrap_or_else" | "unwrap_or_default") => wrapped_struct(self.idx, object),
+                // `let x = vs[i]` of a list of a project type
+                Expression::Index { object, index, .. } if !matches!(index, Expression::Range { .. }) => self.list_element(object),
                 _ => None,
             });
             if let Some(t) = ty {
@@ -416,6 +546,8 @@ struct Checker<'c, 'a, 'o> {
     collected: HashSet<String>,
     skip: HashSet<usize>,
     macro_locs: Vec<SourceLocation>,
+    /// The function's type parameters and their bounds (impl and method `<T: ..>` and `where` clauses).
+    generics: HashMap<String, Vec<String>>,
 }
 
 impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
@@ -439,6 +571,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             collected: HashSet::new(),
             skip: HashSet::new(),
             macro_locs: Vec::new(),
+            generics: HashMap::new(),
         }
     }
 
@@ -697,12 +830,15 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         let ty = if name == "self" { self.self_ty.clone() } else { self.typed.get(name).cloned() };
         let Some(ty) = ty else { return };
         let idx: &'a Index = self.cx.idx;
+        if name != "self" && self.generics.contains_key(&ty) {
+            self.generic_method_call(&ty, method, loc);
+            return;
+        }
         let is_struct = self.known_struct_fields(&ty).is_some();
         let is_enum = idx.enums.contains(&ty) && !idx.types.iter().any(|t| t == &ty && idx.structs.contains_key(t));
         if !(is_struct || is_enum) || idx.opaque_impls.contains(&ty) {
             return;
         }
-        const UNIVERSAL: &[&str] = &["clone", "to_string", "eq", "ne", "into", "try_into", "to_owned", "borrow", "borrow_mut", "as_ref", "hash", "fmt", "cmp", "partial_cmp"];
         let known = idx.methods.get(&ty);
         if known.is_some_and(|m| m.contains(method))
             || idx.blanket_methods.contains(method)
@@ -732,9 +868,74 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
                 d = d.with_help(format!("a method with a similar name exists: `{best}`"));
                 d = d.with_fix(replace_fix(&sp, &best, format!("call `{best}` instead")));
             }
-            _ => d = d.with_help(format!("define it in an `impl {ty}` block")),
+            _ => {
+                // `min` comes with `Ord`: name the traits that declare the method, so the fix may be a derive
+                let traits = idx.traits_declaring(method);
+                d = d.with_help(if traits.is_empty() {
+                    format!("define it in an `impl {ty}` block")
+                } else {
+                    let list = traits.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(" or ");
+                    format!("define it in an `impl {ty}` block, or give `{ty}` a trait that declares it: {list} (`@derive(..)` or an `impl` block)")
+                })
+            }
         }
         self.cx.out.push(d);
+    }
+
+    /// `x.m()` where `x: T` is a type parameter: `m` must come from `T`'s bounds (WJ0015), as a compiled generic
+    /// function sees only them. A bound this checker does not know (an external trait) leaves the call alone.
+    fn generic_method_call(&mut self, ty: &str, method: &str, loc: &SourceLocation) {
+        let idx: &'a Index = self.cx.idx;
+        let bounds = self.generics.get(ty).cloned().unwrap_or_default();
+        let Some(provided) = idx.bound_methods(&bounds) else { return };
+        if provided.contains(method) || idx.blanket_methods.contains(method) || UNIVERSAL.contains(&method) || self.cx.names.external {
+            return;
+        }
+        if !super::std_methods::is_known(method) && !idx.declares_member(method) {
+            return; // already reported as unknown everywhere
+        }
+        let mut d = Diagnostic::error("WJ0015", format!("no method `{method}` found for type parameter `{ty}`"));
+        if let Some(sp) = self.cx.loc.word(loc, method).or_else(|| self.cx.loc.first_use(method)) {
+            d = d.at(sp.with_label("method not found"));
+        }
+        let traits = idx.traits_declaring(method);
+        d = if traits.is_empty() {
+            d.with_help(format!("a generic function sees only the methods of `{ty}`'s bounds, and no trait in scope declares `{method}`"))
+        } else {
+            let list = traits.iter().map(|t| format!("`{ty}: {t}`")).collect::<Vec<_>>().join(" or ");
+            d.with_help(format!("a generic function sees only the methods of `{ty}`'s bounds: add a bound that declares `{method}`, such as {list}"))
+        };
+        self.cx.out.push(d);
+    }
+
+    /// `lo(V { .. }, w)` where `fn lo<T: Ord>(a: T, b: T)`: each argument's project type must declare the bounds of
+    /// its parameter's type (WJ0017), as the compiled call requires. Only declaration facts are judged
+    /// (`Index::satisfies`); an argument of unknown type is left alone.
+    fn generic_call_bounds(&mut self, name: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
+        let idx: &'a Index = self.cx.idx;
+        let Some([info]) = idx.fns.get(name).map(Vec::as_slice) else { return };
+        if info.has_self || self.locals.contains(name) {
+            return;
+        }
+        for ((_, arg), bounds) in arguments.iter().zip(&info.bounds) {
+            let ty = match arg {
+                Expression::StructLiteral { name, .. } => Some(name.clone()),
+                Expression::Identifier { name, .. } => self.typed.get(name).cloned(),
+                _ => None,
+            };
+            let Some(ty) = ty else { continue };
+            let Some(b) = bounds.iter().find(|b| idx.satisfies(&ty, b) == Some(false)) else { continue };
+            let tr = b.rsplit("::").next().unwrap_or(b).trim();
+            let mut d = Diagnostic::error("WJ0017", format!("trait bound not satisfied: `{ty}: {tr}`"));
+            let loc = self.effective(&arg.location());
+            if let Some(sp) = self.cx.loc.word(&loc, &ty).or_else(|| self.operand_span(arg)) {
+                d = d.at(sp.with_label(format!("`{ty}` does not declare `{tr}`")));
+            }
+            self.cx.out.push(d.with_help(format!(
+                "`{name}` requires `{tr}` here: list it in `{ty}`'s `@derive(..)`, or write an `impl {tr} for {ty}` block"
+            )));
+            return; // one report per call, as the compiled build gives
+        }
     }
 
     /// A method name that no type in the program, the standard library or the runtime has.
@@ -1135,6 +1336,7 @@ impl Visitor for Checker<'_, '_, '_> {
             Expression::Call { function, arguments, .. } => {
                 self.skip.insert(*function as *const Expression<'_> as usize);
                 if let Expression::Identifier { name, location } = function {
+                    self.generic_call_bounds(name, arguments);
                     self.call_literals(name, arguments);
                     self.numeric_arguments(Callee::Fn(name), arguments);
                     if name.contains("::") {
