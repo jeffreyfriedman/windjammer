@@ -101,6 +101,16 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
 /// in `gen/` (written by `wj build <dep>/src -o <dep>/gen`, which `wj run --compiled` does for every
 /// Windjammer dependency first). Other paths are returned unchanged.
 pub(crate) fn windjammer_package_build_dir(resolved: String) -> String {
+    package_build_dir(resolved, crate::compiler::incremental::is_compiler_stamp_fresh)
+}
+
+/// [`windjammer_package_build_dir`] for a build whose lint mode is stated by the caller: `wj run --compiled` asks in
+/// its own (strict) process what the manifest its dependency builds write (with lint errors as warnings) links.
+pub(crate) fn windjammer_package_build_dir_for(resolved: String, warn_build: bool) -> String {
+    package_build_dir(resolved, |gen| crate::compiler::incremental::is_compiler_stamp_fresh_for(gen, warn_build))
+}
+
+fn package_build_dir(resolved: String, gen_usable: impl Fn(&Path) -> bool) -> String {
     let dir = Path::new(&resolved);
     if !dir.join("wj.toml").is_file() || dir.join("Cargo.toml").is_file() {
         return resolved;
@@ -108,7 +118,7 @@ pub(crate) fn windjammer_package_build_dir(resolved: String) -> String {
     // `gen/` counts when this build may use it: a strict build (`wj build`) does not link a crate generated with lint
     // errors downgraded to warnings (`wj run`), it derives the crate from the sources like a fresh checkout.
     let gen = dir.join("gen");
-    if gen.join("Cargo.toml").is_file() && crate::compiler::incremental::is_compiler_stamp_fresh(&gen) {
+    if gen.join("Cargo.toml").is_file() && gen_usable(&gen) {
         return sanitize_path_for_toml(&gen);
     }
     // No generated crate of its own: the crate derived from its sources for this build (its signatures).
