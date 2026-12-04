@@ -342,9 +342,11 @@ fn dependency_inputs_hash(dep_root: &Path, src: &Path, depends_on: &[std::path::
 /// Does the generated manifest in `gen` link, for each of `dependencies` (already built), the crate a manifest
 /// written now would link? A manifest written before a dependency had a `gen/` names a copy derived elsewhere from
 /// the same sources, which Cargo treats as a second package of the same name. Paths are compared as the files they
-/// name (canonical), so a symlinked, relative or absolute spelling of one directory is one directory.
+/// name (canonical), so a symlinked, relative or absolute spelling of one directory is one directory. "Written now"
+/// means by this run's dependency build, whose lint mode (`RUN_LINTS_WARN`) this process does not have: it links a
+/// `gen/` stamped `lints=warn`, which a strict build would not.
 fn links_generated_crates(gen: &Path, dependencies: &[std::path::PathBuf]) -> bool {
-    use crate::cargo_toml::dependency_management::{sanitize_path_for_toml, windjammer_package_build_dir};
+    use crate::cargo_toml::dependency_management::{sanitize_path_for_toml, windjammer_package_build_dir_for};
     let Ok(manifest) = std::fs::read_to_string(gen.join("Cargo.toml")) else { return false };
     let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p));
     let linked: Vec<std::path::PathBuf> = manifest
@@ -354,7 +356,7 @@ fn links_generated_crates(gen: &Path, dependencies: &[std::path::PathBuf]) -> bo
         .map(canon)
         .collect();
     dependencies.iter().all(|d| {
-        let wanted = windjammer_package_build_dir(sanitize_path_for_toml(&d.canonicalize().unwrap_or_else(|_| d.clone())));
+        let wanted = windjammer_package_build_dir_for(sanitize_path_for_toml(&d.canonicalize().unwrap_or_else(|_| d.clone())), true);
         linked.contains(&canon(&wanted))
     })
 }
