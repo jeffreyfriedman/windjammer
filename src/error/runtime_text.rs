@@ -65,6 +65,14 @@ pub fn classify(msg: &str) -> Option<Classified> {
             )
         };
     }
+    if let Some(bound) = between(msg, "the trait bound `", "` is not satisfied") {
+        let (ty, tr) = bound.split_once(": ").unwrap_or((bound, "?"));
+        return c(
+            "WJ0017",
+            format!("trait bound not satisfied: `{bound}`"),
+            &format!("declare `{tr}` for `{ty}`: list it in the type's `@derive(..)`, or write an `impl {tr} for {ty}` block"),
+        );
+    }
     if let Some(rest) = msg.find("an iterator is used as a list: ") {
         let what = msg[rest + "an iterator is used as a list: ".len()..].split(';').next().unwrap_or("").trim();
         return c(
