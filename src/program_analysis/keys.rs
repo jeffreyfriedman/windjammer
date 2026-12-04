@@ -30,6 +30,9 @@ pub enum Globals {
     Stdlib,
     /// The stdlib signatures with the first-pass registry of each file merged in, in this order.
     Merged(Vec<FileKey>),
+    /// The `Merged` signatures with the registries of the previous round's analyses of these files merged in: round 3
+    /// starts from the second passes, and so on.
+    Round(Vec<FileKey>, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,8 +58,9 @@ impl AnalysisKey {
 
     pub fn describe(&self) -> String {
         let pass = match self.globals {
-            Globals::Stdlib => "A1",
-            Globals::Merged(_) => "A2",
+            Globals::Stdlib => "A1".to_string(),
+            Globals::Merged(_) => "A2".to_string(),
+            Globals::Round(_, n) => format!("A{n}"),
         };
         format!("{pass} of {}", self.file.name)
     }

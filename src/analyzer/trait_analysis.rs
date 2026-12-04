@@ -39,11 +39,8 @@ impl<'ast> Analyzer<'ast> {
         if trait_method_returns_self && self.function_returns_self(func) {
             return OwnershipMode::Owned;
         }
-        // an implementation writes, or the default body does through another method of the trait
-        let this = Type::TraitObject(trait_name.to_string());
-        if self.trait_receivers.is_written(trait_name, &func.name)
-            || self.is_mutated_in_place("self", &func.body, registry, Some(&this))
-        {
+        // an implementation writes
+        if self.trait_receivers.is_written(trait_name, &func.name) {
             return OwnershipMode::MutBorrowed;
         }
         if func.body.is_empty() {
