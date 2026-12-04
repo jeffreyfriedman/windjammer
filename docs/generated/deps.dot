@@ -187,7 +187,7 @@ digraph deps {
   "cli" -> "debug_env" [label="7"];
   "cli" -> "diagnostics" [label="41"];
   "cli" -> "ejector" [label="2"];
-  "cli" -> "embedded_assets" [label="4"];
+  "cli" -> "embedded_assets" [label="6"];
   "cli" -> "error_mapper" [label="8"];
   "cli" -> "formatter" [label="1"];
   "cli" -> "interpreter" [label="22"];
