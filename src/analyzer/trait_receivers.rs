@@ -61,11 +61,6 @@ impl TraitReceivers {
     }
 }
 
-/// A builder (`fn with(self) -> Self`) hands back the receiver it takes: the caller's value is not what it writes.
-pub(crate) fn hands_back_receiver(sig: &FunctionSignature) -> bool {
-    matches!(&sig.return_type, Some(Type::Custom(name)) if name == "Self")
-}
-
 /// Bounds of the type parameters in scope of the function being analyzed.
 pub(super) type TypeBounds = HashMap<String, Vec<String>>;
 
@@ -133,7 +128,7 @@ impl<'ast> Analyzer<'ast> {
     /// The declaration of `method` in a trait that bounds `ty`.
     pub(super) fn bound_method_signature<'r>(&self, ty: &Type, method: &str, registry: &'r SignatureRegistry) -> Option<&'r FunctionSignature> {
         let declared = |name: &String| registry.signature_declared_at(&format!("{name}::{method}"));
-        self.bound_traits(ty).iter().filter_map(declared).find(|sig| sig.has_self_receiver && !hands_back_receiver(sig))
+        self.bound_traits(ty).iter().filter_map(declared).find(|sig| sig.has_self_receiver)
     }
 
     /// Whether `method`, called on a value of type `ty`, changes it, by the declaration of the trait that bounds `ty`.
@@ -146,7 +141,7 @@ impl<'ast> Analyzer<'ast> {
             }
             let Some(sig) = registry.signature_declared_at(&format!("{name}::{method}")) else { continue };
             if sig.has_self_receiver {
-                let writes = !hands_back_receiver(sig) && sig.param_ownership.first() == Some(&OwnershipMode::MutBorrowed);
+                let writes = sig.param_ownership.first() == Some(&OwnershipMode::MutBorrowed);
                 declared = Some(writes || declared == Some(true));
             }
         }
@@ -177,7 +172,7 @@ impl<'ast> Analyzer<'ast> {
             for func in &block.functions {
                 // a builder (`fn with(self) -> Self { self.n = 1; self }`) takes its receiver
                 let declares_self = matches!(&func.return_type, Some(Type::Custom(name)) if name == "Self" || func.parent_type.as_ref() == Some(name));
-                if !declares_self && !self.function_returns_self(func) && self.trait_impl_body_mutates_self_fields(func, registry) {
+                if !declares_self && self.trait_impl_body_mutates_self_fields(func, registry) {
                     found.written.insert((type_name_leaf(trait_name).to_string(), func.name.clone()));
                 }
             }
