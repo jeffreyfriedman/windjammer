@@ -194,6 +194,63 @@ fn a_trait_whose_implementations_only_read_asks_for_nothing() {
     differences(&programs);
 }
 
+/// The ways a parameter is known by its bounds.
+const BOUNDS: &[&str] = &["impl", "generic", "where", "dyn", "generic_impl", "two_bounds", "supertrait"];
+
+/// A method of the same name in another trait, or of a type's own, says nothing of the bound's method.
+#[test]
+fn a_method_of_the_same_name_elsewhere_says_nothing() {
+    let others = |body: &str| {
+        let of_trait = |decl: &str| {
+            format!("trait Other {{\n    {decl}\n}}\nstruct Busy {{ n: int }}\nimpl Other for Busy {{\n    fn tick(self) {{ {body} }}\n}}\nfn busy(d: impl Other) {{ d.tick() }}\n")
+        };
+        [of_trait("fn tick(self)"), of_trait("fn tick(&mut self)"), format!("struct Busy {{ n: int }}\nimpl Busy {{\n    fn tick(self) {{ {body} }}\n}}\n")]
+    };
+    let reads = "println(\"${self.n}\")";
+    let mut programs = Vec::new();
+    for (name, items, body, _) in PROGRAMS.iter().filter(|p| BOUNDS.contains(&p.0)) {
+        for before in [true, false] {
+            let place = |other: &str, own: String| if before { format!("{other}{own}") } else { format!("{own}{other}") };
+            for (k, other) in others("self.n += 5").iter().enumerate() {
+                let (main, _) = main_of(&body.replace("let mut p", "let p"), "1", true);
+                let own = format!("{}{items}\n", head("fn tick(self)", &format!("fn tick(self) {{ {reads} }}"), true));
+                programs.push((format!("{name} reads {k} {before}"), place(other, own) + &main, "1|1".to_string()));
+            }
+            for (k, other) in others(reads).iter().enumerate().filter(|(k, _)| *k != 1) {
+                for decl in ["fn tick(self)", "fn tick(&mut self)"] {
+                    let (main, _) = main_of(body, "6", true);
+                    let own = format!("{}{items}\n", head(decl, WRITES, true));
+                    programs.push((format!("{name} writes {decl} {k} {before}"), place(other, own) + &main, "6".to_string()));
+                }
+            }
+        }
+    }
+    differences(&programs);
+}
+
+/// A builder hands back the receiver it takes (`fn with(self) -> Self`): the caller's value is not written, and its
+/// variable needs no `mut`.
+#[test]
+fn a_builder_hands_back_its_receiver() {
+    let builds = "fn with(self, k: int) -> Self {\n        self.n += k\n        self\n    }";
+    let mut bad = Vec::new();
+    for function in ["fn make(d: impl Meter) -> impl Meter { d.with(5) }", "fn make<Dev: Meter>(d: Dev) -> Dev { d.with(5) }"] {
+        for decl in ["fn with(self, k: int) -> Self", "fn with(self, k: int) -> Self { self }"] {
+            let scratch = Scratch::new("trait_receivers_builder");
+            let p = scratch.join("main.wj");
+            let main = "fn main() {\n    let p = Pump { n: 1 }\n    let q = make(p)\n    println(\"${p.n}\")\n}\n";
+            std::fs::write(&p, format!("{}{function}\n{main}", head(decl, builds, true))).unwrap();
+            let check = Command::new(WJ).arg("check").arg(&p).stdin(Stdio::null()).output().unwrap();
+            for (engine, got) in [("check", printed(check).map(|_| "1".to_string())), ("walker", printed(interpreted(&p, "walker"))), ("resolved", printed(interpreted(&p, "resolved")))] {
+                if got.as_deref() != Ok("1") {
+                    bad.push(format!("{function} {decl} {engine}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
 fn refused(p: &Path, scratch: &Scratch, code: &str, what: &str) -> Vec<String> {
     let check = Command::new(WJ).arg("check").arg(p).stdin(Stdio::null()).output().unwrap();
     [("check", check), ("walker", interpreted(p, "walker")), ("resolved", interpreted(p, "resolved")), ("build", built(p, &scratch.join("refused")))]
@@ -290,6 +347,12 @@ fn a_write_in_another_file_is_the_callers_whatever_the_file_order() {
             if got.as_deref() != Ok("6") {
                 bad.push(format!("{name} {engine}: {got:?}"));
             }
+        }
+        let immutable = std::fs::read_to_string(&main).unwrap().replace("let mut p", "let p");
+        std::fs::write(&main, immutable).unwrap();
+        let check = Command::new(WJ).arg("check").arg(&src).stdin(Stdio::null()).output().unwrap();
+        if check.status.success() || !text(&check).contains("WJ0051") {
+            bad.push(format!("{name} check of an immutable caller: {}", text(&check)));
         }
         // the implementation edited from writing to reading, and back: nothing of the other answer is kept
         package(&scratch, function, forwarder, "fn tick(self) { println(\"${self.n}\") }");
