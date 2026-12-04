@@ -158,7 +158,7 @@ digraph deps {
   "check" -> "embedded_assets" [label="4"];
   "check" -> "fuzzy_matcher" [label="6"];
   "check" -> "intrinsics" [label="2"];
-  "check" -> "ir" [label="38"];
+  "check" -> "ir" [label="39"];
   "check" -> "lexer" [label="10"];
   "check" -> "linter" [label="3"];
   "check" -> "metadata" [label="7"];
@@ -166,7 +166,7 @@ digraph deps {
   "check" -> "package" [label="9"];
   "check" -> "parser" [label="103"];
   "check" -> "parser_impl" [label="1"];
-  "check" -> "program_analysis" [label="12"];
+  "check" -> "program_analysis" [label="13"];
   "check" -> "project_paths" [label="2"];
   "check" -> "resolve" [label="6"];
   "check" -> "source_map" [label="7"];
@@ -374,7 +374,7 @@ digraph deps {
   "interpreter" -> "type_inference" [label="1"];
   "intrinsics" -> "lexer" [label="1"];
   "intrinsics" -> "parser" [label="3"];
-  "ir" -> "analyzer" [label="60"];
+  "ir" -> "analyzer" [label="61"];
   "ir" -> "auto_clone" [label="1"];
   "ir" -> "codegen" [label="51",color=red,fontcolor=red];
   "ir" -> "compiler" [label="1",color=red,fontcolor=red];

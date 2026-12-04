@@ -263,7 +263,6 @@ impl<'ast> Analyzer<'ast> {
         let mut pass_number = 1;
 
         if self.ownership_preconverged {
-            self.raise_trait_receivers_written_by_impls(program, &registry);
             self.raise_trait_params_mutated_by_impls(program, &registry);
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
             self.infer_trait_signatures_from_impls(program, &new_registry)?;
