@@ -145,7 +145,7 @@ digraph deps {
   "cargo_integration" -> "error_mapper" [label="1"];
   "cargo_integration" -> "source_map" [label="1"];
   "cargo_toml" -> "cargo_cache" [label="5"];
-  "cargo_toml" -> "compiler" [label="2"];
+  "cargo_toml" -> "compiler" [label="3"];
   "cargo_toml" -> "compiler_config" [label="5"];
   "cargo_toml" -> "config" [label="7"];
   "cargo_toml" -> "embedded_assets" [label="2"];
