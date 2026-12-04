@@ -235,6 +235,12 @@ fn scan_stmt(it: &mut Interpreter, module: usize, s: &'static Statement<'static>
     }
 }
 
+/// A user method of this name writes its receiver.
+fn writes_receiver(it: &mut Interpreter, method: &str) -> bool {
+    let cands: Vec<Rc<FuncDef>> = it.methods.iter().filter(|((_, m), _)| m == method).map(|(_, f)| f.clone()).collect();
+    cands.iter().any(|g| it.self_mutation(g))
+}
+
 fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static>, out: &mut Muts) {
     match e {
         Expression::Literal { .. } | Expression::Identifier { .. } => {}
@@ -269,6 +275,11 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
                             }
                         }
                     }
+                } else if let ([.., ty, method], Some((_, receiver))) = (segs.as_slice(), arguments.first()) {
+                    // `Trait::method(x, ..)` is `x.method(..)`
+                    if let Some(r) = root(receiver).filter(|_| it.traits.contains_key(*ty) && writes_receiver(it, method)) {
+                        out.insert(r);
+                    }
                 }
             }
         }
@@ -292,22 +303,7 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
                 }
             }
             if let Some(r) = root(object) {
-                let mut mutating = it.builtins.is_mutating_name(method);
-                if !mutating {
-                    // user methods with this name that mutate their receiver
-                    let cands: Vec<Rc<FuncDef>> = it
-                        .methods
-                        .iter()
-                        .filter(|((_, m), _)| m == method)
-                        .map(|(_, f)| f.clone())
-                        .collect();
-                    for g in cands {
-                        if it.self_mutation(&g) {
-                            mutating = true;
-                            break;
-                        }
-                    }
-                }
+                let mutating = it.builtins.is_mutating_name(method) || writes_receiver(it, method);
                 if mutating {
                     out.insert(r);
                 }

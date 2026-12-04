@@ -53,4 +53,20 @@ impl<'ast> Analyzer<'ast> {
             }
         }
     }
+
+    /// The formals of `func` that `ask` selects and the body writes, without those it also stores away.
+    pub(super) fn written_parameters(
+        &self,
+        func: &FunctionDecl<'ast>,
+        registry: &SignatureRegistry,
+        ask: impl Fn(&Parameter<'ast>) -> bool,
+    ) -> HashSet<String> {
+        let written = |param: &&Parameter<'ast>| {
+            let live = Self::param_live_body(&param.name, &func.body);
+            let stored = || self.is_stored(&param.name, &live, registry) || self.is_stored_requiring_owned(&param.name, &param.type_, &live, registry);
+            // storing a Copy value copies it (SPEC-OWN-004)
+            self.is_mutated(&param.name, &live, registry, Some(&param.type_)) && (self.is_copy_type(&param.type_) || !stored())
+        };
+        func.parameters.iter().filter(|p| ask(p)).filter(written).map(|p| p.name.clone()).collect()
+    }
 }
