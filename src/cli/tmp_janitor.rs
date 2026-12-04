@@ -33,7 +33,10 @@ pub fn pid_alive(pid: u32) -> bool {
 
 /// Pure decision: should `name`, last modified `age` ago, be removed?
 pub fn is_candidate(name: &str, age: Duration, older_than: Duration, alive: &dyn Fn(u32) -> bool) -> bool {
-    name.starts_with("wj-") && age > older_than && !pid_candidates(name).into_iter().any(alive)
+    name.starts_with("wj-")
+        && name != crate::embedded_assets::SHARED_CACHE_DIR
+        && age > older_than
+        && !pid_candidates(name).into_iter().any(alive)
 }
 
 /// Scan `temp` for removable `wj-*` directories.
@@ -115,6 +118,10 @@ mod tests {
         assert!(!is_candidate("wj-x-4242-a", 7 * H, 6 * H, &live), "owner alive");
         assert!(!is_candidate("other-1000", 7 * H, 6 * H, &dead), "wrong prefix");
         assert!(is_candidate("wj-nopid", 7 * H, 6 * H, &dead));
+        assert!(
+            !is_candidate(crate::embedded_assets::SHARED_CACHE_DIR, 7 * H, 6 * H, &dead),
+            "the shared embedded cache is read by every wj process, never scratch"
+        );
     }
 
     #[test]
