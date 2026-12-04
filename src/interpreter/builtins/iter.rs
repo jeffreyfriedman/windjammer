@@ -290,15 +290,20 @@ fn register_consumers(r: &mut Registry) {
     });
 }
 
+/// `Iterator::min` / `max`: the elements must have `Ord` by their types' declarations, as the compiled bound
+/// `Self::Item: Ord` requires (see `option::require_order`); a user type's own `impl Ord` decides.
 fn extreme(it: &mut Interpreter, v: &Value, want: Ordering) -> R {
     let mut best: Option<Value> = None;
     for x in drain(it, v)? {
+        if let Err(t) = super::option::require_order(it, &x, false) {
+            return Err(semantic(format!("the trait bound `{t}: Ord` is not satisfied")));
+        }
         let better = match &best {
             None => true,
             // `min` keeps the first of equals, `max` the last (as Rust does)
             Some(b) => match want {
-                Ordering::Less => x.structural_cmp(b) == Ordering::Less,
-                _ => x.structural_cmp(b) != Ordering::Less,
+                Ordering::Less => super::option::ord_cmp(it, &x, b)? == Ordering::Less,
+                _ => super::option::ord_cmp(it, &x, b)? != Ordering::Less,
             },
         };
         if better {

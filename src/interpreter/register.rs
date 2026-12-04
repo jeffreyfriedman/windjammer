@@ -29,6 +29,25 @@ fn has_copy_derive(decl: &crate::parser::StructDecl<'static>) -> bool {
     })
 }
 
+/// The traits a struct lists in `@derive(..)` / `@auto(..)` (the same reading as the Rust backend's derive list).
+fn derived_traits(decl: &crate::parser::StructDecl<'static>) -> Vec<String> {
+    use crate::parser::{DecoratorKind, Expression};
+    fn walk(e: &Expression<'_>, out: &mut Vec<String>) {
+        match e {
+            Expression::Identifier { name, .. } => out.push(name.rsplit("::").next().unwrap_or(name).to_string()),
+            Expression::Tuple { elements, .. } => elements.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for d in decl.decorators.iter().filter(|d| d.is(DecoratorKind::Derive) || d.is(DecoratorKind::Auto)) {
+        for (_, v) in &d.arguments {
+            walk(v, &mut out);
+        }
+    }
+    out
+}
+
 impl Interpreter {
     pub(crate) fn func_from_decl(
         &self,
@@ -134,6 +153,9 @@ impl Interpreter {
                     };
                     let allow_unknown = crate::parser::json_allows_unknown(&decl.decorators);
                     let key = self.declared_type_key(module, &decl.name);
+                    for tr in derived_traits(decl) {
+                        self.declared_traits.insert((key.clone(), tr));
+                    }
                     self.structs.insert(
                         key.clone(),
                         StructDef {
@@ -204,6 +226,7 @@ impl Interpreter {
                     }
                     if let Some(tr) = &block.trait_name {
                         self.trait_impls.push((ty.clone(), base_type_name(tr)));
+                        self.declared_traits.insert((ty.clone(), base_type_name(tr)));
                     }
                 }
                 Item::Const { name, value, type_, .. } | Item::Static { name, value, type_, .. } => {
