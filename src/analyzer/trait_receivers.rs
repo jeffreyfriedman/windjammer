@@ -111,7 +111,8 @@ impl<'ast> Analyzer<'ast> {
         }
         let direct = match ty {
             Type::Reference(inner) | Type::MutableReference(inner) => return self.bound_traits(inner),
-            Type::Parameterized(name, args) if name == "Box" && args.len() == 1 => return self.bound_traits(&args[0]),
+            // a pointer to a trait object (`Box<dyn T>`): the object's traits
+            Type::Parameterized(_, args) if matches!(args.as_slice(), [Type::TraitObject(_)]) => return self.bound_traits(&args[0]),
             Type::ImplTrait(list) | Type::TraitObject(list) => named(list),
             Type::Generic(name) | Type::Custom(name) => self.type_bounds.get(name).cloned().unwrap_or_default(),
             _ => return Vec::new(),

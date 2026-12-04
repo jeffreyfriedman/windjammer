@@ -583,8 +583,9 @@ impl<'ast> Analyzer<'ast> {
             let Some(func_name) = func_name else {
                 continue;
             };
-            // `Trait::method(x, ..)` is `x.method(..)`: argument 0 is the receiver
-            let method = Self::lookup_call_signature(registry, &func_name).filter(|sig| sig.has_self_receiver && arguments.len() == sig.param_ownership.len());
+            // `Trait::method(x, ..)` is `x.method(..)`: argument 0 is the receiver. A bare `f(x)` is a free function.
+            let path = func_name.contains("::").then(|| Self::lookup_call_signature(registry, &func_name)).flatten();
+            let method = path.filter(|sig| sig.has_self_receiver && arguments.len() == sig.param_ownership.len());
             if let Some(sig) = method {
                 if sig.param_ownership[i] == OwnershipMode::MutBorrowed {
                     return true;
