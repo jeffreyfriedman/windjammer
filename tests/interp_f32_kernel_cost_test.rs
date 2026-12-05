@@ -11,6 +11,9 @@
 //! The two checks are mutation-checked here: with the lowering turned off (`WJ_FOR_MUT_LOWER=0`) the twin check must
 //! fail, and a planted kernel whose per-frame work grows with the frame count must fail the growth check.
 
+#[path = "common/mutant.rs"]
+mod mutant;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -76,31 +79,6 @@ fn integrate(v: Vec<Entity>, dt: f32) {
 }
 ";
 
-/// A planted kernel whose per-frame work grows with the frame number (the growth check's mutant).
-const INTEGRATE_GROWING: &str = "
-fn integrate(v: Vec<Entity>, dt: f32) {
-    for p in mut v {
-        p.pos.x += p.vel.x * dt
-        p.pos.y += p.vel.y * dt
-    }
-}
-
-fn grow(w: Vec<f32>) -> f32 {
-    w.push(1.0)
-    let mut s: f32 = 0.0
-    let mut r = 0
-    while r < 256 {
-        let mut i = 0
-        while i < w.len() {
-            s += w[i]
-            i += 1
-        }
-        r += 1
-    }
-    s
-}
-";
-
 const TAIL: &str = "
 fn bounce(v: Vec<Entity>) {
     let n = v.len()
@@ -128,18 +106,28 @@ fn bounce(v: Vec<Entity>) {
 }
 ";
 
+/// The frame loop. The growing variant (the growth check's mutant) runs the frame's work `1 + f / 10` times in frame
+/// `f`, the shape of a per-frame cost that grows with the frame count (a list that is appended to every frame and
+/// walked every frame). Its per-unit cost at LARGE over SMALL is the ratio of mean pass counts, (1 + 14.5) / (1 + 1) =
+/// 7.75x whatever share of the frame each function takes, so it fails MAX_GROWTH by more than 4x and a loaded machine or the warm-up
+/// paid at SMALL cannot hide it. (A side computation that grows, the earlier mutant, was too cheap next to the frame's
+/// work in machine code to show past x1.3: it measured how fast the side loop was, not whether the check sees growth.)
 fn main_fn(frames: u32, growing: bool) -> String {
-    let (decl, call) = if growing { ("    let mut w: Vec<f32> = Vec::new()\n    let mut g: f32 = 0.0\n", "        g += grow(w)\n") } else { ("", "") };
+    let passes = if growing { "f / 10" } else { "0" };
     format!(
         "
 fn main() {{
     let mut v = make({ENTITIES})
-{decl}    let t0 = time::now_unix_nano()
+    let t0 = time::now_unix_nano()
     let mut f = 0
     while f < {frames} {{
-        integrate(v, 0.1)
-        bounce(v)
-{call}        f += 1
+        let mut r = 0
+        while r <= {passes} {{
+            integrate(v, 0.1)
+            bounce(v)
+            r += 1
+        }}
+        f += 1
     }}
     eprintln(\"STEADY_NS ${{time::now_unix_nano() - t0}}\")
     let mut sx: f32 = 0.0
@@ -165,9 +153,8 @@ enum Kernel {
 
 fn program(k: Kernel, frames: u32) -> String {
     let integrate = match k {
-        Kernel::WritingLoop => INTEGRATE_FOR,
+        Kernel::WritingLoop | Kernel::Growing => INTEGRATE_FOR,
         Kernel::IndexLoop => INTEGRATE_WHILE,
-        Kernel::Growing => INTEGRATE_GROWING,
     };
     format!("{HEAD}{integrate}{TAIL}{}", main_fn(frames, k == Kernel::Growing))
 }
@@ -184,7 +171,8 @@ fn run_once(dir: &Path, k: Kernel, frames: u32, env: &[(&str, &str)]) -> Run {
     std::fs::write(&file, program(k, frames)).unwrap();
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint"]).arg(&file).current_dir(dir);
-    for v in ["WJ_JIT", "WJ_JIT_DEBUG", "WJ_JIT_LOOP_HOT", "WJ_FOR_MUT_LOWER", "WJ_JIT_INLINE_STEP", "WJ_JIT_MUTANT", "WJ_AGENT"] {
+    mutant::Arm::NONE.apply(&mut c);
+    for v in ["WJ_JIT", "WJ_JIT_DEBUG", "WJ_JIT_LOOP_HOT", "WJ_FOR_MUT_LOWER", "WJ_JIT_INLINE_STEP", "WJ_AGENT"] {
         c.env_remove(v);
     }
     for (k, v) in env {
