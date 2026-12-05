@@ -10,6 +10,14 @@ use crate::parser::{Expression, Type};
 
 use crate::analyzer::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS as ITERATOR_ONLY;
 
+/// The value type behind one reference (`&Option<T>` is read as `Option<T>`).
+fn peel_ref(ty: &Type) -> &Type {
+    match ty {
+        Type::Reference(t) | Type::MutableReference(t) => t,
+        other => other,
+    }
+}
+
 /// Collections whose `.iter()` yields the adapters' input.
 fn is_collection(ty: &Type) -> bool {
     match ty {
@@ -125,6 +133,37 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The one ownership decision for a payload default, read by `x.unwrap_or(d)` and by `x ?? d` alike: the
+    /// default is an owned payload, so the receiver must give an owned payload too. When the receiver may not be
+    /// moved, its value is read instead (a Copy option is copied, any other cloned; never `.as_ref()`, which makes
+    /// the result a reference: rustc E0308 against the owned default, E0507 on a move). The receiver may not be
+    /// moved when it is
+    /// - a field whose root is behind a reference (a borrowed parameter, a borrowed loop or match binding),
+    /// - a field of an owned binding that is read again after this statement (liveness), or
+    /// - a binding the function emits as a reference (`&Option<T>`, declared or inferred).
+    /// An owned binding that is not read again is moved as is. Returns whether the receiver was rewritten.
+    fn read_payload_default_receiver_by_value(&self, object: &Expression<'ast>, recv_ty: Option<&Type>, obj_str: &mut String) -> bool {
+        let Some(owned @ (Type::Option(payload) | Type::Result(payload, _))) = recv_ty.map(peel_ref) else { return false };
+        if matches!(payload.as_ref(), Type::Reference(_) | Type::MutableReference(_)) {
+            return false;
+        }
+        let behind_reference = match object {
+            Expression::FieldAccess { .. } => {
+                self.field_access_root_is_behind_reference(object) || self.field_root_read_again(object)
+            }
+            Expression::Identifier { name, .. } => {
+                matches!(recv_ty, Some(Type::Reference(_) | Type::MutableReference(_))) || self.binding_is_known_borrow(name)
+            }
+            _ => false,
+        };
+        if !behind_reference {
+            return false;
+        }
+        let base = obj_str.strip_suffix(".as_ref()").unwrap_or(obj_str.as_str()).to_string();
+        *obj_str = if self.is_type_copy(owned) || base.ends_with(".clone()") { base } else { format!("{base}.clone()") };
+        true
+    }
+
     /// Does the std declaration make `recv.method(d)` the payload default of an `Option<T>`/`Result<T, E>`: one parameter and a
     /// result of the payload type `T`? `lazy` asks for a default given as a function returning `T` (`unwrap_or_else`), otherwise
     /// the default is a `T` itself (`unwrap_or`). Decided by the declared signature, never by the method's name.
@@ -170,16 +209,13 @@ impl<'ast> CodeGenerator<'ast> {
         {
             args[0].replace_range(..2, "|_|");
         }
-        // `r.f ?? d` (`unwrap_or_else(|| d)`) consumes the field place as `unwrap_or` does: a field of an owned
-        // binding that is read again (the field, or the whole binding) is copied first.
-        if args.len() == 1 && self.declares_payload_default(recv_ty, method, true) {
-            if let (Expression::FieldAccess { .. }, Some(Type::Option(inner) | Type::Result(inner, _))) = (object, recv_ty) {
-                if !matches!(inner.as_ref(), Type::Reference(_)) && self.field_root_read_again(object) {
-                    let base = obj_str.strip_suffix(".as_ref()").unwrap_or(obj_str.as_str()).to_string();
-                    *obj_str = if self.is_type_copy(inner) || base.ends_with(".clone()") { base } else { format!("{base}.clone()") };
-                }
+        // `x ?? d` desugars to `unwrap_or_else(|| d)` (or `unwrap_or(d)`): both read the receiver by the one
+        // decision below, so `??` emits what `unwrap_or` emits in the same position.
+        let lazy = args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, true);
+        if lazy || (args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, false)) {
+            if self.read_payload_default_receiver_by_value(object, recv_ty, obj_str) || lazy {
+                return;
             }
-            return;
         }
         // `it.next()` on a synthetic `Vec<&T>` iterator type is `Option<&T>`.
         let derived = match object {
@@ -195,19 +231,6 @@ impl<'ast> CodeGenerator<'ast> {
         };
         if args.len() != 1 || !self.declares_payload_default(recv_ty.or(derived.as_ref()), method, false) {
             return;
-        }
-        // `r.name.unwrap_or(d)` with `r` behind a reference: the value of the field is read, never moved out of
-        // the borrow. A Copy option (`Option<bool>`) is copied; any other is cloned, so the result has the
-        // field's owned type, as the default does (rustc E0308 on `.as_ref().unwrap_or(String)`, E0507 on a move).
-        if let (Expression::FieldAccess { .. }, Some(Type::Option(inner))) = (object, recv_ty) {
-            if !matches!(inner.as_ref(), Type::Reference(_))
-                && (self.field_access_root_is_behind_reference(object) || self.field_root_read_again(object))
-            {
-                let base = obj_str.strip_suffix(".as_ref()").unwrap_or(obj_str.as_str()).to_string();
-                let copy = self.is_type_copy(inner);
-                *obj_str = if copy || base.ends_with(".clone()") { base } else { format!("{base}.clone()") };
-                return;
-            }
         }
         let Some(Type::Option(inner)) = recv_ty.or(derived.as_ref()) else { return };
         let Type::Reference(pointee) = inner.as_ref() else { return };
