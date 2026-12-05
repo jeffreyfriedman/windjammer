@@ -95,14 +95,16 @@ fn the_for_mut_lower_switch_reaches_the_test_interpreter() {
 }
 
 #[test]
-fn the_switches_are_off_by_default() {
-    for src in [STEP, FORMUT] {
-        let d = project(src);
-        let r = wj_test(d.path(), &["--jit-debug"], &[], Arm::NONE);
-        assert!(passed(&r), "{}\n{}", r.out, r.err);
-        assert_eq!(counter(&r.err, "stepinline"), 0, "{}", r.err);
-        assert_eq!(counter(&r.err, "forwbdirect"), 0, "{}", r.err);
-    }
+fn the_inline_switch_is_off_and_the_lowering_on_by_default() {
+    let d = project(STEP);
+    let r = wj_test(d.path(), &["--jit-debug"], &[], Arm::NONE);
+    assert!(passed(&r), "{}\n{}", r.out, r.err);
+    assert_eq!(counter(&r.err, "stepinline"), 0, "{}", r.err);
+    let d = project(FORMUT);
+    let r = wj_test(d.path(), &["--jit-debug"], &[], Arm::NONE);
+    assert!(passed(&r), "{}\n{}", r.out, r.err);
+    assert_eq!(counter(&r.err, "stepinline"), 0, "{}", r.err);
+    assert!(counter(&r.err, "forwbdirect") > 0, "the writing loop was not lowered by default:\n{}", r.err);
 }
 
 #[test]

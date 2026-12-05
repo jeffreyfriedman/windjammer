@@ -1,6 +1,6 @@
 //! Writing loops as index loops (stage 1 of docs/design/interp-for-in-mut.md; soundness note
-//! docs/design/interp-soundness/for-mut-lower.md). Off by default: `wj run --for-mut-lower` or `WJ_FOR_MUT_LOWER=1`
-//! turns it on (resolved engine only; the walker keeps the write-back loop, which is the oracle).
+//! docs/design/interp-soundness/for-mut-lower.md). On by default: `WJ_FOR_MUT_LOWER=0`
+//! turns it off (resolved engine only; the walker keeps the write-back loop, which is the oracle).
 //!
 //! A loop `for p in mut v { body }` whose body passes the scan below is compiled as
 //!

@@ -196,7 +196,7 @@ pub struct Interpreter {
     /// Report machine-code loop decisions on stderr (`WJ_JIT_DEBUG`).
     pub(crate) jit_debug: bool,
     /// Run a writing loop whose body uses its variable only through field paths as an index loop
-    /// (`--for-mut-lower` / `WJ_FOR_MUT_LOWER`; off by default; `resolved/formut.rs`).
+    /// (`--for-mut-lower` / `WJ_FOR_MUT_LOWER`; on by default, `WJ_FOR_MUT_LOWER=0` turns it off; `resolved/formut.rs`).
     pub(crate) for_mut_lower: bool,
     /// The lowered form of each accepted writing loop, by statement address (built once; `resolved/formut.rs`).
     pub(crate) for_mut_lowered: std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
@@ -365,7 +365,7 @@ impl Interpreter {
             osr_regs: Vec::new(),
             jit_loop_hot: 256,
             jit_debug: false,
-            for_mut_lower: false,
+            for_mut_lower: true,
             for_mut_lowered: std::collections::HashMap::new(),
             jit_mutant: None,
             jit_inline_step: false,

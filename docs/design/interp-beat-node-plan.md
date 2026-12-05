@@ -265,7 +265,7 @@ The 100x ratio is the real gap. There is no size effect to remove; the per-unit 
   (`Value::clone`, `drop_glue`, `StructVal` `clone_from_ref_in`), and allocates (`malloc`/`free` about 20% of
   samples). `bounce`, a `while` over nested row views (`nestview`), is about 7%. The index-loop form of that loop
   already exists (stage 1 of [interp-for-in-mut.md](interp-for-in-mut.md), soundness note
-  [for-mut-lower.md](interp-soundness/for-mut-lower.md)), but it is **off by default** (`--for-mut-lower`). With it
+  [for-mut-lower.md](interp-soundness/for-mut-lower.md)), but on rc.5 it is **off by default** (`--for-mut-lower`). With it
   on, `forwbdirect` fires 50 times at 1x, the loop compiles to machine code over nested rows, and outputs are
   identical. Loaded-Mac steady times, three runs each, default -> switch on: 1x 54-84 -> 9-17 ms, 10x 1.0-1.4 s ->
   54-83 ms, 100x 4.0-5.2 s -> 0.27-0.44 s (indicative only; the PC measures).
