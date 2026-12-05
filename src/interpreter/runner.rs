@@ -37,7 +37,7 @@ pub struct JitSwitches {
 /// The switches as a command line without them sets them (the writing-loop lowering is on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false }
     }
 }
 
