@@ -72,6 +72,22 @@ impl Interpreter {
         }
     }
 
+    /// The crate name of the package `module` belongs to: the program's own library name or a dependency's.
+    pub(crate) fn crate_name_of(&self, module: usize) -> Option<String> {
+        match self.crate_root_module(module) {
+            0 => self.root_crate.clone(),
+            r => Some(self.modules[r].name.clone()),
+        }
+    }
+
+    /// An external path as the crate host keys it: `crate::x::f` in a module of package `hy` is `hy::x::f`.
+    pub(crate) fn external_path(&self, module: usize, segs: &[String]) -> String {
+        match (segs.first().map(String::as_str), self.crate_name_of(module)) {
+            (Some("crate"), Some(name)) if segs.len() > 1 => format!("{name}::{}", segs[1..].join("::")),
+            _ => segs.join("::"),
+        }
+    }
+
     pub(crate) fn resolve_in(&mut self, module: usize, segs: &[&str]) -> R<Option<Resolved>> {
         if let Some(r) = self.resolve_in_module(module, segs)? {
             return Ok(Some(r));
@@ -183,6 +199,10 @@ impl Interpreter {
             if let Some(&root) = self.modules[0].children.get(&first) {
                 return self.resolve_in(root, &rest);
             }
+        }
+        // the program's own library name, from a module of the program (not of a dependency)
+        if self.own_crate.as_deref() == Some(first.as_str()) && self.crate_root_module(module) == 0 {
+            return self.resolve_in(0, &rest);
         }
         let is_type = self.structs.contains_key(&first)
             || self.enums.contains_key(&first)
@@ -460,6 +480,15 @@ impl Interpreter {
                 if self.crate_host.is_some() && self.is_crate_fn(name) {
                     let args = self.eval_crate_args(name, arguments)?;
                     return self.call_crate_fn(name, args); // `strsim::levenshtein(..)` with no `use`
+                }
+                if self.crate_host.is_some() && segs[0] == "crate" {
+                    // `crate::trace_ffi::frame_count()`: a Rust module of this package's own crate
+                    let owned: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
+                    let path = self.external_path(module, &owned);
+                    if self.is_crate_fn(&path) {
+                        let args = self.eval_crate_args(&path, arguments)?;
+                        return self.call_crate_fn(&path, args);
+                    }
                 }
                 if let Some(r) = self.call_trait_path(&segs, arguments) {
                     return r;
@@ -795,6 +824,10 @@ impl Interpreter {
             _ => f,
         };
         if f.is_extern {
+            // a package's own `ffi` code, served by the crate host (docs/design/interp-package-rust-half.md)
+            if let Some(path) = self.crate_host.as_ref().and_then(|h| h.extern_path(&f.name)) {
+                return self.call_crate_fn(&path, args);
+            }
             if !self.has_host_fn(&f.name) {
                 return self.call_c_library(f, args);
             }

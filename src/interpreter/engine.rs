@@ -308,6 +308,10 @@ pub struct Interpreter {
     /// `(module, address of the `use` statement)` -> the module that adds that function-body import.
     /// Names of the dependency crates mounted as top-level modules (reachable by name from any module; package attribution for grants).
     pub(crate) dep_crates: Tracked<HashSet<String>>,
+    /// The program's own library name (`app::money::cents` in a test of `app` names `crate::money::cents`).
+    pub(crate) own_crate: Option<String>,
+    /// The library name of the program's package even when a module of the program takes it (`external_path`).
+    pub(crate) root_crate: Option<String>,
     pub(crate) body_use_modules: HashMap<(usize, usize), usize>,
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
@@ -429,6 +433,8 @@ impl Interpreter {
             expected: None,
             missing_modules: HashSet::new(),
             dep_crates: Default::default(),
+            own_crate: None,
+            root_crate: None,
             body_use_modules: HashMap::new(),
             project_loading: false,
             host: None,
