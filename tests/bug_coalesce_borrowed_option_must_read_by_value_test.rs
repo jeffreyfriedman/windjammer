@@ -10,8 +10,8 @@
     feature = "codegen_tests",
 ))]
 
-//! ADR-0018 `x ?? d` on an `Option` that may not be moved (a field behind a borrowed parameter or binding, a
-//! `&Option` parameter) reads the receiver by value exactly as `x.unwrap_or(d)` does. `??` desugars to
+//! ADR-0018 `x ?? d` on an `Option` that may not be moved (a field behind a borrowed parameter or binding, an
+//! `Option` binding a loop borrows) reads the receiver by value exactly as `x.unwrap_or(d)` does. `??` desugars to
 //! `unwrap_or_else(|| d)`; lowering that through `.as_ref()` gave `&T` against an owned default (rustc E0308)
 //! or moved out of the borrow (E0507), so `wj fix` (which rewrites `unwrap_or` to `??`) broke programs that
 //! compiled.
@@ -110,26 +110,32 @@ fn main() {
 "#,
     ),
     (
-        "declared &Option parameter",
-        r#"fn size_ref(o: &Option<Vec<string>>) -> int {
-    let d = o.unwrap_or(["d", "e"])
-    d.len()
+        "Option binding borrowed by a for loop",
+        r#"fn total(opts: Vec<Option<Vec<string>>>) -> int {
+    let mut t = 0
+    for o in opts {
+        let d = o.unwrap_or(["d", "e"])
+        t = t + d.len()
+    }
+    t + opts.len()
 }
 fn main() {
-    let o: Option<Vec<string>> = None
-    let p: Option<Vec<string>> = Some(["a"])
-    println("${size_ref(&o)} ${size_ref(&p)} ${o.is_none()}")
+    println("${total([None, Some(["a"])])}")
 }
 "#,
     ),
     (
-        "declared &Option parameter with a Copy payload",
-        r#"fn or_minus(o: &Option<int>) -> int {
-    o.unwrap_or(-1)
+        "Option binding with a Copy payload borrowed by a for loop",
+        r#"fn sum(opts: Vec<Option<int>>) -> int {
+    let mut t = 0
+    for o in opts {
+        let v = o.unwrap_or(-1)
+        t = t + v
+    }
+    t + opts.len()
 }
 fn main() {
-    let o: Option<int> = None
-    println("${or_minus(&o)} ${or_minus(&Some(7))}")
+    println("${sum([None, Some(7)])}")
 }
 "#,
     ),

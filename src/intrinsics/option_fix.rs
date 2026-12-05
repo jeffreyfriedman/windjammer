@@ -3,7 +3,7 @@
 //! * `Option<T>` in a type -> `T?` (only when the rewrite cannot change how the type parses).
 //! * `recv.unwrap_or(d)` -> `recv ?? d` when `d` has no effects (no calls), and `recv.unwrap_or_else(|| e)` ->
 //!   `recv ?? e`, both only when the whole call is a complete operand (`let x = ..`, an argument, `return ..`,
-//!   a match-arm value), because `??` binds looser than arithmetic.
+//!   a match-arm value, a block's first value or a statement on its own line), because `??` binds looser than arithmetic.
 //! * `.unwrap()` is never rewritten: panicking and propagating differ, and `wj fix` never changes semantics.
 //!
 //! Idempotent: a second run finds nothing. The caller (`cli::fix`) keeps a file only if it parses before and after.
@@ -190,6 +190,18 @@ fn blocks_coalesce_rhs(t: &Token) -> bool {
     )
 }
 
+/// The chain at `s` begins a statement: the previous token ends one (`}`, a name, a literal, a closing bracket) on an
+/// earlier line, e.g. a block tail left after `wj fix` drops a trailing `return`. A previous token that continues an
+/// expression (an operator) never qualifies: `a +\n b.unwrap_or(c)` as `a + b ?? c` would group as `(a + b) ?? c`.
+fn starts_statement(toks: &[Tok], s: usize) -> bool {
+    let prev = &toks[s - 1];
+    prev.line < toks[s].line
+        && matches!(
+            prev.t,
+            Token::RBrace | Token::RParen | Token::RBracket | Token::Ident(_) | Token::IntLiteral(_) | Token::FloatLiteral(_) | Token::StringLiteral(_)
+        )
+}
+
 fn unwrap_defaults(src: &str, toks: &[Tok], edits: &mut Vec<Edit>) {
     let mut i = 1;
     while i + 2 < toks.len() {
@@ -214,9 +226,10 @@ fn unwrap_defaults(src: &str, toks: &[Tok], edits: &mut Vec<Edit>) {
             }
             arg = &arg[1..];
         }
-        let delim_ok = chain_start(toks, i)
-            .filter(|&s| s > 0)
-            .is_some_and(|s| matches!(toks[s - 1].t, Token::Assign | Token::LParen | Token::LBracket | Token::Comma | Token::Return | Token::FatArrow));
+        let delim_ok = chain_start(toks, i).filter(|&s| s > 0).is_some_and(|s| {
+            matches!(toks[s - 1].t, Token::Assign | Token::LParen | Token::LBracket | Token::Comma | Token::Return | Token::FatArrow | Token::LBrace)
+                || starts_statement(toks, s)
+        });
         let next = toks.get(close + 1);
         let next_ok = match next {
             None => true,
@@ -324,6 +337,19 @@ mod tests {
         assert_eq!(fx("let n = a.unwrap_or(next())"), "let n = a.unwrap_or(next())");
         assert_eq!(fx("let n = a.unwrap_or(0) > 3"), "let n = a.unwrap_or(0) > 3");
         assert_eq!(fx("let n = a.unwrap()"), "let n = a.unwrap()");
+    }
+
+    #[test]
+    fn unwrap_or_at_statement_start_is_a_whole_operand() {
+        // a block tail (what is left once a trailing `return` is dropped) and a block's first value
+        assert_eq!(fx("fn f(n: N) -> V {\n    if n.p.is_none() {\n        return []\n    }\n    n.p.unwrap_or([])\n}"), "fn f(n: N) -> V {\n    if n.p.is_none() {\n        return []\n    }\n    n.p ?? []\n}");
+        assert_eq!(fx("fn f(a: A) -> int {\n    g(a)\n    a.unwrap_or(0)\n}"), "fn f(a: A) -> int {\n    g(a)\n    a ?? 0\n}");
+        assert_eq!(fx("fn f(a: A) -> int { a.unwrap_or(0) }"), "fn f(a: A) -> int { a ?? 0 }");
+        // a line continuing an expression is not a statement start: `x +\n a ?? 0` groups as `(x + a) ?? 0`
+        assert_eq!(fx("let n = x +\n    a.unwrap_or(0)"), "let n = x +\n    a.unwrap_or(0)");
+        assert_eq!(fx("let n = x ==\n    a.unwrap_or(0)"), "let n = x ==\n    a.unwrap_or(0)");
+        // a statement start still needs a whole operand
+        assert_eq!(fx("fn f(a: A) -> int {\n    g(a)\n    a.unwrap_or(0) + 1\n}"), "fn f(a: A) -> int {\n    g(a)\n    a.unwrap_or(0) + 1\n}");
     }
 
     #[test]
