@@ -4,7 +4,7 @@ last_verified: c29708d19
 ---
 # Soundness: a writing loop as an index loop (stage 1 of [interp-for-in-mut.md](../interp-for-in-mut.md))
 
-With `wj run --for-mut-lower` (or `WJ_FOR_MUT_LOWER=1`; off by default) the resolved engine compiles some writing
+By default (`wj run --for-mut-lower`; `WJ_FOR_MUT_LOWER=0` turns it off) the resolved engine compiles some writing
 loops `for p in mut v` (ADR-0049) as
 
 ```text
