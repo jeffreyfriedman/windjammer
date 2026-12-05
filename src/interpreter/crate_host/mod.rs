@@ -42,11 +42,14 @@ pub struct CrateHost {
     release: handle::ReleaseQueue,
     /// `crate::Type` -> the interpreter's name of the type (`Type`), interned once per host.
     type_names: HashMap<String, &'static str>,
+    /// `extern fn` name -> host path, for externs a package's `ffi` code provides.
+    externs: HashMap<String, String>,
 }
 
 impl CrateHost {
     pub fn new(exe: PathBuf, key: String, sigs: Vec<CrateFnSig>) -> CrateHost {
-        let mut crates: Vec<String> = sigs.iter().map(|s| s.krate.clone()).collect();
+        // a package's own Rust half is reached through its `.wj` code, never as a crate a path names
+        let mut crates: Vec<String> = sigs.iter().filter(|s| s.call.is_none()).map(|s| s.krate.clone()).collect();
         crates.sort();
         crates.dedup();
         let type_names = gen::handle_types(&sigs)
@@ -56,7 +59,13 @@ impl CrateHost {
                 (q, short)
             })
             .collect();
+        let externs = sigs
+            .iter()
+            .filter(|s| s.call.is_some())
+            .filter_map(|s| Some((s.name.strip_prefix("extern::")?.to_string(), s.path())))
+            .collect();
         CrateHost {
+            externs,
             sigs: sigs.into_iter().map(|s| (s.path(), s)).collect(),
             crates,
             process: RefCell::new(process::HostProcess::new(exe, key)),
@@ -74,6 +83,11 @@ impl CrateHost {
 
     pub fn serves(&self, path: &str) -> bool {
         self.sigs.contains_key(path)
+    }
+
+    /// The host path of the `extern fn` named `name`, when a package's `ffi` code provides it (`<crate>::extern::<name>`).
+    pub fn extern_path(&self, name: &str) -> Option<String> {
+        self.externs.get(name).cloned()
     }
 
     pub fn serves_crate(&self, name: &str) -> bool {
@@ -110,7 +124,7 @@ fn fail(kind: ErrorKind, msg: String) -> Ctl {
 /// `ffi(<crate>)`. The static effect pass (`CrateEffects::uses`) must say the same; `tests` below hold the two together.
 pub(crate) fn gate_requests(sig: &CrateFnSig) -> Vec<(EffectKind, Option<String>)> {
     match &sig.effects {
-        None => vec![(EffectKind::Ffi, Some(sig.krate.clone()))],
+        None => vec![(EffectKind::Ffi, Some(sig.ffi.clone().unwrap_or_else(|| sig.krate.clone())))],
         Some(ks) => ks.iter().map(|k| (k.clone(), None)).collect(),
     }
 }

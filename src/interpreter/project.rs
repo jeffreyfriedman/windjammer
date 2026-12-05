@@ -166,7 +166,10 @@ impl Interpreter {
             .map(|f| crate::resolve::ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program))
             .collect();
         let dep_names: Vec<String> = crate_paths.iter().filter_map(|p| p.first().cloned()).collect();
-        let resolved = crate::resolve::resolve_program_with_crates(&inputs, &dep_names);
+        self.root_crate = self.own_crate.clone();
+        let own = self.own_crate.clone().filter(|n| !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n)));
+        self.own_crate = own.clone();
+        let resolved = crate::resolve::resolve_program_named(&inputs, &dep_names, own.as_deref());
         self.reject_shadowed_type_names(&resolved)?;
         let module_ids = self.module_ids(&resolved.collected);
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
@@ -182,7 +185,7 @@ impl Interpreter {
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let c_sigs = super::host_bridge::extern_signatures(&progs).unwrap_or_default();
         let bridged = |name: &str| {
-            self.has_host_fn(name) || c_sigs.iter().find(|s| s.name == name).is_some_and(super::c_library::callable)
+            self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || c_sigs.iter().find(|s| s.name == name).is_some_and(super::c_library::callable)
         };
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
@@ -299,7 +302,7 @@ impl Interpreter {
                             Some(i) => Some(i),
                             None if pick.is_some() => None,
                             None => found.iter().find_map(|f| match f {
-                                Found::External(p) => Some(Import::Std(p.join("::"))),
+                                Found::External(p) => Some(Import::Std(self.external_path(m, p))),
                                 _ => None,
                             }),
                         };

@@ -23,6 +23,7 @@ pub mod explain_ownership;
 pub mod fix;
 pub mod fmt;
 pub mod crate_host_build;
+pub mod crate_host_pkg;
 pub mod host_build;
 pub mod lint;
 pub mod optimize;
