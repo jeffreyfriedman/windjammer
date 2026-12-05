@@ -149,6 +149,8 @@ impl Lo<'_, '_> {
         // evaluates expression arguments inside the callee's frame, after the other parameters are bound)
         let late_scope = self.it.mutant("inlargscope");
         let caller_vars = self.vars.len();
+        // every variable from here to the call's end is the callee's: its definitions get shadow stores (`shadow.rs`)
+        self.callee_first = Some(caller_vars);
         let mut bound = Vec::new();
         let mut late = Vec::new();
         let mut outs = Vec::new();
@@ -161,7 +163,10 @@ impl Lo<'_, '_> {
                     continue;
                 }
                 Arg::Scalar(a, _) => {
-                    let Some(x) = self.coerce_param(a, ty) else { return Some(None) };
+                    let Some(x) = self.coerce_param(a, ty) else {
+                        self.callee_first = None;
+                        return Some(None);
+                    };
                     let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
                     self.def(id, x.v);
                     Bind::Var(id)
@@ -208,6 +213,7 @@ impl Lo<'_, '_> {
             self.pop_scope();
         }
         self.frames.pop();
+        self.callee_first = None;
         // the join of the callee's `return`s and the end of its body: the caller's variables and the frame variables
         // of place arguments (the copy-out below reads them) must arrive with one type on every edge (the `if` join
         // rule); the callee's others are dead here
@@ -323,7 +329,7 @@ impl Lo<'_, '_> {
         if let Some(l) = path.last_mut() {
             l.idx += 1;
         }
-        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: true });
+        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: true, callee: None });
         let pid = self.exits.len() - 1;
         let d = self.b.use_var(dirty);
         let (bad, ok) = (self.b.create_block(), self.b.create_block());

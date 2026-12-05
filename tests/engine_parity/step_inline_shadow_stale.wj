@@ -1,0 +1,30 @@
+// Shadow stores, condition 2: no stale value. `v` is defined on one branch or the other, a different one each step;
+// a missing store on either branch leaves the previous step's value (or the other call's) in the buffer. Two inlined
+// calls of the same callee in one loop body.
+fn pick(xs: Vec<int>, s: int) {
+    let mut v = -1
+    if s % 2 == 0 {
+        v = s * 7
+    } else {
+        v = s + 100
+    }
+    let mut r = 0
+    while r < 2 {
+        xs.push(r)
+        xs[0] = xs[0] + xs[xs.len() - 1]
+        r += 1
+    }
+    xs[1] = xs[1] + v
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0]
+    let mut ys: Vec<int> = [0, 0]
+    let mut s = 0
+    while s < 30 {
+        pick(xs, s)
+        pick(ys, s + 1)
+        s += 1
+    }
+    println("${xs[0]} ${xs[1]} ${ys[0]} ${ys[1]} ${xs.len()} ${ys.len()}")
+}

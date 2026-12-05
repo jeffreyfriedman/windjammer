@@ -1,0 +1,45 @@
+// Shadow stores in pass B: the callee's row loop over `bs` is versioned, so pass B lowers the inlined call, and the
+// machine code leaves inside the call (the pushes in the second loop). `v` is assigned on a branch, so the exit needs
+// the store of its assigned value, which pass B keeps.
+struct B {
+    x: f64,
+    y: f64,
+}
+
+fn step(bs: Vec<B>, xs: Vec<int>, s: int) {
+    let mut v = -1
+    if s % 2 == 0 {
+        v = s * 7
+    } else {
+        v = s + 100
+    }
+    let n = bs.len()
+    let mut i = 0
+    while i < n {
+        bs[i].x = bs[i].x + bs[i].y
+        i += 1
+    }
+    let mut r = 0
+    while r < 2 {
+        xs.push(r)
+        xs[0] = xs[0] + xs[xs.len() - 1]
+        r += 1
+    }
+    xs[0] = xs[0] + v
+}
+
+fn main() {
+    let mut bs: Vec<B> = []
+    let mut k = 0
+    while k < 4 {
+        bs.push(B { x: k as f64, y: 0.5 })
+        k += 1
+    }
+    let mut xs: Vec<int> = [0]
+    let mut s = 0
+    while s < 30 {
+        step(bs, xs, s)
+        println("${xs[0]} ${xs.len()}")
+        s += 1
+    }
+}

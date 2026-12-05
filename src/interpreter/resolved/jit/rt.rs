@@ -49,6 +49,8 @@ pub(crate) struct Ctx {
     /// Versioned loops entered through their fast copy / their slow copy (added to `FastHits::hoisted` / `hoistfail`).
     pub(crate) hoisted: i64,
     pub(crate) hoistfail: i64,
+    /// Slow-copy entries because a bounds fact failed at the preheader (`bounds_elide.rs`; added to `FastHits::boundsslow`).
+    pub(crate) bounds_slow: i64,
     /// Whether the last `map_get` found its key (read by machine code after the call).
     pub(crate) found: i64,
     /// Map lookups / inserts the lean helpers served (added to `FastHits::mapleanget` / `mapleanins` when the unit leaves).
@@ -76,7 +78,7 @@ pub(crate) struct Ctx {
 impl Ctx {
     pub(crate) fn new(it: *mut Interpreter, base: usize, plan: *const super::lower::Plan, reg: *const crate::interpreter::resolved::osr::Reg) -> Ctx {
         let (rows, row_tbls) = (Default::default(), Default::default());
-        Ctx { it, base, fail: 0, plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, row_hits: 0, hoisted: 0, hoistfail: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
+        Ctx { it, base, fail: 0, plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, row_hits: 0, hoisted: 0, hoistfail: 0, bounds_slow: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
     }
 
     /// Write the pending length of an armed inline push into the vector (idempotent). Called before EVERY helper
@@ -130,6 +132,7 @@ pub(crate) const ROW_AT: i32 = std::mem::offset_of!(Ctx, rows) as i32;
 pub(crate) const ROW_HITS: i32 = std::mem::offset_of!(Ctx, row_hits) as i32;
 pub(crate) const HOISTED: i32 = std::mem::offset_of!(Ctx, hoisted) as i32;
 pub(crate) const HOISTFAIL: i32 = std::mem::offset_of!(Ctx, hoistfail) as i32;
+pub(crate) const BOUNDS_SLOW: i32 = std::mem::offset_of!(Ctx, bounds_slow) as i32;
 /// Set in the element-type argument of `push` by a site that lowered an inline push (its unit flushes before calls).
 pub(crate) const ARM_PUSH: i64 = 1 << 20;
 pub(crate) const PK: i32 = std::mem::offset_of!(Ctx, pk) as i32;
@@ -1111,4 +1114,11 @@ unsafe fn with_cell_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut Value) -> Op
         }
         None => unsafe { with_slot(c, slot, |v| poke(v, f)) },
     }
+}
+
+/// The oracle of an elided bounds check found the index out of range (debug builds, `bounds_elide.rs`): the unit
+/// leaves with this error, so a wrong proof shows in the differential tests.
+pub(crate) unsafe extern "C" fn bounds_trap(c: *mut Ctx) -> i64 {
+    unsafe { (*c).raised = Some(crate::interpreter::error::semantic("internal: bounds: an elided row bounds check would have failed")) };
+    0
 }

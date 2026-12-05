@@ -27,18 +27,24 @@ pub struct JitSwitches {
     /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
     #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_inline_step: bool,
+
+    /// Interpreted runs (test switch; always on in debug builds): an exit inside an inlined step call checks the
+    /// callee's shadow stores against the exit's own values
+    #[arg(long, env = "WJ_JIT_SHADOW_CHECK", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_shadow_check: bool,
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
         // mutant `switchplumb` (debug builds): the test path forgets the two behaviour switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
+        it.jit_shadow_check = *jit_shadow_check;
     }
 }
 
@@ -83,6 +89,18 @@ fn host_env() -> Vec<(String, String)> {
     {
         std::env::vars().collect()
     }
+}
+
+/// `WJ_DEBUG_FRAME_LIMIT=N` (debug builds only; release builds ignore it): the main thread's recursion is limited to
+/// `N` nested calls instead of stack bytes (a task spawned by the program keeps its byte limit). The byte limit makes
+/// the failing call depend on frame sizes, so on the engine and build; a frame count makes it the same everywhere, which
+/// a test of where recursion stops needs (`tests/interpreter_jit_inline_step_test.rs`). Read from the run's snapshot of
+/// the environment, like `env::vars`.
+fn frame_limit(env: &[(String, String)]) -> Option<usize> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    env.iter().find(|(k, _)| k == "WJ_DEBUG_FRAME_LIMIT").and_then(|(_, v)| v.trim().parse().ok())
 }
 
 pub fn entry_file(path: &Path) -> Result<PathBuf, String> {
@@ -282,6 +300,9 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("interp-new");
         it.set_env_snapshot(host_env()); // host input, like `args`
         it.guard_stack();
+        if let Some(n) = frame_limit(&it.env_snapshot) {
+            (it.stack_guard, it.max_depth) = (None, n);
+        }
         it.hash_seed = opts.hash_seed;
         it.set_sched_seed(opts.sched_seed);
         it.set_deterministic_time(opts.deterministic_time);

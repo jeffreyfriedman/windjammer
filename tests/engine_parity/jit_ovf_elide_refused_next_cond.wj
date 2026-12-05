@@ -1,0 +1,23 @@
+// The counter's `j + 1` in the loop's condition: at the head after the last increment `j` equals the bound, so the
+// check stays (`jit/ovf_elide.rs`, mutant `ovfnxtcond`) and fires: the walker's panic, location and locals. The loop
+// is nested in the unit's loop, so its exit continues in machine code (a unit loop's own exit resumes in the walker,
+// which evaluates the condition again).
+fn run() -> i64 {
+    let e: i64 = 9223372036854775807
+    let mut n = 0
+    let mut r = 0
+    while r < 1 {
+        let mut j: i64 = 9223372036854775805
+        while j + 1 > 0 && j < e {
+            n += 1
+            j += 1
+        }
+        r += 1
+    }
+    n
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}

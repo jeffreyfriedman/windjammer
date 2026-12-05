@@ -1,0 +1,220 @@
+// Bounds check elision (`jit/bounds_elide.rs`): `v[j]` in `while j < n { ...; j += 1 }` with `n` an immutable
+// `let n = v.len()`, at each counter width and start (E1), `v[r]` of the versioned loop's own counter hoisted to the
+// inner loop (E2), a store in a `k` loop (E4), the nbody shape (`let mut j = i + 1`), and a `continue` before the
+// increment. Every unit elides its checks and prints what the walker prints.
+struct P {
+    x: f64,
+    y: f64,
+}
+
+fn make(k: int) -> Vec<P> {
+    let mut v: Vec<P> = Vec::new()
+    let mut i = 0
+    let mut f = 0.5
+    while i < k {
+        v.push(P { x: f, y: f + 0.25 })
+        f += 1.0
+        i += 1
+    }
+    v
+}
+
+fn w_lit(k: int) -> f64 {
+    let v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j = 0
+            while j < n {
+                s += v[j].x * v[r].y
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn w_lit_from_r(k: int) -> f64 {
+    let v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j = r + 1
+            while j < n {
+                s += v[j].x * v[r].y
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn w_i64(k: int) -> f64 {
+    let v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j: i64 = 0
+            while j < n {
+                s += v[j].x * v[r].y
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn w_i32(k: int) -> f64 {
+    let v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j: i32 = 0
+            while j < n {
+                s += v[j].x * v[r].y
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn w_usize(k: int) -> f64 {
+    let v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j: usize = 0
+            while j < n {
+                s += v[j].x * v[r].y
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn w_u64(k: int) -> f64 {
+    let v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j: u64 = 0
+            while j < n {
+                s += v[j].x * v[r].y
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn store(k: int) -> f64 {
+    let mut v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut k = 0
+            while k < n {
+                v[k].y = v[k].y + 0.5
+                k += 1
+            }
+            s += v[r].y
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn nbody(k: int) -> f64 {
+    let mut v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut i = 0
+        while i < n {
+            let mut j = i + 1
+            while j < n {
+                let dx = v[i].x - v[j].x
+                s += dx * v[j].y + v[i].y
+                j += 1
+            }
+            i += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn cont(k: int) -> f64 {
+    let mut v = make(k)
+    let mut s = 0.0
+    let mut rep = 0
+    while rep < 3 {
+        let n = v.len()
+        let mut r = 0
+        while r < n {
+            let mut j = 0
+            let mut c = 0
+            while j < n && c < 20 {
+                c += 1
+                s += v[j].y
+                if c % 2 == 0 {
+                    continue
+                }
+                s += v[j].x
+                j += 1
+            }
+            r += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn main() {
+    println("lit ${w_lit(5)}")
+    println("lit_from_r ${w_lit_from_r(5)}")
+    println("i64 ${w_i64(5)}")
+    println("i32 ${w_i32(5)}")
+    println("usize ${w_usize(5)}")
+    println("u64 ${w_u64(5)}")
+    println("store ${store(4)}")
+    println("nbody ${nbody(5)}")
+    println("cont ${cont(5)}")
+}

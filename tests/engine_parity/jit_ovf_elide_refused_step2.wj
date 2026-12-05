@@ -1,0 +1,20 @@
+// A step of 2: the increment overflows although `j < e` held.
+// The overflow check stays (`jit/ovf_elide.rs`) and fires: the walker's panic, location and locals.
+fn run() -> i64 {
+    let mut j: i64 = 9223372036854775806
+    let e: i64 = 9223372036854775807
+    let mut n = 0
+    while j < e {
+        n += 1
+        if n > 5 {
+            break
+        }
+        j += 2
+    }
+    j
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}
