@@ -302,6 +302,9 @@ impl Interpreter {
                             Some(i) => Some(i),
                             None if pick.is_some() => None,
                             None => found.iter().find_map(|f| match f {
+                                // the resolver names the first module outside the program (`crate::trace_ffi`);
+                                // the binding is the whole written path (`crate::trace_ffi::frame_count`)
+                                Found::External(p) if p.len() < segs.len() && segs.starts_with(p) => Some(Import::Std(self.external_path(m, segs))),
                                 Found::External(p) => Some(Import::Std(self.external_path(m, p))),
                                 _ => None,
                             }),
