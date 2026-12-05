@@ -1,0 +1,27 @@
+// rust/wj_gpu.wji - draft ADR-0026 / ADR-0031 surface for the wj_gpu crate (rust/wj_gpu/).
+//
+// Handles are opaque crate values (wire tag 12). DRAFT: the Rust methods take `Handle` by value
+// (it is Copy) while the host shim passes an opaque `&T` parameter as `&a0`; reconcile on the build
+// slot (either `&Handle` parameters in the crate or a by-value surface form) before `wj rust-surface`
+// is compared with this file. See VERIFY.md, "Not done".
+
+pub struct Device {}
+pub struct Handle {}
+
+impl Device {
+    pub fn new_fake() -> Result<Device, string>
+    pub fn adapter_name(&self) -> string
+    pub fn live_resources(&self) -> u64
+
+    pub fn create_buffer(&mut self, kind: string, size: u64) -> Result<Handle, string>
+    pub fn write_buffer(&mut self, h: &Handle, offset: u64, data: &Vec<u8>) -> Result<(), string>
+    pub fn read_buffer(&mut self, h: &Handle, offset: u64, len: u64) -> Result<Vec<u8>, string>
+
+    pub fn create_texture(&mut self, width: u32, height: u32, mips: u32, format: string, render_target: bool) -> Result<Handle, string>
+    pub fn write_texture(&mut self, h: &Handle, mip: u32, data: &Vec<u8>) -> Result<(), string>
+    pub fn read_texture(&mut self, h: &Handle, mip: u32) -> Result<Vec<u8>, string>
+
+    pub fn create_shader(&mut self, wgsl: string) -> Result<Handle, string>
+    pub fn create_compute_pipeline(&mut self, shader: &Handle, entry: string) -> Result<Handle, string>
+    pub fn release(&mut self, h: &Handle) -> Result<(), string>
+}

@@ -4,6 +4,7 @@ members = [
     "crates/windjammer-lsp",
     "crates/windjammer-mcp",
     "crates/windjammer-runtime",
+    "crates/wj-gpu-runtime",
 ]
 
 [workspace.package]
