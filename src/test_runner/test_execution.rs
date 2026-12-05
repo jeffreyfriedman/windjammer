@@ -1218,17 +1218,7 @@ path = "lib.rs"
     // Path dependencies built earlier may name another `windjammer-runtime` directory: one runtime per graph. A graph
     // that reaches a generated manifest (the shared path-deps cache) uses the persistent runtime: pointing a shared
     // manifest at this temporary copy would break every later build once the temp dir is gone.
-    let root_manifest = output_dir.join("Cargo.toml");
-    let shared_graph = crate::cargo_toml::runtime_alignment::reaches_generated_manifest(&root_manifest);
-    let crate_runtime = if no_runtime_copy || shared_graph {
-        runtime_path.clone()
-    } else {
-        output_dir.join("crates").join("windjammer-runtime")
-    };
-    if shared_graph && !no_runtime_copy {
-        crate::cargo_toml::runtime_alignment::point_root_at_runtime(&root_manifest, &crate_runtime)?;
-    }
-    crate::cargo_toml::runtime_alignment::align_path_dependencies_to_runtime(&root_manifest, &crate_runtime);
+    crate::cargo_toml::runtime_alignment::align_graph_to_runtime(&output_dir.join("Cargo.toml"), output_dir, &runtime_path, no_runtime_copy)?;
 
     // Declare exactly the modules compiled above (a module without a .rs file is E0583).
     fs::write(output_dir.join("lib.rs"), render_harness_lib_rs(&module_names))?;

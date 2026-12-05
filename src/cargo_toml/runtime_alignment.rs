@@ -111,6 +111,18 @@ pub(crate) fn align_path_dependencies_to_runtime(root_manifest: &Path, runtime: 
     rewritten
 }
 
+/// One runtime per graph: a graph that reaches a generated manifest (the shared path-deps cache) uses the persistent
+/// runtime, any other graph the copy under `output_dir`.
+pub(crate) fn align_graph_to_runtime(root_manifest: &Path, output_dir: &Path, runtime_path: &Path, no_runtime_copy: bool) -> std::io::Result<()> {
+    let shared_graph = reaches_generated_manifest(root_manifest);
+    let crate_runtime = if no_runtime_copy || shared_graph { runtime_path.to_path_buf() } else { output_dir.join("crates").join("windjammer-runtime") };
+    if shared_graph && !no_runtime_copy {
+        point_root_at_runtime(root_manifest, &crate_runtime)?;
+    }
+    align_path_dependencies_to_runtime(root_manifest, &crate_runtime);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
