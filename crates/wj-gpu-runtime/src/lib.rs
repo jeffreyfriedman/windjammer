@@ -1,0 +1,17 @@
+//! wj_gpu: a headless GPU package. `Device` is the whole surface; backends sit behind the `Backend`
+//! trait, which carries plain data only (no GPU-library type, gate G6).
+
+pub mod adapter;
+pub mod backend;
+pub mod device;
+pub mod fake;
+pub mod formats;
+pub mod readback;
+
+#[cfg(feature = "wgpu-backend")]
+pub mod wgpu_backend;
+
+pub use adapter::{check_adapter, pick_adapter};
+pub use backend::{AdapterInfo, Backend, DeviceKind, PaddedImage};
+pub use device::{Device, Handle, RenderPassSpec};
+pub use fake::FakeBackend;
