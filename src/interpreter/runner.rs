@@ -8,7 +8,7 @@ use super::parse_share::ParseShare;
 
 /// The interpreter's debug and measurement switches, one definition for every command that runs programs in the
 /// interpreter (`wj run`, `wj test --interpret`): a switch added here reaches both, through `apply`.
-#[derive(Clone, Debug, Default, clap::Args)]
+#[derive(Clone, Debug, clap::Args)]
 pub struct JitSwitches {
     /// Interpreted runs: report on stderr which loops run as machine code and why others do not (`wj test`: the
     /// counters of the whole run, once)
@@ -16,8 +16,8 @@ pub struct JitSwitches {
     pub jit_debug: bool,
 
     /// Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through
-    /// field paths as an index loop over `v`'s element rows (off by default)
-    #[arg(long, env = "WJ_FOR_MUT_LOWER", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
+    /// field paths as an index loop over `v`'s element rows (on by default; `WJ_FOR_MUT_LOWER=0` turns it off)
+    #[arg(long, env = "WJ_FOR_MUT_LOWER", hide = true, action = clap::ArgAction::SetTrue, default_value = "true", value_parser = clap::builder::FalseyValueParser::new())]
     pub for_mut_lower: bool,
 
     /// Interpreted runs (debug builds only): leave one machine-code check out (mutation tests)
@@ -32,6 +32,13 @@ pub struct JitSwitches {
     /// callee's shadow stores against the exit's own values
     #[arg(long, env = "WJ_JIT_SHADOW_CHECK", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_shadow_check: bool,
+}
+
+/// The switches as a command line without them sets them (the writing-loop lowering is on by default).
+impl Default for JitSwitches {
+    fn default() -> Self {
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false }
+    }
 }
 
 impl JitSwitches {
