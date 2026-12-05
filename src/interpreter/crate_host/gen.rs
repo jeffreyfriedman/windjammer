@@ -11,7 +11,7 @@
 use super::sig::{CrateFnSig, Pass, WireTy};
 
 /// Bumped whenever the generated host or the wire layout changes (part of the cache key).
-pub const GENERATOR_VERSION: u32 = 2;
+pub const GENERATOR_VERSION: u32 = 3;
 
 /// The Rust type a parameter is decoded into.
 pub fn rust_type(t: &WireTy) -> String {
@@ -98,7 +98,8 @@ pub fn host_source(key: &str, sigs: &[CrateFnSig]) -> String {
         for (k, ty) in &borrowed {
             s.push_str(&format!("            let mut a{k}: {ty} = htake(h{k})?;\n"));
         }
-        s.push_str(&format!("            let r: {} = ::{}::{}({});\n", rust_type(&f.ret), f.krate, f.name, args.join(", ")));
+        let callee = f.call.clone().unwrap_or_else(|| format!("::{}::{}", f.krate, f.name));
+        s.push_str(&format!("            let r: {} = {callee}({});\n", rust_type(&f.ret), args.join(", ")));
         for (k, _) in &borrowed {
             s.push_str(&format!("            hrestore(h{k}, a{k});\n"));
         }
@@ -124,6 +125,8 @@ mod tests {
             ret,
             effects: None,
             bytes_or_str: Vec::new(),
+            call: None,
+            ffi: None,
         }
     }
 
@@ -161,6 +164,15 @@ mod tests {
         assert!(s.contains(bump), "{s}");
         assert!(s.contains("\"__wj_release\" => {"));
         assert_eq!(handle_types(&[sig("f", vec![], WireTy::Option(Box::new(h)))]), ["demo::Counter"]);
+    }
+
+    #[test]
+    fn a_package_function_calls_its_own_callee() {
+        let mut f = sig("extern::db_bits", vec![(Pass::Owned, WireTy::Int("u64"))], WireTy::Float("f64"));
+        f.call = Some("::wj_pkg_demo::__wj_extern::db_bits".into());
+        let s = host_source("k", &[f]);
+        assert!(s.contains("\"demo::extern::db_bits\" => {"), "{s}");
+        assert!(s.contains("let r: f64 = ::wj_pkg_demo::__wj_extern::db_bits(a0);"), "{s}");
     }
 
     #[test]

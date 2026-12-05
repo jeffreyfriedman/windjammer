@@ -55,6 +55,15 @@ pub fn dependency_crate_names(root: &Path) -> std::collections::HashSet<String> 
         .collect()
 }
 
+/// The name the package's library is imported by (`use app::money` in its tests): `[lib] name`, else the package
+/// name, `-` spelled `_` (Cargo's rule, which the compiled test crate follows).
+pub fn own_lib_name(root: &Path) -> Option<String> {
+    let v: toml::Value = std::fs::read_to_string(root.join(MANIFEST)).ok()?.parse().ok()?;
+    let lib = v.get("lib").and_then(|l| l.get("name")).and_then(|n| n.as_str()).filter(|n| !n.is_empty());
+    let name = lib.map(str::to_string).or_else(|| package_name(root))?;
+    Some(name.replace('-', "_"))
+}
+
 fn package_name(root: &Path) -> Option<String> {
     let v: toml::Value = std::fs::read_to_string(root.join(MANIFEST)).ok()?.parse().ok()?;
     let name = v.get("package")?.get("name")?.as_str()?.to_string();

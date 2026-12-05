@@ -71,6 +71,11 @@ impl<'a> Collected<'a> {
         if found.is_empty() && !self.explicit_only.get() {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
+        if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
+            // the package's own library name (`use app::money::cents` in a test of `app`), as the compiled test
+            // crate sees it: the program root; a module or import of that name above wins, as in Rust
+            found = vec![Found::Def(self.root)];
+        }
         guard.pop();
         dedupe(found)
     }

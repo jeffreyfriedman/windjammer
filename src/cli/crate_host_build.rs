@@ -103,18 +103,22 @@ fn stubs(project_root: &Path) -> Result<std::collections::HashMap<String, serde_
 
 /// Ensure the host for the crates the program at `entry_files` calls; `None` when it names no surfaced crate.
 pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) -> Result<Option<Prepared>, String> {
-    if crate::package::rust_surface::load(project_root).is_empty() {
-        return Ok(None);
+    // the Rust half of the program's own packages (`ffi/` externs, `crate::<rust module>` paths)
+    let pkgs = super::crate_host_pkg::collect(project_root);
+    let mut sigs = Vec::new();
+    if !crate::package::rust_surface::load(project_root).is_empty() {
+        // the same refresh `wj build` does: crates without a hand-written surface get a generated one (never downloads)
+        for note in crate::package::rust_surface_gen::cache::ensure(project_root, None, crate::toolchain::install::cargo_home().as_deref()) {
+            log(&format!("note: {note}"));
+        }
+        sigs = signatures(project_root, texts).0;
     }
-    // the same refresh `wj build` does: crates without a hand-written surface get a generated one (never downloads)
-    for note in crate::package::rust_surface_gen::cache::ensure(project_root, None, crate::toolchain::install::cargo_home().as_deref()) {
-        log(&format!("note: {note}"));
-    }
-    let (sigs, _skipped) = signatures(project_root, texts);
-    if sigs.is_empty() {
+    if sigs.is_empty() && pkgs.sigs.is_empty() {
         return Ok(None);
     }
     let (deps, versions) = dependency_lines(project_root, &sigs);
+    sigs.extend(pkgs.sigs.iter().cloned());
+    sigs.sort_by_key(|s| s.path());
     let mut h: u64 = 0xcbf29ce484222325;
     fnv(&mut h, env!("CARGO_PKG_VERSION").as_bytes());
     fnv(&mut h, gen::GENERATOR_VERSION.to_string().as_bytes());
@@ -122,6 +126,7 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     for d in deps.iter().chain(&versions) {
         fnv(&mut h, d.as_bytes());
     }
+    fnv(&mut h, pkgs.key_text().as_bytes());
     let key = format!("wj_crate_host_{h:016x}");
     let dir = crates_root().join(&key);
     let exe = dir.join(exe_name());
@@ -139,7 +144,7 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     let mut manifest = format!(
         "[package]\nname = \"{key}\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[[bin]]\nname = \"{key}\"\npath = \"src/main.rs\"\n\n[dependencies]\n"
     );
-    for d in &deps {
+    for d in deps.iter().chain(&pkgs.write(&dir)?) {
         manifest.push_str(d);
         manifest.push('\n');
     }

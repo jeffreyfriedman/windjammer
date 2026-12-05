@@ -50,6 +50,11 @@ pub struct CrateFnSig {
     /// Parameters monomorphised from `T: AsRef<[u8]>` (declared `&Vec<u8>`): Rust also takes a string there, so a
     /// `string` argument crosses as its UTF-8 bytes, as in the compiled call.
     pub bytes_or_str: Vec<usize>,
+    /// The Rust callee when it is not `::krate::name`: a package's own Rust half (`::wj_pkg_hy::trace_ffi::frame_count`,
+    /// docs/design/interp-package-rust-half.md). Such functions are not a crate a path names (`serves_crate`).
+    pub call: Option<String>,
+    /// The `ffi(..)` grant resource when it is not the crate: an `extern fn` is gated by its name, as before.
+    pub ffi: Option<String>,
 }
 
 impl CrateFnSig {
@@ -181,6 +186,8 @@ pub fn crate_fn_sig_in(o: &Opaque<'_>, f: &FunctionDecl<'_>) -> Result<CrateFnSi
         ret,
         effects: crate::ir::effect_facts::analysis::declared_effects(f),
         bytes_or_str: Vec::new(),
+        call: None,
+        ffi: None,
     })
 }
 

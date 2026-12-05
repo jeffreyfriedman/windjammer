@@ -86,6 +86,11 @@ pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseS
     Ok((super::project::parse_files(&sources, share)?, module_path, entry))
 }
 
+/// The library name the package of `entry` is imported by (`module_system::project::own_lib_name`).
+fn own_crate_of(entry: &Path) -> Option<String> {
+    crate::module_system::project::find_manifest_dir(entry).and_then(|root| crate::module_system::project::own_lib_name(&root))
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y)
 }
@@ -96,14 +101,16 @@ impl Interpreter {
     /// Names are bound by the compiler's resolver either way (`project.rs`).
     pub fn load_program_at(&mut self, entry: &Path) -> Result<(), RuntimeError> {
         let files = program_files(entry, None)?;
-        let deps = super::deps::dependency_sources(entry, false, None)?;
+        let deps = super::deps::dependency_sources(entry, false, &files, None)?;
+        self.own_crate = own_crate_of(entry);
         self.load_sources(files, deps.windjammer, deps.rust)
     }
 
     /// Load the program a test file runs in (see [`test_program_files`]); returns the file's module path.
     pub fn load_test_program(&mut self, file: &Path) -> Result<Vec<String>, RuntimeError> {
         let (files, module_path, entry) = test_program_files(file, self.parse_share.as_deref())?;
-        let deps = super::deps::dependency_sources(&entry, true, self.parse_share.as_deref())?;
+        let deps = super::deps::dependency_sources(&entry, true, &files, self.parse_share.as_deref())?;
+        self.own_crate = own_crate_of(&entry);
         self.load_sources(files, deps.windjammer, deps.rust)?;
         Ok(module_path)
     }

@@ -1,6 +1,7 @@
 //! Windjammer dependencies as parsed source, for the effect pass (ADR-0021 per-package grants).
-//! Same file selection as the interpreter's dependency loader; files that do not parse are skipped (the
-//! dependency's own build reports them).
+//! A dependency with a library entry is its program's files; one without (a hybrid package whose Rust `lib.rs` mounts
+//! the generated modules) is every source file, of which the interpreter loads only those the program reaches
+//! (`interpreter::deps`). Files that do not parse are skipped (the dependency's own build reports them).
 
 use crate::module_system::sources::{program_sources, wj_files_under, SourceFile};
 use crate::package::graph::{self, DepKind};

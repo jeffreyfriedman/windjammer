@@ -42,6 +42,8 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
         out.push((first, t));
     }
     let mut seen: HashSet<Vec<String>> = HashSet::from([start.module_path.clone()]);
+    // canonical paths of the files placed so far: one `canonicalize` per file, not one per pair (O(n) not O(n²))
+    let mut placed: HashSet<PathBuf> = out.iter().map(|(s, _)| canon(&s.file)).collect();
     let (mut i, mut beside) = (0, 0);
     loop {
         while i < out.len() {
@@ -62,6 +64,7 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
                         break;
                     };
                     seen.insert(prefix.clone());
+                    placed.insert(canon(&file));
                     let source = SourceFile { module_path: prefix, file };
                     if let Some(t) = load(&source)? {
                         out.push((source, t));
@@ -77,7 +80,7 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
             let found = files_beside(&out[beside].0.file, out[beside].1.items(), entry);
             beside += 1;
             for file in found {
-                if out.iter().any(|(s, _)| same_file(&s.file, &file)) {
+                if !placed.insert(canon(&file)) {
                     continue;
                 }
                 let module_path = path_under(&start.roots, &file);
@@ -97,12 +100,13 @@ pub fn reached_files(entry: &Path) -> Vec<SourceFile> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let start = start_of(entry, || std::fs::read_to_string(entry).is_ok_and(|t| declares_main(ParsedItems::parse(entry, t).items())));
-    let found: Result<_, std::convert::Infallible> = walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::read(&s.file))));
+    let found: Result<_, std::convert::Infallible> = walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::cached(&s.file))));
     let Ok(found) = found;
     std::panic::set_hook(previous);
     let mut out: Vec<SourceFile> = Vec::with_capacity(found.len());
+    let mut kept: HashSet<PathBuf> = HashSet::with_capacity(found.len());
     for (s, _) in found {
-        if !out.iter().any(|o| same_file(&o.file, &s.file)) {
+        if kept.insert(canon(&s.file)) {
             out.push(s);
         }
     }
@@ -156,6 +160,25 @@ impl ParsedItems {
         }
     }
 
+    /// [`ParsedItems::read`] once per file version in this process: `wj test` walks one package from every test
+    /// file, and each walk would otherwise parse the whole package again.
+    pub fn cached(file: &Path) -> std::rc::Rc<Self> {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        type Key = (PathBuf, Option<std::time::SystemTime>, u64);
+        thread_local! {
+            static CACHE: RefCell<HashMap<Key, std::rc::Rc<ParsedItems>>> = RefCell::new(HashMap::new());
+        }
+        let meta = std::fs::metadata(file).ok();
+        let key: Key = (canon(file), meta.as_ref().and_then(|m| m.modified().ok()), meta.as_ref().map_or(0, |m| m.len()));
+        if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+            return hit;
+        }
+        let parsed = std::rc::Rc::new(Self::read(file));
+        CACHE.with(|c| c.borrow_mut().insert(key, parsed.clone()));
+        parsed
+    }
+
     fn parse(file: &Path, text: String) -> Self {
         let name = file.to_string_lossy().to_string();
         // the front end may panic on text it cannot read; the file's own check reports it
@@ -171,6 +194,12 @@ impl ParsedItems {
 impl Walked for ParsedItems {
     fn items(&self) -> &[Item<'_>] {
         self.0.as_ref().map(|(_, p)| &p.items[..]).unwrap_or_default()
+    }
+}
+
+impl Walked for std::rc::Rc<ParsedItems> {
+    fn items(&self) -> &[Item<'_>] {
+        self.as_ref().items()
     }
 }
 
@@ -204,7 +233,7 @@ fn roots_first(entry: &Path) -> PathBuf {
     entry.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn canon(p: &Path) -> PathBuf {
+pub(crate) fn canon(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
@@ -222,7 +251,7 @@ pub fn path_under(roots: &[PathBuf], file: &Path) -> Vec<String> {
     }
 }
 
-fn module_file(root: &Path, path: &[String]) -> Option<PathBuf> {
+pub(crate) fn module_file(root: &Path, path: &[String]) -> Option<PathBuf> {
     let rel = path.join("/");
     [root.join(format!("{}.wj", rel)), root.join(&rel).join("mod.wj")].into_iter().find(|p| p.is_file() && spelled_so(root, p))
 }
@@ -293,7 +322,7 @@ fn ungrouped(path: &str) -> Vec<String> {
 }
 
 /// Module paths a file's `use`/`mod` items may refer to, relative to the file's module and to the root.
-fn referenced_modules(items: &[Item<'_>], base: &[String], out: &mut Vec<Vec<String>>) {
+pub(crate) fn referenced_modules(items: &[Item<'_>], base: &[String], out: &mut Vec<Vec<String>>) {
     for item in items {
         match item {
             Item::Use { path, .. } => ungrouped(&path.join("::")).iter().for_each(|p| used_modules(p, base, out)),
