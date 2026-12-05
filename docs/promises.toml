@@ -829,7 +829,7 @@ statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_LOOP_HOT):
 
 [[promise]]
 id = "wj run --for-mut-lower"
-statement = "Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; off by default): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged"
+statement = "Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; on by default, WJ_FOR_MUT_LOWER=0 turns it off): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged"
 
 [[promise]]
 id = "wj run --jit-debug"
@@ -853,7 +853,7 @@ statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_DEBUG): p
 
 [[promise]]
 id = "wj test --for-mut-lower"
-statement = "Interpreted tests (internal, hidden from help; env WJ_FOR_MUT_LOWER; off by default): the same switch as `wj run --for-mut-lower`, applied to every test's interpreter; output is unchanged"
+statement = "Interpreted tests (internal, hidden from help; env WJ_FOR_MUT_LOWER; on by default, WJ_FOR_MUT_LOWER=0 turns it off): the same switch as `wj run --for-mut-lower`, applied to every test's interpreter; output is unchanged"
 
 [[promise]]
 id = "wj test --jit-mutant"
