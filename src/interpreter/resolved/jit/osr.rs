@@ -255,6 +255,15 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inlinepure += 1;
                         debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_STEP)");
                     }
+                    if u.plan.ovfelide {
+                        it.fast.ovfelide += 1;
+                    }
+                    if u.plan.boundselide {
+                        it.fast.boundselide += 1;
+                    }
+                    if u.plan.nextelide {
+                        it.fast.nextelide += 1;
+                    }
                     if u.plan.vbindhoist {
                         it.fast.vbindhoist += 1;
                         debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_STEP)");
@@ -339,7 +348,11 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     for sp in &unit.plan.live_structs {
         load_struct(it, b + sp.slot, reg.kind(sp.slot), sp, &mut buf)?;
     }
-    if (unit.plan.inlines || unit.plan.pureinl) && !it.stack_room(INLINE_STACK) {
+    // an inlined step call stands for a frame too: the real call checks the depth before the callee runs
+    // (test-only mutant `stepinlnoroom`, debug builds: a unit that inlines a step call skips the check)
+    let stepinl = unit.plan.stepinl && !it.mutant("stepinlnoroom");
+    if (unit.plan.inlines || unit.plan.pureinl || stepinl) && !it.stack_room(INLINE_STACK) {
+        it.fast.stackrefused += 1;
         return None; // the frames inlined calls stand for might not fit: the closures check
     }
     for (i, x) in init {
@@ -364,6 +377,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.rowview += ctx.row_hits as u64;
     it.fast.hoisted += ctx.hoisted as u64;
     it.fast.hoistfail += ctx.hoistfail as u64;
+    it.fast.boundsslow += ctx.bounds_slow as u64;
     it.fast.packedread += ctx.view_reads as u64;
     it.fast.pushinl += ctx.push_inl as u64;
     it.fast.pushflush += ctx.push_flush as u64;
@@ -371,6 +385,15 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.mapleanins += ctx.lean_inss as u64;
     it.fast.mapleantyped += ctx.lean_typed as u64;
     let e = &unit.plan.exits[exit];
+    // debug builds and `WJ_JIT_SHADOW_CHECK`: an exit inside an inlined call finds each callee variable's value in its
+    // slot (`shadow.rs`)
+    if unit.plan.shadow > 0 && super::shadow::check(&unit.plan, &buf) {
+        it.fast.shadowcheck += 1;
+    }
+    // an exit inside an inlined step call (a poisoned one is left from such an exit)
+    if e.callee.is_some() || e.poison {
+        it.fast.calleeexit += 1;
+    }
     // left an inlined call after it changed state (`inline_step.rs`): resuming inside the callee is stage 3
     let raised = if e.poison {
         // the error is the call statement's (the exit resumes after it)
