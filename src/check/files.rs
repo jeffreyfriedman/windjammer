@@ -32,9 +32,10 @@ fn program_of(entry: &Path) -> Vec<PathBuf> {
         let root = project::source_root_for(entry, Some(&manifest));
         out.extend(sources::program_sources(&root, entry).unwrap_or_default().into_iter().map(|f| f.file));
     }
+    let mut seen: std::collections::HashSet<PathBuf> = out.iter().map(|f| script_modules::canon(f)).collect();
     for f in script_modules::reached_files(entry) {
         let file = spelled_like(entry, f.file);
-        if !out.contains(&file) && !out.iter().any(|o| script_modules::same_file(o, &file)) {
+        if seen.insert(script_modules::canon(&file)) {
             out.push(file);
         }
     }
