@@ -538,7 +538,6 @@ impl<'ast> CodeGenerator<'ast> {
         // When serde is available (project-level flag from use std::json),
         // ensure needs_serde_imports is set so auto-derived Serialize gets the import.
         if self.serde_available && !self.needs_serde_imports {
-            // every struct and every enum derives serde when serde is available: the import follows the declarations that derive
             let has_any_struct = program
                 .items
                 .iter()

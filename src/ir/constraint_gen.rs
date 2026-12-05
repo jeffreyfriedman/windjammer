@@ -1227,13 +1227,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 let inner = self.walk_expression(inner_expr);
                 let result = self.cs.fresh_var();
                 let _ = inner;
-                // `pick(text)?` is the declared success payload (`Result<int, _>`: an `int`), so the binding it
-                // initialises keeps that width where it is used as an index, as `let i = pick2(text)` does.
-                if let Some(payload) = self.static_type(expr) {
-                    let base = parser_type_to_base_type(&payload);
-                    if base.is_scalar() {
-                        self.cs.add_because(Constraint::TypeIs(result, base), tagged("TY-TRY-PAYLOAD"));
-                    }
+                if let Some(base) = self.static_type(expr).map(|t| parser_type_to_base_type(&t)).filter(|b| b.is_scalar()) {
+                    self.cs.add_because(Constraint::TypeIs(result, base), tagged("TY-TRY-PAYLOAD"));
                 }
                 result
             }
