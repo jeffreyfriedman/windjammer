@@ -243,7 +243,47 @@ steady (1.24x), so a total win at 100x is a rounding matter.
 4. **loop5m constant range**: the loop bound is a constant, so the range count and overflow guards can be hoisted
    out of the loop. About 20% of steady time is needed (1.24x -> 1.0x). Not designed here.
 
-## 7. Open questions
+## 7. Why the f32 ratios grow with size (profiled 2026-12-04, before any code change)
+
+The red rows read nbodyf32 5.7x -> 34x -> 82.8x and ecsf32 3.1x -> 25x -> 64.7x from 1x to 100x (total cpu,
+`bench/interp/scaling-node.json`, 2026-11-25). The suspicion was a per-iteration cost that grows with size (boxing, a
+conversion per turn). It is not. **Our cost per unit of work is flat; Node's falls.** Per unit, from the same file:
+
+| kernel | unit | ours 1x / 10x / 100x (steady) | Node 1x / 10x / 100x (steady) |
+|---|---|---|---|
+| nbodyf32 | step | 44.7 / 44.1 / 44.2 us | 1.88 / 0.57 / 0.41 us |
+| ecsf32 | entity-frame | 2.30 / 2.27 / 2.27 us | 151 / 23 / 12.6 ns |
+
+V8 tiers the kernel up as it runs, and its ~30 ms start-up is amortized, so the ratio climbs toward the steady gap.
+The 100x ratio is the real gap. There is no size effect to remove; the per-unit cost has to come down.
+
+**Profiles** (`sample`, rc.5 = `next/v0.50.0` 1629e243a, on the loaded Mac: shares of samples, not timings):
+
+- **ecsf32: 72% of the interpreter thread is `integrate`'s `for p in mut v`** (`resolved/forloop.rs::for_stmts`,
+  counter `forwb` = one per call). It runs in the closure engine as the write-back loop: every element and frame
+  resolves its places (`place::resolve_place_in`, `assign_to_place`), clones the `Entity` value and drops it
+  (`Value::clone`, `drop_glue`, `StructVal` `clone_from_ref_in`), and allocates (`malloc`/`free` about 20% of
+  samples). `bounce`, a `while` over nested row views (`nestview`), is about 7%. The index-loop form of that loop
+  already exists (stage 1 of [interp-for-in-mut.md](interp-for-in-mut.md), soundness note
+  [for-mut-lower.md](interp-soundness/for-mut-lower.md)), but it is **off by default** (`--for-mut-lower`). With it
+  on, `forwbdirect` fires 50 times at 1x, the loop compiles to machine code over nested rows, and outputs are
+  identical. Loaded-Mac steady times, three runs each, default -> switch on: 1x 54-84 -> 9-17 ms, 10x 1.0-1.4 s ->
+  54-83 ms, 100x 4.0-5.2 s -> 0.27-0.44 s (indicative only; the PC measures).
+- **nbodyf32: the 82.8x row predates F1 and F2** (f3bf7d152, a4897b154). On rc.5 `advance` compiles as a function unit
+  (`fnunit` once per step, `f32units`, `rowview`, `hoisted`), and 100x runs in about 0.6 s on the loaded Mac against
+  11.06 s in the matrix. What remains is per call, so per step, and flat with size: the machine code itself is about
+  26% of samples, filling the row view of the 5-body vector on entry (`jit/rows.rs::fill`) about 16%, and argument
+  places, value clones and drops, and allocation most of the rest. That is the per-call row hoisting of the nbody
+  ladder (section 5.1), not a size effect.
+
+**Fix taken (branch `perf-interp-formut-default`):** run stage 1 of the writing-loop lowering by default.
+`WJ_FOR_MUT_LOWER=0` turns it off; `--for-mut-lower` stays and is now the default. The soundness argument is
+unchanged (the accepted bodies cannot fail and touch only `p`'s fields). Regression bench:
+`tests/interp_f32_kernel_cost_test.rs` runs the ecsf32 shape at two frame counts and fails if the steady time per
+entity-frame grows with size, or if the writing loop costs clearly more than its hand-written index-loop twin at the
+same size (the switch turned off fails it: mutation-checked).
+
+## 8. Open questions
 
 1. **ns per Ir on float-bound code** (nbody-ladder item E1): every wall-to-Ir conversion in this plan uses 0.084-0.092.
    If float-bound code runs at 0.15 ns per Ir, all budgets above shrink by 40%.
