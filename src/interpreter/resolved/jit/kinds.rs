@@ -348,10 +348,10 @@ pub(crate) fn class_of(v: &Value) -> Class {
     }
 }
 
-/// Test-only mutants (debug builds, `WJ_JIT_MUTANT=<name>`): a check of the machine code is left
+/// Test-only mutants (debug builds, `WJ_JIT_MUTANT=<name>`, `a+b` for several): a check of the machine code is left
 /// out so the differential tests can show they would catch its absence. Always off in release.
 pub(crate) fn mutant(it: &crate::interpreter::engine::Interpreter, name: &str) -> bool {
-    cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some(name)
+    cfg!(debug_assertions) && it.jit_mutant.as_deref().is_some_and(|m| m.split('+').any(|p| p == name))
 }
 
 #[cfg(test)]

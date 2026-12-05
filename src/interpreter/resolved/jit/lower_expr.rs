@@ -94,10 +94,13 @@ impl Lo<'_, '_> {
                 Bind::Handle(..) | Bind::Struct(_) => return None,
             },
             Expression::Binary { left, op: op @ (BinaryOp::And | BinaryOp::Or), right, .. } => self.logic(*op, left, right)?,
-            Expression::Binary { left, op, right, .. } => {
-                let (l, r) = (self.expr(left)?, self.expr(right)?);
-                self.binary(*op, l, r)?
-            }
+            Expression::Binary { left, op, right, .. } => match self.ovf_next(*op, left, right) {
+                Some(v) => v,
+                None => {
+                    let (l, r) = (self.expr(left)?, self.expr(right)?);
+                    self.binary(*op, l, r)?
+                }
+            },
             Expression::Unary { op, operand, .. } if !matches!(operand, Expression::Range { .. }) => self.unary(*op, operand)?,
             Expression::Cast { expr, type_, .. } => {
                 let v = self.expr(expr)?;
@@ -601,6 +604,7 @@ impl Lo<'_, '_> {
             let Bind::Handle(slot, Class::Vec(_)) = self.lookup(name)?.clone() else { return None };
             let s = self.k(slot as i64);
             let r = self.call("len", rt::len as *const () as usize, &[s], false, true);
+            self.ovf_lencall = Some(object); // a `Vec`'s own length, at most `isize::MAX` (`ovf_elide.rs`)
             return Some(Val::of(r, Ty::Int(IntTy::Usize)));
         }
         let v = self.expr(object)?;

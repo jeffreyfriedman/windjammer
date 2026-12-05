@@ -1,0 +1,23 @@
+// Shadow stores, condition 2: one slot per variable. `p` and `q` are both read after the resume; a shared slot
+// gives one the other's value.
+fn mix(xs: Vec<int>, s: int) {
+    let p = s * 3
+    let q = s * 5 + 1
+    let mut r = 0
+    while r < 2 {
+        xs.push(r)
+        xs[0] = xs[0] + xs[xs.len() - 1]
+        r += 1
+    }
+    xs[1] = xs[1] + p * 1000 + q
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0]
+    let mut s = 0
+    while s < 30 {
+        mix(xs, s)
+        s += 1
+    }
+    println("${xs[0]} ${xs[1]} ${xs.len()}")
+}

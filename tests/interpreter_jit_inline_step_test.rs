@@ -89,10 +89,16 @@ struct Run {
 
 /// `step`: the switch; `hot`: `WJ_JIT_LOOP_HOT`; `arm`: the mutant (`tests/common/mutant.rs`); `debug`: `WJ_JIT_DEBUG`.
 fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool) -> Run {
+    run_env(p, engine, step, hot, arm, debug, &[])
+}
+
+/// `run` with more environment variables.
+fn run_env(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool, env: &[(&str, &str)]) -> Run {
     let mut c = Command::new(WJ);
-    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP"] {
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_JIT_SHADOW_CHECK", "WJ_DEBUG_FRAME_LIMIT"] {
         c.env_remove(v);
     }
+    c.envs(env.iter().copied());
     arm.apply(&mut c);
     if step {
         c.env("WJ_JIT_INLINE_STEP", "1");
@@ -161,6 +167,147 @@ fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
     let on = run(&p, "resolved", true, None, Arm::NONE, false);
     assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "switch on: no loud error: {}", on.err);
     assert_ne!(on.code, Some(0));
+}
+
+/// A cycle of two functions recursing until the interpreter refuses a call. `touch` inlines into `dive`'s loop with
+/// the switch on; both calls are statements of one block, `touch(xs)` at 14:14 and `dive(xs)` at 15:13. Line 1 and
+/// the rest of `main` are each program's own (`depth_limit`, `frame_limit`).
+const CYCLE: &str = "
+
+fn touch(xs: Vec<int>) {
+    let mut j = 0
+    while j < 1 {
+        xs[0] = 1
+        j += 1
+    }
+}
+
+fn dive(xs: Vec<int>) -> int {
+    let mut i = 0
+    while i < 2 {
+        touch(xs)
+        dive(xs)
+        i += 1
+    }
+    i
+}
+
+fn main() {
+    let mut xs: Vec<int> = Vec::new()
+    xs.push(0)
+    println(\"diving\")
+";
+
+/// The two call sites of the cycle (`line:col`, the source excerpt's line): the only places the recursion may stop.
+const TOUCH: (&str, &str) = ("14:14", " 14 |         touch(xs)");
+const DIVE: (&str, &str) = ("15:13", " 15 |         dive(xs)");
+
+const OVERFLOW: &str = "stack overflow: recursion too deep for the interpreter stack";
+
+/// The cycle at the byte limit: the recursion runs in a task (a 256 MiB stack, so the run is short).
+fn depth_limit() -> String {
+    format!("use std::thread{CYCLE}    let h = thread::spawn(move || dive(xs))\n    h.join()\n    println(\"done\")\n}}\n")
+}
+
+/// The cycle on the main thread, for a run under `WJ_DEBUG_FRAME_LIMIT` (tasks keep the byte limit).
+#[cfg(debug_assertions)]
+fn frame_limit() -> String {
+    format!("// recursion on the main thread{CYCLE}    let n = dive(xs)\n    println(\"done ${{n}}\")\n}}\n")
+}
+
+/// stderr without its backtrace frame lines (`  <n>: `<fn>` at <file>:<line>:<col>`), for failure messages: each
+/// engine reaches the byte limit with its own number of frames.
+fn without_frames(err: &str) -> String {
+    err.lines().filter(|l| !l.trim_start().split_once(": `").is_some_and(|(n, rest)| n.parse::<u64>().is_ok() && rest.contains("` at "))).collect::<Vec<_>>().join("\n")
+}
+
+/// The `line:col` of the panic report's location in `file` (`panicked at <path>/<file>:<line>:<col>:`, the failing call).
+fn failing_site<'e>(err: &'e str, file: &str) -> Option<&'e str> {
+    let named = format!("{file}:");
+    let line = err.lines().find(|l| l.contains("panicked at ")).or_else(|| err.lines().find(|l| l.contains(&named)))?;
+    let rest = &line[line.find(&named)? + named.len()..];
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != ':').unwrap_or(rest.len());
+    Some(rest[..end].trim_end_matches(':'))
+}
+
+/// Where the recursion stops at the byte limit is not part of the contract (`docs/testing/INTERPRETER_CONTRACT.md`):
+/// each engine and build reaches the limit with its own frame sizes, so the first call to find no room may be either
+/// call of the cycle. Everything else is: the panic text, the failing call being one of the cycle's two (named), the
+/// output (`main` goes on after the task fails), the exit status (0), and no crash; for the walker and the resolved
+/// engine with the switch on and off, at the default hotness and with every loop eager.
+#[test]
+fn the_recursion_limit_stops_a_cycle_at_one_of_its_calls() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let p = dir.path().join("step_inline_depth_limit.wj");
+    std::fs::write(&p, depth_limit()).unwrap();
+    let w = run(&p, "walker", false, None, Arm::NONE, false);
+    // the panic is the task's: `h.join()` hands it back as a value the program ignores (as a Rust join does), so `main`
+    // goes on, prints `done` and exits 0; the error report on stderr is the task's
+    assert_eq!((w.code, w.out.as_str()), (Some(0), "diving\ndone\n"), "walker: the task's panic did not leave `main` running:\n{}", without_frames(&w.err));
+    let (code, out) = (w.code, w.out.clone());
+    let arms = [(false, None), (false, HOT0), (true, None), (true, HOT0)];
+    let runs = [("walker".to_string(), w)].into_iter().chain(arms.into_iter().map(|(step, hot)| {
+        (format!("resolved, switch {}, hot {hot:?}", if step { "on" } else { "off" }), run(&p, "resolved", step, hot, Arm::NONE, false))
+    }));
+    for (what, r) in runs {
+        let shown = without_frames(&r.err);
+        assert!(r.err.contains(OVERFLOW), "{what}: not the depth error:\n{shown}");
+        let site = failing_site(&r.err, "step_inline_depth_limit.wj");
+        let call = [TOUCH, DIVE].into_iter().find(|(at, _)| site == Some(*at));
+        assert!(call.is_some_and(|(_, line)| r.err.contains(line)), "{what}: the failing call {site:?} is not `touch(xs)` at 14:14 or `dive(xs)` at 15:13:\n{shown}");
+        assert_eq!(r.out, out, "{what}: stdout differs from the walker's");
+        assert_eq!(r.code, code, "{what}: exit status differs from the walker's");
+        for crash in ["has overflowed its stack", "interpreter thread crashed", "RUST_BACKTRACE", "internal:"] {
+            assert!(!r.err.contains(crash), "{what}: crashed (`{crash}`):\n{shown}");
+        }
+    }
+    let r = run(&p, "resolved", true, None, Arm::NONE, true);
+    assert!(stepinline(&r.err) > 0, "the step call did not inline:\n{}", without_frames(&r.err));
+}
+
+/// A run of `frame_limit()` with `WJ_DEBUG_FRAME_LIMIT` (`FRAMES` nested calls): the recursion stops at a frame count,
+/// the same in every engine and build.
+#[cfg(debug_assertions)]
+fn run_frames(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: bool) -> Run {
+    run_env(p, engine, step, hot, arm, debug, &[("WJ_DEBUG_FRAME_LIMIT", FRAMES)])
+}
+
+/// Far more than the 64 frames `stack_room` keeps in reserve without a byte limit, far fewer than a stack holds.
+#[cfg(debug_assertions)]
+const FRAMES: &str = "300";
+
+/// The fix's claim, independent of frame sizes: an inlined step call never runs past the point where the real call
+/// would refuse. Under a frame limit (debug builds), the calls of one level check the same depth, so the first to be
+/// refused is `touch(xs)` in every engine. With the switch on, the unit that inlines `touch` refuses to run where its
+/// frames might not fit (`osr::execute`, counted as `stackrefused`), so the closures run the call and it checks. Mutant
+/// `stepinlnoroom` drops that check for a unit that inlines a step call: the inlined `touch` then runs at the depth
+/// the real call refuses, and the run stops at `dive(xs)` instead.
+#[cfg(debug_assertions)]
+#[test]
+fn an_inlined_step_call_checks_the_depth_as_the_call_does() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let p = dir.path().join("step_inline_frame_limit.wj");
+    std::fs::write(&p, frame_limit()).unwrap();
+    let file = "step_inline_frame_limit.wj";
+    let w = run_frames(&p, "walker", false, None, Arm::NONE, false);
+    let arms = [(false, None), (false, HOT0), (true, None), (true, HOT0)];
+    let runs = [("walker".to_string(), w)].into_iter().chain(arms.into_iter().map(|(step, hot)| {
+        (format!("resolved, switch {}, hot {hot:?}", if step { "on" } else { "off" }), run_frames(&p, "resolved", step, hot, Arm::NONE, false))
+    }));
+    for (what, r) in runs {
+        assert!(r.err.contains(OVERFLOW), "{what}: not the depth error:\n{}", r.err);
+        assert_eq!(failing_site(&r.err, file), Some(TOUCH.0), "{what}: the recursion did not stop at `touch(xs)`:\n{}", r.err);
+        assert!(r.err.contains(TOUCH.1), "{what}: no excerpt of `touch(xs)`:\n{}", r.err);
+        assert_eq!(r.out, "diving\n", "{what}: stdout");
+    }
+    let runner = |a: Arm| run_frames(&p, "resolved", true, HOT0, a, true);
+    let refused = |r: &Run| counter(&r.err, "stackrefused") > 0 && stepinline(&r.err) > 0 && failing_site(&r.err, file) == Some(TOUCH.0);
+    let m = mutant::killed(file, "stepinlnoroom", &runner, ("the inlining unit refuses to run without room, the run stops at `touch(xs)`", &refused), &|c, m| {
+        failing_site(&m.err, file) != failing_site(&c.err, file)
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(failing_site(&m.err, file), Some(DIVE.0), "the inlined `touch` ran past the limit, so `dive(xs)` is refused:\n{}", m.err);
+    assert_eq!(counter(&m.err, "stackrefused"), 0, "{}", m.err);
 }
 
 #[test]
@@ -295,6 +442,95 @@ const STEP_MUTANTS: &[(&str, &str, &str, fn(&str) -> bool)] = &[
 #[test]
 fn every_step_inline_mutant_changes_a_program() {
     each_changes_its_program(STEP_MUTANTS, None);
+}
+
+/// A mutant table's row: the mutant, its program, what the baseline's debug stderr shows, and the predicate on it.
+#[cfg(debug_assertions)]
+type MutantRow = (&'static str, &'static str, &'static str, fn(&str) -> bool);
+
+/// The shadow stores' mutants (`jit/shadow.rs`), each with a program whose stderr it changes: the debug-build check's
+/// mismatch replaces the loud error of the exit inside the callee.
+///
+/// These are killed by the check only, not by program output. That is enough for this stage: nothing reads a callee
+/// slot yet (an exit with a callee part resumes before the call, or fails loudly), so no program output can differ.
+/// Before resuming inside the callee uses the slots, each must also be killed by output
+/// (docs/design/interp-soundness/inline-exit.md).
+#[cfg(debug_assertions)]
+const SHADOW_MUTANTS: &[MutantRow] = &[
+    // an assignment's store is left out (a `let`'s stays): the other branch's or the previous step's value is in the
+    // buffer at the exit
+    ("dropstore", "step_inline_shadow_stale.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),
+    // the callee's second variable gets the first one's slot: `p` and `q` share it
+    ("reuseslot", "step_inline_shadow_two_live.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),
+    // pass B's prune drops the assignments' stores it keeps: `v`'s branch value is missing at the exit of the unit
+    // whose callee loop is versioned
+    ("dropkeptb", "step_inline_shadow_passb.wj", "a versioned loop runs and an exit inside the inlined call is taken", |e| {
+        counter(e, "calleeexit") > 0 && counter(e, "hoisted") > 0 && e.contains("shadow stores (pass B)")
+    }),
+];
+
+#[cfg(debug_assertions)]
+#[test]
+fn every_shadow_store_mutant_changes_a_program() {
+    each_changes_its_program(SHADOW_MUTANTS, HOT0);
+}
+
+/// Every exit inside an inlined call finds each callee variable in scope in its spill-buffer slot (debug builds check
+/// it at the exit): values defined before the callee's first state change, an argument temporary, a local never read
+/// again but printed by a trap, a variable redefined in a callee loop, one defined on either branch, two live at once.
+/// The run still ends in the loud error (resuming inside the callee comes later).
+#[test]
+fn shadow_stores_hold_every_callee_value_an_exit_needs() {
+    for name in [
+        "step_inline_shadow_reach.wj",
+        "step_inline_shadow_trap_locals.wj",
+        "step_inline_shadow_loop.wj",
+        "step_inline_shadow_stale.wj",
+        "step_inline_shadow_two_live.wj",
+        "step_inline_shadow_passb.wj",
+    ] {
+        let p = prog(name);
+        let w = run(&p, "walker", false, None, Arm::NONE, false);
+        let off = run(&p, "resolved", false, None, Arm::NONE, false);
+        assert_eq!((&off.out, &off.err, off.code), (&w.out, &w.err, w.code), "{name}: switch off differs from the walker");
+        for hot in [None, HOT0] {
+            let on = run(&p, "resolved", true, hot, Arm::NONE, true);
+            assert!(counter(&on.err, "calleeexit") > 0, "{name} (hot {hot:?}): no exit inside the inlined call:\n{}", on.err);
+            assert!(!on.err.contains("shadow store mismatch"), "{name} (hot {hot:?}):\n{}", on.err);
+            assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "{name} (hot {hot:?}): no loud error:\n{}", on.err);
+        }
+    }
+}
+
+/// The same check in any build (release builds run it under the test switch `WJ_JIT_SHADOW_CHECK`, off by default):
+/// every exit inside an inlined call is checked (`shadowcheck`), with no mismatch, and pass B lowers the versioned
+/// program's unit with its kept stores. The mutants themselves are compiled out of release builds (`WJ_JIT_MUTANT` is
+/// honoured in debug builds only), so killing them stays with `every_shadow_store_mutant_changes_a_program`.
+#[test]
+fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
+    let check = [("WJ_JIT_SHADOW_CHECK", "1")];
+    for name in [
+        "step_inline_shadow_reach.wj",
+        "step_inline_shadow_trap_locals.wj",
+        "step_inline_shadow_loop.wj",
+        "step_inline_shadow_stale.wj",
+        "step_inline_shadow_two_live.wj",
+        "step_inline_shadow_passb.wj",
+    ] {
+        let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
+        let exits = counter(&on.err, "calleeexit");
+        assert!(exits > 0 && counter(&on.err, "shadowcheck") == exits, "{name}: an exit inside the call went unchecked:\n{}", on.err);
+        assert!(!on.err.contains("shadow store mismatch"), "{name}:\n{}", on.err);
+        if name == "step_inline_shadow_passb.wj" {
+            assert!(counter(&on.err, "hoisted") > 0 && on.err.contains("shadow stores (pass B)"), "{name}: not lowered in pass B:\n{}", on.err);
+        }
+    }
+    // off by default in release builds; the switch never changes what the program prints
+    let p = prog("step_inline_shadow_passb.wj");
+    let off = run(&p, "resolved", true, HOT0, Arm::NONE, true);
+    assert_eq!(counter(&off.err, "shadowcheck") > 0, cfg!(debug_assertions), "{}", off.err);
+    let (a, b) = (run(&p, "resolved", true, HOT0, Arm::NONE, false), run_env(&p, "resolved", true, HOT0, Arm::NONE, false, &check));
+    assert_eq!((&a.out, &a.err, a.code), (&b.out, &b.err, b.code));
 }
 
 /// Wider arguments: the `inlargexpr` counter fires where an inlined step call binds an expression argument, and

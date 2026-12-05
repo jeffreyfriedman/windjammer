@@ -7,7 +7,7 @@
 //! the vector (`vec_guard`; docs/design/interp-soundness/inline-step.md, "Hoisted vector guard").
 
 use super::kinds::{Shape, Ty};
-use super::lower::{Bind, HIdx, HRow, LoopInfo, Lo, Mode, S};
+use super::lower::{Bind, HIdx, HRow, LoopInfo, Lo, Mode, E, S};
 use super::lower_rows::Row;
 use super::rows::{self, row_key, RowPlan, RowView, ROWS};
 use super::rt;
@@ -61,10 +61,10 @@ impl Lo<'_, '_> {
 
     /// Lower a statement loop with `once` (its ordinary lowering): once, recording what it does (pass A), or, when pass A
     /// found it view-stable, twice behind a preheader that checks the row views. Its hoistable vector guards get their
-    /// per-run flags at the preheader (`vbind_enter`).
-    pub(super) fn loop_versioned(&mut self, body: &'static [S], once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+    /// per-run flags at the preheader (`vbind_enter`). `cond`: a `while` loop's condition (`bounds_elide.rs`).
+    pub(super) fn loop_versioned(&mut self, cond: Option<E>, body: &'static [S], once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
         let mark = self.vbind_enter(body.as_ptr() as usize);
-        let r = self.loop_rows(body, once);
+        let r = self.loop_rows(cond, body, once);
         self.vcache.truncate(mark);
         r
     }
@@ -73,6 +73,7 @@ impl Lo<'_, '_> {
     /// records it (key: its body) so its vector guards can be hoisted like a statement loop's.
     pub(super) fn root_loop(&mut self, body: &'static [S], f: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
         let key = body.as_ptr() as usize;
+        debug_assert!(self.mode != Mode::Fast && self.hrows.is_empty(), "a root loop is never versioned nor inside a fast copy");
         if self.mode == Mode::Analyze {
             self.active.push((key, Default::default()));
             let r = f(self);
@@ -170,7 +171,7 @@ impl Lo<'_, '_> {
         self.vbindhoist = true;
     }
 
-    fn loop_rows(&mut self, body: &'static [S], mut once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+    fn loop_rows(&mut self, cond: Option<E>, body: &'static [S], mut once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
         let key = body.as_ptr() as usize;
         match self.mode {
             Mode::Analyze => {
@@ -229,7 +230,24 @@ impl Lo<'_, '_> {
         }
         let ok = ok?;
         let (fast, slow, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
-        self.b.ins().brif(ok, fast, &[], slow, &[]);
+        // `fast` is sealed below after this one branch to it: nothing else enters the fast copy (`bounds_elide.rs`)
+        debug_assert!(self.hrows.is_empty(), "a fast copy is entered only through its own preheader");
+        let facts = self.bnd_plan(cond, body, &plan);
+        if facts.is_empty() {
+            self.b.ins().brif(ok, fast, &[], slow, &[]);
+        } else {
+            // the bounds facts are compared once the views are valid (they read the views' lengths)
+            let (chk, bslow) = (self.b.create_block(), self.b.create_block());
+            self.b.ins().brif(ok, chk, &[], slow, &[]);
+            self.b.switch_to_block(chk);
+            self.b.seal_block(chk);
+            let bc = self.bnd_check(&facts)?;
+            self.b.ins().brif(bc, fast, &[], bslow, &[]);
+            self.b.switch_to_block(bslow);
+            self.b.seal_block(bslow);
+            self.count(rt::BOUNDS_SLOW, 1);
+            self.b.ins().jump(slow, &[]);
+        }
         // the fast copy
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
@@ -245,6 +263,7 @@ impl Lo<'_, '_> {
         self.mode = Mode::Fast;
         self.hoist_idx(key);
         let r = once(self);
+        self.bnd_done(r.is_some());
         self.mode = Mode::Version;
         self.hrows.truncate(saved.0);
         self.hidx.truncate(saved.1);
@@ -295,6 +314,15 @@ impl Lo<'_, '_> {
                 continue;
             }
             let v = self.b.use_var(self.vars[id].var);
+            if self.bnd_elide_hoisted(id, slot, idx) {
+                // in range (`bounds_elide.rs`): the element's field array, unconditionally
+                self.bounds_oracle(v, len);
+                let k = self.b.ins().imul_imm(v, 8 * RowPlan::stride(&shape));
+                let entry = self.b.ins().iadd(tbl, k);
+                let fields = self.b.ins().load(types::I64, flags, entry, 0);
+                self.hidx.push(HIdx { slot, idx, var: id, bad: None, fields });
+                continue;
+            }
             let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, v, len);
             let out = self.b.declare_var(types::I64);
             let (yes, no, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
@@ -314,7 +342,7 @@ impl Lo<'_, '_> {
             self.b.switch_to_block(join);
             self.b.seal_block(join);
             let fields = self.b.use_var(out);
-            self.hidx.push(HIdx { slot, idx, var: id, bad, fields });
+            self.hidx.push(HIdx { slot, idx, var: id, bad: Some(bad), fields });
         }
     }
 
@@ -331,13 +359,20 @@ impl Lo<'_, '_> {
         let hoisted = row.index.filter(|_| row.nest.is_none()).map(|(v, _)| v).and_then(|v| self.hidx.iter().rev().find(|h| h.slot == row.slot && h.idx == idx && h.var == v)).map(|h| (h.bad, h.fields));
         let fields = match hoisted {
             Some((bad, fields)) => {
-                self.bail_if(bad);
+                if let Some(b) = bad {
+                    self.bail_if(b);
+                }
                 fields
             }
             None => {
-                // unsigned: a negative index is out of bounds
-                let oob = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i.v, len);
-                self.bail_if(oob);
+                let elide = row.nest.is_none() && row.index.is_some_and(|(v, _)| self.bnd_elide(v, row.slot, idx));
+                if elide {
+                    self.bounds_oracle(i.v, len); // proved in range (`bounds_elide.rs`)
+                } else {
+                    // unsigned: a negative index is out of bounds
+                    let oob = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i.v, len);
+                    self.bail_if(oob);
+                }
                 let k = self.b.ins().imul_imm(i.v, step);
                 let entry = self.b.ins().iadd(tbl, k);
                 self.b.ins().load(types::I64, flags, entry, entry_off)

@@ -1,0 +1,25 @@
+// Shadow stores, condition 3: a variable redefined in a callee loop. The first definition of `acc` in the body
+// reaches no exit (the second kills it first), so it gets no store; the second reaches the deopt exit in the same
+// iteration and the read after the loop.
+fn walk(xs: Vec<int>, n: int) {
+    let mut acc = 0
+    let mut j = 0
+    while j < n {
+        acc = acc + j * 2
+        acc = acc % 1000
+        xs.push(acc)
+        xs[0] = xs[0] + xs[xs.len() - 1]
+        j += 1
+    }
+    xs[1] = xs[1] + acc
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0]
+    let mut s = 0
+    while s < 12 {
+        walk(xs, s % 4 + 1)
+        s += 1
+    }
+    println("${xs[0]} ${xs[1]} ${xs.len()}")
+}
