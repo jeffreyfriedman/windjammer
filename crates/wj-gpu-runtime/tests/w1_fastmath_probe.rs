@@ -32,7 +32,7 @@ fn main() {
 "#;
 
 fn run_kernel() -> Option<(String, [u32; 4])> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
     let info = adapter.get_info();
     if info.device_type == wgpu::DeviceType::Cpu {

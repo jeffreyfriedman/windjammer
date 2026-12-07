@@ -1,6 +1,9 @@
 //! wj_gpu: a headless GPU package. `Device` is the whole surface; backends sit behind the `Backend`
 //! trait, which carries plain data only (no GPU-library type, gate G6).
 
+// wgpu 29's Send bounds nest deeper than the default limit (the `WgpuBackend: Send` overflow warning).
+#![recursion_limit = "256"]
+
 pub mod adapter;
 pub mod backend;
 pub mod device;

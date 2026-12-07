@@ -35,7 +35,7 @@ pub struct WgpuBackend {
 impl WgpuBackend {
     /// Enumerate every adapter, refuse software ones, pick the best hardware one (gate G2).
     pub fn open() -> Result<WgpuBackend, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let infos: Vec<AdapterInfo> = adapters.iter().map(|a| convert_info(&a.get_info())).collect();
         let best = pick_adapter(&infos)?;

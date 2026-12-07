@@ -16,6 +16,8 @@ name = "wgpu-hal"
 version = "29.0.4"
 authors = ["gfx-rs developers"]
 build = "build.rs"
+# WJ: an explicit file list, so cargo fingerprints this path crate without asking git (git ignore files may be unreadable in a sandbox)
+include = ["/build.rs", "/Cargo.toml", "/src/**", "/LICENSE*"]
 autolib = false
 autobins = false
 autoexamples = false
