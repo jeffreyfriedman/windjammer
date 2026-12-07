@@ -2,7 +2,7 @@
 use wj_gpu::{AdapterInfo, DeviceKind, Device, FakeBackend};
 
 pub fn info(name: &str, driver: &str, kind: DeviceKind) -> AdapterInfo {
-    AdapterInfo { name: name.to_string(), backend: "vulkan".to_string(), driver: driver.to_string(), kind }
+    AdapterInfo { name: name.to_string(), backend: "vulkan".to_string(), driver: driver.to_string(), kind, native_f64: false }
 }
 
 pub fn device() -> Device {

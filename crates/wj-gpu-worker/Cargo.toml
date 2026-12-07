@@ -18,3 +18,15 @@ path = "src/main.rs"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[features]
+# The real device (design phase P3): kernels lowered to WGSL run through the wj_gpu runtime on a hardware adapter.
+# `cargo build --release -p wj-gpu-worker --features wgpu` is the worker the install kit records.
+wgpu = ["dep:wj_gpu"]
+
+[dependencies]
+wj_gpu = { path = "../wj-gpu-runtime", version = "0.50.0", default-features = false, features = ["wgpu-backend"], optional = true }
+
+[dev-dependencies]
+# validates every lowered shader on every OS (no device needed)
+naga = { version = "=29.0.4", default-features = false, features = ["wgsl-in", "spv-out", "hlsl-out", "msl-out"] }

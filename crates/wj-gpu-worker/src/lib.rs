@@ -10,18 +10,26 @@
 //! - `proto`: the job and result files.
 //! - `spool`: descriptor-relative file and FIFO primitives.
 //! - `worker`: the `serve` loop and the `Device` trait.
+//! - `device`: the `Device` trait a worker serves with (and its plain types).
+//! - `lower`: a kernel lowered to WGSL with the exactness guards, and its launch packing.
+//! - `gpu` (feature `wgpu`): the real device on `wj_gpu`, with its contract probe.
 //! - `fake`: a CPU-backed device with fault modes (tests, and every machine without a GPU route).
 //! - `client`: connect, submit, wait.
 //! - `caps`: the limits.
 
 pub mod caps;
+pub mod device;
+pub mod exact;
+pub mod fake;
+#[cfg(feature = "wgpu")]
+pub mod gpu;
 pub mod kir;
+pub mod lower;
+pub mod probe;
 pub mod proto;
 
 #[cfg(unix)]
 pub mod client;
-#[cfg(unix)]
-pub mod fake;
 #[cfg(unix)]
 pub mod home;
 #[cfg(unix)]

@@ -85,6 +85,17 @@ fn client_id() -> String {
     format!("p{}n{:x}k{}", std::process::id(), nanos, k)
 }
 
+/// The serving worker's status, read without connecting (no ring FIFO is made, nothing is written): for a report
+/// line such as `wj doctor`'s.
+pub fn peek_status(root: &Path) -> Result<Status, Absent> {
+    let dir = spool::open_dir(root).map_err(|_| Absent::NoSpool)?;
+    if !spool::alive(&dir, BELL) {
+        return Err(Absent::NoWorker);
+    }
+    let b = spool::read_small(&dir, STATUS, 4096).map_err(|_| Absent::BadStatus)?;
+    parse_status(&String::from_utf8_lossy(&b)).ok_or(Absent::BadStatus)
+}
+
 /// Connect to the worker serving `root`.
 pub fn connect(root: &Path) -> Result<Client, Absent> {
     let dir = spool::open_dir(root).map_err(|_| Absent::NoSpool)?;

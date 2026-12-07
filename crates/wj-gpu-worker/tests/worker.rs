@@ -149,7 +149,7 @@ fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
     let inq = root.join("in");
     // names sort before `good-9.job`, so each is met first
     std::fs::write(inq.join("bad1-1.job"), &bytes).unwrap();
-    std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0o000)).unwrap();
     // a socket (binding one is refused inside some sandboxes: then this entry is simply absent) and a FIFO
     let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).ok();
     let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();

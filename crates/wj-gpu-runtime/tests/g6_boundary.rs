@@ -13,7 +13,7 @@ struct Counting {
 
 impl Backend for Counting {
     fn info(&self) -> AdapterInfo {
-        AdapterInfo { name: "Counting".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete }
+        AdapterInfo { name: "Counting".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete, native_f64: false }
     }
     fn supports_precise_math(&self) -> bool { true }
     fn create_buffer(&mut self, _k: BufferKind, _s: u64) -> Result<u64, String> { self.calls += 1; Ok(self.calls as u64) }

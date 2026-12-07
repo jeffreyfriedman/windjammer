@@ -75,12 +75,16 @@ fn gpu_lines(r: &Run) -> String {
 /// Run `name` without a worker route, then through a worker with `dev` (and `caps`); the outputs must be identical and
 /// the route's lines must contain each of `says`.
 fn same_output(name: &str, dev: FakeDevice, caps: Caps, says: &[&str]) -> Run {
+    same_output_on(name, Box::new(dev), caps, says)
+}
+
+fn same_output_on(name: &str, dev: Box<dyn wj_gpu_worker::device::Device + Send>, caps: Caps, says: &[&str]) -> Run {
     let p = program(name);
     let cpu = run(&p, None, Arm::NONE);
     assert_eq!(cpu.code, Some(0), "{name} without the route:\n{}", cpu.err);
     assert!(cpu.out.lines().count() > 100, "{name} prints its lanes");
     let (_d, root) = spool();
-    let h = Handle::spawn(&root, Box::new(dev), caps).unwrap();
+    let h = Handle::spawn(&root, dev, caps).unwrap();
     let r = run(&p, Some(&root), Arm::NONE);
     drop(h);
     assert_eq!(r.code, Some(0), "{name} through the worker:\n{}", r.err);
@@ -96,6 +100,36 @@ fn a_correct_device_runs_the_loops_and_the_output_is_the_cpus() {
     for name in ["saxpy_rep_f32.wj", "saxpy_rep_f64.wj", "stencil_rep_f32.wj"] {
         let r = same_output(name, FakeDevice::new(BOTH, Fault::None), Caps::default(), &["[gpu] worker: device fake-cpu-none", "compared in full with the CPU", "committed"]);
         assert!(!r.err.contains("from now on"), "{name}: a correct device was barred:\n{}", gpu_lines(&r));
+    }
+}
+
+/// Phase P3: the same programs through a hardware adapter (feature `gpu-real`). Without one: `SKIPPED: <reason>`.
+#[cfg(feature = "gpu-real")]
+#[test]
+fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
+    use wj_gpu_worker::device::Device;
+    use wj_gpu_worker::gpu::GpuDevice;
+    let progs = [("saxpy_rep_f32.wj", false), ("stencil_rep_f32.wj", false), ("saxpy_rep_f64.wj", true)];
+    for (name, f64) in progs {
+        let d = match GpuDevice::open() {
+            Ok(d) => d,
+            Err(e) => {
+                println!("SKIPPED: a_real_device_runs_the_loops: no hardware GPU adapter ({e})");
+                return;
+            }
+        };
+        let a = d.admitted();
+        assert!(a.f32, "f32 not admitted on {}:\n{}", d.key(), d.probe_lines());
+        if f64 && !a.f64 {
+            assert!(!d.info().native_f64, "native f64 not admitted on {}:\n{}", d.key(), d.probe_lines());
+            println!("SKIPPED: {name}: the adapter has no native 64-bit floats (f64 stays on the CPU by design)");
+            continue;
+        }
+        let key = d.key();
+        let r = same_output_on(name, Box::new(d), Caps::default(), &["compared in full with the CPU", "committed"]);
+        assert!(r.err.contains(&format!("[gpu] worker: device {key}")), "{name}: not the real device:\n{}", gpu_lines(&r));
+        assert!(!r.err.contains("from now on"), "{name}: the real device was barred:\n{}", gpu_lines(&r));
+        println!("{name}: real device {key}: same output as the CPU");
     }
 }
 

@@ -15,6 +15,6 @@ pub mod readback;
 pub mod wgpu_backend;
 
 pub use adapter::{check_adapter, pick_adapter};
-pub use backend::{AdapterInfo, Backend, DeviceKind, PaddedImage};
+pub use backend::{AdapterInfo, Backend, DeviceKind, Fault, PaddedImage};
 pub use device::{Device, Handle, RenderPassSpec};
 pub use fake::FakeBackend;

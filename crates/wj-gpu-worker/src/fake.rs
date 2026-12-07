@@ -3,7 +3,7 @@
 //! job.
 
 use crate::kir::{self, EvalMode, Kernel};
-use crate::worker::{Admitted, Device, DeviceError, Output};
+use crate::device::{Admitted, Device, DeviceError, Output};
 use std::time::{Duration, Instant};
 
 /// A fault the fake device injects.

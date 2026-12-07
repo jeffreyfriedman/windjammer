@@ -59,6 +59,16 @@ impl Device {
         self.backend.info()
     }
 
+    /// Bound every later wait on the GPU (see `Backend::set_wait_limit`).
+    pub fn set_wait_limit(&mut self, limit: Option<std::time::Duration>) {
+        self.backend.set_wait_limit(limit)
+    }
+
+    /// The device-level fault behind the last `Err` (lost, timed out, out of memory), if it was one.
+    pub fn take_fault(&mut self) -> Option<Fault> {
+        self.backend.take_fault()
+    }
+
     /// Number of live resources the backend holds (for the lifetime gate).
     pub fn live_resources(&self) -> u64 {
         self.backend.live_resources()

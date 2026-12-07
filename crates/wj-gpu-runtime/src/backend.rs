@@ -41,6 +41,17 @@ pub struct AdapterInfo {
     /// driver and driver_info joined
     pub driver: String,
     pub kind: DeviceKind,
+    /// Native 64-bit float in shaders (with the 64-bit integers its bit casts need). Never emulated.
+    pub native_f64: bool,
+}
+
+/// A device-level failure seen by a backend: the device is gone, a wait on the GPU passed its limit, or the GPU ran
+/// out of memory. `Device::take_fault` reports it after an `Err`, so a caller can tell these from a bad request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    Lost,
+    Timeout,
+    OutOfMemory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,4 +170,12 @@ pub trait Backend: Send {
     fn release(&mut self, kind: ResourceKind, id: u64);
     fn release_all(&mut self);
     fn live_resources(&self) -> u64;
+
+    /// Bound every later wait on the GPU (`None`: wait as long as it takes). A wait past the bound is an `Err`
+    /// and `take_fault` gives `Fault::Timeout`.
+    fn set_wait_limit(&mut self, _limit: Option<std::time::Duration>) {}
+    /// The device-level fault behind the last `Err`, if it was one (and forget it).
+    fn take_fault(&mut self) -> Option<Fault> {
+        None
+    }
 }
