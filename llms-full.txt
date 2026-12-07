@@ -695,6 +695,7 @@ Usage: wj test [OPTIONS] [PATH]
 | `-f`, `--filter` | FILTER |  | Run only tests matching this pattern |
 | `--nocapture` | NOCAPTURE |  | Show output from passing tests |
 | `--parallel` | PARALLEL | true | Run tests in parallel (default: true) |
+| `-j`, `--jobs` | N |  | Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share. Env: WJ_TEST_JOBS (the flag wins). Default: all cores |
 | `--json` | JSON |  | Output results as JSON for tooling |
 | `--library` | LIBRARY | true | Compile the library under test (default when `src/` has `.wj` files) |
 | `--module-file` | MODULE_FILE |  | Generate scoped `mod.rs` layout after transpile (same as `wj build --module-file`) |

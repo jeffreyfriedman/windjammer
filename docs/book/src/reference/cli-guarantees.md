@@ -117,6 +117,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj test --doc` | Run only the doctests (```wj examples in `///` doc comments) | tested |
 | `wj test --filter` | Run only tests matching this pattern | tested |
 | `wj test --interpret` | Run tests (`@test` / `test_*` in `*_test.wj`) in the interpreter: no cargo, no rustc | tested |
+| `wj test --jobs` | Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share. Env: WJ_TEST_JOBS (the flag wins). Default: all cores | tested |
 | `wj test --json` | Output results as JSON for tooling | preview |
 | `wj test --library` | Compile the library under test (default when `src/` has `.wj` files) | preview |
 | `wj test --list` | List discovered test files and functions, then exit without compiling | tested |
