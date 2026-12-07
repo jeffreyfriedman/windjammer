@@ -9,6 +9,8 @@ pub struct TestRunOptions {
     pub filter: Option<String>,
     pub nocapture: bool,
     pub parallel: bool,
+    /// Run at most this many tests at once (`--jobs` / `WJ_TEST_JOBS`); `None`: all cores.
+    pub jobs: Option<usize>,
     pub json: bool,
     /// Compile the project as a library (default when `src/` contains `.wj` files).
     pub library: bool,
@@ -42,6 +44,7 @@ impl Default for TestRunOptions {
             filter: None,
             nocapture: false,
             parallel: true,
+            jobs: None,
             json: false,
             library: true,
             module_file: false,
