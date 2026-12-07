@@ -60,6 +60,22 @@ fn main() { println("${f("abx", -5)} ${f("ab", -5)}") }
 "#,
     ),
     (
+        "?? with a zero literal default into a usize let",
+        r#"fn main() {
+    let s = "abxd"
+    let i: usize = s.find("x") ?? 0
+    let j: usize = s.find("q") ?? 0
+    println("${i} ${j}")
+}
+"#,
+    ),
+    (
+        "?? with a literal default returned as usize",
+        r#"fn f(s: string) -> usize { s.find("x") ?? 0 }
+fn main() { println("${f("abx")} ${f("ab")}") }
+"#,
+    ),
+    (
         "?? with a positive literal default",
         r#"fn f(t: string) -> int { t.find("x") ?? 7 }
 fn main() { println("${f("abx")} ${f("ab")}") }
