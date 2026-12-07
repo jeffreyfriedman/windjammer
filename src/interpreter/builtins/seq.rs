@@ -600,7 +600,7 @@ mod to_f32s_tests {
     #[test]
     fn to_f32s_rounds_to_nearest_like_as_f32() {
         let xs = [0.1f64, 16777217.0, 1.000_000_06, -0.1, 1e-46, 3.5, f64::INFINITY];
-        let out = to_f32s(&match floats(&xs) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        let out = to_f32s(&*match floats(&xs) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
         assert_eq!(bits_of(&out), xs.iter().map(|x| (*x as f32).to_bits()).collect::<Vec<_>>());
         assert_eq!(bits_of(&out)[0], 0x3dcc_cccd, "0.1 rounds up; truncation would give 0x3dcccccc");
     }
@@ -621,7 +621,7 @@ mod to_f32s_tests {
         let bits = [0x7fc0_0001u32, 0xffc1_2345, 0x7f80_0001, 0x8000_0000, 0x0000_0001];
         let carriers: Vec<f64> = bits.iter().map(|b| f32_carrier(f32::from_bits(*b))).collect();
         // an f32 carrier widened to f64 and narrowed again is the identity on bits
-        let out = to_f32s(&match floats(&carriers) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        let out = to_f32s(&*match floats(&carriers) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
         assert_eq!(bits_of(&out), bits);
     }
 
