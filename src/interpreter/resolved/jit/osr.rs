@@ -60,10 +60,9 @@ impl Unit {
 pub(crate) struct Entry {
     sig: Vec<Class>,
     unit: Option<Rc<Unit>>,
-    /// The GPU offload decision for this classification (`offload.rs`, rung A0: made and printed under
-    /// `WJ_JIT_DEBUG`; A1 launches from it).
-    #[allow(dead_code)]
-    gpu: Option<Rc<super::offload::Decision>>,
+    /// The GPU offload decision for this classification (`offload.rs`: made and printed under `WJ_JIT_DEBUG`, and
+    /// made under `--gpu force`, where `gpu_launch.rs` launches from it).
+    gpu: Option<Rc<super::gpu_launch::Site>>,
 }
 
 #[derive(Default)]
@@ -193,11 +192,19 @@ pub(crate) fn enter_for(it: &mut Interpreter, b: usize, site: &OsrSite, i: i128,
     };
     let Some((reg, unit)) = unit_for(it, b, site, Some(ty)) else { return Ok(None) };
     let c = unit.plan.counter.expect("a for unit has a counter");
+    let pending = match gpu_launch_for(it, b, site, &reg, &unit, i, hi, ty) {
+        Gpu::Done => return Ok(Some(hi)),
+        Gpu::Compare(p) => Some(p),
+        Gpu::Cpu => None,
+    };
     let Some((exit, buf, raised)) = execute(it, b, site, &reg, &unit, &[(c, ib), (c + 1, hb)]) else { return Ok(None) };
     let at = int_value(buf[c], ty);
     let path = &unit.plan.exits[exit].path;
     if path.is_empty() {
         unit.give_back(buf);
+        if let Some(p) = pending {
+            super::gpu_launch::compare(it, b, site, p);
+        }
         close_body(it, b, &reg, site.stmt);
         return Ok(Some(at)); // stopped at the head: the counter reached the end
     }
@@ -210,6 +217,56 @@ pub(crate) fn enter_for(it: &mut Interpreter, b: usize, site: &OsrSite, i: i128,
         Some(_) => hi,
         None => at + 1,
     }))
+}
+
+/// What the GPU route did with a `for` loop's lanes `i..hi`.
+enum Gpu {
+    /// The device's lanes are committed and their re-run sample agrees: the loop is done.
+    Done,
+    /// A comparison launch: the CPU runs the loop, then its lanes are compared with the device's.
+    Compare(super::gpu_launch::Pending),
+    /// The CPU runs the loop (no launch, or a re-run lane differed and the state before the launch is back).
+    Cpu,
+}
+
+/// Under `--gpu force`: launch the loop's kernel for this classification through the worker (`gpu_launch.rs`), and
+/// re-run the committed launch's sample lanes through the CPU unit from the state before the launch.
+#[allow(clippy::too_many_arguments)]
+fn gpu_launch_for(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Unit, i: i128, hi: i128, ty: IntTy) -> Gpu {
+    use super::gpu_launch::{self as gl, Launched};
+    if !it.gpu_force || matches!(it.gpu, gl::Conn::Off) || site.body.is_some() {
+        return Gpu::Cpu;
+    }
+    let refs = match site.units.borrow().refs.clone() {
+        Some(r) => r,
+        None => return Gpu::Cpu,
+    };
+    let g = site.units.borrow().list.iter().find(|e| sig_is(it, b, reg, &refs, Some(ty), &e.sig)).and_then(|e| e.gpu.clone());
+    let Some(g) = g else { return Gpu::Cpu };
+    let (pre, gpu, samples) = match gl::launch(it, b, site, reg, &refs, &g, i, hi) {
+        Launched::No => return Gpu::Cpu,
+        Launched::Compare(p) => return Gpu::Compare(p),
+        Launched::Committed { pre, gpu, samples } => (pre, gpu, samples),
+    };
+    let c = unit.plan.counter.expect("a for unit has a counter");
+    let t = Ty::Int(ty);
+    for j in samples {
+        let lane = i + j as i128;
+        let ran = gl::restore_lane(it, b, &pre, j).and_then(|_| {
+            let (lb, nb) = (bits(&Value::Int(lane, ty), t)?, bits(&Value::Int(lane + 1, ty), t)?);
+            let (exit, buf, raised) = execute(it, b, site, reg, unit, &[(c, lb), (c + 1, nb)])?;
+            let clean = unit.plan.exits[exit].path.is_empty() && raised.is_none();
+            unit.give_back(buf);
+            clean.then_some(())
+        });
+        if ran.is_none() || !gl::lane_agrees(it, b, &gpu, j) {
+            gl::restore_all(it, b, &pre);
+            gl::refuse(it, site, &g, j);
+            return Gpu::Cpu;
+        }
+    }
+    close_body(it, b, reg, site.stmt);
+    Gpu::Done
 }
 
 fn internal() -> crate::interpreter::error::Ctl {
@@ -245,9 +302,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
             }
             let compiled = compile(it, site, &reg, &refs, &sig);
             // GPU offload rung A0: the loop's eligibility for this classification, from the CPU unit's facts
-            let gpu = (it.jit_debug && site.body.is_none()).then(|| {
+            let gpu = ((it.jit_debug || it.gpu_force) && site.body.is_none()).then(|| {
                 let cpu = compiled.as_ref().map(|u| &u.plan).map_err(|why| why.as_str());
-                Rc::new(super::offload::decide(it, site, &reg, &refs, &sig, cpu))
+                Rc::new(super::gpu_launch::Site::new(super::offload::decide(it, site, &reg, &refs, &sig, cpu)))
             });
             let u = match compiled {
                 Ok(u) => {

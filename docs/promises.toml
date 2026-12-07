@@ -852,6 +852,14 @@ id = "wj run --jit-shadow-check"
 statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_SHADOW_CHECK; off by default, always on in debug builds): with --jit-inline-step, an exit from machine code inside an inlined call checks that the callee's variables were saved with their current values, and fails loudly on a difference (a test switch); output is unchanged"
 
 [[promise]]
+id = "wj run --gpu"
+statement = "Interpreted runs (internal, hidden from help; env WJ_GPU; `off` by default): `--gpu force` runs each loop the GPU offload rules admit through the user's GPU worker, verifies every result against the CPU and keeps the CPU's result on any difference, so the output is unchanged; with no worker the CPU runs every loop and `--jit-debug` says so on one `[gpu]` line"
+
+[[promise]]
+id = "wj run --gpu-spool"
+statement = "Interpreted runs (internal, hidden from help; env WJ_GPU_SPOOL): the GPU worker's spool directory for `--gpu force`, instead of the user's cache directory; a missing directory means no worker, and the output is unchanged"
+
+[[promise]]
 id = "wj test --jit-debug"
 statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_DEBUG): print the fast-path counters of the whole run (one `[fast]` line) on stderr; stdout is unchanged"
 
@@ -870,6 +878,14 @@ statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_INLINE_ST
 [[promise]]
 id = "wj test --jit-shadow-check"
 statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_SHADOW_CHECK; off by default, always on in debug builds): the same switch as `wj run --jit-shadow-check`, applied to every test's interpreter; output is unchanged"
+
+[[promise]]
+id = "wj test --gpu"
+statement = "Interpreted tests (internal, hidden from help; env WJ_GPU; `off` by default): the same switch as `wj run --gpu`, applied to every test's interpreter; output is unchanged"
+
+[[promise]]
+id = "wj test --gpu-spool"
+statement = "Interpreted tests (internal, hidden from help; env WJ_GPU_SPOOL): the same switch as `wj run --gpu-spool`, applied to every test's interpreter; output is unchanged"
 
 [[promise]]
 id = "wj run --pair-list"
