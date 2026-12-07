@@ -470,7 +470,6 @@ digraph deps {
   "test_runner" -> "parser" [label="3"];
   "test_runner" -> "rust_integration_tests" [label="1"];
   "test_runner" -> "test_module_gate" [label="1"];
-  "test_runner" -> "toolchain" [label="1",color=red,fontcolor=red];
   "test_utils" -> "parser" [label="2",color=red,fontcolor=red];
   "toolchain" -> "cargo_cache" [label="3"];
   "type_classification" -> "analyzer" [label="1",color=red,fontcolor=red];
