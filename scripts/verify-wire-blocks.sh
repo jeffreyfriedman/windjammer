@@ -43,7 +43,10 @@ grep -q "test result: ok" "$T/parity.log" || { echo "FAIL: interpreter method pa
 
 step "2. generated host: rustc --test"
 rm -f "$T/host.rs"
-WJ_DUMP_HOST="$T/host.rs" cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1
+DUMP="${TMPDIR:-/tmp}/wj-wire-blocks-host.rs"
+rm -f "$DUMP"
+cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1
+[ -s "$DUMP" ] && cp "$DUMP" "$T/host.rs"
 if [ -s "$T/host.rs" ]; then
   rustc --edition 2021 --test -A warnings "$T/host.rs" -o "$T/host_t" 2>&1 | tail -30
   "$T/host_t" 2>&1 | tee "$T/host.log" | tail -12
@@ -61,7 +64,8 @@ mutate() {
   if [ "$runner" = lib ]; then
     cargo test --lib -- $LIB_TESTS >"$T/m.log" 2>&1
   else
-    WJ_DUMP_HOST="$T/mhost.rs" cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1
+    rm -f "$DUMP"; cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1
+    cp "$DUMP" "$T/mhost.rs" 2>/dev/null
     rustc --edition 2021 --test -A warnings "$T/mhost.rs" -o "$T/mhost_t" >"$T/m.log" 2>&1 && "$T/mhost_t" >>"$T/m.log" 2>&1
   fi
   if grep -q "test result: FAILED" "$T/m.log"; then
@@ -75,9 +79,21 @@ mutate() {
 step "3. mutation check"
 W=src/interpreter/crate_host/wire.rs
 H=src/interpreter/crate_host/host_runtime.in
-mutate "truncate instead of round (to_f32s + f64 encode)" src/interpreter/vecbody.rs \
-  'f32::from_bits(super::value::carrier_to_f32_bits(f))' \
-  '{ let r = f as f32; if r.is_finite() && (r as f64).abs() > f.abs() { f32::from_bits(r.to_bits() - 1) } else { r } }' lib
+mutate "to_f32s truncates instead of rounding" src/interpreter/value.rs \
+  '    } else {
+        (f as f32).to_bits()
+    }
+}
+
+/// Round a carrier' \
+  '    } else {
+        let r = f as f32; if r.is_finite() && (r as f64).abs() > f.abs() { r.to_bits() - 1 } else { r.to_bits() }
+    }
+}
+
+/// Round a carrier' lib
+mutate "to_f32s leaves a signalling NaN signalling" src/interpreter/value.rs \
+  '| 0x7fc0_0000 | (((b >> 29) & 0x003f_ffff) as u32)' '| 0x7f80_0000 | (((b >> 29) & 0x007f_ffff) as u32)' lib
 mutate "truncate instead of round (encode of f64 values)" src/interpreter/value.rs \
   '(f as f32).to_bits()' \
   '{ let r = f as f32; if r.is_finite() && (r as f64).abs() > f.abs() { r.to_bits() - 1 } else { r.to_bits() } }' lib
