@@ -196,7 +196,9 @@ impl Interpreter {
             let v = super::place::deref_value(a)?;
             // `T: AsRef<[u8]>` takes a string too: its UTF-8 bytes, as the compiled call passes them
             let v = match v {
-                Value::Str(s) if sig.bytes_or_str.contains(&i) => Value::vec(s.bytes().map(|b| Value::Int(b as i128, super::int::IntTy::U8)).collect()),
+                Value::Str(s) if sig.bytes_or_str.contains(&i) => {
+                    Value::Vec(std::rc::Rc::new(super::vecbody::VecBody::from_packed(super::vecbody::Packed::Bytes(s.as_bytes().to_vec()))))
+                }
                 v => v,
             };
             plain.push(v);

@@ -96,7 +96,7 @@ pub const KNOWN_METHODS: &[&str] = &[
     "take_while", "tally", "tan", "tanh", "text", "text_response", "then", "then_some",
     "then_with", "thread", "timed_out", "timeout", "timeout_secs", "timestamp",
     "timestamp_millis", "toString", "to_ascii_lowercase", "to_ascii_uppercase",
-    "to_be_bytes", "to_bits", "to_bytes", "to_degrees", "to_digit", "to_float", "to_int",
+    "to_be_bytes", "to_bits", "to_bytes", "to_degrees", "to_digit", "to_f32s", "to_float", "to_int",
     "to_le_bytes", "to_list", "to_lowercase", "to_owned", "to_radians", "to_rfc3339",
     "to_str", "to_string", "to_string_lossy", "to_uppercase", "to_vec", "too_many_requests",
     "total_cmp", "trailing_zeros", "transaction", "trim", "trim_end", "trim_end_matches",
