@@ -61,22 +61,7 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
 
     // Discover test files
     if !opts.json {
-        println!();
-        println!(
-            "{}",
-            "╭─────────────────────────────────────────────╮".cyan()
-        );
-        println!(
-            "{}",
-            "│  🧪  Windjammer Test Framework            │"
-                .cyan()
-                .bold()
-        );
-        println!(
-            "{}",
-            "╰─────────────────────────────────────────────╯".cyan()
-        );
-        println!();
+        print_banner();
         println!("{} Discovering tests...", "→".bright_blue().bold());
     }
 
@@ -173,10 +158,7 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
     }
 
     cmd.args(test_thread_args(&opts));
-    if let Some(n) = opts.jobs {
-        // every process this run spawns shares the cap (see `toolchain::jobs`)
-        cmd.env(crate::toolchain::jobs::PARENT_JOBS_ENV, n.to_string());
-    }
+    // the job cap reaches every child through `WJ_PARENT_JOBS`, exported once at startup (`toolchain::jobs::init`)
 
     if let Some(filter_str) = opts.filter.as_deref() {
         cmd.arg("--").arg(filter_str);
@@ -252,66 +234,7 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         println!();
         println!("{}", "─".repeat(50).bright_black());
 
-        if output.status.success() {
-            println!();
-            println!(
-                "{} {} All tests passed! {}",
-                "✓".green().bold(),
-                "🎉".bright_white(),
-                "✓".green().bold()
-            );
-            println!();
-            println!(
-                "  {} {} passed",
-                "✓".green(),
-                test_results.passed.to_string().bright_white().bold()
-            );
-            if test_results.ignored > 0 {
-                println!(
-                    "  {} {} ignored",
-                    "○".yellow(),
-                    test_results.ignored.to_string().bright_white()
-                );
-            }
-            println!(
-                "  {} Completed in {}",
-                "⏱".bright_blue(),
-                format!("{:.2}s", duration.as_secs_f64())
-                    .bright_white()
-                    .bold()
-            );
-        } else {
-            println!();
-            println!(
-                "{} {} Tests failed {}",
-                "✗".red().bold(),
-                "⚠".bright_yellow(),
-                "✗".red().bold()
-            );
-            println!();
-            println!(
-                "  {} {} passed",
-                "✓".green(),
-                test_results.passed.to_string().bright_white()
-            );
-            println!(
-                "  {} {} failed",
-                "✗".red().bold(),
-                test_results.failed.to_string().bright_white().bold()
-            );
-            if test_results.ignored > 0 {
-                println!(
-                    "  {} {} ignored",
-                    "○".yellow(),
-                    test_results.ignored.to_string().bright_white()
-                );
-            }
-            println!(
-                "  {} Completed in {}",
-                "⏱".bright_blue(),
-                format!("{:.2}s", duration.as_secs_f64()).bright_white()
-            );
-        }
+        print_summary(output.status.success(), &test_results, duration);
 
         println!();
         println!("{}", "─".repeat(50).bright_black());
@@ -336,6 +259,93 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The "Windjammer Test Framework" header of the human report.
+fn print_banner() {
+    use colored::*;
+    println!();
+    println!(
+        "{}",
+        "╭─────────────────────────────────────────────╮".cyan()
+    );
+    println!(
+        "{}",
+        "│  🧪  Windjammer Test Framework            │"
+            .cyan()
+            .bold()
+    );
+    println!(
+        "{}",
+        "╰─────────────────────────────────────────────╯".cyan()
+    );
+    println!();
+}
+
+/// The pass/fail block of the human report.
+fn print_summary(success: bool, test_results: &test_reporting::TestResults, duration: std::time::Duration) {
+    use colored::*;
+    if success {
+        println!();
+        println!(
+            "{} {} All tests passed! {}",
+            "✓".green().bold(),
+            "🎉".bright_white(),
+            "✓".green().bold()
+        );
+        println!();
+        println!(
+            "  {} {} passed",
+            "✓".green(),
+            test_results.passed.to_string().bright_white().bold()
+        );
+        if test_results.ignored > 0 {
+            println!(
+                "  {} {} ignored",
+                "○".yellow(),
+                test_results.ignored.to_string().bright_white()
+            );
+        }
+        println!(
+            "  {} Completed in {}",
+            "⏱".bright_blue(),
+            format!("{:.2}s", duration.as_secs_f64())
+                .bright_white()
+                .bold()
+        );
+    } else {
+        println!();
+        println!(
+            "{} {} Tests failed {}",
+            "✗".red().bold(),
+            "⚠".bright_yellow(),
+            "✗".red().bold()
+        );
+        println!();
+        println!(
+            "  {} {} passed",
+            "✓".green(),
+            test_results.passed.to_string().bright_white()
+        );
+        println!(
+            "  {} {} failed",
+            "✗".red().bold(),
+            test_results.failed.to_string().bright_white().bold()
+        );
+        if test_results.ignored > 0 {
+            println!(
+                "  {} {} ignored",
+                "○".yellow(),
+                test_results.ignored.to_string().bright_white()
+            );
+        }
+        println!(
+            "  {} Completed in {}",
+            "⏱".bright_blue(),
+            format!("{:.2}s", duration.as_secs_f64()).bright_white()
+        );
+    }
+
 }
 
 /// `--list`: print discovered files and tests without compiling anything.
