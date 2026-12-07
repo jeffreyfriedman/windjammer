@@ -48,11 +48,18 @@ fn alive(pid: u32) -> bool {
     crate::cli::tmp_janitor::pid_alive(pid)
 }
 
+/// One-minute load average; `None` where the OS keeps no such figure (Windows), which skips the busy bound.
+#[cfg(unix)]
 fn load_average() -> Option<f64> {
     let mut l = [0f64; 3];
     // SAFETY: `getloadavg` writes at most the given number of samples into the buffer.
     let n = unsafe { libc::getloadavg(l.as_mut_ptr(), 3) };
     (n >= 1).then_some(l[0])
+}
+
+#[cfg(not(unix))]
+fn load_average() -> Option<f64> {
+    None
 }
 
 /// Start the background build of `input` (what `wj run --compiled` builds) unless a bound says no. Never waits.
@@ -82,4 +89,17 @@ pub fn start(input: &Path) -> Option<u32> {
     let _ = std::fs::create_dir_all(&root);
     let _ = std::fs::write(pid_file(&root), pid.to_string());
     Some(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_average_is_known_exactly_where_the_os_keeps_one() {
+        assert_eq!(load_average().is_some(), cfg!(unix));
+        if let Some(l) = load_average() {
+            assert!(l >= 0.0);
+        }
+    }
 }
