@@ -26,7 +26,7 @@ hand from the stated semantics, never copied from an implementation. The number 
 the pairs that do not pass listed on the [compile targets](../reference/targets.md) page:
 
 <!-- wj:gen name=metric key=conformance.programs -->
-156
+157
 <!-- wj:end -->
 
 **The drift corpus.** Real programs written by someone other than the interpreter's authors, taken from the
