@@ -46,6 +46,12 @@ impl Device {
         Ok(Device { backend, slots: Vec::new(), free: Vec::new() })
     }
 
+    /// Test-only (feature `software-adapter-for-tests`): open a device on any adapter, software included.
+    #[cfg(feature = "software-adapter-for-tests")]
+    pub fn new_allowing_software(backend: Box<dyn Backend>) -> Result<Device, String> {
+        Ok(Device { backend, slots: Vec::new(), free: Vec::new() })
+    }
+
     /// A device on the fake backend (tests, interpreted programs without a GPU). Named, never implicit.
     pub fn new_fake() -> Result<Device, String> {
         Device::new(Box::new(crate::fake::FakeBackend::hardware()))

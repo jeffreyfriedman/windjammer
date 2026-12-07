@@ -172,7 +172,7 @@ pub fn corpus(w: Width) -> Vec<Case> {
         ("neg abs copysign", vec![Op::F(FOp::Neg, 0, None), Op::F(FOp::Abs, 4, None), Op::F(FOp::Copysign, 5, Some(1))]),
         ("y / x then * x", vec![Op::F(FOp::Div, 1, Some(0)), Op::F(FOp::Mul, 4, Some(0))]),
     ];
-    exprs
+    let mut cases: Vec<Case> = exprs
         .into_iter()
         .map(|(what, e)| {
             let mut ops = vec![Op::Load(0, 0), Op::Load(1, 0), Op::Load(2, 0), Op::ConstF(split)];
@@ -196,7 +196,38 @@ pub fn corpus(w: Width) -> Vec<Case> {
             let plain = plain.iter().zip(&want).map(|(p, x)| *p && (*x == 0.0 || is_normal(w, *x))).collect();
             Case { what, kernel, plain }
         })
-        .collect()
+        .collect();
+    cases.push(read_back(w));
+    cases
+}
+
+/// `y[i] = y[i] * 2^k` over a buffer that is both read and written: the load comes from the written buffer (the
+/// device's own working copy), so a subnormal there must be flagged, never read as zero without a flag. Subnormal
+/// lanes become normal products, which a flush-to-zero read would turn into zero.
+fn read_back(w: Width) -> Case {
+    let mut g = Rng(0x2545f4914f6cdd1d);
+    let (k, sub) = match w {
+        Width::F32 => (30, f32::MIN_POSITIVE as f64),
+        Width::F64 => (100, f64::MIN_POSITIVE),
+    };
+    let mut y: Vec<f64> = (0..600).map(|_| g.plain(w)).collect();
+    let mut plain = vec![true; y.len()];
+    for x in [sub / 2.0, -sub / 4.0, sub / 1024.0, 0.0, -0.0, f64::INFINITY, f64::NAN] {
+        y.push(rw(w, x));
+        plain.push(false);
+    }
+    // the smallest subnormal of the width
+    y.push(match w {
+        Width::F32 => f32::from_bits(1) as f64,
+        Width::F64 => f64::from_bits(1),
+    });
+    plain.push(false);
+    let n = y.len();
+    let ops = vec![Op::Load(0, 0), Op::ConstF(2f64.powi(k)), Op::F(FOp::Mul, 0, Some(1)), Op::Store(0, 2)];
+    let kernel = Kernel { width: w, lo: 0, n: n as u32, bufs: vec![Buf { data: Data::Float(y), written: true }], unis: vec![], ops };
+    let want = expect(&kernel);
+    let plain = plain.iter().zip(&want).map(|(p, x)| *p && (*x == 0.0 || is_normal(w, *x))).collect();
+    Case { what: "read back a written buffer", kernel, plain }
 }
 
 fn is_normal(w: Width, x: f64) -> bool {
@@ -315,18 +346,44 @@ mod tests {
 
     #[test]
     fn a_contracting_device_fails() {
-        // what an FMA would give for x * y - z: the exact rounding error instead of the rounded difference
-        let r = probe(Width::F32, &mut |k| {
+        for w in [Width::F32, Width::F64] {
+            let r = contracting(w);
+            assert!(!r.passed() && r.mismatches > 100, "{w:?}: {r}");
+        }
+    }
+
+    /// What an FMA would give for x * y - z: the exact rounding error instead of the rounded difference.
+    fn contracting(w: Width) -> Report {
+        probe(w, &mut |k| {
             let mut o = FakeDevice::new(BOTH, Fault::None).run(k, Instant::now() + Duration::from_secs(30))?;
             if k.ops.len() == 7 && matches!(k.ops[4], Op::F(FOp::Mul, 0, Some(1))) && matches!(k.ops[5], Op::F(FOp::Sub, 4, Some(2))) {
                 if let (Data::Float(x), Data::Float(y), Data::Float(z)) = (&k.bufs[0].data, &k.bufs[1].data, &k.bufs[2].data) {
                     for (l, v) in o.outs[0].iter_mut().enumerate() {
-                        *v = (x[l] * y[l] - z[l]) as f32 as f64;
+                        *v = match w {
+                            Width::F32 => (x[l] as f32).mul_add(y[l] as f32, -(z[l] as f32)) as f64,
+                            Width::F64 => x[l].mul_add(y[l], -z[l]),
+                        };
                     }
                 }
             }
             Ok(o)
-        });
-        assert!(!r.passed() && r.mismatches > 100, "{r}");
+        })
+    }
+
+    #[test]
+    fn a_flush_to_zero_device_reading_a_written_buffer_is_caught() {
+        for w in [Width::F32, Width::F64] {
+            let c = corpus(w).into_iter().find(|c| c.what == "read back a written buffer").expect("case");
+            kir::validate(&c.kernel, &crate::caps::Caps::default()).expect("valid");
+            // a correct device agrees with the CPU on every lane
+            let ok = probe(w, &mut |k| FakeDevice::new(BOTH, Fault::None).run(k, Instant::now() + Duration::from_secs(30)));
+            assert!(ok.passed(), "{w:?}: {ok}");
+            // the flushing device reads the subnormal as zero and flags nothing: the probe sees the wrong lanes
+            let mut dev = FakeDevice::new(BOTH, Fault::Ftz);
+            let got = dev.run(&c.kernel, Instant::now() + Duration::from_secs(30)).expect("run");
+            let want = expect(&c.kernel);
+            let wrong = got.outs[0].iter().zip(&want).filter(|(g, e)| bits(w, **g) != bits(w, **e)).count();
+            assert!(wrong >= 3 && got.flags.is_empty(), "{w:?}: {wrong} wrong lanes, {} flags", got.flags.len());
+        }
     }
 }

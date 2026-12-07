@@ -38,8 +38,18 @@ fn convert_info(a: &wgpu::Adapter) -> AdapterInfo {
     }
 }
 
+/// The instance descriptor: wgpu's defaults, plus (feature `noncompliant-adapter-for-tests` only) the flag that lists
+/// non-conformant drivers such as Mesa dzn.
+pub fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    #[allow(unused_mut)]
+    let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+    #[cfg(feature = "noncompliant-adapter-for-tests")]
+    d.flags.insert(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
+    d
+}
+
 fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+    wgpu::Instance::new(instance_descriptor())
 }
 
 /// Every adapter wgpu sees on this machine, software ones included (`pick_adapter` refuses those).
@@ -72,10 +82,27 @@ impl WgpuBackend {
     /// Enumerate every adapter, refuse software ones, pick the best hardware one (gate G2), and open it with
     /// native f64 when the adapter has it.
     pub fn open() -> Result<WgpuBackend, String> {
+        Self::open_with(false)
+    }
+
+    /// Test-only (feature `software-adapter-for-tests`): like `open`, but a software adapter is taken when there is
+    /// no hardware one. Reached only by an explicit call.
+    #[cfg(feature = "software-adapter-for-tests")]
+    pub fn open_allowing_software() -> Result<WgpuBackend, String> {
+        Self::open_with(true)
+    }
+
+    fn open_with(software_ok: bool) -> Result<WgpuBackend, String> {
         let instance = instance();
         let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         let infos: Vec<AdapterInfo> = adapters.iter().map(convert_info).collect();
-        let best = pick_adapter(&infos)?;
+        #[cfg(feature = "software-adapter-for-tests")]
+        let best = if software_ok { crate::adapter::pick_adapter_allowing_software(&infos)? } else { pick_adapter(&infos)? };
+        #[cfg(not(feature = "software-adapter-for-tests"))]
+        let best = {
+            let _ = software_ok;
+            pick_adapter(&infos)?
+        };
         let adapter = adapters.into_iter().nth(best).ok_or("adapter list changed during selection")?;
         let info = infos[best].clone();
         let features = if info.native_f64 { f64_features() } else { wgpu::Features::empty() };
@@ -363,5 +390,14 @@ impl Backend for WgpuBackend {
     }
     fn take_fault(&mut self) -> Option<Fault> {
         self.fault.take()
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    #[test]
+    fn the_noncompliant_adapter_flag_is_set_only_under_its_test_feature() {
+        let on = super::instance_descriptor().flags.contains(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
+        assert_eq!(on, cfg!(feature = "noncompliant-adapter-for-tests"));
     }
 }

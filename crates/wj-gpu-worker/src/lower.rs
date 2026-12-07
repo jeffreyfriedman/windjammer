@@ -377,7 +377,7 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
         let line = match *op {
             Op::Load(b, off) => {
                 if k.bufs[b as usize].written {
-                    format!("let v{r} = w{b};")
+                    format!("let v{r} = chk(w{b});")
                 } else {
                     let idx = format!("(i.x + {}u)", off as u32);
                     format!("let v{r} = chk({});", fload("inp", &format!("params[{}] + {idx} * {ew}u", HDR + 4 * b as usize)))
@@ -575,6 +575,17 @@ mod tests {
         };
         let info = Validator::new(ValidationFlags::all(), caps).validate(&m).unwrap_or_else(|e| panic!("{:?}\n{}", e.as_inner(), e.emit_to_string(src)));
         (m, info)
+    }
+
+    #[test]
+    fn a_load_from_a_written_buffer_is_checked_like_every_other_float_source() {
+        for w in [Width::F32, Width::F64] {
+            let c = crate::probe::corpus(w).into_iter().find(|c| c.what == "read back a written buffer").expect("the read-back case");
+            let tys = crate::kir::validate(&c.kernel, &crate::caps::Caps::default()).expect("valid");
+            let src = shader(&c.kernel, &tys);
+            assert!(src.contains("let v0 = chk(w0);"), "{w:?}: a written-buffer load is not checked:\n{src}");
+            assert!(!src.contains("let v0 = w0;"), "{w:?}");
+        }
     }
 
     #[test]

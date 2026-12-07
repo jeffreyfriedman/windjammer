@@ -351,6 +351,35 @@ fn a_timed_out_client_never_trusts_a_late_result() {
     assert_eq!(c.submit(&j), Err(Failure::Timeout));
 }
 
+/// Every command refuses to start with a `DYLD_*` variable set, not only `serve`.
+#[test]
+fn every_command_refuses_a_dyld_variable() {
+    for args in [&["serve"][..], &["status"], &["adapters"], &["--version"]] {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker")).args(args).env("DYLD_INSERT_LIBRARIES", "").output().unwrap();
+        assert_eq!(o.status.code(), Some(4), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(String::from_utf8_lossy(&o.stderr).contains("DYLD_"), "{args:?}");
+    }
+}
+
+/// The test-only software-adapter switch is never reachable from `serve`: the one call site in `main.rs` is the
+/// `adapters --allow-software-adapter` path, behind the feature, and the library reads no environment (N1).
+#[test]
+fn the_software_adapter_switch_is_not_reachable_from_serve() {
+    let main = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
+    let serve_at = main.find("fn serve_at").expect("serve_at");
+    let adapters = main.find("/// Every adapter").expect("adapters");
+    let serve_part = &main[serve_at..adapters];
+    assert!(!serve_part.contains("software"), "serve_at mentions the software adapter switch");
+    assert!(main.matches("open_allowing_software").count() == 1, "open_allowing_software must have exactly one call site");
+    assert!(main.contains("#[cfg(feature = \"software-adapter-for-tests\")]\n        [\"adapters\", \"--allow-software-adapter\"]"));
+    // a default build refuses the flag (it is a usage error, exit 2)
+    #[cfg(not(feature = "software-adapter-for-tests"))]
+    {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker")).args(["adapters", "--allow-software-adapter"]).env_clear().output().unwrap();
+        assert_eq!(o.status.code(), Some(2));
+    }
+}
+
 /// N1: the worker crate reaches no network, no other program and no environment-driven path (T7). The one
 /// environment read is `main.rs`'s refusal to start with a `DYLD_*` variable set.
 #[test]

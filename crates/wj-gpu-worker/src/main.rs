@@ -11,15 +11,29 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: wj-gpu-worker serve | status | adapters | --version";
 
 fn main() -> ExitCode {
+    // before anything else, for every command: a library could be injected into the unsandboxed process
+    if dyld_set() {
+        eprintln!("wj-gpu-worker: refusing to start with a DYLD_* variable set");
+        return ExitCode::from(4);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["--version"] => {
-            println!("wj-gpu-worker {} (protocol {})", env!("CARGO_PKG_VERSION"), wj_gpu_worker::proto::VERSION);
+            let mut t = String::new();
+            if cfg!(feature = "software-adapter-for-tests") {
+                t.push_str(" TEST BUILD software-adapter-for-tests");
+            }
+            if cfg!(feature = "noncompliant-adapter-for-tests") {
+                t.push_str(" TEST BUILD noncompliant-adapter-for-tests");
+            }
+            println!("wj-gpu-worker {} (protocol {}){t}", env!("CARGO_PKG_VERSION"), wj_gpu_worker::proto::VERSION);
             ExitCode::SUCCESS
         }
         ["serve"] => serve(),
         ["status"] => status(),
-        ["adapters"] => adapters(),
+        ["adapters"] => adapters(false),
+        #[cfg(feature = "software-adapter-for-tests")]
+        ["adapters", "--allow-software-adapter"] => adapters(true),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -34,10 +48,6 @@ fn dyld_set() -> bool {
 
 #[cfg(unix)]
 fn serve() -> ExitCode {
-    if dyld_set() {
-        eprintln!("wj-gpu-worker: refusing to start with a DYLD_* variable set");
-        return ExitCode::from(4);
-    }
     let Some(root) = wj_gpu_worker::client::default_root() else {
         eprintln!("wj-gpu-worker: no home directory for this user");
         return ExitCode::from(5);
@@ -85,10 +95,20 @@ fn serve_at(root: &std::path::Path) -> ExitCode {
 }
 
 /// Every adapter (backend, name, driver, native f64) and the one `serve` would use; then the contract probe on it.
+/// With `software` (test builds only: the `--allow-software-adapter` flag), a software adapter may be picked when there
+/// is no hardware one, and the output says so plainly.
 #[cfg(feature = "wgpu")]
-fn adapters() -> ExitCode {
+fn adapters(software: bool) -> ExitCode {
     use wj_gpu_worker::device::Device;
-    let (all, pick) = wj_gpu_worker::gpu::adapters();
+    #[cfg(feature = "noncompliant-adapter-for-tests")]
+    println!("NONCOMPLIANT DRIVER (e.g. dzn): validation only");
+    let (all, mut pick) = wj_gpu_worker::gpu::adapters();
+    #[cfg(feature = "software-adapter-for-tests")]
+    if software && pick.is_err() && !all.is_empty() {
+        pick = wj_gpu::pick_adapter_allowing_software(&all);
+    }
+    #[cfg(not(feature = "software-adapter-for-tests"))]
+    let _ = (software, &mut pick);
     if all.is_empty() {
         println!("no adapters");
     }
@@ -102,8 +122,11 @@ fn adapters() -> ExitCode {
             println!("picked: none ({e})");
             ExitCode::from(3)
         }
-        Ok(_) => match wj_gpu_worker::gpu::GpuDevice::open() {
+        Ok(_) => match open_device(software) {
             Ok(d) => {
+                if d.is_software() {
+                    println!("SOFTWARE ADAPTER (lavapipe): correctness only, not a hardware result");
+                }
                 let a = d.admitted();
                 print!("device {}\n{}admitted: f32={} f64={}\n", d.key(), d.probe_lines(), a.f32, a.f64);
                 ExitCode::SUCCESS
@@ -116,8 +139,18 @@ fn adapters() -> ExitCode {
     }
 }
 
+#[cfg(feature = "wgpu")]
+fn open_device(software: bool) -> Result<wj_gpu_worker::gpu::GpuDevice, String> {
+    #[cfg(feature = "software-adapter-for-tests")]
+    if software {
+        return wj_gpu_worker::gpu::GpuDevice::open_allowing_software();
+    }
+    let _ = software;
+    wj_gpu_worker::gpu::GpuDevice::open()
+}
+
 #[cfg(not(feature = "wgpu"))]
-fn adapters() -> ExitCode {
+fn adapters(_software: bool) -> ExitCode {
     println!("this build has no GPU device backend (build with `--features wgpu`)");
     ExitCode::from(3)
 }
@@ -148,9 +181,6 @@ fn status() -> ExitCode {
 
 #[cfg(not(unix))]
 fn serve() -> ExitCode {
-    if dyld_set() {
-        return ExitCode::from(4);
-    }
     eprintln!("wj-gpu-worker: the spool transport is unix-only in this version");
     ExitCode::from(3)
 }

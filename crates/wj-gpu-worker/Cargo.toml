@@ -23,6 +23,13 @@ libc = "0.2"
 # The real device (design phase P3): kernels lowered to WGSL run through the wj_gpu runtime on a hardware adapter.
 # `cargo build --release -p wj-gpu-worker --features wgpu` is the worker the install kit records.
 wgpu = ["dep:wj_gpu"]
+# Test-only: `adapters --allow-software-adapter` and `GpuDevice::open_allowing_software` may take a software adapter
+# (lavapipe) when there is no hardware one, so CI can prove correctness off a GPU. `serve` never does. Release and kit
+# builds never enable it; `scripts/gpu-worker-kit.sh check` refuses a binary built with it (`--version` says so).
+software-adapter-for-tests = ["wgpu", "wj_gpu/software-adapter-for-tests"]
+# Test-only: the wgpu instance lists non-conformant drivers (Mesa dzn on WSL: a hardware adapter through D3D12). Validation
+# only; `--version` says so and `gpu-worker-kit.sh check` refuses such a binary. Release and kit builds never enable it.
+noncompliant-adapter-for-tests = ["wgpu", "wj_gpu/noncompliant-adapter-for-tests"]
 
 [dependencies]
 wj_gpu = { path = "../wj-gpu-runtime", version = "0.50.0", default-features = false, features = ["wgpu-backend"], optional = true }

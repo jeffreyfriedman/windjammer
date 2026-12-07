@@ -47,6 +47,20 @@ fn only_software_means_no_device_and_the_error_lists_each() {
     assert!(err.contains("llvmpipe") && err.contains("SwiftShader"), "{}", err);
 }
 
+/// The test-only switch (feature `software-adapter-for-tests`) takes a software adapter only through its own entry
+/// points; the default ones still refuse.
+#[cfg(feature = "software-adapter-for-tests")]
+#[test]
+fn the_test_switch_admits_software_only_by_explicit_call() {
+    let infos = vec![info("llvmpipe", "", DeviceKind::Cpu)];
+    assert!(pick_adapter(&infos).is_err());
+    assert_eq!(wj_gpu::pick_adapter_allowing_software(&infos), Ok(0));
+    assert!(wj_gpu::pick_adapter_allowing_software(&[]).is_err());
+    let fake = FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu));
+    assert!(Device::new(Box::new(fake)).is_err());
+    assert!(Device::new_allowing_software(Box::new(FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu)))).is_ok());
+}
+
 #[test]
 fn no_adapters_is_an_error() {
     assert!(pick_adapter(&[]).unwrap_err().contains("no GPU adapter"));

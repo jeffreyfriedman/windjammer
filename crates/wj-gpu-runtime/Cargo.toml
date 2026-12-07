@@ -11,6 +11,14 @@ repository = "https://github.com/jeffreyfriedman/windjammer"
 # The real backend. Off in headless CI: `cargo test -p wj_gpu --no-default-features` runs every gate on the fake.
 default = ["wgpu-backend"]
 wgpu-backend = ["dep:wgpu", "dep:pollster"]
+# Test-only: lets a caller open a software adapter (lavapipe) when no hardware one exists, by explicit call only
+# (`pick_adapter_allowing_software`, `WgpuBackend::open_allowing_software`, `Device::new_allowing_software`). Never
+# enabled by a release or kit build; the default entry points refuse software adapters either way.
+software-adapter-for-tests = []
+# Test-only, distinct from the software switch: the wgpu instance is built with ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER, so
+# a non-conformant Vulkan driver that reaches real hardware (Mesa dzn: Vulkan on D3D12, WSL) is listed. Validation only.
+# Never enabled by a release or kit build.
+noncompliant-adapter-for-tests = []
 
 [dependencies]
 wgpu = { version = "=29.0.4", optional = true, default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }

@@ -15,6 +15,8 @@ pub mod readback;
 pub mod wgpu_backend;
 
 pub use adapter::{check_adapter, pick_adapter};
+#[cfg(feature = "software-adapter-for-tests")]
+pub use adapter::pick_adapter_allowing_software;
 pub use backend::{AdapterInfo, Backend, DeviceKind, Fault, PaddedImage};
 pub use device::{Device, Handle, RenderPassSpec};
 pub use fake::FakeBackend;

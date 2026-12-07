@@ -1,6 +1,6 @@
 # wj_gpu runtime verify
 
-Written without building. Run on a build slot (slot2.sh, private target); never bare cargo.
+Written without building. Run each build and test with a private cargo target (a shared target can be wiped by another job).
 Moved here from the ecosystem package `packages/wj-gpu` (owner decision 2026-12-05); also add
 `crates/wj-gpu-runtime` to the allowed rust-interop crates list wherever it is gated.
 
@@ -25,7 +25,6 @@ Cargo.lock will change (wgpu, pollster); commit it from the slot.
 - `wj_gpu.wji` is a draft (see the ecosystem package VERIFY.md).
 
 ## W1/W5: Metal fast math probe and precise-math patch
-`./VERIFY-metal-precise.sh` at the repo root (one slot2 run, not yet run). Probe: `tests/w1_fastmath_probe.rs`.
+`./VERIFY-metal-precise.sh` at the repo root (one build, not yet run). Probe: `tests/w1_fastmath_probe.rs`.
 Patch: `third_party/wgpu-hal-29.0.4-metal-precise` (full crate copy; diff in `third_party/wgpu-hal-metal-precise.patch`),
-applied with `--config patch.crates-io.wgpu-hal.path=...` for the verify run. Shipping it in the workspace
-`[patch.crates-io]` waits on the run 1 / run 2 results. The patch is carried locally, not filed upstream (owner decision).
+carried through the workspace `[patch.crates-io]`, so every build of the workspace uses it. The patch is carried locally, not filed upstream (owner decision).

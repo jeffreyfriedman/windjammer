@@ -12,8 +12,19 @@ use wj_gpu_worker::device::Device;
 use wj_gpu_worker::gpu::GpuDevice;
 use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Kernel, Op, Uni, Width};
 
+/// The test harness's device: the hardware adapter; with the test-only feature `software-adapter-for-tests` and
+/// `WJ_GPU_ALLOW_SOFTWARE_ADAPTER=1` (set by `scripts/verify-gpu-real-device.sh --allow-software-adapter`; read here,
+/// never by the worker) a software adapter is taken when there is no hardware one.
+fn open_device() -> Result<GpuDevice, String> {
+    #[cfg(feature = "software-adapter-for-tests")]
+    if std::env::var("WJ_GPU_ALLOW_SOFTWARE_ADAPTER").as_deref() == Ok("1") {
+        return GpuDevice::open_allowing_software();
+    }
+    GpuDevice::open()
+}
+
 fn open(test: &str) -> Option<GpuDevice> {
-    match GpuDevice::open() {
+    match open_device() {
         Ok(d) => {
             println!("{test}: device {}\n{}", d.key(), d.probe_lines());
             Some(d)
@@ -225,7 +236,7 @@ fn tempfile_dir() -> std::path::PathBuf {
 /// loop on the CPU), and `adapters` lists what it saw and picks none. With one, this is the other machines' test.
 #[test]
 fn without_a_device_serve_refuses_and_adapters_picks_none() {
-    if let Ok(d) = GpuDevice::open() {
+    if let Ok(d) = open_device() {
         println!("SKIPPED: without_a_device_serve_refuses: this machine has a device ({}); the no-device path is proved where there is none", d.key());
         return;
     }
@@ -245,7 +256,14 @@ fn without_a_device_serve_refuses_and_adapters_picks_none() {
         assert_eq!(o.status.code(), Some(3), "serve without a device: {err}");
         assert!(err.contains("no GPU device"), "serve without a device says why: {err}");
     }
-    let o = std::process::Command::new(exe).arg("adapters").output().unwrap();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("adapters");
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("DYLD_") {
+            cmd.env_remove(k);
+        }
+    }
+    let o = cmd.output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(3), "adapters without a device: {out}");
     assert!(out.contains("picked: none"), "{out}");

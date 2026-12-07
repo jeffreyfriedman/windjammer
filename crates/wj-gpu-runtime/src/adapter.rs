@@ -42,6 +42,13 @@ fn rank(kind: DeviceKind) -> u32 {
     }
 }
 
+/// Test-only (feature `software-adapter-for-tests`): the best hardware adapter, else the first software one.
+/// Reached only by an explicit call; `pick_adapter` is unchanged and still refuses software.
+#[cfg(feature = "software-adapter-for-tests")]
+pub fn pick_adapter_allowing_software(infos: &[AdapterInfo]) -> Result<usize, String> {
+    pick_adapter(infos).or_else(|e| if infos.is_empty() { Err(e) } else { Ok(0) })
+}
+
 /// Index of the best acceptable adapter: discrete, then integrated, then virtual.
 /// When every adapter is refused the `Err` lists each refusal.
 pub fn pick_adapter(infos: &[AdapterInfo]) -> Result<usize, String> {

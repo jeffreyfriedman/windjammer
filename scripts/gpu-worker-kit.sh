@@ -7,7 +7,10 @@
 #                                          checkout's built `wj` (release, then debug), else the `wj` on PATH.
 #   gpu-worker-kit.sh check RECORD.md BIN  the kit test: BIN's sha256 and size equal the record; `serve` refuses an
 #                                          extra argument; BIN refuses to start with DYLD_INSERT_LIBRARIES set; on
-#                                          macOS `otool -L` lists only system libraries. Exit 0 only if all hold.
+#                                          macOS `otool -L` lists only system libraries; the record's source commit is a
+#                                          bare commit sha (not "uncommitted" or "unknown"); BIN is not a
+#                                          `software-adapter-for-tests` or
+#                                          `noncompliant-adapter-for-tests` build. Exit 0 only if all hold.
 #
 # On shared machines run it through the build slot. Location-agnostic: any checkout path, any current directory.
 set -u
@@ -72,12 +75,17 @@ check() {
     if [ -n "$want" ] && [ "$want" = "$got" ]; then echo "ok    sha256 $got"; else echo "FAIL  sha256 $got, record says ${want:-nothing}"; bad=1; fi
     want=$(field size "$rec"); got=$(size "$bin")
     if [ "$want" = "$got" ]; then echo "ok    size $got"; else echo "FAIL  size $got, record says ${want:-nothing}"; bad=1; fi
+    # the record must name a landed commit: a bare sha (the sha of a clean checkout), never "uncommitted" or "unknown"
+    commit=$(field 'source commit' "$rec")
+    if printf '%s' "$commit" | grep -Eq '^[0-9a-f]{7,64}$'; then echo "ok    source commit $commit"; else echo "FAIL  source commit is '${commit:-nothing}': not a landed build (uncommitted or unknown)"; bad=1; fi
+    # a test-only build (software adapters allowed) is never a kit binary
+    if "$bin" --version 2>/dev/null | grep -q 'TEST BUILD\|software-adapter-for-tests\|noncompliant-adapter-for-tests'; then echo "FAIL  binary is a test build (software-adapter-for-tests or noncompliant-adapter-for-tests)"; bad=1; else echo "ok    not a software-adapter test build"; fi
     "$bin" serve extra >/dev/null 2>&1; rc=$?
     if [ $rc -eq 2 ]; then echo "ok    serve refuses an extra argument"; else echo "FAIL  serve with an extra argument exited $rc (want 2)"; bad=1; fi
     # an empty value: the worker must refuse the variable's presence, and dyld loads nothing. Bounded, in case the
     # refusal is gone and a device makes it serve.
     DYLD_INSERT_LIBRARIES= "$bin" serve >/dev/null 2>&1 &
-    pid=$!; ( sleep 20; kill "$pid" 2>/dev/null ) & dog=$!
+    pid=$!; ( sleep 20; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 & dog=$!
     wait "$pid"; rc=$?; kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
     if [ $rc -eq 4 ]; then echo "ok    refuses to start with DYLD_INSERT_LIBRARIES set"; else echo "FAIL  with DYLD_INSERT_LIBRARIES set, serve exited $rc (want 4)"; bad=1; fi
     if [ "$(uname -s)" = Darwin ]; then

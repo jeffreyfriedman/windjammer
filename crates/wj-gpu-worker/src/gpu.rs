@@ -46,6 +46,10 @@ impl GpuDevice {
     pub fn open() -> Result<GpuDevice, String> {
         let backend = wj_gpu::wgpu_backend::WgpuBackend::open()?;
         let rt = wj_gpu::Device::new(Box::new(backend))?;
+        Ok(Self::with_runtime(rt))
+    }
+
+    fn with_runtime(rt: wj_gpu::Device) -> GpuDevice {
         let info = rt.adapter_info();
         let mut d = GpuDevice { rt, info, admitted: Admitted { f32: false, f64: false }, pipelines: HashMap::new(), f32_probe: Report::default(), f64_probe: None };
         d.f32_probe = d.probe(Width::F32);
@@ -55,7 +59,21 @@ impl GpuDevice {
             d.admitted.f64 = r.passed();
             d.f64_probe = Some(r);
         }
-        Ok(d)
+        d
+    }
+
+    /// Test-only (feature `software-adapter-for-tests`): like `open`, but a software adapter is taken when there is
+    /// no hardware one. `serve` never calls this.
+    #[cfg(feature = "software-adapter-for-tests")]
+    pub fn open_allowing_software() -> Result<GpuDevice, String> {
+        let backend = wj_gpu::wgpu_backend::WgpuBackend::open_allowing_software()?;
+        let rt = wj_gpu::Device::new_allowing_software(Box::new(backend))?;
+        Ok(Self::with_runtime(rt))
+    }
+
+    /// Whether the adapter is a software rasterizer (only reachable through the test-only switch).
+    pub fn is_software(&self) -> bool {
+        wj_gpu::check_adapter(&self.info).is_err()
     }
 
     pub fn info(&self) -> &AdapterInfo {

@@ -109,9 +109,17 @@ fn a_correct_device_runs_the_loops_and_the_output_is_the_cpus() {
 fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
     use wj_gpu_worker::device::Device;
     use wj_gpu_worker::gpu::GpuDevice;
+    // the harness's own switch (test-only feature `gpu-software-for-tests`; the worker never reads the environment)
+    let open = || -> Result<GpuDevice, String> {
+        #[cfg(feature = "gpu-software-for-tests")]
+        if std::env::var("WJ_GPU_ALLOW_SOFTWARE_ADAPTER").as_deref() == Ok("1") {
+            return GpuDevice::open_allowing_software();
+        }
+        GpuDevice::open()
+    };
     let progs = [("saxpy_rep_f32.wj", false), ("stencil_rep_f32.wj", false), ("saxpy_rep_f64.wj", true)];
     for (name, f64) in progs {
-        let d = match GpuDevice::open() {
+        let d = match open() {
             Ok(d) => d,
             Err(e) => {
                 println!("SKIPPED: a_real_device_runs_the_loops: no hardware GPU adapter ({e})");

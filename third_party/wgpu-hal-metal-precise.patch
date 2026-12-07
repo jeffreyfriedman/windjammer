@@ -5,7 +5,7 @@
  
  use super::{conv, PassthroughShader, ShaderModuleSource};
 +
-+/// WJ PATCH (docs: [consumer]/design/wj-gpu.md, roadmap W1/W5). Metal compiles with fast math by default, which lets
++/// WJ PATCH (see VERIFY.md in crates/wj-gpu-runtime, W1/W5). Metal compiles with fast math by default, which lets
 +/// the compiler assume no NaN or infinity, contract a*b+c, and use reduced-precision math functions. Windjammer needs
 +/// the CPU answer bit for bit, so ask for IEEE-safe arithmetic and precise math functions.
 +fn wj_precise_math(options: &MTLCompileOptions) {
