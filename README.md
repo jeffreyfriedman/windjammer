@@ -406,8 +406,9 @@ See the [examples/](examples/) directory for more:
 
 ## Documentation
 
-- [Installation Guide](docs/INSTALLATION.md)
-- [Language Guide](docs/GUIDE.md)
+- [Installation](#install)
+- [Getting Started](docs/tutorials/01_GETTING_STARTED.md)
+- [Documentation index](docs/INDEX.md)
 - [API Reference](docs/API_REFERENCE.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Comparison with Rust and Go](docs/COMPARISON.md)
