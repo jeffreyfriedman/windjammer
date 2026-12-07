@@ -390,6 +390,7 @@ impl<'ast> CodeGenerator<'ast> {
                 object,
                 method,
                 type_args,
+                arguments,
                 ..
             } => {
                 if let Some(t) = self.enumerable_call_type(expr) {
@@ -464,6 +465,10 @@ impl<'ast> CodeGenerator<'ast> {
                     if let Some(ty) = obj_ty_early {
                         return Some(ty);
                     }
+                }
+                // `idx.unwrap_or(-1)` / `idx ?? -1` on an `Option<usize>`: an `int`, the decision codegen widens by
+                if self.signed_index_default(arguments, method, obj_ty_early.as_ref()).is_some() {
+                    return Some(Type::Int);
                 }
                 // Option/Result owned-self adapters: peel wrapper from receiver type.
                 if let Some(obj_type) = obj_ty_early.as_ref() {

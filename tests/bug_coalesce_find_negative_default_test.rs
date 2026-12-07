@@ -60,6 +60,38 @@ fn main() { println("${f("abx", -5)} ${f("ab", -5)}") }
 "#,
     ),
     (
+        "?? binding compared with < and >=",
+        r#"fn lt(t: string) -> bool { let x = t.find("x") ?? -1; x < 0 }
+fn ge(t: string) -> bool { let x = t.find("x") ?? -1; x >= 0 }
+fn main() { println("${lt("ab")} ${ge("ab")} ${lt("abx")} ${ge("abx")}") }
+"#,
+    ),
+    (
+        "unwrap_or binding compared with < and >=",
+        r#"fn lt(t: string) -> bool { let x = t.find("x").unwrap_or(-1); x < 0 }
+fn ge(t: string) -> bool { let x = t.find("x").unwrap_or(-1); x >= 0 }
+fn main() { println("${lt("ab")} ${ge("ab")} ${lt("abx")} ${ge("abx")}") }
+"#,
+    ),
+    (
+        "two ?? bindings in an && comparison",
+        r#"fn f(t: string, u: string) -> bool {
+    let x = t.find("x") ?? -1
+    let y = u.find("y") ?? -1
+    x >= 0 && y < x
+}
+fn main() { println("${f("abx", "y")} ${f("abx", "aaay")} ${f("ab", "y")}") }
+"#,
+    ),
+    (
+        "?? binding passed to an int param and returned as int",
+        r#"fn twice(n: int) -> int { n * 2 }
+fn g(t: string) -> int { let x = t.find("x") ?? -1; twice(x) }
+fn h(t: string) -> int { let x = t.find("x") ?? -1; x }
+fn main() { println("${g("abx")} ${g("ab")} ${h("abx")} ${h("ab")}") }
+"#,
+    ),
+    (
         "?? with a zero literal default into a usize let",
         r#"fn main() {
     let s = "abxd"
@@ -142,6 +174,9 @@ fn find_with_signed_default_has_the_expected_values() {
         ("fn f(t: string) -> int { t.find(\"x\").unwrap_or(-1) }\nfn main() { println(\"${f(\"abx\")} ${f(\"ab\")}\") }\n", "2 -1"),
         ("fn main() {\n    let s = \"abxd\"\n    let a = s.find(\"x\") ?? -1\n    let b = s.find(\"q\") ?? -1\n    println(\"${a} ${b} ${a + b}\")\n}\n", "2 -1 1"),
         ("fn f(t: string) -> int { t.find(\"x\") ?? 7 }\nfn main() { println(\"${f(\"abx\")} ${f(\"ab\")}\") }\n", "2 7"),
+        ("fn lt(t: string) -> bool { let x = t.find(\"x\") ?? -1; x < 0 }\nfn ge(t: string) -> bool { let x = t.find(\"x\") ?? -1; x >= 0 }\nfn main() { println(\"${lt(\"ab\")} ${ge(\"ab\")} ${lt(\"abx\")} ${ge(\"abx\")}\") }\n", "true false false true"),
+        ("fn f(t: string, u: string) -> bool {\n    let x = t.find(\"x\") ?? -1\n    let y = u.find(\"y\") ?? -1\n    x >= 0 && y < x\n}\nfn main() { println(\"${f(\"abx\", \"y\")} ${f(\"abx\", \"aaay\")} ${f(\"ab\", \"y\")}\") }\n", "true false false"),
+        ("fn twice(n: int) -> int { n * 2 }\nfn g(t: string) -> int { let x = t.find(\"x\") ?? -1; twice(x) }\nfn h(t: string) -> int { let x = t.find(\"x\") ?? -1; x }\nfn main() { println(\"${g(\"abx\")} ${g(\"ab\")} ${h(\"abx\")} ${h(\"ab\")}\") }\n", "4 -2 2 -1"),
     ];
     for (src, want) in cases {
         let dir = tempfile::tempdir().unwrap();

@@ -11,6 +11,14 @@ use crate::parser::{Expression, Type};
 use crate::analyzer::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS as ITERATOR_ONLY;
 
 /// The value type behind one reference (`&Option<T>` is read as `Option<T>`).
+/// A signed default of an `Option<usize>` index: see `signed_index_default`.
+pub(in crate::codegen::rust) struct SignedIndexDefault<'ast> {
+    pub lazy: bool,
+    pub default: &'ast Expression<'ast>,
+    pub neg_literal: Option<i64>,
+    pub is_i64: bool,
+}
+
 fn peel_ref(ty: &Type) -> &Type {
     match ty {
         Type::Reference(t) | Type::MutableReference(t) => t,
@@ -182,33 +190,31 @@ impl<'ast> CodeGenerator<'ast> {
             }
     }
 
-    /// `idx.unwrap_or(d)` / `idx ?? d` on an `Option<usize>` (`find`, `position`) with a signed default (`-1`, an `int`
-    /// value): the result is the WJ `int`, as in the interpreter, so the index is widened to `i64` first and the default
-    /// stays `i64`. One decision for both spellings: `??` desugars to `unwrap_or_else(|| d)`. A non-negative literal
-    /// default keeps the `usize` result.
-    pub(super) fn widen_index_option_for_signed_default(
-        &mut self,
+    /// The one decision behind `idx.unwrap_or(d)` / `idx ?? d` on an `Option<usize>` (`find`, `position`) with a signed
+    /// default (`-1`, an `int` value): the result is the WJ `int`, as in the interpreter. `??` desugars to
+    /// `unwrap_or_else(|| d)`, so both spellings come through here. A non-negative literal default keeps the `usize`
+    /// result. Type inference (the result is `int`) and codegen (the index widens to `i64`) both read this.
+    pub(in crate::codegen::rust) fn signed_index_default(
+        &self,
         arguments: &[(Option<String>, &'ast Expression<'ast>)],
         method: &str,
         recv_ty: Option<&Type>,
-        obj_str: &mut String,
-        args: &mut [String],
-    ) {
-        if args.len() != 1 || arguments.len() != 1 {
-            return;
+    ) -> Option<SignedIndexDefault<'ast>> {
+        if arguments.len() != 1 {
+            return None;
         }
         // the std declaration says whether `method` is the payload default (eager `T` or lazy `fn() -> T`)
         let lazy = self.declares_payload_default(recv_ty.map(peel_ref), method, true);
         if !lazy && !self.declares_payload_default(recv_ty.map(peel_ref), method, false) {
-            return;
+            return None;
         }
-        let Some(Type::Option(payload)) = recv_ty.map(peel_ref) else { return };
+        let Some(Type::Option(payload)) = recv_ty.map(peel_ref) else { return None };
         if !crate::codegen::rust::type_casting::type_is_usize(payload) {
-            return;
+            return None;
         }
         let mut default = arguments[0].1;
         if lazy {
-            let Expression::Closure { body, .. } = default else { return };
+            let Expression::Closure { body, .. } = default else { return None };
             default = body;
         }
         let neg_literal = match default {
@@ -218,19 +224,34 @@ impl<'ast> CodeGenerator<'ast> {
         let inferred = self.infer_expression_type(default);
         // a bare literal keeps the `usize` result (`let i: usize = s.find(x) ?? 0`); only a non-literal `int` widens
         let signed = !matches!(default, Expression::Literal { .. }) && inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
-        let is_i64 = matches!(inferred, Some(Type::Int));
         if neg_literal.is_none() && !signed {
+            return None;
+        }
+        Some(SignedIndexDefault { lazy, default, neg_literal, is_i64: matches!(inferred, Some(Type::Int)) })
+    }
+
+    /// Widen the index of a `signed_index_default` call to `i64`, with the default at `i64`.
+    pub(super) fn widen_index_option_for_signed_default(
+        &mut self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        method: &str,
+        recv_ty: Option<&Type>,
+        obj_str: &mut String,
+        args: &mut [String],
+    ) {
+        if args.len() != 1 {
             return;
         }
-        let text = match neg_literal {
+        let Some(d) = self.signed_index_default(arguments, method, recv_ty) else { return };
+        let text = match d.neg_literal {
             Some(n) => format!("-{n}_i64"),
             None => {
-                let e = self.generate_expression(default);
-                if is_i64 { e } else { format!("({e}) as i64") }
+                let e = self.generate_expression(d.default);
+                if d.is_i64 { e } else { format!("({e}) as i64") }
             }
         };
         obj_str.push_str(".map(|__i| __i as i64)");
-        args[0] = if lazy { format!("|| {text}") } else { text };
+        args[0] = if d.lazy { format!("|| {text}") } else { text };
     }
 
     /// `Option<&T>.unwrap_or(default)`: the default has the owned element type. Lookups yield `Option<&T>`; a Copy `T`
