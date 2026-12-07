@@ -191,7 +191,7 @@ digraph deps {
   "cli" -> "error_mapper" [label="8"];
   "cli" -> "formatter" [label="1"];
   "cli" -> "interpreter" [label="25"];
-  "cli" -> "intrinsics" [label="4"];
+  "cli" -> "intrinsics" [label="5"];
   "cli" -> "ir" [label="7"];
   "cli" -> "lexer" [label="6"];
   "cli" -> "linter" [label="9"];
