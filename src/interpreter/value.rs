@@ -48,6 +48,18 @@ pub fn carrier_to_f32_bits(f: f64) -> u32 {
     }
 }
 
+/// The `f32` bits `to_f32s` gives an `f64` (or an f32 carrier): round to nearest-even for every non-NaN; a NaN becomes
+/// a QUIET NaN that keeps its sign and the top 22 payload bits of its mantissa (f64 mantissa bits 50..29), all by bit
+/// operations, never `as` (Rust leaves `as f32` of a NaN unspecified). The compiled runtime (`wj_to_f32s`) is identical.
+pub fn f64_to_f32_bits_quiet(f: f64) -> u32 {
+    if f.is_nan() {
+        let b = f.to_bits();
+        (((b >> 63) as u32) << 31) | 0x7fc0_0000 | (((b >> 29) & 0x003f_ffff) as u32)
+    } else {
+        (f as f32).to_bits()
+    }
+}
+
 /// Round a carrier to f32 precision without disturbing a NaN (a move of an f32 value is not an operation: it must
 /// not quiet a signalling NaN).
 #[inline(always)]
