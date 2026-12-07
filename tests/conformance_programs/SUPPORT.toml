@@ -127,3 +127,9 @@ reason = "rust-closure-field-move: `map(|u| u.name)` over a borrowed list moves 
 program = "177_opt_chain"
 backend = "rust"
 reason = "rust-optional-chain: `?.` needs the IR solver's receiver type (convergence C2 is not in next); the Rust backend rejects it with an explicit error instead of guessing Option vs Result"
+
+# ---- Go target: unsigned index type for find() results --------------------------------------------
+[[unsupported]]
+program = "182_option_index_signed_default"
+backend = "go"
+reason = "go-option-index-unsigned: the Go backend emits `find(..) ?? -1` / `.unwrap_or(-1)` with an unsigned index type (vet: constant -1 overflows uint)"
