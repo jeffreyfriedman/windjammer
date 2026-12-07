@@ -1,0 +1,16 @@
+// gate O1: an eligible f64 kernel on a device without native f64 stays on the CPU (E3); mutant `gpuanyf64` admits it
+fn main() {
+    let n = 64
+    let a = 2.5
+    let mut x: Vec<float> = Vec::new()
+    let mut y: Vec<float> = Vec::new()
+    for k in 0..n {
+        x.push(k as float * 0.5)
+        y.push(1.0)
+    }
+    // expect: refuse(E3)
+    for i in 0..n {
+        y[i] = a * x[i] + y[i]
+    }
+    println("${y[3]}")
+}

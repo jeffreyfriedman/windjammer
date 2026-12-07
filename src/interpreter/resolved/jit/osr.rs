@@ -60,6 +60,10 @@ impl Unit {
 pub(crate) struct Entry {
     sig: Vec<Class>,
     unit: Option<Rc<Unit>>,
+    /// The GPU offload decision for this classification (`offload.rs`, rung A0: made and printed under
+    /// `WJ_JIT_DEBUG`; A1 launches from it).
+    #[allow(dead_code)]
+    gpu: Option<Rc<super::offload::Decision>>,
 }
 
 #[derive(Default)]
@@ -239,7 +243,13 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                 site.dead.set(true);
                 return None;
             }
-            let u = match compile(it, site, &reg, &refs, &sig) {
+            let compiled = compile(it, site, &reg, &refs, &sig);
+            // GPU offload rung A0: the loop's eligibility for this classification, from the CPU unit's facts
+            let gpu = (it.jit_debug && site.body.is_none()).then(|| {
+                let cpu = compiled.as_ref().map(|u| &u.plan).map_err(|why| why.as_str());
+                Rc::new(super::offload::decide(it, site, &reg, &refs, &sig, cpu))
+            });
+            let u = match compiled {
                 Ok(u) => {
                     if u.plan.f32ops {
                         it.fast.f32units += 1;
@@ -294,7 +304,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     None
                 }
             };
-            site.units.borrow_mut().list.push(Entry { sig, unit: u.clone() });
+            site.units.borrow_mut().list.push(Entry { sig, unit: u.clone(), gpu });
             u
         }
     };
