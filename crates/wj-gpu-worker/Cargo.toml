@@ -16,5 +16,5 @@ path = "src/lib.rs"
 name = "wj-gpu-worker"
 path = "src/main.rs"
 
-[dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
