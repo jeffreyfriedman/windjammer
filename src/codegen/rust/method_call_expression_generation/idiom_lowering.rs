@@ -187,19 +187,23 @@ impl<'ast> CodeGenerator<'ast> {
     /// stays `i64`. One decision for both spellings: `??` desugars to `unwrap_or_else(|| d)`. A non-negative literal
     /// default keeps the `usize` result.
     pub(super) fn widen_index_option_for_signed_default(
-        &self,
+        &mut self,
         arguments: &[(Option<String>, &'ast Expression<'ast>)],
         method: &str,
         recv_ty: Option<&Type>,
         obj_str: &mut String,
         args: &mut [String],
     ) {
-        let lazy = method == "unwrap_or_else";
-        if !(lazy || method == "unwrap_or") || args.len() != 1 || arguments.len() != 1 {
+        if args.len() != 1 || arguments.len() != 1 {
+            return;
+        }
+        // the std declaration says whether `method` is the payload default (eager `T` or lazy `fn() -> T`)
+        let lazy = self.declares_payload_default(recv_ty.map(peel_ref), method, true);
+        if !lazy && !self.declares_payload_default(recv_ty.map(peel_ref), method, false) {
             return;
         }
         let Some(Type::Option(payload)) = recv_ty.map(peel_ref) else { return };
-        if !matches!(payload.as_ref(), Type::Custom(n) if n == "usize") {
+        if !crate::codegen::rust::type_casting::type_is_usize(payload) {
             return;
         }
         let mut default = arguments[0].1;
@@ -208,36 +212,24 @@ impl<'ast> CodeGenerator<'ast> {
             default = body;
         }
         let neg_literal = match default {
-            Expression::Unary { op: crate::parser::UnaryOp::Neg, operand, .. } => match operand {
-                Expression::Literal { value: crate::parser::Literal::Int(n), .. } => Some(*n),
-                _ => None,
-            },
+            Expression::Unary { op: crate::parser::UnaryOp::Neg, operand: Expression::Literal { value: crate::parser::Literal::Int(n), .. }, .. } => Some(*n),
             _ => None,
         };
-        let signed_value = neg_literal.is_some()
-            || (!matches!(default, Expression::Literal { .. })
-                && matches!(self.infer_expression_type(default), Some(Type::Int | Type::Int32))
-                || matches!(self.infer_expression_type(default), Some(Type::Custom(ref n)) if (n == "int" || n == "i64" || n == "i32") && !matches!(default, Expression::Literal { .. })));
-        if !signed_value {
+        let inferred = self.infer_expression_type(default);
+        let signed = inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
+        let is_i64 = matches!(inferred, Some(Type::Int));
+        if neg_literal.is_none() && !signed {
             return;
         }
-        let default_text = match neg_literal {
+        let text = match neg_literal {
             Some(n) => format!("-{n}_i64"),
-            None if lazy => {
-                // the closure body, as generated, minus its `|| `
-                match args[0].strip_prefix("|| ") {
-                    Some(b) => b.to_string(),
-                    None => return,
-                }
-            }
             None => {
-                let a = args[0].as_str();
-                let a = a.strip_suffix(" as usize").unwrap_or(a);
-                a.strip_prefix('(').and_then(|r| r.strip_suffix(')')).unwrap_or(a).to_string()
+                let e = self.generate_expression(default);
+                if is_i64 { e } else { format!("({e}) as i64") }
             }
         };
         obj_str.push_str(".map(|__i| __i as i64)");
-        args[0] = if lazy { format!("|| {default_text}") } else { default_text };
+        args[0] = if lazy { format!("|| {text}") } else { text };
     }
 
     /// `Option<&T>.unwrap_or(default)`: the default has the owned element type. Lookups yield `Option<&T>`; a Copy `T`
