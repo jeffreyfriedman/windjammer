@@ -557,3 +557,65 @@ fn vec_push(it: &mut Interpreter, v: &mut Value, a: Vec<Value>) -> R {
     it.fast.packed += body.packed().is_some() as u64;
     Ok(Value::Unit)
 }
+
+#[cfg(test)]
+mod to_f32s_tests {
+    use super::*;
+    use crate::interpreter::vecbody::{f32_carrier, Packed};
+
+    fn bits_of(v: &Value) -> Vec<u32> {
+        let Value::Vec(b) = v else { panic!("not a vec") };
+        match b.packed() {
+            Some(Packed::F32(x)) => x.iter().map(|f| f.to_bits()).collect(),
+            other => panic!("expected a packed F32 body, found {other:?}"),
+        }
+    }
+
+    fn floats(xs: &[f64]) -> Value {
+        let mut b = VecBody::default();
+        xs.iter().for_each(|x| b.push_value(Value::Float(*x, FloatTy::F64)));
+        Value::Vec(Rc::new(b))
+    }
+
+    #[test]
+    fn to_f32s_rounds_to_nearest_like_as_f32() {
+        let xs = [0.1f64, 16777217.0, 1.000_000_06, -0.1, 1e-46, 3.5, f64::INFINITY];
+        let out = to_f32s(&match floats(&xs) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        assert_eq!(bits_of(&out), xs.iter().map(|x| (*x as f32).to_bits()).collect::<Vec<_>>());
+        assert_eq!(bits_of(&out)[0], 0x3dcc_cccd, "0.1 rounds up; truncation would give 0x3dcccccc");
+    }
+
+    #[test]
+    fn to_f32s_packed_to_packed_and_elements_read_back_as_f32() {
+        let src = floats(&[1.5, 2.5]);
+        let Value::Vec(b) = &src else { panic!() };
+        assert!(matches!(b.packed(), Some(Packed::Float(..))), "the source is a packed f64 body");
+        let out = to_f32s(b).unwrap();
+        let Value::Vec(o) = &out else { panic!() };
+        assert!(!o.unpacked_cache_built(), "no Value is built per element");
+        assert!(matches!(o.get_value(1), Some(Value::Float(x, FloatTy::F32)) if x == 2.5));
+    }
+
+    #[test]
+    fn to_f32s_keeps_nan_signs_and_payloads_and_zero_signs() {
+        let bits = [0x7fc0_0001u32, 0xffc1_2345, 0x7f80_0001, 0x8000_0000, 0x0000_0001];
+        let carriers: Vec<f64> = bits.iter().map(|b| f32_carrier(f32::from_bits(*b))).collect();
+        // an f32 carrier widened to f64 and narrowed again is the identity on bits
+        let out = to_f32s(&match floats(&carriers) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        assert_eq!(bits_of(&out), bits);
+    }
+
+    #[test]
+    fn to_f32s_of_a_non_float_vector_is_an_error() {
+        let body = VecBody::from(vec![Value::str("x")]);
+        assert!(to_f32s(&body).is_err());
+        let ints = VecBody::from(vec![Value::Int(1, IntTy::I64)]);
+        assert!(to_f32s(&ints).is_err());
+    }
+
+    #[test]
+    fn to_f32s_of_an_empty_vector_is_an_empty_f32_vector() {
+        let out = to_f32s(&VecBody::default()).unwrap();
+        assert_eq!(bits_of(&out), Vec::<u32>::new());
+    }
+}
