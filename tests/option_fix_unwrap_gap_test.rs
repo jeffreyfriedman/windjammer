@@ -132,7 +132,7 @@ fn a_declined_site_is_listed_and_counted() {
 
 #[test]
 fn after_fix_check_is_clean_and_no_unwrap_or_is_unaccounted() {
-    let mixed = format!("{PROGRAM}\nfn eager(a: int?) -> int {{\n    a.unwrap_or(five())\n}}\n\nfn five() -> int {{\n    5\n}}\n");
+    let mixed = format!("{PROGRAM}\nfn eager(a: int?) -> int {{\n    a.unwrap_or(five())\n}}\n\nfn five() -> int {{\n    5\n}}\n\nfn shown(a: int?) -> string {{\n    \"v ${{a.unwrap_or(0)}}\"\n}}\n\nfn lt(a: int?, b: int?) -> bool {{\n    a.unwrap_or(0) < b.unwrap_or(0)\n}}\n");
     let (dir, f) = setup(&mixed);
     let (ok, out) = wj(&["fix", "main.wj"], dir.path());
     assert!(ok, "{out}");
