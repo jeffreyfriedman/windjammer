@@ -357,14 +357,14 @@ digraph deps {
   "inference" -> "test_utils" [label="1"];
   "interpreter" -> "analyzer" [label="8"];
   "interpreter" -> "codegen" [label="1"];
-  "interpreter" -> "debug_env" [label="6"];
+  "interpreter" -> "debug_env" [label="7"];
   "interpreter" -> "error" [label="2"];
   "interpreter" -> "intrinsics" [label="3",color=red,fontcolor=red];
   "interpreter" -> "ir" [label="49"];
   "interpreter" -> "lexer" [label="4"];
   "interpreter" -> "module_system" [label="14"];
   "interpreter" -> "package" [label="4"];
-  "interpreter" -> "parser" [label="159"];
+  "interpreter" -> "parser" [label="161"];
   "interpreter" -> "resolve" [label="14"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];

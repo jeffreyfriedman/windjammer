@@ -1,0 +1,20 @@
+[package]
+name = "wj-gpu-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Windjammer GPU worker: runs validated interpreter compute kernels for sandboxed clients over a fixed spool directory, and the client side of that protocol"
+repository = "https://github.com/jeffreyfriedman/windjammer"
+
+[lib]
+name = "wj_gpu_worker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wj-gpu-worker"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
