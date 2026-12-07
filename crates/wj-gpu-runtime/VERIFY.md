@@ -23,3 +23,9 @@ Cargo.lock will change (wgpu, pollster); commit it from the slot.
 - `wgpu_backend.rs` implements adapter selection only; other calls return "not wired yet".
 - The fake runs built-ins by entry name (`iota_u32`, `double_u32`); render passes only apply clears.
 - `wj_gpu.wji` is a draft (see the ecosystem package VERIFY.md).
+
+## W1/W5: Metal fast math probe and precise-math patch
+`./VERIFY-metal-precise.sh` at the repo root (one slot2 run, not yet run). Probe: `tests/w1_fastmath_probe.rs`.
+Patch: `third_party/wgpu-hal-29.0.4-metal-precise` (full crate copy; diff in `third_party/wgpu-hal-metal-precise.patch`),
+applied with `--config patch.crates-io.wgpu-hal.path=...` for the verify run. Shipping it in the workspace
+`[patch.crates-io]` waits on the run 1 / run 2 results. The patch is carried locally, not filed upstream (owner decision).

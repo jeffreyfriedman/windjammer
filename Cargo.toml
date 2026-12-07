@@ -7,6 +7,7 @@ members = [
     "crates/wj-gpu-runtime",
     "crates/wj-gpu-worker",
 ]
+exclude = ["third_party/wgpu-hal-29.0.4-metal-precise"]
 
 [workspace.package]
 version = "0.50.0"
