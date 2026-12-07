@@ -21,8 +21,9 @@
 //! A block is used for EVERY value the surface declares as a `Vec` of `u8` (kind 1), `u32` (2), `f32` (3) or `i32` (4), in
 //! both directions; the plain `Vec` tag (6) is never accepted there (fail closed: a host that disagrees is an error).
 //! `f32` elements travel as their IEEE bits (NaN payloads, signalling NaNs, `-0.0` and subnormals included); integers are
-//! range-checked on encode. A block over [`MAX_BLOCK_BYTES`] is refused on both sides, before any allocation sized by the
-//! count: the payload must be present in the input for decode to allocate.
+//! range-checked on encode. A block over [`MAX_BLOCK_BYTES`] is refused by every decoder (this module's and the host's) and by this module's
+//! encoder, before any allocation sized by the count: the payload must be present in the input for decode to allocate.
+//! The host's encoder is infallible (`Wire::enc_vec` returns nothing) and does not check the limit; the receiving decoder does.
 
 use super::super::int::IntTy;
 use super::super::place::deref_value;

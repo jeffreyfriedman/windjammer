@@ -190,15 +190,20 @@ fn reverse_vec(it: &mut Interpreter, v: &mut Value, _: Vec<Value>) -> R {
     Ok(Value::Unit)
 }
 
-/// `xs.to_f32s()`: every element rounded to `f32` (a NaN keeps its sign and payload). A non-float element is an error.
+/// `xs.to_f32s()`: every element rounded to `f32` (round to nearest, ties to even, like `as f32`). A NaN becomes a QUIET
+/// NaN that keeps its sign and the top 22 payload bits of its mantissa (`value::f64_to_f32_bits_quiet`, explicit bit
+/// operations); a signalling NaN is quieted, as the hardware conversion does. The compiled backend does the same.
+/// A non-float element is an error.
 fn to_f32s(body: &VecBody) -> R {
-    use crate::interpreter::vecbody::{carrier_f32, Packed};
+    use crate::interpreter::value::f64_to_f32_bits_quiet as bits;
+    use crate::interpreter::vecbody::Packed;
+    let q = |x: f64| f32::from_bits(bits(x));
     let out: Vec<f32> = match body.packed() {
-        Some(Packed::Float(v, _)) => v.iter().map(|x| carrier_f32(*x)).collect(),
-        Some(Packed::F32(v)) => v.clone(),
+        Some(Packed::Float(v, _)) => v.iter().map(|x| q(*x)).collect(),
+        Some(Packed::F32(v)) => v.iter().map(|x| q(crate::interpreter::value::f32_bits_to_carrier(x.to_bits()))).collect(),
         _ => (0..body.len())
             .map(|i| match body.get_value(i) {
-                Some(Value::Float(x, _)) => Ok(carrier_f32(x)),
+                Some(Value::Float(x, _)) => Ok(q(x)),
                 Some(x) => Err(format!("to_f32s: expected a float element, found {}", x.type_name())),
                 None => Err("to_f32s: the vector changed".to_string()),
             })
@@ -617,12 +622,18 @@ mod to_f32s_tests {
     }
 
     #[test]
-    fn to_f32s_keeps_nan_signs_and_payloads_and_zero_signs() {
-        let bits = [0x7fc0_0001u32, 0xffc1_2345, 0x7f80_0001, 0x8000_0000, 0x0000_0001];
-        let carriers: Vec<f64> = bits.iter().map(|b| f32_carrier(f32::from_bits(*b))).collect();
-        // an f32 carrier widened to f64 and narrowed again is the identity on bits
+    fn to_f32s_quiets_nans_keeping_sign_and_top_payload_and_keeps_zero_signs() {
+        // f32 carriers: quiet NaNs are unchanged, a signalling NaN gets the quiet bit, zeros and subnormals are exact
+        let input = [0x7fc0_0001u32, 0xffc1_2345, 0x7f80_0001, 0x8000_0000, 0x0000_0001];
+        let want = [0x7fc0_0001u32, 0xffc1_2345, 0x7fc0_0001, 0x8000_0000, 0x0000_0001];
+        let carriers: Vec<f64> = input.iter().map(|b| f32_carrier(f32::from_bits(*b))).collect();
         let out = to_f32s(&*match floats(&carriers) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
-        assert_eq!(bits_of(&out), bits);
+        assert_eq!(bits_of(&out), want);
+        // real f64 NaNs: sign and mantissa bits 50..29 survive, the quiet bit is set, lower payload bits are dropped
+        let f64s = [0x7ff0_0000_2000_0000u64, 0x7ff0_0000_0000_0001, 0xfff0_0123_4567_89ab, 0x7ff8_0000_0000_0000];
+        let xs: Vec<f64> = f64s.iter().map(|b| f64::from_bits(*b)).collect();
+        let out = to_f32s(&*match floats(&xs) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        assert_eq!(bits_of(&out), [0x7fc0_0001, 0x7fc0_0000, 0xffc0_091a, 0x7fc0_0000]);
     }
 
     #[test]

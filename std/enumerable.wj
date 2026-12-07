@@ -97,4 +97,7 @@ pub trait Enumerable<T> {
 
     /// The elements as a list.
     fn to_list(self) -> List<T>;
+
+    /// A list of floats rounded to `f32` (nearest-even); a NaN becomes a quiet NaN keeping its sign and top payload bits.
+    fn to_f32s(self) -> List<f32>;
 }

@@ -109,6 +109,9 @@ pub trait Enumerable<T> {
     @go(unsupported = "Go has this helper for a list, an iterator or a range: collect the set or map into a list first")
     @example(given = "let v: Vec<i64> = [1, 2, 3]", src = "v.to_list().len()", expect = "3")
     fn to_list(self) -> Vec<T>;
+    @js(unsupported = "to_f32s is defined by bit operations on the Rust and interpreter backends only")
+    @go(unsupported = "to_f32s is defined by bit operations on the Rust and interpreter backends only")
+    fn to_f32s(self) -> Vec<f32>;
     // The keyed Rust std methods (one closure over the element), lowered by the same helpers.
     @js(emit = "$sortByKeyInPlace({self}, {key}, false)")
     @go(emit = "wjSortByKeyInPlace({self}, {key}, false)", when = "t_seq")

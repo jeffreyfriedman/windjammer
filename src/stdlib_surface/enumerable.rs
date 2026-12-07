@@ -22,6 +22,8 @@ pub enum Ret {
     ListOfLists,
     /// `(List<T>, List<T>)`.
     ListPair,
+    /// `List<f32>` (`to_f32s`).
+    F32List,
     /// `List<R>`, `R` = the closure's result (`zip_with`).
     ClosureList,
     /// `int?` (an index).
@@ -96,6 +98,7 @@ pub const METHODS: &[Method] = &[
         "wj_sorted_by_key_desc",
     ),
     m("to_list", &[], Ret::List, "wj_to_list"),
+    m("to_f32s", &[], Ret::F32List, "wj_to_f32s"),
     Method {
         name: "sort_by_key_desc",
         args: &[KeyFn],
