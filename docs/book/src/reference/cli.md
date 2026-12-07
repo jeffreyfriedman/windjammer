@@ -139,6 +139,8 @@ Usage: wj run [OPTIONS] [PATH [ARGS]...]...
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
 | `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
 | `--jit-shadow-check` | JIT_SHADOW_CHECK |  | Interpreted runs (test switch; always on in debug builds): an exit inside an inlined step call checks the callee's shadow stores against the exit's own values |
+| `--gpu` | MODE | off | Interpreted runs (resolved engine): `force` runs every eligible loop through the GPU worker, each result verified against the CPU (the output is the CPU's); `off` (the default) never does |
+| `--gpu-spool` | DIR |  | Interpreted runs: the GPU worker's spool directory (default: the user's cache directory) |
 | `--no-lint` | NO_LINT |  | Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it |
 | `--no-locals` | NO_LOCALS |  | Interpreted runs: leave the bindings of the failing frame out of the error report (they are redacted when they look like secrets, and this drops them altogether) |
 | `--pair-list` | FILE |  | Interpreted runs (internal, hidden from help): run every program listed in FILE (one path per line) under the tree walker and the resolved engine in this one process and print a JSON line per program and engine (exit status, stdout, stderr); the drift fuzz step's batch mode (ADR-0038 C4) |
@@ -245,6 +247,8 @@ Usage: wj test [OPTIONS] [PATH]
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
 | `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
 | `--jit-shadow-check` | JIT_SHADOW_CHECK |  | Interpreted runs (test switch; always on in debug builds): an exit inside an inlined step call checks the callee's shadow stores against the exit's own values |
+| `--gpu` | MODE | off | Interpreted runs (resolved engine): `force` runs every eligible loop through the GPU worker, each result verified against the CPU (the output is the CPU's); `off` (the default) never does |
+| `--gpu-spool` | DIR |  | Interpreted runs: the GPU worker's spool directory (default: the user's cache directory) |
 
 ## `wj replay`
 

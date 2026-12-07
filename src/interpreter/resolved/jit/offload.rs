@@ -37,7 +37,6 @@ use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statemen
 use std::rc::Rc;
 
 /// The eligibility rules of design §2.1. E10 and E11 are decided at entry in A0 (`Guard::Bounds`, `Guard::Unique`).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
     /// A counted loop with invariant bounds.
@@ -90,7 +89,6 @@ impl Width {
 pub(crate) type R = usize;
 
 /// One kernel IR operation. Every float result is followed by a lane guard in A1 (§5.5), which reads the operands.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Op {
     /// `vecs[v][i + off]`, a float.
@@ -156,7 +154,6 @@ fn float_method(name: &str) -> Option<(FOp, usize)> {
     })
 }
 
-#[allow(dead_code)] // A1 binds by element type
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VElem {
     Float(Width),
@@ -252,7 +249,7 @@ pub(crate) fn decide(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&
     d
 }
 
-fn at(site: &OsrSite) -> String {
+pub(super) fn at(site: &OsrSite) -> String {
     let (Statement::While { condition: head, .. } | Statement::For { iterable: head, .. }) = site.stmt else { return String::new() };
     crate::interpreter::eval_expr::expr_loc(head).map(|l| format!("{}:{}", l.file.display(), l.line)).unwrap_or_default()
 }
