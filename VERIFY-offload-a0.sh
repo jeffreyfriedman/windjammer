@@ -16,7 +16,7 @@ exec "$SLOT2" run -k offload-a0 -- sh -c '
   trap "mv \"$F.orig\" \"$F\"" EXIT
   sed -i.bak "s/if !mutant(self.it, \"gpunoe7\") {/if false {/" "$F" && rm -f "$F.bak"
   grep -q "if false {" "$F" || { echo "MUTATION NOT APPLIED"; exit 13; }
-  if cargo test --test all -- gpu_offload_a0::refused_loops_name_their_rule; then
+  if cargo test --test all -- gpu_offload_a0_test::refused_loops_name_their_rule; then
     echo "MUTATION SURVIVED: the corpus does not catch a missing E7 check"; exit 14
   fi
   echo "mutation killed: without E7 the prefix sum is no longer refused"
