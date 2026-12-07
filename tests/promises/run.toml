@@ -723,3 +723,27 @@ polarity = "negative"
 args = ["run", "--interpret", "--fix", "{w}/missing.wj"]
 exit = 1
 output_has = ["no such file or directory"]
+
+[[case]]
+name = "run --gpu force with no worker on its spool runs every loop on the CPU and says so once"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let mut y: Vec<f32> = Vec::new()\n    for k in 0..64 {\n        y.push(k as f32)\n    }\n    let a: f32 = 2.0\n    for i in 0..64 {\n        y[i] = a * y[i]\n    }\n    println(\"${y[3]}\")\n}\n" }
+env = { "WJ_JIT_LOOP_HOT" = "0", "WJ_JIT_INLINE_STEP" = "1" }
+args = ["run", "--interpret", "--engine", "resolved", "--gpu", "force", "--gpu-spool", "{w}/no-spool", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["6"]
+stderr_has = ["[gpu] worker: no spool"]
+
+[[case]]
+name = "run --gpu takes only off or force"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let mut y: Vec<f32> = Vec::new()\n    for k in 0..64 {\n        y.push(k as f32)\n    }\n    let a: f32 = 2.0\n    for i in 0..64 {\n        y[i] = a * y[i]\n    }\n    println(\"${y[3]}\")\n}\n" }
+args = ["run", "--interpret", "--gpu", "sometimes", "{w}/m.wj"]
+exit = 2
+output_has = ["invalid value"]
+
+[[case]]
+name = "run --gpu-spool needs a directory"
+polarity = "negative"
+args = ["run", "--interpret", "--gpu-spool"]
+exit = 2
+output_has = ["a value is required"]

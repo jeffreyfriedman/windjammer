@@ -108,3 +108,35 @@ fn the_size_budget_never_removes_files_of_a_held_tree_or_recent_files() {
     drop(held);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The GPU worker's spool (`<cache root>/gpu-worker`, design `interp-gpu-worker.md` §3.2) is no cache: a forced,
+/// aggressive prune of the same root clears the target trees and leaves the spool alone.
+#[test]
+fn a_prune_leaves_the_gpu_worker_spool() {
+    let scr = Scratch::new("cache-spool");
+    let root = scr.join("root");
+    scratch::run_ignored_test_in_child(module_path!(), "prune_spool_body", &[("WJ_CARGO_TARGET_ROOT", root.as_os_str())]);
+}
+
+#[test]
+#[ignore = "child body of a_prune_leaves_the_gpu_worker_spool"]
+fn prune_spool_body() {
+    if !scratch::in_test_child() {
+        return;
+    }
+    let root = std::path::PathBuf::from(std::env::var_os("WJ_CARGO_TARGET_ROOT").expect("root from the parent"));
+    let _ = fs::remove_dir_all(&root);
+    let old = Duration::from_secs(30 * 24 * 3600);
+    populate(&root);
+    let spool = root.join("gpu-worker");
+    for f in ["status", "worker.lock", "in/c1-1.job", "out/c1-1.res", "ring/c1.bell"] {
+        file(&spool.join(f), 16, old);
+    }
+    cargo_cache::prune(aggressive(true));
+    // the prune ran: the target tree it owns is gone
+    assert!(!cargo_cache::target_dir(TargetKind::Verify).join("debug/deps/libx.rlib").exists(), "the prune did not run");
+    for f in ["status", "worker.lock", "in/c1-1.job", "out/c1-1.res", "ring/c1.bell"] {
+        assert!(spool.join(f).exists(), "the prune deleted the spool's {f}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}

@@ -115,6 +115,8 @@ jobs:
 
       - name: Dry run publish (windjammer core only)
         run: |
+          echo "Dry run: wj-gpu-worker (the core's jit feature depends on it)"
+          cargo publish --dry-run -p wj-gpu-worker
           echo "Dry run: windjammer (core)"
           cargo publish --dry-run
           echo "Dry run: windjammer-runtime"
@@ -123,6 +125,15 @@ jobs:
           # They depend on windjammer = "0.35.0" which isn't on crates.io yet
           # Dry-run would fail, but actual publish will work after windjammer is published
           echo "✓ Core crates validated, dependent crates will be validated during publish"
+
+      - name: Publish wj-gpu-worker to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          echo "Publishing wj-gpu-worker (GPU worker protocol and client; the core depends on it)..."
+          cargo publish -p wj-gpu-worker
+          echo "Waiting 30 seconds for crates.io to propagate..."
+          sleep 30
 
       - name: Publish windjammer (core) to crates.io
         env:

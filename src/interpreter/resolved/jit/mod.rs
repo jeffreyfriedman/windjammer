@@ -34,6 +34,7 @@ mod ovf_elide;
 mod bounds_elide;
 mod shadow;
 mod offload;
+pub(crate) mod gpu_launch;
 pub(crate) mod osr;
 mod rt;
 mod rows;

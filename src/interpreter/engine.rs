@@ -208,6 +208,14 @@ pub struct Interpreter {
     /// Test switch `WJ_JIT_SHADOW_CHECK` (default off; always on in debug builds): an exit inside an inlined step call
     /// checks the callee's shadow stores against its own values (`resolved/jit/shadow.rs`).
     pub(crate) jit_shadow_check: bool,
+    /// `--gpu force` (`WJ_GPU=force`): an eligible loop runs through the GPU worker, every result verified
+    /// (`resolved/jit/gpu_launch.rs`; design interp-gpu-worker.md). Off by default.
+    pub(crate) gpu_force: bool,
+    /// `--gpu-spool`: the worker spool to use instead of the user's default one (tests).
+    pub(crate) gpu_spool: Option<std::path::PathBuf>,
+    /// The run's connection to the GPU worker (made on the first launch).
+    #[cfg(feature = "jit")]
+    pub(crate) gpu: super::resolved::jit::gpu_launch::Conn,
     /// How often each fast path ran (reported with `WJ_JIT_DEBUG`, so a gate can tell one that silently stopped).
     pub(crate) fast: FastHits,
     /// The buffer `push_str("${..}")` formats into (`strfast.rs`): taken for the statement, returned cleared; empty while a nested statement holds it.
@@ -374,6 +382,10 @@ impl Interpreter {
             jit_mutant: None,
             jit_inline_step: false,
             jit_shadow_check: false,
+            gpu_force: false,
+            gpu_spool: None,
+            #[cfg(feature = "jit")]
+            gpu: Default::default(),
             fast: FastHits::default(),
             fmt_scratch: String::new(),
             fallback: Fallbacks::default(),

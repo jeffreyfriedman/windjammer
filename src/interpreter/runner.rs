@@ -32,19 +32,28 @@ pub struct JitSwitches {
     /// callee's shadow stores against the exit's own values
     #[arg(long, env = "WJ_JIT_SHADOW_CHECK", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_shadow_check: bool,
+
+    /// Interpreted runs (resolved engine): `force` runs every eligible loop through the GPU worker, each result
+    /// verified against the CPU (the output is the CPU's); `off` (the default) never does
+    #[arg(long, value_name = "MODE", env = "WJ_GPU", hide = true, default_value = "off", value_parser = ["off", "force"])]
+    pub gpu: String,
+
+    /// Interpreted runs: the GPU worker's spool directory (default: the user's cache directory)
+    #[arg(long, value_name = "DIR", env = "WJ_GPU_SPOOL", hide = true)]
+    pub gpu_spool: Option<PathBuf>,
 }
 
 /// The switches as a command line without them sets them (the writing-loop lowering is on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
         // mutant `switchplumb` (debug builds): the test path forgets the two behaviour switches (tests/interpreter_test_switches_test.rs)
@@ -52,6 +61,8 @@ impl JitSwitches {
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
         it.jit_shadow_check = *jit_shadow_check;
+        it.gpu_force = gpu == "force";
+        it.gpu_spool = gpu_spool.clone();
     }
 }
 
