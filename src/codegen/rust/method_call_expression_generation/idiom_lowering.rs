@@ -182,6 +182,64 @@ impl<'ast> CodeGenerator<'ast> {
             }
     }
 
+    /// `idx.unwrap_or(d)` / `idx ?? d` on an `Option<usize>` (`find`, `position`) with a signed default (`-1`, an `int`
+    /// value): the result is the WJ `int`, as in the interpreter, so the index is widened to `i64` first and the default
+    /// stays `i64`. One decision for both spellings: `??` desugars to `unwrap_or_else(|| d)`. A non-negative literal
+    /// default keeps the `usize` result.
+    pub(super) fn widen_index_option_for_signed_default(
+        &self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        method: &str,
+        recv_ty: Option<&Type>,
+        obj_str: &mut String,
+        args: &mut [String],
+    ) {
+        let lazy = method == "unwrap_or_else";
+        if !(lazy || method == "unwrap_or") || args.len() != 1 || arguments.len() != 1 {
+            return;
+        }
+        let Some(Type::Option(payload)) = recv_ty.map(peel_ref) else { return };
+        if !matches!(payload.as_ref(), Type::Custom(n) if n == "usize") {
+            return;
+        }
+        let mut default = arguments[0].1;
+        if lazy {
+            let Expression::Closure { body, .. } = default else { return };
+            default = body;
+        }
+        let neg_literal = match default {
+            Expression::Unary { op: crate::parser::UnaryOp::Neg, operand, .. } => match operand {
+                Expression::Literal { value: crate::parser::Literal::Int(n), .. } => Some(*n),
+                _ => None,
+            },
+            _ => None,
+        };
+        let signed_value = neg_literal.is_some()
+            || (!matches!(default, Expression::Literal { .. })
+                && matches!(self.infer_expression_type(default), Some(Type::Int | Type::Int32))
+                || matches!(self.infer_expression_type(default), Some(Type::Custom(ref n)) if (n == "int" || n == "i64" || n == "i32") && !matches!(default, Expression::Literal { .. })));
+        if !signed_value {
+            return;
+        }
+        let default_text = match neg_literal {
+            Some(n) => format!("-{n}_i64"),
+            None if lazy => {
+                // the closure body, as generated, minus its `|| `
+                match args[0].strip_prefix("|| ") {
+                    Some(b) => b.to_string(),
+                    None => return,
+                }
+            }
+            None => {
+                let a = args[0].as_str();
+                let a = a.strip_suffix(" as usize").unwrap_or(a);
+                a.strip_prefix('(').and_then(|r| r.strip_suffix(')')).unwrap_or(a).to_string()
+            }
+        };
+        obj_str.push_str(".map(|__i| __i as i64)");
+        args[0] = if lazy { format!("|| {default_text}") } else { default_text };
+    }
+
     /// `Option<&T>.unwrap_or(default)`: the default has the owned element type. Lookups yield `Option<&T>`; a Copy `T`
     /// is copied out (`.copied()`) when the default is by value, with the literal at `T`'s width, and a string-literal default stays `&str` for
     /// `Option<&String>`/`Option<&str>`. Also: `Ord::cmp`/`partial_cmp` take `&Self`, so the borrow is never stripped.
