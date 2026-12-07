@@ -57,8 +57,24 @@ fn rss_mb() -> u64 {
     (core::arch::wasm32::memory_size(0) as u64 * 65536) / (1024 * 1024)
 }
 
+/// Peak working set of this process in MiB (0 when unknown): the Windows counterpart of `ru_maxrss`.
+#[cfg(windows)]
+fn rss_mb() -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: the counters struct is plain data sized by `cb`; the current-process pseudo handle needs no close.
+    unsafe {
+        let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) == 0 {
+            return 0;
+        }
+        pmc.PeakWorkingSetSize as u64 / (1024 * 1024)
+    }
+}
+
 /// Resident set size of this process in MiB (0 when unknown).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 fn rss_mb() -> u64 {
     // SAFETY: getrusage fills a plain struct; the pointer is valid for the call.
     unsafe {
@@ -73,6 +89,11 @@ fn rss_mb() -> u64 {
         let bytes = (ru.ru_maxrss as u64) * 1024;
         bytes / (1024 * 1024)
     }
+}
+
+#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
+fn rss_mb() -> u64 {
+    0
 }
 
 fn limit_error(msg: String) -> Ctl {
@@ -155,5 +176,13 @@ mod tests {
         assert!(LimitSpec::parse("fuel").is_err());
         assert!(LimitSpec::parse("speed=1").is_err());
         assert!(LimitSpec::parse("fuel=lots").is_err());
+    }
+
+    /// `mem=N` limits need a real reading on every native host: 0 would silently disable them.
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn rss_is_measured_on_native_hosts() {
+        let _ballast = vec![1u8; 8 * 1024 * 1024];
+        assert!(rss_mb() > 0, "rss_mb() returned 0 on a native host");
     }
 }
