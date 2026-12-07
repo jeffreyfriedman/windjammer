@@ -150,7 +150,10 @@ fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
     // names sort before `good-9.job`, so each is met first
     std::fs::write(inq.join("bad1-1.job"), &bytes).unwrap();
     std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0)).unwrap();
-    let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).unwrap();
+    // a socket (binding one is refused inside some sandboxes: then this entry is simply absent) and a FIFO
+    let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).ok();
+    let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
     std::fs::create_dir(inq.join("bad3-1.job")).unwrap();
     // a good job whose result name is a directory in out/
     std::fs::create_dir(root.join("out").join("bad4-1.res")).unwrap();
@@ -158,7 +161,7 @@ fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
     assert!(plant(&root, "good-9.job", |p| std::fs::write(p, &bytes).unwrap()), "the worker stopped serving after a bad entry");
     let got = proto::decode_reply(&std::fs::read(root.join("out").join("good-9.res")).unwrap(), (Width::F32, 4)).unwrap();
     assert!(matches!(got, Reply::Ok { .. }));
-    assert!(!root.join("out").join("bad2-1.res").exists() && !root.join("out").join("bad3-1.res").exists(), "a socket or directory was answered");
+    assert!(!root.join("out").join("bad2-1.res").exists() && !root.join("out").join("bad3-1.res").exists() && !root.join("out").join("bad5-1.res").exists(), "a socket, directory or FIFO was answered");
     assert!(root.join("out").join("bad4-1.res").is_dir(), "the directory in out/ is untouched");
     assert!(matches!(w.stop(), Ok(Stopped::Asked)), "the worker was still serving");
 }

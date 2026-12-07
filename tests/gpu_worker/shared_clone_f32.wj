@@ -1,4 +1,4 @@
-// a written vector that a clone shares: the launch would change what the clone reads
+// a clone is a copy (the interpreter shares nothing here): the launch must leave the clone alone, whatever it does
 fn main() {
     let n = 4096
     let a: f32 = 0.75
