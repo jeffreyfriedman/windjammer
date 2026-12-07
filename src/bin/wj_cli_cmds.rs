@@ -306,15 +306,7 @@ pub fn run(cli: Cli) -> Result<()> {
             }
             let allow_empty = allow_empty || doc_count > 0;
             if interpret {
-                let sim = sim_run(simulate, seeds, seed, faults)?;
-                // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
-                let here = path.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
-                let crates = if list { None } else { windjammer::cli::crate_host_build::host_for_path(&here, &mut |m| eprintln!("{m}")).map_err(|e| anyhow::anyhow!(e))? };
-                if !list {
-                    // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
-                    windjammer::cli::check::share_run_facts();
-                }
-                return windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches);
+                return run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), switches);
             }
             windjammer::run_tests_with_options(windjammer::TestRunOptions {
                 path,
@@ -701,6 +693,20 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 }
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
+/// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
+fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+    let (simulate, seeds, seed, faults) = sim_args;
+    let sim = sim_run(simulate, seeds, seed, faults)?;
+    // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
+    let here = path.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let crates = if list { None } else { windjammer::cli::crate_host_build::host_for_path(&here, &mut |m| eprintln!("{m}")).map_err(|e| anyhow::anyhow!(e))? };
+    if !list {
+        // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
+        windjammer::cli::check::share_run_facts();
+    }
+    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches)
+}
+
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {
     if !simulate {
         return Ok(None);
