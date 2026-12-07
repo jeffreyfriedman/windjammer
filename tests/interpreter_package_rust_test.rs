@@ -164,7 +164,7 @@ fn hybrid_package(dir: &Path) {
     write(&dir.join("src/mod.wj"), "pub mod panel\n");
     write(
         &dir.join("src/panel.wj"),
-        "use crate::trace_ffi::frame_count\n\npub fn frames() -> int {\n    frame_count() + 1\n}\n\npub fn tag(s: string) -> string {\n    crate::trace_ffi::label(s)\n}\n",
+        "use crate::trace_ffi::frame_count\n\npub fn frames() -> int {\n    frame_count() + 1\n}\n\npub fn tag(s: string) -> string {\n    crate::trace_ffi::label(&s)\n}\n",
     );
     write(
         &dir.join("tests/panel_test.wj"),
@@ -187,7 +187,7 @@ fn a_rust_module_of_a_dependency_runs_interpreted() {
     let tmp = tempfile::TempDir::new().unwrap();
     hybrid_package(&tmp.path().join("hy"));
     let app = tmp.path().join("app");
-    write(&app.join("wj.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n[dependencies]\nhy = { path = \"../hy\" }\n\n[capabilities]\nffi = [\"hy\"]\n");
+    write(&app.join("wj.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n[dependencies]\nhy = { path = \"../hy\" }\n\n[capabilities]\nffi = [\"hy\"]\n\n[capabilities.dependencies.hy]\nffi = [\"hy\"]\n");
     write(&app.join("src/mod.wj"), "pub mod frames\n");
     write(&app.join("src/frames.wj"), "use hy::panel::frames\n\npub fn frame_total() -> int {\n    frames() + 1\n}\n");
     // the oracle: 7 frames from Rust, +1 in hy (checked compiled above), +1 here
