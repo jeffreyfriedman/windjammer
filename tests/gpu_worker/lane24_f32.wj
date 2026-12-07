@@ -1,0 +1,19 @@
+// the lane guard: `(i + c) as f32` is exact only up to 2^24; this loop's lanes cross it, so it never goes to the worker
+fn main() {
+    let n = 4096
+    let a: f32 = 0.5
+    let mut y: Vec<f32> = Vec::new()
+    for k in 0..n {
+        y.push(1.0)
+    }
+    let mut r = 0
+    while r < 20 {
+        for i in 0..n {
+            y[i] = ((i + 16777000) as f32) * a + y[i]
+        }
+        r += 1
+    }
+    for k in 0..n {
+        println("${y[k]}")
+    }
+}

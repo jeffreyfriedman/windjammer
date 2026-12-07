@@ -1,0 +1,47 @@
+#!/bin/sh
+# Mutation checks for the interpreter's side of the GPU worker route (design interp-gpu-worker.md §4; sibling of
+# verify-gpu-worker-mutations.sh): each mutation breaks one client-side control in src/interpreter/resolved/jit and
+# the named tests must then fail. Run from the repository root (through the build slot on shared machines). The
+# route tests run in the dev profile because the `gpudropcompare` mutant is a debug-build switch. Prints one line per
+# mutation and exits non-zero if any mutation survives or does not apply.
+set -u
+F=src/interpreter/resolved/jit/gpu_launch.rs
+survivors=0
+# mutate FILE PERL-SUBSTITUTION CARGO-TEST-ARGS... : apply, run, restore; the tests must fail.
+mutate() {
+    file=$1; expr=$2; shift 2
+    cp "$file" "$file.mutbak" || exit 2
+    perl -0pi -e "$expr" "$file"
+    if cmp -s "$file" "$file.mutbak"; then
+        echo "NOT APPLIED  $file  $expr"
+        mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
+    fi
+    if cargo test -q "$@" >/dev/null 2>&1; then
+        echo "SURVIVED     $file  $expr  ($*)"; survivors=$((survivors + 1))
+    else
+        echo "killed       $file  $expr  ($*)"
+    fi
+    mv "$file.mutbak" "$file"
+}
+trap 'for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+ROUTE="--test all -- gpu_worker_route"
+# the re-run lanes: restoring the pre-launch lanes after a differing re-run lane is skipped
+mutate $F 's/(pub\(crate\) fn restore_all[^\n]*\n    for \(slot, lanes\) in &pre\.lanes \{\n)        edit_vec[^\n]*\n/$1        let _ = (slot, lanes);\n/' $ROUTE
+# the re-run lanes: a re-run lane always agrees
+mutate $F 's/gpu\.lanes\.iter\(\)\.all\(\|\(slot, lanes\)\| read_vec/gpu.lanes.iter().all(|(slot, lanes)| true || read_vec/' $ROUTE
+# the re-run lanes: none are chosen
+mutate $F 's/\(0\.\.want\)\.map\(\|s\| off \+ s \* stride\)\.filter\(\|&j\| j < n\)\.collect\(\)/Vec::new()/' $ROUTE
+# finding 1: a launch counts towards the full comparisons when it is made, not when its comparison agrees
+mutate $F 's/    if g\.agreed\.get\(\) < FULL && !trust \{/    g.agreed.set(g.agreed.get() + 1);\n    if g.agreed.get() <= FULL \&\& !trust {/' $ROUTE
+# finding 1: vectors that cannot be read compare as a pass
+mutate $F 's/None => return Verdict::Unreadable,/None => {}/' --lib gpu_launch::tests
+# finding 2: the entry guards are not checked
+mutate $F 's/guards_hold\(k, &wire\) \{/guards_hold(k, \&wire).or(Ok::<(), (\&\x27static str, bool)>(())) {/' $ROUTE
+# finding 2: the lane guard admits one past 2^24
+mutate $F 's/\.abs\(\) > 1 << 24 \|\| \(last/.abs() > 1 << 24 || false \&\& (last/' --lib gpu_launch::tests
+# a written vector that a clone shares is launched
+mutate $F 's/if v\.written && Rc::strong_count\(body\)/if false \&\& v.written \&\& Rc::strong_count(body)/' $ROUTE
+# a walker slot that a closure capture or a second local holds is launched
+mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 =>/=>/' $ROUTE
+echo "survivors: $survivors"
+[ "$survivors" -eq 0 ]
