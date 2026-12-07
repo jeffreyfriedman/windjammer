@@ -390,7 +390,6 @@ impl<'ast> CodeGenerator<'ast> {
                 object,
                 method,
                 type_args,
-                arguments,
                 ..
             } => {
                 if let Some(t) = self.enumerable_call_type(expr) {
@@ -465,10 +464,6 @@ impl<'ast> CodeGenerator<'ast> {
                     if let Some(ty) = obj_ty_early {
                         return Some(ty);
                     }
-                }
-                // `idx.unwrap_or(-1)` / `idx ?? -1` on an `Option<usize>`: an `int`, the decision codegen widens by
-                if self.signed_index_default(arguments, method, obj_ty_early.as_ref()).is_some() {
-                    return Some(Type::Int);
                 }
                 // Option/Result owned-self adapters: peel wrapper from receiver type.
                 if let Some(obj_type) = obj_ty_early.as_ref() {
@@ -1168,6 +1163,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// to `.copied().unwrap_or(d)` (idiom_lowering): the result is the owned value, so a binding of it is
     /// not a reference and must not be dereferenced again.
     fn option_adapter_payload(&self, call: &Expression<'ast>, payload: &Type) -> Type {
+        // `idx.unwrap_or(-1)` / `idx ?? -1` on an `Option<usize>`: an `int`, the decision codegen widens by
+        if let Expression::MethodCall { method, arguments, .. } = call {
+            if self.signed_index_default(arguments, method, Some(&Type::Option(Box::new(payload.clone())))).is_some() {
+                return Type::Int;
+            }
+        }
         if let (Expression::MethodCall { method, arguments, .. }, Type::Reference(pointee)) = (call, payload) {
             let by_ref_default = matches!(arguments.first(), Some((_, Expression::Unary { op: UnaryOp::Ref, .. })));
             if method == "unwrap_or" && arguments.len() == 1 && !by_ref_default && self.is_type_copy(pointee) {
