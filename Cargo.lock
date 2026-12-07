@@ -4665,6 +4665,7 @@ dependencies = [
  "typed-arena",
  "url",
  "windows-sys 0.61.2",
+ "wj-gpu-worker",
 ]
 
 [[package]]
@@ -5183,6 +5184,13 @@ dependencies = [
  "serde_json",
  "unicode-xid",
  "wasmparser",
+]
+
+[[package]]
+name = "wj-gpu-worker"
+version = "0.50.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
