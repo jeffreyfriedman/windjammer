@@ -1,20 +1,25 @@
 #!/bin/sh
-# VERIFY-wire-blocks.sh: W3 (packed wire blocks, tag 13, and Vec<float>.to_f32s()). Written without building; NOT YET RUN.
-# Run from anywhere: ./VERIFY-wire-blocks.sh   (ONE slot2 invocation, one private cargo target; no build outside it)
+# verify-wire-blocks.sh: W3 (packed wire blocks, tag 13, and Vec<float>.to_f32s()).
+# Run from anywhere: scripts/verify-wire-blocks.sh   (ONE slot2 invocation, one private cargo target; no build outside it)
 #   1. build the lib and run the targeted tests: block_tests (wire), to_f32s_tests (seq), the crate_host and vecbody
 #      suites (regression), and the interpreter method-parity gate (to_f32s must be in the known-method table)
 #   2. dump the generated host source plus the host-side block tests and compile/run them with `rustc --test`
 #   3. mutation check: each mutation must make a SPECIFIC test run report "test result: FAILED" (a mutation that does
 #      not apply, or that only breaks the build, fails this script). The tree is restored after each one.
 # Exit 0 only if 1 and 2 pass and every mutation is caught. Output ends with a one-line result.
-# Not covered here (open): the compiled (rustc) lowering of to_f32s, and the G7 52 MB timing test: see the commit notes.
+# slot2.sh is found via $WJ_SLOT2_BIN, then `command -v slot2.sh`; otherwise the script stops with a message.
+# Not covered here (open): the G7 52 MB timing test: see the commit notes.
 set -u
-ROOT=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$(dirname "$0")/.." && pwd)   # the repository root: this file lives in scripts/
 if [ "${1:-}" != "--inner" ]; then
-  SLOT2=${WJ_SLOT2_BIN:-$ROOT/../../bin/slot2.sh}
-  [ -x "$SLOT2" ] || SLOT2="$HOME/src/wj-wt/bin/slot2.sh"   # fallback: the documented location
+  SLOT2=${WJ_SLOT2_BIN:-}
+  [ -n "$SLOT2" ] || SLOT2=$(command -v slot2.sh 2>/dev/null || true)
+  if [ -z "$SLOT2" ] || [ ! -x "$SLOT2" ]; then
+    echo "verify-wire-blocks.sh: slot2.sh not found: set WJ_SLOT2_BIN to its path or put it on PATH" >&2
+    exit 2
+  fi
   export WJ_VERIFY_ROOT="$ROOT"
-  exec "$SLOT2" run -k wire-blocks -- sh "$ROOT/VERIFY-wire-blocks.sh" --inner
+  exec "$SLOT2" run -k wire-blocks -- sh "$ROOT/scripts/verify-wire-blocks.sh" --inner
 fi
 
 cd "${WJ_VERIFY_ROOT:-$ROOT}" || exit 2

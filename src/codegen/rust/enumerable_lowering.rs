@@ -52,6 +52,7 @@ pub(super) fn surface_return_type(m: &enumerable::Method, recv: &Type) -> Option
         Ret::CountMap => map_of(Type::Infer, int),
         Ret::TallyMap => map_of(t, int),
         Ret::List => list,
+        Ret::F32List => Type::Vec(Box::new(Type::Custom("f32".to_string()))),
         Ret::ListOfLists => Type::Vec(Box::new(list)),
         Ret::ListPair => Type::Tuple(vec![list.clone(), list]),
         Ret::IndexOpt => Type::Option(Box::new(Type::Custom("usize".to_string()))),
