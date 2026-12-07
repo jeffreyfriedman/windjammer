@@ -279,3 +279,6 @@ mod tests {
         assert!(decode(&mut s, &WireTy::Str).unwrap_err().contains("truncated"));
     }
 }
+
+#[cfg(test)]
+mod block_tests;
