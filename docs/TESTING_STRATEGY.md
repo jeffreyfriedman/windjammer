@@ -83,3 +83,9 @@ that were compiled.
 version/lockfile checks, then the matrix job: `cargo test --release --workspace --no-run`,
 `cargo nextest run --release --workspace --profile ci` with the ratchet comparison,
 doctests, multi-target tests.
+
+## Capping parallel runs (`--jobs`, `WJ_TEST_JOBS`)
+
+On a shared machine, nested or parallel `wj` runs can take every core. `wj test --jobs N` (short `-j N`) runs at most N tests at once; `N=1` is sequential. `WJ_TEST_JOBS=N` does the same, and the flag wins over the variable. With neither, behaviour is unchanged (all cores).
+
+A capped `wj` also gives the compiler's rayon pool its share of the cores (`cores / N`, at least 1) and marks every process it spawns with `WJ_PARENT_JOBS=N`; a `wj` that finds that marker sizes its own pool the same way. An explicit `RAYON_NUM_THREADS` always wins, and a top-level `wj build` keeps every core. `wj doctor --json` reports the pool size as `rayon_threads`.

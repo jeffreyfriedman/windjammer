@@ -172,8 +172,10 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         cmd.env("SKIP_WJ_REGEN", "1");
     }
 
-    if !opts.parallel {
-        cmd.arg("--").arg("--test-threads").arg("1");
+    cmd.args(test_thread_args(&opts));
+    if let Some(n) = opts.jobs {
+        // every process this run spawns shares the cap (see `toolchain::jobs`)
+        cmd.env(crate::toolchain::jobs::PARENT_JOBS_ENV, n.to_string());
     }
 
     if let Some(filter_str) = opts.filter.as_deref() {
@@ -404,4 +406,27 @@ fn print_json_envelope(test_dir: &Path) {
         "  \"diagnostics\": {},",
         serde_json::to_string(&diagnostics).unwrap_or_else(|_| "[]".to_string())
     );
+}
+
+/// The `cargo test` arguments that cap how many tests run at once: `--jobs N` (or `--parallel=false`, i.e. 1).
+pub fn test_thread_args(opts: &TestRunOptions) -> Vec<String> {
+    let n = if opts.parallel { opts.jobs } else { Some(1) };
+    match n {
+        Some(n) => vec!["--".into(), "--test-threads".into(), n.to_string()],
+        None => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod jobs_cap_tests {
+    use super::*;
+
+    #[test]
+    fn jobs_cap_reaches_cargo_test_threads() {
+        let o = TestRunOptions { jobs: Some(3), ..TestRunOptions::default() };
+        assert_eq!(test_thread_args(&o), ["--", "--test-threads", "3"]);
+        let seq = TestRunOptions { parallel: false, jobs: Some(4), ..TestRunOptions::default() };
+        assert_eq!(test_thread_args(&seq), ["--", "--test-threads", "1"]);
+        assert!(test_thread_args(&TestRunOptions::default()).is_empty());
+    }
 }

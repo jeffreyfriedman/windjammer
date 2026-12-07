@@ -63,6 +63,11 @@ fn main() -> anyhow::Result<()> {
     }
     windjammer::debug_env::phase("main");
     let cli = Cli::parse();
+    // job caps: `wj test --jobs N` / WJ_TEST_JOBS and the rayon pool share of a nested wj (before any rayon use)
+    windjammer::toolchain::jobs::init(match &cli.command {
+        wj_cli_args::Commands::Test { jobs, .. } => *jobs,
+        _ => None,
+    });
     windjammer::debug_env::phase("clap");
     wj_cli_cmds::run(cli)
 }
