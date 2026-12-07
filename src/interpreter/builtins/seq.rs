@@ -179,6 +179,8 @@ pub fn collect_into(items: Vec<Value>, hint: Option<&Type>) -> R {
 
 pub fn register(r: &mut Registry) {
     register_vec(r);
+    // `Vec<float>` to `Vec<f32>`, rounding to nearest like `as f32`; packed to packed, no `Value` per element
+    r.pure(Kind::Vec, "to_f32s", |_, v, _| to_f32s(&vec_of(v)));
     super::iter::register(r);
 }
 
@@ -224,8 +226,6 @@ fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "iter", |_, v, _| Ok(Value::Iter(IterState::from_rc(vec_of(v)))));
     r.pure(Kind::Vec, "into_iter", |_, v, _| Ok(Value::Iter(IterState::from_rc(vec_of(v)))));
     r.pure(Kind::Vec, "to_vec", |_, v, _| Ok(v.clone()));
-    // `Vec<float>` to `Vec<f32>`, rounding to nearest like `as f32`; packed to packed, no `Value` per element
-    r.pure(Kind::Vec, "to_f32s", |_, v, _| to_f32s(&vec_of(v)));
     r.pure(Kind::Vec, "as_slice", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "into_boxed_slice", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "first", |_, v, _| Ok(Value::option(vec_of(v).first().cloned())));
