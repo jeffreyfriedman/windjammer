@@ -175,7 +175,7 @@ pub fn render(g: &Generated, mode: Mode, only: Option<&[String]>) -> String {
         if g.pure == pure::Verdict::Pure {
             out.push_str("@pure\n");
         }
-        let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+        let params: Vec<String> = f.params.iter().map(|(n, t)| map::render_param(n, t)).collect();
         let _ = write!(out, "pub fn {}({})", f.name, params.join(", "));
         if let Some(r) = &f.ret {
             let _ = write!(out, " -> {r}");

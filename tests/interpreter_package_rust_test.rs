@@ -1,7 +1,7 @@
 //! A package's own Rust half under `wj test --interpret` (docs/design/interp-package-rust-half.md, ADR-0031), and
-//! the loader cases found with it (rc.5, DownstreamApp downstream-screens and DbProject).
+//! the loader cases found with it (rc.5 downstream packages).
 //!
-//! The oracle is the compiled loop on the same package: DbProject's layout (`wj build src -o gen`, then
+//! The oracle is the compiled loop on the same package: a database package's layout (`wj build src -o gen`, then
 //! `wj test --compiled`), where rustc links the hand-written Rust. Every case also runs once with a wrong
 //! expectation (the mutation), which both loops must report as a failure, so a pass is never the host agreeing with
 //! itself.
@@ -59,7 +59,7 @@ fn parity(dir: &Path, test_file: &str, good: &str, bad: &str, compiled: bool) {
     std::fs::write(&path, body).unwrap();
 }
 
-// ---- DbProject: `extern fn` whose body is `#[no_mangle] pub extern "C" fn` in ffi/ ----
+// ---- a database package: `extern fn` whose body is `#[no_mangle] pub extern "C" fn` in ffi/ ----
 
 const FFI_BITS: &str = r#"use windjammer_runtime::ffi::{ffi_to_string, string_to_ffi, FfiString};
 
@@ -181,7 +181,7 @@ fn a_rust_module_of_the_package_runs_interpreted_as_compiled() {
     parity(&dir, "panel_test.wj", "\"frame:a\"", "\"frame-a\"", false);
 }
 
-/// The same Rust module reached through a dependency: `app` -> `hy` (DownstreamApp downstream-screens -> windjammer-ui).
+/// The same Rust module reached through a dependency: `app` -> `hy` (an app package -> windjammer-ui).
 #[test]
 fn a_rust_module_of_a_dependency_runs_interpreted() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -197,7 +197,7 @@ fn a_rust_module_of_a_dependency_runs_interpreted() {
 
 // ---- loader cases from the same downstream run ----
 
-/// A test file names its own package by library name (`use downstream_screens::..`), as the compiled build allows.
+/// A test file names its own package by library name (`use money_lib::..`), as the compiled build allows.
 #[test]
 fn a_test_names_its_own_package_by_library_name() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -232,4 +232,37 @@ fn an_unreached_dependency_file_does_not_fail_the_program() {
     write(&dep.join("src/parts/panel.wj"), "pub fn frames( -> int {\n");
     let o = wj(&app, &["test", "--interpret", "tests"]);
     assert!(!o.status.success() && text(&o).contains("dependency `dep`"), "{}", text(&o));
+}
+
+// ---- a Rust module function that takes `String` by value ----
+
+fn owned_string_package(dir: &Path) {
+    write(&dir.join("wj.toml"), "[package]\nname = \"own\"\nversion = \"0.1.0\"\n\n[lib]\n\n[capabilities]\nffi = [\"own\"]\n");
+    write(&dir.join("Cargo.toml"), "[package]\nname = \"own\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
+    write(&dir.join("lib.rs"), "pub mod shout_ffi;\ninclude!(\"gen/mod.rs\");\n");
+    write(&dir.join("shout_ffi.rs"), "pub fn shout(name: String) -> String {\n    format!(\"{name}!\")\n}\n");
+    write(&dir.join("src/mod.wj"), "pub mod loud\n");
+    write(&dir.join("src/loud.wj"), "pub fn loud(s: string) -> string {\n    crate::shout_ffi::shout(s)\n}\n\npub fn lit() -> string {\n    crate::shout_ffi::shout(\"lit\")\n}\n");
+    write(
+        &dir.join("tests/loud_test.wj"),
+        "use std::test\nuse crate::loud::{loud, lit}\n\n@test\nfn loud_through_rust() {\n    assert_eq(loud(\"hey\"), \"hey!\")\n    assert_eq(lit(), \"lit!\")\n}\n",
+    );
+}
+
+/// The interpreter calls a package's Rust function whose parameter is an owned `String`.
+#[test]
+fn a_rust_fn_taking_string_by_value_runs_interpreted() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("own");
+    owned_string_package(&dir);
+    parity(&dir, "loud_test.wj", "\"hey!\"", "\"hey?\"", false);
+}
+
+/// The compiled build passes the `&str` argument to the same `String` parameter (no rustc E0308).
+#[test]
+fn a_rust_fn_taking_string_by_value_compiles() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("own");
+    owned_string_package(&dir);
+    parity(&dir, "loud_test.wj", "\"hey!\"", "\"hey?\"", true);
 }

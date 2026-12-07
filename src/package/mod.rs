@@ -7,6 +7,7 @@ pub mod graph;
 pub mod lock;
 pub mod path_deps;
 pub mod manifest;
+pub mod own_rust;
 pub mod rust_surface;
 pub mod rust_surface_gen;
 

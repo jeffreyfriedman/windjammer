@@ -1,3 +1,7 @@
+---
+status: current
+last_verified: fa06c7e54525
+---
 # The interpreter calls a package's own Rust code through the crate host
 
 - **Status:** implemented (the `wt-interp-host` branch)
@@ -10,7 +14,7 @@ Many packages are hybrids: a `wj.toml` with `.wj` sources, plus a Cargo crate wh
 code and hand-written Rust. The `.wj` sources reach the Rust half in two ways.
 
 1. **`extern fn` declarations** whose bodies are `#[no_mangle] pub extern "C" fn` in `ffi/` or `src/ffi/`
-   (DbProject: `extern fn db_f64_from_bits_ffi(bits: u64) -> f64`, with `string` crossing as `FfiString` and
+   (a database package: `extern fn pkgrs_from_bits_ffi(bits: u64) -> f64`, with `string` crossing as `FfiString` and
    `Vec<T>` by value).
 2. **`crate::<module>::<fn>` paths** into a Rust module that the Cargo `lib.rs` declares (`pub mod frame_trace_ffi;`
    in windjammer-ui).

@@ -77,7 +77,7 @@ fn generated(features: &[&str]) -> Generated {
 
 fn sig(g: &Generated, name: &str) -> String {
     let f = g.fns.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("{name} not generated: {:?}", g.skipped));
-    let p: Vec<String> = f.params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+    let p: Vec<String> = f.params.iter().map(|(n, t)| map::render_param(n, t)).collect();
     format!("({}){}", p.join(", "), f.ret.as_ref().map(|r| format!(" -> {r}")).unwrap_or_default())
 }
 
@@ -114,7 +114,7 @@ fn every_public_function_is_declared_or_skipped_with_a_reason() {
     assert!(reason(&g, "first").contains("generic over `T: Clone`"));
     assert!(reason(&g, "show").contains("trait-bound"));
     assert!(reason(&g, "borrow").contains("returns a borrow"));
-    assert!(reason(&g, "takes_string").contains("owned `String`"));
+    assert_eq!(sig(&g, "takes_string"), "(@owned s: string) -> usize");
     assert!(reason(&g, "later").contains("async"));
     assert!(reason(&g, "raw").contains("unsafe"));
     assert!(reason(&g, "internal_helper").contains("doc(hidden)"));

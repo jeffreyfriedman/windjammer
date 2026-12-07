@@ -324,7 +324,15 @@ pub fn invalidate_meta_cache_on_compiler_change(src_base: &Path, cache_root: &Pa
     }
     let meta_root = crate::metadata::meta_cache_root(src_base, cache_root);
     if meta_root.exists() {
-        let _ = std::fs::remove_dir_all(&meta_root);
+        // `rust-surfaces/` is not analysis output: this build wrote it (generated surfaces, own-Rust-half metadata)
+        // before this point, and the call sites compile against it.
+        for entry in std::fs::read_dir(&meta_root).into_iter().flatten().flatten() {
+            if entry.file_name() == "rust-surfaces" {
+                continue;
+            }
+            let p = entry.path();
+            let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        }
         eprintln!(
             "⟳ Compiler changed — cleared analysis cache at {}",
             meta_root.display()

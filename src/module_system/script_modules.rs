@@ -64,9 +64,10 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
                         break;
                     };
                     seen.insert(prefix.clone());
-                    placed.insert(canon(&file));
+                    let file_key = canon(&file);
                     let source = SourceFile { module_path: prefix, file };
                     if let Some(t) = load(&source)? {
+                        placed.insert(file_key);
                         out.push((source, t));
                     }
                 }
@@ -100,7 +101,7 @@ pub fn reached_files(entry: &Path) -> Vec<SourceFile> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let start = start_of(entry, || std::fs::read_to_string(entry).is_ok_and(|t| declares_main(ParsedItems::parse(entry, t).items())));
-    let found: Result<_, std::convert::Infallible> = walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::cached(&s.file))));
+    let found: Result<_, std::convert::Infallible> = walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::read(&s.file))));
     let Ok(found) = found;
     std::panic::set_hook(previous);
     let mut out: Vec<SourceFile> = Vec::with_capacity(found.len());
@@ -160,25 +161,6 @@ impl ParsedItems {
         }
     }
 
-    /// [`ParsedItems::read`] once per file version in this process: `wj test` walks one package from every test
-    /// file, and each walk would otherwise parse the whole package again.
-    pub fn cached(file: &Path) -> std::rc::Rc<Self> {
-        use std::cell::RefCell;
-        use std::collections::HashMap;
-        type Key = (PathBuf, Option<std::time::SystemTime>, u64);
-        thread_local! {
-            static CACHE: RefCell<HashMap<Key, std::rc::Rc<ParsedItems>>> = RefCell::new(HashMap::new());
-        }
-        let meta = std::fs::metadata(file).ok();
-        let key: Key = (canon(file), meta.as_ref().and_then(|m| m.modified().ok()), meta.as_ref().map_or(0, |m| m.len()));
-        if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
-            return hit;
-        }
-        let parsed = std::rc::Rc::new(Self::read(file));
-        CACHE.with(|c| c.borrow_mut().insert(key, parsed.clone()));
-        parsed
-    }
-
     fn parse(file: &Path, text: String) -> Self {
         let name = file.to_string_lossy().to_string();
         // the front end may panic on text it cannot read; the file's own check reports it
@@ -194,12 +176,6 @@ impl ParsedItems {
 impl Walked for ParsedItems {
     fn items(&self) -> &[Item<'_>] {
         self.0.as_ref().map(|(_, p)| &p.items[..]).unwrap_or_default()
-    }
-}
-
-impl Walked for std::rc::Rc<ParsedItems> {
-    fn items(&self) -> &[Item<'_>] {
-        self.as_ref().items()
     }
 }
 

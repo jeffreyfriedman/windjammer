@@ -168,11 +168,11 @@ mod tests {
 
     #[test]
     fn a_package_function_calls_its_own_callee() {
-        let mut f = sig("extern::db_bits", vec![(Pass::Owned, WireTy::Int("u64"))], WireTy::Float("f64"));
-        f.call = Some("::wj_pkg_demo::__wj_extern::db_bits".into());
+        let mut f = sig("extern::demo_bits", vec![(Pass::Owned, WireTy::Int("u64"))], WireTy::Float("f64"));
+        f.call = Some("::wj_pkg_demo::__wj_extern::demo_bits".into());
         let s = host_source("k", &[f]);
-        assert!(s.contains("\"demo::extern::db_bits\" => {"), "{s}");
-        assert!(s.contains("let r: f64 = ::wj_pkg_demo::__wj_extern::db_bits(a0);"), "{s}");
+        assert!(s.contains("\"demo::extern::demo_bits\" => {"), "{s}");
+        assert!(s.contains("let r: f64 = ::wj_pkg_demo::__wj_extern::demo_bits(a0);"), "{s}");
     }
 
     #[test]

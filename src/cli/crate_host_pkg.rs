@@ -10,6 +10,7 @@
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
 use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::BTreeSet;
+use crate::package::own_rust::{names_module, rust_modules, wj_files};
 use std::path::{Path, PathBuf};
 
 /// One generated package crate.
@@ -80,28 +81,6 @@ fn packages(project_root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Every `.wj` file of a package (not build output, caches or hidden directories).
-fn wj_files(root: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries {
-            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if p.is_dir() {
-                if depth < 8 && !name.starts_with('.') && !matches!(name.as_str(), "build" | "target" | "node_modules" | "out" | "gen") {
-                    walk(&p, out, depth + 1);
-                }
-            } else if name.ends_with(".wj") {
-                out.push(p);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(root, &mut out, 0);
-    out
-}
-
 /// Every `.rs` file under `dir` (what a mounted module directory may pull in).
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -114,45 +93,6 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
-}
-
-/// `mod X;` items of a Cargo library root that are Rust files: `(X, file)`.
-fn rust_modules(lib: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(text) = std::fs::read_to_string(lib) else { return Vec::new() };
-    let Ok(file) = syn::parse_file(&text) else { return Vec::new() };
-    let base = lib.parent().unwrap_or(Path::new("."));
-    let mut out = Vec::new();
-    for item in &file.items {
-        let syn::Item::Mod(m) = item else { continue };
-        if m.content.is_some() {
-            continue;
-        }
-        let name = m.ident.to_string();
-        let attr_path = m.attrs.iter().find_map(|a| match &a.meta {
-            syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
-                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(base.join(s.value())),
-                _ => None,
-            },
-            _ => None,
-        });
-        let file = attr_path.or_else(|| [base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")].into_iter().find(|p| p.is_file()));
-        if let Some(f) = file.filter(|f| f.is_file()) {
-            out.push((name, f));
-        }
-    }
-    out
-}
-
-/// Does any text name `crate::<module>` (followed by `::` or the end of the path)?
-fn names_module(texts: &[String], module: &str) -> bool {
-    let needle = format!("crate::{module}");
-    texts.iter().any(|t| {
-        t.match_indices(&needle).any(|(i, _)| {
-            let before = t[..i].chars().next_back();
-            let after = t[i + needle.len()..].chars().next();
-            before.is_none_or(|c| !(c.is_alphanumeric() || c == '_')) && after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
-        })
-    })
 }
 
 /// The `extern fn` declarations of the parsed programs, first declaration of each name.
@@ -266,7 +206,6 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     format!("pub mod __wj_extern {{\n    mod raw {{\n        #[allow(improper_ctypes, clashing_extern_declarations)]\n        extern \"C\" {{\n{raw}        }}\n    }}\n{wrap}}}\n")
 }
 
-/// The Rust half of one package, if it has one the program reaches.
 fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else { return };
