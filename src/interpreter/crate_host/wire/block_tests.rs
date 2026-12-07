@@ -258,3 +258,13 @@ fn block_host_runtime_agrees_with_the_interpreter_constants() {
     assert!(rt.contains("fn enc_vec") && rt.contains("fn dec_vec"), "the Wire trait carries the packed Vec hooks");
     assert!(rt.contains("T::enc_vec(self, o)") && rt.contains("T::dec_vec(i)"), "Vec<T> goes through the hooks");
 }
+
+/// Writes the generated host source (plus the host-side block tests) to `$WJ_DUMP_HOST`, for `VERIFY-wire-blocks.sh` to
+/// compile with `rustc --test`. A plain test run (variable unset) skips it.
+#[test]
+#[ignore = "run by VERIFY-wire-blocks.sh with WJ_DUMP_HOST=<path>"]
+fn block_dump_host_for_rustc() {
+    let Ok(path) = std::env::var("WJ_DUMP_HOST") else { return };
+    let src = super::super::gen::host_source("k", &[]) + include_str!("host_block_tests.in");
+    std::fs::write(path, src).unwrap();
+}

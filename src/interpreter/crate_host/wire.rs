@@ -16,10 +16,19 @@
 //! | 9 / 10 | Ok / Err | item |
 //! | 11 | tuple | u32 count, items |
 //! | 12 | handle (opaque crate value) | u64 id in the host's table |
+//! | 13 | block (packed `Vec<u8>` / `Vec<u32>` / `Vec<f32>` / `Vec<i32>`) | kind byte, u32 count, count raw little-endian elements |
+//!
+//! A block is used for EVERY value the surface declares as a `Vec` of `u8` (kind 1), `u32` (2), `f32` (3) or `i32` (4), in
+//! both directions; the plain `Vec` tag (6) is never accepted there (fail closed: a host that disagrees is an error).
+//! `f32` elements travel as their IEEE bits (NaN payloads, signalling NaNs, `-0.0` and subnormals included); integers are
+//! range-checked on encode. A block over [`MAX_BLOCK_BYTES`] is refused on both sides, before any allocation sized by the
+//! count: the payload must be present in the input for decode to allocate.
 
 use super::super::int::IntTy;
 use super::super::place::deref_value;
-use super::super::value::{FloatTy, Payload, Value};
+use super::super::value::{carrier_to_f32_bits, FloatTy, Payload, Value};
+use super::super::vecbody::{Packed, VecBody};
+use std::rc::Rc;
 use super::sig::WireTy;
 
 pub const UNIT: u8 = 0;
@@ -35,6 +44,113 @@ pub const OK: u8 = 9;
 pub const ERR: u8 = 10;
 pub const TUPLE: u8 = 11;
 pub const HANDLE: u8 = 12;
+pub const BLOCK: u8 = 13;
+
+/// Block element kinds (the second byte of a block).
+pub const K_U8: u8 = 1;
+pub const K_U32: u8 = 2;
+pub const K_F32: u8 = 3;
+pub const K_I32: u8 = 4;
+
+/// The largest block, in payload bytes, either side will encode or accept.
+pub const MAX_BLOCK_BYTES: usize = 1 << 30;
+
+/// The block kind of a `Vec<elem>` the surface declares, if it travels as a block.
+pub fn block_kind(elem: &WireTy) -> Option<u8> {
+    match elem {
+        WireTy::Int("u8") => Some(K_U8),
+        WireTy::Int("u32") => Some(K_U32),
+        WireTy::Float("f32") => Some(K_F32),
+        WireTy::Int("i32") => Some(K_I32),
+        _ => None,
+    }
+}
+
+fn kind_width(kind: u8) -> Option<usize> {
+    match kind {
+        K_U8 => Some(1),
+        K_U32 | K_F32 | K_I32 => Some(4),
+        _ => None,
+    }
+}
+
+/// `count` elements of `width` bytes: the payload size, or an error when it is over `limit` (or overflows).
+fn block_bytes(count: usize, width: usize, limit: usize) -> Result<usize, String> {
+    match count.checked_mul(width) {
+        Some(n) if n <= limit => Ok(n),
+        _ => Err(format!("a block of {count} elements of {width} bytes is over the {limit} byte limit")),
+    }
+}
+
+fn int_le(kind: u8, n: i128, out: &mut Vec<u8>) -> Result<(), String> {
+    let bad = || format!("{n} does not fit in {}", match kind { K_U8 => "u8", K_U32 => "u32", _ => "i32" });
+    match kind {
+        K_U8 => out.push(u8::try_from(n).map_err(|_| bad())?),
+        K_U32 => out.extend_from_slice(&u32::try_from(n).map_err(|_| bad())?.to_le_bytes()),
+        _ => out.extend_from_slice(&i32::try_from(n).map_err(|_| bad())?.to_le_bytes()),
+    }
+    Ok(())
+}
+
+/// Append the block for `v` (a vector the surface declares with elements of `kind`).
+fn encode_block(v: &Value, kind: u8, out: &mut Vec<u8>, limit: usize) -> Result<(), String> {
+    let Value::Vec(body) = v else { return Err(format!("expected a Vec, found {}", v.type_name())) };
+    let width = kind_width(kind).ok_or("unknown block kind")?;
+    let n = body.len();
+    let bytes = block_bytes(n, width, limit)?;
+    // the header goes in last-checked-first: nothing is appended when the block is refused
+    let start = out.len();
+    out.reserve(6 + bytes);
+    out.push(BLOCK);
+    out.push(kind);
+    len32(out, n).inspect_err(|_| out.truncate(start))?;
+    let r = match (body.packed(), kind) {
+        (Some(Packed::Bytes(b)), K_U8) => {
+            out.extend_from_slice(b);
+            Ok(())
+        }
+        (Some(Packed::F32(b)), K_F32) => {
+            b.iter().for_each(|x| out.extend_from_slice(&x.to_bits().to_le_bytes()));
+            Ok(())
+        }
+        (Some(Packed::Float(b, _)), K_F32) => {
+            b.iter().for_each(|x| out.extend_from_slice(&carrier_to_f32_bits(*x).to_le_bytes()));
+            Ok(())
+        }
+        (Some(Packed::Int(b, _)), K_U8 | K_U32 | K_I32) => b.iter().try_for_each(|x| int_le(kind, *x as i128, out)),
+        _ => (0..n).try_for_each(|i| match (body.get_value(i), kind) {
+            (Some(Value::Float(x, _)), K_F32) => {
+                out.extend_from_slice(&carrier_to_f32_bits(x).to_le_bytes());
+                Ok(())
+            }
+            (Some(Value::Int(x, _)), K_U8 | K_U32 | K_I32) => int_le(kind, x, out),
+            (Some(x), _) => Err(format!("block element {i}: found {}", x.type_name())),
+            (None, _) => Err("a vector that changed while it was sent".to_string()),
+        }),
+    };
+    r.inspect_err(|_| out.truncate(start))?;
+    debug_assert_eq!(out.len() - start, 6 + bytes);
+    Ok(())
+}
+
+/// Read a block whose kind the surface declares as `want`.
+fn decode_block(inp: &mut &[u8], want: u8, limit: usize) -> Result<Value, String> {
+    let kind = take(inp, 1)?[0];
+    let width = kind_width(kind).ok_or_else(|| format!("the crate host sent a block of unknown kind {kind}"))?;
+    if kind != want {
+        return Err(format!("the crate host sent a block of kind {kind} where the surface declares kind {want}"));
+    }
+    let n = u32_at(inp)? as usize;
+    let bytes = block_bytes(n, width, limit)?;
+    let raw = take(inp, bytes)?;
+    let packed = match kind {
+        K_U8 => Packed::Bytes(raw.to_vec()),
+        K_F32 => Packed::F32(raw.chunks_exact(4).map(|c| f32::from_bits(u32::from_le_bytes(c.try_into().unwrap()))).collect()),
+        K_U32 => Packed::Int(raw.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()) as i64).collect(), IntTy::U32),
+        _ => Packed::Int(raw.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap()) as i64).collect(), IntTy::I32),
+    };
+    Ok(Value::Vec(Rc::new(VecBody::from_packed(packed))))
+}
 
 fn len32(out: &mut Vec<u8>, n: usize) -> Result<(), String> {
     let n = u32::try_from(n).map_err(|_| "a value larger than 4 GiB cannot cross to the crate host".to_string())?;
@@ -44,6 +160,12 @@ fn len32(out: &mut Vec<u8>, n: usize) -> Result<(), String> {
 
 /// Append `v`, which the surface declares as `t`.
 pub fn encode(v: &Value, t: &WireTy, out: &mut Vec<u8>) -> Result<(), String> {
+    encode_limited(v, t, out, MAX_BLOCK_BYTES)
+}
+
+/// [`encode`] with an explicit block size limit (tests lower it; production uses [`MAX_BLOCK_BYTES`]).
+pub fn encode_limited(v: &Value, t: &WireTy, out: &mut Vec<u8>, limit: usize) -> Result<(), String> {
+    let encode = |v: &Value, t: &WireTy, out: &mut Vec<u8>| encode_limited(v, t, out, limit);
     let v = match v {
         Value::Ref(_) | Value::Rc(_) => deref_value(v.clone()).map_err(|_| "a reference that cannot be read".to_string())?,
         _ => v.clone(),
@@ -72,6 +194,7 @@ pub fn encode(v: &Value, t: &WireTy, out: &mut Vec<u8>) -> Result<(), String> {
             len32(out, s.len())?;
             out.extend_from_slice(s.as_bytes());
         }
+        (WireTy::Vec(e), Value::Vec(_)) if block_kind(e).is_some() => encode_block(&v, block_kind(e).unwrap(), out, limit)?,
         (WireTy::Vec(e), Value::Vec(_)) => {
             let items = v.items();
             out.push(VEC);
@@ -139,9 +262,18 @@ pub fn decode(inp: &mut &[u8], t: &WireTy) -> Result<Value, String> {
     decode_with(inp, t, &|q, id| super::handle::value(q, "handle", id, None))
 }
 
+/// [`decode_with`] with an explicit block size limit (tests lower it; production uses [`MAX_BLOCK_BYTES`]).
+pub fn decode_limited(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> Result<Value, String> {
+    decode_in(inp, t, mk, limit)
+}
+
 /// Read one value; `mk` turns a host handle into a program value.
 pub fn decode_with(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>) -> Result<Value, String> {
-    let decode = |inp: &mut &[u8], t: &WireTy| decode_with(inp, t, mk);
+    decode_in(inp, t, mk, MAX_BLOCK_BYTES)
+}
+
+fn decode_in(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> Result<Value, String> {
+    let decode = |inp: &mut &[u8], t: &WireTy| decode_in(inp, t, mk, limit);
     let tag = take(inp, 1)?[0];
     let bad = || format!("the crate host sent tag {tag} where the surface declares {}", show(t));
     Ok(match (t, tag) {
@@ -164,7 +296,8 @@ pub fn decode_with(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>) -> Result<Va
             let b = take(inp, n)?;
             Value::str(std::str::from_utf8(b).map_err(|_| "the crate host sent a string that is not UTF-8".to_string())?)
         }
-        (WireTy::Vec(e), VEC) => {
+        (WireTy::Vec(e), BLOCK) if block_kind(e).is_some() => decode_block(inp, block_kind(e).unwrap(), limit)?,
+        (WireTy::Vec(e), VEC) if block_kind(e).is_none() => {
             let n = u32_at(inp)? as usize;
             let mut items = Vec::with_capacity(n.min(1 << 16));
             for _ in 0..n {
