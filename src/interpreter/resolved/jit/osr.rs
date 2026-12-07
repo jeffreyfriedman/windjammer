@@ -203,7 +203,11 @@ pub(crate) fn enter_for(it: &mut Interpreter, b: usize, site: &OsrSite, i: i128,
     if path.is_empty() {
         unit.give_back(buf);
         if let Some(p) = pending {
-            super::gpu_launch::compare(it, b, site, p);
+            // test-only mutant `gpudropcompare` (debug builds): the comparison never completes, as when the CPU
+            // unit side-exits; the launch must then stay uncounted towards the full comparisons
+            if !it.mutant("gpudropcompare") {
+                super::gpu_launch::compare(it, b, site, p);
+            }
         }
         close_body(it, b, &reg, site.stmt);
         return Ok(Some(at)); // stopped at the head: the counter reached the end

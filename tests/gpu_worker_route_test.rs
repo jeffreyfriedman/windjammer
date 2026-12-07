@@ -150,3 +150,52 @@ fn without_the_verification_a_wrong_lane_reaches_the_output() {
         mutant::killed("saxpy_rep_f32.wj", "gpunoverify", &go, reach, &wrong).unwrap();
     }
 }
+
+/// A guard that cannot be shown to hold keeps the lanes on the CPU: nothing is launched (the output is the CPU's).
+fn guarded(name: &str, says: &[&str]) {
+    let r = same_output(name, FakeDevice::new(BOTH, Fault::None), Caps::default(), says);
+    assert!(!r.err.contains("ran on the worker"), "{name}: a loop with an unproven guard was launched:\n{}", gpu_lines(&r));
+}
+
+#[test]
+fn the_lane_guard_keeps_lanes_past_2_pow_24_on_the_cpu() {
+    guarded("lane24_f32.wj", &["lane24", "not launched: a lane index is past 2^24"]);
+}
+
+#[test]
+fn a_guard_the_worker_cannot_show_keeps_the_loop_on_the_cpu() {
+    guarded("sqrt_f32.wj", &["sqrt32", "a guard cannot be shown to hold"]);
+}
+
+#[test]
+fn a_shared_written_vector_is_never_launched() {
+    for name in ["shared_clone_f32.wj", "shared_capture_f32.wj", "shared_alias_f32.wj"] {
+        guarded(name, &["not launched:"]);
+    }
+}
+
+/// A failed transport (here a client timeout: the device answers after the client gave up) turns the route off for
+/// the rest of the run, once, and the output is the CPU's.
+#[test]
+fn a_transport_failure_turns_the_route_off_for_the_run() {
+    let r = same_output("saxpy_rep_f32.wj", FakeDevice::new(BOTH, Fault::Delay(7_000)), Caps::default(), &["the worker route failed", "the CPU runs every loop from now on"]);
+    assert_eq!(r.err.matches("the worker route failed").count(), 1, "{}", gpu_lines(&r));
+    assert!(!r.err.contains("ran on the worker"), "{}", gpu_lines(&r));
+}
+
+/// A comparison launch whose CPU side never completes (a unit side-exit) is not counted towards the full
+/// comparisons: nothing is committed on the device's word alone. (Debug builds: the mutant drops every comparison.)
+#[test]
+fn a_launch_that_was_never_compared_does_not_count_towards_the_full_comparisons() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let p = program("saxpy_rep_f32.wj");
+    let cpu = run(&p, None, Arm::NONE);
+    let (_d, root) = spool();
+    let _h = Handle::spawn(&root, Box::new(FakeDevice::new(BOTH, Fault::None)), Caps::default()).unwrap();
+    let go = |arm: Arm| run(&p, Some(&root), arm);
+    let reach: mutant::Reach<Run> = ("the launches are compared in full", &|r: &Run| r.err.contains("compared in full with the CPU"));
+    let same = |_: &Run, m: &Run| m.code == Some(0) && m.out == cpu.out && !m.err.contains("committed");
+    mutant::spared("saxpy_rep_f32.wj", "gpudropcompare", &go, reach, &same).unwrap();
+}

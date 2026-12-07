@@ -1,0 +1,20 @@
+// `sqrt` at f32 needs the device's exhaustive unary check, which the worker does not report: the CPU runs it
+fn main() {
+    let n = 4096
+    let mut x: Vec<f32> = Vec::new()
+    let mut y: Vec<f32> = Vec::new()
+    for k in 0..n {
+        x.push(k as f32 * 0.5)
+        y.push(1.0)
+    }
+    let mut r = 0
+    while r < 20 {
+        for i in 0..n {
+            y[i] = x[i].sqrt() + y[i]
+        }
+        r += 1
+    }
+    for k in 0..n {
+        println("${y[k]}")
+    }
+}
