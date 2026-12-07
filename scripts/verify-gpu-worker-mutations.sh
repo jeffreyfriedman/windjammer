@@ -41,5 +41,14 @@ mutate kill $C/src/worker.rs 's/\*errors \+= 1;/*errors = 0;/' --test worker f1_
 mutate kill $C/src/worker.rs 's/\z/\nfn _probe() -> Option<String> { std::env::var("X").ok() }\n/' --test worker n1_
 # V1: a load outside its buffer passes validation
 mutate kill $C/src/kir.rs 's/return Err\(Invalid::Bounds\("a load reads outside its buffer"\)\);/return Ok(());/' --lib out_of_bounds_loads
+# F3: a job file that cannot be opened (mode 000, a socket) ends the worker
+mutate kill $C/src/spool.rs 's/Err\(_\) => return Ok\(Err\(Refused::NotAJobFile\)\),\n    \};/Err(e) => return Err(e),\n    };/' --test worker f3_
+mutate kill $C/src/worker.rs 's/Err\(_\) \| Ok\(Err\(spool::Refused::NotAJobFile\)\) => continue,/Err(e) => return Err(e),\n                Ok(Err(spool::Refused::NotAJobFile)) => continue,/' --test worker f3_
+# F3: a result that cannot be written (its name is a directory in out/) ends the worker
+mutate kill $C/src/worker.rs 's/if spool::write_file\(&sp\.out, &res, &proto::encode_reply\(&reply, width\)\)\.is_ok\(\) \{/spool::write_file(\&sp.out, \&res, \&proto::encode_reply(\&reply, width))?;\n            {/' --test worker f3_
+# F4: a timeout the client's own deadline caused counts as a device fault
+mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => true,/' --test worker f4_client_caused
+# F4: a timeout under the worker's own cap is not counted
+mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
 echo "survivors: $survivors"
 [ "$survivors" -eq 0 ]

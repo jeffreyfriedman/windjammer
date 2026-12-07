@@ -104,7 +104,7 @@ fn open(root: &Path) -> io::Result<Option<Spool>> {
     let dir = spool::open_dir(root)?;
     let Some(lock) = spool::lock(&dir, LOCK)? else { return Ok(None) };
     let (inq, out, ring) = (spool::open_subdir(&dir, IN)?, spool::open_subdir(&dir, OUT)?, spool::open_subdir(&dir, RING)?);
-    spool::make_fifo(&dir, root, BELL)?;
+    spool::make_fifo(&dir, BELL)?;
     let bell = spool::listen(&dir, BELL)?;
     Ok(Some(Spool { root: dir, inq, out, ring, bell, _lock: lock }))
 }
@@ -128,15 +128,18 @@ pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicB
             let count = per_client.entry(client.clone()).or_default();
             *count += 1;
             let over = taken >= caps.max_queue || *count > caps.max_inflight_per_client;
-            let (reply, width) = match spool::take_file(&sp.inq, name, caps.max_job_bytes)? {
-                Err(spool::Refused::NotAJobFile) => continue, // removed unread, no answer
-                Err(spool::Refused::TooBig) => (Reply::Err(Code::Cap), Width::F32),
-                Ok(_) if over => (Reply::Err(Code::Busy), Width::F32),
-                Ok(bytes) => run_job(&bytes, dev, caps, &mut errors),
+            // one bad entry never stops the worker: whatever cannot be taken is skipped (and was removed unread)
+            let (reply, width) = match spool::take_file(&sp.inq, name, caps.max_job_bytes) {
+                Err(_) | Ok(Err(spool::Refused::NotAJobFile)) => continue, // removed unread, no answer
+                Ok(Err(spool::Refused::TooBig)) => (Reply::Err(Code::Cap), Width::F32),
+                Ok(Ok(_)) if over => (Reply::Err(Code::Busy), Width::F32),
+                Ok(Ok(bytes)) => run_job(&bytes, dev, caps, &mut errors),
             };
             let res = name.replace(".job", ".res");
-            spool::write_file(&sp.out, &res, &proto::encode_reply(&reply, width))?;
-            let _ = spool::ring(&sp.ring, &format!("{client}.bell"));
+            // a result that cannot be written (its name is a directory, say) is dropped: the client times out
+            if spool::write_file(&sp.out, &res, &proto::encode_reply(&reply, width)).is_ok() {
+                let _ = spool::ring(&sp.ring, &format!("{client}.bell"));
+            }
             if errors >= caps.max_device_errors {
                 spool::remove(&sp.root, STATUS);
                 return Ok(Stopped::DeviceFailed);
@@ -172,7 +175,16 @@ fn run_job(bytes: &[u8], dev: &mut dyn Device, caps: &Caps, errors: &mut u32) ->
             (Reply::Ok { outs: o.outs, flagged, flags: o.flags }, k.width)
         }
         Err(e) => {
-            *errors += 1;
+            // only the device's own faults count towards stopping the worker: a timeout the client's deadline
+            // caused (shorter than the worker's cap), or a job too big for the device's memory, is the job's
+            let device_fault = match e {
+                DeviceError::Lost => true,
+                DeviceError::Timeout => job.deadline_ms as u64 >= caps.max_job_ms,
+                DeviceError::OutOfMemory => false,
+            };
+            if device_fault {
+                *errors += 1;
+            }
             let c = match e {
                 DeviceError::Lost => Code::DeviceLost,
                 DeviceError::Timeout => Code::Timeout,

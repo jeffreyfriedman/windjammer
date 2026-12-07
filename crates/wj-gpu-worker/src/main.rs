@@ -58,7 +58,8 @@ fn status() -> ExitCode {
         println!("no worker listening at {}", root.display());
         return ExitCode::from(1);
     }
-    match std::fs::read_to_string(root.join(wj_gpu_worker::worker::STATUS)) {
+    // through the directory descriptor, never following a link
+    match wj_gpu_worker::spool::read_small(&dir, wj_gpu_worker::worker::STATUS, 4096).map(|b| String::from_utf8_lossy(&b).into_owned()) {
         Ok(s) => {
             print!("{s}");
             ExitCode::SUCCESS

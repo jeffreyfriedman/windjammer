@@ -2,15 +2,19 @@
 //! (`offload.rs`) under `--gpu force` becomes a wire kernel (`wj_gpu_worker::kir`), goes to the worker serving the
 //! spool, and comes back as the written vectors' new lanes. Nothing the device answers is trusted:
 //!
-//! - a kernel's first `FULL` launches run on the CPU as well and are compared lane by lane (the CPU result stands);
+//! - a kernel's first `FULL` launches run on the CPU as well and are compared lane by lane (the CPU result stands); a
+//!   launch counts towards `FULL` only once its comparison has completed and agreed (a CPU unit that side-exits, a
+//!   comparison that could not read the vectors: uncounted, and the kernel stays in comparison launches);
 //! - after that the device's lanes are committed, and a sample of lanes is re-run through the CPU unit from the
 //!   state before the launch; any difference restores that state and the CPU runs the loop;
+//! - the kernel's entry guards (`Kernel::guards`) are checked before every launch; one that cannot be shown to hold
+//!   for this launch (or at all) sends the lanes to the CPU;
 //! - any difference, a flagged lane, or a worker error bars the kernel for the rest of the run; a missing worker
 //!   or a failed transport turns the route off for the rest of the run (one `[gpu]` line under `WJ_JIT_DEBUG`).
 //!
 //! The route never changes a program's output: every path that is not a verified device result is the CPU's.
 
-use super::offload::{self, Decision, Kernel, Op, VElem, Width};
+use super::offload::{self, Decision, Guard, Kernel, Op, VElem, Width};
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::{OsrSite, Reg, SlotKind};
@@ -32,7 +36,8 @@ const DEADLINE_MS: u32 = 5000;
 /// A loop classification's offload decision and its launch record.
 pub(crate) struct Site {
     pub(crate) decision: Decision,
-    launches: Cell<u32>,
+    /// Comparison launches that completed and agreed (towards `FULL`).
+    agreed: Cell<u32>,
     barred: Cell<bool>,
     /// The sample offset's generator state.
     draw: Cell<u32>,
@@ -40,7 +45,7 @@ pub(crate) struct Site {
 
 impl Site {
     pub(crate) fn new(decision: Decision) -> Site {
-        Site { decision, launches: Cell::new(0), barred: Cell::new(false), draw: Cell::new(0x9e37_79b9) }
+        Site { decision, agreed: Cell::new(0), barred: Cell::new(false), draw: Cell::new(0x9e37_79b9) }
     }
 
     fn kernel(&self) -> Option<&Kernel> {
@@ -114,6 +119,14 @@ pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, 
         }
         return Launched::No;
     }
+    if let Err((why, kernel_wide)) = guards_hold(k, &wire) {
+        if kernel_wide {
+            bar(it, site, g, &format!("a guard cannot be shown to hold ({why})"));
+        } else {
+            say(it, site, &format!("not launched: {why}"));
+        }
+        return Launched::No;
+    }
     let Some(outs) = submit(it, site, g, wire) else { return Launched::No };
     let slots: Vec<usize> = k.vecs.iter().filter(|v| v.written).map(|v| slot_of(refs, v.name)).collect::<Option<_>>().unwrap_or_default();
     if slots.len() != outs.len() {
@@ -126,11 +139,10 @@ pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, 
         bar(it, site, g, "the worker answered another shape");
         return Launched::No;
     }
-    let count = g.launches.get() + 1;
-    g.launches.set(count);
     // test-only mutant `gpunoverify` (debug builds): trust the device: no comparison launches, no re-run lanes
     let trust = it.mutant("gpunoverify");
-    if count <= FULL && !trust {
+    // a launch counts towards `FULL` when `compare` has seen it agree, not when it is made
+    if g.agreed.get() < FULL && !trust {
         say(it, site, &format!("ran on the worker ({n} lanes), compared in full with the CPU"));
         return Launched::Compare(Pending { site: g.clone(), gpu });
     }
@@ -140,18 +152,67 @@ pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, 
     Launched::Committed { pre, gpu, samples }
 }
 
-/// Compare a comparison launch's device lanes with what the CPU left (the loop ran to its end).
-pub(crate) fn compare(it: &mut Interpreter, b: usize, site: &OsrSite, p: Pending) {
+/// What a comparison found.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    /// Every lane of every written vector is the device's, bit for bit.
+    Agree,
+    /// The first lane (absolute) that differs.
+    Differs(usize),
+    /// A vector could not be read as the launch's lanes: not a pass.
+    Unreadable,
+}
+
+fn verdict(it: &Interpreter, b: usize, p: &Pending) -> Verdict {
     for (slot, lanes) in &p.gpu.lanes {
-        let differs = read_vec(it, b + slot, |v| {
-            let now = floats(v)?;
-            now[p.gpu.lo..p.gpu.lo + lanes.len()].iter().zip(lanes).position(|(c, g)| c.to_bits() != g.to_bits())
-        });
-        if let Some(Some(j)) = differs {
-            bar(it, site, &p.site, &format!("differs from the CPU at lane {}", p.gpu.lo + j));
-            return;
+        let found = read_vec(it, b + slot, |v| {
+            let now = floats(v)?.get(p.gpu.lo..p.gpu.lo + lanes.len())?;
+            Some(now.iter().zip(lanes).position(|(c, g)| c.to_bits() != g.to_bits()))
+        })
+        .flatten();
+        match found {
+            None => return Verdict::Unreadable,
+            Some(Some(j)) => return Verdict::Differs(p.gpu.lo + j),
+            Some(None) => {}
         }
     }
+    Verdict::Agree
+}
+
+/// Compare a comparison launch's device lanes with what the CPU left (the loop ran to its end). Only an agreement
+/// counts towards `FULL`; a difference, or vectors that cannot be read, bar the kernel.
+pub(crate) fn compare(it: &mut Interpreter, b: usize, site: &OsrSite, p: Pending) {
+    match verdict(it, b, &p) {
+        Verdict::Agree => p.site.agreed.set(p.site.agreed.get() + 1),
+        Verdict::Differs(lane) => bar(it, site, &p.site, &format!("differs from the CPU at lane {lane}")),
+        Verdict::Unreadable => bar(it, site, &p.site, "the comparison could not read the written vectors"),
+    }
+}
+
+/// The kernel's entry guards for this launch (`Kernel::guards`): `Ok`, or why the lanes go to the CPU (`true`: for
+/// every launch, so the kernel is barred). `Packed`, `Unique` and `Trip` are what `wire_kernel` checks, `Bounds` is
+/// `kir::validate`'s, `F64` is the admitted-width check of `submit`; the rest are decided here.
+fn guards_hold(k: &Kernel, wire: &kir::Kernel) -> Result<(), (&'static str, bool)> {
+    for g in &k.guards {
+        match g {
+            Guard::Packed(_) | Guard::Bounds(..) | Guard::Unique(_) | Guard::Trip | Guard::F64 => {}
+            Guard::LaneExact24 => {
+                // `(i + c) as f32` is exact only while `|i + c| <= 2^24` over the launch's lanes
+                let last = wire.lo as i128 + wire.n as i128 - 1;
+                for op in &wire.ops {
+                    if let kir::Op::Lane(c) = op {
+                        if (wire.lo as i128 + *c as i128).abs() > 1 << 24 || (last + *c as i128).abs() > 1 << 24 {
+                            return Err(("a lane index is past 2^24, so its f32 is not exact", false));
+                        }
+                    }
+                }
+            }
+            // the worker does not report the exhaustive unary checks (design §4) yet: not shown, so not launched
+            Guard::Sqrt32 => return Err(("`sqrt` needs the device's exhaustive f32 check, which the worker does not report", true)),
+            Guard::Round32 => return Err(("`floor`/`ceil`/`trunc` need the device's exhaustive f32 check, which the worker does not report", true)),
+        }
+    }
+    Ok(())
 }
 
 /// The lanes of a committed launch to re-run: one in `SAMPLE_EVERY`, at least `SAMPLE_MIN` (all of a small launch), at
@@ -432,4 +493,72 @@ fn cmp(c: BinaryOp) -> Option<kir::CmpOp> {
         BinaryOp::Ne => kir::CmpOp::Ne,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::value::{FloatTy, Value};
+    use crate::interpreter::vecbody::{Packed, VecBody};
+    use std::cell::OnceCell;
+
+    fn floats_value(v: Vec<f64>) -> Value {
+        Value::Vec(Rc::new(VecBody::Packed(Packed::Float(v, FloatTy::F64), OnceCell::new())))
+    }
+
+    fn pending(lo: usize, lanes: Vec<f64>) -> Pending {
+        let site = Rc::new(Site::new(Decision::Refused(offload::Rule::E4, String::new())));
+        Pending { site, gpu: Pre { lo, lanes: vec![(0, lanes)] } }
+    }
+
+    fn interp(v: Value) -> Interpreter {
+        let mut it = Interpreter::new();
+        it.rstack = vec![v];
+        it
+    }
+
+    #[test]
+    fn a_comparison_that_cannot_read_the_vectors_is_not_a_pass() {
+        // the slot holds no vector
+        assert_eq!(verdict(&interp(Value::Bool(true)), 0, &pending(0, vec![1.0])), Verdict::Unreadable);
+        // the vector is shorter than the launch's lanes
+        assert_eq!(verdict(&interp(floats_value(vec![1.0, 2.0])), 0, &pending(1, vec![2.0, 3.0])), Verdict::Unreadable);
+    }
+
+    #[test]
+    fn a_comparison_agrees_only_bit_for_bit() {
+        let it = interp(floats_value(vec![9.0, 1.0, 2.0, 9.0]));
+        assert_eq!(verdict(&it, 0, &pending(1, vec![1.0, 2.0])), Verdict::Agree);
+        assert_eq!(verdict(&it, 0, &pending(1, vec![1.0, 2.0f64.next_up()])), Verdict::Differs(2));
+        // 0.0 and -0.0 are equal as numbers and different as bits
+        let it = interp(floats_value(vec![0.0]));
+        assert_eq!(verdict(&it, 0, &pending(0, vec![-0.0])), Verdict::Differs(0));
+    }
+
+    fn kernel(guards: Vec<Guard>) -> Kernel {
+        Kernel { width: Width::F32, vecs: Vec::new(), ops: Vec::new(), guards }
+    }
+
+    fn wire(lo: i64, n: u32, c: i64) -> kir::Kernel {
+        kir::Kernel { width: kir::Width::F32, lo, n, bufs: Vec::new(), unis: Vec::new(), ops: vec![kir::Op::Lane(c)] }
+    }
+
+    #[test]
+    fn the_lane_guard_holds_up_to_2_pow_24_and_not_past_it() {
+        let k = kernel(vec![Guard::LaneExact24]);
+        assert!(guards_hold(&k, &wire(0, 1000, 0)).is_ok());
+        assert!(guards_hold(&k, &wire((1 << 24) - 10, 11, 0)).is_ok(), "the last exact lane");
+        assert!(guards_hold(&k, &wire((1 << 24) - 10, 12, 0)).is_err(), "one past");
+        assert!(guards_hold(&k, &wire(0, 11, (1 << 24) - 10)).is_err(), "the offset counts");
+        assert!(guards_hold(&k, &wire(-(1 << 24), 5, 0)).is_ok());
+        assert!(guards_hold(&k, &wire(-(1 << 24) - 1, 5, 0)).is_err());
+    }
+
+    #[test]
+    fn the_device_dependent_guards_are_not_shown_so_not_launched() {
+        for g in [Guard::Sqrt32, Guard::Round32] {
+            assert!(matches!(guards_hold(&kernel(vec![g]), &wire(0, 4, 0)), Err((_, true))));
+        }
+        assert!(guards_hold(&kernel(vec![Guard::Packed(0), Guard::Trip, Guard::Unique(0), Guard::Bounds(0, 0, 0), Guard::F64]), &wire(0, 4, 0)).is_ok());
+    }
 }

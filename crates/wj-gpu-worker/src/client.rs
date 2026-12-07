@@ -97,7 +97,7 @@ pub fn connect(root: &Path) -> Result<Client, Absent> {
     let (inq, out, ring) = (sub(IN)?, sub(OUT)?, sub(RING)?);
     let id = client_id();
     let name = format!("{id}.bell");
-    spool::make_fifo(&ring, &root.join(RING), &name).map_err(|_| Absent::NoRing)?;
+    spool::make_fifo(&ring, &name).map_err(|_| Absent::NoRing)?;
     let bell = spool::listen(&ring, &name).map_err(|_| Absent::NoRing)?;
     Ok(Client { root: dir, inq, out, ring, id, seq: 0, bell, stale: Vec::new(), status })
 }

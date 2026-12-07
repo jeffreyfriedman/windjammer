@@ -140,20 +140,26 @@ pub enum Refused {
     TooBig,
 }
 
-/// Read a job file into private memory and remove it (T3, T12). `Ok(Err(..))`: refused (and removed).
+/// Read a job file into private memory and remove it (T3, T12). `Ok(Err(..))`: refused (and removed). A file that
+/// cannot be opened or read (mode 000, a socket, a directory) is refused too: nothing is ever read through it. `Err`:
+/// the file was absent (`NotFound`), for a caller that polls for one.
 pub fn take_file(dir: &Fd, name: &str, max: u64) -> io::Result<Result<Vec<u8>, Refused>> {
     let c = cstr(name)?;
     // SAFETY: `dir` is open, `c` a valid C string.
     let r = unsafe { libc::openat(dir.0, c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
     let opened = check(r).map(Fd);
-    // whatever it was, it leaves the queue
-    unsafe { libc::unlinkat(dir.0, c.as_ptr(), 0) };
+    // whatever it was, it leaves the queue (an empty directory too: `AT_REMOVEDIR` never follows a link)
+    unsafe {
+        if libc::unlinkat(dir.0, c.as_ptr(), 0) < 0 {
+            libc::unlinkat(dir.0, c.as_ptr(), libc::AT_REMOVEDIR);
+        }
+    }
     let fd = match opened {
         Ok(fd) => fd,
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(Err(Refused::NotAJobFile)),
-        Err(e) => return Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(e),
+        Err(_) => return Ok(Err(Refused::NotAJobFile)),
     };
-    let st = stat(&fd)?;
+    let Ok(st) = stat(&fd) else { return Ok(Err(Refused::NotAJobFile)) };
     // one link before the unlink above: `st_nlink` is now 0 for a file that had only its spool name
     if !is(&st, libc::S_IFREG) || st.st_nlink != 0 || st.st_uid != uid() {
         return Ok(Err(Refused::NotAJobFile));
@@ -166,11 +172,8 @@ pub fn take_file(dir: &Fd, name: &str, max: u64) -> io::Result<Result<Vec<u8>, R
     while got < out.len() {
         // SAFETY: the range is inside `out`.
         let n = unsafe { libc::read(fd.0, out[got..].as_mut_ptr().cast(), out.len() - got) };
-        if n < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if n == 0 {
-            return Ok(Err(Refused::NotAJobFile)); // shrank while read
+        if n <= 0 {
+            return Ok(Err(Refused::NotAJobFile)); // unreadable, or shrank while read
         }
         got += n as usize;
     }
@@ -180,6 +183,29 @@ pub fn take_file(dir: &Fd, name: &str, max: u64) -> io::Result<Result<Vec<u8>, R
         return Ok(Err(Refused::NotAJobFile)); // grew while read
     }
     Ok(Ok(out))
+}
+
+/// Read the small regular file `dir/name` (at most `max` bytes): `openat` with `O_NOFOLLOW`, a regular file owned by
+/// this user. Nothing is removed.
+pub fn read_small(dir: &Fd, name: &str, max: u64) -> io::Result<Vec<u8>> {
+    let c = cstr(name)?;
+    // SAFETY: `dir` is open, `c` a valid C string.
+    let fd = Fd(check(unsafe { libc::openat(dir.0, c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) })?);
+    let st = stat(&fd)?;
+    if !is(&st, libc::S_IFREG) || st.st_uid != uid() || st.st_size as u64 > max {
+        return Err(bad("not a small regular file of this user"));
+    }
+    let mut out = vec![0u8; st.st_size as usize];
+    let mut got = 0;
+    while got < out.len() {
+        // SAFETY: the range is inside `out`.
+        let n = unsafe { libc::read(fd.0, out[got..].as_mut_ptr().cast(), out.len() - got) };
+        if n <= 0 {
+            return Err(bad("unreadable or shrank while read"));
+        }
+        got += n as usize;
+    }
+    Ok(out)
 }
 
 /// Write `bytes` as `dir/name`, atomically: a new temporary file (`O_EXCL`, never followed), then a rename (T3, T8).
@@ -199,13 +225,19 @@ pub fn write_file(dir: &Fd, name: &str, bytes: &[u8]) -> io::Result<()> {
         // SAFETY: the range is inside `bytes`.
         let n = unsafe { libc::write(fd.0, bytes[put..].as_ptr().cast(), bytes.len() - put) };
         if n < 0 {
-            return Err(io::Error::last_os_error());
+            let e = io::Error::last_os_error();
+            unsafe { libc::unlinkat(dir.0, tmp.as_ptr(), 0) };
+            return Err(e);
         }
         put += n as usize;
     }
     drop(fd);
     // SAFETY: as above.
-    check(unsafe { libc::renameat(dir.0, tmp.as_ptr(), dir.0, dst.as_ptr()) })?;
+    if let Err(e) = check(unsafe { libc::renameat(dir.0, tmp.as_ptr(), dir.0, dst.as_ptr()) }) {
+        // e.g. the destination is a directory: nothing is replaced, the temporary goes
+        unsafe { libc::unlinkat(dir.0, tmp.as_ptr(), 0) };
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -251,15 +283,15 @@ pub fn alive(dir: &Fd, name: &str) -> bool {
     }
 }
 
-/// Make the FIFO `dir/name` if missing; refuse anything else there.
-pub fn make_fifo(dir: &Fd, dir_path: &Path, name: &str) -> io::Result<()> {
-    let full = cpath(&dir_path.join(name))?;
-    // SAFETY: `full` is a valid C string.
-    let r = unsafe { libc::mkfifo(full.as_ptr(), 0o600) };
+/// Make the FIFO `dir/name` if missing (`mkfifoat` on the directory descriptor, never by path); refuse anything else
+/// there.
+pub fn make_fifo(dir: &Fd, name: &str) -> io::Result<()> {
+    let c = cstr(name)?;
+    // SAFETY: `dir` is open, `c` a valid C string.
+    let r = unsafe { libc::mkfifoat(dir.0, c.as_ptr(), 0o600) };
     if r < 0 && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists {
         return Err(io::Error::last_os_error());
     }
-    let c = cstr(name)?;
     // SAFETY: as above.
     let fd = Fd(check(unsafe { libc::openat(dir.0, c.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC) })?);
     let st = stat(&fd)?;

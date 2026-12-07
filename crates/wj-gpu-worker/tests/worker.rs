@@ -138,6 +138,60 @@ fn s1_symlinked_and_hardlinked_job_files_are_never_read() {
     assert!(plant(&root, "good-3.job", |p| std::fs::write(p, &bytes).unwrap()));
 }
 
+/// F3: one bad spool entry (a job file of mode 000, a socket, a directory, a result name that is a directory) is
+/// refused and skipped; the worker carries on and answers the next good job.
+#[test]
+fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = spool("f3");
+    let w = start(&root, Fault::None, BOTH, Caps::default());
+    let bytes = proto::encode_job(&saxpy(Width::F32, 4));
+    let inq = root.join("in");
+    // names sort before `good-9.job`, so each is met first
+    std::fs::write(inq.join("bad1-1.job"), &bytes).unwrap();
+    std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0)).unwrap();
+    let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).unwrap();
+    std::fs::create_dir(inq.join("bad3-1.job")).unwrap();
+    // a good job whose result name is a directory in out/
+    std::fs::create_dir(root.join("out").join("bad4-1.res")).unwrap();
+    std::fs::write(inq.join("bad4-1.job"), &bytes).unwrap();
+    assert!(plant(&root, "good-9.job", |p| std::fs::write(p, &bytes).unwrap()), "the worker stopped serving after a bad entry");
+    let got = proto::decode_reply(&std::fs::read(root.join("out").join("good-9.res")).unwrap(), (Width::F32, 4)).unwrap();
+    assert!(matches!(got, Reply::Ok { .. }));
+    assert!(!root.join("out").join("bad2-1.res").exists() && !root.join("out").join("bad3-1.res").exists(), "a socket or directory was answered");
+    assert!(root.join("out").join("bad4-1.res").is_dir(), "the directory in out/ is untouched");
+    assert!(matches!(w.stop(), Ok(Stopped::Asked)), "the worker was still serving");
+}
+
+/// F4: faults a client causes (a deadline it set to nothing, a job too short for the device) are job errors and never
+/// count towards the worker's device-error stop.
+#[test]
+fn f4_client_caused_timeouts_do_not_count_as_device_faults() {
+    let root = spool("f4");
+    let w = start(&root, Fault::Delay(5), BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    for _ in 0..5 {
+        let mut j = saxpy(Width::F32, 4);
+        j.deadline_ms = 0;
+        assert_eq!(c.submit(&j), Ok(Reply::Err(Code::Timeout)));
+    }
+    assert!(matches!(c.submit(&saxpy(Width::F32, 4)), Ok(Reply::Ok { .. })), "the worker still serves after client-caused timeouts");
+    assert!(matches!(w.stop(), Ok(Stopped::Asked)));
+}
+
+/// F4: a timeout under the worker's own cap is the device's fault and still counts.
+#[test]
+fn f4_a_timeout_under_the_workers_own_cap_counts() {
+    let root = spool("f4cap");
+    let caps = Caps { max_job_ms: 20, ..Caps::default() };
+    let w = start(&root, Fault::Delay(100), BOTH, caps);
+    let mut c = client::connect(&root).expect("connect");
+    for _ in 0..3 {
+        assert_eq!(c.submit(&saxpy(Width::F32, 4)), Ok(Reply::Err(Code::Timeout)));
+    }
+    assert!(matches!(w.stop(), Ok(Stopped::DeviceFailed)));
+}
+
 #[test]
 fn s2_swapping_out_for_a_symlink_after_start_redirects_nothing() {
     let root = spool("s2");
