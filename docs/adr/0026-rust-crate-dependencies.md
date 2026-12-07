@@ -127,10 +127,10 @@ Hand-writing surfaces was the cost of option A. The generator removes it:
   surface says how many top-level macro invocations exist. rustdoc JSON stays a possible upgrade for crates whose
   API is mostly macro-generated; it is not needed for the first rungs.
 - **What maps.** Non-generic free functions over scalars (`i8`..`u64`, `isize`, `usize`, `f32`, `f64`, `bool`,
-  `char`), `&str` (as `string`), `String` returns, `&T`/`&mut T` of mappable `T` (`&[T]` as `&Vec<T>`), `Vec`,
+  `char`), `&str` (as `string`), owned `String` parameters (as `@owned name: string`: the callee takes the text by value), `String` returns, `&T`/`&mut T` of mappable `T` (`&[T]` as `&Vec<T>`), `Vec`,
   `Option`, `Result` and tuples of owned mappable types, and crate type aliases that resolve to those. Everything
   else is listed at the end of the surface as `// skipped <name>: <reason>`: generic parameters, `impl Trait`
-  parameters, borrowed returns, owned `String` parameters (surface `string` parameters are `&str`), crate-defined
+  parameters, borrowed returns, crate-defined
   types, `async`/`unsafe`/`#[doc(hidden)]`, target `cfg`, foreign re-exports. `WJ0050` on a skipped function quotes
   the reason. A skipped function is callable only through a hand-written declaration in a pinned copy.
 - **Effects.** Generated functions carry no decorator, so calls are `ffi(<crate>)` (default-deny above), except for
