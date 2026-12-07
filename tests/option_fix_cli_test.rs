@@ -51,7 +51,7 @@ fn fix_migrates_and_preserves_behaviour() {
     assert!(fixed.contains("let n = a ?? 0"), "{fixed}");
     assert!(fixed.contains("let m = lookup(\"z\") ?? 7"), "{fixed}");
     assert!(fixed.contains("let k = lookup(\"z\") ?? 40 + 2"), "{fixed}");
-    assert!(fixed.contains("let t = 1 + a.unwrap_or(5)"), "inside arithmetic: left alone\n{fixed}");
+    assert!(fixed.contains("let t = 1 + (a ?? 5)"), "inside arithmetic: parenthesized\n{fixed}");
     // the trailing `return` is dropped and the block tail it leaves is a whole operand
     assert!(fixed.contains("\n    o ?? 3\n}"), "block tail after trailing-return removal\n{fixed}");
     // `.unwrap()` is a W0002 error under the check gate (`wj run` refuses it), so it cannot appear in a runnable program.
