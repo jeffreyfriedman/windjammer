@@ -1,0 +1,15 @@
+// a three-point stencil at f64, on a device with native f64
+fn main() {
+    let n = 64
+    let mut u: Vec<float> = Vec::new()
+    let mut out: Vec<float> = Vec::new()
+    for k in 0..n {
+        u.push(k as float * 0.25)
+        out.push(0.0)
+    }
+    // expect: offload(f64)
+    for i in 1..n - 1 {
+        out[i] = (u[i - 1] + u[i] + u[i + 1]) / 3.0
+    }
+    println("${out[1]} ${out[62]}")
+}

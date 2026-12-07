@@ -1,0 +1,14 @@
+// a reduction carries `s` from one iteration to the next (E8)
+fn main() {
+    let n = 64
+    let mut x: Vec<f32> = Vec::new()
+    for k in 0..n {
+        x.push(k as f32 * 0.5)
+    }
+    let mut s: f32 = 0.0
+    // expect: refuse(E8)
+    for i in 0..n {
+        s += x[i]
+    }
+    println("${s}")
+}

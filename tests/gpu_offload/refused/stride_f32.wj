@@ -1,0 +1,15 @@
+// a `while` that steps by 2 is not a counted loop (E1)
+fn main() {
+    let n = 16
+    let mut out: Vec<f32> = Vec::new()
+    for k in 0..n {
+        out.push(k as f32)
+    }
+    let mut i = 0
+    // expect: refuse(E1)
+    while i < n {
+        out[i] = out[i] * 2.0
+        i += 2
+    }
+    println("${out[2]}")
+}
