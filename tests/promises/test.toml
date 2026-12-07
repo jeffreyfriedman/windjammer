@@ -172,3 +172,18 @@ files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n  
 args = ["test", "--interpret", "{w}/t", "--jit-mutant"]
 exit = 2
 output_has = ["a value is required"]
+
+[[case]]
+name = "test --jobs 1 runs interpreted tests one at a time"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_a() {\n    assert(true)\n}\n\n@test\nfn test_b() {\n    assert(true)\n}\n" }
+args = ["test", "--interpret", "--jobs", "1", "{w}/t"]
+stdout_has = ["2 passed; 0 failed"]
+
+[[case]]
+name = "test --jobs 0 is rejected"
+polarity = "negative"
+files = { "t/x_test.wj" = "@test\nfn test_a() {\n    assert(true)\n}\n" }
+args = ["test", "--interpret", "--jobs", "0", "{w}/t"]
+exit = 2
+output_has = ["job count"]

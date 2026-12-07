@@ -371,6 +371,11 @@ pub enum Commands {
         #[arg(long, default_value = "true")]
         parallel: bool,
 
+        /// Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share.
+        /// Env: WJ_TEST_JOBS (the flag wins). Default: all cores
+        #[arg(short = 'j', long, value_name = "N", value_parser = windjammer::toolchain::jobs::parse_jobs)]
+        jobs: Option<usize>,
+
         /// Output results as JSON for tooling
         #[arg(long)]
         json: bool,
