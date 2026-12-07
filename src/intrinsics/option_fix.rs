@@ -177,6 +177,43 @@ fn matching_open(toks: &[Tok], close: usize) -> Option<usize> {
     None
 }
 
+/// The `>` (or `>>`) at `idx` closes a `::<..>` generic argument list (not a comparison or a shift).
+fn closes_turbofish(toks: &[Tok], idx: usize) -> bool {
+    let mut depth = 0i32;
+    for k in (0..=idx).rev() {
+        match toks[k].t {
+            Token::Gt => depth += 1,
+            Token::Shr => depth += 2,
+            Token::Lt => {
+                depth -= 1;
+                if depth <= 0 {
+                    return k > 0 && toks[k - 1].t == Token::ColonColon;
+                }
+            }
+            Token::Semicolon | Token::LBrace | Token::RBrace => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Every `unwrap_or` inside a string interpolation `${..}` is reported: the rewriter does not edit inside strings.
+fn interpolated_defaults(src: &str, toks: &[Tok], declined: &mut Vec<Declined>) {
+    for (k, tk) in toks.iter().enumerate() {
+        if !matches!(tk.t, Token::InterpolatedString(_)) {
+            continue;
+        }
+        let end = toks.get(k + 1).map_or(src.len(), |n| n.start);
+        let text = &src[tk.start..end.max(tk.start)];
+        for needle in [".unwrap_or(", ".unwrap_or_else("] {
+            for (off, _) in text.match_indices(needle) {
+                let line = tk.line + text[..off].matches('\n').count();
+                declined.push(Declined { line, reason: "inside a string interpolation; write `recv ?? default` by hand" });
+            }
+        }
+    }
+}
+
 /// Start index of the postfix chain that ends right before the `.` at `dot` (`a.b(c)[d].e`), if it is plain.
 fn chain_start(toks: &[Tok], dot: usize) -> Option<usize> {
     let mut pos = dot;
@@ -190,7 +227,14 @@ fn chain_start(toks: &[Tok], dot: usize) -> Option<usize> {
             Token::RParen | Token::RBracket => pos = matching_open(toks, pos - 1)?,
             Token::Ident(_) | Token::Dot | Token::ColonColon | Token::Question | Token::Self_ => pos -= 1,
             Token::IntLiteral(_) | Token::FloatLiteral(_) | Token::StringLiteral(_) => pos -= 1,
-            Token::Lt | Token::Gt | Token::Shr => return None, // turbofish / generics: not handled
+            // `a < b.x`: a comparison ends the chain; `f::<T>().x`: a turbofish is not handled
+            Token::Lt => break,
+            Token::Gt | Token::Shr => {
+                if closes_turbofish(toks, pos - 1) {
+                    return None;
+                }
+                break;
+            }
             _ => break,
         }
     }
@@ -248,7 +292,7 @@ fn unwrap_defaults(src: &str, toks: &[Tok], edits: &mut Vec<Edit>, declined: &mu
         }
         let chain = chain_start(toks, i);
         let delim_ok = chain.filter(|&s| s > 0).is_some_and(|s| {
-            matches!(toks[s - 1].t, Token::Assign | Token::LParen | Token::LBracket | Token::Comma | Token::Return | Token::FatArrow | Token::LBrace)
+            matches!(toks[s - 1].t, Token::Assign | Token::LParen | Token::LBracket | Token::Comma | Token::Return | Token::FatArrow | Token::LBrace | Token::Colon)
                 || starts_statement(toks, s)
         });
         let next = toks.get(close + 1);
@@ -352,6 +396,7 @@ pub fn fix_options(src: &str) -> OptionFix {
         let mut edits = Vec::new();
         option_types(&text, &toks, &mut edits);
         unwrap_defaults(&text, &toks, &mut edits, &mut declined);
+        interpolated_defaults(&text, &toks, &mut declined);
         let (next, n) = apply(&text, edits);
         if n == 0 {
             break;
@@ -416,6 +461,22 @@ mod tests {
         assert_eq!(fx("let d = n.unwrap_or(\"\")\nself.f(d)"), "let d = n ?? \"\"\nself.f(d)");
         // a statement start still needs a whole operand
         assert_eq!(fx("fn f(a: A) -> int {\n    g(a)\n    a.unwrap_or(0) + 1\n}"), "fn f(a: A) -> int {\n    g(a)\n    (a ?? 0) + 1\n}");
+    }
+
+    #[test]
+    fn comparisons_fields_and_interpolations() {
+        // an operand after `<` / `>` is a plain chain, not a generic argument list
+        assert_eq!(fx("let c = a.f(1).unwrap_or(0) < b.f(2).unwrap_or(0)"), "let c = (a.f(1) ?? 0) < (b.f(2) ?? 0)");
+        assert_eq!(fx("let c = a > b.unwrap_or(0)"), "let c = a > (b ?? 0)");
+        // a struct field value is a whole operand
+        assert_eq!(fx("let s = S { x: a.unwrap_or(\"\"), y: 1 }"), "let s = S { x: a ?? \"\", y: 1 }");
+        // a turbofish receiver is declined and listed
+        let t = fix_options("let n = f::<int>(x).unwrap_or(0)");
+        assert_eq!(t.text, "let n = f::<int>(x).unwrap_or(0)");
+        assert_eq!(t.declined.len(), 1);
+        // inside a string interpolation: listed, with its line
+        let i = fix_options("let a = 1\nprintln(\"v ${x.unwrap_or(0)}\")");
+        assert_eq!(i.declined, vec![Declined { line: 2, reason: "inside a string interpolation; write `recv ?? default` by hand" }]);
     }
 
     #[test]
