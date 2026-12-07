@@ -549,7 +549,7 @@ mod tests {
         assert!(guards_hold(&k, &wire(0, 1000, 0)).is_ok());
         assert!(guards_hold(&k, &wire((1 << 24) - 10, 11, 0)).is_ok(), "the last exact lane");
         assert!(guards_hold(&k, &wire((1 << 24) - 10, 12, 0)).is_err(), "one past");
-        assert!(guards_hold(&k, &wire(0, 11, (1 << 24) - 10)).is_err(), "the offset counts");
+        assert!(guards_hold(&k, &wire(0, 12, (1 << 24) - 10)).is_err(), "the offset counts");
         assert!(guards_hold(&k, &wire(-(1 << 24), 5, 0)).is_ok());
         assert!(guards_hold(&k, &wire(-(1 << 24) - 1, 5, 0)).is_err());
     }

@@ -39,9 +39,7 @@ mutate $F 's/None => return Verdict::Unreadable,/None => {}/' --lib gpu_launch::
 mutate $F 's/guards_hold\(k, &wire\) \{/guards_hold(k, \&wire).or(Ok::<(), (\&\x27static str, bool)>(())) {/' $ROUTE
 # finding 2: the lane guard admits one past 2^24
 mutate $F 's/\.abs\(\) > 1 << 24 \|\| \(last/.abs() > 1 << 24 || false \&\& (last/' --lib gpu_launch::tests
-# a written vector that a clone shares is launched
-mutate $F 's/if v\.written && Rc::strong_count\(body\)/if false \&\& v.written \&\& Rc::strong_count(body)/' $ROUTE
-# a walker slot that a closure capture or a second local holds is launched
+# a vector that a closure capture or a second local holds (a shared walker slot) is launched
 mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 =>/=>/' $ROUTE
 echo "survivors: $survivors"
 [ "$survivors" -eq 0 ]
