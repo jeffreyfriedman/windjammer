@@ -190,6 +190,24 @@ fn reverse_vec(it: &mut Interpreter, v: &mut Value, _: Vec<Value>) -> R {
     Ok(Value::Unit)
 }
 
+/// `xs.to_f32s()`: every element rounded to `f32` (a NaN keeps its sign and payload). A non-float element is an error.
+fn to_f32s(body: &VecBody) -> R {
+    use crate::interpreter::vecbody::{carrier_f32, Packed};
+    let out: Vec<f32> = match body.packed() {
+        Some(Packed::Float(v, _)) => v.iter().map(|x| carrier_f32(*x)).collect(),
+        Some(Packed::F32(v)) => v.clone(),
+        _ => (0..body.len())
+            .map(|i| match body.get_value(i) {
+                Some(Value::Float(x, _)) => Ok(carrier_f32(x)),
+                Some(x) => Err(format!("to_f32s: expected a float element, found {}", x.type_name())),
+                None => Err("to_f32s: the vector changed".to_string()),
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|m: String| crate::interpreter::error::semantic(m))?,
+    };
+    Ok(Value::Vec(Rc::new(VecBody::from_packed(Packed::F32(out)))))
+}
+
 fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "len", |_, v, _| Ok(Value::usize(vec_of(v).len())));
     r.pure(Kind::Vec, "is_empty", |_, v, _| Ok(Value::Bool(vec_of(v).is_empty())));
@@ -201,6 +219,8 @@ fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "iter", |_, v, _| Ok(Value::Iter(IterState::from_rc(vec_of(v)))));
     r.pure(Kind::Vec, "into_iter", |_, v, _| Ok(Value::Iter(IterState::from_rc(vec_of(v)))));
     r.pure(Kind::Vec, "to_vec", |_, v, _| Ok(v.clone()));
+    // `Vec<float>` to `Vec<f32>`, rounding to nearest like `as f32`; packed to packed, no `Value` per element
+    r.pure(Kind::Vec, "to_f32s", |_, v, _| to_f32s(&vec_of(v)));
     r.pure(Kind::Vec, "as_slice", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "into_boxed_slice", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "first", |_, v, _| Ok(Value::option(vec_of(v).first().cloned())));

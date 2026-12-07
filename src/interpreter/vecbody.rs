@@ -18,6 +18,12 @@ pub enum Packed {
     /// Values of width `t` (a width whose values fit `i64`: not `u64`/`usize`/`i128`/`u128`).
     Int(Vec<i64>, IntTy),
     Float(Vec<f64>, FloatTy),
+    /// `u8` elements, one byte each (a 2048x2048 RGBA map is 16 MB, not 128 MB of `i64`). Built by the crate-host wire
+    /// decoder; every element reads back as `Value::Int(x, U8)`.
+    Bytes(Vec<u8>),
+    /// `f32` elements, four bytes each, bit-exact (NaN payloads and signs survive). Built by the wire decoder and
+    /// `to_f32s`; every element reads back as `Value::Float(carrier, F32)`.
+    F32(Vec<f32>),
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +40,16 @@ pub enum Retag {
     Int(IntTy),
 }
 
+/// The `f32` a carrier holds, bit for bit (a NaN keeps its sign and payload; see `value::carrier_to_f32_bits`).
+pub fn carrier_f32(f: f64) -> f32 {
+    f32::from_bits(super::value::carrier_to_f32_bits(f))
+}
+
+/// The carrier of an `f32`, bit for bit.
+pub fn f32_carrier(x: f32) -> f64 {
+    super::value::f32_bits_to_carrier(x.to_bits())
+}
+
 fn int_packable(t: IntTy) -> bool {
     !matches!(t, IntTy::U64 | IntTy::Usize | IntTy::I128 | IntTy::U128)
 }
@@ -44,6 +60,8 @@ impl Packed {
             Packed::Bool(v) => v.len(),
             Packed::Int(v, _) => v.len(),
             Packed::Float(v, _) => v.len(),
+            Packed::Bytes(v) => v.len(),
+            Packed::F32(v) => v.len(),
         }
     }
 
@@ -52,6 +70,8 @@ impl Packed {
             Packed::Bool(v) => Value::Bool(*v.get(i)?),
             Packed::Int(v, t) => Value::Int(*v.get(i)? as i128, *t),
             Packed::Float(v, t) => Value::Float(*v.get(i)?, *t),
+            Packed::Bytes(v) => Value::Int(*v.get(i)? as i128, IntTy::U8),
+            Packed::F32(v) => Value::Float(f32_carrier(*v.get(i)?), FloatTy::F32),
         })
     }
 
@@ -60,6 +80,8 @@ impl Packed {
             Packed::Bool(v) => v.iter().map(|b| Value::Bool(*b)).collect(),
             Packed::Int(v, t) => v.iter().map(|x| Value::Int(*x as i128, *t)).collect(),
             Packed::Float(v, t) => v.iter().map(|x| Value::Float(*x, *t)).collect(),
+            Packed::Bytes(v) => v.iter().map(|x| Value::Int(*x as i128, IntTy::U8)).collect(),
+            Packed::F32(v) => v.iter().map(|x| Value::Float(f32_carrier(*x), FloatTy::F32)).collect(),
         }
     }
 
@@ -91,6 +113,11 @@ impl Packed {
             },
             // an untyped float literal stored into an `f64` packing is an `f64` element (vecretag.md, item 6)
             (Packed::Float(v, t), Value::Float(f, u)) if t == u || (*t == FloatTy::F64 && *u == FloatTy::Lit) => at(v, i, *f),
+            (Packed::Bytes(v), Value::Int(n, IntTy::U8)) => match u8::try_from(*n) {
+                Ok(n) => at(v, i, n),
+                Err(_) => false,
+            },
+            (Packed::F32(v), Value::Float(f, FloatTy::F32)) => at(v, i, carrier_f32(*f)),
             _ => false,
         }
     }
@@ -132,6 +159,11 @@ impl std::ops::DerefMut for VecBody {
 }
 
 impl VecBody {
+    /// A body that holds `p` (no `Value` is built until something asks for the unpacked view).
+    pub fn from_packed(p: Packed) -> VecBody {
+        VecBody::Packed(p, OnceCell::new())
+    }
+
     /// The number of elements (no unpacking).
     pub fn len(&self) -> usize {
         match self {
@@ -162,7 +194,7 @@ impl VecBody {
         match self {
             VecBody::Packed(Packed::Int(v, t), _) => *t == IntTy::Lit && !v.is_empty(),
             VecBody::Packed(Packed::Float(v, t), _) => *t == FloatTy::Lit && !v.is_empty(),
-            VecBody::Packed(Packed::Bool(_), _) => false,
+            VecBody::Packed(Packed::Bool(_) | Packed::Bytes(_) | Packed::F32(_), _) => false,
             VecBody::Values(v) => v.first().is_some_and(super::coerce::needs_coerce),
         }
     }
