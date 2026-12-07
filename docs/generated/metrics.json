@@ -12,8 +12,8 @@
     "book.promises_uncovered": 0,
     "cli.subcommands": 45,
     "conformance.backends": 3,
-    "conformance.programs": 156,
-    "conformance.unsupported_pairs": 24,
+    "conformance.programs": 157,
+    "conformance.unsupported_pairs": 25,
     "drift.corpus_cases": 1946,
     "errors.codes_total": 95,
     "interpreter.features_supported": 44,
@@ -23,7 +23,7 @@
     "lints.w_codes": 7,
     "spec.example_files": 301,
     "stdlib.files": 42,
-    "tests.rust_files": 2180,
-    "tests.wj_programs": 2617
+    "tests.rust_files": 2181,
+    "tests.wj_programs": 2618
   }
 }
