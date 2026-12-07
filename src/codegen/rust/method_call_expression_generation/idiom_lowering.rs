@@ -216,7 +216,8 @@ impl<'ast> CodeGenerator<'ast> {
             _ => None,
         };
         let inferred = self.infer_expression_type(default);
-        let signed = inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
+        // a bare literal keeps the `usize` result (`let i: usize = s.find(x) ?? 0`); only a non-literal `int` widens
+        let signed = !matches!(default, Expression::Literal { .. }) && inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
         let is_i64 = matches!(inferred, Some(Type::Int));
         if neg_literal.is_none() && !signed {
             return;
