@@ -23,7 +23,17 @@ step() {
   echo "==> $name"
   if "$@"; then echo "    ok: $name"; else echo "    FAILED: $name"; failed+=("$name"); fi
 }
-t() { cargo test --release --test all -q -- "$@"; }
+. "$(cd "$(dirname "$0")" && pwd)/lib/test-count.sh"
+# a filter that matches 0 tests is a failure, not a pass (lib/test-count.sh)
+t() {
+  local log rc
+  log=$(mktemp "${TMPDIR:-/tmp}/merge-gate.XXXXXX") || return 2
+  cargo test --release --test all -q -- "$@" >"$log" 2>&1; rc=$?
+  cat "$log"
+  [ $rc -eq 0 ] && { tc_require "$log"; rc=$?; }
+  rm -f "$log"
+  return $rc
+}
 
 step "build (release binaries)" cargo build --release --bins -q
 # The build under test is the toolchain for every later step (interpreted scripts, `wj` in tests): putting it first
