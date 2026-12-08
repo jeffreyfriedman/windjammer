@@ -1,8 +1,7 @@
 //! Working directory rules for spawned processes and `wj test`:
 //!
 //! 1. `fs::set_current_dir` moves the program's directory; a process started afterwards (`process::run_with_args`)
-//!    starts there, interpreted and compiled alike. `process::run_in_dir(dir, program, args)` starts one in `dir`
-//!    without moving the program's own directory.
+//!    starts there, interpreted and compiled alike. 
 //! 2. `wj test <dir>` runs every test with the project directory as its working directory (as cargo does for a
 //!    package), interpreted and compiled, whatever directory `wj` was started from. The fs capability scope follows.
 
@@ -21,7 +20,7 @@ fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// The program prints where its children start: after `set_current_dir("sub")`, with `run_in_dir("..")`, and a
+/// The program prints where its children start: after `set_current_dir("sub")` and a
 /// relative write that must land in `sub`.
 const CHILD_PROGRAM: &str = r#"use std::fs
 use std::process
@@ -34,10 +33,6 @@ fn main() {
     match process::run_with_args("pwd", ["-P"]) {
         Ok(out) => println("child=${out.trim()}"),
         Err(e) => println("child failed: ${e}"),
-    }
-    match process::run_in_dir("..", "pwd", ["-P"]) {
-        Ok(out) => println("in_dir=${out.trim()}"),
-        Err(e) => println("in_dir failed: ${e}"),
     }
     match process::run_with_args("pwd", ["-P"]) {
         Ok(out) => println("after=${out.trim()}"),
@@ -73,7 +68,7 @@ fn run_child_program(interpret: bool) -> (String, PathBuf) {
 
 fn expected_child_output(root: &Path) -> String {
     let sub = root.join("sub");
-    format!("child={}\nin_dir={}\nafter={}\nmade_in_sub=true\n", sub.display(), root.display(), sub.display())
+    format!("child={}\nafter={}\nmade_in_sub=true\n", sub.display(), sub.display())
 }
 
 #[test]

@@ -103,8 +103,7 @@ reads `data/sample.txt` the same way whether you start `wj` inside the project o
 path itself. The same folder anchors the test's file-system permissions. Interpreted and compiled tests agree.
 
 `wj run` and `wj build` do not move: a program started with `wj run` keeps the directory you started it from, like `cargo run`.
-Inside a program, `fs::set_current_dir` changes where relative paths and later `process::run_with_args` calls start; to start
-one process elsewhere without moving, use `process::run_in_dir(dir, program, args)`.
+Inside a program, `fs::set_current_dir` changes where relative paths and later `process::run_with_args` calls start.
 
 ## Examples in documentation comments
 

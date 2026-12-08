@@ -343,24 +343,14 @@ fn register_fs(r: &mut Registry) {
 
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |it, a| run_command(it, arg_str(&a, 0, "run")?.as_str(), &[], None));
+    r.func("process::run", |it, a| run_command(it, arg_str(&a, 0, "run")?.as_str(), &[]));
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
             .to_items(arg(&a, 1, "run_with_args")?)?
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, None)
-    });
-    // the program starts in `dir` (a relative `dir` is relative to the program's own working directory)
-    r.func("process::run_in_dir", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 2, "run_in_dir")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        let dir = arg_str(&a, 0, "run_in_dir")?;
-        run_command(it, arg_str(&a, 1, "run_in_dir")?.as_str(), &args, Some(dir.as_str()))
+        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args)
     });
 
     r.func("random::range", |it, a| {
@@ -474,7 +464,7 @@ fn register_uuid_log_strings(r: &mut Registry) {
     macro_rules! log_fn {
         ($($path:literal, $with:literal, $en:literal, $lvl:expr);*) => {$(
             r.func($path, |it, a| {
-                it.log_emit($lvl, &arg_str(&a, 0, $path)?, None);
+                it.log_emit($lvl, &arg_str(&a, 0, $path)?);
                 Ok(Value::Unit)
             });
             r.func($with, |it, a| {
@@ -601,7 +591,7 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     }
     fn chars(p: &[u8], t: &[u8]) -> bool {
         match (p.split_first(), t.split_first()) {
-            (None, None) => true,
+            (None) => true,
             (None, Some(_)) => false,
             (Some((b'*', rest)), _) => chars(rest, t) || t.split_first().is_some_and(|(_, tail)| chars(p, tail)),
             (Some((b'?', rest)), Some((_, tail))) => chars(rest, tail),
@@ -611,20 +601,20 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     }
     fn segs(p: &[&str], t: &[&str]) -> bool {
         match (p.split_first(), t.split_first()) {
-            (None, None) => true,
+            (None) => true,
             (None, Some(_)) => false,
             (Some((&"**", rest)), _) => segs(rest, t) || t.split_first().is_some_and(|(_, tail)| segs(p, tail)),
             (Some((pat, rest)), Some((seg, tail))) => chars(pat.as_bytes(), seg.as_bytes()) && segs(rest, tail),
-            (Some(_), None) => false,
+            (Some(_)) => false,
         }
     }
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(it: &Interpreter, program: &str, args: &[String], dir: Option<&str>) -> R {
+fn run_command(it: &Interpreter, program: &str, args: &[String]) -> R {
     // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
     let mut cmd;
-    if args.is_empty() && dir.is_none() {
+    if args.is_empty() {
         let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
         cmd = std::process::Command::new(prog);
         cmd.args(argv);
@@ -632,11 +622,8 @@ fn run_command(it: &Interpreter, program: &str, args: &[String], dir: Option<&st
         cmd = std::process::Command::new(program);
         cmd.args(args);
     }
-    // the program's own working directory first (a `set_current_dir` is virtual in the interpreter), then `dir` on top of it
+    // a `set_current_dir` is virtual in the interpreter: the child starts in the program's directory
     it.start_in_cwd(&mut cmd);
-    if let Some(d) = dir {
-        cmd.current_dir(it.resolve_in_cwd_pub(std::path::Path::new(d)));
-    }
     let out = cmd.output();
     Ok(match out {
         Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
