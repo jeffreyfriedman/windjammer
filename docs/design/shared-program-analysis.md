@@ -171,7 +171,7 @@ Profiles:
   `cli::build::with_project_facts`), `enable_lint`, `library`, the external metadata paths with their content
   digests, the `.wj.meta` peers `metadata::merge_reached_peers_of_file` reached (by content), the stdlib modules
   named by the source and `config.stdlib_path`. That list is the build's full input set: the
-  "compiler output depends on neighbouring builds" finding of `docs/design/build-speed.md` is exactly an input
+  "compiler output depends on neighboring builds" finding of `docs/design/build-speed.md` is exactly an input
   that must be in this key.
 
 ### 3.2 Immutability and ownership
@@ -251,7 +251,7 @@ never crosses the session. (a) is the real claim and is checked three ways rathe
 | G1 differential | `wj check --json`, the stderr of an interpreted run up to the program's first output, the program's stdout, the Rust `wj build --no-cargo` writes, and `wj fix` edits are identical with sharing on and off | the corpora of `tests/prediction_parity_test.rs` (inference corpus, drift repros, engine parity, conformance programs, examples, tests), the generated projects of `tests/check_cache_differential_test.rs`, the move and width prediction corpora, `tests/book_repros/` |
 | G2 verify | no hit differs from its recomputation | same corpus, run once per step |
 | G3 taken | the shared path is taken: a counter of computed vs reused products per stage, asserted on `gen500.sh` output (`A1` computed once per file, `Rust_check` once) and on a two-file project; a silent fallback fails | fixed fixtures |
-| G4 mutations | each of these makes G1 or G2 fail on a designed fixture: renames dropped from the parse key (a program the loader renames); the copy seed dropped from the `A2` key (a struct the build demotes from `Copy`); the peers digest dropped from the build key (a project whose neighbour metadata changes generation, the build-speed finding); a mutating consumer handed the shared registry without a clone | fixtures under tests/fixtures/program_analysis/ (step 1) |
+| G4 mutations | each of these makes G1 or G2 fail on a designed fixture: renames dropped from the parse key (a program the loader renames); the copy seed dropped from the `A2` key (a struct the build demotes from `Copy`); the peers digest dropped from the build key (a project whose neighbor metadata changes generation, the build-speed finding); a mutating consumer handed the shared registry without a clone | fixtures under tests/fixtures/program_analysis/ (step 1) |
 | G5 cost | ceilings in `scripts/wj/check_cost_gate.wj` and `tests/perf_ceiling` lowered after each step, never raised | existing |
 | G6 memory | peak RSS of `wj check` on the largest corpus program (engine parity) and on the 517-line program stays within a ratchet; the session's high-water mark is reported by `mem_report` | existing |
 
@@ -490,7 +490,7 @@ added to `docs/design/build-speed.md`'s style of record in this document.
 - Do not add a new process-global memo. `moves::GENERATED` is the pattern this design removes.
 - Do not key on a registry's or a field table's content by hashing it; name it by its derivation.
 - Do not let `check` import `compiler`; inject the externals as values.
-- Do not answer cost with recognisers (name lists, text sniffing) that skip analysis: `nothing_to_predict` and
+- Do not answer cost with recognizers (name lists, text sniffing) that skip analysis: `nothing_to_predict` and
   `width_sensitive` are the existing conservative ones, and they stay conservative.
 - Do not build this on the salsa `CompilerDatabase`. It is constructed and dropped unused in
   `compiler::salsa_library_build::build_library_salsa` today, and the products here borrow AST arenas; a plain

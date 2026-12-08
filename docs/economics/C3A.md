@@ -34,7 +34,7 @@ solver: `CoercionKind::Borrow`).
 
 - Accepted by rustc whenever the owned version was: the body only reads through `p`, and every read is valid through a
   shared reference; callees that read keep their `Ref` formals (fixed point).
-- Behaviour: the only observable difference is that the clone is no longer made and dropped. That is invisible unless
+- Behavior: the only observable difference is that the clone is no longer made and dropped. That is invisible unless
   `T` (or a type it contains) has a user `impl Drop` or a side-effecting `impl Clone`: the rule is refused for such
   types (the type registry knows user `impl Drop`/`impl Clone`).
 - Interpreter agreement: the interpreter already passes values without copying semantics visible to the program.

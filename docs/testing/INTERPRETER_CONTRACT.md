@@ -54,6 +54,6 @@ defects (integer literal widths, `Box<dyn Fn>`, nested `Vec` indexing, `HashMap:
 parameters), ecosystem apps whose compiled build is red, and the interpreter-side divergences: none known between
 the two engines. The counts are produced by the gate, not typed here.
 
-## Verdicts by class of observable behaviour
+## Verdicts by class of observable behavior
 
 See the verdict table in [DRIFT.md](DRIFT.md#verdicts-by-semantic-class).

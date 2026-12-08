@@ -45,7 +45,7 @@ Keyed by stable identity (function `DefId` / parameter index / binding id / expr
 
 Invariant (money-type correctness): no backend inserts a narrowing numeric conversion that is not in `conversions`.
 If a backend would need one, the semantic layer reports a diagnostic (NUM-MIXED) instead; silent truncation of an
-`int` is never an acceptable realisation.
+`int` is never an acceptable realization.
 
 Requests for new facts from a backend stream (for example the portable-gaps stream asking for `lent_mut`) are
 added to this table and produced by the semantic layer; the backend does not derive them locally.
@@ -58,14 +58,14 @@ added to this table and produced by the semantic layer; the backend does not der
   native numbers instead of `BigInt` when `width` proves the range, skipping a bounds check when an index is proven
   in range.
 * **Must not** contradict a fact: a backend that cannot honor a fact (for example, a target with no borrows) must
-  choose a realisation with the same observable behavior, never a different decision.
+  choose a realization with the same observable behavior, never a different decision.
 * **Must not** add a decision path of its own (no `promote_*` / `demote_*` passes, no string-level `.clone()` surgery,
   no width heuristics). A missing fact is added to the semantic layer, with a spec rule and a test.
 
 ### Conformance
 `tests/backend_conformance_test.rs` and the convergence gates (`tests/convergence_gates_test.rs`) are the contract:
 for every conformance program, every backend's output equals the interpreter's (independent oracle), and the facts
-each backend consumed are the same object. A backend optimisation that relies on a fact must have a conformance
+each backend consumed are the same object. A backend optimization that relies on a fact must have a conformance
 program where the fact is false (so the conservative path is exercised too).
 
 ## Aim, not promise

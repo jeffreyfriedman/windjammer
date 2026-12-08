@@ -25,7 +25,7 @@ func (b base) Kind() string  { return b.kind }
 func (b base) Sound() string { return b.sound }
 func (b base) Legs() int     { return b.legs }
 
-// describe is the default behaviour shared by every kind.
+// describe is the default behavior shared by every kind.
 func describe(a Animal) string {
 	return fmt.Sprintf("%s the %s says %s on %d legs", a.Name(), a.Kind(), a.Sound(), a.Legs())
 }

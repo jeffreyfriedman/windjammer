@@ -15,7 +15,7 @@ sound: no `any`, no `undefined`/`null` (use `Option`), no exceptions (use `Resul
 | `Map<string, number>` | `HashMap<string, int>` |
 | `x?: T`, `T \| undefined` | `Option<T>` |
 | `(x) => x + 1` | `\|x\| x + 1` |
-| `xs.map(f).filter(g)` | `xs.map(f).filter(g).collect()` (collect to materialise) |
+| `xs.map(f).filter(g)` | `xs.map(f).filter(g).collect()` (collect to materialize) |
 | `xs.reduce((a, x) => a + x, 0)` | `xs.fold(0, \|a, x\| a + x)` |
 | `interface P { x: number }` | `struct P { x: int }` |
 | `type T = A \| B` (tagged union) | `enum T { A(..), B(..) }` + `match` |

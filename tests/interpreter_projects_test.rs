@@ -197,7 +197,7 @@ fn fuzz_compiled_module_trees_match_interpreter() {
     }
 }
 
-/// `wj run --hot` (ADR-0021 spike): editing a function body changes the running program's behaviour while its
+/// `wj run --hot` (ADR-0021 spike): editing a function body changes the running program's behavior while its
 /// state (the counter) survives; the process is never restarted. The program is paced by stdin, so the test
 /// decides exactly when each step runs (no timing assumptions about the interpreter's clock).
 #[test]

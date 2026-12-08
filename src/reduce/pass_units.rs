@@ -1,6 +1,6 @@
 //! Hierarchical delta debugging over bracket groups: files are processed top-down by nesting depth;
 //! inside each group the units (items, impl members, statements, match arms, fields, parameters,
-//! generic parameters, arguments) are minimised with ddmin.
+//! generic parameters, arguments) are minimized with ddmin.
 
 use super::ddmin::ddmin;
 use super::session::Session;
@@ -49,7 +49,7 @@ fn reduce_file(s: &mut Session, file: &str) -> bool {
     }
 }
 
-/// Minimise `us` (units of `base`) and return the reduced token vector (also adopted in `s`).
+/// Minimize `us` (units of `base`) and return the reduced token vector (also adopted in `s`).
 fn reduce_units(s: &mut Session, file: &str, base: Vec<Tok>, us: &[Range<usize>]) -> Vec<Tok> {
     let build = |p: &super::project::Project, removed: &[usize]| {
         let mut r: Vec<Range<usize>> = removed.iter().map(|&i| us[i].clone()).collect();

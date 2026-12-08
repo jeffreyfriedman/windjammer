@@ -200,7 +200,7 @@ pub struct Interpreter {
     pub(crate) for_mut_lower: bool,
     /// The lowered form of each accepted writing loop, by statement address (built once; `resolved/formut.rs`).
     pub(crate) for_mut_lowered: std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
-    /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honoured in debug builds only).
+    /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honored in debug builds only).
     pub(crate) jit_mutant: Option<String>,
     /// Debug switch `WJ_JIT_INLINE_STEP` (default off): a step loop's call statement is inlined into the loop's
     /// machine code (`resolved/jit/inline_step.rs`, stage 1 of docs/design/interp-step-loop-unit.md).

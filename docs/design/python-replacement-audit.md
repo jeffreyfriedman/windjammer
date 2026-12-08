@@ -111,7 +111,7 @@ recorded as a Python fallback.
 * `std::json` object keys come back sorted; fine for data, wrong for files that people diff.
 * `strings.substring` counts characters while `find`, `rfind`, and regex matches report byte offsets; `s[a..b]` is bytes.
   Mixing them corrupts non-ASCII text. The ports slice with `s[a..b]` throughout.
-* `std::regex` has no look-around and `Captures` carries no group offsets; the mutant generator checks neighbouring bytes by
+* `std::regex` has no look-around and `Captures` carries no group offsets; the mutant generator checks neighboring bytes by
   hand and derives group offsets from contiguous groups.
 * `str.split(..)` returns an iterator, so `parts[0]` fails with `indexing Iterator with i64` and no hint to collect;
   `strings.split` returns a `Vec`.
@@ -124,7 +124,7 @@ recorded as a Python fallback.
   neither; `strings.split_lines` keeps a final empty element when compiled and drops it interpreted; `s.substring(0, n as usize)`
   compiled to `s[0..n]` with the cast dropped; in `c + 1` with `c: usize` the literal is typed `i32`. The new packages avoid the
   affected calls and are tested both ways (`wj test --interpret` and `wj test`); each item is a parity-gate candidate.
-* No `isatty`: `check-versions` printed colour only on a terminal; the port prints plain text.
+* No `isatty`: `check-versions` printed color only on a terminal; the port prints plain text.
 * `fs.write` drops file modes, so fixtures that must stay executable are copied with `cp -R`.
 * Per-dependency capability grants cannot name an arbitrary program path (`process = ["/abs/wj"]` has to be spelled out), so
   scripts that drive a user-supplied binary launch it through `env`, which makes `env` and `sh` the broad grants of
@@ -191,7 +191,7 @@ What helped:
 What hurt:
 
 * The span problem above: an error inside `${...}` points at a made-up column.
-* Silent wrong behaviour in escapes (`"\0"` was `"0"`, `"\u{e9}"` was `u{e9}`), found only by comparing with Python output;
+* Silent wrong behavior in escapes (`"\0"` was `"0"`, `"\u{e9}"` was `u{e9}`), found only by comparing with Python output;
   the gate is what caught it.
 * Keywords as names: `fn string(self)`, `use crate::int` fail to parse with "Expected function name"; the error does not say the
   name is reserved.

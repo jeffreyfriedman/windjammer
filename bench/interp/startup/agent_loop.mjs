@@ -77,11 +77,11 @@ function byCategory(catalog) {
 const catalogText = `# sku, name, category, price in cents, quantity
 k100, keyboard, hw, 4999, 12
 m200, mouse, hw, 1999, 30
-e300, editor licence, sw, 12900, 100
+e300, editor license, sw, 12900, 100
 s400, support hour, svc, 9000, 40
 x500, broken line, hw
 c600, cable, hw, 499, 200
-d700, debugger licence, sw, 25000, 5
+d700, debugger license, sw, 25000, 5
 q800, query tool, sw, abc, 3`;
 const ordersText = `ann: k100*2, m200*2, c600*5
 bob: e300, s400*3

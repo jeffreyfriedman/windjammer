@@ -108,7 +108,7 @@ pub struct Parser {
     pub(crate) closure_depth: usize,
     /// Named-argument lowering table (second parse pass only; `parser/named_args.rs`).
     pub(crate) call_table: Option<crate::parser::named_args::CallTable>,
-    /// A labelled call argument (`f(x: 1)`) was parsed.
+    /// A labeled call argument (`f(x: 1)`) was parsed.
     pub(crate) saw_label: bool,
     // Arena allocators for AST nodes (no recursive Drop: Windows stack-overflow fix).
     //
@@ -410,7 +410,7 @@ impl Parser {
         AstOwner::of(std::mem::replace(&mut self.arenas, Arc::new(AstArenas::new())))
     }
 
-    /// Mutation-test hook: re-introduce the old behaviour (arenas are never freed) for `program`'s storage.
+    /// Mutation-test hook: re-introduce the old behavior (arenas are never freed) for `program`'s storage.
     #[doc(hidden)]
     pub fn leak_arenas_for_mutation_test(&self, program: &Program<'static>) {
         std::mem::forget(program.owner().clone());
