@@ -619,15 +619,28 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
 
 // paths whose blob differs between the local tree and its mirror image, except docs/, bench/ and *.md (owner rule 2026-12-08: any other scrubbed file means the green run is not merge evidence)
 fn scrub_changed(cfg: Cfg, repo: string, local_sha: string, mirror_sha: string) -> Vec<string> {
-    let cmd = "t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; a=$(mktemp \"$t/ci.XXXXXX\"); b=$(mktemp \"$t/ci.XXXXXX\"); git -C " + quote(repo) + " ls-tree -r " + local_sha + " | sed 's/^[0-9]* [a-z]* //' | sort > $a; "
-        + "git -C " + quote(cfg.mirror) + " ls-tree -r " + mirror_sha + " | sed 's/^[0-9]* [a-z]* //' | sort > $b; "
-        + "comm -3 $a $b | sed 's/^[[:space:]]*//' | cut -f2 | sort -u; rm -f $a $b"
+    scrub_changed_env(cfg, repo, local_sha, mirror_sha, "")
+}
+
+// env_pre is shell text run first (the selftest uses it to make the temp dir unwritable)
+fn scrub_changed_env(cfg: Cfg, repo: string, local_sha: string, mirror_sha: string, env_pre: string) -> Vec<string> {
+    // fail closed: every step is checked, and the shell ends with a marker; a missing marker means the comparison did not run
+    let cmd = env_pre + "t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; a=$(mktemp \"$t/ci.XXXXXX\") && b=$(mktemp \"$t/ci.XXXXXX\") && git -C " + quote(repo) + " ls-tree -r " + local_sha + " > $a && "
+        + "git -C " + quote(cfg.mirror) + " ls-tree -r " + mirror_sha + " > $b && "
+        + "sed 's/^[0-9]* [a-z]* //' $a | sort > $a.s && sed 's/^[0-9]* [a-z]* //' $b | sort > $b.s && comm -3 $a.s $b.s > $a.c && "
+        + "sed 's/^[[:space:]]*//' $a.c | cut -f2 | sort -u && echo __ci_scrub_ok__; rm -f $a $b $a.s $b.s $a.c"
     let mut out: Vec<string> = Vec::new()
+    let mut marked = false
     for p in strings.split_lines(run(cmd).out) {
         let t = strings.trim(p)
-        if t.len() > 0 && !t.starts_with("docs/") && !t.starts_with("bench/") && !t.ends_with(".md") {
+        if t == "__ci_scrub_ok__" {
+            marked = true
+        } else if t.len() > 0 && !t.starts_with("docs/") && !t.starts_with("bench/") && !t.ends_with(".md") {
             out.push(t)
         }
+    }
+    if !marked {
+        out.push("(scrub comparison failed)")
     }
     out
 }
@@ -977,6 +990,12 @@ fn cmd_wait(cfg: Cfg, args: Vec<string>) -> int {
             say(e)
             return 4
         },
+    }
+    // the gates and the manual push ran unlocked after execute.sh returned: the lane head in the mirror must still be the job commit that was gated
+    let head = out_of("git -C " + quote(cfg.mirror) + " rev-parse refs/heads/" + t.lane)
+    if head != t.mirror_j {
+        say(t.id + ": the lane " + t.lane + " in the mirror moved since submit (" + head + " is not " + t.mirror_j + "): refusing to wait on an un-gated head")
+        return 11
     }
     let limit = parse_duration(flag(args, "--timeout", "6h"))
     let poll = flag(args, "--poll", "60").parse::<int>().unwrap_or(60)
@@ -1372,6 +1391,8 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let d = out_of("git -C " + quote(s) + " rev-parse docsonly")
         let dc = scrub_changed(w.cfg, s, w.sha, d)
         ok = show("g5", "docs/, bench/ and *.md differences do not mark scrubbed_tree", 0, dc.len(), strings.join(dc, " ")) && ok
+        let bad = scrub_changed_env(w.cfg, s, w.sha, d, "TMPDIR=/nonexistent/ci; ")
+        ok = show("g5", "an unwritable TMPDIR fails closed (scrubbed_tree true)", 1, if bad.len() > 0 { 1 } else { 0 }, strings.join(bad, " ")) && ok
         drop_world(w)
         return ok
     }
@@ -1441,6 +1462,17 @@ fn gap_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b
     }
+    if name == "r3" {
+        // wait re-checks that the mirror lane head is still the gated job commit
+        let w = fetch_world(real, name, "", "")
+        let t = read_ticket(w.cfg, tid(w)) ?? blank_ticket()
+        run("git -C " + quote(w.cfg.mirror) + " update-ref refs/heads/" + t.lane + " " + t.mirror_sha)
+        let a = show("r3", "wait refuses when the mirror lane head is no longer the gated job commit", 11, cmd_wait(w.cfg, [t.id, "--timeout", "0s", "--poll", "1"]), "")
+        run("git -C " + quote(w.cfg.mirror) + " update-ref refs/heads/" + t.lane + " " + t.mirror_j)
+        let b = show("r3", "wait proceeds when the lane head is unchanged", 0, cmd_wait(w.cfg, [t.id, "--timeout", "0s", "--poll", "1"]), "")
+        drop_world(w)
+        return a && b
+    }
     say("unknown gap case " + name)
     false
 }
@@ -1489,8 +1521,9 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         let nrefs2 = run("git -C " + quote(origin) + " for-each-ref | wc -l").out.trim()
         let b = show("m14", "phase2-push pushes when the lock is free", 1, if rc2 == 0 && nrefs2 != "0" { 1 } else { 0 }, "rc " + rc2.to_string() + " refs " + nrefs2 + " " + strings.trim(run("tail -3 " + quote(w.dir + "/push.log")).out))
         let c = show("m14", "the lock was held during the push and is released after", 1, if run("test -e " + quote(w.dir + "/held")).status == 0 && run("test -e " + quote(sc + "/windjammer.ci-lock")).status != 0 { 1 } else { 0 }, "")
+        let d = show("m14", "execute.sh clears the EXIT trap before releasing the lock explicitly (phase1 and phase2)", 2, run("grep -c '^ *trap - EXIT' " + quote(hr + "/execute.sh")).out.trim().parse::<int>().unwrap_or(0), "")
         drop_world(w)
-        return a && b && c
+        return a && b && c && d
     }
     if name == "m12" {
         run(poll)
@@ -1520,7 +1553,7 @@ fn mirror_case(real: Cfg, name: string) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "b0" {
@@ -1706,7 +1739,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "w5"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
