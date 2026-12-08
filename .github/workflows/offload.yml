@@ -1,0 +1,167 @@
+# Offload: long compiler suites on GitHub-hosted runners (free on public repositories).
+#
+# Fires ONLY on a push to the two lane branches ci/lane-1 and ci/lane-2 (scripts/wj/ci.wj submits to them; the push is made by a
+# person or agent with an explicit allow rule). No pull_request trigger, no workflow_dispatch, no schedule, no secrets: the token
+# is read-only. Every action is pinned by full commit sha (the tag is in the trailing comment).
+# The lane head is a job-spec commit: its parent is the tree under test; .ci/matrix.json lists the shards.
+# Design and trade-offs: docs/dev/offload-ci.md.
+name: Offload
+run-name: "offload ${{ github.ref_name }} ${{ github.sha }}"
+
+on:
+  push:
+    branches: ['ci/lane-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offload-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: m
+        name: Read the job spec; the job-spec commit may touch only .ci/, the workflow and scripts/ci/
+        shell: bash
+        run: |
+          set -eu
+          test -s .ci/matrix.json || { echo "no .ci/matrix.json: not a ci.wj commit"; exit 1; }
+          bad=$(git diff --name-only HEAD^ HEAD | grep -Ev '^(\.ci/|scripts/ci/|\.github/workflows/offload\.yml$)' || true)
+          if [ -n "$bad" ]; then
+            echo "the job-spec commit touches paths outside .ci/, scripts/ci/ and the workflow:"
+            echo "$bad"
+            exit 1
+          fi
+          jq -e '.include | length > 0 and length <= 256' .ci/matrix.json > /dev/null
+          echo "tested tree: $(git rev-parse HEAD^)"
+          echo "matrix=$(jq -c . .ci/matrix.json)" >> "$GITHUB_OUTPUT"
+
+  shard:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    env:
+      SHARD_OS: ${{ matrix.os }}
+      SHARD_KIND: ${{ matrix.kind }}
+      SHARD_K: ${{ matrix.shard }}
+      SHARD_OF: ${{ matrix.of }}
+      SHARD_NAMES: ${{ matrix.names }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - name: Free disk (Linux runners)
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - name: Restore cargo registry and build output (lane-scoped)
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release/deps
+            target/release/build
+          key: ${{ runner.os }}-offload-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-offload-${{ hashFiles('Cargo.lock') }}-
+      - name: Windows runner prep (same exclusions as test.yml)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE\target"
+          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo"
+          Add-MpPreference -ExclusionProcess "rustc.exe","cargo.exe"
+      - name: Build wj and the all test binary (never --all-features)
+        shell: bash
+        run: |
+          set -eu
+          cargo build --release --bin wj
+          if [ "$SHARD_KIND" = mutants ]; then cargo install cargo-mutants --locked; else cargo test --release --test all --no-run; fi
+      - name: Run shard
+        shell: bash
+        run: |
+          set -u
+          ./target/release/wj run --interpret --allow process --allow fs.read --allow fs.write --allow env.read \
+            scripts/ci/shard.wj --kind "$SHARD_KIND" --shard "$SHARD_K" --of "$SHARD_OF" --os "$SHARD_OS" \
+            --names "$SHARD_NAMES" --out shard.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: shard-${{ matrix.os }}-${{ matrix.shard }}
+          path: shard.json
+          retention-days: 1
+          if-no-files-found: warn
+
+  aggregate:
+    needs: [plan, shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: shards
+          pattern: shard-*
+      - name: Every planned shard reported, ran more than 0 tests, the union per OS equals the listed set
+        shell: bash
+        run: |
+          set -u
+          rc=0
+          scripts/ci/aggregate.sh .ci/matrix.json shards "$(git rev-parse HEAD^)" .config/known-test-failures.txt > result.json || rc=$?
+          cat result.json
+          echo "aggregate exit class: $rc"
+          test -s result.json
+          exit "$rc"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: result
+          path: result.json
+          retention-days: 1
+          if-no-files-found: warn
+
+  known-failures:
+    # the final verdict: the run is green only when no failure outside .config/known-test-failures.txt remains
+    needs: aggregate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: result
+          path: verdict
+      - name: No new failures, no problems
+        shell: bash
+        run: |
+          set -eu
+          test -s verdict/result.json || { echo "no result.json: the aggregate job did not finish"; exit 1; }
+          echo "fixed since the known-failures list (remove these lines):"; jq -r '.fixed[]' verdict/result.json
+          echo "new failures:"; jq -r '.new_failures[]' verdict/result.json
+          echo "problems:"; jq -r '.problems[]' verdict/result.json
+          jq -e '.conclusion == "green" and (.new_failures | length) == 0 and (.problems | length) == 0' verdict/result.json
