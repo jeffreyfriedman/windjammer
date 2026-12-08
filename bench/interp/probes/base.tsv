@@ -1,0 +1,11 @@
+# Written by measure.wj record. command: {switch} is the switch column, {size} is 1x or 10x.
+# source_sha: release build of exactly 3acf96f1a.
+probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal	source_sha	wj_sha256	command
+nbody	0	357477181	1580812228	6796	6999	0	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj
+nbody	1	227537233	447496948	1221	1257	1	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj
+nbodyf32	0	305362275	706473349	2228	2294	0	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbodyf32_{size}.wj
+nbodyf32	1	234482761	363442815	716	737	1	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbodyf32_{size}.wj
+ret	0	359424728	1583190170	6798	7001	0	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint ret_{size}.wj
+ret	1	228949395	449871235	1227	1263	1	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint ret_{size}.wj
+mutscalar	0	368724397	1687250182	7325	7544	0	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint mutscalar_{size}.wj
+mutscalar	1	227134867	448039620	1227	1263	1	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint mutscalar_{size}.wj
