@@ -1806,8 +1806,26 @@ impl<'ast> CodeGenerator<'ast> {
                     .is_some_and(|sig| {
                         self.is_collection_key_lookup_at_site(sig, i, receiver_type_name.as_deref())
                     });
+            // A formal the callee declares by value and emits owned (`find(self, id: Id)`, `Id` a
+            // non-text struct declared in another module) takes the argument as is: the
+            // `&str`/key normalisation is for text and map-key slots only.
+            let emit_owned_value_formal = resolved_signature
+                .as_ref()
+                .or(method_signature.as_ref())
+                .is_some_and(|sig| {
+                    let pidx = sig.arg_param_index(i);
+                    !self.is_collection_key_lookup_at_site(sig, i, receiver_type_name.as_deref())
+                        && crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                            sig, pidx,
+                        )
+                        && sig.formal_param_type(pidx).is_some_and(|t| {
+                            !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                                && !crate::codegen::rust::types::is_windjammer_text_type(t)
+                        })
+                });
             if (expects_pattern || expects_collection_key)
                 && !emit_owned_string
+                && !emit_owned_value_formal
                 && !skip_copy_field_key_norm
             {
                 crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
