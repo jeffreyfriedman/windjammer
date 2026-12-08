@@ -35,8 +35,8 @@ step() { echo "=== $*"; }
 
 LIB_TESTS="block_tests to_f32s_tests crate_host vecbody"
 step "1. build + targeted tests"
-cargo test --lib -- $LIB_TESTS 2>&1 | tee "$T/base.log" | tail -25
-grep -q "test result: ok" "$T/base.log" && ! grep -q "test result: FAILED" "$T/base.log" || { echo "FAIL: targeted lib tests"; fail=1; }
+cargo test --lib -- $LIB_TESTS >"$T/base.log" 2>&1; tail -25 "$T/base.log"
+tc_require "$T/base.log" && grep -q "test result: ok" "$T/base.log" && ! grep -q "test result: FAILED" "$T/base.log" || { echo "FAIL: targeted lib tests"; fail=1; }
 grep -q "block_tests::block_f32_round_trip_is_bit_exact" "$T/base.log" || { echo "FAIL: the block tests did not run (filter matched nothing)"; fail=1; }
 grep -q "to_f32s_tests::to_f32s_rounds_to_nearest" "$T/base.log" || { echo "FAIL: the to_f32s tests did not run"; fail=1; }
 cargo test --test all -- interpreter_method_parity >"$T/parity.log" 2>&1; tail -5 "$T/parity.log"
@@ -46,7 +46,7 @@ step "2. generated host: rustc --test"
 rm -f "$T/host.rs"
 DUMP="${TMPDIR:-/tmp}/wj-wire-blocks-host.rs"
 rm -f "$DUMP"
-cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1
+cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1   # zero-test-ok: a missing dump file fails the next line
 [ -s "$DUMP" ] && cp "$DUMP" "$T/host.rs"
 if [ -s "$T/host.rs" ]; then
   rustc --edition 2021 --test -A warnings "$T/host.rs" -o "$T/host_t" 2>&1 | tail -30
@@ -64,8 +64,9 @@ mutate() {
   if cmp -s "$file" "$T/orig"; then echo "FAIL: mutation '$name' did not apply (the source text moved)"; fail=1; return; fi
   if [ "$runner" = lib ]; then
     cargo test --lib -- $LIB_TESTS >"$T/m.log" 2>&1
+    tc_require "$T/m.log" >/dev/null 2>&1 || grep -q "test result: FAILED" "$T/m.log" || { echo "FAIL: mutation '$name': 0 tests ran (filter matched nothing)"; fail=1; cp "$T/orig" "$file"; return; }
   else
-    rm -f "$DUMP"; cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1
+    rm -f "$DUMP"; cargo test --lib -- block_dump_host_for_rustc --ignored >/dev/null 2>&1   # zero-test-ok: a missing dump fails the rustc step
     cp "$DUMP" "$T/mhost.rs" 2>/dev/null
     rustc --edition 2021 --test -A warnings "$T/mhost.rs" -o "$T/mhost_t" >"$T/m.log" 2>&1 && "$T/mhost_t" >>"$T/m.log" 2>&1
   fi
