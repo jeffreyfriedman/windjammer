@@ -89,6 +89,22 @@ fn first_word(s: string) -> string {
     out
 }
 
+// N from a cargo "test result: ok. N passed; ..." line, else 0
+fn passed_in(line: string) -> int {
+    let mut n = 0
+    if strings.contains(line, "test result: ok.") {
+        let words = strings.split_whitespace(line)
+        let mut i = 0
+        while i + 1 < words.len() {
+            if words[i + 1] == "passed;" {
+                n += words[i].parse::<int>().unwrap_or(0)
+            }
+            i += 1
+        }
+    }
+    n
+}
+
 fn main() {
     let args = env.args()
     let mut write = false
@@ -279,15 +295,24 @@ fn main() {
             }
             match subprocess.spawn("sh", argv) {
                 Ok(h) => {
+                    let mut passed = 0
                     loop {
                         match subprocess.read_line(h) {
-                            Ok(l) => println(l),
+                            Ok(l) => {
+                                println(l)
+                                passed += passed_in(l)
+                            },
                             Err(_) => break,
                         }
                     }
                     let code = subprocess.wait(h) ?? 1
                     if code != 0 {
                         process.exit(code as i32)
+                    }
+                    // a filter that matches 0 tests is not a pass (same rule as scripts/lib/test-count.sh)
+                    if passed == 0 {
+                        eprintln("spec-check: FAIL: 0 tests ran (the filter matched nothing)")
+                        process.exit(1)
                     }
                 },
                 Err(e) => {

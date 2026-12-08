@@ -5,8 +5,12 @@
 # route tests run in the dev profile because the `gpudropcompare` mutant is a debug-build switch. Prints one line per
 # mutation and exits non-zero if any mutation survives or does not apply.
 set -u
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$SCRIPT_DIR/lib/test-count.sh"
+TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-launch-mut.XXXXXX") || exit 2
 F=src/interpreter/resolved/jit/gpu_launch.rs
 survivors=0
+notrun=0
 # mutate FILE PERL-SUBSTITUTION CARGO-TEST-ARGS... : apply, run, restore; the tests must fail.
 mutate() {
     file=$1; expr=$2; shift 2
@@ -16,17 +20,22 @@ mutate() {
         echo "NOT APPLIED  $file  $expr"
         mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
     fi
-    if cargo test -q "$@" >/dev/null 2>&1; then
-        echo "SURVIVED     $file  $expr  ($*)"; survivors=$((survivors + 1))
+    if cargo test -q "$@" >"$TMPF" 2>&1; then
+        # exit 0 with 0 tests run (tests compiled out, e.g. native Windows) proves nothing: not a survivor, not a kill
+        if [ "$(tc_sum "$TMPF")" -eq 0 ]; then
+            echo "NOT RUN (tests compiled out)  $file  $expr  ($*)"; notrun=$((notrun + 1))
+        else
+            echo "SURVIVED     $file  $expr  ($*)"; survivors=$((survivors + 1))
+        fi
     else
         echo "killed       $file  $expr  ($*)"
     fi
     mv "$file.mutbak" "$file"
 }
-trap 'for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
 ROUTE="--test all -- gpu_worker_route"
 # the re-run lanes: restoring the pre-launch lanes after a differing re-run lane is skipped
-mutate $F 's/(pub\(crate\) fn restore_all[^\n]*\n    for \(slot, lanes\) in &pre\.lanes \{\n)        edit_vec[^\n]*\n/$1        let _ = (slot, lanes);\n/' $ROUTE
+mutate $F 's/(pub\(crate\) fn restore_all[^\r\n]*\r?\n    for \(slot, lanes\) in &pre\.lanes \{\r?\n)        edit_vec[^\r\n]*\r?\n/$1        let _ = (slot, lanes);\n/' $ROUTE
 # the re-run lanes: a re-run lane always agrees
 mutate $F 's/gpu\.lanes\.iter\(\)\.all\(\|\(slot, lanes\)\| read_vec/gpu.lanes.iter().all(|(slot, lanes)| true || read_vec/' $ROUTE
 # the re-run lanes: none are chosen
@@ -41,5 +50,7 @@ mutate $F 's/guards_hold\(k, &wire\) \{/guards_hold(k, \&wire).or(Ok::<(), (\&\x
 mutate $F 's/\.abs\(\) > 1 << 24 \|\| \(last/.abs() > 1 << 24 || false \&\& (last/' --lib gpu_launch::tests
 # a vector that a closure capture or a second local holds (a shared walker slot) is launched
 mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 =>/=>/' $ROUTE
-echo "survivors: $survivors"
-[ "$survivors" -eq 0 ]
+echo "survivors: $survivors  not run: $notrun"
+[ "$survivors" -eq 0 ] || exit 1
+# a mutant that never ran is not a pass: exit 3 so a gate cannot mistake "tests compiled out" for success
+[ "$notrun" -eq 0 ] || exit 3
