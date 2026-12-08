@@ -12,25 +12,23 @@ use wj_gpu_worker::device::Device;
 use wj_gpu_worker::gpu::GpuDevice;
 use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Kernel, Op, Uni, Width};
 
-/// The test harness's device: the hardware adapter; with the test-only feature `software-adapter-for-tests` and
-/// `WJ_GPU_ALLOW_SOFTWARE_ADAPTER=1` (set by `scripts/verify-gpu-real-device.sh --allow-software-adapter`; read here,
-/// never by the worker) a software adapter is taken when there is no hardware one.
+/// The test harness's device: the hardware adapter, else (the test-only feature `software-adapter-for-tests`, which
+/// this crate's test targets always enable) a software one: lavapipe on Linux, WARP on Windows. macOS has none.
 fn open_device() -> Result<GpuDevice, String> {
     #[cfg(feature = "software-adapter-for-tests")]
-    if std::env::var("WJ_GPU_ALLOW_SOFTWARE_ADAPTER").as_deref() == Ok("1") {
-        return GpuDevice::open_allowing_software();
-    }
+    return GpuDevice::open_allowing_software();
+    #[cfg(not(feature = "software-adapter-for-tests"))]
     GpuDevice::open()
 }
 
 fn open(test: &str) -> Option<GpuDevice> {
     match open_device() {
         Ok(d) => {
-            println!("{test}: device {}\n{}", d.key(), d.probe_lines());
+            println!("{test}: {}\ndevice {}\n{}", d.adapter_line(), d.key(), d.probe_lines());
             Some(d)
         }
         Err(e) => {
-            println!("SKIPPED: {test}: no hardware GPU adapter ({e})");
+            println!("SKIPPED: {test}: no GPU adapter ({e})");
             None
         }
     }
@@ -232,12 +230,47 @@ fn tempfile_dir() -> std::path::PathBuf {
     p
 }
 
+/// A non-test entry point refuses a software adapter: where only a software adapter exists (lavapipe, WARP), `open()` (the
+/// one `serve` uses) says so, and a `serve` run says why and exits 3. Where a hardware adapter exists, `open()` is
+/// hardware. (The worker binary here is a test build, so this also proves `serve` ignores the test feature.)
+#[test]
+fn the_production_open_never_returns_a_software_adapter() {
+    match GpuDevice::open() {
+        Ok(d) => {
+            println!("{}", d.adapter_line());
+            assert!(!d.is_software(), "open() returned a software adapter: {}", d.adapter_line());
+            return;
+        }
+        Err(e) => assert!(!e.is_empty()),
+    }
+    let Ok(sw) = GpuDevice::open_allowing_software() else {
+        println!("SKIPPED: the_production_open_never_returns_a_software_adapter: no adapter of any kind on this machine");
+        return;
+    };
+    println!("{}", sw.adapter_line());
+    assert!(sw.is_software());
+    let err = GpuDevice::open().err().expect("open() must refuse");
+    assert!(err.contains("refusing software adapter"), "{err}");
+    #[cfg(unix)]
+    {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker"));
+        cmd.arg("serve");
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("DYLD_") {
+                cmd.env_remove(k);
+            }
+        }
+        let o = cmd.output().unwrap();
+        assert_eq!(o.status.code(), Some(3), "serve on a software-only machine: {}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
 /// Without a hardware adapter, `serve` says why and exits 3 before touching the spool (so `wj run --gpu` runs every
 /// loop on the CPU), and `adapters` lists what it saw and picks none. With one, this is the other machines' test.
 #[test]
 fn without_a_device_serve_refuses_and_adapters_picks_none() {
     if let Ok(d) = open_device() {
-        println!("SKIPPED: without_a_device_serve_refuses: this machine has a device ({}); the no-device path is proved where there is none", d.key());
+        println!("NOT APPLICABLE: without_a_device_serve_refuses: this machine has a device ({}); the no-device path is proved where there is none", d.key());
         return;
     }
     let exe = env!("CARGO_BIN_EXE_wj-gpu-worker");

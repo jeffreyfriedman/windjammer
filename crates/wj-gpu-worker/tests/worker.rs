@@ -362,7 +362,7 @@ fn every_command_refuses_a_dyld_variable() {
 }
 
 /// The test-only software-adapter switch is never reachable from `serve`: the one call site in `main.rs` is the
-/// `adapters --allow-software-adapter` path, behind the feature, and the library reads no environment (N1).
+/// feature-gated `adapters` path, there is no flag for it, and the library reads no environment (N1).
 #[test]
 fn the_software_adapter_switch_is_not_reachable_from_serve() {
     let main = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
@@ -371,13 +371,15 @@ fn the_software_adapter_switch_is_not_reachable_from_serve() {
     let serve_part = &main[serve_at..adapters];
     assert!(!serve_part.contains("software"), "serve_at mentions the software adapter switch");
     assert!(main.matches("open_allowing_software").count() == 1, "open_allowing_software must have exactly one call site");
-    assert!(main.contains("#[cfg(feature = \"software-adapter-for-tests\")]\n        [\"adapters\", \"--allow-software-adapter\"]"));
-    // a default build refuses the flag (it is a usage error, exit 2)
-    #[cfg(not(feature = "software-adapter-for-tests"))]
-    {
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker")).args(["adapters", "--allow-software-adapter"]).env_clear().output().unwrap();
-        assert_eq!(o.status.code(), Some(2));
-    }
+    // `adapters` takes software only when the build has the test feature; no argument can turn it on
+    assert!(main.contains("[\"adapters\"] => adapters(cfg!(feature = \"software-adapter-for-tests\"))"), "adapters must tie software to the test feature alone");
+    assert!(!main.contains("--allow-software-adapter"), "no flag may switch software adapters on");
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker")).args(["adapters", "--allow-software-adapter"]).env_clear().output().unwrap();
+    assert_eq!(o.status.code(), Some(2), "the retired flag is a usage error");
+    // `GpuDevice::open` (the one `serve` uses) goes through the refusing entry point, never the software one
+    let gpu = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu.rs")).unwrap();
+    let open = &gpu[gpu.find("pub fn open() ").expect("GpuDevice::open")..gpu.find("fn with_runtime").expect("with_runtime")];
+    assert!(open.contains("WgpuBackend::open()") && open.contains("Device::new(") && !open.contains("software"), "GpuDevice::open must refuse software:\n{open}");
 }
 
 /// N1: the worker crate reaches no network, no other program and no environment-driven path (T7). The one

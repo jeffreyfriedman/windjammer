@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The GPU worker on a real device (design interp-gpu-worker.md phase P3). Run it on a machine with a hardware GPU:
+# The GPU worker on a real device (design interp-gpu-worker.md phase P3). Run it on a machine with a GPU (hardware, else software):
 # Linux, WSL2 (Vulkan), native Windows in Git Bash (DX12/Vulkan) or macOS outside a sandbox (Metal). It
 #   1. lists every adapter (backend, name, driver, native f64) and the one picked, then the contract probe per width;
 #   2. runs the worker's real-device tests, the route through the real device (`--features gpu-real`), the
@@ -8,29 +8,33 @@
 #   4. prints a pass/fail summary with counts and every SKIPPED line.
 # Each job runs under a hard timeout (WJ_GPU_JOB_TIMEOUT seconds, default 900; builds WJ_GPU_BUILD_TIMEOUT, default
 # 3600), so a driver reset (TDR) or a hung launch ends that job, not the run. Exit 0 only when every job passed and a
-# device was picked; 2 when no hardware adapter was found (nothing was proved on a device); 1 otherwise.
+# device was picked; 2 when no device at all was found (nothing was proved on a device); 1 otherwise.
 # `--no-mutations` skips step 3 (a quick run; the result then says so).
-# `--allow-software-adapter` (CI only) builds the test-only feature `software-adapter-for-tests` and lets a software
-# adapter (lavapipe) stand in when no hardware one exists: the probes and the spot-checks run unchanged, and the result
-# says plainly "SOFTWARE ADAPTER (lavapipe): correctness only, not a hardware result". Without the flag a software
-# adapter is refused and the exit code is 2. 
+# `--require-gpu` makes any "SKIPPED: ... no GPU adapter" line a failure (CI on Linux and Windows uses it).
+# The test builds always carry the test-only feature `software-adapter-for-tests` (no flag): a hardware adapter is
+# used when there is one, else a software one (lavapipe on Linux, WARP on Windows; macOS has no software Metal, so a
+# Mac without a GPU device prints `SKIPPED: no GPU adapter` and exits 2). The run says which adapter ran, e.g.
+# `ADAPTER: llvmpipe (LLVM 17) (vulkan, software) type=cpu`, and a software run is labelled "correctness only, not a
+# hardware result". Before the test builds, a build WITHOUT the test feature (the release configuration) is checked to
+# refuse software adapters and to refuse the retired `--allow-software-adapter` argument. Production routing is unchanged:
+# hardware, otherwise the CPU, never software.
 # `--allow-noncompliant-adapter` (CI/WSL only) builds the test-only feature `noncompliant-adapter-for-tests`, so a
 # non-conformant driver that reaches hardware (Mesa dzn: Vulkan on D3D12) is listed; the run is labelled
-# "NONCOMPLIANT DRIVER (e.g. dzn): validation only". It is independent of the software flag (dzn is hardware).
+# "NONCOMPLIANT DRIVER (e.g. dzn): validation only". (dzn is hardware.)
 # `--self-test` checks the timeout machinery on a hung child and exits. Location-agnostic: works from any checkout
 # path, any current directory.
 set -u
 mutations=yes
-software=no
+require=no
 noncompliant=no
 selftest=no
 for a in "$@"; do
     case $a in
         --no-mutations) mutations=no ;;
-        --allow-software-adapter) software=yes ;;
+        --require-gpu) require=yes ;;
         --allow-noncompliant-adapter) noncompliant=yes ;;
         --self-test) selftest=yes ;;
-        *) echo "usage: verify-gpu-real-device.sh [--no-mutations] [--allow-software-adapter] [--allow-noncompliant-adapter] [--self-test]" >&2; exit 64 ;;
+        *) echo "usage: verify-gpu-real-device.sh [--no-mutations] [--require-gpu] [--allow-noncompliant-adapter] [--self-test]" >&2; exit 64 ;;
     esac
 done
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
@@ -45,7 +49,7 @@ echo "os: $(uname -s 2>/dev/null) $(uname -r 2>/dev/null); commit $(git rev-pars
 
 results=()
 software_used=no
-passed=0; failed=0; skipped=0; jobs_failed=0
+passed=0; failed=0; skipped=0; jobs_failed=0; noadapter_skips=0; adapter_summary=""
 
 # bounded SECS LOG CMD...: run CMD with output to LOG, killed after SECS. Returns CMD's status, 124 on timeout.
 bounded() {
@@ -96,6 +100,10 @@ job() {
     while read -r a b; do p=$((p + a)); f=$((f + b)); done < <(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed.*/\1 \2/p' "$log")
     s=$(grep -c '^SKIPPED:\|\.\.\. SKIPPED:' "$log")
     grep 'SKIPPED:' "$log" | sed 's/^.*SKIPPED:/    SKIPPED:/'
+    # which adapter ran (name, backend, hardware or software, device type), once per distinct line
+    grep 'ADAPTER:' "$log" | sed 's/^.*ADAPTER:/    ADAPTER:/' | sort -u
+    ns=$(grep -c 'SKIPPED:.*no GPU adapter' "$log")
+    noadapter_skips=$((noadapter_skips + ns))
     passed=$((passed + p)); failed=$((failed + f)); skipped=$((skipped + s))
     if [ $rc -eq 124 ]; then
         verdict="TIMEOUT after ${secs}s"
@@ -111,19 +119,33 @@ job() {
 }
 
 export CARGO_TERM_COLOR=never
-feat_worker=wgpu
-feat_root=gpu-real
-if [ $software = yes ]; then
-    feat_worker=software-adapter-for-tests
-    feat_root=gpu-software-for-tests
-    # read by the test harness only, never by the worker
-    export WJ_GPU_ALLOW_SOFTWARE_ADAPTER=1
-    echo "SOFTWARE ADAPTER (lavapipe): correctness only, not a hardware result (--allow-software-adapter)"
-fi
+# The test builds always carry the test-only software switch (no flag); a build without it is checked first.
+feat_worker=software-adapter-for-tests
+feat_root=gpu-software-for-tests
 if [ $noncompliant = yes ]; then
     feat_worker="$feat_worker,noncompliant-adapter-for-tests"
-    if [ $software = yes ]; then feat_root="$feat_root,gpu-noncompliant-for-tests"; else feat_root=gpu-noncompliant-for-tests; fi
+    feat_root="$feat_root,gpu-noncompliant-for-tests"
     echo "NONCOMPLIANT DRIVER (e.g. dzn): validation only (--allow-noncompliant-adapter)"
+fi
+# The release configuration (no test feature) refuses software adapters: build it, check it, keep nothing of it.
+job "build worker (release cfg)" "$BUILD_T" cargo build -p wj-gpu-worker --features wgpu --bin wj-gpu-worker
+tdir=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+wexe="$tdir/debug/wj-gpu-worker"; [ -x "$wexe" ] || wexe="$wexe.exe"
+rexe="$logs/wj-gpu-worker-release-cfg"; [ -x "$wexe" ] && cp "$wexe" "$rexe"
+refuse_ok=yes; refuse_why=""
+if [ ! -x "$rexe" ]; then refuse_ok=no; refuse_why="no release-cfg binary"; else
+    if "$rexe" --version 2>/dev/null | grep -q 'TEST BUILD'; then refuse_ok=no; refuse_why="the release cfg says TEST BUILD"; fi
+    "$rexe" adapters --allow-software-adapter >/dev/null 2>&1; [ $? -eq 2 ] || { refuse_ok=no; refuse_why="$refuse_why; the retired flag is not a usage error"; }
+    "$rexe" adapters >"$logs/adapters-release-cfg.log" 2>&1; rrc=$?
+    if grep -q '^SOFTWARE ADAPTER\|^ADAPTER:.*software' "$logs/adapters-release-cfg.log"; then refuse_ok=no; refuse_why="$refuse_why; the release cfg picked a software adapter"; fi
+    if [ $rrc -ne 0 ] && [ $rrc -ne 3 ]; then refuse_ok=no; refuse_why="$refuse_why; adapters exit $rrc"; fi
+fi
+if [ $refuse_ok = yes ]; then
+    echo "non-test build refuses software adapters: ok"
+    results+=("$(printf '%-34s %-20s' 'non-test build refuses software' PASS)")
+else
+    echo "non-test build refuses software adapters: FAIL ($refuse_why)"
+    jobs_failed=$((jobs_failed + 1)); results+=("$(printf '%-34s %-20s' 'non-test build refuses software' "FAIL ($refuse_why)")")
 fi
 # Builds first, under the build timeout, so the test timeouts measure the device, not the compiler.
 job "build worker (wgpu)" "$BUILD_T" cargo build -p wj-gpu-worker --features "$feat_worker" --bins --tests
@@ -132,16 +154,14 @@ job "build wj lib tests" "$BUILD_T" cargo test --no-run --lib
 
 echo "--- adapters"
 alog="$logs/adapters.log"
-aflags=""
-[ $software = yes ] && aflags="--allow-software-adapter"
 # the built binary run directly: `cargo run` sets DYLD_* for its child, and the worker refuses any DYLD_* variable
-tdir=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 wexe="$tdir/debug/wj-gpu-worker"; [ -x "$wexe" ] || wexe="$wexe.exe"
-bounded "$JOB_T" "$alog" "$wexe" adapters $aflags; arc=$?
+bounded "$JOB_T" "$alog" "$wexe" adapters; arc=$?
 cat "$alog"
 case $arc in
     0) device=yes; results+=("$(printf '%-34s %-20s' adapters 'PASS (device picked)')")
-       if grep -q '^SOFTWARE ADAPTER' "$alog"; then software_used=yes; fi ;;
+       if grep -q '^SOFTWARE ADAPTER' "$alog"; then software_used=yes; fi
+       adapter_summary=$(grep -m1 '^ADAPTER:' "$alog") ;;
     3) device=no; results+=("$(printf '%-34s %-20s' adapters 'NO DEVICE')") ;;
     *) device=no; jobs_failed=$((jobs_failed + 1)); results+=("$(printf '%-34s %-20s' adapters "FAIL (exit $arc)")") ;;
 esac
@@ -161,9 +181,16 @@ echo
 echo "=== summary ==="
 for l in "${results[@]}"; do echo "$l"; done
 echo "tests: $passed passed, $failed failed, $skipped SKIPPED lines; jobs failed: $jobs_failed"
+if [ -n "$adapter_summary" ]; then echo "$adapter_summary"; else echo "ADAPTER: none"; fi
 if [ "$device" != yes ]; then
+    if [ $jobs_failed -ne 0 ] || [ $failed -ne 0 ]; then echo "RESULT: FAIL ($failed tests failed, $jobs_failed jobs failed)"; exit 1; fi
+    if [ $require = yes ]; then echo "RESULT: NO DEVICE with --require-gpu: failing the run"; exit 2; fi
     echo "RESULT: NO DEVICE - nothing was proved on a GPU (the build and the CPU paths only)"
     exit 2
+fi
+if [ $require = yes ] && [ $noadapter_skips -gt 0 ]; then
+    echo "RESULT: FAIL (--require-gpu: $noadapter_skips GPU tests were SKIPPED for want of an adapter)"
+    exit 1
 fi
 if [ $jobs_failed -eq 0 ] && [ $failed -eq 0 ]; then
     if [ $software_used = yes ]; then

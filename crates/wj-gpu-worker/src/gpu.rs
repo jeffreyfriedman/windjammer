@@ -76,6 +76,13 @@ impl GpuDevice {
         wj_gpu::check_adapter(&self.info).is_err()
     }
 
+    /// `ADAPTER: <name> (<backend>, software|hardware) type=<device type>`: which adapter ran, for every GPU test result
+    /// and the verify script's summary.
+    pub fn adapter_line(&self) -> String {
+        let kind = if self.is_software() { "software" } else { "hardware" };
+        format!("ADAPTER: {} ({}, {kind}) type={}", self.info.name, self.info.backend, self.info.kind.name())
+    }
+
     pub fn info(&self) -> &AdapterInfo {
         &self.info
     }

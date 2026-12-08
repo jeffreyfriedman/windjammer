@@ -5667,6 +5667,7 @@ version = "0.50.0"
 dependencies = [
  "libc",
  "naga 29.0.4",
+ "wj-gpu-worker",
  "wj_gpu",
 ]
 
@@ -5676,6 +5677,7 @@ version = "0.50.0"
 dependencies = [
  "pollster",
  "wgpu",
+ "wj_gpu",
 ]
 
 [[package]]

@@ -20,6 +20,10 @@ software-adapter-for-tests = []
 # Never enabled by a release or kit build.
 noncompliant-adapter-for-tests = []
 
+[dev-dependencies]
+# the test-only feature, on for this crate's test targets only (a dev-dependency self-feature)
+wj_gpu = { path = ".", features = ["software-adapter-for-tests"] }
+
 [dependencies]
 wgpu = { version = "=29.0.4", optional = true, default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 pollster = { version = "0.3", optional = true }

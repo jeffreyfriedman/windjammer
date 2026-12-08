@@ -109,12 +109,12 @@ fn a_correct_device_runs_the_loops_and_the_output_is_the_cpus() {
 fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
     use wj_gpu_worker::device::Device;
     use wj_gpu_worker::gpu::GpuDevice;
-    // the harness's own switch (test-only feature `gpu-software-for-tests`; the worker never reads the environment)
+    // the harness's device: hardware, else software (test-only feature `gpu-software-for-tests`, always on in the verify
+    // script; the worker itself never takes a software adapter)
     let open = || -> Result<GpuDevice, String> {
         #[cfg(feature = "gpu-software-for-tests")]
-        if std::env::var("WJ_GPU_ALLOW_SOFTWARE_ADAPTER").as_deref() == Ok("1") {
-            return GpuDevice::open_allowing_software();
-        }
+        return GpuDevice::open_allowing_software();
+        #[cfg(not(feature = "gpu-software-for-tests"))]
         GpuDevice::open()
     };
     let progs = [("saxpy_rep_f32.wj", false), ("stencil_rep_f32.wj", false), ("saxpy_rep_f64.wj", true)];
@@ -122,7 +122,7 @@ fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
         let d = match open() {
             Ok(d) => d,
             Err(e) => {
-                println!("SKIPPED: a_real_device_runs_the_loops: no hardware GPU adapter ({e})");
+                println!("SKIPPED: a_real_device_runs_the_loops: no GPU adapter ({e})");
                 return;
             }
         };
@@ -134,6 +134,7 @@ fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
             continue;
         }
         let key = d.key();
+        println!("{name}: {}", d.adapter_line());
         let r = same_output_on(name, Box::new(d), Caps::default(), &["compared in full with the CPU", "committed"]);
         assert!(r.err.contains(&format!("[gpu] worker: device {key}")), "{name}: not the real device:\n{}", gpu_lines(&r));
         assert!(!r.err.contains("from now on"), "{name}: the real device was barred:\n{}", gpu_lines(&r));

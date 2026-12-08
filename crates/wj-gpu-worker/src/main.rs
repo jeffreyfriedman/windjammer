@@ -31,9 +31,9 @@ fn main() -> ExitCode {
         }
         ["serve"] => serve(),
         ["status"] => status(),
-        ["adapters"] => adapters(false),
-        #[cfg(feature = "software-adapter-for-tests")]
-        ["adapters", "--allow-software-adapter"] => adapters(true),
+        // a test build (feature `software-adapter-for-tests`) takes a software adapter when there is no hardware one;
+        // every other build refuses software, and there is no flag that changes that
+        ["adapters"] => adapters(cfg!(feature = "software-adapter-for-tests")),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -95,7 +95,7 @@ fn serve_at(root: &std::path::Path) -> ExitCode {
 }
 
 /// Every adapter (backend, name, driver, native f64) and the one `serve` would use; then the contract probe on it.
-/// With `software` (test builds only: the `--allow-software-adapter` flag), a software adapter may be picked when there
+/// With `software` (test builds only: the feature `software-adapter-for-tests`), a software adapter may be picked when there
 /// is no hardware one, and the output says so plainly.
 #[cfg(feature = "wgpu")]
 fn adapters(software: bool) -> ExitCode {
@@ -128,6 +128,7 @@ fn adapters(software: bool) -> ExitCode {
                     println!("SOFTWARE ADAPTER (lavapipe): correctness only, not a hardware result");
                 }
                 let a = d.admitted();
+                println!("{}", d.adapter_line());
                 print!("device {}\n{}admitted: f32={} f64={}\n", d.key(), d.probe_lines(), a.f32, a.f64);
                 ExitCode::SUCCESS
             }
