@@ -192,10 +192,14 @@ fn git_dep_transitive_rev_cannot_escape_the_cache_by_path() {
     let r = d.path();
     let other = format!("file://{}", r.join("other").display());
     assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", rev = \"-/../../../a\" }}"), "starts with `-`");
+    // a path-like rev from the top-level manifest is not a commit id either
     let d2 = tempfile::tempdir().unwrap();
     let r2 = d2.path();
-    let other2 = format!("file://{}", r2.join("other").display());
-    assert_refused_without_escape(r2, &format!("evil = {{ git = \"{other2}\", rev = \"HEAD/../../../a\" }}"), "not found");
+    let url = setup(r2);
+    write(r2, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\", rev = \"HEAD/../../../a\" }}\n"));
+    let err = resolve(&r2.join("app")).expect_err("a path-like rev must be refused");
+    assert!(err.contains("not a commit id"), "{err}");
+    assert!(!r2.join("a").exists());
 }
 
 #[test]
@@ -304,3 +308,132 @@ fn git_dep_concurrent_resolves_share_one_complete_bare_repo() {
     all_paths(&app.join(".wj-cache"), &mut ps);
     assert!(ps.iter().all(|p| !p.to_string_lossy().contains(".tmp-")), "temp leftovers: {ps:?}");
 }
+
+// ---- review round 2: lock bypass, key sanitizing, transports, symlinks ----
+
+#[test]
+fn git_dep_short_rev_never_builds_a_branch_named_like_it() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let url = setup(r);
+    let a = git(&r.join("lib"), &["rev-parse", "HEAD"]);
+    let short = a[..8].to_string();
+    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\", rev = \"{short}\" }}\n"));
+    // locked at A while no such branch exists
+    let n = resolve(&r.join("app")).unwrap();
+    assert_eq!(n[0].rev.as_deref(), Some(a.as_str()));
+    let lock = std::fs::read_to_string(r.join("app/wj.lock")).unwrap();
+    // upstream now has commit B and a branch named after A's short sha pointing at B
+    write(r, "lib/src/lib.wj", "pub fn v() -> int { 2 }\n");
+    git(&r.join("lib"), &["commit", "-qam", "two"]);
+    let b = git(&r.join("lib"), &["rev-parse", "HEAD"]);
+    git(&r.join("lib"), &["branch", &short, &b]);
+    let n2 = resolve(&r.join("app")).expect("the lock pins A: the branch must not matter");
+    assert_eq!(n2[0].rev.as_deref(), Some(a.as_str()), "built the wrong commit");
+    assert!(std::fs::read_to_string(n2[0].lib_entry().unwrap()).unwrap().contains("{ 1 }"));
+    assert_eq!(lock, std::fs::read_to_string(r.join("app/wj.lock")).unwrap(), "the lock must not be rewritten");
+    // without a lock the ambiguity is a named error, never B
+    std::fs::remove_file(r.join("app/wj.lock")).unwrap();
+    match resolve(&r.join("app")) {
+        Err(e) => assert!(e.contains("does not start with"), "{e}"),
+        Ok(n) => assert_eq!(n[0].rev.as_deref(), Some(a.as_str()), "built B"),
+    }
+}
+
+#[test]
+fn git_dep_tag_like_rev_says_to_use_branch_or_full_sha() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let url = setup(r);
+    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\", rev = \"v1.0\" }}\n"));
+    let err = resolve(&r.join("app")).expect_err("a tag name is not a rev");
+    assert!(err.contains("not a commit id") && err.contains("branch") && err.contains("full commit sha"), "{err}");
+}
+
+#[test]
+fn git_dep_transitive_local_url_is_refused_but_top_level_is_allowed() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    app_with_transitive(r, &format!("evil = {{ git = \"file://{}\" }}", r.join("other").display()));
+    let err = resolve(&r.join("app")).expect_err("a transitive file:// url must be refused");
+    assert!(err.contains("only allowed in the top-level"), "{err}");
+    let d2 = tempfile::tempdir().unwrap();
+    let r2 = d2.path();
+    app_with_transitive(r2, &format!("evil = {{ git = \"{}\" }}", r2.join("other").display()));
+    let err = resolve(&r2.join("app")).expect_err("a transitive local path must be refused");
+    assert!(err.contains("only allowed in the top-level"), "{err}");
+}
+
+#[test]
+fn git_dep_exotic_transports_are_blocked_even_at_top_level() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nx = {{ git = \"ext::touch {}/PWNED\" }}\n", r.display()));
+    assert!(resolve(&r.join("app")).is_err());
+    assert!(!r.join("PWNED").exists());
+}
+
+fn symlink_lib(r: &Path, target: &str) -> Result<(), String> {
+    setup(r);
+    std::os::unix::fs::symlink(target, r.join("lib/link")).unwrap();
+    git(&r.join("lib"), &["add", "-A"]);
+    git(&r.join("lib"), &["commit", "-qm", "link"]);
+    resolve(&r.join("app")).map(|_| ())
+}
+
+#[cfg(unix)]
+#[test]
+fn git_dep_symlink_leaving_the_tree_is_refused() {
+    if !have_git() {
+        return;
+    }
+    for target in ["/etc/passwd", "../../outside", "src/../../up"] {
+        let d = tempfile::tempdir().unwrap();
+        let err = symlink_lib(d.path(), target).expect_err(target);
+        assert!(err.contains("symlink") && err.contains("leaves the source tree"), "{target}: {err}");
+    }
+    let d = tempfile::tempdir().unwrap();
+    symlink_lib(d.path(), "src/lib.wj").expect("a symlink that stays inside the tree is fine");
+}
+
+#[test]
+fn cache_key_is_always_one_normal_path_component() {
+    for url in [
+        "https://h/x\\..\\..\\x",
+        "https://h/C:evil",
+        "C:evil",
+        "https://h/a\\b.git",
+        "git@h:..\\..\\x",
+        "https://h/ünï code",
+        "/",
+        "",
+    ] {
+        let k = windjammer::package::graph::cache_key(url).unwrap_or_else(|e| panic!("{url}: {e}"));
+        let p = std::path::Path::new(&k);
+        let comps: Vec<_> = p.components().collect();
+        assert!(comps.len() == 1 && matches!(comps[0], std::path::Component::Normal(_)), "{url} -> {k}");
+        assert!(k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')), "{url} -> {k}");
+        assert!(!k.contains(".."), "{url} -> {k}");
+    }
+    assert!(windjammer::package::graph::cache_key("https://h/..").is_err());
+    assert!(windjammer::package::graph::cache_key("https://h/.").is_err());
+}
+
+#[test]
+fn remote_url_classification() {
+    assert!(windjammer::package::graph::is_remote_url("https://h/r") && windjammer::package::graph::is_remote_url("ssh://h/r") && windjammer::package::graph::is_remote_url("git://h/r") && windjammer::package::graph::is_remote_url("git@h:o/r.git"));
+    assert!(!windjammer::package::graph::is_remote_url("file:///x") && !windjammer::package::graph::is_remote_url("/x") && !windjammer::package::graph::is_remote_url("../x") && !windjammer::package::graph::is_remote_url("ext::sh") && !windjammer::package::graph::is_remote_url("C:\\x") && !windjammer::package::graph::is_remote_url("http://h/r"));
+}
+
