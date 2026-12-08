@@ -378,8 +378,8 @@ fn every_machine_code_check_is_load_bearing() {
 /// map_get_match.wj's integer-keyed loops run in machine code, which has its own lookup) and `m.insert(k, x)` into a shared map (`mapins`), the rebinding of a
 /// reference variable by `r = &mut x` (`refwrite`: written through instead), and the machine-code loop's fresh
 /// resolution of a vector after closure code rebinds the reference to it (`vecstale`), and its in-place stores into
-/// a packed vector (`viewidx`: every element written at index 0), and the write-through of a number parameter
-/// that is reassigned whole (`paramassign`: the callee's copy), and the receiver's place for a method without `self` that
+/// a packed vector (`viewidx`: every element written at index 0),
+/// and the receiver's place for a method without `self` that
 /// assigns `self.field` (`implicitself`: by value again), and the lean map helpers (`mapleanfound`: an absent key reported present) and the resolved-cell hit table
 /// (`cellhitstale`: kept after closure code rebinds a reference), and the read views of packed vectors (`readviewshared`: built on a
 /// body someone else shares; `viewreadidx`: every inline read at index 0).
@@ -396,7 +396,6 @@ fn every_corpus_check_is_load_bearing() {
         ("vecstale", "vp_ref_rebind.wj", "vecresolve"),
         ("viewidx", "packed_vecs.wj", "packedstore"),
         ("implicitself", "vp_implicit_self.wj", "walkercall"),
-        ("paramassign", "vp_param_reassign.wj", "placeargs"),
         ("mapleanfound", "jit_map_lean.wj", "mapleanget"),
         ("cellhitstale", "vp_ref_rebind.wj", "vecresolve"),
         ("readviewshared", "jit_vec_view.wj", "packedread"),

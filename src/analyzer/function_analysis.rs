@@ -790,7 +790,7 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        self.settle_written_params(func, registry, &mut inferred_ownership, &returned_parameters);
+        self.settle_written_params(func, &mut inferred_ownership);
         let inferred_param_types: Vec<Type> = func
             .parameters
             .iter()

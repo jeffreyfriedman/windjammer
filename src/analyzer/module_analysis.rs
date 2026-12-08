@@ -263,7 +263,6 @@ impl<'ast> Analyzer<'ast> {
         let mut pass_number = 1;
 
         if self.ownership_preconverged {
-            self.raise_trait_params_mutated_by_impls(program, &registry);
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
             self.infer_trait_signatures_from_impls(program, &new_registry)?;
             return Ok((
@@ -276,9 +275,8 @@ impl<'ast> Analyzer<'ast> {
         loop {
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
 
-            // Check for convergence: did any signatures change? (a trait formal an impl raised is a change)
-            let raised = self.raise_trait_receivers_written_by_impls(program, &new_registry)
-                | self.raise_trait_params_mutated_by_impls(program, &new_registry);
+            // Check for convergence: did any signatures change? (a trait receiver an impl raised is a change)
+            let raised = self.raise_trait_receivers_written_by_impls(program, &new_registry);
             let converged = !raised && self.signatures_converged(&registry, &new_registry);
 
             if converged {
@@ -617,7 +615,7 @@ impl<'ast> Analyzer<'ast> {
 
                         // Merge: if the impl body infers a stronger ownership
                         // than the abstract trait stub, upgrade the trait entry.
-                        if let Some(existing) = trait_methods.get(&func.name).inspect(|e| Self::keep_trait_params_raised_by_impls(e, &mut analyzed_func)) {
+                        if let Some(existing) = trait_methods.get(&func.name) {
                             let existing_self = existing.inferred_ownership.get("self").copied();
                             let new_self = analyzed_func.inferred_ownership.get("self").copied();
                             let should_upgrade = matches!(

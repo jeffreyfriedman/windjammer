@@ -5,8 +5,8 @@
 //! engine, so the caller would never see the change. The same is true of a closure's parameter: a change of it
 //! reaches the caller's variable only where a core method hands it over (`iter_mut().for_each`).
 //!
-//! What a function changes is the fact a direct call uses: the parameters the solver lends and its receiver. A parameter
-//! declared `mut` is a private copy and is not lent.
+//! What a function changes through a value is its inferred receiver: an `edit` parameter is in the function's type
+//! and is passed `f(edit v)` (design 2.4). A parameter declared `mut` is a private copy and is not lent.
 
 use super::facts::{Callable, Facts};
 use super::types::{self, strip_refs};
@@ -30,9 +30,14 @@ pub struct Declared {
 }
 
 impl Declared {
+    /// An `edit` parameter is part of the function's type (`fn(edit Vec<int>)`), so a value of that type changes it
+    /// through `f(edit v)`; only an inferred receiver change is lost through a value.
     pub fn new(file: &str, decl: &FunctionDecl<'_>, c: &Callable) -> Self {
         let values = decl.parameters.iter().filter(|p| p.name != "self");
-        let lent = values.zip(&c.lends_param).filter(|(_, lends)| **lends).map(|(p, _)| p.name.clone());
+        let lent = values
+            .zip(&c.lends_param)
+            .filter(|(p, lends)| **lends && !crate::parser::edit_marker::is_edit_parameter(p))
+            .map(|(p, _)| p.name.clone());
         let receiver = c.changes_receiver.then(|| "self".to_string());
         Declared { file: file.to_string(), changes: receiver.into_iter().chain(lent).collect() }
     }
