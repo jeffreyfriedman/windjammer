@@ -27,10 +27,11 @@ fn main() {
     println("[http_timeout] ${t} retry=${t.is_retryable()}")
     let c = http::HttpError::Connect("refused")
     println("[http_connect] ${c} retry=${c.is_retryable()}")
-    let s = http::HttpError::Status(404)
+    let code: u16 = 404
+    let s = http::HttpError::Status(code)
     println("[http_status] ${s} retry=${s.is_retryable()}")
     let x = http::HttpError::Cancelled
     println("[http_cancelled] ${x} retry=${x.is_retryable()}")
-    println("[http_match] ${describe(http::HttpError::Status(503))}")
+    println("[http_match] ${describe(http::HttpError::Status(code + 99))}")
     println("[http_all] PASSED")
 }

@@ -101,8 +101,7 @@ struct ReqOpts {
 
 /// Why a client request produced no response: the interpreter's `HttpError` (see `std/http.wj`).
 #[derive(Debug)]
-#[allow(dead_code)] // `Cancelled` and `Status` are built by user code and `error_for_status`, not by the transport
-enum HttpErr {
+pub enum HttpErr {
     Timeout,
     Cancelled,
     Connect(String),

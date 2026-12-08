@@ -1153,6 +1153,12 @@ impl Interpreter {
                 return f(self, &recv, args);
             }
         }
+        if let Value::Enum(e) = &recv {
+            // builtin enums (`http::HttpError`) keep their methods in the native table
+            if let Some(f) = self.builtins.native_method(&e.ty, method) {
+                return f(self, &recv, args);
+            }
+        }
         let kind = Kind::of(&recv);
         let imp = self.builtins.method(kind, method);
         self.run_builtin_method(imp, kind, recv, place, method, args)
@@ -1161,7 +1167,9 @@ impl Interpreter {
     /// Does `call_builtin_method` dispatch `recv` by its kind alone (so the implementation found for
     /// a kind can be reused for every receiver of that kind)?
     pub(crate) fn builtin_by_kind(recv: &Value) -> bool {
+        // other enums (`http::HttpError`) may have native methods, found by their type name
         !matches!(recv, Value::Int(_, super::int::IntTy::U128) | Value::Native(_) | Value::Struct(_))
+            && !matches!(recv, Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering"))
     }
 
     /// The second half of `call_builtin_method`: run `imp`, the registry's method `method` for `kind`.
