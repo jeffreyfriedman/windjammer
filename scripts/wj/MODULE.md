@@ -25,3 +25,6 @@ Repository tooling written in interpreted Windjammer (`wj run scripts/wj/<script
 - A script that starts a program names it through `env` or `sh` (a package grant cannot name an arbitrary path), so those two are the only broad process grants.
 - Writing generated `.wj` sources needs a grant that spells the suffix (`*.wj`); `**` alone never reaches sources.
 - Timing scripts read CPU time from `/usr/bin/time -p` (10 ms resolution) and refuse a verdict on a loaded machine where their original did.
+
+## ci.wj / ci.sh
+Offload front door: `submit` (prints, never runs, the push command), `status`, `wait`, `fetch`, `release`, `list`, `selftest` (gates G1a-G1d, G2, G3 and mutants m1-m11, w1-w4). Needs `WJ_ECOSYSTEM`; `ci.sh` derives it. Runner-side pieces live in `scripts/ci/`.
