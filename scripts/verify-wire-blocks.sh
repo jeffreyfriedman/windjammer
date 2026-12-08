@@ -22,6 +22,7 @@ if [ "${1:-}" != "--inner" ]; then
   exec "$SLOT2" run -k wire-blocks -- sh "$ROOT/scripts/verify-wire-blocks.sh" --inner
 fi
 
+. "$ROOT/scripts/lib/test-count.sh"
 cd "${WJ_VERIFY_ROOT:-$ROOT}" || exit 2
 T=$(mktemp -d "${TMPDIR:-/tmp}/wire-blocks.XXXXXX") || exit 2
 FILES="src/interpreter/crate_host/wire.rs src/interpreter/crate_host/host_runtime.in src/interpreter/vecbody.rs src/interpreter/value.rs src/interpreter/builtins/seq.rs"
@@ -38,8 +39,8 @@ cargo test --lib -- $LIB_TESTS 2>&1 | tee "$T/base.log" | tail -25
 grep -q "test result: ok" "$T/base.log" && ! grep -q "test result: FAILED" "$T/base.log" || { echo "FAIL: targeted lib tests"; fail=1; }
 grep -q "block_tests::block_f32_round_trip_is_bit_exact" "$T/base.log" || { echo "FAIL: the block tests did not run (filter matched nothing)"; fail=1; }
 grep -q "to_f32s_tests::to_f32s_rounds_to_nearest" "$T/base.log" || { echo "FAIL: the to_f32s tests did not run"; fail=1; }
-cargo test --test all -- interpreter_method_parity 2>&1 | tail -5 | tee "$T/parity.log"
-grep -q "test result: ok" "$T/parity.log" || { echo "FAIL: interpreter method parity"; fail=1; }
+cargo test --test all -- interpreter_method_parity >"$T/parity.log" 2>&1; tail -5 "$T/parity.log"
+grep -q "test result: ok" "$T/parity.log" && tc_require "$T/parity.log" || { echo "FAIL: interpreter method parity"; fail=1; }
 
 step "2. generated host: rustc --test"
 rm -f "$T/host.rs"
