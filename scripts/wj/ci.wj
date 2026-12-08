@@ -617,7 +617,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
 
 // ---- R6: did the scrub change files the tests run on? --------------------------------------------------------------------------
 
-// paths whose blob differs between the local tree and its mirror image, restricted to tests/, src/ and std/
+// paths whose blob differs between the local tree and its mirror image, except docs/, bench/ and *.md (owner rule 2026-12-08: any other scrubbed file means the green run is not merge evidence)
 fn scrub_changed(cfg: Cfg, repo: string, local_sha: string, mirror_sha: string) -> Vec<string> {
     let cmd = "t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; a=$(mktemp \"$t/ci.XXXXXX\"); b=$(mktemp \"$t/ci.XXXXXX\"); git -C " + quote(repo) + " ls-tree -r " + local_sha + " | sed 's/^[0-9]* [a-z]* //' | sort > $a; "
         + "git -C " + quote(cfg.mirror) + " ls-tree -r " + mirror_sha + " | sed 's/^[0-9]* [a-z]* //' | sort > $b; "
@@ -625,7 +625,7 @@ fn scrub_changed(cfg: Cfg, repo: string, local_sha: string, mirror_sha: string) 
     let mut out: Vec<string> = Vec::new()
     for p in strings.split_lines(run(cmd).out) {
         let t = strings.trim(p)
-        if t.starts_with("tests/") || t.starts_with("src/") || t.starts_with("std/") {
+        if t.len() > 0 && !t.starts_with("docs/") && !t.starts_with("bench/") && !t.ends_with(".md") {
             out.push(t)
         }
     }
@@ -884,7 +884,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         mirror_j: g.mirror_j, scrubbed_tree: scrubbed, released: false }, now())
     say("submit: ticket " + id + " on " + lane + "  local " + sha + "  mirror " + g.mirror_sha + "  job commit " + g.mirror_j)
     if scrubbed {
-        say("submit: the scrub changed " + changed.len().to_string() + " file(s) under tests/, src/ or std/ (first " + changed[0] + "): scrubbed_tree = true, the result is NOT merge evidence for this sha")
+        say("submit: the scrub changed " + changed.len().to_string() + " file(s) outside docs/, bench/ and *.md (first " + changed[0] + "): scrubbed_tree = true, the result is NOT merge evidence for this sha")
     }
     match push_cmd(cfg, lane) {
         Ok(c) => {
@@ -1359,14 +1359,19 @@ fn gap_case(real: Cfg, name: string) -> bool {
         return ok
     }
     if name == "g5" {
-        // R6 for crates/: the owner has not decided the path rule; this is NOT in the default selftest set and is expected red until then
+        // R6: a scrub change in any file except docs/, bench/ and *.md (crates/, Cargo.toml, ...) marks scrubbed_tree; docs-only changes do not
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let s = w.src
         run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q -b scrubbed work && mkdir -p crates/rt/src && printf 'pub fn n() -> &str { \"other\" }\\n' > crates/rt/src/lib.rs && git add -A && git commit -q -m s && git checkout -q work")
         rebuild_mirror(w.cfg)
         let other = out_of("git -C " + quote(s) + " rev-parse scrubbed")
         let changed = scrub_changed(w.cfg, s, w.sha, other)
-        let ok = show("g5", "a scrub change under crates/ marks scrubbed_tree (owner decision pending)", 1, if changed.len() > 0 { 1 } else { 0 }, strings.join(changed, " "))
+        let mut ok = show("g5", "a scrub change under crates/ marks scrubbed_tree", 1, if changed.len() > 0 { 1 } else { 0 }, strings.join(changed, " "))
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git checkout -q -b docsonly && mkdir -p docs bench && printf 'x\n' > docs/a.txt && printf 'x\n' > bench/b.txt && printf 'x\n' > NOTES.md && git add -A && git commit -q -m d && git checkout -q work")
+        rebuild_mirror(w.cfg)
+        let d = out_of("git -C " + quote(s) + " rev-parse docsonly")
+        let dc = scrub_changed(w.cfg, s, w.sha, d)
+        ok = show("g5", "docs/, bench/ and *.md differences do not mark scrubbed_tree", 0, dc.len(), strings.join(dc, " ")) && ok
         drop_world(w)
         return ok
     }
@@ -1403,7 +1408,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok && ok2
     }
-    if name == "m12" || name == "m12b" || name == "m12c" {
+    if name == "m12" || name == "m12b" || name == "m12c" || name == "m14" {
         return mirror_case(real, name)
     }
     if name == "m13" {
@@ -1468,6 +1473,25 @@ fn mirror_case(real: Cfg, name: string) -> bool {
     // a poller samples the approved path every 20 ms and records whether a Co-authored-by line was ever visible there
     let poll = "rm -f " + quote(w.dir + "/seen") + " " + quote(w.dir + "/stop") + "; ( while [ ! -e " + quote(w.dir + "/stop") + " ]; do if [ -d " + quote(mirror) + " ] && git -C " + quote(mirror)
         + " log --all --format=%B 2>/dev/null | grep -qi '^co-authored-by'; then echo seen > " + quote(w.dir + "/seen") + "; fi; sleep 0.02; done ) >/dev/null 2>&1 &"
+    if name == "m14" {
+        // the publish path (phase2-push) takes the same lock: refuses while it is held, and holds it during the push
+        let origin = w.dir + "/origin.git"
+        run("git init -q --bare " + quote(origin) + " && git -C " + quote(s) + " remote add origin " + quote(origin) + " && printf 'windjammer|%s|private|next/v0.50.0\\n' " + quote(s) + " > " + quote(hr + "/repos.conf"))
+        run("printf '#!/bin/sh\\nif [ -d %s ]; then echo held > %s; fi\\nexit 0\\n' " + quote(sc + "/windjammer.ci-lock") + " " + quote(w.dir + "/held") + " > " + quote(origin + "/hooks/pre-receive") + " && chmod +x " + quote(origin + "/hooks/pre-receive"))
+        run(exec)
+        let push = "CONFIRM=yes SCRATCH=" + quote(sc) + " bash " + quote(hr + "/execute.sh") + " phase2-push windjammer > " + quote(w.dir + "/push.log") + " 2>&1"
+        run("mkdir -p " + quote(sc + "/windjammer.ci-lock"))
+        let rc1 = run(push).status
+        let nrefs1 = run("git -C " + quote(origin) + " for-each-ref | wc -l").out.trim()
+        let a = show("m14", "phase2-push refuses while the lock is held, pushes nothing, leaves the lock", 1, if rc1 != 0 && nrefs1 == "0" && run("test -d " + quote(sc + "/windjammer.ci-lock")).status == 0 { 1 } else { 0 }, "rc " + rc1.to_string() + " refs " + nrefs1)
+        run("rmdir " + quote(sc + "/windjammer.ci-lock") + "; rm -f " + quote(w.dir + "/held") + "; git -C " + quote(origin) + " for-each-ref --format='%(refname)' | while read r; do git -C " + quote(origin) + " update-ref -d $r; done")
+        let rc2 = run(push).status
+        let nrefs2 = run("git -C " + quote(origin) + " for-each-ref | wc -l").out.trim()
+        let b = show("m14", "phase2-push pushes when the lock is free", 1, if rc2 == 0 && nrefs2 != "0" { 1 } else { 0 }, "rc " + rc2.to_string() + " refs " + nrefs2 + " " + strings.trim(run("tail -3 " + quote(w.dir + "/push.log")).out))
+        let c = show("m14", "the lock was held during the push and is released after", 1, if run("test -e " + quote(w.dir + "/held")).status == 0 && run("test -e " + quote(sc + "/windjammer.ci-lock")).status != 0 { 1 } else { 0 }, "")
+        drop_world(w)
+        return a && b && c
+    }
     if name == "m12" {
         run(poll)
         let rc = run(exec).status
@@ -1496,7 +1520,7 @@ fn mirror_case(real: Cfg, name: string) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m13" || name == "a1" || name == "r2" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" {
         return gap_case(real, name)
     }
     if name == "b0" {
@@ -1682,7 +1706,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g6", "g7", "m12", "m12b", "m12c", "m13", "a1", "r2", "w5"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "w5"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
