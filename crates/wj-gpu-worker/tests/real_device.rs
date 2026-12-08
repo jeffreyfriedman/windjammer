@@ -50,8 +50,15 @@ fn bits(w: Width, x: f64) -> u64 {
 
 /// Run `k` on the device and on the CPU; every unflagged lane must agree bit for bit. Returns the flagged count.
 fn agree(d: &mut GpuDevice, k: &Kernel, what: &str) -> usize {
+    agree_with(d, k, what, false)
+}
+
+/// `agree`, optionally past the contract probe (`without_admission`): the launch geometry of a width the adapter's
+/// probe rejected can still be checked, because every lane is compared with the CPU's.
+fn agree_with(d: &mut GpuDevice, k: &Kernel, what: &str, without_admission: bool) -> usize {
     kir::validate(k, &wj_gpu_worker::caps::Caps { max_lanes: u64::MAX, max_elems: u64::MAX, ..Default::default() }).expect("valid");
-    let got = d.run(k, Instant::now() + Duration::from_secs(20)).unwrap_or_else(|e| panic!("{what}: the device failed: {e:?}"));
+    let dl = Instant::now() + Duration::from_secs(20);
+    let got = if without_admission { d.run_without_admission(k, dl) } else { d.run(k, dl) }.unwrap_or_else(|e| panic!("{what}: the device failed: {e:?}"));
     let mut want = kir::outputs(k);
     let mut s = kir::scratch();
     for l in 0..k.n {
@@ -122,12 +129,27 @@ fn widths(d: &GpuDevice, test: &str) -> Vec<Width> {
     v
 }
 
+/// A hardware adapter must pass the contract probe at f32 (and f64 when it has native 64-bit floats). A software
+/// adapter may be rejected, but only for what the probe is for: a lane that differs from the CPU's (a kernel that fails
+/// to run would be a harness fault), and the rejection must be recorded as the reason the width stays on the CPU.
+/// llvmpipe is the known case: it gives -0.0 for `-0.0 + 0.0` (IEEE 754-2019 6.3: the sum of opposite-signed zeros is
+/// +0 in every rounding direction except toward negative; the CPU's answer is +0), because LLVM may fold `x + 0` to `x`
+/// only when signed zeros are ignored. A device that does that is not bit-exact, and the probe is right to refuse it.
 #[test]
 fn the_contract_probe_admits_f32_and_native_f64() {
     let Some(d) = open("the_contract_probe_admits_f32_and_native_f64") else { return };
-    assert!(d.admitted().f32, "f32 not admitted on {}:\n{}", d.key(), d.probe_lines());
+    let mut reports = vec![("f32", d.admitted().f32, Some(&d.f32_probe))];
     if d.info().native_f64 {
-        assert!(d.admitted().f64, "native f64 present but not admitted on {}:\n{}", d.key(), d.probe_lines());
+        reports.push(("f64", d.admitted().f64, d.f64_probe.as_ref()));
+    }
+    for (name, admitted, report) in reports {
+        if admitted {
+            continue;
+        }
+        let r = report.expect("a probed width has a report");
+        assert!(d.is_software(), "{name} not admitted on the hardware adapter {}:\n{}", d.key(), d.probe_lines());
+        assert!(r.mismatches > 0 && r.errors == 0, "{name}: a software adapter may be rejected only for a result that differs from the CPU's, not an error:\n{}", d.probe_lines());
+        println!("{name}: rejected, as the contract requires, on the software adapter {}: {r}", d.key());
     }
 }
 
@@ -146,7 +168,9 @@ fn plain_kernels_match_the_cpu_bit_for_bit_and_flag_nothing() {
 fn a_launch_past_65535_workgroups_covers_every_lane() {
     let Some(mut d) = open("a_launch_past_65535_workgroups_covers_every_lane") else { return };
     let n = 65536 * 64 + 77;
-    let flagged = agree(&mut d, &mixed(Width::F32, 0, n), "2D dispatch");
+    // an adapter whose probe rejected f32 (llvmpipe) refuses `run`; the geometry is checked past the probe, lane by lane
+    let past_probe = !d.admitted().f32;
+    let flagged = agree_with(&mut d, &mixed(Width::F32, 0, n), "2D dispatch", past_probe);
     assert_eq!(flagged, 0);
 }
 
@@ -330,7 +354,9 @@ fn params_of_ten_words_read_their_last_word_on_the_device() {
 fn a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct() {
     let Some(mut d) = open("a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct") else { return };
     d.set_limits(wj_gpu::ComputeLimits { max_storage_buffers_per_shader_stage: 2, ..d_limits() });
-    for w in widths(&d, "storage_limit") {
+    // every width the adapter can lower, admitted or not: the binding limit is named whatever the probe said
+    let all: Vec<Width> = [Width::F32, Width::F64].into_iter().filter(|w| *w == Width::F32 || d.info().native_f64).collect();
+    for w in all {
         let k = mixed(w, 3, 1000);
         let dl = Instant::now() + Duration::from_secs(20);
         assert_eq!(d.run(&k, dl).unwrap_err(), wj_gpu_worker::device::DeviceError::Unsupported);
@@ -344,7 +370,7 @@ fn a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct() {
             assert_eq!(bits(w, *v), bits(w, want[1][3 + l]), "{w:?} lane {l}");
         }
     }
-    assert!(!d.fallback_reasons().is_empty());
+    assert!(d.fallback_reasons().iter().any(|r| r.contains("storage buffers, adapter allows 2")), "{:?}", d.fallback_reasons());
 }
 
 /// params wider than the uniform binding limit (fake): CPU fallback, not a pipeline error.
@@ -352,13 +378,14 @@ fn a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct() {
 fn a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path() {
     let Some(mut d) = open("a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path") else { return };
     d.set_limits(wj_gpu::ComputeLimits { max_uniform_buffer_binding_size: 16, ..d_limits() });
-    for w in widths(&d, "uniform_limit") {
+    let all: Vec<Width> = [Width::F32, Width::F64].into_iter().filter(|w| *w == Width::F32 || d.info().native_f64).collect();
+    for w in all {
         let k = mixed(w, 0, 100);
         let dl = Instant::now() + Duration::from_secs(20);
         assert_eq!(d.run(&k, dl).unwrap_err(), wj_gpu_worker::device::DeviceError::Unsupported);
         assert!(d.run_or_cpu(&k, dl).is_ok());
     }
-    assert!(d.fallback_reasons().iter().all(|r| r.contains("uniform")));
+    assert!(d.fallback_reasons().iter().any(|r| r.contains("uniform, adapter allows 16")), "{:?}", d.fallback_reasons());
 }
 
 fn d_limits() -> wj_gpu::ComputeLimits {

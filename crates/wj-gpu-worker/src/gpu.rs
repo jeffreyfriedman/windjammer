@@ -18,6 +18,8 @@ use wj_gpu::{AdapterInfo, Fault, Handle};
 const PIPELINES: usize = 64;
 /// The wait limit of a probe kernel.
 const PROBE_MS: u64 = 10_000;
+/// Fallback reasons kept per device (a long run of refused launches cannot grow the list without bound).
+const MAX_REASONS: usize = 256;
 
 /// Every adapter this machine has (software ones included), and the index `open` would pick, or why none.
 pub fn adapters() -> (Vec<AdapterInfo>, Result<usize, String>) {
@@ -97,6 +99,25 @@ impl GpuDevice {
         &self.fallbacks
     }
 
+    /// Record why a launch took the CPU (the last reason is not repeated; the list is capped, oldest first).
+    fn note(&mut self, why: String) {
+        if self.fallbacks.last() != Some(&why) && self.fallbacks.len() < MAX_REASONS {
+            self.fallbacks.push(why);
+        }
+    }
+
+    /// Why width `w` is not admitted: what its contract probe found, or that the adapter has no native f64.
+    fn not_admitted(&self, w: Width) -> String {
+        let (name, report) = match w {
+            Width::F32 => ("f32", Some(&self.f32_probe)),
+            Width::F64 => ("f64", self.f64_probe.as_ref()),
+        };
+        match report {
+            Some(r) => format!("{name} is not admitted on {}: its contract probe failed, first failure {}", key_of(&self.info), r.first.as_deref().unwrap_or("(none recorded)")),
+            None => format!("{name} is not admitted on {}: the adapter has no native 64-bit floats", key_of(&self.info)),
+        }
+    }
+
     /// Why this lowered kernel cannot be bound on this adapter, or `None`: too many storage buffers, or a `params`
     /// uniform past the uniform binding size.
     fn bind_refusal(&self, l: &lower::Lowered) -> Option<String> {
@@ -111,10 +132,11 @@ impl GpuDevice {
         None
     }
 
-    /// Run on the device; when the kernel cannot run there (a recorded fallback reason, or any other refusal) compute it
-    /// on the CPU with the reference semantics. Never panics and never errors for a lane that can run on the CPU.
+    /// Run on the device; when the kernel cannot run there (a width the probe did not admit, a binding limit, or any
+    /// other refusal: each leaves a recorded reason) compute it on the CPU with the reference semantics. Never panics and
+    /// never errors for a lane that can run on the CPU.
     pub fn run_or_cpu(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
-        match self.launch(k, deadline) {
+        match self.run(k, deadline) {
             Err(DeviceError::Unsupported) => crate::fake::FakeDevice::new(self.admitted, crate::fake::Fault::None).run(k, deadline),
             r => r,
         }
@@ -169,18 +191,30 @@ impl GpuDevice {
         Ok(p)
     }
 
-    /// Run a kernel `kir::validate` accepts, whatever the admitted widths (the probe runs through here).
-    fn launch(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
+    /// Validate, lower and check the binding limits of a kernel. `Unsupported` leaves a recorded reason when the cause
+    /// is a limit.
+    fn prepare(&mut self, k: &Kernel) -> Result<lower::Lowered, DeviceError> {
         if k.width == Width::F64 && !self.info.native_f64 {
+            self.note(self.not_admitted(Width::F64));
             return Err(DeviceError::Unsupported);
         }
         let unlimited = Caps { max_ops: usize::MAX, max_bufs: usize::MAX, max_unis: usize::MAX, max_lanes: u64::MAX, max_elems: u64::MAX, ..Caps::default() };
         let tys = kir::validate(k, &unlimited).map_err(|_| DeviceError::Unsupported)?;
         let l = lower::lower(k, &tys).ok_or(DeviceError::OutOfMemory)?;
         if let Some(why) = self.bind_refusal(&l) {
-            self.fallbacks.push(why);
+            self.note(why);
             return Err(DeviceError::Unsupported);
         }
+        Ok(l)
+    }
+
+    /// Run a kernel `kir::validate` accepts, whatever the admitted widths (the probe runs through here).
+    fn launch(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
+        let l = self.prepare(k)?;
+        self.execute(k, &l, deadline)
+    }
+
+    fn execute(&mut self, k: &Kernel, l: &lower::Lowered, deadline: Instant) -> Result<Output, DeviceError> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(DeviceError::Timeout);
@@ -189,7 +223,7 @@ impl GpuDevice {
         let p = self.pipeline(&l.wgsl)?;
         let flags = vec![0u32; k.n as usize];
         let mut made: Vec<Handle> = Vec::new();
-        let r = self.dispatch(p, &l, &flags, &mut made);
+        let r = self.dispatch(p, l, &flags, &mut made);
         for h in made {
             let _ = self.rt.release(h);
         }
@@ -197,7 +231,14 @@ impl GpuDevice {
         if Instant::now() > deadline {
             return Err(DeviceError::Timeout);
         }
-        Ok(lower::unpack(k, &l, &out, &fl))
+        Ok(lower::unpack(k, l, &out, &fl))
+    }
+
+    /// Test hook: run on the device whatever the contract probe said about the width (so the launch geometry, e.g. a
+    /// dispatch past 65535 workgroups, is exercised on an adapter whose probe rejects it, such as a software one with
+    /// non-IEEE signed zeros). The answer is not verified: the caller compares it with the CPU's.
+    pub fn run_without_admission(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
+        self.launch(k, deadline)
     }
 
     fn dispatch(&mut self, p: Handle, l: &lower::Lowered, flags: &[u32], made: &mut Vec<Handle>) -> Result<(Vec<u32>, Vec<u32>), DeviceError> {
@@ -237,10 +278,14 @@ impl Device for GpuDevice {
     }
 
     fn run(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
+        // the binding limits first: a kernel past them is refused for that reason whatever the probe said
+        let l = self.prepare(k)?;
         if !self.admitted.admits(k.width) {
+            let why = self.not_admitted(k.width);
+            self.note(why);
             return Err(DeviceError::Unsupported);
         }
-        self.launch(k, deadline)
+        self.execute(k, &l, deadline)
     }
 }
 
@@ -280,6 +325,47 @@ mod tests {
         assert_eq!(d.launch(&k, dl).unwrap_err(), DeviceError::Unsupported);
         assert!(d.fallback_reasons().last().expect("a reason").contains("48-byte uniform, adapter allows 32"), "{:?}", d.fallback_reasons());
         assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
+    }
+
+    /// The fake runtime runs no real shader, so its probe fails and no width is admitted: the situation of an adapter
+    /// whose probe rejects it (llvmpipe: signed zeros). `run` must still say why, and the limit comes first.
+    #[test]
+    fn a_declined_run_names_the_binding_limit_even_when_the_width_is_not_admitted() {
+        let mut d = fake_device();
+        assert!(!d.admitted().f32, "the fake runtime must not pass the probe: {}", d.probe_lines());
+        d.set_limits(ComputeLimits { max_storage_buffers_per_shader_stage: 2, ..ComputeLimits::default() });
+        let k = lower::tests::ten_word_params();
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.run(&k, dl).unwrap_err(), DeviceError::Unsupported);
+        assert!(d.fallback_reasons().iter().any(|r| r.contains("3 storage buffers, adapter allows 2")), "{:?}", d.fallback_reasons());
+        assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
+    }
+
+    #[test]
+    fn a_width_the_probe_rejected_stays_on_the_cpu_with_the_probe_failure_as_the_reason() {
+        let mut d = fake_device();
+        let k = lower::tests::ten_word_params();
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.run(&k, dl).unwrap_err(), DeviceError::Unsupported);
+        let first = d.f32_probe.first.clone().expect("the fake runtime fails its probe");
+        let why = d.fallback_reasons().last().expect("a reason").clone();
+        assert!(why.contains("f32 is not admitted") && why.contains("contract probe failed") && why.contains(&first), "{why}");
+        // the CPU answers, and the device was not asked to run an unverified width
+        let before = d.fallback_reasons().len();
+        assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
+        assert!(d.fallback_reasons().len() <= before + 1);
+    }
+
+    #[test]
+    fn the_reason_list_does_not_repeat_itself_or_grow_without_bound() {
+        let mut d = fake_device();
+        d.note("x".into());
+        d.note("x".into());
+        assert_eq!(d.fallback_reasons().iter().filter(|r| *r == "x").count(), 1);
+        for i in 0..2 * MAX_REASONS {
+            d.note(format!("r{i}"));
+        }
+        assert_eq!(d.fallback_reasons().len(), MAX_REASONS);
     }
 
     #[test]

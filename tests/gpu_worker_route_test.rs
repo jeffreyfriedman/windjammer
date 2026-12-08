@@ -127,12 +127,21 @@ fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
             }
         };
         let a = d.admitted();
-        assert!(a.f32, "f32 not admitted on {}:\n{}", d.key(), d.probe_lines());
-        if f64 && !a.f64 {
-            assert!(!d.info().native_f64, "native f64 not admitted on {}:\n{}", d.key(), d.probe_lines());
+        let (admitted, probe) = if f64 { (a.f64, d.f64_probe.clone()) } else { (a.f32, Some(d.f32_probe.clone())) };
+        if f64 && !a.f64 && !d.info().native_f64 {
             println!("SKIPPED: {name}: the adapter has no native 64-bit floats (f64 stays on the CPU by design)");
             continue;
         }
+        if !admitted && d.is_software() {
+            // a software adapter that fails the contract probe (llvmpipe gives -0.0 for -0.0 + 0.0, which IEEE 754 makes
+            // +0) is refused by design: the loop stays on the CPU, says why, and the output is the CPU's
+            let p = probe.expect("a probed width has a report");
+            assert!(p.mismatches > 0 && p.errors == 0, "{name}: the probe failed other than by a differing lane:\n{}", d.probe_lines());
+            println!("{name}: {}: rejected by the contract probe, the loop stays on the CPU", d.adapter_line());
+            same_output_on(name, Box::new(d), Caps::default(), &["did not pass the contract probe"]);
+            continue;
+        }
+        assert!(admitted, "{} not admitted on {}:\n{}", if f64 { "f64" } else { "f32" }, d.key(), d.probe_lines());
         let key = d.key();
         println!("{name}: {}", d.adapter_line());
         let r = same_output_on(name, Box::new(d), Caps::default(), &["compared in full with the CPU", "committed"]);

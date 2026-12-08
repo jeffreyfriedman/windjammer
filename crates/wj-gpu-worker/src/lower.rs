@@ -25,6 +25,9 @@ use std::fmt::Write as _;
 
 /// Lanes per workgroup.
 pub const WG: u32 = 64;
+/// The most workgroups one dispatch dimension may have: WebGPU's default `maxComputeWorkgroupsPerDimension` (65535),
+/// which every conforming adapter offers. Launches past it are tiled over y, never refused.
+pub const MAX_GROUPS_PER_DIM: u32 = 65535;
 /// Header words of `params`: lo (2), n, the row stride of a 2D dispatch.
 const HDR: usize = 4;
 
@@ -62,13 +65,19 @@ fn push_i(v: &mut Vec<u32>, x: i64) {
     v.extend([x as u32, (x as u64 >> 32) as u32]);
 }
 
+/// The dispatch for `n` lanes: workgroups in x and y, each within `MAX_GROUPS_PER_DIM`, together covering every lane
+/// (`gx * WG` is the row stride the shader's lane index uses). Even `u32::MAX` lanes (67 108 864 groups) fit.
+pub fn tile(n: u32) -> (u32, u32) {
+    let total = n.div_ceil(WG);
+    if total <= MAX_GROUPS_PER_DIM { (total, 1) } else { (MAX_GROUPS_PER_DIM, total.div_ceil(MAX_GROUPS_PER_DIM)) }
+}
+
 /// Pack and lower a kernel `kir::validate` accepted (`tys` is its answer). `None`: too big for 32-bit word indices.
 pub fn lower(k: &Kernel, tys: &[Ty]) -> Option<Lowered> {
     let w = k.width;
     let mut params = Vec::with_capacity(HDR + 4 * k.bufs.len() + 2 * k.unis.len());
     push_i(&mut params, k.lo);
-    let gx_total = k.n.div_ceil(WG);
-    let (gx, gy) = if gx_total <= 65535 { (gx_total, 1) } else { (65535, gx_total.div_ceil(65535)) };
+    let (gx, gy) = tile(k.n);
     params.extend([k.n, gx * WG]);
     let (mut inp, mut out, mut written) = (Vec::new(), Vec::new(), Vec::new());
     let (lo, n) = (k.lo as usize, k.n as usize);
@@ -560,6 +569,18 @@ pub(crate) mod tests {
         let o = unpack(&k, &l, &l.out, &[0, 1, 0, 0, 0, 0, 0]);
         assert_eq!(o.outs, vec![(0..7).map(|i| -(i as f64)).collect::<Vec<_>>()]);
         assert_eq!(o.flags, vec![1]);
+    }
+
+    #[test]
+    fn every_lane_count_tiles_within_the_per_dimension_limit_and_is_covered() {
+        for n in [0u32, 1, 63, 64, 65, 65535 * WG - 1, 65535 * WG, 65535 * WG + 1, 65536 * WG, 65536 * WG + 77, 1 << 30, u32::MAX - 1, u32::MAX] {
+            let (gx, gy) = tile(n);
+            assert!(gx <= MAX_GROUPS_PER_DIM && gy <= MAX_GROUPS_PER_DIM, "n={n}: {gx} x {gy}");
+            assert!(n == 0 || gx >= 1 && gy >= 1, "n={n}");
+            assert!(gx as u64 * gy as u64 * WG as u64 >= n as u64, "n={n}: {gx} x {gy} covers too few lanes");
+            // no whole spare row: the last row holds at least one needed group
+            assert!(n == 0 || gx as u64 * (gy as u64 - 1) * (WG as u64) < n as u64, "n={n}: a spare row");
+        }
     }
 
     #[test]

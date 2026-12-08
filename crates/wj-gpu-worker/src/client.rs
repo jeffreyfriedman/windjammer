@@ -16,7 +16,9 @@ pub enum Absent {
     NoSpool,
     /// Nobody listens on the bell.
     NoWorker,
-    /// The status file is missing or speaks another protocol version.
+    /// The status file is present but unreadable or speaks another protocol version. (A missing status file is
+    /// `NoWorker`: the worker writes it after it starts listening and removes it when it stops, so with no status
+    /// there is no serving worker, whoever still holds the bell open.)
     BadStatus,
     /// The spool exists but this client cannot set up its own bell.
     NoRing,
@@ -27,7 +29,7 @@ impl Absent {
         match self {
             Absent::NoSpool => "no spool",
             Absent::NoWorker => "no worker listening",
-            Absent::BadStatus => "the worker's status is missing or of another version",
+            Absent::BadStatus => "the worker's status is unreadable or of another version",
             Absent::NoRing => "the client bell could not be made",
         }
     }
@@ -85,6 +87,13 @@ fn client_id() -> String {
     format!("p{}n{:x}k{}", std::process::id(), nanos, k)
 }
 
+/// Why the status file could not be read: not there means no worker is serving (it is written once the worker listens and
+/// removed as it stops, so a bell some other process still holds open, such as a child forked while the worker ran,
+/// must not turn a stopped worker into a bad one); anything else is a bad status.
+fn status_absent(e: std::io::Error) -> Absent {
+    if e.kind() == std::io::ErrorKind::NotFound { Absent::NoWorker } else { Absent::BadStatus }
+}
+
 /// The serving worker's status, read without connecting (no ring FIFO is made, nothing is written): for a report
 /// line such as `wj doctor`'s.
 pub fn peek_status(root: &Path) -> Result<Status, Absent> {
@@ -92,7 +101,7 @@ pub fn peek_status(root: &Path) -> Result<Status, Absent> {
     if !spool::alive(&dir, BELL) {
         return Err(Absent::NoWorker);
     }
-    let b = spool::read_small(&dir, STATUS, 4096).map_err(|_| Absent::BadStatus)?;
+    let b = spool::read_small(&dir, STATUS, 4096).map_err(status_absent)?;
     parse_status(&String::from_utf8_lossy(&b)).ok_or(Absent::BadStatus)
 }
 
@@ -102,7 +111,7 @@ pub fn connect(root: &Path) -> Result<Client, Absent> {
     if !spool::alive(&dir, BELL) {
         return Err(Absent::NoWorker);
     }
-    let text = std::fs::read_to_string(root.join(STATUS)).map_err(|_| Absent::BadStatus)?;
+    let text = std::fs::read_to_string(root.join(STATUS)).map_err(status_absent)?;
     let status = parse_status(&text).ok_or(Absent::BadStatus)?;
     let sub = |n: &str| spool::open_subdir(&dir, n).map_err(|_| Absent::NoSpool);
     let (inq, out, ring) = (sub(IN)?, sub(OUT)?, sub(RING)?);

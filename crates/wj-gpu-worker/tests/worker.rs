@@ -88,6 +88,35 @@ fn no_worker_is_reported_at_connect_without_waiting() {
     assert!(t.elapsed() < Duration::from_secs(5));
 }
 
+/// The end state of the intermittent failure, made deterministic. Another thread of the test binary starts a program
+/// (`every_command_refuses_a_dyld_variable`) while a worker is up; between fork and exec the child holds a copy of the
+/// worker's bell descriptor, so after the worker stops somebody still listens on the bell while the status file is
+/// already gone. That is not a bad worker: nobody is serving.
+#[test]
+fn a_bell_held_open_by_a_stranger_after_the_worker_stopped_is_still_no_worker() {
+    let root = spool("held");
+    let w = start(&root, Fault::None, BOTH, Caps::default());
+    let dir = wj_gpu_worker::spool::open_dir(&root).unwrap();
+    let stranger = wj_gpu_worker::spool::listen(&dir, "bell").unwrap(); // what a forked child holds
+    drop(w);
+    assert!(wj_gpu_worker::spool::alive(&dir, "bell"), "the stranger keeps the bell open");
+    assert!(!root.join("status").exists());
+    assert_eq!(client::connect(&root).err(), Some(Absent::NoWorker));
+    assert_eq!(client::peek_status(&root).err(), Some(Absent::NoWorker));
+    drop(stranger);
+}
+
+/// A status file that is there but of another protocol version stays a bad status (not "no worker").
+#[test]
+fn a_status_of_another_version_is_a_bad_status() {
+    let root = spool("badstatus");
+    let w = start(&root, Fault::None, BOTH, Caps::default());
+    std::fs::write(root.join("status"), "version=0\n").unwrap();
+    assert_eq!(client::connect(&root).err(), Some(Absent::BadStatus));
+    assert_eq!(client::peek_status(&root).err(), Some(Absent::BadStatus));
+    drop(w);
+}
+
 #[test]
 fn a_second_worker_on_the_same_spool_stands_down() {
     let root = spool("two");
