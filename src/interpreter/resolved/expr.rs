@@ -431,7 +431,13 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if cx.is_boxed(slot) {
             return None;
         }
-        let cs: Vec<Code> = arg_exprs().map(|e| Some(expr_arg(cx, e)?.code())).collect::<Option<_>>()?;
+        // `edit place` through a closure or function value: the callee gets the place, as a named call does
+        let cs: Vec<Code> = arg_exprs()
+            .map(|e| match e {
+                Expression::Unary { op: UnaryOp::MutRef, operand, .. } if Interpreter::is_place_expr(operand) => super::place::arg(cx, operand),
+                _ => Some(expr_arg(cx, e)?.code()),
+            })
+            .collect::<Option<_>>()?;
         return Some(X::V(Box::new(move |it, b| {
             it.mark(loc);
             let f = it.rstack[b + slot].clone();

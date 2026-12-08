@@ -37,7 +37,8 @@ impl Parser {
     /// Parse a marked argument: the marker, then the place (any expression; `wj check` requires a place).
     pub(in crate::parser) fn parse_edit_argument(&mut self) -> Result<&'static Expression<'static>, String> {
         let location = self.current_location();
-        if let Some(l) = &location {
+        // a speculative parse may read the same argument twice
+        if let Some(l) = location.as_ref().filter(|l| !self.edit_markers.contains(&(l.line, l.column))) {
             self.edit_markers.push((l.line, l.column));
         }
         // the marked argument's span runs from the marker (span_log.rs)
@@ -73,6 +74,26 @@ impl Parser {
                 self.pos_desc()
             )),
         }
+    }
+
+    /// A parameter of a function type: `fn(edit Vec<int>)` is a function that changes its caller's vector. The
+    /// marker is carried as the lent-for-change type every engine already reads (`&mut T`), so a function value
+    /// matches its type exactly. `fn(edit)` stays a parameter of a type named `edit`.
+    pub(in crate::parser) fn parse_function_type_param(&mut self) -> Result<Type, String> {
+        if self.edit_followed_by(|t| !matches!(t, Token::Comma | Token::RParen | Token::Colon | Token::Lt | Token::ColonColon)) {
+            self.advance();
+            return Ok(Type::MutableReference(Box::new(self.parse_type()?)));
+        }
+        self.parse_type()
+    }
+
+    /// `edit` marks this closure parameter: `|edit v: Vec<int>| v.push(2)`, `|edit v| ..`.
+    pub(in crate::parser) fn take_edit_closure_marker(&mut self) -> bool {
+        let marked = self.edit_followed_by(|t| matches!(t, Token::Ident(_)));
+        if marked {
+            self.advance();
+        }
+        marked
     }
 
     /// Marker positions (line, column) of the `edit` arguments of this parse, for `wj check`.
