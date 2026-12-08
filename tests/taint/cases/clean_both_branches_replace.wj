@@ -9,6 +9,6 @@ fn main() {
     } else {
         command = "pwd"
     }
-    let out = process::run(command)
+    let out = process::run_with_args(command, [])
     println("${out}")
 }

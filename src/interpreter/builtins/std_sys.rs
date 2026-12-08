@@ -344,15 +344,6 @@ fn register_fs(r: &mut Registry) {
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
     r.type_name("ProcessCommand");
-    r.func("process::run", |it, a| {
-        // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-        let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(arg_str(&a, 0, "run")?.as_str());
-        Ok(match exec(it, &prog, &argv, None) {
-            Ok((0, out, _)) => Value::ok(Value::str(out)),
-            Ok((_, _, err)) => Value::err(Value::str(err)),
-            Err(e) => Value::err(Value::str(e)),
-        })
-    });
     r.func("process::run_with_args", |it, a| {
         let args = string_items(it, arg(&a, 1, "run_with_args")?)?;
         Ok(run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, None))

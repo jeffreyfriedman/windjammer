@@ -54,7 +54,7 @@ fn files_of(c: Corpus) -> Vec<string> {
 fn read(path: string) -> string {
     match fs.read_to_string(path) {
         Ok(t) => t,
-        Err(_) => process.run("cat '" + path + "'") ?? "",
+        Err(_) => shell("cat '" + path + "'", ""),
     }
 }
 
@@ -502,5 +502,13 @@ fn main() {
         }
         fs.write(hits_file, body) ?? ()
         println("wrote ${hits_file}")
+    }
+}
+
+/// Run a shell command line (`sh -c`) and return its standard output, or `fallback` when it cannot start or fails.
+fn shell(cmd: string, fallback: string) -> string {
+    match process::run_with_args("sh", ["-c", cmd]) {
+        Ok(o) => if o.status == 0 { o.stdout } else { fallback },
+        Err(_) => fallback,
     }
 }

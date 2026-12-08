@@ -51,7 +51,7 @@ fn test_all_modules_exist_and_work() {
     assert_eq!(math::sqrt(4.0), 2.0);
 
     // std::process
-    let _ = process::run("echo", &[String::from("test")]);
+    let _ = process::run_with_args("echo", &[String::from("test")]);
 
     // std::random
     use rand::Rng;

@@ -177,7 +177,10 @@ impl Process {
         Process(narrow(&self.0, EffectKind::Process, &programs))
     }
     pub fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
-        through(&self.0, EffectKind::Process, Some(program), || process::run(program, args))
+        through(&self.0, EffectKind::Process, Some(program), || {
+            let out = process::run_with_args(program, args)?;
+            if out.status == 0 { Ok(out.stdout) } else { Err(out.stderr) }
+        })
     }
 }
 

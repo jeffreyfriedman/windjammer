@@ -1155,8 +1155,10 @@ impl Interpreter {
         }
         if let Value::Enum(e) = &recv {
             // builtin enums (`http::HttpError`) keep their methods in the native table
-            if let Some(f) = self.builtins.native_method(&e.ty, method) {
-                return f(self, &recv, args);
+            if e.ty.is_builtin() {
+                if let Some(f) = self.builtins.native_method(&e.ty, method) {
+                    return f(self, &recv, args);
+                }
             }
         }
         let kind = Kind::of(&recv);

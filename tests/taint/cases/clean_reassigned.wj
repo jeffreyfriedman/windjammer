@@ -5,6 +5,6 @@ use std::process
 fn main() {
     let mut command = fs::read_to_string("cmd.txt").unwrap_or("")
     command = "ls"
-    let out = process::run(command)
+    let out = process::run_with_args(command, [])
     println("${out}")
 }

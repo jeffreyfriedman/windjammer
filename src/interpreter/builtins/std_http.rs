@@ -121,6 +121,9 @@ impl From<&str> for HttpErr {
     }
 }
 
+/// Statuses worth asking again for: too many requests, bad gateway, unavailable, gateway timeout.
+const RETRYABLE_STATUS: [i128; 4] = [429, 502, 503, 504];
+
 /// The variants of `HttpError`, in declaration order (index = the `idx` of the enum value).
 const HTTP_ERROR_VARIANTS: [&str; 5] = ["Timeout", "Cancelled", "Connect", "Status", "Other"];
 
@@ -133,13 +136,14 @@ impl HttpErr {
             HttpErr::Status(code) => (3, Payload::Tuple(vec![Value::Int(*code as i128, IntTy::U16)])),
             HttpErr::Other(why) => (4, Payload::Tuple(vec![Value::str(why.clone())])),
         };
-        Value::enum_val("HttpError", HTTP_ERROR_VARIANTS[idx as usize], idx, payload)
+        Value::std_enum("HttpError", HTTP_ERROR_VARIANTS[idx as usize], idx, payload)
     }
 }
 
 /// `{}` of an `HttpError` value, as the compiled runtime's `Display`; `None` for any other enum.
 pub(crate) fn http_error_display(e: &EnumVal) -> Option<String> {
-    if &*e.ty != "HttpError" {
+    // the builtin's identity is its static name: a program's own `enum HttpError` is a different type
+    if !e.ty.is_builtin() || &*e.ty != "HttpError" {
         return None;
     }
     let text = |p: &Payload| match p {
@@ -349,10 +353,18 @@ pub fn register(r: &mut Registry) {
     r.add_const("HttpError::Timeout".to_string(), HttpErr::Timeout.to_value());
     r.add_const("HttpError::Cancelled".to_string(), HttpErr::Cancelled.to_value());
     r.func("HttpError::Connect", |_, a| Ok(HttpErr::Connect(arg_str(&a, 0, "Connect")?.to_string()).to_value()));
-    r.func("HttpError::Status", |_, a| Ok(HttpErr::Status(arg_int(&a, 0, "Status")? as u16).to_value()));
+    r.func("HttpError::Status", |_, a| {
+        let code = arg_int(&a, 0, "Status")?;
+        let code = u16::try_from(code).map_err(|_| semantic(format!("HttpError::Status({code}): a status code is 0 to 65535")))?;
+        Ok(HttpErr::Status(code).to_value())
+    });
     r.func("HttpError::Other", |_, a| Ok(HttpErr::Other(arg_str(&a, 0, "Other")?.to_string()).to_value()));
     r.native("HttpError", "is_retryable", |_, v, _| match v {
-        Value::Enum(e) => Ok(Value::Bool(matches!(&*e.variant, "Timeout" | "Connect"))),
+        Value::Enum(e) => Ok(Value::Bool(match &*e.variant {
+            "Timeout" | "Connect" => true,
+            "Status" => matches!(&e.payload, Payload::Tuple(p) if matches!(p.first(), Some(Value::Int(n, _)) if RETRYABLE_STATUS.contains(n))),
+            _ => false,
+        })),
         _ => Err(semantic("expected an HttpError")),
     });
     // `request` is a sink (net.connect on the url, argument 1); `send` asks the gate again, as the compiled runtime does

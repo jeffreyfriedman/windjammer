@@ -40,27 +40,6 @@ pub fn command(program: string, args: Vec<string>) -> ProcessCommand {
     ProcessCommand {}
 }
 
-/// Execute a command line and return its standard output.
-/// A plain command runs directly; shell syntax runs through `sh -c`.
-/// A non-zero exit is `Err(stderr)`: use `run_with_args` when the status or both streams matter.
-pub fn run(command_line: string) -> Result<string, string> {
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command_line)
-        .output();
-
-    match output {
-        Ok(out) => {
-            if out.status.success() {
-                Ok(String::from_utf8_lossy(&out.stdout))
-            } else {
-                Err(String::from_utf8_lossy(&out.stderr))
-            }
-        }
-        Err(e) => Err("${e}")
-    }
-}
-
 /// Execute a program with arguments (no shell) in the program's working directory.
 /// Returns the exit status, stdout and stderr in every case where the program started;
 /// only a failure to start it is an `Err`. The child starts in the current directory (see `command`);

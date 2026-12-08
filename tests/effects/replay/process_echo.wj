@@ -1,8 +1,8 @@
 // allow: process=echo
 use std::process
 fn main() {
-    match process::run("echo replayed") {
-        Ok(out) => println("ok: ${out.trim()}"),
+    match process::run_with_args("echo", ["replayed"]) {
+        Ok(out) => println("ok: ${out.stdout.trim()}"),
         Err(e) => println("failed: ${e}"),
     }
 }

@@ -51,17 +51,6 @@ impl ProcessCommand {
     }
 }
 
-/// Run a program and return its standard output; a child that exits non-zero is an `Err` carrying its standard
-/// error. Use `run_with_args` or `command` when the exit status or both streams matter.
-pub fn run(program: &str, args: &[String]) -> Result<String, String> {
-    let out = command(program, args).run()?;
-    if out.status == 0 {
-        Ok(out.stdout)
-    } else {
-        Err(out.stderr)
-    }
-}
-
 /// Run a program with arguments (no shell) and capture its status, stdout and stderr.
 pub fn run_with_args(program: &str, args: &[String]) -> Result<ProcessOutput, String> {
     command(program, args).run()

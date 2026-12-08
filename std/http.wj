@@ -68,11 +68,14 @@ pub enum HttpError {
 }
 
 impl HttpError {
-    /// True when asking again can succeed: a timeout or a failed connection.
+    /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or briefly
+    /// away (status 429, 502, 503 or 504, the usual convention). A cancelled request was stopped on purpose,
+    /// and other statuses (404, 500, ...) answer the same way again, so they are not retried.
     pub fn is_retryable(self) -> bool {
         match self {
             HttpError::Timeout => true,
             HttpError::Connect(_) => true,
+            HttpError::Status(code) => code == 429 || code == 502 || code == 503 || code == 504,
             _ => false,
         }
     }

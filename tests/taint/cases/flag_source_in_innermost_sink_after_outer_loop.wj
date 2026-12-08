@@ -17,7 +17,7 @@ fn main() {
             }
         }
     }
-    let out = process::run(last) //~ WJ0173
+    let out = process::run_with_args(last, []) //~ WJ0173
 //~@24+3 ERROR WJ0173 data from file contents
     println("${out}")
 }

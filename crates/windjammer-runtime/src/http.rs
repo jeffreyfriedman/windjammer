@@ -119,10 +119,15 @@ pub enum HttpError {
 }
 
 impl HttpError {
-    /// True when asking again can succeed: a timeout or a failed connection. A cancelled request was stopped
-    /// on purpose and is not retried.
+    /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or
+    /// briefly away (status 429, 502, 503 or 504, the usual convention). A cancelled request was stopped on
+    /// purpose, and other statuses (404, 500, ...) answer the same way again, so they are not retried.
     pub fn is_retryable(&self) -> bool {
-        matches!(self, HttpError::Timeout | HttpError::Connect(_))
+        match self {
+            HttpError::Timeout | HttpError::Connect(_) => true,
+            HttpError::Status(code) => matches!(code, 429 | 502 | 503 | 504),
+            HttpError::Cancelled | HttpError::Other(_) => false,
+        }
     }
 }
 
@@ -145,7 +150,10 @@ impl From<reqwest::Error> for HttpError {
         if e.is_timeout() {
             return HttpError::Timeout;
         }
-        // reqwest has no `is_canceled`: hyper's own error is in the source chain
+        // reqwest exposes no typed predicate for a cancelled request (`is_timeout`, `is_connect`, `is_status`,
+        // `is_body`, `is_decode`, `is_redirect`, `is_builder` and `is_request` are all there is), and hyper's
+        // `Error::is_canceled` sits behind a type reqwest does not re-export. The one place the cancellation is
+        // recorded is hyper's message ("operation was canceled") in the source chain, so that is what we read.
         let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&e);
         while let Some(err) = source {
             if err.to_string().contains("canceled") {
@@ -980,6 +988,38 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retryable_errors_are_timeouts_connects_and_busy_server_statuses() {
+        assert!(HttpError::Timeout.is_retryable());
+        assert!(HttpError::Connect("refused".into()).is_retryable());
+        for code in [429, 502, 503, 504] {
+            assert!(HttpError::Status(code).is_retryable(), "{code}");
+        }
+        for code in [400, 401, 404, 500, 501] {
+            assert!(!HttpError::Status(code).is_retryable(), "{code}");
+        }
+        assert!(!HttpError::Cancelled.is_retryable());
+        assert!(!HttpError::Other("bad".into()).is_retryable());
+    }
+
+    #[test]
+    fn error_for_status_passes_2xx_and_names_every_other_status() {
+        let reply = |status| Response { status, body: Vec::new(), headers: HashMap::new() };
+        assert!(reply(200).error_for_status().is_ok());
+        assert!(reply(204).error_for_status().is_ok());
+        assert!(matches!(reply(404).error_for_status(), Err(HttpError::Status(404))));
+        assert!(matches!(reply(503).error_for_status(), Err(HttpError::Status(503))));
+    }
+
+    #[test]
+    fn http_error_text_is_the_contract_both_engines_share() {
+        assert_eq!(HttpError::Timeout.to_string(), "timed out");
+        assert_eq!(HttpError::Cancelled.to_string(), "request cancelled");
+        assert_eq!(HttpError::Connect("refused".into()).to_string(), "connection failed: refused");
+        assert_eq!(HttpError::Status(404).to_string(), "HTTP status 404");
+        assert_eq!(HttpError::Other("boom".into()).to_string(), "boom");
+    }
 
     #[test]
     fn http_method_from_str_is_case_insensitive() {
