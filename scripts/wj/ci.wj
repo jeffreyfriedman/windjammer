@@ -1,0 +1,1804 @@
+// ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
+//
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH]
+//        take a lane, make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
+//        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
+//   ci.sh status ID           queued | in_progress | completed + conclusion + per-shard states
+//   ci.sh wait ID [--timeout 6h] [--poll 60]      exit 0 completed, 3 timeout   (run it in the background)
+//   ci.sh fetch ID            download the run by head sha, judge it (G2, G3), write ~/.wj-ci/results/ID/result.json
+//   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
+//   ci.sh list                tickets, lanes and last results
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused
+//
+// Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
+// coverage hole, 13 run not found, 14 lane busy.
+//
+// Locations come from the environment, never from the clone path: WJ_CI_ROOT (the checkout holding the workflow and scripts/ci,
+// set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
+// history-rewrite directory; default: private-docs next to the main checkout) and WJ_CI_SCRATCH (the scrub mirror directory;
+// the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
+// printed push / delete line must equal the canonical allow-rule line (HOME's histscrub mirror) or ci.sh exits 10.
+// execute.sh owns the mirror lock $SCRATCH/windjammer.ci-lock; ci.sh refuses (14) while it exists and never takes it.
+// Everything that touches files or git runs through `sh`, so the grants of scripts/wj/wj.toml are enough.
+use std::env
+use std::process
+use std::strings
+use wj_proc::sh
+use wj_proc::quote
+use wj_json_doc::Json
+use wj_json_doc::parse
+use wj_json_doc::get
+use wj_json_doc::as_str
+use wj_json_doc::as_i64
+use wj_json_doc::items
+use wj_json_doc::object
+use wj_json_doc::with
+use wj_json_doc::from_str
+use wj_json_doc::dumps
+
+const PUBLIC_URL: string = "https://github.com/jeffreyfriedman/windjammer"
+const PUBLIC_SLUG: string = "jeffreyfriedman/windjammer"
+const ZERO_SHA: string = "0000000000000000000000000000000000000000"
+
+struct Cfg {
+    root: string,
+    home: string,
+    scratch: string,
+    mirror: string,
+    verify: string,
+    map: string,
+    patterns: string,
+    rewrite: string,
+    slug: string,
+    push_url: string,
+    remote: string,
+    gh: string,
+    base_ref: string,
+    selftest: bool,
+}
+
+// a gate verdict: code 0 = pass
+struct Gate {
+    code: int,
+    msg: string,
+}
+
+fn pass() -> Gate {
+    Gate { code: 0, msg: "" }
+}
+
+fn refuse(code: int, msg: string) -> Gate {
+    Gate { code: code, msg: msg }
+}
+
+// ---- shell helpers -------------------------------------------------------------------------------------------------
+
+struct Out {
+    status: int,
+    out: string,
+    err: string,
+}
+
+fn run(cmd: string) -> Out {
+    match sh(cmd) {
+        Ok(o) => Out { status: o.status, out: o.stdout, err: o.stderr },
+        Err(e) => Out { status: 127, out: "", err: e },
+    }
+}
+
+fn run_in(dir: string, cmd: string) -> Out {
+    run("cd " + quote(dir) + " && " + cmd)
+}
+
+fn out_of(cmd: string) -> string {
+    strings.trim(run(cmd).out)
+}
+
+fn git_in(dir: string, args: string) -> Out {
+    run("git -C " + quote(dir) + " " + args)
+}
+
+fn getenv_or(key: string, default: string) -> string {
+    let v = env.get_or(key, "")
+    if v == "" {
+        default
+    } else {
+        v
+    }
+}
+
+fn say(msg: string) {
+    println(msg)
+}
+
+fn flag(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 0
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i += 1
+    }
+    default
+}
+
+fn has_flag(args: Vec<string>, name: string) -> bool {
+    for a in args {
+        if a == name {
+            return true
+        }
+    }
+    false
+}
+
+fn is_hex(s: string) -> bool {
+    if s.len() == 0 {
+        return false
+    }
+    for c in strings.chars(s) {
+        let ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+fn is_sha40(s: string) -> bool {
+    s.len() == 40 && is_hex(s)
+}
+
+// ---- configuration -------------------------------------------------------------------------------------------------
+
+fn cfg_from_env() -> Cfg {
+    let home = env.get_or("HOME", "")
+    let root = getenv_or("WJ_CI_ROOT", out_of("git rev-parse --show-toplevel 2>/dev/null"))
+    let scratch = getenv_or("WJ_CI_SCRATCH", home + "/Library/Caches/windjammer/histscrub")
+    let mut rewrite = env.get_or("WJ_CI_REWRITE", "")
+    if rewrite == "" {
+        // private-docs sits next to the main checkout: <main>/../private-docs (the main checkout is the parent of the git common dir)
+        let common = out_of("git -C " + quote(root) + " rev-parse --path-format=absolute --git-common-dir 2>/dev/null")
+        if common != "" {
+            rewrite = out_of("dirname \"$(dirname " + quote(common) + ")\"") + "/private-docs/history-rewrite"
+        }
+    }
+    let map_dir = scratch + "/backup-pre-rewrite/windjammer.filter-repo-maps"
+    Cfg {
+        root: root,
+        home: getenv_or("WJ_CI_HOME", home + "/.wj-ci"),
+        scratch: scratch,
+        mirror: scratch + "/windjammer.git",
+        verify: scratch + "/windjammer.verify",
+        map: map_dir + "/commit-map",
+        patterns: rewrite + "/forbidden-patterns.txt",
+        rewrite: rewrite,
+        slug: PUBLIC_SLUG,
+        push_url: PUBLIC_URL,
+        remote: PUBLIC_URL,
+        gh: "gh",
+        base_ref: "refs/heads/next/v0.50.0",
+        selftest: false,
+    }
+}
+
+// ---- G1d: lane names and the exact push / delete command lines -----------------------------------------------------------
+
+// exactly ci/lane-1 or ci/lane-2: no refspec, no flag, no suffix
+fn lane_ok(name: string) -> bool {
+    name == "ci/lane-1" || name == "ci/lane-2"
+}
+
+fn lane_name(n: int) -> string {
+    "ci/lane-" + n.to_string()
+}
+
+// the canonical allow-rule line: HOME's histscrub mirror, the public URL, exactly one lane ref (design section 9)
+fn canonical(lane: string, del: bool) -> string {
+    let m = env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git"
+    if del {
+        "git -C " + m + " push " + PUBLIC_URL + " --delete refs/heads/" + lane
+    } else {
+        "git -C " + m + " push " + PUBLIC_URL + " refs/heads/" + lane + ":refs/heads/" + lane
+    }
+}
+
+fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
+    if !lane_ok(lane) {
+        return Err("G1d: lane name '" + lane + "' is not exactly ci/lane-1 or ci/lane-2")
+    }
+    let line = if del {
+        "git -C " + cfg.mirror + " push " + cfg.push_url + " --delete refs/heads/" + lane
+    } else {
+        "git -C " + cfg.mirror + " push " + cfg.push_url + " refs/heads/" + lane + ":refs/heads/" + lane
+    }
+    if !cfg.selftest && line != canonical(lane, del) {
+        return Err("G1d: the line to print differs from the allow-rule line (" + canonical(lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path")
+    }
+    Ok(line)
+}
+
+fn push_cmd(cfg: Cfg, lane: string) -> Result<string, string> {
+    line_for(cfg, lane, false)
+}
+
+fn delete_cmd(cfg: Cfg, lane: string) -> Result<string, string> {
+    line_for(cfg, lane, true)
+}
+
+// ---- gates on the scrub mirror (G1a, G1b, G1c) -----------------------------------------------------------------------------
+
+fn mtime(path: string) -> int {
+    let o = run("stat -c %Y " + quote(path) + " 2>/dev/null || stat -f %m " + quote(path) + " 2>/dev/null")
+    strings.trim(o.out).parse::<int>().unwrap_or(0 - 1)
+}
+
+// the commit the mirror's scrub made of local `sha`: the second column of the filter-repo commit-map
+fn map_lookup(cfg: Cfg, sha: string) -> string {
+    out_of("awk -v s=" + quote(sha) + " '$1==s {print $2}' " + quote(cfg.map) + " 2>/dev/null | head -1")
+}
+
+// G1a: windjammer.verify starts with CLEAN and is NEWER than the mirror's lane ref (a stale CLEAN does not count)
+fn gate_verify(cfg: Cfg, lane: string) -> Gate {
+    let v = run("head -1 " + quote(cfg.verify) + " 2>/dev/null")
+    if !strings.trim(v.out).starts_with("CLEAN") {
+        return refuse(10, "G1a: " + cfg.verify + " does not start with CLEAN")
+    }
+    let loose = cfg.mirror + "/refs/heads/" + lane
+    let packed = cfg.mirror + "/packed-refs"
+    let mut ref_t = mtime(loose)
+    let pt = mtime(packed)
+    if pt > ref_t {
+        ref_t = pt
+    }
+    if ref_t < 0 {
+        return refuse(10, "G1a: cannot date the mirror's " + lane + " (the mirror has no such ref)")
+    }
+    let vt = mtime(cfg.verify)
+    if vt < ref_t {
+        return refuse(10, "G1a: windjammer.verify (" + vt.to_string() + ") is older than the mirror's " + lane + " (" + ref_t.to_string() + "): a stale CLEAN")
+    }
+    pass()
+}
+
+fn allowed_job_path(p: string) -> bool {
+    p.starts_with(".ci/") || p.starts_with("scripts/ci/") || p == ".github/workflows/offload.yml"
+}
+
+struct Shape {
+    gate: Gate,
+    mirror_sha: string,
+    mirror_j: string,
+}
+
+// G1b: the lane head's single parent is the mirror image of the local SHA; its diff touches only .ci/, scripts/ci/ and the workflow
+fn gate_shape(cfg: Cfg, lane: string, local_sha: string) -> Shape {
+    let head = git_in(cfg.mirror, "rev-parse --verify -q refs/heads/" + lane + "^{commit}")
+    let j = strings.trim(head.out)
+    if head.status != 0 || j == "" {
+        return Shape { gate: refuse(10, "G1b: the mirror has no " + lane), mirror_sha: "", mirror_j: "" }
+    }
+    let parents = strings.split_whitespace(out_of("git -C " + quote(cfg.mirror) + " rev-list --parents -n 1 " + j))
+    if parents.len() != 2 {
+        return Shape { gate: refuse(10, "G1b: the lane head is not a single-parent job-spec commit"), mirror_sha: "", mirror_j: j }
+    }
+    let parent = parents[1]
+    let image = map_lookup(cfg, local_sha)
+    if image == "" {
+        return Shape { gate: refuse(10, "G1b: " + local_sha + " is not in the commit-map " + cfg.map), mirror_sha: "", mirror_j: j }
+    }
+    if image != parent {
+        return Shape { gate: refuse(10, "G1b: the lane head's parent " + parent + " is not the mirror image " + image + " of " + local_sha), mirror_sha: image, mirror_j: j }
+    }
+    let names = strings.split_lines(out_of("git -C " + quote(cfg.mirror) + " diff --name-only " + parent + " " + j))
+    for p in names {
+        if strings.trim(p).len() > 0 && !allowed_job_path(strings.trim(p)) {
+            return Shape { gate: refuse(10, "G1b: the job-spec commit touches '" + p + "' (only .ci/**, scripts/ci/** and the offload workflow are allowed)"), mirror_sha: image, mirror_j: j }
+        }
+    }
+    Shape { gate: pass(), mirror_sha: image, mirror_j: j }
+}
+
+// forbidden-patterns.txt: regexes (PCRE), `text:` ones not applied to binary blobs
+fn load_patterns(cfg: Cfg) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for l in strings.split_lines(run("cat " + quote(cfg.patterns) + " 2>/dev/null").out) {
+        let t = strings.trim(l)
+        if t.len() > 0 && !t.starts_with("#") {
+            out.push(t)
+        }
+    }
+    out
+}
+
+fn alternation(pats: Vec<string>) -> string {
+    let mut parts: Vec<string> = Vec::new()
+    for p in pats {
+        let q = if p.starts_with("text:") { p[5..p.len()].to_string() } else { p }
+        parts.push("(?:" + q + ")")
+    }
+    strings.join(parts, "|")
+}
+
+// the public heads and tags (sha of each) that also exist in the mirror: the range for G1c is the lane minus all of these, so
+// every commit the push would newly publish is scanned, landed-but-unpublished ancestors included. A failed ls-remote refuses.
+fn public_shas(cfg: Cfg) -> Result<Vec<string>, string> {
+    let o = run("git ls-remote " + quote(cfg.remote) + " 'refs/heads/*' 'refs/tags/*'")
+    if o.status != 0 {
+        return Err("G1c: git ls-remote " + cfg.remote + " failed: " + strings.trim(o.err))
+    }
+    let mut seen: Vec<string> = Vec::new()
+    for l in strings.split_lines(o.out) {
+        let f = strings.split_whitespace(l)
+        if f.len() < 2 || !is_sha40(f[0]) || f[1].starts_with("refs/heads/ci/lane-") {
+            continue
+        }
+        let sha = f[0]
+        let mut dup = false
+        for x in seen {
+            if x == sha {
+                dup = true
+            }
+        }
+        if !dup && git_in(cfg.mirror, "cat-file -e " + sha + "^{commit}").status == 0 {
+            seen.push(sha)
+        }
+    }
+    Ok(seen)
+}
+
+// `git log` over lane minus the public shas, revs fed through --stdin; extra = options before it
+fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
+    let mut revs = lane + "\n"
+    for s in shas {
+        revs = revs + "^" + s + "\n"
+    }
+    run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin " + opts)
+}
+
+// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (jq regex, case-insensitive)
+fn diff_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool) -> Out {
+    let mut revs = lane + "\n"
+    for s in shas {
+        revs = revs + "^" + s + "\n"
+    }
+    let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
+    run("bash -c " + quote("set -o pipefail; " + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" }) + "-p --format='@@C %h' | jq -R -n -r --arg re " + quote(re) + " " + quote(prog)))
+}
+
+// G1c: in lane minus the public refs, no commit has a trailer line or a forbidden pattern in its message or idents, no
+// commit ADDS or REMOVES a forbidden string anywhere in its diff (intermediate blobs included), and no blob of the head matches
+fn gate_scan(cfg: Cfg, lane: string) -> Gate {
+    let shas = match public_shas(cfg) {
+        Ok(v) => v,
+        Err(e) => return refuse(10, e),
+    }
+    let r = "-C " + quote(cfg.mirror)
+    let trailer = "^\\W*(co-authored-by|claude-session|generated[ -](with|by))"
+    let t = log_range(cfg, lane, shas, "-P -i --format=%h --grep=" + quote(trailer))
+    if t.status != 0 {
+        return refuse(10, "G1c: trailer scan failed: " + strings.trim(t.err))
+    }
+    if strings.trim(t.out).len() > 0 {
+        return refuse(10, "G1c: a trailer line (Co-authored-by / Claude-Session / Generated with) in commit(s) " + strings.replace(strings.trim(t.out), "\n", " "))
+    }
+    let pats = load_patterns(cfg)
+    if pats.len() == 0 {
+        return refuse(10, "G1c: no forbidden patterns loaded from " + cfg.patterns)
+    }
+    let all = alternation(pats)
+    for field in ["--grep", "--author", "--committer"] {
+        let o = log_range(cfg, lane, shas, "-P -i --format=%h " + field + "=" + quote(all))
+        if o.status != 0 {
+            return refuse(10, "G1c: " + field + " scan failed: " + strings.trim(o.err))
+        }
+        if strings.trim(o.out).len() > 0 {
+            return refuse(10, "G1c: a forbidden pattern in " + field + " of commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
+        }
+    }
+    let mut plain: Vec<string> = Vec::new()
+    let mut texty: Vec<string> = Vec::new()
+    for p in pats {
+        if p.starts_with("text:") {
+            texty.push(p[5..p.len()].to_string())
+        } else {
+            plain.push(p)
+        }
+    }
+    // every blob the push carries: each commit's diff (-m: merges against every parent), scanned line by line with PCRE-style
+    // regexes by jq (git's own -G is POSIX ERE and cannot read the lookbehinds of forbidden-patterns.txt). Plain patterns also read
+    // binary diffs (--text); `text:` patterns skip them.
+    if plain.len() > 0 {
+        let o = diff_scan(cfg, lane, shas, alternation(plain), true)
+        if o.status != 0 {
+            return refuse(10, "G1c: blob history scan failed: " + strings.trim(o.err))
+        }
+        if strings.trim(o.out).len() > 0 {
+            return refuse(10, "G1c: a forbidden pattern in a blob changed by commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
+        }
+    }
+    if texty.len() > 0 {
+        let o = diff_scan(cfg, lane, shas, alternation(texty), false)
+        if o.status != 0 {
+            return refuse(10, "G1c: text blob history scan failed: " + strings.trim(o.err))
+        }
+        if strings.trim(o.out).len() > 0 {
+            return refuse(10, "G1c: a forbidden text pattern in a blob changed by commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
+        }
+    }
+    if plain.len() > 0 {
+        let g = run("git " + r + " grep -a -l -i -P -e " + quote(alternation(plain)) + " " + quote(lane) + " --")
+        if g.status > 1 {
+            return refuse(10, "G1c: blob scan failed: " + strings.trim(g.err))
+        }
+        if g.status == 0 {
+            return refuse(10, "G1c: a forbidden pattern in a blob of " + lane + ": " + strings.replace(strings.trim(g.out), "\n", " "))
+        }
+    }
+    if texty.len() > 0 {
+        let g = run("git " + r + " grep -I -l -i -P -e " + quote(alternation(texty)) + " " + quote(lane) + " --")
+        if g.status > 1 {
+            return refuse(10, "G1c: blob scan failed: " + strings.trim(g.err))
+        }
+        if g.status == 0 {
+            return refuse(10, "G1c: a forbidden text pattern in a blob of " + lane + ": " + strings.replace(strings.trim(g.out), "\n", " "))
+        }
+    }
+    pass()
+}
+
+// ---- workflow gate (R1): the offload workflow cannot leak or widen ---------------------------------------------------------
+
+fn gate_workflow(text: string) -> Gate {
+    let mut in_permissions = false
+    let mut saw_contents_read = false
+    let mut saw_trigger = false
+    for raw in strings.split_lines(text) {
+        let l = strings.trim(raw)
+        if l.starts_with("#") {
+            continue
+        }
+        if strings.contains(l, "secrets") {
+            return refuse(10, "workflow: mentions secrets: no secret may be used")
+        }
+        if strings.contains(l, "pull_request") || strings.contains(l, "workflow_dispatch") || l.starts_with("schedule:") || l.starts_with("workflow_run") {
+            return refuse(10, "workflow: trigger '" + l + "': only a push to ci/lane-* may start it")
+        }
+        if l.starts_with("branches:") {
+            if l != "branches: ['ci/lane-*']" {
+                return refuse(10, "workflow: the branches filter must be exactly ['ci/lane-*'], found: " + l)
+            }
+            saw_trigger = true
+        }
+        if l.starts_with("permissions:") {
+            in_permissions = true
+            if l != "permissions:" {
+                return refuse(10, "workflow: permissions must be the block 'contents: read', found: " + l)
+            }
+            continue
+        }
+        if in_permissions {
+            if l == "contents: read" {
+                saw_contents_read = true
+            } else if l.len() > 0 && !raw.starts_with(" ") {
+                in_permissions = false
+            } else if l.len() > 0 {
+                return refuse(10, "workflow: permissions widened: '" + l + "'")
+            }
+        }
+        if strings.contains(l, "uses:") {
+            let parts = strings.split(l, "uses:")
+            let target = strings.trim(parts[1])
+            let at = strings.split_whitespace(target)[0]
+            let pieces = strings.split(at, "@")
+            if pieces.len() != 2 || !is_sha40(pieces[1]) {
+                return refuse(10, "workflow: action '" + at + "' is not pinned by a full 40-hex commit sha")
+            }
+        }
+    }
+    if !saw_trigger {
+        return refuse(10, "workflow: no push trigger on ci/lane-*")
+    }
+    if !saw_contents_read {
+        return refuse(10, "workflow: no top-level 'permissions: contents: read'")
+    }
+    pass()
+}
+
+// ---- job presets and the job-spec commit ---------------------------------------------------------------------------------
+
+fn os_label(os: string) -> string {
+    if os == "linux" {
+        "ubuntu-latest"
+    } else if os == "windows" {
+        "windows-latest"
+    } else {
+        "macos-latest"
+    }
+}
+
+fn entries(os: string, kind: string, count: int, timeout: int, names: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut k = 0
+    while k < count {
+        out.push("{\"os\":\"" + os_label(os) + "\",\"kind\":\"" + kind + "\",\"shard\":" + k.to_string() + ",\"of\":" + count.to_string() + ",\"timeout\":" + timeout.to_string() + ",\"names\":\"" + names + "\"}")
+        k += 1
+    }
+    out
+}
+
+// the matrix of a job preset (a lane caps at 10 shards and 2 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one shard
+fn matrix_for(job: string) -> Result<string, string> {
+    let mut e: Vec<string> = Vec::new()
+    if job == "full" {
+        e = entries("linux", "suite", 5, 120, "")
+        for x in entries("windows", "suite", 3, 120, "") {
+            e.push(x)
+        }
+        for x in entries("macos", "suite", 2, 120, "") {
+            e.push(x)
+        }
+    } else if job == "linux" {
+        e = entries("linux", "suite", 8, 120, "")
+    } else if job == "windows" {
+        e = entries("windows", "suite", 6, 120, "")
+    } else if job == "mutants" {
+        e = entries("linux", "mutants", 10, 350, "")
+    } else if job.starts_with("tests:") {
+        let names = job[6..job.len()].to_string()
+        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
+            return Err("tests: needs names without spaces or quotes")
+        }
+        e = entries("linux", "tests", 1, 120, names)
+    } else if job.starts_with("suite:") {
+        let p = strings.split(job, ":")
+        if p.len() != 3 || (p[1] != "linux" && p[1] != "windows" && p[1] != "macos") {
+            return Err("suite:OS:N with OS linux|windows|macos")
+        }
+        let n = p[2].parse::<int>().unwrap_or(0)
+        if n < 1 || n > 10 || (p[1] == "macos" && n > 2) {
+            return Err("suite:OS:N needs 1 <= N <= 10 (macos <= 2): a lane runs at most 10 shards and 2 macOS")
+        }
+        e = entries(p[1], "suite", n, 120, "")
+    } else {
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], suite:OS:N)")
+    }
+    Ok("{\"include\":[" + strings.join(e, ",") + "]}")
+}
+
+fn job_slug(job: string) -> string {
+    let first = strings.split(job, ":")[0]
+    if first == "tests" {
+        let names = strings.split(strings.split(job, ":")[1], ",")[0]
+        "tests-" + names
+    } else {
+        strings.replace(job, ":", "-")
+    }
+}
+
+// files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
+fn tool_files() -> Vec<string> {
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh"]
+}
+
+// Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
+// `extra` is a "path=content" list: a hook for the selftest mutants (a source file smuggled into the job-spec commit).
+fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>) -> Gate {
+    let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
+    if tmp == "" {
+        return refuse(4, "cannot make a temp dir")
+    }
+    let spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    let mut cmd = "set -e; ident=''; git -C " + quote(repo) + " config user.email >/dev/null || ident='-c user.name=wj-ci -c user.email=wj-ci@users.noreply.github.com'; export GIT_INDEX_FILE=" + quote(tmp + "/index") + "; cd " + quote(repo) + "; git read-tree " + sha + "\n"
+    cmd = cmd + "printf '%s\\n' " + quote(matrix) + " > " + quote(tmp + "/matrix.json") + "\n"
+    cmd = cmd + "printf '%s' " + quote(spec) + " > " + quote(tmp + "/job.toml") + "\n"
+    cmd = cmd + "b=$(git hash-object -w " + quote(tmp + "/matrix.json") + "); git update-index --add --cacheinfo 100644,$b,.ci/matrix.json\n"
+    cmd = cmd + "b=$(git hash-object -w " + quote(tmp + "/job.toml") + "); git update-index --add --cacheinfo 100644,$b,.ci/job.toml\n"
+    for f in tool_files() {
+        let mode = if f.ends_with(".sh") { "100755" } else { "100644" }
+        cmd = cmd + "b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "\n"
+    }
+    let mut n = 0
+    for x in extra {
+        let kv = strings.split(x, "=")
+        let tf = tmp + "/extra" + n.to_string()
+        cmd = cmd + "printf '%s\\n' " + quote(kv[1]) + " > " + quote(tf) + "; b=$(git hash-object -w " + quote(tf) + "); git update-index --add --cacheinfo 100644,$b," + kv[0] + "\n"
+        n += 1
+    }
+    cmd = cmd + "t=$(git write-tree); j=$(git $ident commit-tree $t -p " + sha + " -m " + quote("ci job " + id) + ")\n"
+    cmd = cmd + "git update-ref refs/heads/" + lane + " $j " + ZERO_SHA + "\n"
+    cmd = cmd + "echo $j\n"
+    let o = run(cmd)
+    run("rm -rf " + quote(tmp))
+    if o.status != 0 {
+        return refuse(4, "cannot create " + lane + " in " + repo + ": " + strings.trim(o.err))
+    }
+    Gate { code: 0, msg: strings.trim(o.out) }
+}
+
+// ---- R6: did the scrub change files the tests run on? --------------------------------------------------------------------------
+
+// paths whose blob differs between the local tree and its mirror image, except docs/, bench/ and *.md (owner rule 2026-12-08: any other scrubbed file means the green run is not merge evidence)
+fn scrub_changed(cfg: Cfg, repo: string, local_sha: string, mirror_sha: string) -> Vec<string> {
+    scrub_changed_env(cfg, repo, local_sha, mirror_sha, "")
+}
+
+// env_pre is shell text run first (the selftest uses it to make the temp dir unwritable)
+fn scrub_changed_env(cfg: Cfg, repo: string, local_sha: string, mirror_sha: string, env_pre: string) -> Vec<string> {
+    // fail closed: every step is checked, and the shell ends with a marker; a missing marker means the comparison did not run
+    let cmd = env_pre + "t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; a=$(mktemp \"$t/ci.XXXXXX\") && b=$(mktemp \"$t/ci.XXXXXX\") && git -C " + quote(repo) + " ls-tree -r " + local_sha + " > $a && "
+        + "git -C " + quote(cfg.mirror) + " ls-tree -r " + mirror_sha + " > $b && "
+        + "sed 's/^[0-9]* [a-z]* //' $a | sort > $a.s && sed 's/^[0-9]* [a-z]* //' $b | sort > $b.s && comm -3 $a.s $b.s > $a.c && "
+        + "sed 's/^[[:space:]]*//' $a.c | cut -f2 | sort -u && echo __ci_scrub_ok__; rm -f $a $b $a.s $b.s $a.c"
+    let mut out: Vec<string> = Vec::new()
+    let mut marked = false
+    for p in strings.split_lines(run(cmd).out) {
+        let t = strings.trim(p)
+        if t == "__ci_scrub_ok__" {
+            marked = true
+        } else if t.len() > 0 && !t.starts_with("docs/") && !t.starts_with("bench/") && !t.ends_with(".md") {
+            out.push(t)
+        }
+    }
+    if !marked {
+        out.push("(scrub comparison failed)")
+    }
+    out
+}
+
+// ---- tickets, lanes -----------------------------------------------------------------------------------------------------------
+
+fn ticket_path(cfg: Cfg, id: string) -> string {
+    cfg.home + "/tickets/" + id + ".json"
+}
+
+struct Ticket {
+    id: string,
+    lane: string,
+    repo: string,
+    job: string,
+    local_sha: string,
+    local_j: string,
+    mirror_sha: string,
+    mirror_j: string,
+    scrubbed_tree: bool,
+    released: bool,
+}
+
+fn jget(d: Json, key: string) -> string {
+    match get(d, key) {
+        Some(v) => as_str(v).unwrap_or(""),
+        None => "",
+    }
+}
+
+fn read_ticket(cfg: Cfg, id: string) -> Result<Ticket, string> {
+    let txt = run("cat " + quote(ticket_path(cfg, id)) + " 2>/dev/null").out
+    if txt == "" {
+        return Err("no ticket " + id + " (ci.sh list)")
+    }
+    match parse(txt) {
+        Ok(d) => Ok(Ticket {
+            id: jget(d, "id"), lane: jget(d, "lane"), repo: jget(d, "repo"), job: jget(d, "job"),
+            local_sha: jget(d, "local_sha"), local_j: jget(d, "local_j"), mirror_sha: jget(d, "mirror_sha"),
+            mirror_j: jget(d, "mirror_j"), scrubbed_tree: jget(d, "scrubbed_tree") == "true", released: jget(d, "released") == "true",
+        }),
+        Err(e) => Err("ticket " + id + " is not JSON: " + e),
+    }
+}
+
+fn write_ticket(cfg: Cfg, t: Ticket, submitted: string) {
+    let mut d = object()
+    d = with(d, "id", from_str(t.id))
+    d = with(d, "lane", from_str(t.lane))
+    d = with(d, "repo", from_str(t.repo))
+    d = with(d, "job", from_str(t.job))
+    d = with(d, "local_sha", from_str(t.local_sha))
+    d = with(d, "local_j", from_str(t.local_j))
+    d = with(d, "mirror_sha", from_str(t.mirror_sha))
+    d = with(d, "mirror_j", from_str(t.mirror_j))
+    d = with(d, "scrubbed_tree", from_str(if t.scrubbed_tree { "true" } else { "false" }))
+    d = with(d, "released", from_str(if t.released { "true" } else { "false" }))
+    d = with(d, "submitted", from_str(submitted))
+    let body = dumps(d, 2, true)
+    run("mkdir -p " + quote(cfg.home + "/tickets") + " && printf '%s\\n' " + quote(body) + " > " + quote(ticket_path(cfg, t.id)))
+}
+
+fn remote_has(cfg: Cfg, lane: string) -> bool {
+    let o = run("git ls-remote " + quote(cfg.remote) + " refs/heads/" + lane)
+    strings.trim(o.out).len() > 0
+}
+
+// take lane 1 or 2: the remote lane must be absent and the local mkdir atomic
+fn take_lane(cfg: Cfg) -> int {
+    run("mkdir -p " + quote(cfg.home + "/lanes"))
+    for n in [1, 2] {
+        if remote_has(cfg, lane_name(n)) {
+            continue
+        }
+        if run("mkdir " + quote(cfg.home + "/lanes/" + n.to_string()) + " 2>/dev/null").status == 0 {
+            return n
+        }
+    }
+    0
+}
+
+fn free_lane(cfg: Cfg, n: int) {
+    run("rmdir " + quote(cfg.home + "/lanes/" + n.to_string()) + " 2>/dev/null")
+}
+
+// ---- the gates in order, for a lane that exists in the mirror -----------------------------------------------------------------
+
+struct Gated {
+    gate: Gate,
+    mirror_sha: string,
+    mirror_j: string,
+}
+
+fn all_gates(cfg: Cfg, lane: string, local_sha: string) -> Gated {
+    let g1 = gate_verify(cfg, lane)
+    if g1.code != 0 {
+        return Gated { gate: g1, mirror_sha: "", mirror_j: "" }
+    }
+    let s = gate_shape(cfg, lane, local_sha)
+    if s.gate.code != 0 {
+        return Gated { gate: s.gate, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+    }
+    let g3 = gate_scan(cfg, lane)
+    if g3.code != 0 {
+        return Gated { gate: g3, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+    }
+    let wf = run("git -C " + quote(cfg.mirror) + " show " + s.mirror_j + ":.github/workflows/offload.yml 2>/dev/null")
+    if wf.status != 0 {
+        return Gated { gate: refuse(10, "workflow: the lane head has no .github/workflows/offload.yml"), mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+    }
+    let g4 = gate_workflow(wf.out)
+    if g4.code != 0 {
+        return Gated { gate: g4, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+    }
+    let g4b = gate_matrix(cfg, s.mirror_j)
+    if g4b.code != 0 {
+        return Gated { gate: g4b, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+    }
+    let g5 = lane_gate_command(cfg, lane)
+    Gated { gate: g5, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+}
+
+// the lane head's .ci/matrix.json: at most 10 shards and 2 macOS runners
+fn gate_matrix(cfg: Cfg, mirror_j: string) -> Gate {
+    let m = git_in(cfg.mirror, "show " + mirror_j + ":.ci/matrix.json")
+    if m.status != 0 {
+        return refuse(10, "matrix: the lane head has no .ci/matrix.json")
+    }
+    let total = run("printf '%s' " + quote(m.out) + " | jq '.include | length' 2>/dev/null").out.trim().parse::<int>().unwrap_or(0 - 1)
+    let mac = run("printf '%s' " + quote(m.out) + " | jq '[.include[] | select(.os | startswith(\"macos\"))] | length' 2>/dev/null").out.trim().parse::<int>().unwrap_or(0 - 1)
+    if total < 1 || total > 10 {
+        return refuse(10, "matrix: " + total.to_string() + " shards (a lane runs 1 to 10)")
+    }
+    if mac < 0 || mac > 2 {
+        return refuse(10, "matrix: " + mac.to_string() + " macOS shards (at most 2)")
+    }
+    pass()
+}
+
+fn lane_gate_command(cfg: Cfg, lane: string) -> Gate {
+    match push_cmd(cfg, lane) {
+        Ok(_) => pass(),
+        Err(e) => refuse(10, e),
+    }
+}
+
+// ---- submit ---------------------------------------------------------------------------------------------------------------------
+
+fn now() -> string {
+    out_of("date -u +%Y-%m-%dT%H:%M:%SZ")
+}
+
+fn docs_check_warning(cfg: Cfg) {
+    let t = mtime(cfg.home + "/docs-checked")
+    let n = strings.trim(run("date +%s").out).parse::<int>().unwrap_or(0)
+    if t < 0 || n - t > 30 * 86400 {
+        say("warning: the GitHub runner pricing/limits docs were not re-checked in 30 days (R5): read https://docs.github.com/en/actions/reference/runners/github-hosted-runners, then `touch " + cfg.home + "/docs-checked`")
+    }
+}
+
+fn cleanup_failed_submit(cfg: Cfg, repo: string, lane: string, n: int) {
+    git_in(repo, "update-ref -d refs/heads/" + lane)
+    free_lane(cfg, n)
+}
+
+fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
+    let job = flag(args, "--job", "")
+    let mut repo = flag(args, "--repo", "")
+    if repo == "" {
+        repo = out_of("git rev-parse --show-toplevel 2>/dev/null")
+    }
+    let sha_arg = flag(args, "--sha", "")
+    if job == "" || sha_arg == "" || repo == "" {
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH]")
+        return 4
+    }
+    let rev = git_in(repo, "rev-parse --verify -q " + quote(sha_arg) + "^{commit}")
+    let sha = strings.trim(rev.out)
+    if rev.status != 0 || !is_sha40(sha) {
+        say("submit: '" + sha_arg + "' is not a commit of " + repo)
+        return 4
+    }
+    let matrix = match matrix_for(job) {
+        Ok(m) => m,
+        Err(e) => {
+            say("submit: " + e)
+            return 4
+        },
+    }
+    let id = job_slug(job) + "-" + sha[0..7].to_string()
+    if run("test -e " + quote(ticket_path(cfg, id))).status == 0 {
+        let old = read_ticket(cfg, id)
+        let released = match old {
+            Ok(o) => o.released,
+            Err(_) => false,
+        }
+        if !released {
+            say("submit: ticket " + id + " exists and is not released (ci.sh list); release it first")
+            return 4
+        }
+    }
+    // refuse early when the line this submit would print is not the allow-rule line (WJ_CI_SCRATCH changed, ...)
+    match push_cmd(cfg, "ci/lane-1") {
+        Ok(_) => {},
+        Err(e) => {
+            say("submit: " + e)
+            return 10
+        },
+    }
+    let lock = cfg.scratch + "/windjammer.ci-lock"
+    if run("test -e " + quote(lock)).status == 0 {
+        say("submit: the mirror lock " + lock + " is held by execute.sh (a rebuild or a publish is running). If no execute.sh runs, clear a stale lock: rm -rf " + lock + " " + cfg.scratch + "/windjammer.git.build")
+        return 14
+    }
+    if cfg.rewrite == "" || run("test -f " + quote(cfg.rewrite + "/execute.sh")).status != 0 {
+        say("submit: no history-rewrite/execute.sh (set WJ_CI_REWRITE to the history-rewrite directory)")
+        return 4
+    }
+    docs_check_warning(cfg)
+    let n = take_lane(cfg)
+    if n == 0 {
+        say("submit: both lanes are busy (a ticket owns them or the remote lane exists); ci.sh list")
+        return 14
+    }
+    let lane = lane_name(n)
+    let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new())
+    if made.code != 0 {
+        say("submit: " + made.msg)
+        free_lane(cfg, n)
+        return made.code
+    }
+    let local_j = made.msg
+    // the mirror rebuild is the one slow step (design M3). execute.sh builds in windjammer.git.build, swaps in only a CLEAN
+    // tree, and owns the lock; we neither take nor wrap it, and its exit status decides.
+    say("submit: rebuilding the scrub mirror (execute.sh phase1-build windjammer) ...")
+    let log = cfg.home + "/execute.log"
+    run("mkdir -p " + quote(cfg.home))
+    let b = run("SCRATCH=" + quote(cfg.scratch) + " bash " + quote(cfg.rewrite + "/execute.sh") + " phase1-build windjammer > " + quote(log) + " 2>&1")
+    say(strings.trim(run("tail -15 " + quote(log)).out))
+    if b.status != 0 {
+        say("submit: REFUSED: execute.sh phase1-build exited " + b.status.to_string() + " (log " + log + "); the previous mirror was not replaced")
+        cleanup_failed_submit(cfg, repo, lane, n)
+        return if b.status == 14 { 14 } else { 10 }
+    }
+    let g = all_gates(cfg, lane, sha)
+    if g.gate.code != 0 {
+        say("submit: REFUSED (" + g.gate.code.to_string() + "): " + g.gate.msg)
+        cleanup_failed_submit(cfg, repo, lane, n)
+        return g.gate.code
+    }
+    let changed = scrub_changed(cfg, repo, sha, g.mirror_sha)
+    let scrubbed = changed.len() > 0
+    write_ticket(cfg, Ticket { id: id, lane: lane, repo: repo, job: job, local_sha: sha, local_j: local_j, mirror_sha: g.mirror_sha,
+        mirror_j: g.mirror_j, scrubbed_tree: scrubbed, released: false }, now())
+    say("submit: ticket " + id + " on " + lane + "  local " + sha + "  mirror " + g.mirror_sha + "  job commit " + g.mirror_j)
+    if scrubbed {
+        say("submit: the scrub changed " + changed.len().to_string() + " file(s) outside docs/, bench/ and *.md (first " + changed[0] + "): scrubbed_tree = true, the result is NOT merge evidence for this sha")
+    }
+    match push_cmd(cfg, lane) {
+        Ok(c) => {
+            say("")
+            say("run this as its own command (needs the owner's allow rule), then `ci.sh wait " + id + "` in the background:")
+            say(c)
+        },
+        Err(e) => {
+            say(e)
+            return 10
+        },
+    }
+    0
+}
+
+// ---- runs: status, wait, fetch -------------------------------------------------------------------------------------------------
+
+struct RunInfo {
+    found: bool,
+    id: string,
+    status: string,
+    conclusion: string,
+}
+
+// the run whose head sha is the ticket's job commit: never "the latest run on the lane"
+fn find_run(cfg: Cfg, t: Ticket) -> RunInfo {
+    let o = run(cfg.gh + " run list --repo " + quote(cfg.slug) + " --branch " + quote(t.lane) + " --limit 30 --json databaseId,headSha,status,conclusion")
+    let none = RunInfo { found: false, id: "", status: "", conclusion: "" }
+    if o.status != 0 {
+        return none
+    }
+    match parse(o.out) {
+        Ok(d) => {
+            for r in items(d) {
+                if jget(r, "headSha") == t.mirror_j {
+                    let rid = match get(r, "databaseId") {
+                        Some(v) => as_i64(v).unwrap_or(0).to_string(),
+                        None => "",
+                    }
+                    return RunInfo { found: true, id: rid, status: jget(r, "status"), conclusion: jget(r, "conclusion") }
+                }
+            }
+            none
+        },
+        Err(_) => none,
+    }
+}
+
+fn cmd_status(cfg: Cfg, args: Vec<string>) -> int {
+    if args.len() < 1 {
+        say("usage: ci.sh status ID")
+        return 4
+    }
+    let t = match read_ticket(cfg, args[0]) {
+        Ok(t) => t,
+        Err(e) => {
+            say(e)
+            return 4
+        },
+    }
+    let r = find_run(cfg, t)
+    if !r.found {
+        say(t.id + ": no run for head " + t.mirror_j + " on " + t.lane + " (not pushed yet, or not started)")
+        return 13
+    }
+    say(t.id + ": run " + r.id + " " + r.status + (if r.conclusion != "" { " (" + r.conclusion + ")" } else { "" }))
+    let jobs = run(cfg.gh + " run view " + r.id + " --repo " + quote(cfg.slug) + " --json jobs --jq '.jobs[] | .name + \" \" + .status + \" \" + (.conclusion // \"\")'")
+    say(strings.trim(jobs.out))
+    0
+}
+
+fn parse_duration(s: string) -> int {
+    if s.ends_with("h") {
+        s[0..s.len() - 1].parse::<int>().unwrap_or(6) * 3600
+    } else if s.ends_with("m") {
+        s[0..s.len() - 1].parse::<int>().unwrap_or(60) * 60
+    } else {
+        s.parse::<int>().unwrap_or(21600)
+    }
+}
+
+fn cmd_wait(cfg: Cfg, args: Vec<string>) -> int {
+    if args.len() < 1 {
+        say("usage: ci.sh wait ID [--timeout 6h] [--poll 60]")
+        return 4
+    }
+    let t = match read_ticket(cfg, args[0]) {
+        Ok(t) => t,
+        Err(e) => {
+            say(e)
+            return 4
+        },
+    }
+    // the gates and the manual push ran unlocked after execute.sh returned: the lane head in the mirror must still be the job commit that was gated
+    let head = out_of("git -C " + quote(cfg.mirror) + " rev-parse refs/heads/" + t.lane)
+    if head != t.mirror_j {
+        say(t.id + ": the lane " + t.lane + " in the mirror moved since submit (" + head + " is not " + t.mirror_j + "): refusing to wait on an un-gated head")
+        return 11
+    }
+    let limit = parse_duration(flag(args, "--timeout", "6h"))
+    let poll = flag(args, "--poll", "60").parse::<int>().unwrap_or(60)
+    let mut waited = 0
+    while waited <= limit {
+        let r = find_run(cfg, t)
+        if r.found && r.status == "completed" {
+            say(t.id + ": run " + r.id + " completed (" + r.conclusion + ")")
+            return 0
+        }
+        run("sleep " + poll.to_string())
+        waited += poll
+    }
+    say(t.id + ": still not completed after " + limit.to_string() + " s")
+    3
+}
+
+// G2 + G3 on the downloaded files. Exit 0 green, 1 new failures, 11 wrong sha, 12 zero tests / coverage hole, 13 no run.
+fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
+    if args.len() < 1 {
+        say("usage: ci.sh fetch ID")
+        return 4
+    }
+    let t = match read_ticket(cfg, args[0]) {
+        Ok(t) => t,
+        Err(e) => {
+            say(e)
+            return 4
+        },
+    }
+    let r = find_run(cfg, t)
+    if !r.found {
+        say(t.id + ": no run with head sha " + t.mirror_j + " on " + t.lane)
+        return 13
+    }
+    if r.status != "completed" {
+        say(t.id + ": run " + r.id + " is " + r.status + ", not completed")
+        return 13
+    }
+    // G3 (m11): the mirror's image of the local sha must still be the sha that was tested; a missing entry (phase3-local) is not a mismatch
+    let image = map_lookup(cfg, t.local_sha)
+    if image != "" && image != t.mirror_sha {
+        say(t.id + ": REFUSED: the commit-map now maps " + t.local_sha + " to " + image + " but the ticket tested " + t.mirror_sha + " (the scrub changed)")
+        return 11
+    }
+    let dir = cfg.home + "/results/" + t.id
+    run("rm -rf " + quote(dir + "/dl") + " && mkdir -p " + quote(dir + "/dl"))
+    let d = run(cfg.gh + " run download " + r.id + " --repo " + quote(cfg.slug) + " --dir " + quote(dir + "/dl"))
+    if d.status != 0 {
+        say(t.id + ": gh run download failed: " + strings.trim(d.err))
+        return 13
+    }
+    let m = git_in(cfg.mirror, "show " + t.mirror_j + ":.ci/matrix.json")
+    if m.status != 0 {
+        say(t.id + ": the mirror has no job commit " + t.mirror_j + " (rebuilt mirror?)")
+        return 11
+    }
+    run("printf '%s\\n' " + quote(m.out) + " > " + quote(dir + "/matrix.json"))
+    run("git -C " + quote(t.repo) + " show " + t.local_sha + ":.config/known-test-failures.txt > " + quote(dir + "/known.txt") + " 2>/dev/null || : > " + quote(dir + "/known.txt"))
+    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.mirror_sha + " " + quote(dir + "/known.txt"))
+    // the run's own result.json must be about the same tree
+    let res = run("cat \"$(find " + quote(dir + "/dl") + " -name result.json -type f | head -1)\" 2>/dev/null")
+    if strings.trim(res.out) != "" {
+        match parse(res.out) {
+            Ok(rd) => {
+                if jget(rd, "tested_sha") != t.mirror_sha {
+                    say(t.id + ": REFUSED: the run's result.json tested " + jget(rd, "tested_sha") + ", the ticket tested " + t.mirror_sha)
+                    return 11
+                }
+            },
+            Err(_) => {
+                say(t.id + ": the run's result.json is not JSON")
+                return 12
+            },
+        }
+    }
+    let code = agg.status
+    if code != 0 && code != 1 && code != 11 && code != 12 {
+        say(t.id + ": RED (aggregate.sh exited " + code.to_string() + ", not a verdict): " + strings.trim(agg.err))
+        return 12
+    }
+    if code == 0 && r.conclusion != "success" {
+        say(t.id + ": RED: the run concluded '" + r.conclusion + "', not success, though the artifacts look green")
+        return 12
+    }
+    if code == 11 {
+        say(t.id + ": REFUSED (wrong sha): " + strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; "))
+        return 11
+    }
+    if code == 12 || code == 4 {
+        say(t.id + ": RED (zero tests / coverage hole): " + strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; "))
+        return 12
+    }
+    // green or new failures: store the result with the local sha and the scrub verdict
+    let body = run("printf '%s' " + quote(agg.out) + " | jq --arg ls " + quote(t.local_sha) + " --arg ms " + quote(t.mirror_sha) + " --arg run " + r.id
+        + " --arg conc " + quote(r.conclusion) + " --argjson scrubbed " + (if t.scrubbed_tree { "true" } else { "false" })
+        + " '{local_sha: $ls, mirror_sha: $ms, run_id: $run, conclusion: $conc, scrubbed_tree: $scrubbed, merge_evidence: ($scrubbed | not), per_os, new_failures, fixed, problems}'")
+    run("printf '%s\\n' " + quote(body.out) + " > " + quote(dir + "/result.json"))
+    say(strings.trim(body.out))
+    if code == 1 {
+        say(t.id + ": RED: new failures")
+        return 1
+    }
+    say(t.id + ": GREEN" + (if t.scrubbed_tree { " (scrubbed_tree: not merge evidence)" } else { "" }))
+    0
+}
+
+fn cmd_release(cfg: Cfg, args: Vec<string>) -> int {
+    if args.len() < 1 {
+        say("usage: ci.sh release ID")
+        return 4
+    }
+    let t = match read_ticket(cfg, args[0]) {
+        Ok(t) => t,
+        Err(e) => {
+            say(e)
+            return 4
+        },
+    }
+    if remote_has(cfg, t.lane) {
+        match delete_cmd(cfg, t.lane) {
+            Ok(c) => {
+                say("the remote " + t.lane + " still exists. Run this as its own command, then ci.sh release " + t.id + " again:")
+                say(c)
+                return 0
+            },
+            Err(e) => {
+                say(e)
+                return 10
+            },
+        }
+    }
+    git_in(t.repo, "update-ref -d refs/heads/" + t.lane)
+    let n = t.lane[t.lane.len() - 1..t.lane.len()].parse::<int>().unwrap_or(0)
+    if n > 0 {
+        free_lane(cfg, n)
+    }
+    write_ticket(cfg, Ticket { id: t.id, lane: t.lane, repo: t.repo, job: t.job, local_sha: t.local_sha, local_j: t.local_j,
+        mirror_sha: t.mirror_sha, mirror_j: t.mirror_j, scrubbed_tree: t.scrubbed_tree, released: true }, now())
+    say(t.id + ": released (lane freed, local branch deleted)")
+    0
+}
+
+fn cmd_list(cfg: Cfg) -> int {
+    say("tickets in " + cfg.home + "/tickets:")
+    for f in strings.split_lines(run("ls " + quote(cfg.home + "/tickets") + " 2>/dev/null").out) {
+        if f.ends_with(".json") {
+            let id = f[0..f.len() - 5].to_string()
+            match read_ticket(cfg, id) {
+                Ok(t) => {
+                    let res = run("test -f " + quote(cfg.home + "/results/" + id + "/result.json")).status == 0
+                    say("  " + id + "  " + t.lane + "  " + (if t.released { "released" } else { "open" }) + "  local " + t.local_sha[0..10].to_string() + "  " + (if res { "result stored" } else { "no result" }) + (if t.scrubbed_tree { "  scrubbed_tree" } else { "" }))
+                },
+                Err(e) => say("  " + id + ": " + e),
+            }
+        }
+    }
+    say("lanes held: " + strings.replace(strings.trim(run("ls " + quote(cfg.home + "/lanes") + " 2>/dev/null").out), "\n", " "))
+    0
+}
+
+// ---- selftest: every gate and every mutant against scratch repos and fake runs (no network, no push) ------------------------------
+
+struct World {
+    cfg: Cfg,
+    dir: string,
+    src: string,
+    sha: string,
+    lane: string,
+}
+
+fn tool(cfg: Cfg, rel: string) -> string {
+    cfg.root + "/scripts/ci/" + rel
+}
+
+fn rebuild_mirror(cfg: Cfg) -> Out {
+    run("SCRATCH=" + quote(cfg.scratch) + " bash " + quote(cfg.rewrite + "/execute.sh") + " phase1-build windjammer 2>&1 | tail -3")
+}
+
+fn world_cfg(real: Cfg, dir: string) -> Cfg {
+    Cfg {
+        root: real.root, home: dir + "/home", scratch: dir + "/scratch", mirror: dir + "/scratch/windjammer.git",
+        verify: dir + "/scratch/windjammer.verify",
+        map: dir + "/scratch/backup-pre-rewrite/windjammer.filter-repo-maps/commit-map",
+        patterns: dir + "/rewrite/forbidden-patterns.txt", rewrite: dir + "/rewrite", slug: "selftest/windjammer",
+        push_url: "https://example.invalid/windjammer", remote: dir + "/remote.git", gh: "sh " + dir + "/gh", base_ref: "refs/heads/next/v0.50.0",
+        selftest: true,
+    }
+}
+
+// a scratch world (see scripts/ci/selftest/world.sh)
+// mode 0: job-spec commit first, then the mirror (the normal order); 1: mirror first, lane created after; 2: neither
+fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, extra: Vec<string>) -> World {
+    let dir = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-" + tag + ".XXXXXX\"")
+    run("sh " + quote(tool(real, "selftest/world.sh")) + " " + quote(dir) + " " + quote(known))
+    let cfg = world_cfg(real, dir)
+    let src = dir + "/src"
+    let sha = out_of("git -C " + quote(src) + " rev-parse work")
+    let lane = "ci/lane-1"
+    let m = matrix_for(job) ?? "{}"
+    if mode == 0 {
+        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra)
+        rebuild_mirror(cfg)
+    } else if mode == 1 {
+        rebuild_mirror(cfg)
+        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra)
+    }
+    World { cfg: cfg, dir: dir, src: src, sha: sha, lane: lane }
+}
+
+fn drop_world(w: World) {
+    run("rm -rf " + quote(w.dir))
+}
+
+// replace the mirror's lane head by a sibling: same parent, tree + one file, given message
+fn mirror_amend(w: World, path: string, content: string, msg: string) {
+    let m = w.cfg.mirror
+    let cmd = "set -e; export GIT_INDEX_FILE=" + quote(w.dir + "/amend.idx") + " GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(m)
+        + "; git read-tree refs/heads/" + w.lane + "; printf '%s\\n' " + quote(content) + " > " + quote(w.dir + "/amend.f")
+        + "; b=$(git hash-object -w " + quote(w.dir + "/amend.f") + "); git update-index --add --cacheinfo 100644,$b," + path
+        + "; t=$(git write-tree); p=$(git rev-parse refs/heads/" + w.lane + "^); j=$(git commit-tree $t -p $p -m " + quote(msg)
+        + "); git update-ref refs/heads/" + w.lane + " $j; git pack-refs --all"
+    run(cmd)
+}
+
+fn touch_verify(w: World, stamp: string) {
+    run("touch " + (if stamp == "" { "" } else { "-t " + stamp + " " }) + quote(w.cfg.verify))
+}
+
+fn show(name: string, what: string, expect: int, got: int, detail: string) -> bool {
+    let ok = expect == got
+    say((if ok { "PASS " } else { "FAIL " }) + name + "  " + what + "  expect " + expect.to_string() + " got " + got.to_string() + (if detail != "" { "  [" + strings.trim(detail) + "]" } else { "" }))
+    ok
+}
+
+fn gates_code(w: World) -> Gated {
+    all_gates(w.cfg, w.lane, w.sha)
+}
+
+// run shard.wj against the fake cargo; returns its exit status and leaves the record at `out`
+fn run_shard(real: Cfg, dir: string, kind: string, k: int, n: int, extra: string, fail: string, mutants: string, out: string, sha: string) -> int {
+    let wj = getenv_or("WJ", "wj")
+    let cmd = "cd " + quote(dir) + " && FAKE_TESTS=" + quote(dir + "/fake/tests.txt") + " FAKE_FAIL=" + quote(fail) + " FAKE_MUTANTS=" + mutants + " "
+        + quote(wj) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj"))
+        + " --kind " + kind + " --shard " + k.to_string() + " --of " + n.to_string() + " --os ubuntu-latest --out " + quote(out) + " " + extra
+        + " --cargo " + quote("sh " + dir + "/fake/cargo.sh") + " --tested-sha " + sha + " >/dev/null 2>&1"
+    run(cmd).status
+}
+
+// the downloaded layout of one run: shard-ubuntu-latest-K/shard.json (+ result/result.json), as gh run download writes it
+fn make_run_files(real: Cfg, w: World, run_id: string, fail: string, sha: string) {
+    let dl = w.dir + "/ghstate/dl/" + run_id
+    run("mkdir -p " + quote(dl + "/result"))
+    let mut k = 0
+    while k < 2 {
+        run("mkdir -p " + quote(dl + "/shard-ubuntu-latest-" + k.to_string()))
+        run_shard(real, w.dir, "suite", k, 2, "", fail, "0", dl + "/shard-ubuntu-latest-" + k.to_string() + "/shard.json", sha)
+        k += 1
+    }
+    let m = matrix_for("suite:linux:2") ?? "{}"
+    run("printf '%s\\n' " + quote(m) + " > " + quote(w.dir + "/m.json"))
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.txt") + " > " + quote(dl + "/result/result.json"))
+}
+
+fn set_runs(w: World, mirror_j: string, run_id: string) {
+    let body = "[{\"databaseId\":" + run_id + ",\"headSha\":\"" + mirror_j + "\",\"status\":\"completed\",\"conclusion\":\"success\"}]"
+    run("printf '%s\\n' " + quote(body) + " > " + quote(w.dir + "/ghstate/runs.json"))
+}
+
+fn submit_in(w: World) -> int {
+    cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src])
+}
+
+// a world whose ticket exists (end-to-end submit) and whose fake gh serves one run with the given artifacts
+fn fetch_world(real: Cfg, tag: string, known: string, fail: string) -> World {
+    let w = make_world(real, tag, known, "suite:linux:2", 2, Vec::new())
+    submit_in(w)
+    let t = read_ticket(w.cfg, "suite-linux-2-" + w.sha[0..7].to_string()) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+    make_run_files(real, w, "777", fail, t.mirror_sha)
+    set_runs(w, t.mirror_j, "777")
+    w
+}
+
+fn tid(w: World) -> string {
+    "suite-linux-2-" + w.sha[0..7].to_string()
+}
+
+fn gate_case(name: string, what: string, g: Gated, want_code: int, tag: string) -> bool {
+    let ok = g.gate.code == want_code && (tag == "" || strings.contains(g.gate.msg, tag))
+    say((if ok { "PASS " } else { "FAIL " }) + name + "  " + what + "  expect " + want_code.to_string() + (if tag != "" { " (" + tag + ")" } else { "" }) + " got " + g.gate.code.to_string() + "  [" + g.gate.msg + "]")
+    ok
+}
+
+fn workflow_text(real: Cfg) -> string {
+    run("cat " + quote(real.root + "/.github/workflows/offload.yml")).out
+}
+
+fn wf_case(real: Cfg, name: string, what: string, from: string, to: string, want: int) -> bool {
+    let text = workflow_text(real)
+    if from != "" && !strings.contains(text, from) {
+        say("FAIL " + name + "  the mutation target '" + from + "' is not in the workflow")
+        return false
+    }
+    let g = gate_workflow(if from == "" { text } else { strings.replace(text, from, to) })
+    show(name, what, want, g.code, g.msg)
+}
+
+fn known_agg(real: Cfg, dir: string, matrix: string, record: string, sha: string) -> int {
+    run("mkdir -p " + quote(dir + "/s/x") + " && printf '%s\\n' " + quote(matrix) + " > " + quote(dir + "/m.json") + " && printf '%s\\n' " + quote(record) + " > " + quote(dir + "/s/x/shard.json"))
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " >/dev/null 2>&1").status
+}
+
+fn edit_shard(w: World, run_id: string, k: int, jq_prog: string) {
+    let f = w.dir + "/ghstate/dl/" + run_id + "/shard-ubuntu-latest-" + k.to_string() + "/shard.json"
+    run("jq -c " + quote(jq_prog) + " " + quote(f) + " > " + quote(f + ".new") + " && mv " + quote(f + ".new") + " " + quote(f))
+}
+
+fn fetch_code(w: World) -> int {
+    cmd_fetch(w.cfg, [tid(w)])
+}
+
+
+fn with_root(c: Cfg, root: string) -> Cfg {
+    Cfg { root: root, home: c.home, scratch: c.scratch, mirror: c.mirror, verify: c.verify, map: c.map, patterns: c.patterns,
+        rewrite: c.rewrite, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest }
+}
+
+fn blank_ticket() -> Ticket {
+    Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+}
+
+// a world whose lane head is a job commit with the given matrix (mirror built after it)
+fn world_with_matrix(real: Cfg, tag: string, matrix: string) -> World {
+    let w = make_world(real, tag, "", "suite:linux:2", 2, Vec::new())
+    make_job_commit(w.cfg, w.src, w.sha, w.lane, "selftest", "suite:linux:2", matrix, Vec::new())
+    rebuild_mirror(w.cfg)
+    w
+}
+
+fn gap_case(real: Cfg, name: string) -> bool {
+    if name == "g1" {
+        // fetch must not report GREEN when aggregate.sh cannot run (exit 127/2)
+        let w = fetch_world(real, name, "", "")
+        let broken = with_root(w.cfg, w.dir)
+        let ok = show("g1", "fetch with an aggregate.sh that cannot run is not GREEN", 12, cmd_fetch(broken, [tid(w)]), "")
+        drop_world(w)
+        return ok
+    }
+    if name == "g2" {
+        // a run whose conclusion is failure/cancelled must not be accepted green on its artifacts alone
+        let w = fetch_world(real, name, "", "")
+        let t = read_ticket(w.cfg, tid(w)) ?? blank_ticket()
+        let body = "[{\"databaseId\":777,\"headSha\":\"" + t.mirror_j + "\",\"status\":\"completed\",\"conclusion\":\"failure\"}]"
+        run("printf '%s\\n' " + quote(body) + " > " + quote(w.dir + "/ghstate/runs.json"))
+        let c = cmd_fetch(w.cfg, [tid(w)])
+        let ok = show("g2", "a run concluded 'failure' with green-looking artifacts is not GREEN", 12, c, "")
+        drop_world(w)
+        return ok
+    }
+    if name == "g3" {
+        // a forbidden blob added in one commit and deleted in the next: the lane head tree is clean but the push carries the blob
+        let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w0.src
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && printf 'zz-forbidden-zz\\n' > leak.txt && git add leak.txt && git commit -q -m add && git rm -q leak.txt && git commit -q -m drop")
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new())
+        rebuild_mirror(w.cfg)
+        let ok = gate_case("g3", "a forbidden blob in an intermediate commit of the range", gates_code(w), 10, "G1c")
+        drop_world(w)
+        return ok
+    }
+    if name == "g4" {
+        // the usual agent footer starts with an emoji, so a `^generated` trailer regex never sees it
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w, ".ci/note.txt", "fine", "job\n\n\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)")
+        touch_verify(w, "")
+        let ok = gate_case("g4", "an emoji-led 'Generated with' footer on the lane commit", gates_code(w), 10, "trailer")
+        drop_world(w)
+        return ok
+    }
+    if name == "g5" {
+        // R6: a scrub change in any file except docs/, bench/ and *.md (crates/, Cargo.toml, ...) marks scrubbed_tree; docs-only changes do not
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w.src
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q -b scrubbed work && mkdir -p crates/rt/src && printf 'pub fn n() -> &str { \"other\" }\\n' > crates/rt/src/lib.rs && git add -A && git commit -q -m s && git checkout -q work")
+        rebuild_mirror(w.cfg)
+        let other = out_of("git -C " + quote(s) + " rev-parse scrubbed")
+        let changed = scrub_changed(w.cfg, s, w.sha, other)
+        let mut ok = show("g5", "a scrub change under crates/ marks scrubbed_tree", 1, if changed.len() > 0 { 1 } else { 0 }, strings.join(changed, " "))
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git checkout -q -b docsonly && mkdir -p docs bench && printf 'x\n' > docs/a.txt && printf 'x\n' > bench/b.txt && printf 'x\n' > NOTES.md && git add -A && git commit -q -m d && git checkout -q work")
+        rebuild_mirror(w.cfg)
+        let d = out_of("git -C " + quote(s) + " rev-parse docsonly")
+        let dc = scrub_changed(w.cfg, s, w.sha, d)
+        ok = show("g5", "docs/, bench/ and *.md differences do not mark scrubbed_tree", 0, dc.len(), strings.join(dc, " ")) && ok
+        let bad = scrub_changed_env(w.cfg, s, w.sha, d, "TMPDIR=/nonexistent/ci; ")
+        ok = show("g5", "an unwritable TMPDIR fails closed (scrubbed_tree true)", 1, if bad.len() > 0 { 1 } else { 0 }, strings.join(bad, " ")) && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "g6" {
+        // the printed command must be the owner's allow-rule line byte for byte (canonical HOME path; the shell's SCRATCH is not read)
+        let c = cfg_from_env()
+        let want = "git -C " + env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let got = push_cmd(c, "ci/lane-1") ?? ""
+        let a = show("g6", "cfg_from_env prints the allow-rule line", 0, if got == want { 0 } else { 1 }, got)
+        // outside the selftest a different mirror path or URL must exit 10 instead of printing a line the allow rule does not cover
+        let mut other = c
+        other.scratch = "/tmp/elsewhere"
+        other.mirror = "/tmp/elsewhere/windjammer.git"
+        let b = show("g6", "a non-canonical mirror path outside the selftest is refused", 10, match push_cmd(other, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
+        let mut url = c
+        url.push_url = "https://example.invalid/windjammer"
+        let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
+        return a && b && d
+    }
+    if name == "g7" {
+        // G1c's range starts at the PUBLIC refs: a trailer on a landed but unpublished ancestor is pushed with the lane yet was never scanned
+        let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w0.src
+        run("cd " + quote(s) + " && git push -q " + quote(w0.dir + "/remote.git") + " next/v0.50.0 && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q next/v0.50.0 && printf 'x\\n' > landed.txt && git add landed.txt && git commit -q -m 'landed' -m 'Co-authored-by: Someone <someone@example.invalid>' && git checkout -q work && git rebase -q next/v0.50.0")
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new())
+        rebuild_mirror(w.cfg)
+        let ok = gate_case("g7", "a trailer on a landed-but-unpublished ancestor", gates_code(w), 10, "trailer")
+        // and a failing ls-remote refuses instead of scanning less
+        let mut bad = w.cfg
+        bad.remote = w.dir + "/no-such-remote.git"
+        let ok2 = gate_case("g7", "an unreachable remote refuses", all_gates(bad, w.lane, w.sha), 10, "ls-remote")
+        drop_world(w)
+        return ok && ok2
+    }
+    if name == "m12" || name == "m12b" || name == "m12c" || name == "m14" {
+        return mirror_case(real, name)
+    }
+    if name == "m13" {
+        let w = world_with_matrix(real, name, "{\"include\":[" + strings.join(entries("linux", "suite", 11, 120, ""), ",") + "]}")
+        let a = gate_case("m13", "a lane matrix of 11 shards is refused", gates_code(w), 10, "matrix")
+        drop_world(w)
+        let all3 = entries("macos", "suite", 3, 120, "")
+        let w2 = world_with_matrix(real, "m13b", "{\"include\":[" + strings.join(all3, ",") + "]}")
+        let b = gate_case("m13", "a lane matrix of 3 macOS shards is refused", gates_code(w2), 10, "matrix")
+        drop_world(w2)
+        let c = show("m13", "matrix_for refuses suite:linux:11 and suite:macos:3", 4, match matrix_for("suite:linux:11") { Ok(_) => 0, Err(_) => match matrix_for("suite:macos:3") { Ok(_) => 0, Err(_) => 4 } }, "")
+        return a && b && c
+    }
+    if name == "a1" {
+        // a shard whose parsed ok count differs from the cargo summary line's passed count (a lost or doubled result line)
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+        let rec = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":1,\"expected\":[\"a_test::\"],\"executed\":[\"a_test::x\"],\"ignored_names\":[],\"ran\":{\"ok\":1,\"failed\":0,\"ignored\":0,\"passed_lines\":2},\"failed_names\":[],\"problems\":[]}"
+        let ok = show("a1", "aggregate: passed_lines != ok is red", 12, known_agg(real, w.dir, mx, rec, "abc"), "")
+        drop_world(w)
+        return ok
+    }
+    if name == "r2" {
+        // a released ticket no longer blocks a new submit of the same job and sha
+        let w = fetch_world(real, name, "", "")
+        let t = read_ticket(w.cfg, tid(w)) ?? blank_ticket()
+        let a = show("r2", "an open ticket blocks a re-submit", 4, submit_in(w), "")
+        cmd_release(w.cfg, [t.id])
+        let b = show("r2", "a released ticket does not block a re-submit", 0, submit_in(w), "")
+        drop_world(w)
+        return a && b
+    }
+    if name == "r3" {
+        // wait re-checks that the mirror lane head is still the gated job commit
+        let w = fetch_world(real, name, "", "")
+        let t = read_ticket(w.cfg, tid(w)) ?? blank_ticket()
+        run("git -C " + quote(w.cfg.mirror) + " update-ref refs/heads/" + t.lane + " " + t.mirror_sha)
+        let a = show("r3", "wait refuses when the mirror lane head is no longer the gated job commit", 11, cmd_wait(w.cfg, [t.id, "--timeout", "0s", "--poll", "1"]), "")
+        run("git -C " + quote(w.cfg.mirror) + " update-ref refs/heads/" + t.lane + " " + t.mirror_j)
+        let b = show("r3", "wait proceeds when the lane head is unchanged", 0, cmd_wait(w.cfg, [t.id, "--timeout", "0s", "--poll", "1"]), "")
+        drop_world(w)
+        return a && b
+    }
+    say("unknown gap case " + name)
+    false
+}
+
+// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
+// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honours the lock and the exit status.
+fn mirror_case(real: Cfg, name: string) -> bool {
+    if name == "m12c" {
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        run("mkdir -p " + quote(w.cfg.scratch + "/windjammer.ci-lock"))
+        let a = show("m12c", "submit refuses while execute.sh's lock exists", 14, submit_in(w), "")
+        run("rmdir " + quote(w.cfg.scratch + "/windjammer.ci-lock"))
+        run("touch " + quote(w.cfg.scratch + "/fail"))
+        let b = show("m12c", "submit refuses when execute.sh exits nonzero (no tail-pipe masking)", 10, submit_in(w), "")
+        drop_world(w)
+        return a && b
+    }
+    if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
+        say("SKIP " + name + "  git-filter-repo is not installed (the real rewrite cannot run here)")
+        return true
+    }
+    let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+    let s = w.src
+    let hr = w.dir + "/hr"
+    let sc = w.dir + "/histscrub"
+    run("mkdir -p " + quote(sc) + " && cp -R " + quote(real.rewrite) + " " + quote(hr) + " && printf 'windjammer|%s|private|main\\n' " + quote(s) + " > " + quote(hr + "/repos.conf"))
+    run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git commit -q --allow-empty -m 'with trailer' -m 'Co-authored-by: Other <other@example.invalid>'")
+    let mirror = sc + "/windjammer.git"
+    let exec = "SCRATCH=" + quote(sc) + " bash " + quote(hr + "/execute.sh") + " phase1-build windjammer > " + quote(w.dir + "/exec.log") + " 2>&1"
+    // a poller samples the approved path every 20 ms and records whether a Co-authored-by line was ever visible there
+    let poll = "rm -f " + quote(w.dir + "/seen") + " " + quote(w.dir + "/stop") + "; ( while [ ! -e " + quote(w.dir + "/stop") + " ]; do if [ -d " + quote(mirror) + " ] && git -C " + quote(mirror)
+        + " log --all --format=%B 2>/dev/null | grep -qi '^co-authored-by'; then echo seen > " + quote(w.dir + "/seen") + "; fi; sleep 0.02; done ) >/dev/null 2>&1 &"
+    if name == "m14" {
+        // the publish path (phase2-push) takes the same lock: refuses while it is held, and holds it during the push
+        let origin = w.dir + "/origin.git"
+        run("git init -q --bare " + quote(origin) + " && git -C " + quote(s) + " remote add origin " + quote(origin) + " && printf 'windjammer|%s|private|next/v0.50.0\\n' " + quote(s) + " > " + quote(hr + "/repos.conf"))
+        run("printf '#!/bin/sh\\nif [ -d %s ]; then echo held > %s; fi\\nexit 0\\n' " + quote(sc + "/windjammer.ci-lock") + " " + quote(w.dir + "/held") + " > " + quote(origin + "/hooks/pre-receive") + " && chmod +x " + quote(origin + "/hooks/pre-receive"))
+        run(exec)
+        let push = "CONFIRM=yes SCRATCH=" + quote(sc) + " bash " + quote(hr + "/execute.sh") + " phase2-push windjammer > " + quote(w.dir + "/push.log") + " 2>&1"
+        run("mkdir -p " + quote(sc + "/windjammer.ci-lock"))
+        let rc1 = run(push).status
+        let nrefs1 = run("git -C " + quote(origin) + " for-each-ref | wc -l").out.trim()
+        let a = show("m14", "phase2-push refuses while the lock is held, pushes nothing, leaves the lock", 1, if rc1 != 0 && nrefs1 == "0" && run("test -d " + quote(sc + "/windjammer.ci-lock")).status == 0 { 1 } else { 0 }, "rc " + rc1.to_string() + " refs " + nrefs1)
+        run("rmdir " + quote(sc + "/windjammer.ci-lock") + "; rm -f " + quote(w.dir + "/held") + "; git -C " + quote(origin) + " for-each-ref --format='%(refname)' | while read r; do git -C " + quote(origin) + " update-ref -d $r; done")
+        let rc2 = run(push).status
+        let nrefs2 = run("git -C " + quote(origin) + " for-each-ref | wc -l").out.trim()
+        let b = show("m14", "phase2-push pushes when the lock is free", 1, if rc2 == 0 && nrefs2 != "0" { 1 } else { 0 }, "rc " + rc2.to_string() + " refs " + nrefs2 + " " + strings.trim(run("tail -3 " + quote(w.dir + "/push.log")).out))
+        let c = show("m14", "the lock was held during the push and is released after", 1, if run("test -e " + quote(w.dir + "/held")).status == 0 && run("test -e " + quote(sc + "/windjammer.ci-lock")).status != 0 { 1 } else { 0 }, "")
+        let d = show("m14", "execute.sh clears the EXIT trap before releasing the lock explicitly (phase1 and phase2)", 2, run("grep -c '^ *trap - EXIT' " + quote(hr + "/execute.sh")).out.trim().parse::<int>().unwrap_or(0), "")
+        drop_world(w)
+        return a && b && c && d
+    }
+    if name == "m12" {
+        run(poll)
+        let rc = run(exec).status
+        run("touch " + quote(w.dir + "/stop") + "; sleep 0.1")
+        let seen = run("test -e " + quote(w.dir + "/seen")).status
+        let a = show("m12", "phase1 build exits 0", 0, rc, strings.trim(run("tail -3 " + quote(w.dir + "/exec.log")).out))
+        let b = show("m12", "an unscrubbed trailer was never visible at the approved mirror path during the rebuild", 1, seen, "")
+        let after = run("git -C " + quote(mirror) + " log --all --format=%B | grep -ci '^co-authored-by'").out.trim()
+        let c = show("m12", "the final mirror is scrubbed and the build dir and lock are gone", 0, if after == "0" && run("test -e " + quote(sc + "/windjammer.git.build") + " -o -e " + quote(sc + "/windjammer.ci-lock")).status != 0 { 0 } else { 1 }, "trailers " + after)
+        drop_world(w)
+        return a && b && c
+    }
+    // m12b: first a good build, then a rewrite that scrubs nothing (not CLEAN): the old mirror must survive untouched
+    run(exec)
+    let before = out_of("git -C " + quote(mirror) + " for-each-ref | md5")
+    run("printf '#!/usr/bin/env bash\\necho noop-rewrite\\nexit 0\\n' > " + quote(hr + "/rewrite.sh"))
+    run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git commit -q --allow-empty -m 'more' -m 'Co-authored-by: Other <other@example.invalid>'")
+    let rc = run(exec).status
+    let after = out_of("git -C " + quote(mirror) + " for-each-ref | md5")
+    let a = show("m12b", "a build that is not CLEAN exits nonzero", 1, if rc != 0 { 1 } else { 0 }, "")
+    let b = show("m12b", "the previous verified mirror is untouched", 0, if before == after && before != "" { 0 } else { 1 }, "")
+    let c = show("m12b", "the failed build dir and lock are deleted", 1, run("test -e " + quote(sc + "/windjammer.git.build") + " -o -e " + quote(sc + "/windjammer.ci-lock")).status, "")
+    drop_world(w)
+    a && b && c
+}
+
+// one selftest case; true when the gate behaved
+fn run_case(real: Cfg, name: string) -> bool {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+        return gap_case(real, name)
+    }
+    if name == "b0" {
+        // baseline: a clean lane passes every gate, and an end-to-end submit prints the exact allow-rule line and writes the ticket
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let a = gate_case("b0", "clean lane passes G1a-G1d and the workflow gate", gates_code(w), 0, "")
+        drop_world(w)
+        let w2 = make_world(real, "b0e", "", "suite:linux:2", 2, Vec::new())
+        let code = submit_in(w2)
+        let t = read_ticket(w2.cfg, tid(w2)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        let want = "git -C " + w2.cfg.mirror + " push " + w2.cfg.push_url + " refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let cmd_ok = push_cmd(w2.cfg, "ci/lane-1") ?? "" == want
+        let b = show("b0", "end-to-end submit exits 0, ticket written, lane taken", 0, if code == 0 && t.mirror_sha == w2.sha && t.lane == "ci/lane-1" && cmd_ok { 0 } else { 1 }, "submit exit " + code.to_string())
+        drop_world(w2)
+        return a && b
+    }
+    if name == "m1a" {
+        // a forbidden pattern written only on the lane branch while the old CLEAN verify file stays: G1a (stale CLEAN)
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        touch_verify(w, "202001010000")
+        let ok = gate_case("m1a", "forbidden pattern on the lane, old CLEAN kept", gates_code(w), 10, "G1a")
+        drop_world(w)
+        return ok
+    }
+    if name == "m1b" {
+        // the same, but the verify file is fresh (G1a passes): G1c finds the pattern in a blob
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        touch_verify(w, "")
+        let ok = gate_case("m1b", "forbidden pattern in a blob, fresh CLEAN", gates_code(w), 10, "G1c")
+        drop_world(w)
+        return ok
+    }
+    if name == "m1c" {
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w, ".ci/note.txt", "fine", "job\n\nCo-authored-by: Someone <someone@example.invalid>")
+        touch_verify(w, "")
+        let ok = gate_case("m1c", "a Co-authored-by trailer on the lane commit", gates_code(w), 10, "trailer")
+        drop_world(w)
+        return ok
+    }
+    if name == "m2" {
+        // the mirror was built WITHOUT the lane; a fresh CLEAN file is touched anyway: G1b
+        let w = make_world(real, name, "", "suite:linux:2", 1, Vec::new())
+        touch_verify(w, "")
+        let ok = gate_case("m2", "old CLEAN touched after a mirror built without the lane", gates_code(w), 10, "G1b")
+        drop_world(w)
+        return ok
+    }
+    if name == "m3" {
+        let w = make_world(real, name, "", "suite:linux:2", 0, ["src/evil.rs=fn evil() {}"])
+        let ok = gate_case("m3", "a source change smuggled into the job-spec commit", gates_code(w), 10, "touches")
+        drop_world(w)
+        return ok
+    }
+    if name == "m4" {
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut all = true
+        for bad in ["ci/lane-1:refs/heads/main", "ci/lane-3", "ci/lane-1 --force", "refs/heads/ci/lane-1", "ci/lane-1:ci/lane-1", "main"] {
+            let r = push_cmd(w.cfg, bad)
+            let got = match r {
+                Ok(_) => 0,
+                Err(_) => 10,
+            }
+            let d = match delete_cmd(w.cfg, bad) {
+                Ok(_) => 0,
+                Err(_) => 10,
+            }
+            if !show("m4", "lane name '" + bad + "' refused for push and delete", 10, if got == 10 && d == 10 { 10 } else { 0 }, "") {
+                all = false
+            }
+        }
+        drop_world(w)
+        return all
+    }
+    if name == "w0" {
+        return wf_case(real, "w0", "the real workflow passes the workflow gate", "", "", 0)
+    }
+    if name == "w1" {
+        return wf_case(real, "w1", "workflow referencing a secret", "permissions:\n  contents: read", "permissions:\n  contents: read\n# secrets.TOKEN is used below\nenv:\n  T: secrets.TOKEN", 10)
+    }
+    if name == "w2" {
+        return wf_case(real, "w2", "an action pinned by tag, not sha", "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803", "actions/checkout@v6", 10)
+    }
+    if name == "w3" {
+        return wf_case(real, "w3", "trigger widened to every branch", "branches: ['ci/lane-*']", "branches: ['**']", 10)
+    }
+    if name == "w3b" {
+        return wf_case(real, "w3b", "a pull_request trigger added", "on:\n  push:", "on:\n  pull_request:\n  push:", 10)
+    }
+    if name == "w5" {
+        return wf_case(real, "w5", "a bare `secrets` word (secrets: inherit)", "permissions:\n  contents: read", "permissions:\n  contents: read\nenv:\n  T: x\nsecrets: inherit", 10)
+    }
+    if name == "w4" {
+        return wf_case(real, "w4", "token permission widened to write", "permissions:\n  contents: read", "permissions:\n  contents: write", 10)
+    }
+    if name == "m5" || name == "m8" || name == "m8b" || name == "m8c" {
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        if name == "m5" {
+            ok = show("m5", "a shard whose filter matches nothing (zz_no_such_module::) is red", 1, run_shard(real, w.dir, "tests", 0, 1, "--names zz_no_such_module", "", "0", w.dir + "/m5.json", "abc"), "")
+            ok = show("m5+", "control: a shard with a real module is green", 0, run_shard(real, w.dir, "tests", 0, 1, "--names a_test", "", "0", w.dir + "/m5p.json", "abc"), "") && ok
+        } else if name == "m8" {
+            ok = show("m8", "a mutants shard that tested 0 mutants is red", 1, run_shard(real, w.dir, "mutants", 0, 4, "", "", "0", w.dir + "/m8.json", "abc"), "")
+            ok = show("m8+", "control: 5 mutants tested is green", 0, run_shard(real, w.dir, "mutants", 0, 4, "", "", "5", w.dir + "/m8p.json", "abc"), "") && ok
+        } else if name == "m8b" {
+            let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"mutants\",\"shard\":0,\"of\":1}]}"
+            let rec = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"mutants\",\"shard\":0,\"of\":1,\"mutants_tested\":0,\"problems\":[]}"
+            ok = show("m8b", "aggregate: a mutants record with 0 tested is red", 12, known_agg(real, w.dir, mx, rec, "abc"), "")
+            let good = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"mutants\",\"shard\":0,\"of\":1,\"mutants_tested\":9,\"problems\":[]}"
+            ok = show("m8b+", "control: 9 tested is green", 0, known_agg(real, w.dir, mx, good, "abc"), "") && ok
+        } else {
+            let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+            let rec = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":2,\"expected\":[],\"executed\":[],\"ignored_names\":[],\"ran\":{\"ok\":0,\"failed\":0,\"ignored\":0},\"failed_names\":[],\"problems\":[]}"
+            ok = show("m8c", "aggregate: a suite record with 0 tests run is red", 12, known_agg(real, w.dir, mx, rec, "abc"), "")
+        }
+        drop_world(w)
+        return ok
+    }
+    if name == "f0" || name == "m6" || name == "m7" || name == "m9" || name == "m10" || name == "m11" || name == "x1" || name == "x2" || name == "n13" || name == "r0" || name == "r1" {
+        let known = if name == "x2" { "a_test::x" } else { "" }
+        let fail = if name == "x1" || name == "x2" { "a_test::x" } else { "" }
+        let w = fetch_world(real, name, known, fail)
+        let t = read_ticket(w.cfg, tid(w)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        let mut ok = true
+        if name == "f0" {
+            ok = show("f0", "a correct green run is accepted (exit 0, result.json written)", 0, fetch_code(w), "")
+            let have = run("test -s " + quote(w.cfg.home + "/results/" + t.id + "/result.json")).status
+            ok = show("f0", "result.json written", 0, have, "") && ok
+        } else if name == "m6" {
+            edit_shard(w, "777", 0, ".expected |= .[1:]")
+            ok = show("m6", "a module dropped from a shard's bucket (coverage hole) is red", 12, fetch_code(w), "")
+        } else if name == "m7" {
+            run("rm -rf " + quote(w.dir + "/ghstate/dl/777/shard-ubuntu-latest-1"))
+            ok = show("m7", "a deleted shard artifact is red", 12, fetch_code(w), "")
+        } else if name == "m9" {
+            // the ticket's run exists but its artifacts belong to an earlier use of the lane (another tested sha)
+            run("rm -rf " + quote(w.dir + "/ghstate/dl/777"))
+            make_run_files(real, w, "777", "", "9999999999999999999999999999999999999999")
+            ok = show("m9", "results of an earlier lane use (other sha) are refused", 11, fetch_code(w), "")
+            let res = run("test -e " + quote(w.cfg.home + "/results/" + t.id + "/result.json")).status
+            ok = show("m9", "no result.json written on refusal", 1, res, "") && ok
+        } else if name == "m10" {
+            edit_shard(w, "777", 1, ".tested_sha = \"1234567890123456789012345678901234567890\"")
+            ok = show("m10", "one shard.json edited to another sha is refused", 11, fetch_code(w), "")
+        } else if name == "m11" {
+            // the scrub changed: the commit-map now maps the local sha to another commit
+            run("awk -v s=" + quote(t.local_sha) + " '$1==s {print $1\" 1111111111111111111111111111111111111111\"; next} {print}' " + quote(w.cfg.map) + " > " + quote(w.dir + "/map.new") + " && mv " + quote(w.dir + "/map.new") + " " + quote(w.cfg.map))
+            ok = show("m11", "a rebuilt mirror whose image of the sha changed is refused", 11, fetch_code(w), "")
+        } else if name == "x1" {
+            ok = show("x1", "a new failure (not in known-test-failures) is red", 1, fetch_code(w), "")
+        } else if name == "x2" {
+            ok = show("x2", "a known failure alone stays green", 0, fetch_code(w), "")
+        } else if name == "n13" {
+            run("printf '[]\\n' > " + quote(w.dir + "/ghstate/runs.json"))
+            ok = show("n13", "no run with the ticket's head sha is exit 13", 13, fetch_code(w), "")
+        } else if name == "r0" {
+            ok = show("r0", "release with the remote lane gone frees the lane", 0, cmd_release(w.cfg, [t.id]), "")
+            let gone = run("test -d " + quote(w.cfg.home + "/lanes/1")).status
+            ok = show("r0", "lane dir removed", 1, gone, "") && ok
+            let br = run("git -C " + quote(w.src) + " rev-parse --verify -q refs/heads/ci/lane-1").status
+            ok = show("r0", "local lane branch deleted", 1, br, "") && ok
+        } else {
+            run("git -C " + quote(w.src) + " push -q " + quote(w.dir + "/remote.git") + " refs/heads/ci/lane-1:refs/heads/ci/lane-1")
+            let c = cmd_release(w.cfg, [t.id])
+            let held = run("test -d " + quote(w.cfg.home + "/lanes/1")).status
+            ok = show("r1", "release with the remote lane still there prints the delete command and keeps the lane", 0, if c == 0 && held == 0 { 0 } else { 1 }, "")
+        }
+        drop_world(w)
+        return ok
+    }
+    if name == "l0" {
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        run("git -C " + quote(w.src) + " push -q " + quote(w.dir + "/remote.git") + " work:refs/heads/ci/lane-1 work:refs/heads/ci/lane-2")
+        let c = submit_in(w)
+        let ok = show("l0", "both remote lanes taken: submit exits 14", 14, c, "")
+        drop_world(w)
+        return ok
+    }
+    say("unknown selftest case " + name)
+    false
+}
+
+fn all_cases() -> Vec<string> {
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5"]
+}
+
+fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
+    for need in ["jq", "git", "sh"] {
+        if run("command -v " + need).status != 0 {
+            say("selftest needs " + need)
+            return 4
+        }
+    }
+    if run("git log -1 -P --grep=x >/dev/null 2>&1").status != 0 {
+        say("selftest needs a git built with PCRE (git log -P)")
+        return 4
+    }
+    let wanted = if args.len() > 0 { args } else { all_cases() }
+    let mut failed: Vec<string> = Vec::new()
+    for c in wanted {
+        if !run_case(cfg, c) {
+            failed.push(c)
+        }
+    }
+    if failed.len() > 0 {
+        say("selftest FAILED: " + strings.join(failed, " "))
+        return 1
+    }
+    say("selftest OK: every gate passed its clean case and refused each mutant")
+    0
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() < 2 {
+        say("usage: ci.sh submit|status|wait|fetch|release|list|selftest ...  (see the header of scripts/wj/ci.wj)")
+        process.exit(4)
+    }
+    let cfg = cfg_from_env()
+    let mut rest: Vec<string> = Vec::new()
+    let mut i = 2
+    while i < args.len() {
+        rest.push(args[i])
+        i += 1
+    }
+    let cmd = args[1]
+    let code = if cmd == "submit" {
+        cmd_submit(cfg, rest)
+    } else if cmd == "status" {
+        cmd_status(cfg, rest)
+    } else if cmd == "wait" {
+        cmd_wait(cfg, rest)
+    } else if cmd == "fetch" {
+        cmd_fetch(cfg, rest)
+    } else if cmd == "release" {
+        cmd_release(cfg, rest)
+    } else if cmd == "list" {
+        cmd_list(cfg)
+    } else if cmd == "selftest" {
+        cmd_selftest(cfg, rest)
+    } else {
+        say("unknown command '" + cmd + "'")
+        4
+    }
+    process.exit(code)
+}
