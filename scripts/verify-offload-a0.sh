@@ -10,15 +10,21 @@ BODY='
   F=src/interpreter/resolved/jit/offload.rs
   cargo build --bin wj || exit 10
   cargo test --lib offload || exit 11
-  cargo test --test all -- gpu_offload_a0 || exit 12
+  . "$1/scripts/lib/test-count.sh" || exit 2
+  L=${TMPDIR:-/tmp}/offload-a0.$$.log
+  cargo test --test all -- gpu_offload_a0 > "$L" 2>&1 || { cat "$L"; exit 12; }
+  tc_require "$L" || exit 12
   # Mutation: drop the E7 check (debug-build mutants are covered by the tests above; this one edits the source).
   cp "$F" "$F.orig"
   trap "mv \"$F.orig\" \"$F\"" EXIT
   sed -i.bak "s/if !mutant(self.it, \"gpunoe7\") {/if false {/" "$F" && rm -f "$F.bak"
   grep -q "if false {" "$F" || { echo "MUTATION NOT APPLIED"; exit 13; }
-  if cargo test --test all -- gpu_offload_a0_test::refused_loops_name_their_rule; then
+  M=${TMPDIR:-/tmp}/offload-a0-mut.$$.log
+  # zero-test-ok: a killed mutant fails its run; the failed-count check below proves the test ran
+  if cargo test --test all -- gpu_offload_a0_test::refused_loops_name_their_rule > "$M" 2>&1; then
     echo "MUTATION SURVIVED: the corpus does not catch a missing E7 check"; exit 14
   fi
+  grep -Eq "test result: FAILED\. [0-9]+ passed; [1-9][0-9]* failed" "$M" || { cat "$M"; echo "MUTANT NOT RUN (build error or 0 tests)"; exit 16; }
   echo "mutation killed: without E7 the prefix sum is no longer refused"
   mv "$F.orig" "$F"; trap - EXIT
   cargo build --bin wj || exit 15
