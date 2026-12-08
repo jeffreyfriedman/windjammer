@@ -332,7 +332,8 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
                 OwnershipHint::Mut => {
-                    if Self::is_generic_type_param(&param.type_) {
+                    // `edit a: T` changes the caller's `T` whatever `T` is (SPEC-EDIT, parser/edit_marker.rs)
+                    if Self::is_generic_type_param(&param.type_) && !crate::parser::edit_marker::is_edit_parameter(param) {
                         OwnershipMode::Owned
                     } else {
                         OwnershipMode::MutBorrowed

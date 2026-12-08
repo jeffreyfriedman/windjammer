@@ -95,6 +95,8 @@ pub struct Parser {
     /// `for` statement records (line, column). The pattern itself carries plain names: how a loop binds its variable
     /// is inferred, `mut` is the source's visible sign that the loop writes to it (read by `wj check`, WJ0051).
     pub(crate) loop_mut_bindings: Vec<(usize, usize, String)>,
+    /// Positions (line, column) of the `edit` markers on call arguments (`parser/edit_marker.rs`), read by `wj check`.
+    pub(crate) edit_markers: Vec<(usize, usize)>,
     /// True when parsing inside an `extern fn` declaration (FFI boundary).
     /// Suppresses W0010 warnings since FFI signatures must match Rust types exactly.
     pub(crate) in_extern_fn: bool,
@@ -171,6 +173,7 @@ impl Parser {
             source: String::new(),
             warnings: Vec::new(),
             loop_mut_bindings: Vec::new(),
+            edit_markers: Vec::new(),
             in_extern_fn: false,
             in_pipe_stage: false,
             pipe_placeholders: Vec::new(),
@@ -200,6 +203,7 @@ impl Parser {
             source,
             warnings: Vec::new(),
             loop_mut_bindings: Vec::new(),
+            edit_markers: Vec::new(),
             in_extern_fn: false,
             in_pipe_stage: false,
             pipe_placeholders: Vec::new(),
