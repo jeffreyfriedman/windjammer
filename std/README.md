@@ -10,13 +10,14 @@ signatures that were not in the code and were removed; the generated reference r
 ## Portability tiers (Rust vs Go / JavaScript / TypeScript)
 
 Every `std` module is implemented by `windjammer_runtime` (Rust). The Go and JavaScript/TypeScript backends ship
-runtime shims for a **portable subset** only (`std/runtime/go/wj_std.go`, `std/runtime/js/wj_std.mjs`; the signature
-table is `src/codegen/portable/stdlib.rs`). Calls into any other module fail at compile time with
+runtime shims for a **portable subset** only (`std/runtime/go/wj_std.go`, `std/runtime/js/wj_std.mjs`). A module
+function is portable when `std/<module>.wj` declares it and both shims define it; its signature is that declaration
+(`src/codegen/portable/std_modules.rs`). Calls into any other function or module fail at compile time with
 `unsupported on this backend` - they never emit placeholder code.
 
 | tier | modules | Go / JS status |
 |------|---------|----------------|
-| **portable** (same API, shims + conformance programs) | `math` (sqrt, pow, floor/ceil/round/trunc, trig, exp/ln/log, hypot, min/max/clamp, abs, is_nan...), `strings` (case, trim, split/join, contains/replace, len/char_count, repeat, substring, byte_at), `fs` (read_to_string, write, append, exists, remove_file, create_dir_all, is_file, is_dir), `time` (now_millis, now_unix, timestamp, sleep_millis) | WORKS (programs 110-113) |
+| **portable** (same API, shims + conformance programs) | `math` (sqrt, pow, floor/ceil/round/trunc, trig, exp/ln/log, hypot, min/max/clamp, abs, is_nan...), `strings` (case, trim, split/join, contains/replace, len/char_count, repeat, substring, byte_at), `fs` (read_to_string, write, append, exists, remove_file, create_dir_all, is_file, is_dir), `time` (now_millis, now_unix, sleep_millis) | WORKS (programs 110-113) |
 | **built into the language** (no `use` needed or `use std::collections::...`) | `collections` (`HashMap`, `HashSet`, `Vec`, `Option`, `Result`, iterators, string methods) | WORKS for integer/string/char/bool map keys |
 | **unstable, all targets** (`--features unstable_arenas`, ADR-0025) | `arena` (`Arena<T>`, `Handle<T>`, `Scratch`) | WORKS (Windjammer-source prelude; same panics as Rust debug builds) |
 | **partial shim** | `json` (`std/runtime/{go,js}/wj_json.*` exist; not wired through the portable lowering), `subprocess` (shims exist; not wired) | ABSENT from compiled output |

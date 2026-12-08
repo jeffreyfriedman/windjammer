@@ -526,8 +526,8 @@ fn every_helper_a_template_calls_is_defined_in_the_shim() {
 /// (the removed spellings of ADR-0039 R010, R045, R046, R081-R085 and the char `to_ascii_*` forms), re-recording G2 for the shim text.
 const DEAD_HELPERS_JS: &[&str] = &[];
 /// Helpers the emitters name by building the text (`$std_<module>_<fn>`, `wjstd_<module>_<fn>` for the module
-/// functions of `portable/stdlib.rs`): no literal names them, so a text search cannot tell them dead. The module-function
-/// stage (7) turns them into rows and removes this exemption.
+/// functions `portable/std_modules.rs` reads from the `std/<module>.wj` declarations): no literal names them, so a text
+/// search cannot tell them dead.
 const DYNAMIC_PREFIXES: &[&str] = &["$std_", "$caps_", "wjstd_", "wjcaps_"];
 /// Stage 5 dropped a map's `iter` (ADR-0039 R010): Go's `wjEntries` is dead for the same reason (`for (k, v) in m` is `$sortedEntries` in JavaScript, a range in Go).
 const DEAD_HELPERS_GO: &[&str] = &[];

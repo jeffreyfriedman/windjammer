@@ -144,6 +144,23 @@ impl Duration {
 }
 
 
+/// Milliseconds since the Unix epoch.
+fn now_millis() -> i64 {
+    // Wraps: windjammer_runtime::time::now_millis()
+    0
+}
+
+/// Seconds since the Unix epoch.
+fn now_unix() -> i64 {
+    // Wraps: windjammer_runtime::time::now_unix()
+    0
+}
+
+/// Block the current thread for `millis` milliseconds.
+fn sleep_millis(millis: u64) {
+    // Wraps: windjammer_runtime::time::sleep_millis(millis)
+}
+
 /// Parse a human duration (`1h30m`, `5s`, `250ms`) into milliseconds.
 fn parse_duration_ms(text: string) -> Result<int, string> {
     Err("import std::time — maps to windjammer_runtime::time::parse_duration_ms")
