@@ -21,6 +21,10 @@ use crate::parser::{SourceLocation, Type, UnaryOp};
 
 /// The registry code.
 pub const CODE: &str = "WJ0218";
+/// Two `edit` arguments of one call reach the same place (`f(edit a, edit a)`, `f(edit p, edit p.x)`).
+pub const CODE_OVERLAP: &str = "WJ0219";
+/// `&mut x` outside an argument (`let r = &mut x`): Windjammer source names the place itself.
+pub const CODE_LOCAL_REF: &str = "WJ0220";
 
 const NOTE: &str = "a function changes its caller's variable only through an `edit` parameter, and the call says `edit` too";
 
@@ -37,6 +41,8 @@ pub enum EditIssue {
     /// `p = &mut x` with `p` a parameter: a parameter stays the caller's place (or its own value); it is never
     /// pointed at another place.
     Rebind { param: String },
+    /// Two marked arguments of one call overlap (`other` is the earlier one's text position, for the label).
+    Overlap { callee: String, other: usize },
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +90,20 @@ impl Walker<'_> {
                 self.finding(EditIssue::Missing { callee: callee.to_string() }, a);
             } else if !want && self.is_marked(a) {
                 self.finding(EditIssue::Unexpected { callee: callee.to_string() }, a);
+            }
+        }
+        // two marked places of one call may not overlap: the callee would see one place under two names
+        let marked_paths: Vec<(&Expression<'_>, Vec<Seg>)> = arguments
+            .iter()
+            .filter(|(_, a)| self.is_marked(a))
+            .filter_map(|(_, a)| match a {
+                Expression::Unary { operand, .. } => place_path(operand).map(|p| (*a, p)),
+                _ => None,
+            })
+            .collect();
+        for (j, (a, pa)) in marked_paths.iter().enumerate() {
+            if let Some((b, _)) = marked_paths[..j].iter().find(|(_, pb)| overlaps(pa, pb)) {
+                self.finding(EditIssue::Overlap { callee: callee.to_string(), other: addr(b) }, a);
             }
         }
     }
@@ -136,6 +156,43 @@ impl Walker<'_> {
             _ => false,
         }
     }
+}
+
+/// One step of a place: a field, a literal index or an index known only at run time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Seg {
+    Name(String),
+    Literal(String),
+    Dynamic,
+}
+
+/// `a.b[2].c` as `[a, b, 2, c]`; `None` when the expression is not a place.
+fn place_path(e: &Expression<'_>) -> Option<Vec<Seg>> {
+    match e {
+        Expression::Identifier { name, .. } => Some(vec![Seg::Name(name.clone())]),
+        Expression::FieldAccess { object, field, .. } => {
+            let mut p = place_path(object)?;
+            p.push(Seg::Name(field.to_string()));
+            Some(p)
+        }
+        Expression::Index { object, index, .. } => {
+            let mut p = place_path(object)?;
+            p.push(match index {
+                Expression::Literal { value: crate::parser::Literal::Int(n), .. } => Seg::Literal(n.to_string()),
+                _ => Seg::Dynamic,
+            });
+            Some(p)
+        }
+        _ => None,
+    }
+}
+
+/// One path is a prefix of the other, where a run-time index may equal any index.
+fn overlaps(a: &[Seg], b: &[Seg]) -> bool {
+    a.iter().zip(b).all(|(x, y)| match (x, y) {
+        (Seg::Dynamic, Seg::Literal(_) | Seg::Dynamic) | (Seg::Literal(_), Seg::Dynamic) => true,
+        _ => x == y,
+    })
 }
 
 fn text<'t>(ix: &'t SourceIndex<'_>, s: &crate::parser::span_log::NodeSpan) -> &'t str {
@@ -207,7 +264,8 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
                 }
                 let at = ix.span(s.byte_start, s.byte_end);
                 if !is_argument_position(ix, s.byte_start) {
-                    continue; // a local `let r = &mut x` is outside this rule (and `p = &mut x` is `Rebind`)
+                    out.push(local_ref(ix, s, &place, at));
+                    continue;
                 }
                 Diagnostic::error(CODE, format!("`&mut` is the old spelling of a changed argument: write `edit {place}`"))
                     .at(at.with_label("written `&mut`"))
@@ -217,6 +275,17 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
                         applicability: Applicability::MachineApplicable,
                         edits: vec![Edit { span: ix.span(s.byte_start, o.byte_start), replacement: "edit ".to_string() }],
                     })
+            }
+            EditIssue::Overlap { callee, other } => {
+                let Some(at) = at() else { continue };
+                let mut d = Diagnostic::error(CODE_OVERLAP, format!("`{callee}` is given `{place}` twice: two `edit` arguments reach the same place"))
+                    .at(at.with_label("overlaps an earlier `edit` argument"))
+                    .with_help("pass each place once; for two elements of one list use literal indices, `v.swap(i, j)`, or a copy (`let mut b = ..`, then `edit b`)")
+                    .with_note("inside the call each `edit` parameter is the only name for its place");
+                if let Some(o) = p.parser.span_at_address(*other) {
+                    d = d.with_secondary(ix.span(o.byte_start, o.byte_end).with_label("the earlier `edit` argument"));
+                }
+                d
             }
             EditIssue::Rebind { param: n } => {
                 let Some(at) = at() else { continue };
@@ -228,6 +297,78 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
         };
         out.push(d);
     }
+}
+
+/// WJ0220: `&mut x` outside an argument. For `let r = &mut x` with `x` a variable or a field path and `r` never
+/// declared again or pointed elsewhere in its block, the fix drops the line and names `x` wherever `r` (or `*r`) was
+/// used: the program then changes `x` itself, which is what it did through `r`.
+fn local_ref(ix: &SourceIndex<'_>, s: &crate::parser::span_log::NodeSpan, place: &str, at: Span) -> Diagnostic {
+    let d = Diagnostic::error(CODE_LOCAL_REF, format!("`&mut` is not written in Windjammer: use `{place}` itself"))
+        .at(at.with_label("written `&mut`"))
+        .with_help(format!("write `{place}` where the reference was used; to let a function change it, pass `edit {place}`"))
+        .with_note("a place is changed by naming it; only a call's `edit` argument lends it");
+    match inline_local_ref(ix.text(), s.byte_start, s.byte_end, place) {
+        Some(edits) => d.with_fix(Fix {
+            description: format!("use `{place}` instead of the reference"),
+            applicability: Applicability::MachineApplicable,
+            edits: edits.into_iter().map(|(a, b, r)| Edit { span: ix.span(a, b), replacement: r }).collect(),
+        }),
+        None => d,
+    }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Byte edits for the `local_ref` fix, or `None` when the rewrite is not certainly the same program.
+fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option<Vec<(usize, usize, String)>> {
+    if !place.split('.').all(|w| !w.is_empty() && w.chars().all(is_word)) {
+        return None; // an element `&mut v[i]` names a different place when `i` changes later
+    }
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let head = text[line_start..start].trim();
+    let rest = head.strip_prefix("let ")?.trim_start();
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest).trim_start();
+    let name: String = rest.chars().take_while(|c| is_word(*c)).collect();
+    let after = rest[name.len()..].trim();
+    if name.is_empty() || !(after == "=" || (after.starts_with(':') && after.ends_with('='))) || !text[end..].starts_with(|c: char| c == '\n' || c == '\r') {
+        return None;
+    }
+    // the block that holds the `let`: up to the `}` that closes it
+    let mut depth = 0i32;
+    let mut close = text.len();
+    for (i, c) in text[end..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => {
+                close = end + i;
+                break;
+            }
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    let body = &text[end..close];
+    let mut edits = vec![(line_start, end + 1, String::new())];
+    let mut i = 0;
+    while i < body.len() {
+        let prev = body[..i].chars().next_back();
+        if body[i..].starts_with(name.as_str()) && !prev.is_some_and(|p| is_word(p) || p == '.') && !body[i + name.len()..].starts_with(is_word) {
+            let before = body[..i].trim_end();
+            let tail = body[i + name.len()..].trim_start();
+            let starred = prev == Some('*') && !body[..i - 1].trim_end().ends_with(|c: char| is_word(c) || c == ')' || c == ']');
+            if before.ends_with("let") || before.ends_with("mut") || before.ends_with("for") || (!starred && tail.starts_with('=') && !tail.starts_with("==")) {
+                return None; // declared again, or pointed at another place
+            }
+            let from = if starred { end + i - 1 } else { end + i };
+            edits.push((from, end + i + name.len(), place.to_string()));
+            i += name.len();
+            continue;
+        }
+        i += body[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    Some(edits)
 }
 
 /// `param-write-unmarked`: the first change of a parameter declared without `edit`.

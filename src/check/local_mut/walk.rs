@@ -596,6 +596,10 @@ impl<'f> Walker<'f> {
                             // `Q::up(q)`: the receiver is the first argument, marked when `up` changes `self`
                             let marked: Vec<bool> = std::iter::once(c.changes_receiver).chain(c.marked.iter().copied()).collect();
                             self.check_marks(&marked, f, arguments);
+                        } else if matches!(name.as_str(), "println" | "print" | "eprintln" | "eprint" | "format" | "panic") {
+                            // the printing builtins only read, as their `!` forms do
+                            let args: Vec<&Expression<'_>> = arguments.iter().map(|(_, a)| *a).collect();
+                            self.macro_arguments(name, &args);
                         }
                         self.call_leaves(name, arguments);
                     }

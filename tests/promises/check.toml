@@ -482,6 +482,29 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects two `edit` arguments that reach the same place (WJ0219)"
+polarity = "negative"
+files = { "m.wj" = "fn swap(edit a: int, edit b: int) {\n    let t = a\n    a = b\n    b = t\n}\n\nfn main() {\n    let mut x = 1\n    swap(edit x, edit x)\n    println(\"${x}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0219\"", "two `edit` arguments reach the same place"]
+
+[[case]]
+name = "check accepts `edit` arguments at two literal indices (WJ0219)"
+polarity = "positive"
+files = { "m.wj" = "fn swap(edit a: int, edit b: int) {\n    let t = a\n    a = b\n    b = t\n}\n\nfn main() {\n    let mut v = [1, 2]\n    swap(edit v[0], edit v[1])\n    println(\"${v[0]}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a local `&mut` reference (WJ0220)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    println(\"${z}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0220\"", "use `z` itself"]
+
+[[case]]
 name = "check leaves out generated directories and says so"
 polarity = "positive"
 files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }

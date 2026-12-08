@@ -593,6 +593,26 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0219".to_string(),
+            title: "Two `edit` arguments of one call reach the same place".to_string(),
+            explanation: "Inside a call, each `edit` parameter is the only name for its place, so two `edit` arguments of one call may not overlap: `f(edit a, edit a)`, `f(edit p, edit p.x)` and `f(edit v[i], edit v[j])` are refused. Two literal indices of one list (`edit v[0], edit v[1]`) are distinct places and are allowed.".to_string(),
+            causes: vec!["`swap(edit a, edit a)`: the callee would change one place through two names, which compiled code cannot do.".to_string()],
+            solutions: vec!["Pass each place once; for two elements of one list use literal indices, `v.swap(i, j)`, or a copy (`let mut b = ..`, then `edit b`).".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0220".to_string(),
+            title: "`&mut` written outside a call argument".to_string(),
+            explanation: "Windjammer source never takes a mutable reference: a place is changed by naming it, and a function changes it only through an `edit` argument. `let r = &mut x` and `r = &mut y` are refused; `wj fix` drops a `let r = &mut x` whose target is a variable or field path and names `x` wherever `r` or `*r` was used.".to_string(),
+            causes: vec!["`let r = &mut z` followed by `*r += 1`: the change goes to `z`, written under a second name.".to_string()],
+            solutions: vec!["Write `z += 1` (the place itself); to let a function change it, pass `edit z`.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

@@ -89,6 +89,12 @@ codes:
   - code: WJ0218
     title: "Parameter changed without `edit`, or a call's `edit` marker does not match"
     rust_codes: []
+  - code: WJ0219
+    title: "Two `edit` arguments of one call reach the same place"
+    rust_codes: []
+  - code: WJ0220
+    title: "`&mut` written outside a call argument"
+    rust_codes: []
   - code: WJ0195
     title: Undefined shader function
     rust_codes: []
