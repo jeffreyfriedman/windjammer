@@ -15,7 +15,7 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 fn program(port: u16) -> String {
     format!(
-        "use std::http\n\nfn main() {{\n    let url = \"http://127.0.0.1:{port}/slow\"\n    match http.request(\"GET\", url).header(\"X-Probe\", \"1\").timeout_secs(1).send() {{\n        Ok(r) => println(\"status ${{r.status_code()}}\"),\n        Err(e) => println(\"error ${{e.contains(\"timed out\")}}\"),\n    }}\n}}\n"
+        "use std::http\n\nfn main() {{\n    let url = \"http://127.0.0.1:{port}/slow\"\n    match http.request(\"GET\", url).header(\"X-Probe\", \"1\").timeout_secs(1).send() {{\n        Ok(r) => println(\"status ${{r.status_code()}}\"),\n        Err(e) => println(\"error ${{e}}\"),\n    }}\n}}\n"
     )
 }
 
@@ -47,7 +47,7 @@ fn run(args: &[&str], src: &str) -> (String, String, Duration) {
 fn interpreted_request_times_out_with_an_error_and_sends_its_header() {
     let (port, server) = silent_server();
     let (out, err, took) = run(&["--interpret", "--allow-network"], &program(port));
-    assert_eq!(out, "error true\n", "{err}");
+    assert_eq!(out, "error timed out\n", "{err}");
     assert!(took < Duration::from_secs(4), "the request must give up after its 1 s timeout, took {took:?}");
     let seen = server.join().unwrap();
     assert!(seen.starts_with("GET /slow HTTP/1.1"), "{seen}");
@@ -96,7 +96,7 @@ fn compiled_request_times_out_with_an_error() {
     let (denied_out, denied_err, _) = run(&[], &program(port));
     assert!(denied_out.is_empty() && denied_err.contains("capability denied: net.connect(127.0.0.1)"), "{denied_out}{denied_err}");
     let (out, err, took) = run(&["--allow", "net.connect=127.0.0.1"], &program(port));
-    assert!(out.ends_with("error true\n"), "stdout: {out}\nstderr: {err}");
+    assert!(out.ends_with("error timed out\n"), "stdout: {out}\nstderr: {err}");
     // the build is part of `took`; the request itself must not wait for the server's 4 s silence
     let seen = server.join().unwrap();
     assert!(seen.starts_with("GET /slow HTTP/1.1"), "{seen}");

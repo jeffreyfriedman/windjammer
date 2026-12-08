@@ -22,7 +22,10 @@ const USIZE_CAST: string = "\\s+as\\s+usize\\b"
 fn programs() -> Vec<string> {
     let mut out: Vec<string> = []
     let args = ["ls-files", "--", ":(glob)bench/agent-dx/solutions/wj*/**/*.wj", ":(glob)examples/**/*.wj"]
-    let listed = process.run_with_args("git", args) ?? ""
+    let listed = match process.run_with_args("git", args) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
     for f in listed.lines() {
         let text = fs.read_to_string(f) ?? ""
         let has_len = regex.is_match(LEN_CAST, text) ?? false

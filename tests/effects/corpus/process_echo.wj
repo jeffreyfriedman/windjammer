@@ -1,3 +1,8 @@
 use std::process
-fn say(s: string) -> string { process::run_with_args("echo", [s]).unwrap_or("") }
+fn say(s: string) -> string {
+    match process::run_with_args("echo", [s]) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+}
 fn main() { println("${say("hi").trim()}") }

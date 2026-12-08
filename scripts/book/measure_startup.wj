@@ -26,7 +26,7 @@ fn cpu_of(wj: string, args: Vec<string>) -> Timed {
     for a in args {
         all.push(a)
     }
-    match process::run_with_output("/usr/bin/time", all) {
+    match process::run_with_args("/usr/bin/time", all) {
         Ok(o) => {
             let mut user = 0.0
             let mut sys = 0.0

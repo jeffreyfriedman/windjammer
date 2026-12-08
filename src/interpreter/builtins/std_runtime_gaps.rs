@@ -276,27 +276,4 @@ fn register_misc(r: &mut Registry) {
             Err(e) => Value::err(s(&e.to_string())),
         })
     });
-
-    r.func("process::run_with_output", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 1, "run_with_output")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        let mut cmd = std::process::Command::new(arg_str(&a, 0, "run_with_output")?.as_str());
-        it.start_in_cwd(&mut cmd);
-        Ok(match cmd.args(&args).output() {
-            Ok(o) => Value::ok(Value::Struct(Rc::new(StructVal {
-                name: Rc::from("ProcessOutput"),
-                fields: vec![
-                    (Rc::from("status"), Value::Int(o.status.code().unwrap_or(-1) as i128, IntTy::I32)),
-                    (Rc::from("stdout"), s(&String::from_utf8_lossy(&o.stdout))),
-                    (Rc::from("stderr"), s(&String::from_utf8_lossy(&o.stderr))),
-                ],
-                copy: false,
-                uid: 0,
-            }))),
-            Err(e) => Value::err(s(&e.to_string())),
-        })
-    });
 }

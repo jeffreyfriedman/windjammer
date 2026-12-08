@@ -215,6 +215,9 @@ impl Interpreter {
                 }
                 Ok(out)
             }
+            Value::Enum(e) if super::builtins::std_http::http_error_display(e).is_some() => {
+                Ok(super::builtins::std_http::http_error_display(e).unwrap_or_default())
+            }
             Value::Struct(_) | Value::Enum(_) => {
                 let tn = v.type_name();
                 let f = self

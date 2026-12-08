@@ -93,19 +93,19 @@ impl Net {
 
 #[cfg(feature = "net")]
 impl Net {
-    pub fn get(&self, url: &str) -> Result<Response, String> {
+    pub fn get(&self, url: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::get(url))
     }
-    pub fn post(&self, url: &str, body: &str) -> Result<Response, String> {
+    pub fn post(&self, url: &str, body: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::post(url, body))
     }
-    pub fn put(&self, url: &str, body: &str) -> Result<Response, String> {
+    pub fn put(&self, url: &str, body: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::put(url, body))
     }
-    pub fn delete(&self, url: &str) -> Result<Response, String> {
+    pub fn delete(&self, url: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::delete(url))
     }
-    pub fn head(&self, url: &str) -> Result<Response, String> {
+    pub fn head(&self, url: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::head(url))
     }
 }

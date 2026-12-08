@@ -38,7 +38,10 @@ fn files_of(c: Corpus) -> Vec<string> {
     for s in c.specs {
         args.push(s)
     }
-    let listed = process.run_with_args("git", args) ?? ""
+    let listed = match process.run_with_args("git", args) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
     let mut out: Vec<string> = []
     for l in listed.lines() {
         if l.trim() != "" {
