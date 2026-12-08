@@ -21,7 +21,7 @@ pub struct AutoCloneAnalysis {
     /// Variables that are bound to string literals (don't need .clone())
     /// These are Copy types (references) so .clone() is a no-op
     pub string_literal_vars: std::collections::HashSet<String>,
-    /// Names bound inside the analysed function (parameters and `let`/pattern definitions).
+    /// Names bound inside the analyzed function (parameters and `let`/pattern definitions).
     /// Any other bare identifier is a module-level item (const/static/fn) rather than a
     /// local, which the usage analysis cannot see the definition of.
     pub bound_names: std::collections::HashSet<String>,

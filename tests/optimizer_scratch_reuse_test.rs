@@ -1,4 +1,4 @@
-//! scratch_reuse (auto-arena) pass: rewrites, refusals, behaviour on a compiled fixture with an independent
+//! scratch_reuse (auto-arena) pass: rewrites, refusals, behavior on a compiled fixture with an independent
 //! oracle (tests/fixtures/optimizer_scratch/oracle.py), and a mutant that the fixture must catch.
 
 #[path = "fixtures/optimizer/support.rs"]
@@ -66,7 +66,7 @@ fn off_by_default() {
 }
 
 #[test]
-fn fixture_behaviour_is_preserved_and_the_mutant_is_caught() {
+fn fixture_behavior_is_preserved_and_the_mutant_is_caught() {
     let dir = scratch("scratch-reuse");
     let fx =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/optimizer_scratch");

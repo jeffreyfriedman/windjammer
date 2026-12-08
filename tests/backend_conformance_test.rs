@@ -106,7 +106,7 @@ fn corpus_conforms_on_every_backend() {
     assert!(failures.is_empty(), "{}\n{} conformance failure(s):\n{}", report.summary(), failures.len(), failures.join("\n"));
 }
 
-/// The whole corpus must behave identically on the TypeScript flavour (it shares the JS emitter,
+/// The whole corpus must behave identically on the TypeScript flavor (it shares the JS emitter,
 /// but annotations, cells and class layouts differ).
 #[test]
 fn corpus_conforms_on_typescript() {

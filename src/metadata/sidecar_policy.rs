@@ -63,7 +63,7 @@ pub(super) fn merge_root(
 /// (or `<project>/foo/bar.wj`); an entry of a manifest-less tree (`<cache root>/meta/<tree key>/foo/bar.wj.meta`) is
 /// `foo/bar.wj` under the tree root of the build being fed (the key names content, never a location); a legacy
 /// `bar.wj.meta` beside its source is `bar.wj`. `cache_root` is the shared cache root (`None`: no manifest-less entry
-/// is recognised).
+/// is recognized).
 pub(super) fn sidecar_source(meta: &Path, cache_root: Option<&Path>) -> Option<PathBuf> {
     let base = super::PEER_SCOPE.with(|c| c.borrow().as_ref().map(|s| s.base.clone()));
     sidecar_source_in(meta, base.as_deref(), cache_root)

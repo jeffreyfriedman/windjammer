@@ -58,7 +58,7 @@ Output:
 **SPEC-GRAM-004** A newline ends a statement unless the next line begins with `.`, a binary operator (`+ - / % == != < <= > >= && || |> ^ << >>`) or `|>`, which continue the expression; a line beginning with `(` or `[` starts a new statement; a line beginning with `*` is a dereference-assignment only when the line contains a depth-0 assignment. Normative table: docs/design/statement-boundaries.md.
 
 <!-- example: tests/spec/grammar/SPEC-GRAM-004.wj -->
-<!-- ignore: known divergence Q-019; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-019; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn f() -> int { 5 }
 fn main() {

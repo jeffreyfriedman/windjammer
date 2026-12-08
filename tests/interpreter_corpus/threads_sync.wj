@@ -1,6 +1,6 @@
 // seeds: 3 5 8 21
 // interp-only: threads/channels compile only against windjammer_runtime (cargo), which the differential harness's plain rustc step lacks; schedule independence is tested in interpreter_concurrency_test.rs
-// Properly synchronised threads: join handles, channels with several producers, a shared
+// Properly synchronized threads: join handles, channels with several producers, a shared
 // counter behind Arc<Mutex>, an atomic, and scoped results collected in order. The output must be
 // identical for every thread schedule.
 use std::sync::{Arc, Mutex}

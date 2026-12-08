@@ -154,7 +154,7 @@ class WjInterpRunner(Runner):
     run_timeout = 20
     arg_separator = ["--"]  # otherwise `wj run` parses program flags such as --name itself
     # The grader runs the program in a scratch directory next to nothing: capability enforcement (ADR-0021) would deny every
-    # file read outside the project directory and mask real behaviour. The grade measures semantics, not the sandbox.
+    # file read outside the project directory and mask real behavior. The grade measures semantics, not the sandbox.
     run_env = {"WJ_CAPS": "off"}
 
     def build(self, wd):

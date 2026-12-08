@@ -7,7 +7,7 @@
     feature = "integration_tests",
 )))]
 
-//! Cross-file bugs that only show in a whole-library transpile (modules analysed in name order), reduced from a large
+//! Cross-file bugs that only show in a whole-library transpile (modules analyzed in name order), reduced from a large
 //! tree by scripts/wj/reduce_build.wj and a short hand pass. Each test is the reduced repro plus one assertion on the
 //! generated Rust that states what correct output looks like. They FAIL on the current compiler (this repo has no
 //! xfail convention for Rust tests, so they stay plain failing tests until the compiler fix lands).
@@ -23,7 +23,7 @@ fn gen(files: &[(&str, &str)], out: &str) -> String {
 }
 
 /// B: a call resolved to a same-named static fn (owned formals) instead of the extension method on the receiver type
-/// (borrowed formals), because the extension file imports the caller's file and is analysed second.
+/// (borrowed formals), because the extension file imports the caller's file and is analyzed second.
 #[test]
 fn test_extension_method_beats_same_named_static_fn_across_files() {
     let generated = gen(
@@ -158,7 +158,7 @@ impl World {
     );
 }
 
-/// E: a string literal passed to an owned `String` formal needs `.to_string()`, also when the caller's file is analysed
+/// E: a string literal passed to an owned `String` formal needs `.to_string()`, also when the caller's file is analyzed
 /// before the callee's file and a user method named `push` exists elsewhere.
 #[test]
 fn test_literal_into_owned_string_formal_caller_file_first() {

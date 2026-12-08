@@ -18,7 +18,7 @@ How to read this document:
 
 A Windjammer program has value semantics: assigning or passing a value never lets the callee observe later
 changes through another name, except through an explicit `&mut` parameter. The compiler picks the cheapest Rust
-realisation that preserves that meaning:
+realization that preserves that meaning:
 
 1. each **parameter** gets a mode: shared borrow `&T`, exclusive borrow `&mut T`, or owned `T`;
 2. each **use of a value** is a copy (Copy types), a move (last use), or a clone (value used again later);
@@ -86,7 +86,7 @@ rule; it exists because the solver's own body walk is incomplete. Status: Diverg
 
 ### OWN-STORED
 **Rule.** A parameter moved into a struct literal, enum payload, tuple, array, `Some(..)`, or a collection method that
-stores its argument (`push`, `insert`), or used to initialise a mutable local (`let mut out = state`), is owned:
+stores its argument (`push`, `insert`), or used to initialize a mutable local (`let mut out = state`), is owned:
 the local is the parameter's value, changed in place, so a borrow would need a copy inside.
 **Example.** `fn wrap(b: Bag, t: string) -> Holder { Holder { bag: b, tag: t } }` emits both parameters owned.
 **Status.** Diverges in one shape (D-OWN-STORE-ASSIGN): storing through a field assignment, `h.tag = n`, demotes `n`
@@ -204,7 +204,7 @@ the better contract (no clone at the call site), so the parameter case should fo
 **Example.** `let b2 = consume(b)` with `b` unused afterwards emits `consume(b)`.
 **Decided by.** The liveness fact `ir::liveness::last_moves` (per read, by node identity; parameters and plain
 `let` bindings only; a read is not last inside a loop the binding outlives, inside a closure, or while a binding
-initialised from it may still hold a borrow). The Rust backend hands the bindings that die in each statement to every reuse-clone
+initialized from it may still hold a borrow). The Rust backend hands the bindings that die in each statement to every reuse-clone
 query (`codegen/rust/move_at_last_use.rs`), so no statement-index heuristic can re-add a clone there.
 **Status.** Conforms for bare owned bindings (`tests/inference_corpus/move_at_last_use.wj`: `wrap(b, ..)`
 after `push_bag(&mut b, ..)`, `self.touch(k)` after `self.order.push(k.clone())`). Mutation check: a
@@ -242,8 +242,8 @@ root is borrowed (`IrFunction::clone_sites`) are cloned, and the Rust backend pr
 **Decided by (element reads).** `ir::clone_facts::owned_element_reads`: an element read (`v[i]`, `self.items[i]`) that
 is an assignment value, the function's value, a `return`, a struct-literal field or an array/tuple element is
 cloned unless its type is known Copy (`IrFunction::element_reads`). Call arguments are left to the callee's formal and
-`let` initialisers to the local's ownership (a read-only binding borrows the element).
-Other positions (let initialisers and struct fields of non-element fields, owned call arguments) are still decided in
+`let` initializers to the local's ownership (a read-only binding borrows the element).
+Other positions (let initializers and struct fields of non-element fields, owned call arguments) are still decided in
 codegen.
 **Status.** Conforms. Over-clones exist where the clone is applied and then borrowed again: `prefix + &self.name.clone()`
 (D-CLONE-REDUNDANT).

@@ -5,11 +5,11 @@
 //!    (empty cache) of a program that uses no network code.
 //! 2. `wj build` and `wj run --compiled` share one target tree: a second output directory reuses the
 //!    dependency artifacts instead of recompiling them.
-//! 3. Output equality: the dev profile changes neither the generated Rust nor program behaviour, and the
+//! 3. Output equality: the dev profile changes neither the generated Rust nor program behavior, and the
 //!    binary stays at the documented `<output>/target/debug/<name>`.
 //! 4. Concurrent `wj run --compiled` of one source all succeed with the same output.
 //! 5. Mutation check (`--ignored`): with the shared target tree disabled (`WJ_USE_LOCAL_TARGET=1`, the
-//!    old behaviour) the warm-build budget is exceeded, so gate 1 would fail.
+//!    old behavior) the warm-build budget is exceeded, so gate 1 would fail.
 //!
 //! Warm tests use the real shared cache (a gate that recompiled the runtime each run would be minutes
 //! long); the first run on a fresh machine is cold and is not budgeted there. The cold test uses a private
@@ -88,7 +88,7 @@ fn warm_builds_fit_the_cpu_budget_share_the_cache_and_keep_outputs() {
     assert!(build.ok, "wj build failed");
     assert!(build.cpu < BUILD_WARM_CPU_BUDGET, "warm `wj build` used {:.2}s CPU (budget {BUILD_WARM_CPU_BUDGET}s)", build.cpu);
 
-    // Output equality: documented binary location, same behaviour, same generated Rust as --no-cargo.
+    // Output equality: documented binary location, same behavior, same generated Rust as --no-cargo.
     let bin = b1.join("target/debug/small");
     assert!(bin.is_file(), "binary missing at {}", bin.display());
     let ran = Command::new(&bin).output().unwrap();

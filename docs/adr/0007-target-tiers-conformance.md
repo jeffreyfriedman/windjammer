@@ -13,7 +13,7 @@ last_verified: 3406ef05bb35
 binary also lists `go`, `node`, `python`, `c` (the last three marked "future"). Backends differ widely in maturity:
 - Rust: production; consumes the IR solver.
 - Go and JavaScript: call `prepare_ir_context` and discard the result (`let _ir = ...`), so they do their own
-  ownership-free translation. Go is labelled "experimental" in the CLI.
+  ownership-free translation. Go is labeled "experimental" in the CLI.
 - WASM: goes through the Rust generator (`src/codegen/wasm.rs`, component generator).
 - WGSL: a separate shader path (WJSL), with three overlapping shader stacks noted in the plan.
 - Interpreter (`src/interpreter/`, `wj repl`): exists, undocumented as a target.
@@ -47,7 +47,7 @@ Approve the tier assignment (especially JS and Go) and the rule that conformance
 ## Amendment: interpreter tier (applied)
 *Interpreter tier.* The interpreter (`wj run --interpret`, `wj test --interpret`, `wj repl`) is a Tier-2 development
 target with a narrower contract than the compiled targets: it implements the language subset listed in
-`docs/INTERPRETER.md` with Rust-identical stdout, panic behaviour and exit codes (debug-build integer semantics), and reports any
+`docs/INTERPRETER.md` with Rust-identical stdout, panic behavior and exit codes (debug-build integer semantics), and reports any
 other construct as `unsupported in the interpreter` (exit 2). It is gated by `tests/interpreter_differential_test.rs`
 (independent Python oracles plus compiled Rust) and `tests/interpreter_semantics_test.rs`; a regression in either blocks a
 release. It is not a release path; `wj build` remains the production route. (This supersedes the "Tier 3" placement of the

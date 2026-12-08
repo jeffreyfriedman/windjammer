@@ -13,7 +13,7 @@
 //! Ratchet gates for ecosystem porting findings that are ownership / integer-width decisions owned by the
 //! convergence stream (`docs/known-issues/ownership-same-name-free-functions-share-parameter-modes.md`,
 //! `compiled-int-width-index-variable-pushed-to-vec-int.md`, `compiled-param-moved-into-mutex-new-is-borrowed.md`).
-//! Each test states the required behaviour; open ones are listed in `.config/known-test-failures.txt` and leave the
+//! Each test states the required behavior; open ones are listed in `.config/known-test-failures.txt` and leave the
 //! list when the convergence work lands. No codegen decisions are made here.
 
 use std::fs;

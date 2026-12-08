@@ -108,7 +108,7 @@ Programs that use a gated module pay for exactly that module: a program using `s
 ### Further gates
 
 * `tests/build_speed_gate.rs`: first-build CPU budget on an empty cache, concurrent compiled runs, and an
-  ignored mutation check: with the shared target tree disabled (`WJ_USE_LOCAL_TARGET=1`, the old behaviour)
+  ignored mutation check: with the shared target tree disabled (`WJ_USE_LOCAL_TARGET=1`, the old behavior)
   the warm-build budget is exceeded, so the budget gate has teeth.
 * `tests/build_output_golden.rs`: generated Rust for the verified examples hashes to the recorded values
   (`tests/golden/build_output_hashes.tsv`); a sampled subset runs every commit, the whole corpus with
@@ -116,13 +116,13 @@ Programs that use a gated module pay for exactly that module: a program using `s
 * Runtime feature selection has unit tests against the real runtime `lib.rs` (a no-network program gets no
   heavy group, `http` gets `net`, unknown usage gets `full`).
 
-### Finding: compiler output depends on neighbouring builds
+### Finding: compiler output depends on neighboring builds
 
 While recording the golden hashes, the generated Rust for the same example differed depending on which
 other examples had been built before it from the same project root: the compiler keeps `.wj-cache`
-metadata under the project root and a neighbour's metadata changed how `println("{:?}", x)` was generated
+metadata under the project root and a neighbor's metadata changed how `println("{:?}", x)` was generated
 (macro form versus a `println(&_temp)` call). The golden test therefore builds each example alone in a
-private directory. The underlying behaviour belongs to the compiler's metadata cache, not this work. It also
+private directory. The underlying behavior belongs to the compiler's metadata cache, not this work. It also
 made the 169-example record run take 5 to 15 minutes instead of 13 seconds.
 
 ## Gates

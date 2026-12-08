@@ -113,7 +113,7 @@ fn every_unwrap_or_shape_is_rewritten_with_needed_parentheses() {
 
     let (ok, got) = wj(&["run", "--interpret", "main.wj"], dir.path());
     assert!(ok, "{got}");
-    assert_eq!(output_lines(&got), output_lines(&want), "behaviour changed by wj fix");
+    assert_eq!(output_lines(&got), output_lines(&want), "behavior changed by wj fix");
     let (ok, chk) = wj(&["check", "main.wj"], dir.path());
     assert!(ok, "the rewritten program does not check:\n{chk}");
 }

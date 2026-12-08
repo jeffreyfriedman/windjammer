@@ -1,5 +1,5 @@
 //! `wj check` types for values bound by patterns and `?`/`unwrap`, fields called as methods, and unknown module paths: each
-//! mistake is reported with a location, and the neighbouring valid programs are not.
+//! mistake is reported with a location, and the neighboring valid programs are not.
 
 use std::path::Path;
 use windjammer::check::check_sources;
@@ -67,7 +67,7 @@ fn a_crate_named_by_a_use_is_not_an_unknown_module() {
 /// A statement `match` with a map `insert` arm next to a unit arm is rustc E0308 (WJ0003); the same shapes with
 /// every arm of one type, a `Vec` receiver, a block arm or the match as a value are not reported.
 #[test]
-fn a_statement_match_whose_arms_disagree_and_its_valid_neighbours() {
+fn a_statement_match_whose_arms_disagree_and_its_valid_neighbors() {
     let head = "use std::collections::HashMap\nuse std::collections::HashSet\n";
     let bad = [
         "fn main() {\n    let mut m: HashMap<int, int> = HashMap::new()\n    for i in 0..3 {\n        match i % 2 {\n            0 => m.insert(i, i),\n            _ => println(\"odd\"),\n        }\n    }\n}\n",

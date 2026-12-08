@@ -73,7 +73,7 @@ fn project_type_checks(files: &[(&str, &str)]) {
     }
 }
 
-/// A user-defined `to_bytes` on a plain-field struct wins over the auto-generated GPU serialiser (no duplicate definition).
+/// A user-defined `to_bytes` on a plain-field struct wins over the auto-generated GPU serializer (no duplicate definition).
 #[test]
 fn user_to_bytes_method_replaces_the_generated_one() {
     type_checks(r#"pub struct Pair {
@@ -495,7 +495,7 @@ impl Writer {
     assert!(!rs.contains("fn flush(self)"), "flush takes self by value:\n{rs}");
 }
 
-/// Borrowed (`&str`) `string` parameters ending the arms of an `if` expression that initialises an owned
+/// Borrowed (`&str`) `string` parameters ending the arms of an `if` expression that initializes an owned
 /// `String` field are converted in each arm.
 #[test]
 fn if_arms_of_borrowed_params_into_owned_string_field() {
@@ -550,7 +550,7 @@ fn main() {
     );
 }
 
-/// A list literal assigned to a `Vec` field is a `Vec`, like one in a struct-literal initialiser.
+/// A list literal assigned to a `Vec` field is a `Vec`, like one in a struct-literal initializer.
 #[test]
 fn list_literal_assigned_to_vec_field_is_a_vec() {
     type_checks(

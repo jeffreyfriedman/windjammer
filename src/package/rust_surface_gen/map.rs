@@ -13,7 +13,7 @@ pub type Aliases = BTreeMap<String, Type>;
 
 const SCALARS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "char"];
 
-/// Source text of a type, normalised (`& str`, `Vec < u8 >` become `&str`, `Vec<u8>`).
+/// Source text of a type, normalized (`& str`, `Vec < u8 >` become `&str`, `Vec<u8>`).
 pub fn show(t: &impl ToTokens) -> String {
     let mut s = t.to_token_stream().to_string();
     for (from, to) in [(" :: ", "::"), (":: ", "::"), (" : ", ": "), ("& ", "&"), (" < ", "<"), ("< ", "<"), (" >", ">"), (" ,", ","), ("( ", "("), (" )", ")"), ("[ ", "["), (" ]", "]"), (" ;", ";")] {

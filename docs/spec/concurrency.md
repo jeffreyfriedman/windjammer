@@ -178,7 +178,7 @@ fn main() {
 ```
 Rejected at compile time (WJ0191).
 
-**SPEC-CONC-005** `async fn` declarations and `.await` still parse; `async fn` is removed in stage 2b of the plan with a `wj fix` (functions are not coloured: the caller decides with `async f()`).
+**SPEC-CONC-005** `async fn` declarations and `.await` still parse; `async fn` is removed in stage 2b of the plan with a `wj fix` (functions are not colored: the caller decides with `async f()`).
 
 <!-- example: tests/spec/concurrency/SPEC-CONC-005.wj -->
 ```windjammer

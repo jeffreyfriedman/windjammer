@@ -325,7 +325,7 @@ fn skip_index(base: string, inner: string, maps: Vec<string>) -> bool {
     t == "" || t.contains(";") || t.starts_with("\"") || t.starts_with("&") || t.starts_with("'") || contains_word(maps, base) || base == "" || (base.chars().next() ?? 'a').is_uppercase()
 }
 
-fn analyse(text: string, t: Tally, hits: Vec<string>, file: string) -> (Tally, Vec<string>) {
+fn analyze(text: string, t: Tally, hits: Vec<string>, file: string) -> (Tally, Vec<string>) {
     let mut tally = t
     let mut out = hits
     let maps = map_names(text)
@@ -485,7 +485,7 @@ fn main() {
         let mut t = Tally { files: 0, index_sites: 0, proved: 0, unproved: 0, len_minus: 0, len_minus_guarded: 0 }
         for f in files_of(c) {
             t.files = t.files + 1
-            let (nt, nh) = analyse(read(f), t, all_hits, f)
+            let (nt, nh) = analyze(read(f), t, all_hits, f)
             t = nt
             all_hits = nh
         }

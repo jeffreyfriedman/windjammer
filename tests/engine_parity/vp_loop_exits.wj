@@ -1,5 +1,5 @@
 // Early exits from loops carrying values: `return Some/None/Err/enum` from nested while/for/loop,
-// `break` out of a labelled outer loop, `continue`, and a result built after the loop falls through.
+// `break` out of a labeled outer loop, `continue`, and a result built after the loop falls through.
 enum Found {
     At(int),
     Nowhere,

@@ -16,7 +16,7 @@ program, the compiled backend's generated Rust is rejected (agents see `WJ0003`/
 | `dyn_box_param` | prints `9` | `WJ0003 expected `&Box<dyn Shape>`, found `&Box<Square>`` (parameter `Box<dyn Trait>` is borrowed by inference; the argument is not coerced); a second error on the same program calls the trait method `name` as `file_name` | 2 | `fn show(s: Box<dyn Shape>)` called with `show(Box::new(Square { .. }))` (t034) |
 | `nth_cast` | prints `7` | `WJ0003 expected `uint`, found `int`` (the explicit `r as usize` cast is lost when the value feeds `chars().nth(..)`) | 1 | `digits.chars().nth(r as usize)` (t006) |
 
-Two further compiled-only sites appeared (`last[k] = l` with `k`, `l` from loop arithmetic in t003, and a `usize` loop variable in t006) but did not minimise on this
+Two further compiled-only sites appeared (`last[k] = l` with `k`, `l` from loop arithmetic in t003, and a `usize` loop variable in t006) but did not minimize on this
 build: the nearest minimal form (`index_assign_loopvar`) compiles and agrees. They stay in the pilot records (`t003_prime_counts.L.1`, `t006_base_convert.L.2`).
 
 Direction and fix hints: all five are "interpreter green, compiled red" at compile time, so none corrupts output silently; the cost is a failed final build. 1 and 2 are the

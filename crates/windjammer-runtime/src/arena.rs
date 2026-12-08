@@ -6,7 +6,7 @@
 //!   contiguously; `reset` drops every value and invalidates every handle in O(1) bookkeeping (plus the drops,
 //!   which are free for types without destructors). Handles carry the arena generation; debug builds check it
 //!   on every access and panic on a stale or foreign handle. Release builds skip the check: a stale handle then
-//!   reads another live value or panics on bounds, it is a logic error but never undefined behaviour.
+//!   reads another live value or panics on bounds, it is a logic error but never undefined behavior.
 //! * [`Scratch`]: an untyped bump allocator for transient strings and lists (`str`, `new_string`, `new_list`). The
 //!   borrow checker ties every scratch value to `&Scratch`, so `reset(&mut self)` cannot run while one is alive;
 //!   Windjammer's escape check (ADR-0025) reports the same mistake earlier, in Windjammer terms.

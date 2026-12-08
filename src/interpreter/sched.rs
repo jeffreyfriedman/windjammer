@@ -7,7 +7,7 @@
 //! so a run is a pure function of the program and the schedule seed:
 //!
 //! * seed 0: FIFO order, a task is never preempted; `main` keeps running after `spawn`.
-//! * seed N != 0: at synchronisation points (lock, atomic op, send, recv, spawn, join) a seeded
+//! * seed N != 0: at synchronization points (lock, atomic op, send, recv, spawn, join) a seeded
 //!   xorshift decides whether to switch to another runnable task, exploring other interleavings.
 //!
 //! `sleep` and timeouts use a virtual clock: when every task is blocked the clock jumps to the
@@ -355,16 +355,16 @@ impl Interpreter {
         }
     }
 
-    /// A synchronisation point: with a non-zero schedule seed the scheduler may run another task first.
+    /// A synchronization point: with a non-zero schedule seed the scheduler may run another task first.
     pub(crate) fn preempt(&mut self) -> R<()> {
         if self.sched.seed == 0 || self.sched.tasks.len() < 2 {
             return Ok(());
         }
         if self.sched.one_thread {
-            // exploring other interleavings means suspending the running task at any synchronisation point
+            // exploring other interleavings means suspending the running task at any synchronization point
             return Err(RuntimeError::new(
                 ErrorKind::Unsupported,
-                "a non-zero schedule seed would have to resume a task at a synchronisation point, but tasks run as nested calls on one thread here (the browser playground)",
+                "a non-zero schedule seed would have to resume a task at a synchronization point, but tasks run as nested calls on one thread here (the browser playground)",
             )
             .into());
         }

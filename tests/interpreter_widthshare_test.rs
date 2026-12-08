@@ -1,6 +1,6 @@
 //! The literal widths shared between the tests of one `wj test --interpret` run
 //! (`docs/design/interp-soundness/widthshare.md`): a shared answer equals a fresh analysis, a changed file is
-//! analysed afresh, and tests of one module analyse it once.
+//! analyzed afresh, and tests of one module analyze it once.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -70,7 +70,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 #[test]
-fn two_tests_of_one_module_analyse_it_once() {
+fn two_tests_of_one_module_analyze_it_once() {
     let dir = project("once", &[("a_test.wj", test_file(5, 4))]);
     let share = Arc::new(WidthShare::new());
     let shared = run(&dir, Some(share.clone()));

@@ -10,7 +10,7 @@
     feature = "codegen_tests",
 ))]
 //! Property gate: `if` / `match` expressions used as operands must keep their value in every
-//! statement position (let initialiser, assignment right-hand side, compound assignment, tail of an
+//! statement position (let initializer, assignment right-hand side, compound assignment, tail of an
 //! `if` block, loop body, after a `let = match`).
 //!
 //! A seeded generator builds random programs from a small statement/expression tree, evaluates the

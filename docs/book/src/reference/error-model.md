@@ -2,7 +2,7 @@
 
 Windjammer has no exceptions and no null. Absence and failure are values, and a panic is for bugs.
 
-| Rule | Behaviour |
+| Rule | Behavior |
 |---|---|
 | `Option<T>` | `Some(T)` or `None` |
 | `Result<T, E>` | `Ok(T)` or `Err(E)` |

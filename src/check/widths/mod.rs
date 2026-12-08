@@ -2,7 +2,7 @@
 //! therefore before an interpreted run (ADR-0033, family A of `docs/drift/findings.md`).
 //!
 //! The interpreter has one integer type. The compiled backend sometimes types a literal (or the binding it
-//! initialises) `i32` next to an `int` (`i64`) value, and rustc then rejects the program, so the program runs
+//! initializes) `i32` next to an `int` (`i64`) value, and rustc then rejects the program, so the program runs
 //! interpreted and fails only when built. Like the move prediction (ADR-0030) this reads generated Rust, so it
 //! follows the compiler's own width choices; `cli::widths_gate` runs it on the checker's in-process text as a
 //! trigger and reports only what it finds in the Rust `wj build` emits (the two differ in widths). It reports only places where both widths are certain from the generated text (suffixed literals, casts,

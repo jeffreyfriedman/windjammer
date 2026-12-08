@@ -1,7 +1,7 @@
 """Friction list: what made agents stumble, mapped to a concrete fix location and ranked by estimated savings.
 
 Signals come from three places: (1) failing `wj` invocations (their output tails), (2) interpreter/compiled
-divergence, (3) slow commands. Each signal is matched by RULES; unmatched failures are grouped by a normalised
+divergence, (3) slow commands. Each signal is matched by RULES; unmatched failures are grouped by a normalized
 first diagnostic line so new friction shows up without editing the rules. Savings = wasted verify calls x the
 arm's mean tokens per turn: an estimate, shown as such.
 """
@@ -48,7 +48,7 @@ KNOWN_SEEDS = [  # from docs/known-issues/agent-dx-*.md; shown with zero observe
 ]
 
 
-def normalise(text):
+def normalize(text):
     text = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(("Compiling", "Finished", "Downloaded")))
     first = next((ln for ln in text.splitlines() if re.search(r"error|Error|panick|warning", ln)), text.strip().split("\n")[0] if text.strip() else "")
     first = re.sub(r"\b\d+\b", "N", first)
@@ -92,7 +92,7 @@ def build(trials, tokens_per_turn=None):
             if m:
                 add(m[0], m[1], m[2], m[3], t, 1, arm, s)
             else:
-                n = normalise(s)
+                n = normalize(s)
                 if n and re.search(r"error|panick", s, re.I):
                     add("other:" + n, "unclassified failure: " + n, "diagnostic text (triage)", "inspect example, then file under a rule", t, 1, arm, s)
         d = t.get("divergence", {})

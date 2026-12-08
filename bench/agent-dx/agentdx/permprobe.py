@@ -7,7 +7,7 @@ tests/fixtures/denials/probe_cases.json against the installed Claude Code and ex
 (a Claude Code upgrade that changes the rules, or an allow-set edit that opens/closes a shape).
 
 `predict()` is the offline mirror of what the probe measured (no claude needed); tests assert predict() == the recorded decision for every
-case, so the offline matcher is calibrated by the live one. Not modelled: wrappers such as `timeout N cmd` (Claude Code strips them and
+case, so the offline matcher is calibrated by the live one. Not modeled: wrappers such as `timeout N cmd` (Claude Code strips them and
 checks the inner command; measured allowed for `timeout 10 wj run ...`).
 
 Why Python: part of the Python harness (agentdx/*.py); needs an HTTP server and a subprocess, both stdlib. Python fallback: harness is

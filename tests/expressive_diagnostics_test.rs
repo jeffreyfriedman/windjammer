@@ -1,5 +1,5 @@
 //! ADR-0018 round 2 diagnostics, as golden messages with exact line:column (columns counted by hand).
-//! Covers the `_` nested-call trap, labelled arguments to unresolved callees, and `?.` parsing shapes.
+//! Covers the `_` nested-call trap, labeled arguments to unresolved callees, and `?.` parsing shapes.
 
 use windjammer::lexer::Lexer;
 use windjammer::parser::Parser;
@@ -34,7 +34,7 @@ fn shorthand_for_a_function_parameter_or_unknown_callee_is_accepted() {
 }
 
 #[test]
-fn labelled_argument_to_a_callee_outside_the_file_is_rejected() {
+fn labeled_argument_to_a_callee_outside_the_file_is_rejected() {
     let e = parse("fn main() {\n    let r = some_other_module_fn(a: 1)\n}\n").unwrap_err();
     assert!(e.contains("named argument `a:` needs a callee declared in this file"), "{e}");
 }

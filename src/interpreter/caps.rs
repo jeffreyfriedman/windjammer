@@ -388,7 +388,7 @@ impl Interpreter {
                 )
             } else if gate.local_profile {
                 format!(
-                    "capability denied: {}{who}\n  = why: this project has no [capabilities] in wj.toml, so `wj run` allows files inside the project directory (plus time, random and console) and nothing else\n  = to allow just this once: run with `--allow {}`\n  = to allow it for good, put this in wj.toml:\n        [capabilities]\n        fs.read = [\"./**\"]\n        fs.write = [\"./**\"]\n        {}\n  = to keep the old behaviour while you migrate: WJ_CAPS=warn (or WJ_CAPS=off)",
+                    "capability denied: {}{who}\n  = why: this project has no [capabilities] in wj.toml, so `wj run` allows files inside the project directory (plus time, random and console) and nothing else\n  = to allow just this once: run with `--allow {}`\n  = to allow it for good, put this in wj.toml:\n        [capabilities]\n        fs.read = [\"./**\"]\n        fs.write = [\"./**\"]\n        {}\n  = to keep the old behavior while you migrate: WJ_CAPS=warn (or WJ_CAPS=off)",
                     d.subject(),
                     d.flag(),
                     d.entry()

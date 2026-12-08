@@ -2,7 +2,7 @@
 // `push` clears every read/store view of the run before it touches the vector's storage
 // (docs/design/interp-soundness/vecinline.md section 'What can invalidate a view', item 1; pushlen.md section 3: `rt::push` entry): the push may move the buffer, and a view
 // left standing would read the old one, which the allocator has already taken back. Each case reads element 0 of a
-// vector through a view, pushes onto it (storage moves while a neighbour vector pushes in step, so the buffers are
+// vector through a view, pushes onto it (storage moves while a neighbor vector pushes in step, so the buffers are
 // interleaved on the heap and growth cannot extend in place), and reads element 0 again in the same loop. A skipped
 // clear shows as a wrong sum (the freed block's first words are the allocator's own links).
 fn floats() -> float {

@@ -1478,7 +1478,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
 }
 
 // m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
-// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honours the lock and the exit status.
+// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
 fn mirror_case(real: Cfg, name: string) -> bool {
     if name == "m12c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())

@@ -42,7 +42,7 @@ impl RemovedForm {
 }
 
 impl Parser {
-    /// A primary expression (task forms are primaries: `parse_primary_expression` recognises them, so they also
+    /// A primary expression (task forms are primaries: `parse_primary_expression` recognizes them, so they also
     /// work as operands of unary operators and take postfix operators: `spawn { 1 }.wait()`).
     pub(in crate::parser) fn parse_prefixed_or_primary(&mut self) -> Result<&'static Expression<'static>, String> {
         self.parse_primary_expression()

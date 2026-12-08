@@ -88,7 +88,7 @@ fn an_unchanged_program_replays_the_stored_check_and_a_changed_input_checks_agai
 }
 
 /// The solver's literal widths the interpreter reads (ADR-0038 C6b) are stored with the checks: a repeat run uses the
-/// stored widths (an entry rewritten to "no widths" changes the behaviour, so it was read), and an edited file is
+/// stored widths (an entry rewritten to "no widths" changes the behavior, so it was read), and an edited file is
 /// solved again.
 #[test]
 fn literal_widths_are_stored_by_content_and_used_on_a_repeat_run() {

@@ -15,7 +15,7 @@ Individual compiler bugs are not tracked here; see [ADR-0013](docs/adr/0013-bug-
 | Ownership decided in at least five places, clones in at least three | plan section 1 | WP 9, ADR-0001 |
 | Layers import each other (analyzer, ir, codegen, type_inference) | plan section 1 | WP 4, Q1 |
 | Registries keyed by bare strings (`get_signature(&str)` about 469 call sites) | plan section 1 | WP 6, 7 |
-| Hidden state: 7 `thread_local!`, process-global registries, behaviour-changing env toggles | `grep thread_local! src` | WP 1, 3 |
+| Hidden state: 7 `thread_local!`, process-global registries, behavior-changing env toggles | `grep thread_local! src` | WP 1, 3 |
 | Crate-wide `#![allow(dead_code)]` | `src/lib.rs:8` | WP 5 |
 | Optimizer module disabled | `src/compiler_database.rs` (`optimize_program`) | ADR-0006 |
 | Two shader stacks beside `src/wjsl` (`src/shader`, `src/codegen/wgsl`) | directory listing | WP 5, 12 |

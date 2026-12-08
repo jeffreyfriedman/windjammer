@@ -113,7 +113,7 @@ eight, the compiled form failed six (rustc rejected the emitted Rust):
 | `free_fn_homonyms_across_modules` | `b::take` emitted with `a::take`'s body (E0277) | codegen picked the `AnalyzedFunction` by name for inline-module items |
 | `enum_homonyms_across_modules` | `b::area` with `a::area`'s body (`Shape::Dot` in `b`, E0599/E0308) | same |
 | `struct_homonyms_across_modules` | `b::make` with `a::make`'s body (E0560) | same |
-| `impl_homonyms_across_modules` | `b::Counter` methods with `a`'s bodies, and emitted a second time at file level (E0428) | impl methods matched by name; impls inside modules not recognised as methods |
+| `impl_homonyms_across_modules` | `b::Counter` methods with `a`'s bodies, and emitted a second time at file level (E0428) | impl methods matched by name; impls inside modules not recognized as methods |
 | `bare_calls_bind_to_own_module` | `a::twice` passes `xs` to `keep` with `b::keep`'s borrowed formal (E0382) | registry key `keep` is last-writer-wins; no lexical scope at the call |
 | `module_free_fn_and_method_share_name` | free fn `store::put` emitted with a `self` receiver | bare key `put` holds the method's signature |
 | `method_homonyms_across_types`, `free_fn_shares_name_with_method` | pass | (regression guards) |
@@ -208,7 +208,7 @@ Method, per pass: disable it, then compare four things:
 | `restore_owned_string_formals_stored_in_payload` | nothing changed | deleted |
 | `restore_owned_formals_for_producer_only_call_sites` (and its producer-only scan) | nothing changed | deleted (-345 lines together with the previous row) |
 | `restore_owned_field_forward_formals` | projects unchanged (incl. `field_forward_owned`, `field_forward_into_owned_struct`, `let_mut_rebind_consume`); the known failure `dogfood_engine_get_delegation_passes_borrowed_key` passes; only its 2 unit tests fail, and both start from a hand-made MutBorrowed formal | deleted with those 2 tests; the test leaves `.config/known-test-failures.txt` |
-| `restore_pub_owned_non_copy_api_formals`, `restore_owned_formals_forwarded_to_owned_callees` | disabled together with the field-forward restore: `bug_p3781_cross_module_aging_borrows_wrong_vec_test` fails, and the known failure `dogfood_engine_get_delegation_passes_borrowed_key` passes | keep for now. The solver must express the p3781 behaviour (move the `Vec`s, borrow the demoted strs) before these can go |
+| `restore_pub_owned_non_copy_api_formals`, `restore_owned_formals_forwarded_to_owned_callees` | disabled together with the field-forward restore: `bug_p3781_cross_module_aging_borrows_wrong_vec_test` fails, and the known failure `dogfood_engine_get_delegation_passes_borrowed_key` passes | keep for now. The solver must express the p3781 behavior (move the `Vec`s, borrow the demoted strs) before these can go |
 
 `bare_pass_vec_reader` stays listed. The defining module emits `pub fn total(xs: Vec<int>)` owned (D-OWN-PUB), while
 the bare-pass demotion makes the caller pass `&xs`. Deciding D-OWN-PUB (C7) comes first. Deleting the promote pass alone

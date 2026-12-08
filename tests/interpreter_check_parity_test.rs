@@ -6,7 +6,7 @@
 //! correct program whose generated Rust rustc would not accept) runs, with the prediction as a stderr warning. Historical miss: the
 //! interpreter ran `let x: int = "s"` and printed `s`.
 //!
-//! Programs: the labelled mutation operators of `common/check_diff_gen.rs` (each MUST be rejected by
+//! Programs: the labeled mutation operators of `common/check_diff_gen.rs` (each MUST be rejected by
 //! `wj check`), unmutated controls, the interpreter corpus and the verified examples (valid programs: `wj check` must accept them, so a
 //! false positive in the checker cannot silently block the interpreter).
 

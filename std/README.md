@@ -1,6 +1,6 @@
 # Windjammer Standard Library
 
-`std/*.wj` declares the standard library surface; behaviour lives in the Rust runtime (`windjammer_runtime`), which each
+`std/*.wj` declares the standard library surface; behavior lives in the Rust runtime (`windjammer_runtime`), which each
 `std` module wraps (for example `json` wraps `serde_json`). Users write `use std::json`, never the wrapped crate.
 
 The list of modules and their signatures is generated, not typed here: [docs/reference/stdlib.md](../docs/reference/stdlib.md)

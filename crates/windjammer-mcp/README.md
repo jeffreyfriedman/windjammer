@@ -4,7 +4,7 @@ Model Context Protocol server exposing Windjammer tools (check, run, test, forma
 code-intelligence tools) to AI assistants over stdio or HTTP (OAuth 2.0, see `src/oauth.rs`).
 
 Architecture, invariants and entry points: [MODULE.md](MODULE.md). The tool list is `src/tools/catalog.rs`
-(mirrored by `tools/manifest.json`, which a test keeps equal to the catalog). Behaviour is defined by the code and its tests,
+(mirrored by `tools/manifest.json`, which a test keeps equal to the catalog). Behavior is defined by the code and its tests,
 not by this file.
 
 ```bash

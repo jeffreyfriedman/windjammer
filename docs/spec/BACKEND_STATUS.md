@@ -8,7 +8,7 @@
 | JavaScript (`wj build -t javascript` + `node`) | 169 | 131 | 5 | 33 |
 | Interpreter (`tests/spec_conformance_test.rs`) | all | all except the `xfail` examples | | |
 
-Examples marked `xfail` are expected not to pass anywhere (the spec states the decided behaviour). The interesting rows are the **non-xfail** examples that fail on a compiled backend, because the spec and the interpreter agree and the backend does not.
+Examples marked `xfail` are expected not to pass anywhere (the spec states the decided behavior). The interesting rows are the **non-xfail** examples that fail on a compiled backend, because the spec and the interpreter agree and the backend does not.
 
 **Rust, non-xfail failures (51):** ATTR-001, ATTR-003, ATTR-004, ERR-002, ERR-003, ERR-005, EXEC-002, EXEC-004, EXEC-005, EXEC-007, EXPR-004, EXPR-011, EXPR-018, GRAM-006, INTR-007, INTR-009, ITEM-006, ITEM-010, MOD-001, MOD-002, MOD-003, MOD-005, NUM-001, NUM-002, NUM-003, NUM-004, NUM-006, NUM-007, NUM-010, NUM-017, OWN-003, PAT-001, PAT-005, PAT-007, PAT-009, PIPE-005, PIPE-006, STD-001, STD-002, STD-003, STD-005, STMT-005, STMT-007, STMT-009, STR-007, STR-008, TRT-001, TRT-004, TYP-006, TYP-007, TYP-010.
 

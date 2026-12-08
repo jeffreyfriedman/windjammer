@@ -17,7 +17,7 @@ simplifications, each independent.
 `int` = 64-bit, overflow-checked; `float` = f64. Indexing and `len()` accept `int` via a checked conversion.
 Explicit widths (`u8`, `i32`, `usize`) only at FFI/binary-layout/perf boundaries.
 - Pros: removes the usize/i32 cast churn and most of numeric-solver complexity (WP8); same semantics on Rust/Go/JS (JS needs BigInt or checked 53-bit policy — see ADR-0007).
-- Cons: 64-bit everywhere costs memory in large arrays; behaviour change for existing sources.
+- Cons: 64-bit everywhere costs memory in large arrays; behavior change for existing sources.
 - Control is preserved: explicit widths (`u8`, `i32`, `u32`, `usize`, `f32`) remain first-class types and are never silently widened or narrowed; annotations and literal suffixes win over the default; mixed-width arithmetic requires explicit conversion (#2). Only *unannotated* values default to `int`/`float`. GPU/FFI/binary layouts keep their declared widths.
 
 ## 2. Checked conversions instead of `as` (Accepted)

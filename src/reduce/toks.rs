@@ -59,7 +59,7 @@ impl Group {
 
 const HEADER_KW: [&str; 5] = ["fn", "struct", "enum", "trait", "type"];
 
-/// All bracket groups in document order, with nesting depth (root = 0). Angle groups are recognised
+/// All bracket groups in document order, with nesting depth (root = 0). Angle groups are recognized
 /// only in declaration headers (`fn f<T>`, `struct S<T>`, `impl<T>`), where `<` cannot be a comparison.
 pub fn groups(toks: &[Tok]) -> Vec<Group> {
     let mut out = vec![Group {
