@@ -23,7 +23,17 @@ step() {
   echo "==> $name"
   if "$@"; then echo "    ok: $name"; else echo "    FAILED: $name"; failed+=("$name"); fi
 }
-t() { cargo test --release --test all -q -- "$@"; }
+. "$(cd "$(dirname "$0")" && pwd)/lib/test-count.sh"
+# a filter that matches 0 tests is a failure, not a pass (lib/test-count.sh)
+t() {
+  local log rc
+  log=$(mktemp "${TMPDIR:-/tmp}/merge-gate.XXXXXX") || return 2
+  cargo test --release --test all -q -- "$@" >"$log" 2>&1; rc=$?
+  cat "$log"
+  [ $rc -eq 0 ] && { tc_require "$log"; rc=$?; }
+  rm -f "$log"
+  return $rc
+}
 
 step "build (release binaries)" cargo build --release --bins -q
 # The build under test is the toolchain for every later step (interpreted scripts, `wj` in tests): putting it first
@@ -43,6 +53,9 @@ step "untrusted data precision (tests, examples, scripts, pinned ecosystem snaps
 step "effect spellings (module-dot calls = path calls)" t effect_spelling_test::
 step "effect spelling gate (check, build, run refuse an ungranted effect in both spellings)" wj run --allow process --allow 'fs.read=**' --allow 'fs.write=**' scripts/wj/effect_spelling_gate.wj "$WJ_BIN_DIR/wj"
 step "disk janitor selftest (fixture tree; removing the in-use check must fail it)" wj run --allow process --allow env.read scripts/wj/disk_janitor.wj -- --selftest
+step "zero-test guard (no filtered cargo test run outside lib/test-count.sh)" sh scripts/lib/zero-test-gate.sh
+step "zero-test helper selftest" sh scripts/lib/test-count-selftest.sh
+step "zero-test gate selftest (planted evasions must fail)" sh scripts/lib/zero-test-gate-selftest.sh
 step "slot gate syntax" sh -n scripts/slot_gate.sh
 step "build ceiling (tests/perf_ceiling build within 5 s and 2 GB)" wj run --allow process --allow 'fs.read=**' --allow 'fs.write=**' scripts/wj/build_ceiling_gate.wj "$WJ_BIN_DIR/wj"
 step "check cost (12 dx programs: instruction ceiling, taint pass free without a sink)" wj run --allow process --allow 'fs.read=**' scripts/wj/check_cost_gate.wj "$WJ_BIN_DIR/wj"
