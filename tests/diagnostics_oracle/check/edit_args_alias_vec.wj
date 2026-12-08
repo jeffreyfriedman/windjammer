@@ -1,6 +1,7 @@
-// Function units refuse aliased parameters (`osr::enter_body`, `params_alias`): the same Vec bound to two parameters, with a push
-// through one name, element stores through one and reads through the other, packed and row-view shapes. The output equals the
-// walker's, and the fast-path gate holds `fnunit` at 0 here (interpreter_fast_paths_test).
+// expect: WJ0219
+// Aliased `edit` arguments: the same Vec bound to two parameters, with a push through one name, element stores through
+// one and reads through the other, packed and row-view shapes. Every such call is refused at check time, so no engine
+// (and no function unit, `osr::params_alias`) ever sees one.
 struct R {
     a: int,
     b: int,

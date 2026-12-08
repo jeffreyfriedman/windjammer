@@ -48,7 +48,7 @@ impl VoxelGrid {
     }
 }
 
-pub fn fill_grid(grid: VoxelGrid) {
+pub fn fill_grid(edit grid: VoxelGrid) {
     grid.set(0, 42)
 }
 
@@ -58,7 +58,7 @@ pub struct Game {
 
 impl Game {
     pub fn update(self) {
-        fill_grid(self.grid)
+        fill_grid(edit self.grid)
     }
 }
 "#;
@@ -96,7 +96,7 @@ impl VoxelGrid {
     }
 }
 
-pub fn fill_grid(grid: VoxelGrid) {
+pub fn fill_grid(edit grid: VoxelGrid) {
     grid.set(0, 42)
 }
 "#,
@@ -113,7 +113,7 @@ pub struct Game {
 
 impl Game {
     pub fn update(self) {
-        helpers::fill_grid(self.grid)
+        helpers::fill_grid(edit self.grid)
     }
 }
 "#,
@@ -205,7 +205,7 @@ impl World {
     }
 }
 
-pub fn spawn_entity(world: World, count: i32) {
+pub fn spawn_entity(edit world: World, count: i32) {
     world.add(count)
 }
 "#,
@@ -223,7 +223,7 @@ pub struct Game {
 
 impl Game {
     pub fn spawn(self) {
-        helpers::spawn_entity(self.world, self.entity_count)
+        helpers::spawn_entity(edit self.world, self.entity_count)
     }
 }
 "#,
@@ -262,7 +262,7 @@ impl Buffer {
     }
 }
 
-pub fn process_buffer(buf: Buffer, val: i32) {
+pub fn process_buffer(edit buf: Buffer, val: i32) {
     buf.append(val)
 }
 "#,
@@ -273,8 +273,8 @@ pub fn process_buffer(buf: Buffer, val: i32) {
 use crate::Buffer
 use crate::core
 
-pub fn run(buf: Buffer) {
-    core::process_buffer(buf, 42)
+pub fn run(edit buf: Buffer) {
+    core::process_buffer(edit buf, 42)
 }
 "#,
         ),

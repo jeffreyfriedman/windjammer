@@ -292,7 +292,7 @@ use crate::item::ItemStack
 
 pub fn process(slots: Vec<Option<ItemStack>>, index: i32, quantity: i32) {
     let mut slots = slots
-    if let Some(stack) = &mut slots[index as usize] {
+    if let Some(stack) = slots[index as usize] {
         stack.remove(quantity);
     }
 }

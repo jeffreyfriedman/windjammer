@@ -366,7 +366,7 @@ fn by_value_scalar_forwarded_through_indexed_receiver_across_modules() {
     project_compiles(&[
         (
             "src/channel.wj",
-            "pub struct Channel {\n    pub volume: f32,\n}\n\nimpl Channel {\n    pub fn set_volume(self, mut volume: f32) {\n        volume = volume * 0.5\n        self.volume = volume\n    }\n}\n",
+            "pub struct Channel {\n    pub volume: f32,\n}\n\nimpl Channel {\n    pub fn set_volume(self, volume: f32) {\n        let mut volume = volume\n        volume = volume * 0.5\n        self.volume = volume\n    }\n}\n",
         ),
         (
             "src/mixer.wj",

@@ -75,7 +75,7 @@ impl Game {
     pub fn tick(self, dt: f32) {
         let mut i: usize = 0
         while i < self.enemies.len() {
-            self.enemy_ais[i].update(self.enemies[i], dt)
+            self.enemy_ais[i].update(edit self.enemies[i], dt)
             i = i + 1
         }
     }

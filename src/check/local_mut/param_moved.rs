@@ -67,8 +67,8 @@ impl Walker<'_> {
     }
 
     /// `name` is read or written here.
-    pub(super) fn named(&mut self, name: &str, location: &SourceLocation) {
-        self.function_value(name, location);
+    pub(super) fn named(&mut self, e: &Expression<'_>, name: &str, location: &SourceLocation) {
+        self.function_value(e, name, location);
         self.captured(name, location);
     }
 

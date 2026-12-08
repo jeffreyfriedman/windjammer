@@ -221,9 +221,9 @@ improvement 1, risk note).
 
 Three properties of the shipped function unit were first recorded as prose only; each now has a test or a proof
 ([interp-soundness/fnunit2.md](interp-soundness/fnunit2.md), "Survivor review"). The unit enters after the boxed-parameter prologue (a unit entered before it
-fails `engine_parity/jit_fnunit_boxed_params.wj` and `jit_fnunit_param_writes.wj`). Aliased parameters are refused
-(`fast_paths`: `function_units_refuse_aliased_parameters` holds `fnunit` at 0 for `jit_fnunit_alias.wj`); the refusal is
-defensive, because every view is dropped by any write helper and both names reach the same memory. The end exit writes
+fails `engine_parity/jit_fnunit_boxed_params.wj` and `jit_fnunit_param_writes.wj`). Aliased parameters never arrive: `wj check`
+refuses two `edit` arguments that reach one place (WJ0219; `fast_paths`: `function_units_never_see_aliased_parameters`
+on `diagnostics_oracle/check/edit_args_alias_vec.wj`), and the unit's own refusal is a second line, because every view is dropped by any write helper and both names reach the same memory. The end exit writes
 back no spill: a register-held scalar or struct is a plain slot of the dying frame or a cell only that frame can name
 (a closure literal anywhere in the body refuses the unit), and a `&mut` parameter is `Opaque`, reached through helpers.
 

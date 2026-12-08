@@ -1,6 +1,6 @@
 // Row views hoisted out of loops (versioned loops): the `i` row of a pair loop, a store into the row that is
 // also read (j == i), the empty and the one-element vec, an index that is not loop-invariant, a nest three
-// deep, an out-of-range hoisted index that never runs a statement, and the same vec in two roles.
+// deep, an out-of-range hoisted index that never runs a statement, and two vecs in the two roles of one call.
 struct Body {
     x: f64,
     y: f64,
@@ -196,12 +196,13 @@ fn main() {
     }
     println("${t[1].x}")
     let mut w = mk(3)
+    let mut w2 = mk(2)
     r = 0
     while r < 100 {
-        two_roles(edit w, edit w)
+        two_roles(edit w, edit w2)
         r += 1
     }
-    println("${sum(w)}")
+    println("${sum(w)} ${sum(w2)}")
     let mut ca = mk(4)
     let mut cb = mk(4)
     let mut cc = mk(4)

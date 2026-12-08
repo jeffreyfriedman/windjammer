@@ -253,9 +253,9 @@ fn unwrap_on_none_panics_with_rust_message() {
 // ---------------------------------------------------------------- user types
 
 #[test]
-fn struct_mutation_through_inferred_mut_parameter() {
+fn struct_mutation_through_edit_parameter() {
     expect(
-        "struct Counter {\n    value: int,\n}\nfn bump(c: Counter) {\n    c.value += 10\n}\nimpl Counter {\n    fn inc(self) {\n        self.value += 1\n    }\n    fn get(self) -> int {\n        self.value\n    }\n}\nfn main() {\n    let mut c = Counter { value: 0 }\n    c.inc()\n    c.inc()\n    bump(c)\n    println(\"{}\", c.get())\n}\n",
+        "struct Counter {\n    value: int,\n}\nfn bump(edit c: Counter) {\n    c.value += 10\n}\nimpl Counter {\n    fn inc(self) {\n        self.value += 1\n    }\n    fn get(self) -> int {\n        self.value\n    }\n}\nfn main() {\n    let mut c = Counter { value: 0 }\n    c.inc()\n    c.inc()\n    bump(edit c)\n    println(\"{}\", c.get())\n}\n",
         "12\n",
     );
 }

@@ -86,6 +86,10 @@ impl Walker<'_> {
         for (i, (_, a)) in arguments.iter().enumerate() {
             let Some(&want) = marked.get(i) else { continue };
             let old = matches!(a, Expression::Unary { op: UnaryOp::MutRef, .. }) && !self.is_marked(a);
+            if want && self.is_marked(a) {
+                // `|x| add(edit x)`: a closure's own parameter is changed by the call (WJ0212 when the closure is a value)
+                self.closure_parameter_lent(a, callee);
+            }
             if want && !self.is_marked(a) && !old {
                 self.finding(EditIssue::Missing { callee: callee.to_string() }, a);
             } else if !want && self.is_marked(a) {
@@ -222,11 +226,18 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
             EditIssue::Missing { callee } => {
                 let Some(at) = at() else { continue };
                 let insert = ix.span(at.byte_start, at.byte_start);
+                // `p |> add`: a pipe has no place for the marker, so the call is written out
+                let piped = !is_argument_position(ix, at.byte_start);
+                let help = if piped {
+                    format!("a pipe passes a value: call it directly, `{callee}(edit {place})`, to let `{callee}` change `{place}`")
+                } else {
+                    format!("write `edit {place}` to let `{callee}` change it, or pass a copy (`let mut b = {place}`, then `edit b`)")
+                };
                 let d = Diagnostic::error(CODE, format!("`{callee}` changes `{place}`, so the call says `edit`"))
                     .at(at.with_label(format!("`{callee}` takes this argument as `edit`")))
-                    .with_help(format!("write `edit {place}` to let `{callee}` change it, or pass a copy (`let mut b = {place}`, then `edit b`)"))
+                    .with_help(help)
                     .with_note(NOTE);
-                if f.place {
+                if f.place && !piped {
                     d.with_fix(Fix {
                         description: format!("mark `{place}` with `edit`"),
                         applicability: Applicability::MachineApplicable,
@@ -404,13 +415,20 @@ fn copy_edits(ix: &SourceIndex<'_>, s: &crate::parser::span_log::NodeSpan, n: &s
     let close = s.byte_end + text[s.byte_end..].find(')')?;
     let open = close + text[close..].find('{')?;
     let rest = &text[open + 1..];
-    let next_line = rest.find('\n').map(|i| &rest[i + 1..]).unwrap_or("");
-    let indent: String = next_line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
-    let indent = if indent.is_empty() { "    ".to_string() } else { indent };
-    Some(vec![
-        Edit { span: ix.span(s.byte_start, s.byte_start + mut_len + after_mut), replacement: String::new() },
-        Edit { span: ix.span(open + 1, open + 1), replacement: format!("\n{indent}let mut {n} = {n}") },
-    ])
+    let same_line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    let insert = if same_line.trim().is_empty() {
+        let next_line = rest.find('\n').map(|i| &rest[i + 1..]).unwrap_or("");
+        let indent: String = next_line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let indent = if indent.is_empty() { "    ".to_string() } else { indent };
+        Edit { span: ix.span(open + 1, open + 1), replacement: format!("\n{indent}let mut {n} = {n}") }
+    } else {
+        // the body goes on after `{` (`fn f(mut n: int) { n += 1 }`): the copy gets its own line and the body the next
+        let line_start = text[..open].rfind('\n').map_or(0, |i| i + 1);
+        let outer: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let gap = same_line.len() - same_line.trim_start().len();
+        Edit { span: ix.span(open + 1, open + 1 + gap), replacement: format!("\n{outer}    let mut {n} = {n}\n{outer}    ") }
+    };
+    Some(vec![Edit { span: ix.span(s.byte_start, s.byte_start + mut_len + after_mut), replacement: String::new() }, insert])
 }
 
 /// The old parameter forms in every declaration of a file: `x: &mut T` (fix: `edit x: T`) and `mut x: T`.

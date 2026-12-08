@@ -40,6 +40,10 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     // the coordinator's question (interpreter lane): an `edit` parameter is never rebound to another reference
     ("rebind_edit_param_to_reference", "fn swap_in(edit p: P, edit o: P) { p = &mut o }", "swap_in(edit p, edit q)", "parameter `p` cannot be pointed at another place"),
     ("macro_reads", "", "println(\"{}\", edit a)", "only reads its arguments"),
+    // a pipe has no place for the marker: the call is written out
+    ("pipe_into_edit", "", "p |> add", "a pipe passes a value: call it directly, `add(edit p)`"),
+    ("impl_edit_trait_plain", "trait Op { fn go(self, p: P) }\nstruct O {}\nimpl Op for O { fn go(self, edit p: P) { p.n += 1 } }", "O {}.go(edit p)", "`O::go` declares `edit p`, but trait `Op` declares `p` without `edit`"),
+    ("impl_plain_trait_edit", "trait Op { fn go(self, edit p: P) }\nstruct O {}\nimpl Op for O { fn go(self, p: P) { println(\"${p.n}\") } }", "O {}.go(p)", "trait `Op` declares `edit p`, but `O::go` declares `p` without `edit`"),
 ];
 
 /// `(name, items, body)`: checks clean.
@@ -56,6 +60,7 @@ const ACCEPTED: &[(&str, &str, &str)] = &[
     ("path_call_reader", "", "println(\"${P::get(q)}\")"),
     ("method_call_receiver_unmarked", "", "q.up()"),
     ("for_mut_loop", "", "for x in mut v {\n        x += 1\n    }"),
+    ("impl_follows_trait_edit", "trait Op { fn go(self, edit p: P) }\nstruct O {}\nimpl Op for O { fn go(self, edit p: P) { p.n += 1 } }", "O {}.go(edit p)"),
     ("a_parameter_named_edit", "fn twice(edit: int) -> int { edit * 2 }", "println(\"${twice(a)}\")"),
 ];
 
@@ -139,6 +144,21 @@ fn fix_names_the_place_instead_of_the_reference() {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "8 10 10");
 }
 
+/// `wj fix` turns `mut n` into a private copy on its own line, also when the body goes on after `{`.
+#[test]
+fn fix_gives_the_private_copy_its_own_line() {
+    let s = Scratch::new("edit_marker_fix_copy");
+    let p = s.join("m.wj");
+    let src = "fn one(mut n: int) -> int { n += 1\n    n }\nfn two(mut n: int) -> int {\n    n += 2\n    n\n}\nfn main() {\n    let a = 1\n    println(\"${one(a)} ${two(a)} ${a}\")\n}\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    let want = "fn one(n: int) -> int {\n    let mut n = n\n    n += 1\n    n }\nfn two(n: int) -> int {\n    let mut n = n\n    n += 2\n    n\n}\nfn main() {\n    let a = 1\n    println(\"${one(a)} ${two(a)} ${a}\")\n}\n";
+    assert_eq!(got, want, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let run = Command::new(WJ).args(["run", "--interpret"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "2 3 1");
+}
+
 /// A function type and a closure carry the marker (design 2.4): `fn(edit Vec<int>)`, `|edit v: Vec<int>|`, and a
 /// call through either says `edit`. The write reaches the caller on both engines.
 #[test]
@@ -151,4 +171,16 @@ fn function_types_and_closures_carry_edit() {
         let o = Command::new(WJ).args(["run", engine]).arg(&p).current_dir(s.path()).stdin(Stdio::null()).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "2 7 9", "{engine}: {}", String::from_utf8_lossy(&o.stderr));
     }
+}
+
+/// `wj fix` leaves a pipe into an `edit` parameter alone (there is nowhere to put the marker), so a second run
+/// changes nothing; the error names the direct call instead.
+#[test]
+fn fix_leaves_a_pipe_into_edit_for_the_direct_call() {
+    let s = Scratch::new("edit_marker_fix_pipe");
+    let p = s.join("m.wj");
+    let src = "struct P { n: int }\nfn add(edit q: P) {\n    q.n += 1\n}\nfn main() {\n    let mut p = P { n: 1 }\n    p |> add\n    println(\"${p.n}\")\n}\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), src, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }

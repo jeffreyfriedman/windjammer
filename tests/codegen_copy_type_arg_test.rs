@@ -113,7 +113,7 @@ pub fn test() {
     let mut opt_stack: Option<Stack> = Some(Stack { quantity: 10 });
     let quantity = 5;
     
-    if let Some(stack) = &mut opt_stack {
+    if let Some(stack) = opt_stack {
         stack.remove(quantity);
     }
 }

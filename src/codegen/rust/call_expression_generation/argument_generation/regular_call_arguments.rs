@@ -30,6 +30,11 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
         .iter()
         .enumerate()
         .flat_map(|(i, (_label, arg))| {
+            // `edit x` with `x` already `&mut` (an `edit` parameter, or a binding of one): passed on as the binding
+            // itself, which Rust reborrows; the value rules would read through it (`*x`) or borrow it again (`&x`)
+            if let Some(Expression::Identifier { name, .. }) = gen.edit_passed_on_operand(arg) {
+                return vec![if crate::codegen::rust::stdlib_method_traits::rust_ident_is_keyword(name) { format!("r#{name}") } else { name.to_string() }];
+            }
             // CRITICAL: Reset in_field_access_object for argument generation.
             // Arguments are independent expressions, NOT part of a field/method/index chain.
             // Without this, `process_property(prop.name, prop.value).as_str()` would

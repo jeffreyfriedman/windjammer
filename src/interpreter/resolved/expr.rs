@@ -453,11 +453,17 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if (places && cx.it.fast_off("placeargs")) || !f.type_params.is_empty() || f.params.first().is_some_and(|p| p.name == "self") {
             return None;
         }
-        // arguments are plain values in the walker (`eval_raw_for_arg`), except an explicit `&mut x`
-        if arg_exprs().any(|e| matches!(e, Expression::Unary { op: UnaryOp::MutRef, .. })) {
+        // `edit place` lends the place to an `edit` parameter (one the callee changes); any other `edit` argument, or
+        // one given to a parameter the callee leaves alone, runs in the walker (`eval_args`)
+        let lends = |i: usize, e: &'static Expression<'static>| {
+            !matches!(e, Expression::Unary { op: UnaryOp::MutRef, .. })
+                || (mutated.get(i).copied().unwrap_or(false) && !std::ptr::eq(Interpreter::edit_arg(e), e))
+        };
+        if !arg_exprs().enumerate().all(|(i, e)| lends(i, e)) {
             return None;
         }
         let args: Vec<X> = arg_exprs()
+            .map(Interpreter::edit_arg)
             .enumerate()
             .map(|(i, e)| match mutated.get(i) {
                 Some(true) if Interpreter::is_place_expr(e) && !cx.it.is_const_rooted(cx.module, e, &|n| cx.local(n).is_some()) => Some(X::V(super::place::arg(cx, e)?)),

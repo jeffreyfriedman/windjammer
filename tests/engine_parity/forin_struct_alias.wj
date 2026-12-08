@@ -1,7 +1,7 @@
 // `for` loops over a Vec of structs where the interpreter's engines must agree with the walker on programs the
 // compiled build has no say in: the vector is changed by a callee while a read-only or index loop over it runs (pushed
-// to, the current element and a later one changed before their turns end), writing loops (`for p in mut v`) over a
-// parameter whose ownership is inferred, a `&mut` parameter iterated by reference while it is pushed to, a loop
+// to, the current element and a later one changed before their turns end), writing loops (`for p in mut v`) over an
+// `edit` parameter, an `edit` parameter iterated by reference, a loop
 // variable rebound and shadowed, a closure holding the loop variable, and a vector of plain integers
 // (docs/design/interp-soundness/for-in-struct.md).
 struct P {
@@ -95,16 +95,13 @@ fn grow_snapshot(v: Vec<E>) -> int {
     turns
 }
 
-// a read-only loop over a `&mut` parameter runs over the caller's elements themselves: a change to a later one is seen
+// a read-only loop over an `edit` parameter runs over the caller's elements themselves (a change to the vector while
+// the loop runs is WJ0202, so the loop sees what the caller's vector holds when it starts)
 fn live(edit v: Vec<E>) -> f32 {
-    let mut i = 0
+    add_hp(edit v, 1, 0.25)
     let mut s: f32 = 0.0
     for p in v {
-        i += 1
         s += p.hp
-        if i < 20 {
-            add_hp(edit v, i, 0.25)
-        }
     }
     s
 }

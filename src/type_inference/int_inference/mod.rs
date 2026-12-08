@@ -413,6 +413,11 @@ impl IntInference {
 
     /// Parse a type from a string representation (e.g., "u32" → Type::Custom("u32"))
     fn parse_type_from_string(&self, s: &str) -> Type {
+        // a closure parameter's written type (`|w: Vec<int>|`): the element type carries the width
+        if let Some(inner) = s.strip_prefix("Vec<").and_then(|r| r.strip_suffix('>')) {
+            let inner = inner.trim();
+            return Type::Vec(Box::new(if inner == "int" { Type::Int } else { self.parse_type_from_string(inner) }));
+        }
         match s {
             "i32" => Type::Int32,
             "i64" => Type::Int,

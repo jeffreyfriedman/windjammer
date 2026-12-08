@@ -65,7 +65,12 @@ impl IntInference {
                 let mut saved: Vec<(String, Option<ExprId>, Option<Type>)> = Vec::new();
                 for (i, p) in parameters.iter().enumerate() {
                     let (name, ty) = match p.split_once(':') {
-                        Some((n, t)) => (n.trim().to_string(), Some(self.parse_type_from_string(t.trim()))),
+                        // `|edit w: Vec<int>|` is `w: &mut Vec<int>` in the text: a reference is transparent to integer width
+                        Some((n, t)) => {
+                            let t = t.trim();
+                            let t = t.strip_prefix("&mut ").or_else(|| t.strip_prefix('&')).unwrap_or(t).trim();
+                            (n.trim().to_string(), Some(self.parse_type_from_string(t)))
+                        }
                         None => (p.trim().to_string(), None),
                     };
                     saved.push((

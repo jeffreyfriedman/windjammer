@@ -1,5 +1,5 @@
 // Function units: a unit-returning function with loops runs as one machine-code unit once it is hot. Every guard the
-// unit has to keep: parameters mutated in place, a `&mut` scalar the caller sees, the same Vec passed twice, a recursive
+// unit has to keep: parameters mutated in place, an `edit` scalar the caller sees, two Vecs changed by one call, a recursive
 // callee, an early `return` in the glue and in a loop, a callee reading a const, call arguments with side effects,
 // shadowed names, `let b = bodies[i]` (a physical clone while it lives), a callee called from a loop and from a closure,
 // and a typed-return callee (stays on the boxed path).
@@ -67,7 +67,7 @@ fn bump(edit total: int, xs: Vec<int>) {
     }
 }
 
-// the same vec passed as both parameters
+// two vecs, each changed in place (one place for both is refused at check time, WJ0219)
 fn mix(edit a: Vec<int>, edit b: Vec<int>) {
     let mut i = 0
     while i < a.len() {
@@ -196,9 +196,10 @@ fn main() {
         s3 += 1
     }
     let mut same: Vec<int> = [1, 2, 3]
+    let mut other: Vec<int> = [4, 5, 6]
     let mut s4 = 0
     while s4 < 400 {
-        mix(edit same, edit same)
+        mix(edit same, edit other)
         s4 += 1
     }
     let mut e: Vec<int> = [0, 0, 0]

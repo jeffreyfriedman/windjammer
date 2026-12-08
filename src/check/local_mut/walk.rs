@@ -467,7 +467,7 @@ impl<'f> Walker<'f> {
                 self.place_reads(object);
                 self.expr(index);
             }
-            Expression::Identifier { name, location } => self.named(name, location),
+            Expression::Identifier { name, location } => self.named(e, name, location),
             other => self.expr(other),
         }
     }
@@ -682,7 +682,7 @@ impl<'f> Walker<'f> {
                     self.value(x, Leaves::Stored);
                 }
             }
-            Expression::Identifier { name, location } => self.named(name, location),
+            Expression::Identifier { name, location } => self.named(e, name, location),
             Expression::Literal { .. } => {}
         }
     }

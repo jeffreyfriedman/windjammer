@@ -1,6 +1,6 @@
-//! Arguments of a scalar or string parameter the callee writes (SPEC-OWN-004): a place argument (local, struct field,
-//! vec element) is the caller's and is written through; a literal, constant or expression argument is a value whose
-//! writes stay in the callee. Every case is built, compiled by rustc, run, and compared with the tree walker.
+//! Scalar and string `edit` parameters (SPEC-OWN-004): a place argument (local, struct field, vec element) is the
+//! caller's and is written through; a literal, constant or expression is first named by a `let mut` local, whose
+//! writes stay with that local. Every case is built, compiled by rustc, run, and compared with the tree walker.
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -61,15 +61,20 @@ fn main() {
     let mut v = [1, 2, 3]
     let mut a = 5
     g(edit a)
-    g(7)
-    g(-7)
-    g(a + 1)
-    g(seven())
+    let mut t1 = 7
+    g(edit t1)
+    let mut t2 = -7
+    g(edit t2)
+    let mut t3 = a + 1
+    g(edit t3)
+    let mut t4 = seven()
+    g(edit t4)
     g(edit p.x)
     g(edit p.v[1])
     g(edit v[0])
     for i in 0..2 {
-        g(3)
+        let mut t5 = 3
+        g(edit t5)
         g(edit v[i])
         g(edit a)
     }
@@ -92,8 +97,10 @@ fn h(edit x: f32) {
     println("${x}")
 }
 fn main() {
-    g(K)
-    h(F)
+    let mut k = K
+    g(edit k)
+    let mut f = F
+    h(edit f)
 }
 "#,
         "14\n1.5",
@@ -114,9 +121,12 @@ fn main() {
     let mut s = "a"
     let mut n: i32 = 2
     f(edit x, edit b, edit s, edit n)
-    f(1.5, true, "lit", 3)
-    f(-1.5, false, "lit", -3)
-    f(x + 1.0, !b, s + "z", n + 1)
+    let (mut x1, mut b1, mut s1, mut n1): (f32, bool, string, i32) = (1.5, true, "lit", 3)
+    f(edit x1, edit b1, edit s1, edit n1)
+    let (mut x2, mut b2, mut s2, mut n2): (f32, bool, string, i32) = (-1.5, false, "lit", -3)
+    f(edit x2, edit b2, edit s2, edit n2)
+    let (mut x3, mut b3, mut s3, mut n3) = (x + 1.0, !b, s + "z", n + 1)
+    f(edit x3, edit b3, edit s3, edit n3)
     println("${x} ${b} ${s} ${n}")
 }
 "#,
@@ -149,18 +159,27 @@ fn main() {
     let mut v = [1, 2, 3]
     let mut d = 2
     p.m(edit d)
-    p.m(3)
-    p.m(-3)
-    p.m(d + 1)
+    let mut d1 = 3
+    p.m(edit d1)
+    let mut d2 = -3
+    p.m(edit d2)
+    let mut d3 = d + 1
+    p.m(edit d3)
     p.m(edit v[2])
-    for i in 0..2 { p.m(1) }
-    let q = P.make(4)
+    for i in 0..2 {
+        let mut d4 = 1
+        p.m(edit d4)
+    }
+    let mut n = 4
+    let q = P.make(edit n)
     let mut t = "s"
     let mut e: f32 = 1.0
     let mut b = true
     p.s(edit t, edit e, edit b)
-    p.s("lit", 2.0, false)
-    p.s("lit" + "z", -2.0, !b)
+    let (mut t1, mut e1, mut b1): (string, f32, bool) = ("lit", 2.0, false)
+    p.s(edit t1, edit e1, edit b1)
+    let (mut t2, mut e2, mut b2): (string, f32, bool) = ("lit" + "z", -2.0, !b)
+    p.s(edit t2, edit e2, edit b2)
     println("${p.x} ${v[2]} ${d} ${q.x} ${t} ${e} ${b}")
 }
 "#,
@@ -178,8 +197,10 @@ fn f(edit x: int, edit y: int) {
     let last = y
     arr[x] = last
     g(edit x)
-    g(y + 1)
-    g(2)
+    let mut y1 = y + 1
+    g(edit y1)
+    let mut two = 2
+    g(edit two)
     x = h(x + 1)
     if x > 10 && y != 3 { println("big") }
     println("${x} ${-x} ${arr[3]} ${x.min(y)} ${y.max(x)} ${x as f64} ${(x + 1).abs()}")
@@ -188,7 +209,9 @@ fn main() {
     let mut a = 1
     let mut b = 2
     f(edit a, edit b)
-    f(1, 2)
+    let mut c = 1
+    let mut e = 2
+    f(edit c, edit e)
     println("${a} ${b}")
 }
 "#,
@@ -220,9 +243,11 @@ fn main() {
     let mut a = 1
     let mut v = [1, 2, 3]
     g(edit a, v)
-    g(5, v)
+    let mut five = 5
+    g(edit five, v)
     f(edit a)
-    f(3)
+    let mut three = 3
+    f(edit three)
     println("${a}")
 }
 "#,

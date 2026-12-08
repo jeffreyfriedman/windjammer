@@ -3970,7 +3970,7 @@ use crate::voxel::grid_ops::{VoxelGrid, touch_grid}
 
 pub fn build_grid() {
     let mut grid = VoxelGrid::new()
-    touch_grid(grid, 1)
+    touch_grid(edit grid, 1)
 }
 "#,
     );

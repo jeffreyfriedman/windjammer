@@ -219,6 +219,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) in_user_written_closure: bool,
     // USER CLOSURE PARAMS: Track parameters of current user-written closure
     pub(crate) user_closure_params: std::collections::HashSet<String>,
+    /// The `edit` parameters of the user-written closures being generated (`|edit w: T|`, `w: &mut T`): passed on as is.
+    pub(crate) closure_edit_params: std::collections::HashSet<String>,
     /// Outer captures passed to Owned formals inside `Fn`/`FnMut`/`fn(...)` must `.clone()`
     /// (P3.580). Cleared for `FnOnce` (spawn) where a single move is valid.
     pub(crate) closure_multi_invoke_captures: bool,
@@ -599,6 +601,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_func_is_pure_forwarding_delegate: false,
             in_user_written_closure: false,
             user_closure_params: std::collections::HashSet::new(),
+            closure_edit_params: std::collections::HashSet::new(),
             closure_multi_invoke_captures: false,
             closure_predicate_typed_params: false,
             generating_assignment_target: false,

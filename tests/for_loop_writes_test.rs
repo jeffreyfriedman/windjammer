@@ -231,7 +231,7 @@ fn a_writing_loop_needs_a_mut_list_even_untyped() {
     assert!(!ok && text.contains("WJ0051"), "`mut v` on a non-`mut` local was accepted:\n{text}");
 }
 
-/// A writing loop over a parameter the function changes (inferred `&mut` from the loop) reborrows it: `&mut v` there would be
+/// A writing loop over an `edit` parameter reborrows it: `&mut v` there would be
 /// `&mut &mut Vec`, which rustc refuses (E0277).
 #[test]
 fn a_writing_loop_over_a_mut_parameter_compiles() {
@@ -239,7 +239,7 @@ fn a_writing_loop_over_a_mut_parameter_compiles() {
         return;
     }
     let tmp = tempfile::TempDir::new().unwrap();
-    let src = "struct C {\n    n: int,\n}\n\nimpl C {\n    fn bump(self) {\n        self.n += 1\n    }\n}\n\nfn inferred(cs: Vec<C>) {\n    for c in mut cs {\n        c.bump()\n    }\n}\n\nfn main() {\n    let mut cs = [C { n: 1 }, C { n: 5 }]\n    inferred(cs)\n    println(\"${cs[0].n} ${cs[1].n}\")\n}\n";
+    let src = "struct C {\n    n: int,\n}\n\nimpl C {\n    fn bump(self) {\n        self.n += 1\n    }\n}\n\nfn inferred(edit cs: Vec<C>) {\n    for c in mut cs {\n        c.bump()\n    }\n}\n\nfn main() {\n    let mut cs = [C { n: 1 }, C { n: 5 }]\n    inferred(edit cs)\n    println(\"${cs[0].n} ${cs[1].n}\")\n}\n";
     let (ok, text) = run(tmp.path(), &["build", "--no-cargo", "-o", "out"], src);
     assert!(ok, "build failed:\n{text}");
     let rust = std::fs::read_to_string(tmp.path().join("out/prog.rs")).unwrap();

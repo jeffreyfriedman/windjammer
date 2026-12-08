@@ -140,11 +140,11 @@ fn same_name_free_functions_keep_own_parameter_modes() {
         ),
         (
             "src/domain/b.wj",
-            "use crate::domain::a::User\n\npub fn show(user: User, sink: Vec<User>) -> int {\n    sink.push(user)\n    sink.len()\n}\n",
+            "use crate::domain::a::User\n\npub fn show(user: User, edit sink: Vec<User>) -> int {\n    sink.push(user)\n    sink.len()\n}\n",
         ),
         (
             "src/domain/c.wj",
-            "use crate::domain::a::User\nuse crate::domain::a::show as show_user\nuse crate::domain::b::show as show_sink\n\npub fn both() -> int {\n    let mut sink = Vec::new()\n    let a = show_user(User { id: 1 }, 2)\n    let b = show_sink(User { id: 3 }, sink)\n    a + b\n}\n",
+            "use crate::domain::a::User\nuse crate::domain::a::show as show_user\nuse crate::domain::b::show as show_sink\n\npub fn both() -> int {\n    let mut sink = Vec::new()\n    let a = show_user(User { id: 1 }, 2)\n    let b = show_sink(User { id: 3 }, edit sink)\n    a + b\n}\n",
         ),
     ];
     let dir = TempDir::new().unwrap();
