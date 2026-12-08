@@ -838,6 +838,9 @@ Usage: wj add [OPTIONS] <PACKAGE>
 | `<PACKAGE>` | PACKAGE |  | Package name |
 | `-f`, `--features` | FEATURES |  | Comma-separated list of features |
 | `-p`, `--path` | PATH |  | Local path dependency |
+| `--git` | URL |  | Git dependency URL |
+| `--rev` | SHA |  | Pin a git dependency to this commit (needs --git; not with --branch) |
+| `--branch` | NAME |  | Follow this branch of a git dependency (needs --git; not with --rev) |
 
 ### `wj lock`
 

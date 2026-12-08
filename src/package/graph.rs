@@ -81,6 +81,46 @@ fn cache_key(url: &str) -> String {
     format!("{}-{:016x}", stem, h)
 }
 
+/// Manifests (including those of transitive dependencies) and lock files are untrusted: a value that starts with
+/// `-` would reach git as an option, and control characters have no place in a url, branch or revision.
+fn refuse_option_like(what: &str, v: &str) -> Result<(), String> {
+    if v.is_empty() {
+        return Err(format!("git dependency {what} is empty"));
+    }
+    if v.starts_with('-') {
+        return Err(format!("git dependency {what} `{v}` is refused: it starts with `-` and would be read by git as an option"));
+    }
+    if v.chars().any(|c| c.is_control()) {
+        return Err(format!("git dependency {what} `{}` is refused: it contains control characters", v.escape_debug()));
+    }
+    Ok(())
+}
+
+/// `<pid>-<n>`: unique per process and per call, so two threads never share a temp name.
+fn unique_suffix() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A full object name: 40 hex digits (SHA-1) or 64 (SHA-256).
+fn is_full_sha(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Pin the export so the exported tree is byte-identical to the locked tree on every machine: no `$Format$`
+/// expansion and no ignored paths, whatever the repository's own `.gitattributes` says.
+fn write_export_attributes(bare: &Path) -> Result<(), String> {
+    let want = "* -export-subst -export-ignore\n";
+    let f = bare.join("info").join("attributes");
+    if std::fs::read_to_string(&f).is_ok_and(|c| c == want) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(bare.join("info")).map_err(|e| e.to_string())?;
+    let t = bare.join("info").join(format!("attributes.tmp-{}", unique_suffix()));
+    std::fs::write(&t, want).map_err(|e| e.to_string())?;
+    std::fs::rename(&t, &f).map_err(|e| e.to_string())
+}
+
 /// Fetch `url` into a bare repository in the cache and materialize the tree of `rev` (or the `branch`/default HEAD
 /// when unlocked) as plain files; returns (source dir, commit, bare git dir).
 ///
@@ -88,6 +128,13 @@ fn cache_key(url: &str) -> String {
 /// samples. So the cache holds a bare repo (`<key>.git`, cloned with an empty template: no hooks) and the source
 /// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev>/`, which contains no `.git` at all.
 fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> Result<(PathBuf, String, PathBuf), String> {
+    refuse_option_like("url", url)?;
+    if let Some(b) = branch {
+        refuse_option_like("branch", b)?;
+    }
+    if let Some(r) = rev {
+        refuse_option_like("rev", r)?;
+    }
     let cache = git_cache_dir(root);
     let key = cache_key(url);
     let bare = cache.join(format!("{key}.git"));
@@ -98,37 +145,59 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
     }
     let bare_s = bare.to_string_lossy().to_string();
     if !bare.join("HEAD").is_file() {
-        git(&["clone", "--quiet", "--bare", "--template=", url, &bare_s], None)?;
+        // Clone into a private temp directory, then rename into place: git writes HEAD before the objects exist,
+        // so a concurrent process must never see a half-made repository under the final name.
+        let tmp = cache.join(format!("{key}.git.tmp-{}", unique_suffix()));
+        let tmp_s = tmp.to_string_lossy().to_string();
+        let _ = std::fs::remove_dir_all(&tmp);
+        if let Err(e) = git(&["clone", "--quiet", "--bare", "--template=", "--", url, &tmp_s], None) {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = write_export_attributes(&tmp) {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        if std::fs::rename(&tmp, &bare).is_err() {
+            // a concurrent run finished first: use its repository, drop ours
+            let _ = std::fs::remove_dir_all(&tmp);
+            if !bare.join("HEAD").is_file() {
+                return Err(format!("cannot create {}", bare.display()));
+            }
+        }
     }
+    write_export_attributes(&bare)?;
     let gd = |args: &[&str]| -> Result<String, String> {
         let mut v = vec!["--git-dir", bare_s.as_str()];
         v.extend_from_slice(args);
         git(&v, None)
     };
-    let have = |r: &str| gd(&["cat-file", "-e", &format!("{r}^{{commit}}")]).is_ok();
+    let commit_of = |r: &str| gd(&["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{r}^{{commit}}")]);
+    let have = |r: &str| gd(&["cat-file", "-e", "--end-of-options", &format!("{r}^{{commit}}")]).is_ok();
     let refresh = || gd(&["fetch", "--quiet", "origin", "+refs/heads/*:refs/heads/*"]);
-    let target = match rev {
+    let full = match rev {
         Some(r) => {
             if !have(r) {
                 refresh()?;
             }
-            r.to_string()
+            commit_of(r).map_err(|_| format!("revision `{r}` was not found in {url}"))?
         }
         None => {
             refresh().ok();
-            let refname = match branch {
-                Some(b) => format!("refs/heads/{b}"),
-                None => "HEAD".to_string(),
-            };
-            gd(&["rev-parse", &refname]).or_else(|_| gd(&["rev-parse", "HEAD"]))?
+            match branch {
+                Some(b) => commit_of(&format!("refs/heads/{b}")).map_err(|_| format!("branch `{b}` was not found in {url}"))?,
+                None => commit_of("HEAD")?,
+            }
         }
     };
-    let full = gd(&["rev-parse", &format!("{target}^{{commit}}")])?;
+    if !is_full_sha(&full) {
+        return Err(format!("git returned `{full}` for the revision, which is not a full commit hash"));
+    }
     let src_root = root.join(".wj-cache").join("git-src");
-    let dest = src_root.join(format!("{key}-{}", &full[..full.len().min(12)]));
+    let dest = src_root.join(format!("{key}-{}", &full[..12]));
     if !dest.is_dir() {
         std::fs::create_dir_all(&src_root).map_err(|e| e.to_string())?;
-        let tmp = src_root.join(format!(".tmp-{key}-{}-{}", &full[..full.len().min(12)], std::process::id()));
+        let tmp = src_root.join(format!(".tmp-{key}-{}-{}", &full[..12], unique_suffix()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let res = export_tree(&bare_s, &full, &tmp);
@@ -144,7 +213,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
             }
         }
     }
-    Ok((dest, target, bare))
+    Ok((dest, full, bare))
 }
 
 /// A warning when the project sits in a git work tree that does not ignore `.wj-cache` (the bare repo would be
@@ -167,7 +236,7 @@ pub fn cache_ignore_warning(root: &Path) -> Option<String> {
 fn export_tree(bare: &str, rev: &str, out: &Path) -> Result<(), String> {
     use std::process::Stdio;
     let mut a = Command::new("git")
-        .args(["--git-dir", bare, "archive", "--format=tar", rev])
+        .args(["--git-dir", bare, "archive", "--format=tar", "--end-of-options", rev])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -450,7 +519,7 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
                         return Err(format!("dependency `{name}`: wj.toml now says {source} but {LOCKFILE} records {}; run `wj lock update` to re-resolve it", l.source));
                     }
                     if let Some(r) = s("rev") {
-                        if l.rev != r {
+                        if l.rev != r && !(r.len() >= 4 && l.rev.starts_with(r.as_str())) {
                             return Err(format!("dependency `{name}`: wj.toml pins rev {r} but {LOCKFILE} records {}; run `wj lock update` to move the lock to the new revision", l.rev));
                         }
                     }

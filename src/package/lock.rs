@@ -117,7 +117,7 @@ fn entry_of(n: &DepNode, deps: Vec<String>) -> Result<LockEntry, String> {
     match &n.rev {
         Some(rev) => {
             let gd = n.git_dir.as_ref().ok_or_else(|| format!("dependency `{}` has no git directory", n.name))?;
-            let tree = graph::git(&["--git-dir", &gd.to_string_lossy(), "rev-parse", &format!("{rev}^{{tree}}")], None).map_err(|e| format!("dependency `{}`: {e}", n.name))?;
+            let tree = graph::git(&["--git-dir", &gd.to_string_lossy(), "rev-parse", "--verify", "--end-of-options", &format!("{rev}^{{tree}}")], None).map_err(|e| format!("dependency `{}`: {e}", n.name))?;
             Ok(LockEntry { source: n.source.clone(), rev: rev.clone(), hash: format!("git-tree:{tree}"), dependencies: deps })
         }
         None => Ok(LockEntry { source: n.source.clone(), rev: String::new(), hash: dir_hash(root)?, dependencies: deps }),
