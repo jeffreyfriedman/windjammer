@@ -185,14 +185,14 @@ fn run_tee(cmdline: string, args: Vec<string>) -> int {
 
 fn capture_list(cargo: string) -> Vec<string> {
     let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
-    match process.run_with_output("sh", ["-c", cmd]) {
+    match process.run_with_args("sh", ["-c", cmd]) {
         Ok(o) => parse_list(o.stdout),
         Err(_) => Vec::new(),
     }
 }
 
 fn head_parent() -> string {
-    match process.run_with_output("sh", ["-c", "git rev-parse HEAD^ 2>/dev/null"]) {
+    match process.run_with_args("sh", ["-c", "git rev-parse HEAD^ 2>/dev/null"]) {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }
