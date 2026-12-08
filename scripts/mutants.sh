@@ -26,6 +26,7 @@ cargo test --release --test all -- "${FILTERS[@]}" >"$pre" 2>&1; rc=$?
 tc_require "$pre"; zr=$?; rm -f "$pre"
 [ $rc -eq 0 ] && [ $zr -eq 0 ] || { echo "mutants.sh: preflight failed (tests red, or the filters matched 0 tests)" >&2; exit 1; }
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT INT TERM
+# zero-test-ok: the preflight above runs the same FILTERS through tc_require
 cargo mutants "${args[@]}" --output "$out" -- --release --test all -- \
   "${FILTERS[@]}" || true
 mkdir -p docs/generated
