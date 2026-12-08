@@ -507,6 +507,7 @@ fn detect_and_compile_library(
                                     branch,
                                     package,
                                     registry: _,
+                                    rev,
                                 } => {
                                     deps_section.push_str(&format!("{} = {{ ", dep_name));
                                     if let Some(v) = version {
@@ -533,6 +534,9 @@ fn detect_and_compile_library(
                                     }
                                     if let Some(b) = branch {
                                         deps_section.push_str(&format!("branch = \"{}\", ", b));
+                                    }
+                                    if let Some(r) = rev {
+                                        deps_section.push_str(&format!("rev = \"{}\", ", r));
                                     }
                                     if let Some(pkg) = package {
                                         deps_section.push_str(&format!("package = \"{}\", ", pkg));

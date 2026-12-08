@@ -31,6 +31,8 @@ pub struct DepNode {
     /// Pinned git commit, when the dependency comes from git.
     pub rev: Option<String>,
     pub source: String,
+    /// Bare repository holding a git dependency's history (its files live in `root`, which has no `.git`).
+    pub git_dir: Option<PathBuf>,
 }
 
 impl DepNode {
@@ -79,35 +81,113 @@ fn cache_key(url: &str) -> String {
     format!("{}-{:016x}", stem, h)
 }
 
-/// Check out `url` at `rev` (or `branch`/default HEAD when unlocked) in the cache; returns (dir, commit).
-fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> Result<(PathBuf, String), String> {
-    let base = git_cache_dir(root).join(cache_key(url));
-    std::fs::create_dir_all(base.parent().unwrap()).map_err(|e| e.to_string())?;
-    if !base.join(".git").is_dir() {
-        git(&["clone", "--quiet", url, &base.to_string_lossy()], None)?;
+/// Fetch `url` into a bare repository in the cache and materialize the tree of `rev` (or the `branch`/default HEAD
+/// when unlocked) as plain files; returns (source dir, commit, bare git dir).
+///
+/// The Mac sandbox refuses writes to any directory named `.git` below the project, and to git's template hook
+/// samples. So the cache holds a bare repo (`<key>.git`, cloned with an empty template: no hooks) and the source
+/// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev>/`, which contains no `.git` at all.
+fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> Result<(PathBuf, String, PathBuf), String> {
+    let cache = git_cache_dir(root);
+    let key = cache_key(url);
+    let bare = cache.join(format!("{key}.git"));
+    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    if let Some(w) = cache_ignore_warning(root) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| eprintln!("{w}"));
     }
-    let have = |r: &str| git(&["cat-file", "-e", &format!("{r}^{{commit}}")], Some(&base)).is_ok();
+    let bare_s = bare.to_string_lossy().to_string();
+    if !bare.join("HEAD").is_file() {
+        git(&["clone", "--quiet", "--bare", "--template=", url, &bare_s], None)?;
+    }
+    let gd = |args: &[&str]| -> Result<String, String> {
+        let mut v = vec!["--git-dir", bare_s.as_str()];
+        v.extend_from_slice(args);
+        git(&v, None)
+    };
+    let have = |r: &str| gd(&["cat-file", "-e", &format!("{r}^{{commit}}")]).is_ok();
+    let refresh = || gd(&["fetch", "--quiet", "origin", "+refs/heads/*:refs/heads/*"]);
     let target = match rev {
         Some(r) => {
             if !have(r) {
-                git(&["fetch", "--quiet", "origin"], Some(&base))?;
+                refresh()?;
             }
             r.to_string()
         }
         None => {
-            git(&["fetch", "--quiet", "origin"], Some(&base)).ok();
+            refresh().ok();
             let refname = match branch {
-                Some(b) => format!("origin/{b}"),
-                None => "origin/HEAD".to_string(),
+                Some(b) => format!("refs/heads/{b}"),
+                None => "HEAD".to_string(),
             };
-            git(&["rev-parse", &refname], Some(&base)).or_else(|_| git(&["rev-parse", "HEAD"], Some(&base)))?
+            gd(&["rev-parse", &refname]).or_else(|_| gd(&["rev-parse", "HEAD"]))?
         }
     };
-    let cur = git(&["rev-parse", "HEAD"], Some(&base)).unwrap_or_default();
-    if cur != target {
-        git(&["checkout", "--quiet", "--detach", &target], Some(&base))?;
+    let full = gd(&["rev-parse", &format!("{target}^{{commit}}")])?;
+    let src_root = root.join(".wj-cache").join("git-src");
+    let dest = src_root.join(format!("{key}-{}", &full[..full.len().min(12)]));
+    if !dest.is_dir() {
+        std::fs::create_dir_all(&src_root).map_err(|e| e.to_string())?;
+        let tmp = src_root.join(format!(".tmp-{key}-{}-{}", &full[..full.len().min(12)], std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let res = export_tree(&bare_s, &full, &tmp);
+        if let Err(e) = res {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        if std::fs::rename(&tmp, &dest).is_err() {
+            // a concurrent run finished first: its copy is identical, drop ours
+            let _ = std::fs::remove_dir_all(&tmp);
+            if !dest.is_dir() {
+                return Err(format!("cannot create {}", dest.display()));
+            }
+        }
     }
-    Ok((base, target))
+    Ok((dest, target, bare))
+}
+
+/// A warning when the project sits in a git work tree that does not ignore `.wj-cache` (the bare repo would be
+/// committed). Never an error: any git failure just means no warning.
+pub fn cache_ignore_warning(root: &Path) -> Option<String> {
+    let inside = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree"]).output().ok()?;
+    if !inside.status.success() {
+        return None;
+    }
+    let cache = root.join(".wj-cache");
+    let ig = Command::new("git").arg("-C").arg(root).args(["check-ignore", "-q"]).arg(&cache).output().ok()?;
+    if ig.status.code() == Some(1) {
+        Some(format!("warning: {} is not ignored by git; add `.wj-cache/` to .gitignore so cached dependency repositories are never committed", cache.display()))
+    } else {
+        None
+    }
+}
+
+/// `git archive <rev> | tar -x -C <out>`: plain files, no `.git`.
+fn export_tree(bare: &str, rev: &str, out: &Path) -> Result<(), String> {
+    use std::process::Stdio;
+    let mut a = Command::new("git")
+        .args(["--git-dir", bare, "archive", "--format=tar", rev])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    let t = Command::new("tar")
+        .arg("-x")
+        .arg("-C")
+        .arg(out)
+        .stdin(a.stdout.take().ok_or("git archive: no stdout")?)
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("cannot run tar: {e}"))?;
+    let g = a.wait_with_output().map_err(|e| e.to_string())?;
+    if !g.status.success() {
+        return Err(format!("git archive {rev} failed: {}", String::from_utf8_lossy(&g.stderr).trim()));
+    }
+    if !t.status.success() {
+        return Err(format!("tar failed: {}", String::from_utf8_lossy(&t.stderr).trim()));
+    }
+    Ok(())
 }
 
 fn classify(root: &Path) -> DepKind {
@@ -360,7 +440,7 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
             let p = expand_path_vars(&p).map_err(|e| format!("dependency `{name}`: {e}"))?;
             let dir = if Path::new(&p).is_absolute() { PathBuf::from(&p) } else { root.join(&p) };
             let dir = package_of_build_output(dir);
-            out.push(DepNode { name: name.clone(), kind: classify(&dir), root: Some(dir), rev: None, source: format!("path+{p}") });
+            out.push(DepNode { name: name.clone(), kind: classify(&dir), root: Some(dir), rev: None, source: format!("path+{p}"), git_dir: None });
         } else if let Some(url) = s("git") {
             let source = format!("git+{url}");
             let locked = lock.get(name);
@@ -377,7 +457,7 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
                 }
             }
             let pinned = s("rev").or_else(|| if policy == Policy::Follow { locked.filter(|e| e.source == source).map(|e| e.rev.clone()) } else { None });
-            let (dir, commit) = checkout(cache_root, &url, s("branch").as_deref(), pinned.as_deref())
+            let (dir, commit, git_dir) = checkout(cache_root, &url, s("branch").as_deref(), pinned.as_deref())
                 .map_err(|e| format!("dependency `{name}`: {e}"))?;
             let prev = lock.get(name).cloned();
             let entry = LockEntry { source: source.clone(), rev: commit.clone(), hash: prev.as_ref().filter(|p| p.rev == commit).map(|p| p.hash.clone()).unwrap_or_default(), dependencies: prev.map(|p| p.dependencies).unwrap_or_default() };
@@ -385,9 +465,9 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
                 lock.insert(name.clone(), entry);
                 *dirty = true;
             }
-            out.push(DepNode { name: name.clone(), kind: classify(&dir), root: Some(dir), rev: Some(commit), source });
+            out.push(DepNode { name: name.clone(), kind: classify(&dir), root: Some(dir), rev: Some(commit), source, git_dir: Some(git_dir) });
         } else {
-            out.push(DepNode { name: name.clone(), kind: DepKind::Rust, root: None, rev: None, source: "registry".into() });
+            out.push(DepNode { name: name.clone(), kind: DepKind::Rust, root: None, rev: None, source: "registry".into(), git_dir: None });
         }
     }
     Ok(out)
