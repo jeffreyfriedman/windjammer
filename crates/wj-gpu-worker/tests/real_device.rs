@@ -302,3 +302,65 @@ fn without_a_device_serve_refuses_and_adapters_picks_none() {
     assert!(out.contains("picked: none"), "{out}");
     println!("no device: serve exits 3 and says why; adapters:\n{out}");
 }
+
+/// Params of 10 words (not a multiple of 4): the last word is read right on a real device, bit for bit with the CPU.
+#[test]
+fn params_of_ten_words_read_their_last_word_on_the_device() {
+    let Some(mut d) = open("params_of_ten_words_read_their_last_word_on_the_device") else { return };
+    let hi = 5i64 << 32 | 3;
+    let mk = |w| Kernel {
+        width: w,
+        lo: 0,
+        n: 8,
+        bufs: vec![Buf { data: Data::Float(vec![0.0; 9]), written: true }],
+        unis: vec![Uni::I(hi)],
+        ops: vec![Op::UniI(0), Op::ConstI(hi), Op::Cmp(CmpOp::Eq, 0, 1), Op::ConstF(1.0), Op::ConstF(7.0), Op::Select(2, 3, 4), Op::Store(0, 5)],
+    };
+    for w in widths(&d, "ten_word_params") {
+        let k = mk(w);
+        assert_eq!(agree(&mut d, &k, "ten-word params"), 0);
+        let got = d.run(&k, Instant::now() + Duration::from_secs(20)).unwrap();
+        assert_eq!(got.outs[0], vec![1.0; 8], "{w:?}: the last params word was misread");
+    }
+}
+
+/// An adapter that allows only 2 storage buffers (a fake limit): the kernel takes the CPU, with a reason, and the
+/// answer is the CPU's, bit for bit.
+#[test]
+fn a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct() {
+    let Some(mut d) = open("a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct") else { return };
+    d.set_limits(wj_gpu::ComputeLimits { max_storage_buffers_per_shader_stage: 2, ..d_limits() });
+    for w in widths(&d, "storage_limit") {
+        let k = mixed(w, 3, 1000);
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.run(&k, dl).unwrap_err(), wj_gpu_worker::device::DeviceError::Unsupported);
+        let got = d.run_or_cpu(&k, dl).expect("cpu path");
+        let mut want = kir::outputs(&k);
+        let mut s = kir::scratch();
+        for l in 0..k.n {
+            kir::eval_lane(&k, l, &mut want, EvalMode::default(), &mut s);
+        }
+        for (l, v) in got.outs[0].iter().enumerate() {
+            assert_eq!(bits(w, *v), bits(w, want[1][3 + l]), "{w:?} lane {l}");
+        }
+    }
+    assert!(!d.fallback_reasons().is_empty());
+}
+
+/// params wider than the uniform binding limit (fake): CPU fallback, not a pipeline error.
+#[test]
+fn a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path() {
+    let Some(mut d) = open("a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path") else { return };
+    d.set_limits(wj_gpu::ComputeLimits { max_uniform_buffer_binding_size: 16, ..d_limits() });
+    for w in widths(&d, "uniform_limit") {
+        let k = mixed(w, 0, 100);
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.run(&k, dl).unwrap_err(), wj_gpu_worker::device::DeviceError::Unsupported);
+        assert!(d.run_or_cpu(&k, dl).is_ok());
+    }
+    assert!(d.fallback_reasons().iter().all(|r| r.contains("uniform")));
+}
+
+fn d_limits() -> wj_gpu::ComputeLimits {
+    wj_gpu::ComputeLimits::default()
+}

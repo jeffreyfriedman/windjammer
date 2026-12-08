@@ -45,6 +45,20 @@ pub struct AdapterInfo {
     pub native_f64: bool,
 }
 
+/// The limits of an adapter that decide whether a compute kernel can be bound (a kernel past them takes the CPU).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComputeLimits {
+    pub max_storage_buffers_per_shader_stage: u32,
+    pub max_uniform_buffer_binding_size: u64,
+}
+
+impl Default for ComputeLimits {
+    /// The WebGPU baseline every conforming adapter meets.
+    fn default() -> Self {
+        ComputeLimits { max_storage_buffers_per_shader_stage: 8, max_uniform_buffer_binding_size: 65536 }
+    }
+}
+
 /// A device-level failure seen by a backend: the device is gone, a wait on the GPU passed its limit, or the GPU ran
 /// out of memory. `Device::take_fault` reports it after an `Err`, so a caller can tell these from a bad request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +162,10 @@ pub struct PaddedImage {
 
 pub trait Backend: Send {
     fn info(&self) -> AdapterInfo;
+    /// The adapter's binding limits (the WebGPU baseline unless a backend knows better).
+    fn compute_limits(&self) -> ComputeLimits {
+        ComputeLimits::default()
+    }
     /// True where the backend really compiles shaders without fast math.
     fn supports_precise_math(&self) -> bool;
 

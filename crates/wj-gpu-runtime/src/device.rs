@@ -65,6 +65,10 @@ impl Device {
         self.backend.info()
     }
 
+    pub fn compute_limits(&self) -> crate::backend::ComputeLimits {
+        self.backend.compute_limits()
+    }
+
     /// Bound every later wait on the GPU (see `Backend::set_wait_limit`).
     pub fn set_wait_limit(&mut self, limit: Option<std::time::Duration>) {
         self.backend.set_wait_limit(limit)

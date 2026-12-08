@@ -64,6 +64,7 @@ struct Buf {
 
 pub struct WgpuBackend {
     info: AdapterInfo,
+    limits: crate::backend::ComputeLimits,
     _adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -126,8 +127,14 @@ impl WgpuBackend {
                 slot.get_or_insert_with(|| e.to_string());
             }
         }));
+        let al = adapter.limits();
+        let limits = crate::backend::ComputeLimits {
+            max_storage_buffers_per_shader_stage: al.max_storage_buffers_per_shader_stage,
+            max_uniform_buffer_binding_size: al.max_uniform_buffer_binding_size,
+        };
         Ok(WgpuBackend {
             info,
+            limits,
             _adapter: adapter,
             device,
             queue,
@@ -200,6 +207,9 @@ fn pending<T>(what: &str) -> Result<T, String> {
 impl Backend for WgpuBackend {
     fn info(&self) -> AdapterInfo {
         self.info.clone()
+    }
+    fn compute_limits(&self) -> crate::backend::ComputeLimits {
+        self.limits
     }
     /// The workspace carries the precise-math patches (naga: SPIR-V NoContraction, HLSL `precise`; wgpu-hal: Metal
     /// safe math). Whether a device honours them is the job of each caller's own contract probe.

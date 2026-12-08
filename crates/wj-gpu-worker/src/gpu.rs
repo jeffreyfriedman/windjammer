@@ -39,6 +39,9 @@ pub struct GpuDevice {
     /// The probe of each width (f64 is `None` without native f64).
     pub f32_probe: Report,
     pub f64_probe: Option<Report>,
+    limits: wj_gpu::ComputeLimits,
+    /// Why launches took the CPU instead (a kernel past the adapter's binding limits), oldest first.
+    fallbacks: Vec<String>,
 }
 
 impl GpuDevice {
@@ -51,7 +54,8 @@ impl GpuDevice {
 
     fn with_runtime(rt: wj_gpu::Device) -> GpuDevice {
         let info = rt.adapter_info();
-        let mut d = GpuDevice { rt, info, admitted: Admitted { f32: false, f64: false }, pipelines: HashMap::new(), f32_probe: Report::default(), f64_probe: None };
+        let limits = rt.compute_limits();
+        let mut d = GpuDevice { rt, info, admitted: Admitted { f32: false, f64: false }, pipelines: HashMap::new(), f32_probe: Report::default(), f64_probe: None, limits, fallbacks: Vec::new() };
         d.f32_probe = d.probe(Width::F32);
         d.admitted.f32 = d.f32_probe.passed();
         if d.info.native_f64 {
@@ -81,6 +85,39 @@ impl GpuDevice {
     pub fn adapter_line(&self) -> String {
         let kind = if self.is_software() { "software" } else { "hardware" };
         format!("ADAPTER: {} ({}, {kind}) type={}", self.info.name, self.info.backend, self.info.kind.name())
+    }
+
+    /// Test hook: pretend the adapter has these binding limits.
+    pub fn set_limits(&mut self, limits: wj_gpu::ComputeLimits) {
+        self.limits = limits;
+    }
+
+    /// The reasons launches took the CPU, oldest first.
+    pub fn fallback_reasons(&self) -> &[String] {
+        &self.fallbacks
+    }
+
+    /// Why this lowered kernel cannot be bound on this adapter, or `None`: too many storage buffers, or a `params`
+    /// uniform past the uniform binding size.
+    fn bind_refusal(&self, l: &lower::Lowered) -> Option<String> {
+        let storage = lower::storage_bindings(&l.wgsl);
+        if storage > self.limits.max_storage_buffers_per_shader_stage as usize {
+            return Some(format!("kernel binds {storage} storage buffers, adapter allows {}", self.limits.max_storage_buffers_per_shader_stage));
+        }
+        let bytes = lower::uniform_bytes(l.params.len());
+        if bytes > self.limits.max_uniform_buffer_binding_size {
+            return Some(format!("kernel params need a {bytes}-byte uniform, adapter allows {}", self.limits.max_uniform_buffer_binding_size));
+        }
+        None
+    }
+
+    /// Run on the device; when the kernel cannot run there (a recorded fallback reason, or any other refusal) compute it
+    /// on the CPU with the reference semantics. Never panics and never errors for a lane that can run on the CPU.
+    pub fn run_or_cpu(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
+        match self.launch(k, deadline) {
+            Err(DeviceError::Unsupported) => crate::fake::FakeDevice::new(self.admitted, crate::fake::Fault::None).run(k, deadline),
+            r => r,
+        }
     }
 
     pub fn info(&self) -> &AdapterInfo {
@@ -140,6 +177,10 @@ impl GpuDevice {
         let unlimited = Caps { max_ops: usize::MAX, max_bufs: usize::MAX, max_unis: usize::MAX, max_lanes: u64::MAX, max_elems: u64::MAX, ..Caps::default() };
         let tys = kir::validate(k, &unlimited).map_err(|_| DeviceError::Unsupported)?;
         let l = lower::lower(k, &tys).ok_or(DeviceError::OutOfMemory)?;
+        if let Some(why) = self.bind_refusal(&l) {
+            self.fallbacks.push(why);
+            return Err(DeviceError::Unsupported);
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(DeviceError::Timeout);
@@ -161,9 +202,11 @@ impl GpuDevice {
 
     fn dispatch(&mut self, p: Handle, l: &lower::Lowered, flags: &[u32], made: &mut Vec<Handle>) -> Result<(Vec<u32>, Vec<u32>), DeviceError> {
         let mut bufs = Vec::with_capacity(4);
-        for words in [&l.params[..], &l.inp[..], &l.out[..], flags] {
+        let params = lower::uniform_words(&l.params);
+        for (j, words) in [&params[..], &l.inp[..], &l.out[..], flags].into_iter().enumerate() {
             let bytes = bytes_of(words);
-            let h = self.rt.create_buffer("storage", bytes.len() as u64).map_err(|_| self.fault())?;
+            let kind = if j == 0 { "uniform" } else { "storage" };
+            let h = self.rt.create_buffer(kind, bytes.len() as u64).map_err(|_| self.fault())?;
             made.push(h);
             self.rt.write_buffer(h, 0, &bytes).map_err(|_| self.fault())?;
             bufs.push(h);
@@ -198,5 +241,54 @@ impl Device for GpuDevice {
             return Err(DeviceError::Unsupported);
         }
         self.launch(k, deadline)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wj_gpu::ComputeLimits;
+
+    /// A device over the fake runtime (no GPU needed): enough to exercise the binding-limit decision.
+    fn fake_device() -> GpuDevice {
+        GpuDevice::with_runtime(wj_gpu::Device::new_fake().expect("fake runtime"))
+    }
+
+    fn cpu(k: &Kernel) -> Output {
+        crate::fake::FakeDevice::new(Admitted { f32: true, f64: true }, crate::fake::Fault::None).run(k, Instant::now() + Duration::from_secs(20)).unwrap()
+    }
+
+    #[test]
+    fn a_kernel_past_the_storage_binding_limit_takes_the_cpu_with_a_reason_and_the_right_answer() {
+        let mut d = fake_device();
+        d.set_limits(ComputeLimits { max_storage_buffers_per_shader_stage: 2, ..ComputeLimits::default() });
+        let k = lower::tests::ten_word_params();
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.launch(&k, dl).unwrap_err(), DeviceError::Unsupported);
+        assert!(d.fallback_reasons().last().expect("a reason").contains("3 storage buffers, adapter allows 2"), "{:?}", d.fallback_reasons());
+        assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
+        assert_eq!(cpu(&k).outs[0], vec![1.0; 8]);
+    }
+
+    #[test]
+    fn params_past_the_uniform_binding_size_take_the_cpu_with_a_reason() {
+        let mut d = fake_device();
+        // ten words need a 48-byte uniform
+        d.set_limits(ComputeLimits { max_uniform_buffer_binding_size: 32, ..ComputeLimits::default() });
+        let k = lower::tests::ten_word_params();
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.launch(&k, dl).unwrap_err(), DeviceError::Unsupported);
+        assert!(d.fallback_reasons().last().expect("a reason").contains("48-byte uniform, adapter allows 32"), "{:?}", d.fallback_reasons());
+        assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
+    }
+
+    #[test]
+    fn a_kernel_within_the_limits_is_not_refused() {
+        let mut d = fake_device();
+        d.set_limits(ComputeLimits { max_storage_buffers_per_shader_stage: 3, max_uniform_buffer_binding_size: 48 });
+        let k = lower::tests::ten_word_params();
+        let tys = kir::validate(&k, &Caps::default()).unwrap();
+        let l = lower::lower(&k, &tys).unwrap();
+        assert_eq!(d.bind_refusal(&l), None);
     }
 }

@@ -327,7 +327,6 @@ fn ieq(a: vec2<u32>, b: vec2<u32>) -> bool { return a.x == b.x && a.y == b.y; }
 // a lane counter as an i32, when it is one
 fn small(v: vec2<u32>) -> bool { return v.y == select(0u, 0xffffffffu, (v.x & 0x80000000u) != 0u); }
 
-@group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> inp: array<u32>;
 @group(0) @binding(2) var<storage, read_write> outb: array<u32>;
 @group(0) @binding(3) var<storage, read_write> flags: array<u32>;
@@ -347,6 +346,36 @@ fn cmp_text(c: CmpOp) -> &'static str {
     }
 }
 
+/// Words in `params` for a kernel: header, a four-word row per buffer, two words per uniform.
+fn params_words(k: &Kernel) -> usize {
+    HDR + 4 * k.bufs.len() + 2 * k.unis.len()
+}
+
+/// `params` words padded to whole `vec4<u32>`s (a uniform array has a 16-byte stride). The padding is zero.
+pub fn uniform_words(params: &[u32]) -> Vec<u32> {
+    let mut v = params.to_vec();
+    v.resize(params.len().div_ceil(4) * 4, 0);
+    v
+}
+
+/// Bytes of the uniform buffer that holds `params_words` words.
+pub fn uniform_bytes(params_words: usize) -> u64 {
+    params_words.div_ceil(4) as u64 * 16
+}
+
+/// The `params` binding and its one word accessor `P(i)`: the only place the word index is split into a vec4 index
+/// and a lane. `params` is a uniform (not a storage buffer) so a kernel binds three storage buffers, which every
+/// adapter with the WebGPU baseline of four-or-fewer can take (lavapipe on Mesa 21 reports 3).
+fn params_decl(words: usize) -> String {
+    let n = words.div_ceil(4);
+    format!("@group(0) @binding(0) var<uniform> params: array<vec4<u32>, {n}>;\nfn P(i: u32) -> u32 {{ return params[i / 4u][i % 4u]; }}\n")
+}
+
+/// How many storage bindings a shader declares.
+pub fn storage_bindings(wgsl: &str) -> usize {
+    wgsl.matches("var<storage").count()
+}
+
 /// The whole shader of a validated kernel.
 pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
     let w = k.width;
@@ -354,6 +383,7 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
     let f = s.f;
     let nb = k.bufs.len();
     let mut t = prelude(w);
+    t.push_str(&params_decl(params_words(k)));
     let ew = words(w);
     // a float element at word `at` of `arr`
     let fload = |arr: &str, at: &str| match w {
@@ -362,12 +392,12 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
     };
     let ifr = |arr: &str, at: &str| format!("vec2<u32>({arr}[{at}], {arr}[{at} + 1u])");
     t.push_str(&format!(
-        "\n@compute @workgroup_size({WG})\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {{\n    let lane = gid.x + gid.y * params[3];\n    if (lane >= params[2]) {{ return; }}\n    _ = inp[0];\n    bad = false;\n    let lo = vec2<u32>(params[0], params[1]);\n    let i = add64(lo, vec2<u32>(lane, 0u));\n"
+        "\n@compute @workgroup_size({WG})\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {{\n    let lane = gid.x + gid.y * P(3);\n    if (lane >= P(2)) {{ return; }}\n    _ = inp[0];\n    bad = false;\n    let lo = vec2<u32>(P(0), P(1));\n    let i = add64(lo, vec2<u32>(lane, 0u));\n"
     ));
     // each written buffer's lane value
     for (b, buf) in k.bufs.iter().enumerate() {
         if buf.written {
-            let at = format!("params[{}] + lane * {ew}u", HDR + 4 * b);
+            let at = format!("P({}) + lane * {ew}u", HDR + 4 * b);
             t.push_str(&format!("    var w{b}: {f} = {};\n", fload("outb", &at)));
         }
     }
@@ -380,26 +410,26 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
                     format!("let v{r} = chk(w{b});")
                 } else {
                     let idx = format!("(i.x + {}u)", off as u32);
-                    format!("let v{r} = chk({});", fload("inp", &format!("params[{}] + {idx} * {ew}u", HDR + 4 * b as usize)))
+                    format!("let v{r} = chk({});", fload("inp", &format!("P({}) + {idx} * {ew}u", HDR + 4 * b as usize)))
                 }
             }
             Op::LoadInt(b, off) => {
                 let idx = format!("(i.x + {}u)", off as u32);
-                format!("let v{r} = {};", ifr("inp", &format!("params[{}] + {idx} * 2u", HDR + 4 * b as usize)))
+                format!("let v{r} = {};", ifr("inp", &format!("P({}) + {idx} * 2u", HDR + 4 * b as usize)))
             }
             Op::UniF(u) => {
                 let at = uni(u);
                 let x = match w {
-                    Width::F32 => format!("bitcast<f32>(params[{at}])"),
-                    Width::F64 => format!("bitcast<f64>(u64(params[{at}]) | (u64(params[{}]) << 32u))", at + 1),
+                    Width::F32 => format!("bitcast<f32>(P({at}))"),
+                    Width::F64 => format!("bitcast<f64>(u64(P({at})) | (u64(P({})) << 32u))", at + 1),
                 };
                 format!("let v{r} = chk({x});")
             }
-            Op::UniI(u) => format!("let v{r} = vec2<u32>(params[{}], params[{}]);", uni(u), uni(u) + 1),
-            Op::UniB(u) => format!("let v{r} = params[{}] != 0u;", uni(u)),
+            Op::UniI(u) => format!("let v{r} = vec2<u32>(P({}), P({}));", uni(u), uni(u) + 1),
+            Op::UniB(u) => format!("let v{r} = P({}) != 0u;", uni(u)),
             Op::Len(b) => {
                 let at = HDR + 4 * b as usize + 1;
-                format!("let v{r} = vec2<u32>(params[{at}], params[{}]);", at + 1)
+                format!("let v{r} = vec2<u32>(P({at}), P({}));", at + 1)
             }
             Op::ConstF(x) => format!("let v{r} = chk({});", fconst(w, x)),
             Op::ConstI(x) => format!("let v{r} = vec2<u32>({:#x}u, {:#x}u);", x as u32, (x as u64 >> 32) as u32),
@@ -459,7 +489,7 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
     t.push_str("    if (bad) {\n        flags[lane] = 1u;\n        return;\n    }\n");
     for (b, buf) in k.bufs.iter().enumerate() {
         if buf.written {
-            let at = format!("params[{}] + lane * {ew}u", HDR + 4 * b);
+            let at = format!("P({}) + lane * {ew}u", HDR + 4 * b);
             match w {
                 Width::F32 => t.push_str(&format!("    outb[{at}] = bitcast<u32>(w{b});\n")),
                 Width::F64 => t.push_str(&format!(
@@ -473,7 +503,7 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::kir::{Buf, Data};
 
@@ -613,6 +643,58 @@ mod tests {
                 let mo = naga::back::msl::Options { lang_version: (2, 4), ..Default::default() };
                 naga::back::msl::write_string(&m, &info, &mo, &Default::default()).expect("msl");
             }
+        }
+    }
+
+    #[test]
+    fn every_lowered_shader_declares_at_most_three_storage_bindings_and_params_as_a_uniform() {
+        for (w, src) in shaders() {
+            assert!(storage_bindings(&src) <= 3, "{w:?}: {} storage bindings:\n{src}", storage_bindings(&src));
+            assert!(src.contains("var<uniform> params: array<vec4<u32>,"), "{w:?}: params is not a uniform array");
+            assert!(!src.contains("var<storage, read> params"), "{w:?}");
+        }
+    }
+
+    /// A kernel whose params are 4 + 4 + 2 = 10 words (not a multiple of 4); its last word is the high half of an
+    /// integer uniform, so reading it wrongly changes the answer.
+    pub(crate) fn ten_word_params() -> Kernel {
+        let hi = 5i64 << 32 | 3;
+        Kernel {
+            width: Width::F32,
+            lo: 0,
+            n: 8,
+            bufs: vec![Buf { data: Data::Float(vec![0.0; 9]), written: true }],
+            unis: vec![Uni::I(hi)],
+            ops: vec![Op::UniI(0), Op::ConstI(hi), Op::Cmp(CmpOp::Eq, 0, 1), Op::ConstF(1.0), Op::ConstF(7.0), Op::Select(2, 3, 4), Op::Store(0, 5)],
+        }
+    }
+
+    #[test]
+    fn params_that_are_not_a_multiple_of_four_words_pad_with_zero_and_keep_the_last_word() {
+        let k = ten_word_params();
+        let tys = crate::kir::validate(&k, &crate::caps::Caps::default()).expect("valid");
+        let l = lower(&k, &tys).unwrap();
+        assert_eq!(l.params.len(), 10);
+        let u = uniform_words(&l.params);
+        assert_eq!(u.len(), 12);
+        assert_eq!(&u[..10], &l.params[..]);
+        assert_eq!(u[9], 5, "the last real word is the integer's high half");
+        assert_eq!(&u[10..], &[0, 0], "padding is zero");
+        assert_eq!(uniform_bytes(10), 48);
+        assert!(l.wgsl.contains("array<vec4<u32>, 3>"), "{}", l.wgsl);
+        module(Width::F32, &l.wgsl);
+        // the CPU reference answer is the matching branch
+        let mut out = crate::kir::outputs(&k);
+        let mut s = crate::kir::scratch();
+        crate::kir::eval_lane(&k, 0, &mut out, crate::kir::EvalMode::default(), &mut s);
+        assert_eq!(out[0][0], 1.0);
+    }
+
+    #[test]
+    fn the_params_accessor_is_the_only_place_a_word_index_is_split() {
+        for (_, src) in shaders() {
+            let rest = src.replace("return params[i / 4u][i % 4u];", "");
+            assert!(!rest.contains("params["), "a direct params index outside the accessor");
         }
     }
 }
