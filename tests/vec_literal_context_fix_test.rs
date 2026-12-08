@@ -135,7 +135,7 @@ fn verdicts_of(src: &str) -> (Vec<Verdict>, windjammer::intrinsics::vec_context:
 }
 
 #[test]
-fn fix_rewrites_every_declared_vec_position_and_preserves_behaviour() {
+fn fix_rewrites_every_declared_vec_position_and_preserves_behavior() {
     let mut rewritten = 0usize;
     let mut total = 0usize;
     for (name, src) in corpus() {

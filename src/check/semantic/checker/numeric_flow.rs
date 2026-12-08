@@ -7,7 +7,7 @@
 //! literal in a float context), and a binding that only a literal typed (`let n = 5`) is not an int by declaration.
 //!
 //! The slots are an annotated `let`, a call argument (project fns, associated fns, methods, std fns and methods by
-//! their declared parameters), a struct field initialiser, a return value, an assignment (binding, field, list
+//! their declared parameters), a struct field initializer, a return value, an assignment (binding, field, list
 //! element) and the elements of a list literal stored in an annotated list. The hint spells the explicit conversion;
 //! it is never a machine-applicable fix, because `as int` drops the fraction (ADR-0015: no silent truncation).
 
@@ -299,7 +299,7 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    /// `Point { x: a * 2.0 }`: each initialiser against the declared field.
+    /// `Point { x: a * 2.0 }`: each initializer against the declared field.
     pub(super) fn numeric_fields(&mut self, name: &str, fields: &[(String, &Expression<'_>)]) {
         let Some(declared) = self.known_struct_fields(name) else { return };
         for (field, value) in fields {

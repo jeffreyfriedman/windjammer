@@ -35,7 +35,7 @@ fn wj(args: &[&str], dir: &std::path::Path) -> (bool, String) {
 }
 
 #[test]
-fn fix_migrates_and_preserves_behaviour() {
+fn fix_migrates_and_preserves_behavior() {
     let dir = TempDir::new().unwrap();
     let f = dir.path().join("main.wj");
     std::fs::write(&f, BEFORE).unwrap();
@@ -59,7 +59,7 @@ fn fix_migrates_and_preserves_behaviour() {
     let (ok, got) = wj(&["run", "--interpret", "main.wj"], dir.path());
     assert!(ok, "{got}");
     let got: Vec<&str> = got.lines().filter(|l| l.contains(' ') && !l.starts_with("warn") && !l.contains("-->")).collect();
-    assert_eq!(got, want, "behaviour changed by wj fix");
+    assert_eq!(got, want, "behavior changed by wj fix");
 
     // idempotent: a second run changes nothing, and --check agrees
     let (ok, out) = wj(&["fix", "--check", "main.wj"], dir.path());

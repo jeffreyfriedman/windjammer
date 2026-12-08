@@ -13,7 +13,7 @@
 //! Interpreter concurrency: the deterministic cooperative scheduler.
 //!
 //! Expected outputs are derived independently of the interpreter: Python reference models
-//! (`interpreter_corpus/*.ref.py`, vectors), or the Rust standard library's documented behaviour
+//! (`interpreter_corpus/*.ref.py`, vectors), or the Rust standard library's documented behavior
 //! worked out by hand (comments). Every test runs the real `wj run --interpret`.
 
 use std::collections::BTreeSet;
@@ -50,7 +50,7 @@ fn corpus(name: &str, seed: u64) -> (String, String) {
 }
 
 #[test]
-fn synchronised_program_gives_the_oracle_output_under_every_schedule() {
+fn synchronized_program_gives_the_oracle_output_under_every_schedule() {
     for seed in [3u64, 21] {
         let (src, want) = corpus("threads_sync", seed);
         for sched in 0..10u64 {
@@ -90,7 +90,7 @@ fn main() {
 #[test]
 fn schedule_exploration_finds_the_lost_update_and_is_reproducible() {
     // read-then-write across two lock acquisitions: the only outcomes a real machine can produce are
-    // 1 (both read 0) and 2 (serialised); never 0 and never 3.
+    // 1 (both read 0) and 2 (serialized); never 0 and never 3.
     let mut seen = BTreeSet::new();
     for sched in 0..24u64 {
         let a = run(RACE, &["--sched-seed", &sched.to_string()]);
@@ -99,7 +99,7 @@ fn schedule_exploration_finds_the_lost_update_and_is_reproducible() {
         seen.insert(a.stdout.trim().to_string());
     }
     let want: BTreeSet<String> = ["final 1", "final 2"].iter().map(|s| s.to_string()).collect();
-    assert_eq!(seen, want, "exploration must reach both the racy and the serialised outcome");
+    assert_eq!(seen, want, "exploration must reach both the racy and the serialized outcome");
     // the default schedule never preempts: spawned threads run to completion one after the other
     assert_eq!(run(RACE, &[]).stdout, "final 2\n");
 }

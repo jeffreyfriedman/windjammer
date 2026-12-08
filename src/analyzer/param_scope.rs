@@ -3,12 +3,12 @@
 //!
 //! The ownership/mutation analyses are keyed by name. A `let`, `for` pattern or `match` arm pattern that rebinds
 //! the parameter's name declares a different binding, so a `push`, an assignment or a call argument on that name
-//! after the rebinding is not a use of the parameter. [`Analyzer::param_live_body`] hands those analyses a body
+//! after the rebinding is not a use of the parameter. [`Analyzer::param_live_body`] hands those analyzes a body
 //! in which every block is cut at the rebinding `let` (the `let` stays: its initializer still reads the
 //! parameter) and every `for` / `match` arm body that rebinds the name is emptied. A body that rebinds nothing
 //! is returned borrowed and unchanged.
 //!
-//! Not cut: closure parameters that shadow the name (closures are expressions; the analyses that read closure
+//! Not cut: closure parameters that shadow the name (closures are expressions; the analyzes that read closure
 //! bodies see the shadow as the parameter).
 
 use super::Analyzer;
