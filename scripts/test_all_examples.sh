@@ -32,11 +32,12 @@ test_command() {
     
     local log rc
     log=$(mktemp "${TMPDIR:-/tmp}/test-all-examples.XXXXXX") || return 2
-    eval "$cmd" > "$log" 2>&1; rc=$?
+    # under `set -e` a failing command must count toward FAILED, not abort the script
+    if eval "$cmd" > "$log" 2>&1; then rc=0; else rc=$?; fi
     [ "$show_output" = "true" ] && cat "$log"
     # a `cargo test` run that executed 0 tests (filter matched nothing) is a failure, not a pass
     if [ $rc -eq 0 ]; then
-        case "$cmd" in "cargo test"*) tc_require "$log" >&2; rc=$? ;; esac
+        case "$cmd" in "cargo test"*) if tc_require "$log" >&2; then rc=0; else rc=$?; fi ;; esac
     fi
     rm -f "$log"
     if [ $rc -eq 0 ]; then
