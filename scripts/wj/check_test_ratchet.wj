@@ -27,6 +27,31 @@ fn cargo_test_tee(args: Vec<string>) -> int {
     }
 }
 
+// N from a cargo "test result: ok. N passed; ..." line, else 0
+fn passed_in(line: string) -> int {
+    let mut n = 0
+    if strings.contains(line, "test result: ok.") {
+        let words = strings.split_whitespace(line)
+        let mut i = 0
+        while i + 1 < words.len() {
+            if words[i + 1] == "passed;" {
+                n += words[i].parse::<int>().unwrap_or(0)
+            }
+            i += 1
+        }
+    }
+    n
+}
+
+// a run that executed 0 tests proves nothing (the filter matched nothing): the same rule as scripts/lib/test-count.sh
+fn zero_tests(lines: Vec<string>) -> bool {
+    let mut total = 0
+    for l in lines {
+        total += passed_in(l)
+    }
+    total == 0
+}
+
 // lines of `a` that are not in `b` (both sorted): `comm -23`, duplicates matched pairwise
 fn only_in_first(a: Vec<string>, b: Vec<string>) -> Vec<string> {
     let mut out = Vec::new()
@@ -59,16 +84,10 @@ fn main() {
     }
     if !fs.is_file(KNOWN) {
         println("⚠️  No known-failures file at ${KNOWN} — running tests normally")
-        let mut plain = ["test"]
-        for a in cargo_args {
-            plain.push(a)
-        }
-        let code = match process.run_inherit("cargo", plain) {
-            Ok(c) => c,
-            Err(e) => {
-                println("cannot run cargo: ${e}")
-                127
-            },
+        let code = cargo_test_tee(cargo_args)
+        if code == 0 && zero_tests(strings.split_lines(fs.read_to_string(OUTPUT_COPY) ?? "")) {
+            println("FAIL: 0 tests ran (the filter matched nothing)")
+            process.exit(1)
         }
         process.exit(code)
     }
@@ -87,6 +106,10 @@ fn main() {
     let code = cargo_test_tee(cargo_args)
     let lines = strings.split_lines(fs.read_to_string(OUTPUT_COPY) ?? "")
     if code == 0 {
+        if zero_tests(lines) {
+            println("FAIL: 0 tests ran (the filter matched nothing)")
+            process.exit(1)
+        }
         println("")
         println("✅ All tests passed!")
         process.exit(0)
