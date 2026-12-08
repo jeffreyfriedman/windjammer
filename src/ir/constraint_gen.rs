@@ -550,11 +550,19 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         result: ConstraintVar,
         sig: Option<&FunctionSignature>,
         method: Option<&str>,
+        receiver: Option<ConstraintVar>,
     ) {
         if let Some(sig) = sig {
             if let Some(ret) = sig.return_type.as_ref() {
                 let base = parser_type_to_base_type(ret);
-                if base != BaseType::Inferred {
+                if numeric::is_self_type(ret) {
+                    // A signature that returns `Self` (`Vec::to_vec`, `Vec::clone`) returns the receiver's own type:
+                    // the result is the receiver's variable, never a type literally named `Self` (which would
+                    // contradict the declared type of the binding and lose its element width).
+                    if let (true, Some(recv)) = (sig.has_self_receiver, receiver) {
+                        self.cs.add_because(Constraint::TypeEquals(result, recv), tagged("TY-CALL-RESULT"));
+                    }
+                } else if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(result, base), tagged("TY-CALL-RESULT"));
                 }
                 let ret_own = self.ownership_mode_to_owned(sig.return_ownership);
@@ -1100,7 +1108,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         .cloned()
                     {
                         self.emit_call_site_constraints_declared(&sig, &arg_vars, arguments, expected_type.as_ref());
-                        self.emit_call_result_type_constraints(result, Some(&sig), None);
+                        self.emit_call_result_type_constraints(result, Some(&sig), None, None);
                     } else if !self.call_is_modelled(&callee_name) {
                         self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain([result]));
                     }
