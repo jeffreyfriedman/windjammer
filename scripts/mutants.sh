@@ -18,9 +18,16 @@ args=(--no-shuffle --baseline skip --timeout 900 -j 1)
 for f in "${files[@]}"; do args+=(--file "$f"); done
 [ -n "${MUTANTS_RE:-}" ] && args+=(--re "$MUTANTS_RE")
 [ "${MUTANTS_IN_PLACE:-0}" = 1 ] && args+=(--in-place)
+. "$(cd "$(dirname "$0")" && pwd)/lib/test-count.sh"
+FILTERS=(promise_registry_test:: fmt_fix_semantics_test:: check_build_differential_test:: installed_binary_smoke_test::)
+# preflight: the filters must run at least one test, or every mutant would look "missed" for the wrong reason
+pre="$(mktemp)"
+cargo test --release --test all -- "${FILTERS[@]}" >"$pre" 2>&1; rc=$?
+tc_require "$pre"; zr=$?; rm -f "$pre"
+[ $rc -eq 0 ] && [ $zr -eq 0 ] || { echo "mutants.sh: preflight failed (tests red, or the filters matched 0 tests)" >&2; exit 1; }
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT INT TERM
 cargo mutants "${args[@]}" --output "$out" -- --release --test all -- \
-  promise_registry_test:: fmt_fix_semantics_test:: check_build_differential_test:: installed_binary_smoke_test:: || true
+  "${FILTERS[@]}" || true
 mkdir -p docs/generated
 {
   echo "# Surviving mutants (scripts/mutants.sh, $(date -u +%Y-%m-%d)): behavior no acceptance test pins down."
