@@ -55,6 +55,7 @@ step "effect spelling gate (check, build, run refuse an ungranted effect in both
 step "disk janitor selftest (fixture tree; removing the in-use check must fail it)" wj run --allow process --allow env.read scripts/wj/disk_janitor.wj -- --selftest
 step "zero-test guard (no filtered cargo test run outside lib/test-count.sh)" sh scripts/lib/zero-test-gate.sh
 step "zero-test helper selftest" sh scripts/lib/test-count-selftest.sh
+step "zero-test gate selftest (planted evasions must fail)" sh scripts/lib/zero-test-gate-selftest.sh
 step "slot gate syntax" sh -n scripts/slot_gate.sh
 step "build ceiling (tests/perf_ceiling build within 5 s and 2 GB)" wj run --allow process --allow 'fs.read=**' --allow 'fs.write=**' scripts/wj/build_ceiling_gate.wj "$WJ_BIN_DIR/wj"
 step "check cost (12 dx programs: instruction ceiling, taint pass free without a sink)" wj run --allow process --allow 'fs.read=**' scripts/wj/check_cost_gate.wj "$WJ_BIN_DIR/wj"
