@@ -1,0 +1,326 @@
+// One shard of an offloaded CI job (see .github/workflows/offload.yml and docs/dev/offload-ci.md).
+//
+//   wj run --allow process --allow fs.read=./** --allow fs.write=./** --allow env.read=* scripts/ci/shard.wj \
+//       --kind suite|tests|mutants --shard K --of N --os LABEL --out shard.json [--names a,b] [--cargo CMD] [--tested-sha SHA]
+//
+// suite:   `cargo test --release --test all -- --list` gives the listed set L; a test's module is its first path segment,
+//          bucket = FNV-1a-32(module) mod N (the same on every OS, no plan-time build); this shard runs the filters
+//          `module::` of the modules in bucket K and records what it listed, expected and executed.
+// tests:   --names are modules (or full test names) run as one shard.
+// mutants: `cargo mutants --shard K/N --timeout-multiplier 2`; a shard that tested 0 mutants fails.
+//
+// Writes the shard record to --out ALWAYS (the aggregate job reads it). Exit status: 0 when the shard ran what it was meant to
+// run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.txt), 1 when it ran 0 tests,
+// did not cover its expected set, or tested 0 mutants (the zero-test rule of scripts/lib/test-count.sh), 2 on usage errors.
+use std::collections::HashSet
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+const LOG_COPY: string = "shard.log"
+
+// FNV-1a, 32 bit (the product stays below 2^57, so int arithmetic is exact)
+fn fnv32(s: string) -> int {
+    let mut h: int = 2166136261
+    for c in strings.chars(s) {
+        h = (h ^ (c as int)) * 16777619 % 4294967296
+    }
+    h
+}
+
+fn module_of(test: string) -> string {
+    let parts = strings.split(test, "::")
+    parts[0]
+}
+
+// names from `--list` output: lines `NAME: test`
+fn parse_list(text: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for l in strings.split_lines(text) {
+        if l.ends_with(": test") {
+            out.push(l[0..l.len() - 6].to_string())
+        }
+    }
+    out
+}
+
+// the modules that fall into bucket k of n, sorted, each once
+fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
+    let mut seen: HashSet<string> = HashSet::new()
+    let mut mods: Vec<string> = Vec::new()
+    for t in listed {
+        let m = module_of(t)
+        if !seen.contains(m) {
+            seen.insert(m)
+            if fnv32(m) % n == k {
+                mods.push(m)
+            }
+        }
+    }
+    mods.sort()
+    mods
+}
+
+// a libtest filter is a substring: a test is expected when any filter occurs in its name
+fn matching(listed: Vec<string>, filters: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for t in listed {
+        let mut hit = false
+        for f in filters {
+            if strings.contains(t, f) {
+                hit = true
+            }
+        }
+        if hit {
+            out.push(t)
+        }
+    }
+    out
+}
+
+struct Parsed {
+    ok: Vec<string>,
+    failed: Vec<string>,
+    ignored: Vec<string>,
+}
+
+// per-test lines `test NAME ... ok|FAILED|ignored[, reason]`
+fn parse_results(lines: Vec<string>) -> Parsed {
+    let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    for l in lines {
+        if !l.starts_with("test ") {
+            continue
+        }
+        let parts = strings.split(l, " ... ")
+        if parts.len() < 2 {
+            continue
+        }
+        let name = parts[0][5..parts[0].len()].to_string()
+        let verdict = parts[1]
+        if verdict == "ok" {
+            p.ok.push(name)
+        } else if verdict == "FAILED" {
+            p.failed.push(name)
+        } else if verdict.starts_with("ignored") {
+            p.ignored.push(name)
+        }
+    }
+    p
+}
+
+// N from cargo's "test result: ok. N passed; ..." line, else 0 (the zero-test guard reads this)
+fn passed_in(line: string) -> int {
+    let mut n = 0
+    if strings.contains(line, "test result:") {
+        let words = strings.split_whitespace(line)
+        let mut i = 0
+        while i + 1 < words.len() {
+            if words[i + 1] == "passed;" {
+                n += words[i].parse::<int>().unwrap_or(0)
+            }
+            i += 1
+        }
+    }
+    n
+}
+
+// N from cargo-mutants' "N mutants tested in ..." line, else 0
+fn mutants_tested_in(line: string) -> int {
+    let mut n = 0
+    if strings.contains(line, " mutants tested") || strings.contains(line, " mutant tested") {
+        let words = strings.split_whitespace(line)
+        if words.len() > 0 {
+            n = words[0].parse::<int>().unwrap_or(0)
+        }
+    }
+    n
+}
+
+fn jstr(s: string) -> string {
+    let a = strings.replace(s, "\\", "\\\\")
+    let b = strings.replace(a, "\"", "\\\"")
+    "\"" + b + "\""
+}
+
+fn jarr(v: Vec<string>) -> string {
+    let mut parts: Vec<string> = Vec::new()
+    for s in v {
+        parts.push(jstr(s))
+    }
+    "[" + strings.join(parts, ",") + "]"
+}
+
+fn arg_value(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 1
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i += 1
+    }
+    default
+}
+
+fn shell_quote(s: string) -> string {
+    "'" + strings.replace(s, "'", "'\\''") + "'"
+}
+
+// run `CMD ARGS` through bash with stderr folded into stdout; the output reaches the Actions log as it is produced and a
+// copy lands in LOG_COPY. Returns the command's exit status (not tee's).
+fn run_tee(cmdline: string, args: Vec<string>) -> int {
+    let script = cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
+    let mut argv = ["-c", script, "bash"]
+    for a in args {
+        argv.push(a)
+    }
+    match process.run_inherit("bash", argv) {
+        Ok(code) => code as int,
+        Err(e) => {
+            println("cannot start bash: ${e}")
+            127
+        },
+    }
+}
+
+fn capture_list(cargo: string) -> Vec<string> {
+    let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
+    match process.run_with_output("sh", ["-c", cmd]) {
+        Ok(o) => parse_list(o.stdout),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn head_parent() -> string {
+    match process.run_with_output("sh", ["-c", "git rev-parse HEAD^ 2>/dev/null"]) {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+}
+
+fn write_record(out: string, fields: Vec<string>) {
+    fs.write(out, "{" + strings.join(fields, ",") + "}\n")
+}
+
+fn main() {
+    let args = env.args()
+    let kind = arg_value(args, "--kind", "")
+    let k = arg_value(args, "--shard", "-1").parse::<int>().unwrap_or(-1)
+    let n = arg_value(args, "--of", "0").parse::<int>().unwrap_or(0)
+    let os = arg_value(args, "--os", "unknown")
+    let out = arg_value(args, "--out", "shard.json")
+    let names = arg_value(args, "--names", "")
+    let cargo = arg_value(args, "--cargo", "cargo")
+    let mut tested_sha = arg_value(args, "--tested-sha", "")
+    if tested_sha == "" {
+        tested_sha = head_parent()
+    }
+    if (kind != "suite" && kind != "tests" && kind != "mutants") || k < 0 || n < 1 || k >= n {
+        println("usage: shard.wj --kind suite|tests|mutants --shard K --of N --os LABEL --out FILE [--names a,b] [--cargo CMD] [--tested-sha SHA]")
+        process.exit(2)
+    }
+    let head = "\"tested_sha\":" + jstr(tested_sha) + ",\"os\":" + jstr(os) + ",\"kind\":" + jstr(kind) + ",\"shard\":" + k.to_string() + ",\"of\":" + n.to_string()
+
+    if kind == "mutants" {
+        let cmd = cargo + " mutants --shard " + k.to_string() + "/" + n.to_string() + " --timeout-multiplier 2"
+        let code = run_tee(cmd, Vec::new())
+        let mut tested = 0
+        for l in strings.split_lines(fs.read_to_string(LOG_COPY) ?? "") {
+            tested += mutants_tested_in(l)
+        }
+        let mut problems: Vec<string> = Vec::new()
+        if tested == 0 {
+            problems.push("0 mutants tested (exit " + code.to_string() + ")")
+        }
+        write_record(out, [head, "\"mutants_tested\":" + tested.to_string(), "\"problems\":" + jarr(problems)])
+        if tested == 0 {
+            println("FAIL: 0 mutants tested")
+            process.exit(1)
+        }
+        process.exit(0)
+    }
+
+    let listed = capture_list(cargo)
+    let mut filters: Vec<string> = Vec::new()
+    if kind == "suite" {
+        for m in bucket_modules(listed, k, n) {
+            filters.push(m + "::")
+        }
+    } else {
+        for nm in strings.split(names, ",") {
+            let t = strings.trim(nm)
+            if t.len() > 0 {
+                if strings.contains(t, "::") {
+                    filters.push(t)
+                } else {
+                    filters.push(t + "::")
+                }
+            }
+        }
+    }
+    let expected = matching(listed, filters)
+    let mut problems: Vec<string> = Vec::new()
+    let mut parsed = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    let mut passed_total = 0
+    if filters.len() == 0 {
+        problems.push("empty filter list: this shard owns no modules")
+    } else {
+        let mut argv: Vec<string> = Vec::new()
+        for f in filters {
+            argv.push(f)
+        }
+        let code = run_tee(cargo + " test --release --test all -- --test-threads=4 \"$@\"", argv)
+        let lines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
+        for l in lines {
+            passed_total += passed_in(l)
+        }
+        parsed = parse_results(lines)
+        println("shard ${k}/${n}: cargo exit ${code}, ok ${parsed.ok.len()} failed ${parsed.failed.len()} ignored ${parsed.ignored.len()}")
+    }
+    if parsed.ok.len() + parsed.failed.len() == 0 {
+        problems.push("0 tests ran (the filters matched nothing, or the build failed)")
+    }
+    let mut seen: HashSet<string> = HashSet::new()
+    for t in parsed.ok {
+        seen.insert(t)
+    }
+    for t in parsed.failed {
+        seen.insert(t)
+    }
+    for t in parsed.ignored {
+        seen.insert(t)
+    }
+    let mut missing: Vec<string> = Vec::new()
+    for t in expected {
+        if !seen.contains(t) {
+            missing.push(t)
+        }
+    }
+    if missing.len() > 0 {
+        problems.push(missing.len().to_string() + " expected tests did not run, first: " + missing[0])
+    }
+    let mut executed: Vec<string> = Vec::new()
+    for t in parsed.ok {
+        executed.push(t)
+    }
+    for t in parsed.failed {
+        executed.push(t)
+    }
+    write_record(out, [
+        head,
+        "\"listed_total\":" + listed.len().to_string(),
+        "\"expected\":" + jarr(expected),
+        "\"executed\":" + jarr(executed),
+        "\"ignored_names\":" + jarr(parsed.ignored),
+        "\"ran\":{\"ok\":" + parsed.ok.len().to_string() + ",\"failed\":" + parsed.failed.len().to_string() + ",\"ignored\":" + parsed.ignored.len().to_string() + ",\"passed_lines\":" + passed_total.to_string() + "}",
+        "\"failed_names\":" + jarr(parsed.failed),
+        "\"problems\":" + jarr(problems),
+    ])
+    if problems.len() > 0 {
+        for p in problems {
+            println("FAIL: ${p}")
+        }
+        process.exit(1)
+    }
+    process.exit(0)
+}
