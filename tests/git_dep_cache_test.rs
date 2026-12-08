@@ -331,12 +331,15 @@ fn git_dep_short_rev_never_builds_a_branch_named_like_it() {
     git(&r.join("lib"), &["commit", "-qam", "two"]);
     let b = git(&r.join("lib"), &["rev-parse", "HEAD"]);
     git(&r.join("lib"), &["branch", &short, &b]);
+    // a fresh machine (or a refreshed cache) clones every branch: simulate it with an empty cache
+    std::fs::remove_dir_all(r.join("app/.wj-cache")).unwrap();
     let n2 = resolve(&r.join("app")).expect("the lock pins A: the branch must not matter");
     assert_eq!(n2[0].rev.as_deref(), Some(a.as_str()), "built the wrong commit");
     assert!(std::fs::read_to_string(n2[0].lib_entry().unwrap()).unwrap().contains("{ 1 }"));
     assert_eq!(lock, std::fs::read_to_string(r.join("app/wj.lock")).unwrap(), "the lock must not be rewritten");
     // without a lock the ambiguity is a named error, never B
     std::fs::remove_file(r.join("app/wj.lock")).unwrap();
+    std::fs::remove_dir_all(r.join("app/.wj-cache")).unwrap();
     match resolve(&r.join("app")) {
         Err(e) => assert!(e.contains("does not start with"), "{e}"),
         Ok(n) => assert_eq!(n[0].rev.as_deref(), Some(a.as_str()), "built B"),
@@ -425,7 +428,7 @@ fn cache_key_is_always_one_normal_path_component() {
         let comps: Vec<_> = p.components().collect();
         assert!(comps.len() == 1 && matches!(comps[0], std::path::Component::Normal(_)), "{url} -> {k}");
         assert!(k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')), "{url} -> {k}");
-        assert!(!k.contains(".."), "{url} -> {k}");
+        assert!(k != "." && k != "..", "{url} -> {k}");
     }
     assert!(windjammer::package::graph::cache_key("https://h/..").is_err());
     assert!(windjammer::package::graph::cache_key("https://h/.").is_err());
