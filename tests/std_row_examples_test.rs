@@ -38,6 +38,8 @@ struct Case {
 /// diagnostic for these is WJ0195 (stage 7); until then the emitter's refusal, carrying the row's reason, is the check.
 const UNSUPPORTED: &[(&str, &str)] = &[
     ("Char::is_digit", "go"),
+    ("Enumerable::to_f32s", "go"),
+    ("Enumerable::to_f32s", "js"),
     ("Integer::checked_neg", "go"),
     ("Integer::checked_neg", "js"),
     ("Integer::checked_pow", "go"),
