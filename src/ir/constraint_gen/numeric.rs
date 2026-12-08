@@ -285,7 +285,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // with its own `len`: its width is unknown.
         let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
         let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize);
-        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()));
+        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
         if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
             self.numeric_unmodelled.unknown_lengths.push(result);
         }
@@ -733,12 +733,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn user_method_return(&self, receiver: &Type, method: &str, arg_count: usize) -> Option<Type> {
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
         let ret = self.resolve_type_member(&base, method, arg_count)?.return_type.clone()?;
-        let ret = match ret {
-            Type::Custom(n) if n == "Self" => Type::Custom(base),
-            other => other,
-        };
+        let ret = if is_self_type(&ret) { Type::Custom(base) } else { ret };
         Some(ret).filter(|t| !contains_generic(t) && *t != Type::Infer)
     }
+}
+
+/// Is `t` the `Self` type a signature spells for "the receiver's own type"?
+pub(super) fn is_self_type(t: &Type) -> bool {
+    matches!(t, Type::Custom(n) if n == "Self")
 }
 
 fn strip_refs(t: &Type) -> &Type {
