@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// The discovered tests as interpreter specs, filtered like the compiled run (a test is selected
 /// when its name or display path contains the filter).
-pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
+pub fn specs_for(discovery: &Discovery, filter: Option<&str>, project_dir: &Path) -> Vec<TestSpec> {
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
@@ -32,6 +32,7 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
                 TestScope::Assoc(ty) => Some(ty.clone()),
                 _ => None,
             },
+            project_dir: project_dir.to_path_buf(),
             durable_sites: sites.entry(t.file.clone()).or_insert_with(|| crate::check::durable_sites::discover(&t.file).unwrap_or_default()).clone(),
         })
         .collect()
@@ -39,7 +40,8 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
 
 /// Every test under `dir` as interpreter specs (the discovery `wj test --interpret` runs).
 pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
-    Ok(specs_for(&test_discovery::discover(dir)?, None))
+    let project_dir = super::layout_detect::find_project_root(dir)?;
+    Ok(specs_for(&test_discovery::discover(dir)?, None, &project_dir))
 }
 
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
@@ -70,7 +72,9 @@ pub fn run_interpreted(
     if discovery.test_count() == 0 {
         return super::report_no_tests(test_dir, allow_empty, json);
     }
-    let specs = specs_for(&discovery, filter);
+    // the project is found from the test path, like the compiled run (`layout_detect::find_project_root`)
+    let project_dir = super::layout_detect::find_project_root(test_dir)?;
+    let specs = specs_for(&discovery, filter, &project_dir);
     if specs.is_empty() {
         let f = filter.unwrap_or_default();
         if allow_empty {

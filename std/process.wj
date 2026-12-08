@@ -40,6 +40,26 @@ pub fn run_with_args(program: string, args: Vec<string>) -> Result<string, strin
     }
 }
 
+/// Execute a program with arguments in the directory `dir` (the program's own working directory stays unchanged)
+/// Returns Result<string, string>
+pub fn run_in_dir(dir: string, program: string, args: Vec<string>) -> Result<string, string> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .output();
+    
+    match output {
+        Ok(out) => {
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout))
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr))
+            }
+        }
+        Err(e) => Err("${e}")
+    }
+}
+
 /// Get the current process ID
 pub fn pid() -> int {
     std::process::id() as i64

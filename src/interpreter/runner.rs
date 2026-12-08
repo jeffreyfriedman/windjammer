@@ -561,6 +561,9 @@ pub struct TestSpec {
     pub assoc: Option<String>,
     /// Journaled step positions of the file's `durable fn`s (empty without any).
     pub durable_sites: Vec<(PathBuf, usize, usize)>,
+    /// The project directory: the test's working directory and the anchor of its capability scope, as cargo runs a
+    /// package's tests from the package root (the compiled run enters the same directory).
+    pub project_dir: PathBuf,
 }
 
 /// `wj test --simulate`: every test runs in the seeded world (ADR-0021 E3). With a seed range a test passes only if it passes
@@ -677,7 +680,10 @@ fn run_one_test(
     it.set_engine_resolved(!walker);
     // tests are sandboxed like `wj run` (ADR-0021): the project's [capabilities], else the local profile
     let scratch = super::caps::Scratch::new();
-    match super::caps::gate_for_run(&spec.file, false, &[], false, "") {
+    // relative paths in the test (`data/x.txt`) mean the project's, whatever directory `wj` was started from
+    it.virtual_cwd = std::fs::canonicalize(&spec.project_dir).ok();
+    let gate_entry = spec.project_dir.join(spec.file.file_name().unwrap_or_default());
+    match super::caps::gate_for_run(&gate_entry, false, &[], false, "") {
         Ok(gate) => it.set_caps(gate.map(|g| {
             let g = g.for_tests();
             match &scratch {

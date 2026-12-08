@@ -343,14 +343,24 @@ fn register_fs(r: &mut Registry) {
 
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |_, a| run_command(arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.func("process::run", |it, a| run_command(it, arg_str(&a, 0, "run")?.as_str(), &[], None));
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
             .to_items(arg(&a, 1, "run_with_args")?)?
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, None)
+    });
+    // the program starts in `dir` (a relative `dir` is relative to the program's own working directory)
+    r.func("process::run_in_dir", |it, a| {
+        let args: Vec<String> = it
+            .to_items(arg(&a, 2, "run_in_dir")?)?
+            .iter()
+            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
+            .collect();
+        let dir = arg_str(&a, 0, "run_in_dir")?;
+        run_command(it, arg_str(&a, 1, "run_in_dir")?.as_str(), &args, Some(dir.as_str()))
     });
 
     r.func("random::range", |it, a| {
@@ -611,14 +621,23 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(program: &str, args: &[String]) -> R {
+fn run_command(it: &Interpreter, program: &str, args: &[String], dir: Option<&str>) -> R {
     // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let out = if args.is_empty() {
+    let mut cmd;
+    if args.is_empty() && dir.is_none() {
         let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        std::process::Command::new(prog).args(argv).output()
+        cmd = std::process::Command::new(prog);
+        cmd.args(argv);
     } else {
-        std::process::Command::new(program).args(args).output()
-    };
+        cmd = std::process::Command::new(program);
+        cmd.args(args);
+    }
+    // the program's own working directory first (a `set_current_dir` is virtual in the interpreter), then `dir` on top of it
+    it.start_in_cwd(&mut cmd);
+    if let Some(d) = dir {
+        cmd.current_dir(it.resolve_in_cwd_pub(std::path::Path::new(d)));
+    }
+    let out = cmd.output();
     Ok(match out {
         Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
         Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),

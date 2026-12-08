@@ -1,0 +1,29 @@
+// Conformance Test: std::process working directory (children inherit set_current_dir; run_in_dir starts one elsewhere)
+//
+// EXPECTED OUTPUT:
+// [process_in_dir] /
+// [process_in_dir_keeps_cwd] true
+// [process_inherits_cwd] /
+// [process_cwd_all] PASSED
+
+use std::fs
+use std::process
+
+fn main() {
+    let before = fs::current_dir().expect("current_dir")
+    match process::run_in_dir("/", "pwd", ["-P"]) {
+        Ok(out) => println("[process_in_dir] ${out.trim()}"),
+        Err(e) => println("[process_in_dir] FAIL ${e}"),
+    }
+    let after = fs::current_dir().expect("current_dir")
+    println("[process_in_dir_keeps_cwd] ${before == after}")
+    match fs::set_current_dir("/") {
+        Ok(_) => {},
+        Err(e) => println("[process_inherits_cwd] FAIL chdir ${e}"),
+    }
+    match process::run_with_args("pwd", ["-P"]) {
+        Ok(out) => println("[process_inherits_cwd] ${out.trim()}"),
+        Err(e) => println("[process_inherits_cwd] FAIL ${e}"),
+    }
+    println("[process_cwd_all] PASSED")
+}

@@ -55,6 +55,11 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `p` made absolute against the program's working directory (unchanged until the program has set one).
+    pub(crate) fn resolve_in_cwd_pub(&self, p: &Path) -> PathBuf {
+        self.resolve_in_cwd(p)
+    }
+
     fn resolve_in_cwd(&self, p: &Path) -> PathBuf {
         match (&self.virtual_cwd, p.is_absolute()) {
             (Some(d), false) => d.join(p),

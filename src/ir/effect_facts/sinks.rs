@@ -86,6 +86,7 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("process::run_with_output", &[u(Process, Res::CmdArg(0))]),
     ("process::run_inherit", &[u(Process, Res::CmdArg(0))]),
     ("process::run_with_args", &[u(Process, P0)]),
+    ("process::run_in_dir", &[u(Process, Res::Arg(1))]),
     ("subprocess::spawn", &[u(Process, P0)]),
     // network
     ("http::get", &[u(NetConnect, P0)]),

@@ -24,6 +24,22 @@ pub fn run_with_args(program: &str, args: &[String]) -> Result<String, String> {
     run(program, args)
 }
 
+/// Run a program with arguments in the directory `dir` and return its standard output (this process keeps its own directory)
+pub fn run_in_dir(dir: &str, program: &str, args: &[String]) -> Result<String, String> {
+    crate::caps::process(program);
+    let output = Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+
+    if output.status.success() {
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).to_string())
+    }
+}
+
 /// Run a command and return full output
 pub fn run_with_output(program: &str, args: &[String]) -> Result<ProcessOutput, String> {
     crate::caps::process(program);
