@@ -3,7 +3,7 @@
 // Scans the tracked (and new, not ignored) text files of a repository for whole-word, case-insensitive British
 // forms: colour, behaviour, honour, favour, flavour, neighbour, labour; analyse (the verb; the noun "analyses" is
 // left alone unless the context makes it the verb); the -ise family (initialise, normalise, serialise, ...);
-// centre, grey, licence, catalogue, cancelled, modelled, labelled, travelled, fulfil, programme, defence, offence.
+// centre, licence, catalogue, cancelled, modelled, labelled, travelled, fulfil, programme, defence, offence.
 // Words inside identifiers count: `colour_codes` and `ColourMap` are findings, `watercolour` is not a word of ours.
 //
 //   wj run --allow process --allow 'fs.read=**' scripts/wj/us_english_gate.wj [repo-dir] [allow-file]
@@ -40,7 +40,6 @@ fn pattern() -> string {
         "analys(?:ing|ed|ers|er|es|e)",
         ise,
         "centre(?:s|d)?",
-        "grey(?:scale|ish|ing|ed|s)?",
         "licence(?:s|d)?",
         "catalogue(?:s|d)?",
         "cancell(?:ed|ing)",
@@ -71,7 +70,6 @@ fn american(word: string) -> string {
         ("labour", "labor"),
         ("analys", "analyz"),
         ("centre", "center"),
-        ("grey", "gray"),
         ("licence", "license"),
         ("catalogue", "catalog"),
         ("cancell", "cancel"),
@@ -376,8 +374,10 @@ fn selftest() -> bool {
         ("it analyses the loop", 1),
         ("static analyses of the code", 0),
         ("re-analyses every body", 1),
-        ("a grey cancelled modelled labelled travelled centre licence catalogue fulfil programme defence offence", 12),
-        ("color behavior analyze initialize center gray license catalog canceled", 0),
+        ("a cancelled modelled labelled travelled centre licence catalogue fulfil programme defence offence", 11),
+        ("grey greys greyscale greyish Grey GREY", 0),
+        ("the colour grey", 1),
+        ("color behavior analyze initialize center grey license catalog canceled", 0),
         ("watercolour behaviourism", 0),
         ("emphasis realist organism optimism specialist", 0),
         ("line one\nline two colours\n", 1),
@@ -405,7 +405,6 @@ fn selftest() -> bool {
         ("travelled", "traveled"),
         ("analyses", "analyzes"),
         ("fulfils", "fulfills"),
-        ("greyscale", "grayscale"),
     ]
     for f in forms {
         if american(f.0) != f.1 {
