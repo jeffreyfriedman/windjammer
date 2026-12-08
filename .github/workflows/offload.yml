@@ -47,7 +47,7 @@ jobs:
             echo "$bad"
             exit 1
           fi
-          jq -e '.include | length > 0 and length <= 256' .ci/matrix.json > /dev/null
+          jq -e '.include | length > 0 and length <= 10 and ([.[] | select(.os | startswith("macos"))] | length) <= 2' .ci/matrix.json > /dev/null
           echo "tested tree: $(git rev-parse HEAD^)"
           echo "matrix=$(jq -c . .ci/matrix.json)" >> "$GITHUB_OUTPUT"
 
@@ -97,7 +97,7 @@ jobs:
         run: |
           set -eu
           cargo build --release --bin wj
-          if [ "$SHARD_KIND" = mutants ]; then cargo install cargo-mutants --locked; else cargo test --release --test all --no-run; fi
+          if [ "$SHARD_KIND" = mutants ]; then cargo install cargo-mutants --version 27.1.0 --locked; else cargo test --release --test all --no-run; fi
       - name: Run shard
         shell: bash
         run: |
