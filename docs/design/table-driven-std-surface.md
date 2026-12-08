@@ -101,7 +101,7 @@ std call by matching the method name in Rust code. Per file and per function (ma
 | `src/codegen/portable/builtins.rs` (typing) | 260 | vec_ret 43, int_ret 34, float_ret 34, str_ret 33, iter_ret 32, char_ret 20, map_ret 15, option_ret 13 (+1 `name ==` in option_arg_want), result_ret 13, static_ret 11, set_ret 7, ret_ty 4 |
 | `src/codegen/javascript/emit/builtin.rs` | 246 | vec 38, float 34, iter 32, int 31, str 30, char 20, map 15, static 15, option 11, result 11, set 7, method 1, sum_op 1 |
 | `src/codegen/go/emit/builtin.rs` | 238 | vec+iter 68, float 34, int 31, str 30, char 18, map 15, static 12, option 11, result 11, set 7, method 1 |
-| `src/codegen/portable/stdlib.rs` (module fns) | 68 | math 33, strings 22, fs 9, time 4 |
+| `portable/stdlib.rs` (module fns; deleted in stage 7) | 68 | math 33, strings 22, fs 9, time 4 |
 | enumerable / ordering, three backends | 93 | portable 9 + 12, JS 18 + 16, Go 22 + 16 |
 
 That is 905 of 1,740 in one family. The same knowledge also lives in uncounted forms the scanner does not see:
@@ -361,6 +361,11 @@ aliases deleted (G2 proves unreachable; else `@internal`). Target `builtins.rs` 
 `lower/call.rs` path calls read the table; `src/check/` portability pass and `docs/DIAGNOSTICS.md` row; migrate the
 conformance programs off `math::` / `strings::` free functions with `wj fix` first. Ledger: `json_operations` leaves
 the JS/TS/Go ledger. Target total **926**.
+Done for the module functions (2026-12-07): `portable/stdlib.rs` is deleted; `portable/std_modules.rs` reads each
+signature from the top-level `fn` of `std/<module>.wj` and calls a function portable when both runtimes define its shim
+(`time::now_millis`, `now_unix` and `sleep_millis` gained their declarations in `std/time.wj`; `time::timestamp`, which
+no engine declares, is no longer lowered). Open: json wiring, the portability diagnostic and the `math::` / `strings::`
+corpus migration.
 
 **Stage 8:** enumerable + ordering. Files: decorators on `std/enumerable.wj` and the `Ordering` declarations;
 `src/stdlib_surface/enumerable.rs` generated (gate: fresh); `portable/{enumerable,ordering}.rs`,

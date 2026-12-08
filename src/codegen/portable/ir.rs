@@ -288,7 +288,7 @@ pub enum PK {
     Panic(PExpr),
     /// Reference to a top-level function used as a value.
     FnRef(String),
-    /// Call of a portable `std::<module>` function (see `stdlib.rs`).
+    /// Call of a portable `std::<module>` function (see `std_modules.rs`).
     StdCall { module: String, name: String, args: Vec<PExpr> },
 }
 

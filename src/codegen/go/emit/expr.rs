@@ -85,7 +85,7 @@ impl<'m> Go<'m> {
                 let f = self.find_fn(None, name);
                 Ok(format!("{}({})", ident(name), self.args_for(f, args)?))
             }
-            PK::StdCall { module, name, args } => Ok(format!("wjstd_{module}_{name}({})", self.plain_args(args)?)),
+            PK::StdCall { module, name, args } => Ok(format!("{}({})", crate::codegen::portable::std_modules::go_symbol(module, name), self.plain_args(args)?)),
             PK::StaticCall { owner, name, args } => self.static_call(owner, name, args, &e.ty),
             PK::CallValue { f, args } => {
                 let fv = self.expr(f)?;

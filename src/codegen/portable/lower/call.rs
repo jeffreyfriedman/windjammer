@@ -179,7 +179,7 @@ impl<'e> Lowerer<'e> {
         }
         let module = owner.rsplit("::").next().unwrap_or(&owner).to_string();
         if self.env.variant(&owner, name).is_none() && self.env.method(&owner, name).is_none() {
-            if let Some(sig) = crate::codegen::portable::stdlib::lookup(&module, name) {
+            if let Some(sig) = self.env.std_modules.lookup(&module, name) {
                 return self.std_call(&module, name, sig, args);
             }
         }
@@ -252,7 +252,7 @@ impl<'e> Lowerer<'e> {
         Some(n)
     }
 
-    fn std_call(&mut self, module: &str, name: &str, sig: crate::codegen::portable::stdlib::StdSig, args: &Args) -> PResult<PExpr> {
+    fn std_call(&mut self, module: &str, name: &str, sig: crate::codegen::portable::std_modules::StdSig, args: &Args) -> PResult<PExpr> {
         if args.len() != sig.params.len() {
             return self.err(format!("`{module}::{name}` takes {} argument(s)", sig.params.len()));
         }
