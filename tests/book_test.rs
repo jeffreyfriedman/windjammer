@@ -40,9 +40,19 @@ fn compiled_cmd(wj: &str) -> std::process::Command {
     c
 }
 
+/// The signal that killed the runner (Unix only; Windows has no signals).
+#[cfg(unix)]
+fn exit_signal(s: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    s.signal()
+}
+#[cfg(not(unix))]
+fn exit_signal(_: &std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
 /// Everything the runner printed, plus how it ended; a runner that died before its summary says so.
 fn report(out: &std::process::Output, what: &str) -> String {
-    use std::os::unix::process::ExitStatusExt;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("book-{what}.log"));
     let _ = std::fs::write(&log, &text);
@@ -51,7 +61,7 @@ fn report(out: &std::process::Output, what: &str) -> String {
     if text.contains("book samples:") {
         format!("{text}{hint}\n(full output: {})", log.display())
     } else {
-        format!("THE RUNNER DID NOT FINISH (status {:?}, signal {:?}); output so far, full copy in {}:\n{text}", out.status.code(), out.status.signal(), log.display())
+        format!("THE RUNNER DID NOT FINISH (status {:?}, signal {:?}); output so far, full copy in {}:\n{text}", out.status.code(), exit_signal(&out.status), log.display())
     }
 }
 
