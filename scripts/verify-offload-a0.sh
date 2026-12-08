@@ -1,10 +1,10 @@
 #!/bin/sh
 # Verify rung A0 of interpreter GPU offload in one build slot: build, the corpus and unit tests, then a mutation check
 # (the E7 check removed in source) that must turn the prefix-sum test red. Run from anywhere; restores the source.
+# SLOT2=<build-slot wrapper> is optional; without it the checks run directly.
 set -u
-HERE=$(cd "$(dirname "$0")" && pwd)
-SLOT2=${SLOT2:-$HOME/src/wj-wt/bin/slot2.sh}
-exec "$SLOT2" run -k offload-a0 -- sh -c '
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BODY='
   set -u
   cd "$1" || exit 2
   F=src/interpreter/resolved/jit/offload.rs
@@ -23,4 +23,8 @@ exec "$SLOT2" run -k offload-a0 -- sh -c '
   mv "$F.orig" "$F"; trap - EXIT
   cargo build --bin wj || exit 15
   echo "VERIFY offload-a0: OK"
-' sh "$HERE"
+'
+if [ -n "${SLOT2:-}" ]; then
+  exec "$SLOT2" run -k offload-a0 -- sh -c "$BODY" sh "$ROOT"
+fi
+exec sh -c "$BODY" sh "$ROOT"
