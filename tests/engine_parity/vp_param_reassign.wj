@@ -8,32 +8,32 @@ fn twice(x: int) -> int {
     x * 2
 }
 
-fn a_call(slot: int) {
+fn a_call(edit slot: int) {
     slot = twice(slot)
 }
 
-fn b_arith(slot: int) {
+fn b_arith(edit slot: int) {
     slot = slot + 1
 }
 
-fn c_compound(slot: int) {
+fn c_compound(edit slot: int) {
     slot += 1
 }
 
-fn g_field(p: P) {
+fn g_field(edit p: P) {
     p.n = 7
 }
 
 
 
 // Returning `slot` itself would be WJ0211: the caller's variable cannot also be given away.
-fn j_read_after(slot: int) -> int {
+fn j_read_after(edit slot: int) -> int {
     slot = slot * 3
     slot + 1
 }
 
 impl P {
-    fn m_assign(self, slot: int) {
+    fn m_assign(self, edit slot: int) {
         slot = twice(slot)
         self.n += slot
     }
@@ -41,21 +41,21 @@ impl P {
 
 fn main() {
     let mut s = 5
-    a_call(s)
+    a_call(edit s)
     print("a ${s} ")
-    b_arith(s)
+    b_arith(edit s)
     print("b ${s} ")
-    c_compound(s)
+    c_compound(edit s)
     print("c ${s} ")
     let mut v = [1, 2]
     let mut p = P { n: 1 }
     let mut t = "s"
-    g_field(p)
+    g_field(edit p)
     print("g ${p.n} ")
     s = 2
-    let r = j_read_after(s)
+    let r = j_read_after(edit s)
     print("j ${s} ${r} ")
     s = 3
-    p.m_assign(s)
+    p.m_assign(edit s)
     println("m ${s} ${p.n}")
 }

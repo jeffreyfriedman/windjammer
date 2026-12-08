@@ -4,24 +4,24 @@ struct Bag {
     items: Vec<int>,
 }
 
-fn leaf(b: Bag) {
+fn leaf(edit b: Bag) {
     b.items.push(7)
 }
 
-fn ping(b: Bag, k: int) {
+fn ping(edit b: Bag, k: int) {
     if k == 0 {
-        leaf(b)
+        leaf(edit b)
         return
     }
-    pong(b, k - 1)
+    pong(edit b, k - 1)
 }
 
-fn pong(b: Bag, k: int) {
-    ping(b, k)
+fn pong(edit b: Bag, k: int) {
+    ping(edit b, k)
 }
 
 fn main() {
     let mut b = Bag { items: Vec::new() }
-    ping(b, 2)
+    ping(edit b, 2)
     println("len ${b.items.len()} first ${b.items[0]}")
 }

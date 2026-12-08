@@ -1,12 +1,12 @@
 struct C { n: int }
 struct N { n: int }
 impl C {
-    fn b(self, n: int) { n += self.n }
+    fn b(self, edit n: int) { n += self.n }
 }
 impl N {
     fn b(self, n: int) -> int { n + self.n }
 }
-fn h(n: int, d: N) -> int {
+fn h(n: int, edit d: N) -> int {
     d.n += 5
     d.b(n)
 }
@@ -14,6 +14,6 @@ fn main() {
     let mut e = N { n: 1 }
     let c = C { n: 1 }
     let mut k = 1
-    c.b(k)
-    println("${h(e.n, e)} ${e.n} ${k}")
+    c.b(edit k)
+    println("${h(e.n, edit e)} ${e.n} ${k}")
 }

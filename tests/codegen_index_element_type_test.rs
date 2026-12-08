@@ -55,7 +55,7 @@ impl EnemyAI {
         EnemyAI { cooldown: 0.0 }
     }
 
-    pub fn update(self, enemy: Enemy, dt: f32) {
+    pub fn update(self, edit enemy: Enemy, dt: f32) {
         self.cooldown = self.cooldown - dt
         enemy.x = enemy.x + dt
     }

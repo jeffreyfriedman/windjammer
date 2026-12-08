@@ -19,7 +19,7 @@ fn make(k: int) -> Vec<P> {
     v
 }
 
-fn bump(c: usize, b: bool) {
+fn bump(edit c: usize, b: bool) {
     let mut t = 0
     while t < 1 {
         if b {
@@ -42,7 +42,7 @@ fn main() {
             let mut j = 0
             while j < n {
                 s += v[j].x
-                bump(j, bad)
+                bump(edit j, bad)
                 s += v[j].y
                 j += 1
             }

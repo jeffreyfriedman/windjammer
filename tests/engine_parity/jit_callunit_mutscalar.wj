@@ -1,12 +1,12 @@
 // A callee that changes an integer parameter (an inferred `&mut`): the caller's value goes to its slot before the
 // native call and comes back after it. The callee's own call keeps the call native with `WJ_JIT_INLINE_STEP` too (a
 // callee that calls does not inline).
-fn settle(v: Vec<int>) {
+fn settle(edit v: Vec<int>) {
     v[0] += 0
 }
 
-fn bump(v: Vec<int>, c: int) {
-    settle(v)
+fn bump(edit v: Vec<int>, edit c: int) {
+    settle(edit v)
     let mut i = 0
     while i < v.len() {
         v[i] += c
@@ -23,7 +23,7 @@ fn main() {
     let mut c = 0
     for s in 0..25 {
         c += 2 + s
-        bump(v, c)
+        bump(edit v, edit c)
         c = c * 3 % 1000
     }
     println("${c} ${v[0]} ${v[1]} ${v[2]}")

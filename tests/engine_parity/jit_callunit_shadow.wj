@@ -1,6 +1,6 @@
 // A local closure named like a module function shadows it: the call statement is the closure's, never a native
 // call of the function.
-fn fill(v: Vec<int>, k: int) {
+fn fill(edit v: Vec<int>, k: int) {
     let mut i = 0
     while i < v.len() {
         v[i] += k

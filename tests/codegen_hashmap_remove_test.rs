@@ -30,7 +30,8 @@ fn test_hashmap_remove_auto_borrow() {
     let test_content = r#"
 use std::collections::HashMap
 
-fn remove_entity(mut entities: HashMap<i64, string>, entity_id: i64) {
+fn remove_entity(entities: HashMap<i64, string>, entity_id: i64) {
+    let mut entities = entities
     entities.remove(entity_id)
 }
 
@@ -104,7 +105,8 @@ fn test_vec_remove_no_borrow() {
     // Vec.remove takes usize by value — must not emit `&index`.
     // Idiomatic Windjammer: no explicit `&` / `.to_string()` in source.
     let test_content = r#"
-fn remove_at_index(mut items: Vec<string>, index: usize) -> string {
+fn remove_at_index(items: Vec<string>, index: usize) -> string {
+    let mut items = items
     items.remove(index)
 }
 

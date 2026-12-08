@@ -45,14 +45,14 @@ fn sum(v: Vec<Ent>) -> f32 {
     s
 }
 
-fn integrate(v: Vec<Ent>, dt: f32) {
+fn integrate(edit v: Vec<Ent>, dt: f32) {
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
     }
 }
 
-fn shape(v: &mut Vec<Ent>, k: f32) {
+fn shape(edit v: Vec<Ent>, k: f32) {
     for e in mut v {
         e.hp = e.hp * 0.75 - k
         e.vel.x = -e.vel.x
@@ -62,7 +62,7 @@ fn shape(v: &mut Vec<Ent>, k: f32) {
     }
 }
 
-fn scale(ds: Vec<D>, f: f64) {
+fn scale(edit ds: Vec<D>, f: f64) {
     for d in mut ds {
         d.a = d.a * f + d.b
         d.b -= d.a * 0.5
@@ -70,7 +70,7 @@ fn scale(ds: Vec<D>, f: f64) {
 }
 
 // a nested pair: the outer loop holds a loop (kept as the write-back loop), the inner one is accepted on its own
-fn nested(v: Vec<Ent>, w: Vec<D>) {
+fn nested(edit v: Vec<Ent>, edit w: Vec<D>) {
     for p in mut v {
         p.hp -= 1.0
         for d in mut w {
@@ -83,11 +83,11 @@ fn main() {
     let mut v = make(30)
     let mut f = 0
     while f < 40 {
-        integrate(v, 0.0625)
+        integrate(edit v, 0.0625)
         f += 1
     }
     show("integrate", sum(v))
-    shape(v, 2.0)
+    shape(edit v, 2.0)
     show("shape", sum(v))
     for p in v {
         if p.id % 10 == 3 {
@@ -96,13 +96,13 @@ fn main() {
     }
 
     let mut none: Vec<Ent> = Vec::new()
-    integrate(none, 1.0)
-    shape(none, 1.0)
+    integrate(edit none, 1.0)
+    shape(edit none, 1.0)
     println("empty ${none.len()}")
 
     let mut one: Vec<Ent> = make(1)
-    integrate(one, 0.5)
-    shape(one, 3.0)
+    integrate(edit one, 0.5)
+    shape(edit one, 3.0)
     show("one", sum(one))
 
     let mut ds: Vec<D> = Vec::new()
@@ -113,7 +113,7 @@ fn main() {
     }
     let mut r = 0
     while r < 5 {
-        scale(ds, 1.25)
+        scale(edit ds, 1.25)
         r += 1
     }
     let mut t = 0.0
@@ -139,7 +139,7 @@ fn main() {
         sh.push(same)
         k += 1
     }
-    integrate(sh, 0.5)
+    integrate(edit sh, 0.5)
     for q in mut sh {
         q.pos.x -= q.vel.y
         q.vel.x = q.vel.x * 2.0
@@ -150,7 +150,7 @@ fn main() {
         show("  s", q.pos.x + q.pos.y * 3.0 + q.vel.x * 5.0 + q.vel.y * 7.0)
     }
 
-    nested(w, ds)
+    nested(edit w, edit ds)
     show("nested", sum(w))
     let mut u = 0.0
     for d in ds {

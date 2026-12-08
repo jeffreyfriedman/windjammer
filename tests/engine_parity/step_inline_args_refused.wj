@@ -6,7 +6,7 @@ struct Acc {
     total: int,
 }
 
-fn twice(v: Vec<int>, a: int, b: int) {
+fn twice(edit v: Vec<int>, edit a: int, edit b: int) {
     let mut i = 0
     while i < v.len() {
         a += v[i]
@@ -16,7 +16,7 @@ fn twice(v: Vec<int>, a: int, b: int) {
     }
 }
 
-fn into(v: Vec<int>, slot: int) {
+fn into(edit v: Vec<int>, edit slot: int) {
     let mut i = 0
     while i < v.len() {
         slot += v[i]
@@ -25,7 +25,7 @@ fn into(v: Vec<int>, slot: int) {
     }
 }
 
-fn weigh(v: Vec<int>, p: Acc) {
+fn weigh(edit v: Vec<int>, p: Acc) {
     let mut i = 0
     while i < v.len() {
         v[i] += p.n
@@ -45,22 +45,22 @@ fn main() {
     let mut acc = Acc { n: 1, total: 0 }
     let mut s: int = 0
     while s < 20 {
-        twice(v, c, c)
+        twice(edit v, edit c, edit c)
         s += 1
     }
     let mut t: int = 0
     while t < 20 {
-        into(v, acc.total)
+        into(edit v, edit acc.total)
         t += 1
     }
     let mut u: int = 0
     while u < 20 {
-        into(v, w[1])
+        into(edit v, edit w[1])
         u += 1
     }
     let mut r: int = 0
     while r < 20 {
-        weigh(v, Acc { n: r, total: 0 })
+        weigh(edit v, Acc { n: r, total: 0 })
         r += 1
     }
     println("${c} ${acc.total} ${acc.n} ${w[1]} ${v[0]} ${v[2]}")

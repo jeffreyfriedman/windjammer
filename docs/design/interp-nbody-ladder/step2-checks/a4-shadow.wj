@@ -19,7 +19,7 @@ fn make(k: int) -> Vec<P> {
 }
 
 // the parameter is mutated (a Ref), then shadowed by a fresh vector that is written
-fn f1(ps: Vec<P>, k: int) {
+fn f1(edit ps: Vec<P>, k: int) {
     let mut i = 0
     while i < 3 {
         ps[0].x += 0.5
@@ -56,7 +56,7 @@ fn main() {
     b.push(P { x: 0.0 })
     let mut r = 0
     while r < 2000 {
-        f1(a, 2)
+        f1(edit a, 2)
         f2(b, 2)
         r += 1
     }

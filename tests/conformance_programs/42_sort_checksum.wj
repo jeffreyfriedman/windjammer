@@ -7,7 +7,7 @@ fn next(state: u64) -> u64 {
     x
 }
 
-fn insertion_sort(v: Vec<i64>) {
+fn insertion_sort(edit v: Vec<i64>) {
     let mut i = 1
     while i < v.len() {
         let key = v[i]
@@ -84,7 +84,7 @@ fn main() {
     println("unsorted {}", checksum(data))
     let sorted = merge_sort(data.clone())
     let mut ins = data.clone()
-    insertion_sort(ins)
+    insertion_sort(edit ins)
     println("merge {}", checksum(sorted))
     println("insertion {}", checksum(ins))
     println("min {} max {}", sorted[0], sorted[sorted.len() - 1])

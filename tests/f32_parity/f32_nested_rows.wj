@@ -54,7 +54,7 @@ fn make(n: int) -> Vec<E> {
     v
 }
 
-fn bounce(v: Vec<E>) {
+fn bounce(edit v: Vec<E>) {
     let n = v.len()
     let mut i = 0
     while i < n { // in place
@@ -77,7 +77,7 @@ fn bounce(v: Vec<E>) {
     }
 }
 
-fn mixed(v: Vec<E>) {
+fn mixed(edit v: Vec<E>) {
     let mut i = 0
     while i < v.len() { // in place
         v[i].q.a += (v[i].pos.x as f64) * 0.1
@@ -89,7 +89,7 @@ fn mixed(v: Vec<E>) {
     }
 }
 
-fn pairs(v: Vec<E>, dt: f32) {
+fn pairs(edit v: Vec<E>, dt: f32) {
     let n = v.len()
     let mut i = 0
     while i < n { // in place
@@ -111,9 +111,9 @@ fn main() {
     let before = v
     let mut s = 0
     while s < 300 {
-        bounce(v)
-        mixed(v)
-        pairs(v, 0.001)
+        bounce(edit v)
+        mixed(edit v)
+        pairs(edit v, 0.001)
         s += 1
     }
     show("px0", v[0].pos.x)

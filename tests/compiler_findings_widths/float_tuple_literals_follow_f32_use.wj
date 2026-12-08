@@ -14,7 +14,7 @@ impl Cells {
     }
 }
 
-pub fn resolve(cells: Cells, pos: Pt, scale: i32) {
+pub fn resolve(cells: Cells, edit pos: Pt, scale: i32) {
     let sf = scale as f32
     let feet_y = pos.y - 0.2
     let head_y = pos.y + 0.6

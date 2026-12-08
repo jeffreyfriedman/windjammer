@@ -5,7 +5,7 @@ struct P {
     y: float,
 }
 
-fn grow(ps: Vec<P>, k: float) {
+fn grow(edit ps: Vec<P>, k: float) {
     if k < 0.0 {
         return
     }
@@ -31,7 +31,7 @@ fn main() {
     let mut sum = 0.0
     while s < 12 {
         sum += ps[0].x + ps[1].y
-        grow(ps, 0.5)
+        grow(edit ps, 0.5)
         sum += ps[0].x + ps[1].y + ps[ps.len() - 1].x
         s += 1
     }

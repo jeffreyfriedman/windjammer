@@ -1,10 +1,10 @@
-fn rec(n: int, acc: int) {
+fn rec(n: int, edit acc: int) {
     if n == 0 { return }
     acc += n
-    rec(n - 1, acc)
+    rec(n - 1, edit acc)
 }
 fn main() {
     let mut t = 0
-    rec(4, t)
+    rec(4, edit t)
     println("${t}")
 }

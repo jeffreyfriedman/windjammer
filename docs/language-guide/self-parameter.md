@@ -60,11 +60,12 @@ Windjammer infers ownership automatically. Writing `mut self` is redundant and w
 
 ## Same Rule for Other Parameters
 
-Ownership inference applies to **all** parameters, not just `self`:
+Ownership inference applies to **all** parameters, not just `self`. A parameter the function changes is the one place
+you say so, with `edit` at the parameter and at each call ([`edit` parameters](edit-parameters.md)):
 
 ```windjammer
-fn process(item: Item) {
-    item.x = 42    // Compiler infers: &mut Item
+fn process(edit item: Item) {
+    item.x = 42    // `edit` gives: &mut Item
 }
 
 fn read_only(data: Data) {

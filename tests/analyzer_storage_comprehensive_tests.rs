@@ -243,7 +243,8 @@ pub struct Item {
     value: i32,
 }
 
-pub fn maybe_store(item: Item, mut items: Vec<Item>, flag: bool) {
+pub fn maybe_store(item: Item, items: Vec<Item>, flag: bool) {
+    let mut items = items
     if flag {
         items.push(item)
     }
@@ -360,7 +361,8 @@ pub struct Item {
     value: i32,
 }
 
-pub fn clone_and_store(item: Item, mut items: Vec<Item>) {
+pub fn clone_and_store(item: Item, items: Vec<Item>) {
+    let mut items = items
     items.push(item)
 }
 "#;

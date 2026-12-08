@@ -16,20 +16,20 @@ fn has(keys: &Vec<int>, l: &Vec<int>, r: &Vec<int>, root: int, x: int) -> bool {
     false
 }
 
-fn del(keys: &mut Vec<int>, l: &mut Vec<int>, r: &mut Vec<int>, node: int, x: int) -> int {
+fn del(edit keys: Vec<int>, edit l: Vec<int>, edit r: Vec<int>, node: int, x: int) -> int {
     if node < 0 {
         return -1
     }
     let n = node as usize
     if x < keys[n] {
         let c = l[n]
-        let v = del(keys, l, r, c, x)
+        let v = del(edit keys, edit l, edit r, c, x)
         l[n] = v
         return node
     }
     if x > keys[n] {
         let c = r[n]
-        let v = del(keys, l, r, c, x)
+        let v = del(edit keys, edit l, edit r, c, x)
         r[n] = v
         return node
     }
@@ -46,19 +46,19 @@ fn del(keys: &mut Vec<int>, l: &mut Vec<int>, r: &mut Vec<int>, node: int, x: in
     let sk = keys[s as usize]
     keys[n] = sk
     let c = r[n]
-    let v = del(keys, l, r, c, sk)
+    let v = del(edit keys, edit l, edit r, c, sk)
     r[n] = v
     node
 }
 
-fn walk(keys: &Vec<int>, l: &Vec<int>, r: &Vec<int>, node: int, out: &mut Vec<string>) {
+fn walk(keys: &Vec<int>, l: &Vec<int>, r: &Vec<int>, node: int, edit out: Vec<string>) {
     if node < 0 {
         return
     }
     let n = node as usize
-    walk(keys, l, r, l[n], out)
+    walk(keys, l, r, l[n], edit out)
     out.push(keys[n].to_string())
-    walk(keys, l, r, r[n], out)
+    walk(keys, l, r, r[n], edit out)
 }
 
 fn height(l: &Vec<int>, r: &Vec<int>, node: int) -> int {
@@ -130,14 +130,14 @@ fn main() {
         } else if cmd == "delete" {
             let x: int = parts[1].parse().unwrap_or(0)
             if has(&keys, &l, &r, root, x) {
-                root = del(&mut keys, &mut l, &mut r, root, x)
+                root = del(edit keys, edit l, edit r, root, x)
                 println("ok")
             } else {
                 println("missing")
             }
         } else if cmd == "inorder" {
             let mut out: Vec<string> = []
-            walk(&keys, &l, &r, root, &mut out)
+            walk(&keys, &l, &r, root, edit out)
             if out.len() == 0 {
                 println("<empty>")
             } else {

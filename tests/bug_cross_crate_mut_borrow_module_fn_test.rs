@@ -43,7 +43,7 @@ impl Grid {
     }
 }
 
-pub fn touch_grid(grid: Grid, x: i32) {
+pub fn touch_grid(edit grid: Grid, x: i32) {
     grid.mark(x)
 }
 "##,
@@ -87,7 +87,8 @@ pub fn touch_grid(grid: Grid, x: i32) {
         r##"
 use engine::scene::builder::{Grid, touch_grid}
 
-pub fn build(mut grid: Grid) {
+pub fn build(grid: Grid) {
+    let mut grid = grid
     let mut i = 0
     while i < 3 {
         touch_grid(grid, i)
@@ -170,7 +171,7 @@ impl Grid {
     }
 }
 
-pub fn touch_grid(grid: Grid, x: i32) {
+pub fn touch_grid(edit grid: Grid, x: i32) {
     grid.mark(x)
 }
 "##,

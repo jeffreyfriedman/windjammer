@@ -14,8 +14,8 @@ that true: a move, a shared borrow, a mutable borrow, or a clone.
 
 ## Reading, changing, consuming
 
-Here is a playlist with one function that changes it and two that only read it. Nothing in the source says which is
-which:
+Here is a playlist with one function that changes it and two that only read it. The one that changes it says so with
+`edit`, at its parameter and at each call; everything else is inferred:
 
 ```wj
 // expect: Road trip: Africa, Hey Jude
@@ -25,7 +25,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -39,8 +39,8 @@ fn describe(list: Playlist) -> string {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
-    add_song(list, "Hey Jude")
+    add_song(edit list, "Africa")
+    add_song(edit list, "Hey Jude")
     println(describe(list))
     println("${count(list)} songs")
 }
@@ -236,12 +236,13 @@ fn main() {
 
 ## Mutating through a parameter
 
-A function that changes a parameter changes the caller's value; there is no `&mut` at the call site or in the
-signature:
+A function that changes a parameter declares it `edit`, and every call marks the argument `edit` too, so the change is
+visible where it happens. Forgetting either side is `WJ0218`, and the
+error carries the fix:
 
 ```wj
 // expect: 4 2
-fn fill(v: Vec<int>, n: int) {
+fn fill(edit v: Vec<int>, n: int) {
     let mut i = 0
     while i < n {
         v.push(i)
@@ -251,7 +252,7 @@ fn fill(v: Vec<int>, n: int) {
 
 fn main() {
     let mut v = [100]
-    fill(v, 3)
+    fill(edit v, 3)
     println("${v.len()} ${v[3]}")
 }
 ```

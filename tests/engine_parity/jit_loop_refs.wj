@@ -7,7 +7,7 @@ struct P {
     n: int,
 }
 
-fn bump(ps: Vec<P>, dx: f64) {
+fn bump(edit ps: Vec<P>, dx: f64) {
     let mut i = 0
     while i < ps.len() {
         ps[i].x += dx
@@ -27,7 +27,7 @@ fn main() {
     }
     let mut s = 0
     while s < 300 {
-        bump(a, 0.5)
+        bump(edit a, 0.5)
         s += 1
     }
     let mut j = 0

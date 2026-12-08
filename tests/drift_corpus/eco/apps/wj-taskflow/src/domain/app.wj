@@ -75,7 +75,7 @@ impl Taskflow {
             return from_json(200, json.to_string(OkBody { ok: true }))
         }
         if method == "POST" && path == "/api/v1/auth/register" {
-            return register_user(self.store, body)
+            return register_user(edit self.store, body)
         }
         if method == "POST" && path == "/api/v1/auth/login" {
             return login_user(self.store, self.config, body)
@@ -111,7 +111,7 @@ impl Taskflow {
                 return project_list(self.store, user)
             }
             if method == "POST" {
-                return project_create(self.store, user, body)
+                return project_create(edit self.store, user, body)
             }
         }
         match route_id("/api/v1/projects/:id", path) {
@@ -120,7 +120,7 @@ impl Taskflow {
                     return project_show(self.store, user, id)
                 }
                 if method == "DELETE" {
-                    return project_remove(self.store, user, id)
+                    return project_remove(edit self.store, user, id)
                 }
             },
             None => {},
@@ -128,7 +128,7 @@ impl Taskflow {
         match route_id("/api/v1/projects/:id/members", path) {
             Some(id) => {
                 if method == "POST" {
-                    return project_set_member(self.store, user, id, body)
+                    return project_set_member(edit self.store, user, id, body)
                 }
             },
             None => {},
@@ -139,7 +139,7 @@ impl Taskflow {
                     return task_list(self.store, user, id, query)
                 }
                 if method == "POST" {
-                    return task_create(self.store, user, id, body)
+                    return task_create(edit self.store, user, id, body)
                 }
             },
             None => {},
@@ -150,10 +150,10 @@ impl Taskflow {
                     return task_show(self.store, user, id)
                 }
                 if method == "PATCH" {
-                    return task_update(self.store, user, id, body)
+                    return task_update(edit self.store, user, id, body)
                 }
                 if method == "DELETE" {
-                    return task_remove(self.store, user, id)
+                    return task_remove(edit self.store, user, id)
                 }
             },
             None => {},
@@ -161,7 +161,7 @@ impl Taskflow {
         match route_id("/api/v1/tasks/:id/assign", path) {
             Some(id) => {
                 if method == "POST" {
-                    return task_assign(self.store, user, id, body)
+                    return task_assign(edit self.store, user, id, body)
                 }
             },
             None => {},

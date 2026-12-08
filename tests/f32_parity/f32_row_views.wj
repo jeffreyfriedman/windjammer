@@ -19,7 +19,7 @@ fn show(tag: string, v: f32) {
     println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
 }
 
-fn drift(bs: Vec<B>, dt: f32) {
+fn drift(edit bs: Vec<B>, dt: f32) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -44,7 +44,7 @@ fn drift(bs: Vec<B>, dt: f32) {
     }
 }
 
-fn literals(bs: Vec<B>) {
+fn literals(edit bs: Vec<B>) {
     let mut i = 0
     while i < bs.len() {
         bs[i].v = 0.1
@@ -65,7 +65,7 @@ fn main() {
     let before = bs
     let mut s = 0
     while s < 400 {
-        drift(bs, 0.001)
+        drift(edit bs, 0.001)
         s += 1
     }
     show("x0", bs[0].x)
@@ -80,7 +80,7 @@ fn main() {
     // open literals stored into f32 fields: the field holds the f32 nearest the literal
     let mut r = 0
     while r < 30 {
-        literals(bs)
+        literals(edit bs)
         r += 1
     }
     show("lv", bs[1].v)

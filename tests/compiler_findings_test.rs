@@ -406,7 +406,8 @@ fn mutated_by_value_param_moved_into_field_stays_owned() {
 }
 
 impl Bus {
-    pub fn set_levels(self, mut volume: Vec<f32>) {
+    pub fn set_levels(self, volume: Vec<f32>) {
+        let mut volume = volume
         volume.push(1.0)
         self.levels = volume
     }

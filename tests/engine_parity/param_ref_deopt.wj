@@ -12,6 +12,6 @@ fn g(v: Vec<int>, f: fn(int)) -> int {
 
 fn main() {
     let mut w = [1, 2, 3]
-    let r = g(&mut w, |x| { w[2] = 10 })
+    let r = g(w, |x| { w[2] = 10 })
     println("${r} ${w[2]}")
 }

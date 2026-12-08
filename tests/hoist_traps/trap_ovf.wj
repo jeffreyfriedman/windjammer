@@ -4,7 +4,7 @@ struct C {
     w: f64,
 }
 
-fn grow(cs: Vec<C>) {
+fn grow(edit cs: Vec<C>) {
     let mut acc = 0
     let mut i = 0
     while i < cs.len() {
@@ -25,7 +25,7 @@ fn main() {
     cs.push(C { n: 2, w: 2.0 })
     let mut r = 0
     while r < 100 {
-        grow(cs)
+        grow(edit cs)
         println("${cs[0].n} ${cs[1].w}")
         r += 1
     }

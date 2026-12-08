@@ -4,7 +4,7 @@ struct Q {
     k: int,
 }
 
-fn step(qs: Vec<Q>, off: int, add: f64) {
+fn step(edit qs: Vec<Q>, off: int, add: f64) {
     let n = qs.len()
     let mut acc = 0
     let mut i = 0
@@ -26,10 +26,10 @@ fn main() {
     qs.push(Q { x: 0.5, k: 2 })
     let mut r = 0
     while r < 300 {
-        step(qs, 0, 0.0)
+        step(edit qs, 0, 0.0)
         r += 1
     }
     println("${qs[0].k} ${qs[1].k}")
-    step(qs, 1, 0.0)
+    step(edit qs, 1, 0.0)
     println("not reached ${qs[0].x}")
 }

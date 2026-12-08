@@ -6,7 +6,7 @@ struct B {
     y: f64,
 }
 
-fn step(bs: Vec<B>, xs: Vec<int>, s: int) {
+fn step(edit bs: Vec<B>, edit xs: Vec<int>, s: int) {
     let mut v = -1
     if s % 2 == 0 {
         v = s * 7
@@ -38,7 +38,7 @@ fn main() {
     let mut xs: Vec<int> = [0]
     let mut s = 0
     while s < 30 {
-        step(bs, xs, s)
+        step(edit bs, edit xs, s)
         println("${xs[0]} ${xs.len()}")
         s += 1
     }

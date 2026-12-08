@@ -3,17 +3,17 @@
 // because of its syntax, so no engine decides it from a scan of the body that could read an open cycle.
 struct P { x: int }
 
-fn bump(p: P, d: int) {
+fn bump(edit p: P, d: int) {
     p.x += d
     if d > 1 {
         let mut w = [P { x: 0 }]
-        all(w, d - 1)
+        all(edit w, d - 1)
     }
 }
 
-fn all(v: Vec<P>, d: int) {
+fn all(edit v: Vec<P>, d: int) {
     for p in mut v {
-        bump(p, d)
+        bump(edit p, d)
     }
 }
 
@@ -21,8 +21,8 @@ fn main() {
     let mut v = [P { x: 1 }, P { x: 2 }]
     let mut q = P { x: 0 }
     if v.len() > 5 {
-        bump(q, 1)
+        bump(edit q, 1)
     }
-    all(v, 1)
+    all(edit v, 1)
     println("${v[0].x} ${v[1].x}")
 }

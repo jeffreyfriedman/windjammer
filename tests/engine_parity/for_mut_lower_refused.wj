@@ -30,7 +30,7 @@ fn show(tag: string, v: Vec<C>) {
 }
 
 // the variable is replaced whole
-fn whole(v: Vec<C>) {
+fn whole(edit v: Vec<C>) {
     for p in mut v {
         p.x += 1.0
         p = C { x: p.x * 2.0, y: p.y, n: p.n + 1 }
@@ -38,7 +38,7 @@ fn whole(v: Vec<C>) {
 }
 
 // a `let` that shadows the variable: the writes after it go to the copy, not to the element
-fn shadow(v: Vec<C>, other: C) {
+fn shadow(edit v: Vec<C>, other: C) {
     for p in mut v {
         p.x += 0.5
         let mut p = other
@@ -47,7 +47,7 @@ fn shadow(v: Vec<C>, other: C) {
 }
 
 // a nested loop whose body reads the outer variable: neither loop is accepted
-fn nested(v: Vec<C>, w: Vec<C>) {
+fn nested(edit v: Vec<C>, edit w: Vec<C>) {
     for b in mut v {
         b.y = b.y * 0.5
         for a in mut w {
@@ -57,7 +57,7 @@ fn nested(v: Vec<C>, w: Vec<C>) {
 }
 
 // an early `continue`
-fn skip(v: Vec<C>) {
+fn skip(edit v: Vec<C>) {
     for p in mut v {
         p.x += 1.0
         continue
@@ -65,7 +65,7 @@ fn skip(v: Vec<C>) {
 }
 
 // another vector's field
-fn other_vec(v: Vec<C>, w: Vec<C>) {
+fn other_vec(edit v: Vec<C>, edit w: Vec<C>) {
     for p in mut v {
         p.y += 1.0
         w[0].x = p.y
@@ -73,7 +73,7 @@ fn other_vec(v: Vec<C>, w: Vec<C>) {
 }
 
 // a local the body reads without a declared float type, and an integer field
-fn untyped(v: Vec<C>) {
+fn untyped(edit v: Vec<C>) {
     let k = 0.25
     for p in mut v {
         p.x += k
@@ -85,21 +85,21 @@ fn untyped(v: Vec<C>) {
 
 fn main() {
     let mut v = make(6)
-    whole(v)
+    whole(edit v)
     show("whole", v)
     let o = C { x: 7.0, y: 8.0, n: 9 }
-    shadow(v, o)
+    shadow(edit v, o)
     show("shadow", v)
     println("other ${o.y}")
     let mut w = make(4)
-    nested(v, w)
+    nested(edit v, edit w)
     show("nested-v", v)
     show("nested-w", w)
-    skip(v)
+    skip(edit v)
     show("skip", v)
-    other_vec(v, w)
+    other_vec(edit v, edit w)
     show("other-v", v)
     show("other-w", w)
-    untyped(v)
+    untyped(edit v)
     show("untyped", v)
 }

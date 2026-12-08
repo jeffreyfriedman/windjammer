@@ -117,7 +117,7 @@ impl Interp {
     }
 
     // collects names of forms; returns false when any is not a fresh non-reserved symbol
-    fn names_of(self, ids: Vec<int>, out: Vec<string>) -> bool {
+    fn names_of(self, ids: Vec<int>, edit out: Vec<string>) -> bool {
         for id in ids {
             if self.forms[id].kind != 2 { return false }
             let s = self.forms[id].s
@@ -202,7 +202,7 @@ impl Interp {
         if op == "lambda" {
             if n < 2 || self.forms[items[1]].kind != 3 { return self.fail(line, "bad syntax") }
             let mut ps: Vec<string> = []
-            if !self.names_of(self.forms[items[1]].kids, ps) { return self.fail(line, "bad syntax") }
+            if !self.names_of(self.forms[items[1]].kids, edit ps) { return self.fail(line, "bad syntax") }
             let mut body: Vec<int> = []
             let mut i = 2
             while i <= n {
@@ -222,7 +222,7 @@ impl Interp {
                 exprs.push(self.forms[b].kids[1])
             }
             let mut ns: Vec<string> = []
-            if !self.names_of(ids, ns) { return self.fail(line, "bad syntax") }
+            if !self.names_of(ids, edit ns) { return self.fail(line, "bad syntax") }
             let mut vals: Vec<Val> = []
             for e in exprs {
                 let v = self.eval(e, env)

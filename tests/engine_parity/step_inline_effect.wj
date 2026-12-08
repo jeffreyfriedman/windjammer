@@ -1,5 +1,5 @@
 // A step call whose callee prints (a statement machine code runs in the closures): it is not inlined.
-fn report(v: Vec<int>, s: int) {
+fn report(edit v: Vec<int>, s: int) {
     let mut i = 0
     while i < 2 {
         v[i] += s
@@ -14,7 +14,7 @@ fn main() {
     v.push(2)
     let mut s = 0
     while s < 6 {
-        report(v, s)
+        report(edit v, s)
         s += 1
     }
 }

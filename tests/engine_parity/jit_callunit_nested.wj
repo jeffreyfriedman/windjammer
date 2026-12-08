@@ -1,6 +1,6 @@
 // A callee that calls another function with a loop (a nested call, not inlined): the outer call is native, and the
 // inner call is native inside the callee's own function unit.
-fn inner(v: Vec<int>, k: int) {
+fn inner(edit v: Vec<int>, k: int) {
     let mut i = 0
     while i < v.len() {
         v[i] = v[i] * 2 % 1009 + k
@@ -8,10 +8,10 @@ fn inner(v: Vec<int>, k: int) {
     }
 }
 
-fn outer(v: Vec<int>, k: int) {
+fn outer(edit v: Vec<int>, k: int) {
     let mut j = 0
     while j < 2 {
-        inner(v, k + j)
+        inner(edit v, k + j)
         j += 1
     }
 }
@@ -23,7 +23,7 @@ fn main() {
     v.push(5)
     let mut s = 0
     while s < 50 {
-        outer(v, s)
+        outer(edit v, s)
         s += 1
     }
     println("${v[0]} ${v[1]} ${v[2]}")

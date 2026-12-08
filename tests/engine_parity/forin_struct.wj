@@ -45,14 +45,14 @@ fn sum(v: Vec<E>) -> f32 {
     s
 }
 
-fn step(v: &mut Vec<E>, dt: f32) {
+fn step(edit v: Vec<E>, dt: f32) {
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
     }
 }
 
-fn damp(v: &mut Vec<E>) {
+fn damp(edit v: Vec<E>) {
     for mut p in v.iter_mut() {
         p.vel.y = p.vel.y * 0.5
         p.hp -= 0.25
@@ -80,7 +80,7 @@ fn pairs(v: Vec<E>) -> f32 {
     s
 }
 
-fn tick(w: World, dt: f32) {
+fn tick(edit w: World, dt: f32) {
     for e in mut w.items {
         e.pos.x += e.vel.x * dt
         e.hp = e.hp * 0.99
@@ -92,11 +92,11 @@ fn main() {
     let mut v = make(40)
     let mut f = 0
     while f < 12 {
-        step(v, 0.016)
+        step(edit v, 0.016)
         f += 1
     }
     show("step", sum(v))
-    damp(v)
+    damp(edit v)
     show("damp", sum(v))
     println("far ${first_far(v, 30.0)} ${first_far(v, 1000.0)}")
     show("pairs", pairs(v))
@@ -168,7 +168,7 @@ fn main() {
     let mut world = World { items: make(25), frame: 0 }
     let mut g = 0
     while g < 9 {
-        tick(world, 0.25)
+        tick(edit world, 0.25)
         g += 1
     }
     show("world", sum(world.items))

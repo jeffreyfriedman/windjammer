@@ -16,7 +16,7 @@ impl Lru {
     }
 }
 
-fn push_bag(b: Bag, s: string) { b.items.push(s) }
+fn push_bag(edit b: Bag, s: string) { b.items.push(s) }
 
 fn wrap(b: Bag, t: string) -> string { t + b.name }
 
@@ -26,7 +26,7 @@ fn take(i: It) -> int { i.n }
 
 fn main() {
     let mut b = Bag { items: Vec::new(), name: "n" }
-    push_bag(b, "q")
+    push_bag(edit b, "q")
     let h = wrap(b, "t")
     println(h)
     let mut l = Lru { order: Vec::new() }

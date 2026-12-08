@@ -1,6 +1,6 @@
 // Function units whose parameters are boxed by the walker (a `&mut` scalar, a closure capture, an address taken):
 // the unit must enter after the boxed-parameter prologue, so the parameter slots classify as place cells.
-fn sum_into(total: int, xs: Vec<int>) {
+fn sum_into(edit total: int, xs: Vec<int>) {
     let mut i = 0
     while i < xs.len() {
         total += xs[i]
@@ -8,7 +8,7 @@ fn sum_into(total: int, xs: Vec<int>) {
     }
 }
 
-fn captured(base: int, xs: Vec<int>) {
+fn captured(base: int, edit xs: Vec<int>) {
     let add = |v: int| v + base
     let mut i = 0
     while i < xs.len() {
@@ -27,13 +27,13 @@ fn main() {
     let mut t = 0
     let mut k = 0
     while k < 600 {
-        sum_into(t, xs)
+        sum_into(edit t, xs)
         k += 1
     }
     println("${t}")
     let mut c = 0
     while c < 600 {
-        captured(c % 7, xs)
+        captured(c % 7, edit xs)
         c += 1
     }
     println("${xs[0]} ${xs[3]}")

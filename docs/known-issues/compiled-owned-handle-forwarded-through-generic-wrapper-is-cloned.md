@@ -13,7 +13,8 @@ pub fn first_int(h: Handle<int>) -> (Handle<int>, Option<int>) {
     first(h)
 }
 
-pub fn drain(mut h: Handle<int>) -> int {
+pub fn drain(h: Handle<int>) -> int {
+    let mut h = h
     let mut n = 0
     while n < 3 {
         let got = first_int(h)

@@ -14,7 +14,7 @@ struct AddOp {
 }
 
 impl Op for AddOp {
-    fn apply(&self, bag: Bag) -> int {
+    fn apply(&self, edit bag: Bag) -> int {
         bag.items.push(self.n)
         bag.total += self.n
         self.n
@@ -31,6 +31,6 @@ fn main() {
         i += 1
     }
     let direct = AddOp { n: 1 }
-    direct.apply(bag)
+    direct.apply(edit bag)
     println("total=${bag.total} items=${bag.items.len()}")
 }

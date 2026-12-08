@@ -121,7 +121,7 @@ struct Node {
     transform_params: [f32; 3]
 }
 
-fn emit_instruction(node: Node, buf: Vec<f32>) {
+fn emit_instruction(node: Node, edit buf: Vec<f32>) {
     buf.push(node.transform_params[0])
 }
 "#;

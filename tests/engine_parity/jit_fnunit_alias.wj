@@ -7,7 +7,7 @@ struct R {
 }
 
 // the same vec as both parameters: a push through one name changes the length the other loop reads
-fn grow(a: Vec<int>, b: Vec<int>) {
+fn grow(edit a: Vec<int>, edit b: Vec<int>) {
     let mut i = 0
     while i < a.len() {
         if i < 3 {
@@ -19,7 +19,7 @@ fn grow(a: Vec<int>, b: Vec<int>) {
 }
 
 // element stores through one name, reads through the other, within one machine-code run
-fn rows(p: Vec<R>, q: Vec<R>) {
+fn rows(edit p: Vec<R>, edit q: Vec<R>) {
     let mut i = 0
     while i < p.len() {
         p[i].a = (p[i].a + 1) % 1000
@@ -34,7 +34,7 @@ fn rows(p: Vec<R>, q: Vec<R>) {
     }
 }
 
-fn pk(a: Vec<int>, b: Vec<int>) {
+fn pk(edit a: Vec<int>, edit b: Vec<int>) {
     let mut i = 0
     while i < a.len() {
         a[i] = a[i] * 2 % 1000
@@ -44,7 +44,7 @@ fn pk(a: Vec<int>, b: Vec<int>) {
     }
 }
 
-fn pushrows(p: Vec<R>, q: Vec<R>) {
+fn pushrows(edit p: Vec<R>, edit q: Vec<R>) {
     let mut i = 0
     while i < 6 {
         p.push(R { a: i, b: i * 2 })
@@ -59,7 +59,7 @@ fn pushrows(p: Vec<R>, q: Vec<R>) {
     }
 }
 
-fn floats(a: Vec<f64>, b: Vec<f64>) {
+fn floats(edit a: Vec<f64>, edit b: Vec<f64>) {
     let mut i = 0
     while i < a.len() {
         a[i] = a[i] * 1.5 + b[a.len() - 1 - i]
@@ -70,7 +70,7 @@ fn floats(a: Vec<f64>, b: Vec<f64>) {
     a[0] = b[b.len() - 1] + a.len() as f64
 }
 
-fn bytes(a: Vec<u8>, b: Vec<u8>) {
+fn bytes(edit a: Vec<u8>, edit b: Vec<u8>) {
     let mut i = 0
     while i < a.len() {
         a[i] = (a[i] + b[i] % 7) % 200
@@ -90,7 +90,7 @@ fn main() {
     let mut v = [1, 2, 3]
     let mut k = 0
     while k < 300 {
-        grow(v, v)
+        grow(edit v, edit v)
         if v.len() > 40 {
             v = [1, 2, 3]
         }
@@ -100,35 +100,35 @@ fn main() {
     let mut w = [R { a: 1, b: 2 }, R { a: 3, b: 4 }, R { a: 5, b: 6 }]
     let mut m = 0
     while m < 300 {
-        rows(w, w)
+        rows(edit w, edit w)
         m += 1
     }
     println("${w[0].a} ${w[0].b} ${w[2].a} ${w[2].b}")
     let mut u = [1, 2, 3, 4]
     let mut n = 0
     while n < 300 {
-        pk(u, u)
+        pk(edit u, edit u)
         n += 1
     }
     println("${u[0]} ${u[1]} ${u[3]}")
     let mut w2: Vec<R> = [R { a: 1, b: 2 }]
     let mut c = 0
     while c < 4 {
-        pushrows(w2, w2)
+        pushrows(edit w2, edit w2)
         c += 1
     }
     println("${w2.len()} ${w2[0].a} ${w2[0].b} ${w2[w2.len() - 1].a}")
     let mut fl: Vec<f64> = [1.0, 2.0, 3.0]
     let mut e = 0
     while e < 20 {
-        floats(fl, fl)
+        floats(edit fl, edit fl)
         e += 1
     }
     println("${fl.len()} ${fl[0]} ${fl[1]}")
     let mut by: Vec<u8> = [1, 2, 3]
     let mut f = 0
     while f < 20 {
-        bytes(by, by)
+        bytes(edit by, edit by)
         f += 1
     }
     println("${by.len()} ${by[0]} ${by[1]}")

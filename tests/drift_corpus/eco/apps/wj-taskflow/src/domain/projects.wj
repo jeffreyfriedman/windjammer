@@ -15,7 +15,7 @@ pub fn project_list(store: TaskStore, user: User) -> Reply {
     from_json(200, json.to_string(store.projects_for(user.id)))
 }
 
-pub fn project_create(store: TaskStore, user: User, body: string) -> Reply {
+pub fn project_create(edit store: TaskStore, user: User, body: string) -> Reply {
     let input: ProjectInput = match json.parse_string(body) {
         Ok(value) => value,
         Err(_) => return error_reply(400, "invalid json"),
@@ -39,7 +39,7 @@ pub fn project_show(store: TaskStore, user: User, project_id: int) -> Reply {
     from_json(200, json.to_string(project))
 }
 
-pub fn project_remove(store: TaskStore, user: User, project_id: int) -> Reply {
+pub fn project_remove(edit store: TaskStore, user: User, project_id: int) -> Reply {
     if store.project(project_id).is_none() {
         return error_reply(404, "project not found")
     }
@@ -50,7 +50,7 @@ pub fn project_remove(store: TaskStore, user: User, project_id: int) -> Reply {
     no_content()
 }
 
-pub fn project_set_member(store: TaskStore, user: User, project_id: int, body: string) -> Reply {
+pub fn project_set_member(edit store: TaskStore, user: User, project_id: int, body: string) -> Reply {
     if store.project(project_id).is_none() {
         return error_reply(404, "project not found")
     }

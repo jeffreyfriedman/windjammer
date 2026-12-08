@@ -1,6 +1,6 @@
 // A step call that returns early on some steps and traps before any store on a later one: the trap leaves machine
 // code at the call statement, and the program fails as in the walker (message, location, backtrace, locals).
-fn step(v: Vec<int>, k: int) {
+fn step(edit v: Vec<int>, k: int) {
     let n = v.len()
     if k % 3 == 0 {
         return
@@ -21,7 +21,7 @@ fn main() {
     println("start ${v[0]} ${v[3]}")
     let mut s = 0
     while s < 12 {
-        step(v, s)
+        step(edit v, s)
         s += 1
     }
     println("${v[0]} ${v[1]} ${v[2]} ${v[3]}")

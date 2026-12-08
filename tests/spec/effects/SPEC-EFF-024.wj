@@ -2,10 +2,10 @@
 // mode: check-error
 // expect-error: WJ0046: step `add_noise` mutates `acc`
 use std::random
-fn add_noise(acc: Vec<int>) { acc.push(random::range(0, 9)) }
+fn add_noise(edit acc: Vec<int>) { acc.push(random::range(0, 9)) }
 durable fn sample() -> int {
     let mut acc = []
-    add_noise(acc)
+    add_noise(edit acc)
     acc.len()
 }
 fn main() {

@@ -84,7 +84,7 @@ impl Renderer {
     }
 }
 
-pub fn setup(renderer: Renderer) {
+pub fn setup(edit renderer: Renderer) {
     renderer.add_item(1.0, 2.0)
     renderer.add_item(3.0, 4.0)
 }

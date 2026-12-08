@@ -101,7 +101,7 @@ fn load_catalog(text: string) -> (HashMap<string, Item>, Vec<string>) {
     (catalog, errors)
 }
 
-fn fill(catalog: HashMap<string, Item>, order: Order, summary: Summary) -> Result<int, string> {
+fn fill(edit catalog: HashMap<string, Item>, order: Order, edit summary: Summary) -> Result<int, string> {
     let mut total = 0
     for (sku, count) in order.lines {
         let item = match catalog.get(&sku) {
@@ -167,7 +167,7 @@ fay: k100, k100, e300*2"
         match parse_order(id, line.to_string()) {
             Ok(order) => {
                 let who = order.customer
-                match fill(catalog, order, summary) {
+                match fill(edit catalog, order, edit summary) {
                     Ok(total) => println("order ${id} ${who}: ${money(total)}"),
                     Err(e) => summary.rejected.push(e),
                 }

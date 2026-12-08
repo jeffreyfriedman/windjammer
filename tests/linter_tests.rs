@@ -49,7 +49,8 @@ impl Counter {
 }
 
 /// This should NOT trigger lint: owned param mutated and returned
-pub fn increment_counter(mut counter: Counter) -> Counter {
+pub fn increment_counter(counter: Counter) -> Counter {
+    let mut counter = counter
     counter.increment()
     counter
 }
@@ -173,7 +174,7 @@ impl ResourcePool {
     }
 }
 
-pub fn fill_pool(pool: ResourcePool) {
+pub fn fill_pool(edit pool: ResourcePool) {
     pool.add("water")
     pool.add("food")
 }

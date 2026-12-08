@@ -6,7 +6,7 @@ struct B {
     v: f64,
 }
 
-fn step(bodies: Vec<B>, out: Vec<f64>, dt: f64) {
+fn step(edit bodies: Vec<B>, edit out: Vec<f64>, dt: f64) {
     let mut i = 0
     while i < bodies.len() {
         bodies[i].v += dt
@@ -33,7 +33,7 @@ fn main() {
     let mut out: Vec<f64> = Vec::new()
     let mut s = 0
     while s < 300 {
-        step(bodies, out, 0.01)
+        step(edit bodies, edit out, 0.01)
         s += 1
     }
     println("${out[0]} ${out[1]} ${out[299]} ${bodies[0].v} ${bodies[3].x}")

@@ -108,19 +108,19 @@ impl Agent {
     }
 }
 
-fn seek_weighted(agent: Agent, tx: f32, ty: f32, weight: f32) {
+fn seek_weighted(edit agent: Agent, tx: f32, ty: f32, weight: f32) {
     let sx = (tx - agent.x) * weight
     let sy = (ty - agent.y) * weight
     agent.apply_force(sx, sy)
 }
 
-fn seek(agent: Agent, tx: f32, ty: f32) {
-    seek_weighted(agent, tx, ty, 1.0)
+fn seek(edit agent: Agent, tx: f32, ty: f32) {
+    seek_weighted(edit agent, tx, ty, 1.0)
 }
 
 fn main() {
     let mut a = Agent::new()
-    seek(a, 5.0, 3.0)
+    seek(edit a, 5.0, 3.0)
 }
 "#;
 
@@ -176,21 +176,21 @@ impl Counter {
     }
 }
 
-fn do_increment(c: Counter) {
+fn do_increment(edit c: Counter) {
     c.increment()
 }
 
-fn wrapper(c: Counter) {
-    do_increment(c)
+fn wrapper(edit c: Counter) {
+    do_increment(edit c)
 }
 
-fn outer(c: Counter) {
-    wrapper(c)
+fn outer(edit c: Counter) {
+    wrapper(edit c)
 }
 
 fn main() {
     let mut c = Counter::new()
-    outer(c)
+    outer(edit c)
 }
 "#;
 

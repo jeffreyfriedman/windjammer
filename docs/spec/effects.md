@@ -577,10 +577,10 @@ fn main() {
 <!-- example: tests/spec/effects/SPEC-EFF-024.wj -->
 ```windjammer
 use std::random
-fn add_noise(acc: Vec<int>) { acc.push(random::range(0, 9)) }
+fn add_noise(edit acc: Vec<int>) { acc.push(random::range(0, 9)) }
 durable fn sample() -> int {
     let mut acc = []
-    add_noise(acc)
+    add_noise(edit acc)
     acc.len()
 }
 fn main() {

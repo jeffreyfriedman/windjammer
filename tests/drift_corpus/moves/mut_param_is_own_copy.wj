@@ -1,24 +1,25 @@
-// `mut` on a parameter makes the callee's own copy mutable without affecting the caller (SPEC-OWN-008); a
-// parameter the body mutates without `mut` is a mutable borrow (SPEC-OWN-004).
+// `let mut s = s` makes the callee's own copy mutable without affecting the caller (SPEC-OWN-008); a
+// parameter the body mutates is declared `edit`, a mutable borrow (SPEC-OWN-004).
 struct S {
     n: int,
     tag: string,
 }
 
-fn bump_copy(mut s: S) -> int {
+fn bump_copy(s: S) -> int {
+    let mut s = s
     s.n += 1
     s.tag = "copy"
     s.n
 }
 
-fn bump_shared(s: S) {
+fn bump_shared(edit s: S) {
     s.n += 10
 }
 
 fn main() {
     let mut s = S { n: 0, tag: "orig" }
     let c = bump_copy(s)
-    bump_shared(s)
+    bump_shared(edit s)
     println("${c} ${s.n} ${s.tag}")
     let last = bump_copy(s)
     println("${last}")

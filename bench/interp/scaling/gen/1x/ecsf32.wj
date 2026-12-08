@@ -28,14 +28,14 @@ fn make(n: int) -> Vec<Entity> {
     v
 }
 
-fn integrate(v: Vec<Entity>, dt: f32) {
+fn integrate(edit v: Vec<Entity>, dt: f32) {
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
     }
 }
 
-fn bounce(v: Vec<Entity>) {
+fn bounce(edit v: Vec<Entity>) {
     let n = v.len()
     let mut i = 0
     while i < n {
@@ -65,8 +65,8 @@ fn main() {
     let mut v = make(1000)
     let mut f = 0
     while f < 50 {
-        integrate(v, 0.1)
-        bounce(v)
+        integrate(edit v, 0.1)
+        bounce(edit v)
         f += 1
     }
     let mut sx: f32 = 0.0

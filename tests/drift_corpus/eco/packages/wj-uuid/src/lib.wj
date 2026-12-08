@@ -290,14 +290,16 @@ fn concat_bytes(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
     out
 }
 
-fn append_bytes(mut out: Vec<u8>, extra: Vec<u8>) -> Vec<u8> {
+fn append_bytes(out: Vec<u8>, extra: Vec<u8>) -> Vec<u8> {
+    let mut out = out
     for byte in extra {
         out.push(byte)
     }
     out
 }
 
-fn push_u32_be(mut out: Vec<u8>, value: i64) -> Vec<u8> {
+fn push_u32_be(out: Vec<u8>, value: i64) -> Vec<u8> {
+    let mut out = out
     out.push(((value >> 24) & 0xff) as u8)
     out.push(((value >> 16) & 0xff) as u8)
     out.push(((value >> 8) & 0xff) as u8)
@@ -305,7 +307,8 @@ fn push_u32_be(mut out: Vec<u8>, value: i64) -> Vec<u8> {
     out
 }
 
-fn push_u16_be(mut out: Vec<u8>, value: i64) -> Vec<u8> {
+fn push_u16_be(out: Vec<u8>, value: i64) -> Vec<u8> {
+    let mut out = out
     out.push(((value >> 8) & 0xff) as u8)
     out.push((value & 0xff) as u8)
     out

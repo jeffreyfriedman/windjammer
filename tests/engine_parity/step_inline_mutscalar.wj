@@ -1,7 +1,7 @@
 // Step calls whose callee writes its scalar parameters (an inferred `&mut`). A local passed as the argument is the
 // caller's place: the walker writes through to it, and the caller reads it after each call. A literal or an
 // expression argument is a value: the callee's writes to it stay its own.
-fn bump(v: Vec<int>, c: int, step: int) {
+fn bump(edit v: Vec<int>, edit c: int, edit step: int) {
     let mut i = 0
     while i < v.len() {
         v[i] += c
@@ -21,16 +21,19 @@ fn main() {
     let mut s: int = 0
     while s < 25 {
         c += 2 + s
-        bump(v, c, 3)
+        let mut arg3 = 3
+        bump(edit v, edit c, edit arg3)
         c = c * 3 % 1000
-        bump(v, t, s % 5 + 1)
+        let mut arg2 = s % 5 + 1
+        bump(edit v, edit t, edit arg2)
         s += 1
     }
     println("${c} ${t} ${v[0]} ${v[1]} ${v[2]}")
     let mut u = 0
     let mut r: int = 0
     while r < 10 {
-        bump(v, u, 2)
+        let mut arg1 = 2
+        bump(edit v, edit u, edit arg1)
         r += 1
     }
     println("${u} ${v[0]} ${v[1]} ${v[2]}")

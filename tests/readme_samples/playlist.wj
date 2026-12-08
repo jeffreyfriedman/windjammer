@@ -3,7 +3,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -17,8 +17,8 @@ fn describe(list: Playlist) -> string {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
-    add_song(list, "Hey Jude")
+    add_song(edit list, "Africa")
+    add_song(edit list, "Hey Jude")
     println(describe(list))
     println("${count(list)} songs")
 }

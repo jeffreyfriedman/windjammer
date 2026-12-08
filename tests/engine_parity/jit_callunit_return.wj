@@ -1,10 +1,10 @@
 // A step call whose callee returns early and calls another function (a call inside the callee is not inlined): with
 // WJ_JIT_INLINE_STEP the step loop calls it natively (jit/rt.rs::call_unit) and continues after the call.
-fn lower(v: Vec<int>) {
+fn lower(edit v: Vec<int>) {
     v[1] -= 7
 }
 
-fn tick(v: Vec<int>, k: int) {
+fn tick(edit v: Vec<int>, k: int) {
     let mut i = 0
     while i < v.len() {
         v[i] += k
@@ -13,7 +13,7 @@ fn tick(v: Vec<int>, k: int) {
     if k % 4 == 1 {
         return
     }
-    lower(v)
+    lower(edit v)
 }
 
 fn main() {
@@ -24,7 +24,7 @@ fn main() {
     let mut s = 0
     let mut acc = 0
     while s < 40 {
-        tick(v, s)
+        tick(edit v, s)
         acc += v[1]
         s += 1
     }

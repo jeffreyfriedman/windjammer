@@ -18,7 +18,7 @@ fn show(v: Vec<i64>) -> string {
     out
 }
 
-fn push_four(v: Vec<i64>) {
+fn push_four(edit v: Vec<i64>) {
     v.push(4)
 }
 
@@ -38,6 +38,6 @@ fn main() {
     println("{} {}", grid[0][0], grid[0][1])
     println("{} {}", copy[1][0], copy[0][1])
     let mut d = vec![0]
-    push_four(d)
+    push_four(edit d)
     println("{}", show(d.clone()))
 }

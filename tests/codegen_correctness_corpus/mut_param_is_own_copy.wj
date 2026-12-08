@@ -7,20 +7,21 @@ struct S {
     tag: string,
 }
 
-fn bump_copy(mut s: S) -> int {
+fn bump_copy(s: S) -> int {
+    let mut s = s
     s.n += 1
     s.tag = "copy"
     s.n
 }
 
-fn bump_shared(s: S) {
+fn bump_shared(edit s: S) {
     s.n += 10
 }
 
 fn main() {
     let mut s = S { n: 0, tag: "orig" }
     let c = bump_copy(s)
-    bump_shared(s)
+    bump_shared(edit s)
     println("${c} ${s.n} ${s.tag}")
     let last = bump_copy(s)
     println("${last}")

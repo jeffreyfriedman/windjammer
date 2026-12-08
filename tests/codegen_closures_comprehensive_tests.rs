@@ -222,7 +222,8 @@ pub fn use_closure() -> i32 {
 #[cfg_attr(tarpaulin, ignore)]
 fn test_closure_sort_by() {
     let code = r#"
-pub fn sort_descending(mut items: Vec<i32>) {
+pub fn sort_descending(items: Vec<i32>) {
+    let mut items = items
     items.sort_by(|a, b| b.cmp(a))
 }
 "#;

@@ -75,13 +75,13 @@ pub struct DenseCsr {
     pub in_neighbors: Vec<u32>,
 }
 
-pub fn take_in_offsets(csr: DenseCsr) -> Vec<u32> {
+pub fn take_in_offsets(edit csr: DenseCsr) -> Vec<u32> {
     let v = csr.in_offsets
     csr.in_offsets = Vec::new()
     v
 }
 
-pub fn take_in_edges(csr: DenseCsr) -> (Vec<u32>, Vec<u32>) {
+pub fn take_in_edges(edit csr: DenseCsr) -> (Vec<u32>, Vec<u32>) {
     let off = csr.in_offsets
     csr.in_offsets = Vec::new()
     let nei = csr.in_neighbors
@@ -89,7 +89,7 @@ pub fn take_in_edges(csr: DenseCsr) -> (Vec<u32>, Vec<u32>) {
     (off, nei)
 }
 
-pub fn restore_in_edges(csr: DenseCsr, off: Vec<u32>, nei: Vec<u32>) {
+pub fn restore_in_edges(edit csr: DenseCsr, off: Vec<u32>, nei: Vec<u32>) {
     csr.in_offsets = off
     csr.in_neighbors = nei
 }
@@ -99,9 +99,9 @@ fn main() {
         in_offsets: Vec::new(),
         in_neighbors: Vec::new(),
     }
-    let _ = take_in_offsets(csr)
-    let pair = take_in_edges(csr)
-    restore_in_edges(csr, pair.0, pair.1)
+    let _ = take_in_offsets(edit csr)
+    let pair = take_in_edges(edit csr)
+    restore_in_edges(edit csr, pair.0, pair.1)
 }
 "#;
 

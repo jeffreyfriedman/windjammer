@@ -128,7 +128,7 @@ impl Enemy {
 }
 
 // --- Combat system ---
-fn do_combat_round(player: Player, enemy: Enemy, round: int) -> bool {
+fn do_combat_round(edit player: Player, edit enemy: Enemy, round: int) -> bool {
     println("[game] --- Round ${round} ---")
 
     // Player attacks enemy
@@ -173,7 +173,7 @@ fn main() {
     let max_rounds = 5
 
     while round <= max_rounds && enemy_idx < enemies.len() {
-        let defeated = do_combat_round(player, enemies[enemy_idx], round)
+        let defeated = do_combat_round(edit player, edit enemies[enemy_idx], round)
         if defeated {
             enemy_idx += 1
         }

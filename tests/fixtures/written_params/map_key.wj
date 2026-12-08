@@ -1,13 +1,13 @@
 use std::collections::HashMap
-fn f(n: int, m: HashMap<int, int>) -> bool {
+fn f(edit n: int, m: HashMap<int, int>) -> bool {
     n += 1
     m.contains_key(n)
 }
-fn g(s: string, m: HashMap<string, int>) -> int {
+fn g(edit s: string, m: HashMap<string, int>) -> int {
     s = s + "!"
     match m.get(s) { Some(v) => *v, None => 0 }
 }
-fn k(s: string, m: HashMap<string, int>) {
+fn k(edit s: string, edit m: HashMap<string, int>) {
     s.push_str("!")
     m.remove(s)
 }
@@ -15,12 +15,12 @@ fn main() {
     let mut m: HashMap<int, int> = HashMap::new()
     m.insert(2, 5)
     let mut n = 1
-    println("${f(n, m)} ${n}")
+    println("${f(edit n, m)} ${n}")
     let mut w: HashMap<string, int> = HashMap::new()
     w.insert("a!", 4)
     let mut s = "a"
-    let r = g(s, w)
+    let r = g(edit s, w)
     println("${r} ${s}")
-    k(s, w)
+    k(edit s, edit w)
     println("${s} ${w.len()}")
 }

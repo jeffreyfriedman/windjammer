@@ -63,14 +63,14 @@ fn test_fn_read() {
 }
 
 // --- Test: Function mutates parameter ---
-fn add_item(items: Vec<int>, item: int) {
+fn add_item(edit items: Vec<int>, item: int) {
     items.push(item)
 }
 
 fn test_fn_push() {
     let mut items = [10, 20]
     println("[mut_fn_push] items before: len=${items.len()}")
-    add_item(items, 30)
+    add_item(edit items, 30)
     println("[mut_fn_push] items after: len=${items.len()}")
     println("[mut_fn_push] last item: ${items[2]}")
 }

@@ -19,7 +19,8 @@ pub fn send_int_range_with_sentinel(n: int) -> Receiver<int> {
 }
 
 /// Drain until sentinel `< 0`. Returns (count, sum) with local ints (no Mutex).
-pub fn drain_int_until_sentinel(mut rx: Receiver<int>) -> (int, int) {
+pub fn drain_int_until_sentinel(rx: Receiver<int>) -> (int, int) {
+    let mut rx = rx
     let mut count: int = 0
     let mut sum: int = 0
     while true {

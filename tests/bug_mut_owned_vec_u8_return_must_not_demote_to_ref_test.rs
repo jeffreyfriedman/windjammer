@@ -27,7 +27,8 @@ use std::process::Command;
 use tempfile::TempDir;
 
 const SOURCE: &str = r#"
-fn append_bytes(mut out: Vec<u8>, extra: Vec<u8>) -> Vec<u8> {
+fn append_bytes(out: Vec<u8>, extra: Vec<u8>) -> Vec<u8> {
+    let mut out = out
     for byte in extra {
         out.push(byte)
     }

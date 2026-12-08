@@ -21,7 +21,7 @@ fn energy(xs: Vec<f64>, ys: Vec<f64>, zs: Vec<f64>, vxs: Vec<f64>, vys: Vec<f64>
     e
 }
 
-fn advance(xs: Vec<f64>, ys: Vec<f64>, zs: Vec<f64>, vxs: Vec<f64>, vys: Vec<f64>, vzs: Vec<f64>, ms: Vec<f64>, dt: f64) {
+fn advance(edit xs: Vec<f64>, edit ys: Vec<f64>, edit zs: Vec<f64>, edit vxs: Vec<f64>, edit vys: Vec<f64>, edit vzs: Vec<f64>, ms: Vec<f64>, dt: f64) {
     let n = xs.len()
     let mut i = 0
     while i < n {
@@ -100,7 +100,7 @@ fn main() {
     let before = energy(xs, ys, zs, vxs, vys, vzs, ms)
     let mut step = 0
     while step < 200000 {
-        advance(xs, ys, zs, vxs, vys, vzs, ms, 0.01)
+        advance(edit xs, edit ys, edit zs, edit vxs, edit vys, edit vzs, ms, 0.01)
         step += 1
     }
     let after = energy(xs, ys, zs, vxs, vys, vzs, ms)

@@ -1,11 +1,11 @@
 use crate::dep
 
-fn relay(items: Vec<int>) {
-    dep::fill(items)
+fn relay(edit items: Vec<int>) {
+    dep::fill(edit items)
 }
 
 fn main() {
-    let v: Vec<int> = Vec::new()
-    relay(v)
+    let mut v: Vec<int> = Vec::new()
+    relay(edit v)
     println("${v.len()}")
 }

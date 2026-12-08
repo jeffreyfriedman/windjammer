@@ -1,6 +1,6 @@
 // The deferral changes when a function's loops are compiled, not where a failure is reported: an index out of
 // bounds in the 400th call (after the unit took over from the closures) panics with the walker's message and exit.
-fn pass(xs: Vec<int>, calls: Vec<int>) {
+fn pass(edit xs: Vec<int>, edit calls: Vec<int>) {
     let c = calls[0]
     let mut i = 0
     while i < xs.len() {
@@ -20,7 +20,7 @@ fn main() {
     let mut calls: Vec<int> = [0]
     let mut k = 0
     while k < 500 {
-        pass(xs, calls)
+        pass(edit xs, edit calls)
         k += 1
     }
     println("${xs[0]} ${xs[2]} ${calls[0]}")

@@ -1,8 +1,8 @@
-fn f(s: string) {
+fn f(edit s: string) {
     s = s + "!"
 }
 fn main() {
     let mut b = "a"
-    f(b)
+    f(edit b)
     println("${b}")
 }

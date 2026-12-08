@@ -44,7 +44,7 @@ impl World {
     }
 }
 
-fn integrate(v: Vec<E>, dt: f32) {
+fn integrate(edit v: Vec<E>, dt: f32) {
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y = p.pos.y + p.vel.y * dt
@@ -52,7 +52,7 @@ fn integrate(v: Vec<E>, dt: f32) {
     }
 }
 
-fn reset(v: Vec<E>) {
+fn reset(edit v: Vec<E>) {
     for p in mut v {
         if p.hits > 10 {
             p = E { pos: V2 { x: 9.0, y: 9.0 }, vel: p.vel, hits: p.hits }
@@ -60,7 +60,7 @@ fn reset(v: Vec<E>) {
     }
 }
 
-fn double(xs: Vec<int>) {
+fn double(edit xs: Vec<int>) {
     for x in mut xs {
         x *= 2
     }
@@ -68,12 +68,12 @@ fn double(xs: Vec<int>) {
 
 fn main() {
     let mut es = [E { pos: V2 { x: 0.0, y: 0.0 }, vel: V2 { x: 1.0, y: 2.0 }, hits: 0 }, E { pos: V2 { x: 1.0, y: 1.0 }, vel: V2 { x: -1.0, y: 0.5 }, hits: 3 }]
-    integrate(es, 0.5)
+    integrate(edit es, 0.5)
     for e in es {
         println("${e.pos.x} ${e.pos.y} ${e.hits}")
     }
     let mut ns = [1, 2, 3, 4]
-    double(ns)
+    double(edit ns)
     let mut total = 0
     for x in mut ns {
         if x == 4 {
@@ -92,7 +92,7 @@ fn main() {
     println("${ns[0]}")
     let mut w = World { es: es }
     w.step()
-    reset(w.es)
+    reset(edit w.es)
     println("${w.es[0].pos.x} ${w.es[0].hits} ${w.es[1].pos.x} ${w.es[1].hits}")
 }
 "#;

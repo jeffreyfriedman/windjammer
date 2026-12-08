@@ -7,7 +7,7 @@ rules and moves the bookkeeping into the compiler. You write values and function
 parameter, whether to move, borrow or borrow mutably, and writes the answer into the Rust it generates.
 
 Here is a playlist with one function that changes it and two that only read it. The Windjammer source carries no `&`, no
-`&mut`, no lifetime and no `.clone()`:
+lifetime and no `.clone()`; the one function that changes the playlist says so with `edit`:
 
 ```wj
 // expect: Road trip: Africa, Hey Jude
@@ -17,7 +17,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -31,8 +31,8 @@ fn describe(list: Playlist) -> string {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
-    add_song(list, "Hey Jude")
+    add_song(edit list, "Africa")
+    add_song(edit list, "Hey Jude")
     println(describe(list))
     println("${count(list)} songs")
 }

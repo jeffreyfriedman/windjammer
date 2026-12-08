@@ -42,7 +42,7 @@ pub fn task_list(store: TaskStore, user: User, project_id: int, query: string) -
     from_json(200, json.to_string(store.tasks_of(project_id, filter_from_query(query))))
 }
 
-pub fn task_create(store: TaskStore, user: User, project_id: int, body: string) -> Reply {
+pub fn task_create(edit store: TaskStore, user: User, project_id: int, body: string) -> Reply {
     if store.project(project_id).is_none() {
         return error_reply(404, "project not found")
     }
@@ -77,7 +77,7 @@ pub fn task_show(store: TaskStore, user: User, task_id: int) -> Reply {
     from_json(200, json.to_string(task))
 }
 
-pub fn task_update(store: TaskStore, user: User, task_id: int, body: string) -> Reply {
+pub fn task_update(edit store: TaskStore, user: User, task_id: int, body: string) -> Reply {
     let task = match store.task(task_id) {
         Some(t) => t,
         None => return error_reply(404, "task not found"),
@@ -116,7 +116,7 @@ pub fn task_update(store: TaskStore, user: User, task_id: int, body: string) -> 
     }
 }
 
-pub fn task_remove(store: TaskStore, user: User, task_id: int) -> Reply {
+pub fn task_remove(edit store: TaskStore, user: User, task_id: int) -> Reply {
     let task = match store.task(task_id) {
         Some(t) => t,
         None => return error_reply(404, "task not found"),
@@ -128,7 +128,7 @@ pub fn task_remove(store: TaskStore, user: User, task_id: int) -> Reply {
     no_content()
 }
 
-pub fn task_assign(store: TaskStore, user: User, task_id: int, body: string) -> Reply {
+pub fn task_assign(edit store: TaskStore, user: User, task_id: int, body: string) -> Reply {
     let task = match store.task(task_id) {
         Some(t) => t,
         None => return error_reply(404, "task not found"),

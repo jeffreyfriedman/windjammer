@@ -386,7 +386,8 @@ fn setup() -> TestDatabase {
     TestDatabase::new()
 }
 
-fn teardown(mut db: TestDatabase) {
+fn teardown(db: TestDatabase) {
+    let mut db = db
     db.disconnect();
 }
 
@@ -857,7 +858,7 @@ fn decrement_counter(count: int) -> int {
 
 // Example 57: @test(setup, teardown) decorator
 @test(setup = create_test_db, teardown = cleanup_test_db)
-fn test_database_operations(db: TestDatabase) {
+fn test_database_operations(edit db: TestDatabase) {
     assert(db.is_connected());
     db.insert("user1");
     assert_eq(db.count(), 1);

@@ -1,11 +1,12 @@
-fn g(x: int) { x += 10 }
-fn f(y: int) {
+fn g(edit x: int) { x += 10 }
+fn f(edit y: int) {
     y = y * 2
-    g(y + 1)
+    let mut arg1 = y + 1
+    g(edit arg1)
 }
 fn main() {
     let mut b = 2
-    f(b)
-    f(b)
+    f(edit b)
+    f(edit b)
     println("${b}")
 }
