@@ -5,6 +5,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src="$here/../src"
 [ "$1" = phase1-build ] || { echo "fake execute.sh: only phase1-build"; exit 2; }
+[ ! -e "$SCRATCH/fail" ] || { echo "fake execute.sh: forced failure"; exit 3; }
 m="$SCRATCH/windjammer.git"
 rm -rf "$m"
 git clone -q --mirror "$src" "$m"
