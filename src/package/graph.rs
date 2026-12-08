@@ -206,6 +206,15 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
         }
     }
     write_export_attributes(&bare)?;
+    // The key is a 64-bit hash: never share or poison another dependency's bare repository.
+    let origin = git(&["--git-dir", &bare_s, "config", "--get", "remote.origin.url"], None).unwrap_or_default();
+    let same_local = || match (std::fs::canonicalize(&origin), std::fs::canonicalize(url)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if origin != url && !same_local() {
+        return Err(format!("the cached repository {} belongs to `{origin}`, not `{url}` (cache key collision or edited cache); remove it from .wj-cache/git to re-clone", bare.display()));
+    }
     let gd = |args: &[&str]| -> Result<String, String> {
         let mut v = vec!["--git-dir", bare_s.as_str()];
         v.extend(protocol_flags(allow_local));
@@ -213,14 +222,26 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
         git(&v, None)
     };
     let commit_of = |r: &str| gd(&["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{r}^{{commit}}")]);
-    let have = |r: &str| gd(&["cat-file", "-e", "--end-of-options", &format!("{r}^{{commit}}")]).is_ok();
+    // Objects only: `--disambiguate` lists object names that start with the rev and never looks at refs, so a branch
+    // or tag named like the rev cannot win. Exactly one commit must match.
+    let commit_by_id = |r: &str| -> Result<String, String> {
+        let r = r.to_ascii_lowercase();
+        let listed = gd(&["rev-parse", &format!("--disambiguate={r}")]).unwrap_or_default();
+        let commits: Vec<&str> = listed.lines().filter(|o| gd(&["cat-file", "-t", "--end-of-options", o]).is_ok_and(|t| t == "commit")).collect();
+        match commits.as_slice() {
+            [one] => Ok(one.to_string()),
+            [] => Err(format!("revision `{r}` was not found in {url}")),
+            _ => Err(format!("revision `{r}` is ambiguous: it starts more than one commit; use more digits")),
+        }
+    };
+    let have = |r: &str| commit_by_id(r).is_ok();
     let refresh = || gd(&["fetch", "--quiet", "origin", "+refs/heads/*:refs/heads/*"]);
     let full = match rev {
         Some(r) => {
             if !have(r) {
                 refresh()?;
             }
-            commit_of(r).map_err(|_| format!("revision `{r}` was not found in {url}"))?
+            commit_by_id(r)?
         }
         None => {
             refresh().ok();
@@ -294,7 +315,27 @@ fn refuse_escaping_symlinks(tree: &Path) -> Result<(), String> {
         }
         Ok(())
     }
-    walk(tree, tree, 0)
+    walk(tree, tree, 0)?;
+    // Chains of links defeat the lexical check (`a -> .` then `d -> a/a/../..`): resolve every link for real.
+    let canon = std::fs::canonicalize(tree).map_err(|e| e.to_string())?;
+    fn real(base: &Path, canon: &Path, dir: &Path) -> Result<(), String> {
+        for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+            let p = e.path();
+            let ft = e.file_type().map_err(|e| e.to_string())?;
+            if ft.is_symlink() {
+                let rel = p.strip_prefix(base).unwrap_or(&p).to_path_buf();
+                match std::fs::canonicalize(&p) {
+                    Ok(c) if c.starts_with(canon) => {}
+                    Ok(c) => return Err(format!("the dependency contains a symlink `{}` that resolves to `{}`, which leaves the source tree; refusing it", rel.display(), c.display())),
+                    Err(_) => return Err(format!("the dependency contains a symlink `{}` that does not resolve inside the source tree (dangling or looping); refusing it", rel.display())),
+                }
+            } else if ft.is_dir() {
+                real(base, canon, &p)?;
+            }
+        }
+        Ok(())
+    }
+    real(tree, &canon, tree)
 }
 
 /// A warning when the project sits in a git work tree that does not ignore `.wj-cache` (the bare repo would be

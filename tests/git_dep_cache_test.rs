@@ -341,7 +341,7 @@ fn git_dep_short_rev_never_builds_a_branch_named_like_it() {
     std::fs::remove_file(r.join("app/wj.lock")).unwrap();
     std::fs::remove_dir_all(r.join("app/.wj-cache")).unwrap();
     match resolve(&r.join("app")) {
-        Err(e) => assert!(e.contains("does not start with"), "{e}"),
+        Err(e) => panic!("objects only: the branch must not matter, got {e}"),
         Ok(n) => assert_eq!(n[0].rev.as_deref(), Some(a.as_str()), "built B"),
     }
 }
@@ -440,3 +440,38 @@ fn remote_url_classification() {
     assert!(!windjammer::package::graph::is_remote_url("file:///x") && !windjammer::package::graph::is_remote_url("/x") && !windjammer::package::graph::is_remote_url("../x") && !windjammer::package::graph::is_remote_url("ext::sh") && !windjammer::package::graph::is_remote_url("C:\\x") && !windjammer::package::graph::is_remote_url("http://h/r"));
 }
 
+
+#[cfg(unix)]
+#[test]
+fn git_dep_symlink_chains_cannot_leave_the_tree() {
+    if !have_git() {
+        return;
+    }
+    for links in [&[("a", "."), ("d", "a/a/../..")][..], &[("a", "."), ("e", "a/a/a/../../../x")][..]] {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        setup(r);
+        for (n, t) in links {
+            std::os::unix::fs::symlink(t, r.join("lib").join(n)).unwrap();
+        }
+        git(&r.join("lib"), &["add", "-A"]);
+        git(&r.join("lib"), &["commit", "-qm", "chain"]);
+        let err = resolve(&r.join("app")).expect_err("a link chain that resolves outside the tree must be refused");
+        assert!(err.contains("symlink") && err.contains("source tree"), "{links:?}: {err}");
+    }
+}
+
+#[test]
+fn git_dep_cache_reuse_checks_the_origin_url() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    setup(r);
+    let n = resolve(&r.join("app")).unwrap();
+    let bare = n[0].git_dir.clone().unwrap();
+    git(&bare, &["config", "remote.origin.url", "file:///somewhere/else"]);
+    let err = resolve(&r.join("app")).expect_err("a bare repo of another origin must not be reused");
+    assert!(err.contains("belongs to"), "{err}");
+}
