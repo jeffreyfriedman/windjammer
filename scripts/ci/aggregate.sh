@@ -42,6 +42,7 @@ jq -n --slurpfile m "$matrix" --slurpfile s "$tmp/shards.json" --slurpfile k "$t
      + [ $shards[] | select(.tested_sha != $sha) | {c: 11, t: "shard \(key) tested_sha \(.tested_sha) != \($sha)"} ]
      + [ $shards[] | select(.kind == "mutants" and ((.mutants_tested // 0) == 0)) | {c: 12, t: "shard \(key) tested 0 mutants"} ]
      + [ $shards[] | select(.kind != "mutants" and ((.ran.ok // 0) + (.ran.failed // 0)) == 0) | {c: 12, t: "shard \(key) ran 0 tests"} ]
+     + [ $shards[] | select(.kind != "mutants" and ((.ran.passed_lines // -1) != (.ran.ok // 0))) | {c: 12, t: "shard \(key) passed_lines \(.ran.passed_lines // "missing") != ok \(.ran.ok // 0) (a lost or doubled result line)"} ]
      + [ $shards[] | select((.problems // []) | length > 0) | {c: 12, t: "shard \(key) reports: \(.problems | join("; "))"} ]
      + [ $shards | group_by(.os)[] | select(.[0].kind == "suite")
          | . as $o | .[0].os as $os
