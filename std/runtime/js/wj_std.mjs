@@ -196,7 +196,6 @@ export const $std_fs_is_dir = (p) => { capsFs("fs.read", p); try { return needFs
 
 // ---- time ---------------------------------------------------------------------------------
 export const $std_time_now_millis = () => BigInt(Date.now());
-export const $std_time_timestamp = () => BigInt(Math.floor(Date.now() / 1000));
 export const $std_time_now_unix = () => BigInt(Math.floor(Date.now() / 1000));
 export const $std_time_sleep_millis = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(ms));
