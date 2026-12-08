@@ -96,9 +96,9 @@ there would lose the callee's write (inline-exit.md condition 2), so C2 does not
 
 | commit | content | gates and mutants landing with it |
 |---|---|---|
-| C0 | no `src/` change: commit the `nbody`, `nbodyf32`, `ret` and `mutscalar` probe programs (`ret` and `mutscalar` are named in inline-exit.md; I found no probe files) and record the base numbers | section 5 base. Stage 1's +3% Ir bar has no recorded result (commit `f709abd71` and inline-exit.md section 8 give kept-store counts only); C0 measures it |
-| C1 | callee path, parameter table, nested-scope rule. Nothing consumes them | **No behaviour change:** per-program list over the interpreter corpus, switch on and off, equal to the parent byte for byte on stdout, stderr and status, today's errors included. **Table checked before use:** `WJ_JIT_SHADOW_CHECK` also writes each parameter's value at the exit and compares it with what the table would build (counter `paramcheck`, non-zero on every program of section 1). Mutants killed by that check, on the matrix program: `inlstructfield`, `inlwidth`, `inlf32as64`; by the nested-frame assertion: `inlpurepath` (test below) |
-| C2 | ticket and resume, **only for calls with no scalar place parameter**. Calls with one keep today's behaviour exactly | every program of section 1 at parity; the loud-failure tests flip. `step_inline_mutscalar_trap` stays at parity, and new `step_inline_place_poison.wj` (place parameter, store, exit) still gets the loud error with `inlresume 0`. The `inldirty` row moves to that program. `corpus_parity` (`tests/interpreter_engine_parity_test.rs`) gains the switch-on axis, with `step_inline_place_poison.wj` as its only expected-error entry. All mutants of section 4 except the place ones |
+| C0 | no `src/` change: commit the `nbody`, `nbodyf32`, `ret` and `mutscalar` probe programs and `measure.wj` in `bench/interp/probes/` (`ret` and `mutscalar` rebuilt from their definitions in `interp-step3-resume.md` at commit `af6eeb2dc`), and record the base in `base.tsv` | section 5 base. Stage 1's +3% Ir bar has no recorded result (commit `f709abd71` and inline-exit.md section 8 give kept-store counts only); C0 measures it: `bench/interp/probes/stage1-ir.tsv`, every row under the bar |
+| C1 | callee path, parameter table, nested-scope rule. Nothing consumes them | **No behavior change:** per-program list over the interpreter corpus, switch on and off, equal to the parent byte for byte on stdout, stderr and status, today's errors included. **Table checked before use:** `WJ_JIT_SHADOW_CHECK` also writes each parameter's value at the exit and compares it with what the table would build (counter `paramcheck`, non-zero on every program of section 1). Mutants killed by that check, on the matrix program: `inlstructfield`, `inlwidth`, `inlf32as64`; by the nested-frame assertion: `inlpurepath` (test below) |
+| C2 | ticket and resume, **only for calls with no scalar place parameter**. Calls with one keep today's behavior exactly | every program of section 1 at parity; the loud-failure tests flip. `step_inline_mutscalar_trap` stays at parity, and new `step_inline_place_poison.wj` (place parameter, store, exit) still gets the loud error with `inlresume 0`. The `inldirty` row moves to that program. `corpus_parity` (`tests/interpreter_engine_parity_test.rs`) gains the switch-on axis, with `step_inline_place_poison.wj` as its only expected-error entry. All mutants of section 4 except the place ones |
 | C3 | scalar places aliased, copy-in/copy-out removed, the C2 exclusion lifted | `step_inline_place_poison.wj` flips to parity and its expected-error entry in `corpus_parity` is deleted; `inlplacenone`, `inlplacetwice`; retire `inlnocopyout`, `inlparamalias`; the `mutscalar` probe bar |
 | C4 | remove `dirty`, `note_commit`, `poison_if` | retire `inldirty`; update `STEP_MUTANTS` in `tests/interpreter_jit_inline_step_test.rs` (about line 415); rewrite `inline-step.md` sections 2 and 4 |
 
@@ -110,7 +110,7 @@ stage changes only the interpreter. On every path through a resume:
 - stdout, stderr and exit status, including panic message, location, backtrace and the failing frame's printed locals,
   also a local that is never read again (`step_inline_shadow_trap_locals`: `q` is never read and the walker prints it);
 - each store, push and print happens once, in walker order; argument expressions are evaluated once;
-- every integer keeps its declared width and overflow behaviour; `f64` keeps its bits; `f32` (held as `f64` bits in
+- every integer keeps its declared width and overflow behavior; `f64` keeps its bits; `f32` (held as `f64` bits in
   machine code) comes back as `f32` with the same value. For NaN the claim covers quiet NaNs only: the trip through
   `f64` may quiet a signalling NaN;
 - a mutated parameter is the caller's place: the caller sees each write, once;
@@ -198,9 +198,18 @@ walker's error. `stepinlnoroom` stays.
 
 ## 5. Performance budget
 
-Bars are ratios to the parent commit of each build commit. **Every cell applies separately at 1x, 10x and 100x**
-(`bench/interp/scaling/sizes.toml`). Ir is callgrind's total for the run. Time is steady time, median of 3,
-interleaved with the base; for a base under 100 ms the time bar is +5 ms instead.
+Bars are ratios to the parent commit of each build commit, at the sizes of `bench/interp/scaling/sizes.toml`.
+**Ir cells apply separately at 1x and 10x; time cells apply separately at 1x, 10x and 100x.** Ir is callgrind's total
+for the run (100x is too slow under callgrind). Time is steady time, median of 3, interleaved with the base; for a
+base under 100 ms the time bar is +5 ms instead.
+
+Superlinear check, per kernel and switch setting: let `r` be `work` at 100x divided by `work` at 10x (3 to 10,
+depending on the kernel). If time at 100x is more than 1.2 x `r` times the time at 10x, flag it and take the 100x Ir
+for that kernel.
+
+`wj run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- <parent wj> <new wj>`, from the repository
+root, runs these cells, fails on one over its bar and prints the flag.
+The cells measured at C0's base are in `bench/interp/probes/kernels-base.tsv`.
 
 | kernel | Ir, switch off | time, switch off | Ir, switch on | time, switch on |
 |---|---|---|---|---|
@@ -216,11 +225,22 @@ interleaved with the base; for a base under 100 ms the time bar is +5 ms instead
 | strings | 1.005 | 1.05 | 1.005 | 1.05 |
 | structs | 1.005 | 1.05 | 1.005 | 1.05 |
 
-The probes of inline-exit.md section 6 keep their absolute bars in Ir per step, switch on, with `stepinline` 1:
-nbody 1,977, nbodyf32 916, `ret` 1,972, `mutscalar` 1,978. If C0 finds the base more than 1% from that table's "on
-today" column, I report it before going on. `mutscalar` is the bar for C3: aliasing changes the caller loop's hoisting
-facts. Over it, the fallback is inline-exit.md condition 2's substitution (keep copy-in/copy-out and store the
-parameter into the caller's spill entry at the exit).
+The four probes also have absolute bars in Ir per step, with the switch off and on: the `bar` column of
+`bench/interp/probes/base.tsv`, which is 1.03 x the base measured there. They replace the bars of inline-exit.md
+section 6, whose base is out of date. `bench/interp/probes/measure.wj -- <wj>` (run the same way) fails when a probe is over its bar, when
+`stepinline` differs from the switch, or when the output differs between switch off and on. Run it on every build
+commit.
+
+The method is part of the gate, because without it the numbers move by more than the 3% margin:
+- every measured run gets a fresh copy of the program (`wj` caches a run by path);
+- runs start in a temp directory (inside a compiler checkout, a `wj` built from other sources hashes them again when
+  its cached verdict is over 60 s old);
+- `measure.wj -- <wj> record` measures twice and fails, writing no rows, unless the two passes agree within 0.5%.
+
+`mutscalar` is the bar for C3, because aliasing changes the caller loop's hoisting facts. C3 is only expected to stay
+under the bar, not to improve it: in the base, `mutscalar` already costs about what `nbody` does. Over the bar, the
+fallback is inline-exit.md condition 2's substitution (keep copy-in/copy-out and store the parameter into the
+caller's spill entry at the exit).
 
 The risk to the switch-off columns is the ticket test in `Site::call`, which every closure call runs. If a call-heavy
 kernel exceeds its bar, the test is installed only in the call closures of statements a step loop recorded. That
