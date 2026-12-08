@@ -4,24 +4,50 @@ last_verified: 3acf96f1a
 ---
 # Stage 3: resume inside an inlined step call (build plan on current trunk)
 
-> **Proposal: design only, nothing built.** The mechanism is the approved resume ticket of
-> [inline-exit.md](inline-exit.md) (sections 3 and 4). This note says what is left on `3acf96f1a`, what must stay
-> exact, how it is proved and what it may cost. "Stage 3" is the step-loop plan's name, used by the error message; it
-> covers stages 2 to 5 of inline-exit.md section 7.
+> **Proposal: not implemented.** Design only; the mechanism is the approved resume ticket of
+> [inline-exit.md](inline-exit.md) (sections 3 and 4). "Stage 3" is the step-loop plan's name, used by the error
+> message; it covers stages 2 to 5 of inline-exit.md section 7.
 
 ## 1. Problem
 
 With `WJ_JIT_INLINE_STEP=1`, an exit inside an inlined call can only resume at the call statement. Once the callee has
 stored, running the call again would repeat the store, so the run stops with `internal: ... machine code left an
-inlined call after it changed state`. 13 corpus programs stop this way, so the step inline cannot be the default. It
-is worth having: nbody goes from 5.9x node to 1.08x and nbodyf32 from 2.6x to 1.24x (100x, steady time, `39cea1059`).
+inlined call after it changed state`. Some programs in `tests/engine_parity/` stop this way, so the step inline cannot
+be the default. What the inline is worth in instructions is the table in inline-exit.md section 6.
 
-| the walker | programs (`tests/engine_parity/`) | count |
-|---|---|---|
-| panics: the exit is a real trap after a store | `step_inline_trap_after`, `jit_fnunit_trap_glue`, `jit_fnunit_trap_loop2`, `jit_fnunit_trap_oob`, `jit_loop_defer_trap`, `step_inline_shadow_trap_locals` | 6 |
-| finishes: the exit is a helper handing back to the closures | `jit_fnunit_alias`, `jit_hoist_scalar_store`, `step_inline_shadow_loop`, `step_inline_shadow_passb`, `step_inline_shadow_reach`, `step_inline_shadow_stale`, `step_inline_shadow_two_live` | 7 |
+### The programs that stop
 
-The ticket is expected to fix all 13, since both kinds are one mechanism. That is a claim until gate 1 shows it.
+Measured with a release build whose `src/` is `39cea1059` (`src/interpreter/` is identical at `3acf96f1a`). Each stops
+with the error at **both** default and eager hotness (`WJ_JIT_LOOP_HOT=0`), with one exit inside the call
+(`calleeexit 1`). They are the ones found by running the interpreter corpus (`tests/engine_parity`,
+`tests/f32_parity`, `tests/drift_corpus`, `tests/conformance`, `bench/interp`) with the switch on.
+
+Exit sites: for a panic, the walker's location. For a program that finishes, the debug output does not name the exit
+of an inlined call, so the line is the failed check of the same body's function unit with the switch off, at eager
+hotness. Kinds: **trap** is a checked operation; **deopt** is a fallible helper handing back to the closures.
+
+| program | walker | exit: line, kind | committed before the exit | live callee state (no `for` counter or struct `let` in any) | what makes it exact |
+|---|---|---|---|---|---|
+| `step_inline_trap_after` | panic | 9, trap (divide) | the `v[i] += 1` loop | `v` mutated handle, `k` by value; `i` | ticket and path |
+| `jit_fnunit_trap_glue` | panic | 10, trap (divide) | the first loop's stores | `xs`, `calls` mutated handles; `c`, `i` | ticket and path |
+| `jit_fnunit_trap_loop2` | panic | 14, trap (divide) | first loop, `xs[0] =`, earlier second-loop turns | same handles; `c`, `i`, `z`, `j` | path into the second loop |
+| `jit_fnunit_trap_oob` | panic | 14, trap (bounds) | as above | same handles; `c`, `i`, `z`, `j` | path into the second loop |
+| `jit_loop_defer_trap` | panic | 12, trap (bounds) | first loop, earlier second-loop turns | same handles; `c`, `i`, `j` | path into the second loop |
+| `step_inline_shadow_trap_locals` | panic | 11, trap (divide) | the `xs[0] =` store | `xs` handle, `k`, `t` by value; `base`, `q`, `r` | parameter table; shadow stores (the locals are printed) |
+| `jit_fnunit_alias` | finishes | 16, deopt | `b.push` (`a` and `b` are one vector) | `a`, `b` mutated handles; `i` | both parameters are `Ref`s to one cell |
+| `jit_hoist_scalar_store` | finishes | 28, deopt (inline-exit.md named line 27 at `3383f7a8d`) | `cs[i].a +=`, `w[j] =`, `bytes[j] =` of the iteration | `cs`, `w`, `bytes`, `fw` mutated handles; `i`, `j` | path into the nested loop |
+| `step_inline_shadow_loop` | finishes | 11, deopt | `xs.push` | `xs` handle, `n` by value; `acc`, `j` | parameter table; shadow stores |
+| `step_inline_shadow_passb` | finishes | 25, deopt | the row loop's stores, `xs.push` | `bs`, `xs` handles, `s` by value; `v`, `n`, `i`, `r` | shadow stores of pass B |
+| `step_inline_shadow_reach` | finishes | 9, deopt | `xs.push` | `xs` handle, `k`, `t` by value; `base`, `w`, `r` | parameter table; shadow stores |
+| `step_inline_shadow_stale` | finishes | 14, deopt | `xs.push` | `xs` handle, `s` by value; `v`, `r` | shadow store of the branch's assignment |
+| `step_inline_shadow_two_live` | finishes | 9, deopt | `xs.push` | `xs` handle, `s` by value; `p`, `q`, `r` | one slot per variable |
+
+The ticket is expected to fix every row. That is a claim until gate 1 shows it. The test
+`shadow_stores_hold_every_callee_value_an_exit_needs` (the six `step_inline_shadow_*` programs, which today asserts
+the loud error) flips to walker parity with `inlresume > 0`.
+
+None of these programs has a `for` counter, a struct `let`, a narrow integer, an `f32` or a scalar place parameter
+live at its exit. The new programs of section 4 cover those.
 
 ## 2. Approach
 
@@ -41,61 +67,147 @@ State on `3acf96f1a`:
 | mutated scalar parameter aliased to the caller's variable (today copy-in, copy-out, which an exit loses) | **missing** |
 | `dirty`, `note_commit`, `poison_if` removed | last |
 
-Build order: path and parameter table (no behaviour change), then ticket and resume, then aliasing, then removal of the
-poison. Each step is one commit.
+### Inlines nested in a step callee
 
-Added since inline-exit.md was written, to check before the ticket code:
-- **Pure helpers are now inlined by default (S1).** An exit inside a helper inlined inside a step callee must resume at
-  the callee's statement, and the helper's variables must stay out of the ticket. Not verified: whether a step callee's
-  call reaches S1 at all (`inline_step.rs` says any call refuses).
+With the switch on, a step callee can contain an inlined pure function or pure method. `step_inline` refuses only
+inside a frame, but `pure_call` and `lower_struct::inline_call` check only the depth limit. Confirmed by probe: a
+callee that stores and then calls a dividing helper reports both `inlines a step call` and `inlines a pure helper
+call` (a method: `inlines method calls`), and stops with the error at both hotness levels. (On `3acf96f1a` pure
+helpers are inlined only with the switch on; default-on is pending on branch `interp-inline-pure-default`.) So the
+sentence in inline-exit.md that any call refuses the step inline does not hold for these two.
+
+Rules:
+- The callee's scopes are `frames[0]..frames[1]` only (to the end when there is one frame). Today `callee_exit` takes
+  everything from `frames[0]`.
+- The callee path stops at the callee statement that contains the nested call. `inline_body` lowers a helper without
+  extending the statement path, so this needs no new code.
+- After the resume the closures run that statement with the real call, so a trap in the helper reports the helper's
+  frame. The ticket is already taken by then.
+
+### Also to carry
+
 - **Early `return`** (`inl_return`): a `return` run by the closures after the resume must end the callee only.
 - **Expression arguments** are values: they come from the buffer and are never evaluated again.
+
+### Build order
+
+Each commit lands with its gates and mutants. A mutated scalar parameter is copy-in/copy-out until C3, and resuming
+there would lose the callee's write (inline-exit.md condition 2), so C2 does not resume such calls.
+
+| commit | content | gates and mutants landing with it |
+|---|---|---|
+| C0 | no `src/` change: commit the `nbody`, `nbodyf32`, `ret` and `mutscalar` probe programs (`ret` and `mutscalar` are named in inline-exit.md; I found no probe files) and record the base numbers | section 5 base. Stage 1's +3% Ir bar has no recorded result (commit `f709abd71` and inline-exit.md section 8 give kept-store counts only); C0 measures it |
+| C1 | callee path, parameter table, nested-scope rule. Nothing consumes them | **No behaviour change:** per-program list over the interpreter corpus, switch on and off, equal to the parent byte for byte on stdout, stderr and status, today's errors included. **Table checked before use:** `WJ_JIT_SHADOW_CHECK` also writes each parameter's value at the exit and compares it with what the table would build (counter `paramcheck`, non-zero on every program of section 1). Mutants killed by that check, on the matrix program: `inlstructfield`, `inlwidth`, `inlf32as64`; by the nested-frame assertion: `inlpurepath` |
+| C2 | ticket and resume, **only for calls with no scalar place parameter**. Calls with one keep today's behaviour exactly | every program of section 1 at parity; the loud-failure tests flip. `step_inline_mutscalar_trap` stays at parity, and new `step_inline_place_poison.wj` (place parameter, store, exit) still gets the loud error with `inlresume 0`. The `inldirty` row moves to that program. All mutants of section 4 except the place ones |
+| C3 | scalar places aliased, copy-in/copy-out removed, the C2 exclusion lifted | `step_inline_place_poison.wj` flips to parity; `inlplacenone`, `inlplacetwice`; retire `inlnocopyout`, `inlparamalias`; the `mutscalar` probe bar |
+| C4 | remove `dirty`, `note_commit`, `poison_if` | retire `inldirty`; update `STEP_MUTANTS` in `tests/interpreter_jit_inline_step_test.rs` (about line 415); `corpus_parity` gains the switch-on axis; rewrite `inline-step.md` sections 2 and 4 |
 
 ## 3. What must stay bit-exact
 
 The reference is the tree walker, which the compiled-code parity suites tie to `wj run` without `--interpret`. This
 stage changes only the interpreter. On every path through a resume:
 
-- stdout, stderr and exit status, including panic message, location, backtrace and the failing frame's printed locals
-  (also a local that is never read again);
+- stdout, stderr and exit status, including panic message, location, backtrace and the failing frame's printed locals,
+  also a local that is never read again (`step_inline_shadow_trap_locals`: `q` is never read and the walker prints it);
 - each store, push and print happens once, in walker order; argument expressions are evaluated once;
 - every integer keeps its declared width and overflow behaviour; `f64` keeps its bits; `f32` (held as `f64` bits in
-  machine code) comes back as `f32`, NaN payload included;
+  machine code) comes back as `f32` with the same value. For NaN the claim covers quiet NaNs only: the trip through
+  `f64` may quiet a signalling NaN;
 - a mutated parameter is the caller's place: the caller sees each write, once;
 - the recursion limit trips at the same depth.
 
 ## 4. Gates and mutants
 
 1. Corpus with the switch on equals the walker and equals switch off, as a per-program list at default and eager
-   hotness, with no skip list and no `after it changed state`. `corpus_parity` gains the switch-on axis.
-2. Compiled-code parity, `engine_parity`, `fast_paths`, `jit_inline_step` green; the loud-failure test becomes a parity
-   test.
-3. Counter `inlresume` non-zero on all 13 programs, zero on nbody; `nofast-inlresume` brings back today's error.
-4. Mutants killed by **program output** with the shadow check off: `inlrestart`, `inlnospill`, `inlreeval`,
-   `inlplacenone`, `inlplacetwice` (inline-exit.md section 4), and the stage-1 `dropstore`, `reuseslot`, `dropkeptb`
-   (its section 8 requires this before the slots are read). `inlticketkeep` is killed by the internal error.
-5. New programs: the resume matrix, place and defer programs of inline-exit.md, plus one each for a helper inlined
-   inside a step callee (mutant `inlpurepath`: the exit takes the helper's scope for the callee's) and an early
-   `return` after a resume (mutant `inlresumeret`: the return also ends the caller).
+   hotness, with no skip list and no `after it changed state` (from C3; in C2 only `step_inline_place_poison.wj`).
+2. Compiled-code parity, `engine_parity`, `fast_paths`, `jit_inline_step` green.
+3. Counter `inlresume` non-zero on every program of section 1, zero on nbody; `nofast-inlresume` brings back today's
+   error.
+
+**Output kill** below means: the baseline run has `inlresume > 0`, and the mutant's stdout differs, its exit status is
+equal and its stderr has no `internal:`. Mutants run with the shadow check off, in debug builds. New programs are in
+`tests/engine_parity/`. These are predictions until the programs run.
+
+| mutant | change | program | killed by |
+|---|---|---|---|
+| `inlrestart` | resume at the call and run it all again | `step_inline_resume_grow.wj` | output (longer vector) |
+| `inlnospill` | the callee's variables are not stored | `step_inline_resume_matrix.wj`, `i64`, `f64` rows | output |
+| `inlreeval` | argument code runs again | `step_inline_resume_reeval.wj` | output |
+| `dropstore` | an assignment's store is left out | `step_inline_shadow_stale` | output (`v` comes back as -1) |
+| `reuseslot` | two variables share a slot | `step_inline_shadow_two_live` | output (`p` comes back as `q`) |
+| `dropkeptb` | pass B drops the kept stores | `step_inline_shadow_passb` | output (`v` is stale) |
+| `inlpathnext` | resume at the statement after the exiting one | `step_inline_shadow_reach` | output (one add missing) |
+| `inlforreset` | the `for` counter comes back as 0 | `step_inline_resume_for.wj` (`for i in 2..6`, push then read) | output (extra pushes) |
+| `inlforend` | the `for` end comes back as 0 | same | output (loop ends early) |
+| `inlresumeret` | a `return` after the resume also ends the caller | `step_inline_resume_return.wj` | output |
+| `inlstructfield` | two fields of a restored struct are swapped | matrix struct row (`p.x * 10 + p.y` after the exit) | output |
+| `inlwidth` | an `i32`/`u8` comes back as `i64` | matrix width row, `a.wrapping_add(1)` after the exit | output. The walker wraps; not yet checked that machine code lowers the call inside a callee. If it does not: `a + 1`, killed by exit status (walker panics, mutant does not) |
+| `inlf32as64` | an `f32` comes back as `f64` | matrix `f32` row, `x * 3.0` stored to a `Vec<f64>` | output (the walker's two widths print differently) |
+| `inlplacenone` | the caller's place variable is not spilled | `step_inline_place_resume.wj` | output |
+| `inlplacetwice` | the exit-time value is written again after the call | same | output |
+| `inlpurepath` | callee scopes include nested frames' | `step_inline_resume_helper.wj`, `step_inline_resume_method.wj` | **debug check only** (see below) |
+
+`inlpurepath` cannot be killed by output: a nested inline's variables have no callee slot (`inline_body`, `pure_call`
+and `inline_call` bind them all with `NO_SLOT`), so a ticket that wrongly lists them restores nothing from them. The
+check asserts that no entry of a `CalleeExit` belongs to a nested frame. The two programs are also parity gates
+(`inlresume > 0`, trap inside the helper, stderr equal to the walker).
+
+The matrix, grow, reeval, place and defer programs are the ones inline-exit.md section 4 specifies.
+
+### Ticket checks
+
+The three release-mode checks name their point in the error. Each has a mutant whose expected outcome is that error,
+on `step_inline_shadow_two_live`:
+
+| check | mutant | change |
+|---|---|---|
+| 1, `Site::call` finds a ticket that does not match | `inlticketwrongbase` | the ticket records another frame base |
+| 2, ticket still present after `resume` returns | `inlticketskip` | `Site::call` ignores the ticket |
+| 3, ticket present on entry to `execute` | `inlticketleak` | as `inlticketskip`, with check 2 off |
+
+There is deliberately no mutant that drops `b` (or the callee, or the site) from the match. Between the exit and the
+consuming `Site::call` no program code runs (no argument is evaluated), so no other call can be offered the ticket and
+no run can tell the two apart. The keys guard against a future change to the resume order. A recursive caller that
+exits at several depths is added as a parity program.
+
+### Recursion limit
+
+A variant of the program in `an_inlined_step_call_checks_the_depth_as_the_call_does` whose `touch` pushes and then
+reads, so that shallow levels resume (`inlresume > 0`) and the deepest level still refuses at `touch(xs)` with the
+walker's error. `stepinlnoroom` stays.
 
 ## 5. Performance budget
 
-Instruction counts are callgrind at 1x, marginal per step; times are steady, median of 3, interleaved with the base.
-Base is the parent commit of the build.
+Bars are ratios to the parent commit of each build commit. **Every cell applies separately at 1x, 10x and 100x**
+(`bench/interp/scaling/sizes.toml`). Ir is callgrind's total for the run. Time is steady time, median of 3,
+interleaved with the base; for a base under 100 ms the time bar is +5 ms instead.
 
-| kernel | switch off (default) | switch on |
-|---|---|---|
-| nbody | Ir within 0.5% | Ir at most +3%; at 100x at most 1.15x node (was 1.08x) |
-| nbodyf32 | Ir within 0.5% | Ir at most +3%; at 100x at most 1.30x node (was 1.24x) |
-| ecsf32 | Ir within 0.5% | Ir at most +3% (8.5x node: this stage is not expected to move it) |
-| vecpass | Ir within 0.5% | Ir at most +1% |
-| closures, fib30, hashmap, loop5m, sieve, strings, structs | Ir within 0.5% | Ir within 0.5% |
+| kernel | Ir, switch off | time, switch off | Ir, switch on | time, switch on |
+|---|---|---|---|---|
+| nbody | 1.005 | 1.05 | 1.03 | 1.05 |
+| nbodyf32 | 1.005 | 1.05 | 1.03 | 1.05 |
+| ecsf32 | 1.005 | 1.05 | 1.03 | 1.05 |
+| vecpass | 1.005 | 1.05 | 1.01 | 1.05 |
+| closures | 1.005 | 1.05 | 1.005 | 1.05 |
+| fib30 | 1.005 | 1.05 | 1.005 | 1.05 |
+| hashmap | 1.005 | 1.05 | 1.005 | 1.05 |
+| loop5m | 1.005 | 1.05 | 1.005 | 1.05 |
+| sieve | 1.005 | 1.05 | 1.005 | 1.05 |
+| strings | 1.005 | 1.05 | 1.005 | 1.05 |
+| structs | 1.005 | 1.05 | 1.005 | 1.05 |
 
-The risk to the switch-off column is the ticket test in `Site::call`, which every closure call runs. If a call-heavy
-kernel exceeds 0.5%, install the test only in the call closures of statements a step loop recorded. The risk to the
-switch-on column is register pressure from variables kept for exits. Over budget on any cell: stop and report.
+The probes of inline-exit.md section 6 keep their absolute bars in Ir per step, switch on, with `stepinline` 1:
+nbody 1,977, nbodyf32 916, `ret` 1,972, `mutscalar` 1,978. If C0 finds the base more than 1% from that table's "on
+today" column, I report it before going on. `mutscalar` is the bar for C3: aliasing changes the caller loop's hoisting
+facts. Over it, the fallback is inline-exit.md condition 2's substitution (keep copy-in/copy-out and store the
+parameter into the caller's spill entry at the exit).
+
+The risk to the switch-off columns is the ticket test in `Site::call`, which every closure call runs. If a call-heavy
+kernel exceeds its bar, the test is installed only in the call closures of statements a step loop recorded. That
+fallback has its own gate: mutant `inlticketnosite` (a recorded statement gets no test) must raise check 2. The risk
+to the switch-on columns is register pressure from variables kept for exits. Over budget on any cell: stop and report.
 
 ## 6. Out of scope
 
-Callees with calls, return values or `defer` stay refused. Making `WJ_JIT_INLINE_STEP` the default is a separate
-decision after this lands.
+Callees with return values or `defer` stay refused, and so does any call other than an inlinable pure function or pure
+method. Making `WJ_JIT_INLINE_STEP` the default is a separate decision after this lands.
