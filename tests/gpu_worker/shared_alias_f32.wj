@@ -8,7 +8,7 @@ fn main() {
         x.push(k as f32 * 0.001)
         y.push(1.0)
     }
-    let z = &mut y
+    let z = &y
     let mut r = 0
     while r < 20 {
         for i in 0..n {

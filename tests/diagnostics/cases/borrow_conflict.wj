@@ -1,4 +1,4 @@
-// expect: rustc:WJ0016
+// expect: WJ0220
 fn main() {
     let mut v = [1, 2, 3]
     let a = &mut v

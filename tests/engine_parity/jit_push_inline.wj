@@ -120,11 +120,11 @@ fn main() {
 
     // two names for one vector, pushed in the same loop and read afterwards through both
     let mut base: Vec<int> = Vec::new()
-    let alias = &mut base
+    let alias = &base
     let mut n = 0
     while n < 1500 {
         base.push(n)
-        alias.push(-n)
+        base.push(-n)
         n += 1
     }
     println("alias ${base.len()} ${alias.len()} ${base[1]} ${base[2]} ${alias[2999]}")

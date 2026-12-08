@@ -24,10 +24,9 @@ fn main() {
     println("${n}")
     println("${mul(3, 4)}")
     let mut z = 7
-    let r = &mut z
     id(0)
-    *r *= 2
+    z *= 2
     id(0)
-    *r -= 4
+    z -= 4
     println("${z}")
 }

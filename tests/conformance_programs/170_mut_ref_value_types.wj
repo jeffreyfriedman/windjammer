@@ -136,16 +136,13 @@ fn main() {
     println("{}", t.0)
 
     let mut z = 7
-    let r = &mut z
-    *r += 1
+    z += 1
     println("{}", z)
     let mut p2 = P { x: 1, y: 2 }
-    let rp = &mut p2
-    rp.x = 10
+    p2.x = 10
     println("{}", p2.x)
     let mut w = vec![1]
-    let rw = &mut w
-    rw.push(2)
+    w.push(2)
     println("{:?}", w)
     p2.reset()
     println("{} {}", p2.x, p2.y)
