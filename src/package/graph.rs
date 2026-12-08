@@ -72,13 +72,48 @@ pub(crate) fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-fn cache_key(url: &str) -> String {
+/// `<stem>-<hash>`: a single normal path component for any url. The stem keeps only `[A-Za-z0-9._-]` (everything
+/// else, including `\` and `:`, becomes `_`), so no separator, `..` or drive prefix can reach `cache.join(key)`.
+#[doc(hidden)]
+pub fn cache_key(url: &str) -> Result<String, String> {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in url.bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
-    let stem = url.trim_end_matches(".git").rsplit('/').next().unwrap_or("repo");
-    format!("{}-{:016x}", stem, h)
+    let raw = url.trim_end_matches(".git").rsplit('/').next().unwrap_or("repo");
+    let stem: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
+    if stem == "." || stem == ".." {
+        return Err(format!("git dependency url `{}` is refused: its last path segment is `{stem}`", url.escape_debug()));
+    }
+    Ok(format!("{}-{:016x}", if stem.is_empty() { "repo" } else { &stem }, h))
+}
+
+/// Remote transports a dependency may use from any manifest: https, ssh (url or `user@host:path`) and git.
+#[doc(hidden)]
+pub fn is_remote_url(url: &str) -> bool {
+    if ["https://", "ssh://", "git://"].iter().any(|p| url.starts_with(p)) {
+        return true;
+    }
+    !url.contains("://") && url.find(':').is_some_and(|c| url[..c].contains('@') && !url[..c].contains('/'))
+}
+
+/// `-c` flags that limit git to the transports above; file:// and local paths only when `allow_local`.
+fn protocol_flags(allow_local: bool) -> Vec<&'static str> {
+    let mut v = vec!["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always"];
+    if allow_local {
+        v.extend(["-c", "protocol.file.allow=always"]);
+    }
+    v
+}
+
+/// A `rev` is a commit id (hex, at least 4 digits): a name such as `v1.0` is a ref, which git resolves before an
+/// abbreviated id, so it could name a different commit than the one the author meant.
+fn require_commit_id(r: &str) -> Result<(), String> {
+    if r.len() >= 4 && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(format!("git dependency rev `{r}` is not a commit id: a rev is a commit hash (hex, at least 4 digits); use `branch = \"...\"` to follow a branch, or the full commit sha"))
+    }
 }
 
 /// Manifests (including those of transitive dependencies) and lock files are untrusted: a value that starts with
@@ -127,16 +162,20 @@ fn write_export_attributes(bare: &Path) -> Result<(), String> {
 /// The Mac sandbox refuses writes to any directory named `.git` below the project, and to git's template hook
 /// samples. So the cache holds a bare repo (`<key>.git`, cloned with an empty template: no hooks) and the source
 /// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev>/`, which contains no `.git` at all.
-fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> Result<(PathBuf, String, PathBuf), String> {
+fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, allow_local: bool) -> Result<(PathBuf, String, PathBuf), String> {
     refuse_option_like("url", url)?;
     if let Some(b) = branch {
         refuse_option_like("branch", b)?;
     }
     if let Some(r) = rev {
         refuse_option_like("rev", r)?;
+        require_commit_id(r)?;
+    }
+    if !allow_local && !is_remote_url(url) {
+        return Err(format!("git dependency url `{url}` is refused: file:// urls and local paths are only allowed in the top-level project's wj.toml, not in a dependency's wj.toml or wj.lock (use https, ssh or git)"));
     }
     let cache = git_cache_dir(root);
-    let key = cache_key(url);
+    let key = cache_key(url)?;
     let bare = cache.join(format!("{key}.git"));
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     if let Some(w) = cache_ignore_warning(root) {
@@ -150,7 +189,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
         let tmp = cache.join(format!("{key}.git.tmp-{}", unique_suffix()));
         let tmp_s = tmp.to_string_lossy().to_string();
         let _ = std::fs::remove_dir_all(&tmp);
-        if let Err(e) = git(&["clone", "--quiet", "--bare", "--template=", "--", url, &tmp_s], None) {
+        if let Err(e) = git(&[protocol_flags(allow_local).as_slice(), &["clone", "--quiet", "--bare", "--template=", "--", url, &tmp_s]].concat(), None) {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
         }
@@ -169,6 +208,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
     write_export_attributes(&bare)?;
     let gd = |args: &[&str]| -> Result<String, String> {
         let mut v = vec!["--git-dir", bare_s.as_str()];
+        v.extend(protocol_flags(allow_local));
         v.extend_from_slice(args);
         git(&v, None)
     };
@@ -193,6 +233,11 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
     if !is_full_sha(&full) {
         return Err(format!("git returned `{full}` for the revision, which is not a full commit hash"));
     }
+    if let Some(r) = rev {
+        if !full.starts_with(&r.to_ascii_lowercase()) {
+            return Err(format!("rev `{r}` resolved to commit {full}, which does not start with it (a branch or tag is named `{r}`?); use the full commit sha"));
+        }
+    }
     let src_root = root.join(".wj-cache").join("git-src");
     let dest = src_root.join(format!("{key}-{}", &full[..12]));
     if !dest.is_dir() {
@@ -200,7 +245,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
         let tmp = src_root.join(format!(".tmp-{key}-{}-{}", &full[..12], unique_suffix()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-        let res = export_tree(&bare_s, &full, &tmp);
+        let res = export_tree(&bare_s, &full, &tmp).and_then(|_| refuse_escaping_symlinks(&tmp));
         if let Err(e) = res {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
@@ -214,6 +259,42 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>) -> 
         }
     }
     Ok((dest, full, bare))
+}
+
+/// A symlink whose target is absolute or leaves the exported tree would let a dependency read or write
+/// outside its own sources; refuse such a tree.
+fn refuse_escaping_symlinks(tree: &Path) -> Result<(), String> {
+    use std::path::Component;
+    fn walk(base: &Path, dir: &Path, depth: usize) -> Result<(), String> {
+        for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+            let p = e.path();
+            let ft = e.file_type().map_err(|e| e.to_string())?;
+            if ft.is_symlink() {
+                let t = std::fs::read_link(&p).map_err(|e| e.to_string())?;
+                let mut d = depth as i64;
+                let mut ok = !t.is_absolute();
+                for c in t.components() {
+                    match c {
+                        Component::ParentDir => d -= 1,
+                        Component::Normal(_) => d += 1,
+                        Component::CurDir => {}
+                        _ => ok = false,
+                    }
+                    if d < 0 {
+                        ok = false;
+                    }
+                }
+                if !ok {
+                    let rel = p.strip_prefix(base).unwrap_or(&p);
+                    return Err(format!("the dependency contains a symlink `{}` -> `{}` whose target is absolute or leaves the source tree; refusing it", rel.display(), t.display()));
+                }
+            } else if ft.is_dir() {
+                walk(base, &p, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+    walk(tree, tree, 0)
 }
 
 /// A warning when the project sits in a git work tree that does not ignore `.wj-cache` (the bare repo would be
@@ -519,15 +600,26 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
                         return Err(format!("dependency `{name}`: wj.toml now says {source} but {LOCKFILE} records {}; run `wj lock update` to re-resolve it", l.source));
                     }
                     if let Some(r) = s("rev") {
-                        if l.rev != r && !(r.len() >= 4 && l.rev.starts_with(r.as_str())) {
+                        if l.rev != r && !(r.len() >= 4 && l.rev.starts_with(&r.to_ascii_lowercase())) {
                             return Err(format!("dependency `{name}`: wj.toml pins rev {r} but {LOCKFILE} records {}; run `wj lock update` to move the lock to the new revision", l.rev));
                         }
                     }
                 }
             }
-            let pinned = s("rev").or_else(|| if policy == Policy::Follow { locked.filter(|e| e.source == source).map(|e| e.rev.clone()) } else { None });
-            let (dir, commit, git_dir) = checkout(cache_root, &url, s("branch").as_deref(), pinned.as_deref())
+            // The lock's full sha wins over a short wj.toml rev (git would resolve a branch named like the short rev first).
+            let locked_sha = if policy == Policy::Follow { locked.filter(|e| e.source == source).map(|e| e.rev.clone()) } else { None };
+            let pinned = match (s("rev"), locked_sha) {
+                (Some(r), Some(l)) if l.starts_with(&r.to_ascii_lowercase()) => Some(l),
+                (Some(r), _) => Some(r),
+                (None, l) => l,
+            };
+            let (dir, commit, git_dir) = checkout(cache_root, &url, s("branch").as_deref(), pinned.as_deref(), dir == cache_root)
                 .map_err(|e| format!("dependency `{name}`: {e}"))?;
+            if let Some(r) = s("rev") {
+                if !commit.starts_with(&r.to_ascii_lowercase()) {
+                    return Err(format!("dependency `{name}`: rev {r} resolved to {commit}, which does not start with it; use the full commit sha"));
+                }
+            }
             let prev = lock.get(name).cloned();
             let entry = LockEntry { source: source.clone(), rev: commit.clone(), hash: prev.as_ref().filter(|p| p.rev == commit).map(|p| p.hash.clone()).unwrap_or_default(), dependencies: prev.map(|p| p.dependencies).unwrap_or_default() };
             if lock.get(name).map(|l| (&l.source, &l.rev)) != Some((&entry.source, &entry.rev)) {
