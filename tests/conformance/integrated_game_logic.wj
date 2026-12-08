@@ -4,7 +4,7 @@
 // It exercises: structs, methods, enums, pattern matching, mutation, control flow,
 // vectors, string interpolation, and function composition.
 //
-// This is the kind of code a real Windjammer game developer would write.
+// This is the kind of code a real game-host developer would write.
 // It MUST produce identical output on every backend.
 //
 // EXPECTED OUTPUT:
