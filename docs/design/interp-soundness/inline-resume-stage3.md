@@ -97,10 +97,10 @@ there would lose the callee's write (inline-exit.md condition 2), so C2 does not
 | commit | content | gates and mutants landing with it |
 |---|---|---|
 | C0 | no `src/` change: commit the `nbody`, `nbodyf32`, `ret` and `mutscalar` probe programs (`ret` and `mutscalar` are named in inline-exit.md; I found no probe files) and record the base numbers | section 5 base. Stage 1's +3% Ir bar has no recorded result (commit `f709abd71` and inline-exit.md section 8 give kept-store counts only); C0 measures it |
-| C1 | callee path, parameter table, nested-scope rule. Nothing consumes them | **No behaviour change:** per-program list over the interpreter corpus, switch on and off, equal to the parent byte for byte on stdout, stderr and status, today's errors included. **Table checked before use:** `WJ_JIT_SHADOW_CHECK` also writes each parameter's value at the exit and compares it with what the table would build (counter `paramcheck`, non-zero on every program of section 1). Mutants killed by that check, on the matrix program: `inlstructfield`, `inlwidth`, `inlf32as64`; by the nested-frame assertion: `inlpurepath` |
-| C2 | ticket and resume, **only for calls with no scalar place parameter**. Calls with one keep today's behaviour exactly | every program of section 1 at parity; the loud-failure tests flip. `step_inline_mutscalar_trap` stays at parity, and new `step_inline_place_poison.wj` (place parameter, store, exit) still gets the loud error with `inlresume 0`. The `inldirty` row moves to that program. All mutants of section 4 except the place ones |
-| C3 | scalar places aliased, copy-in/copy-out removed, the C2 exclusion lifted | `step_inline_place_poison.wj` flips to parity; `inlplacenone`, `inlplacetwice`; retire `inlnocopyout`, `inlparamalias`; the `mutscalar` probe bar |
-| C4 | remove `dirty`, `note_commit`, `poison_if` | retire `inldirty`; update `STEP_MUTANTS` in `tests/interpreter_jit_inline_step_test.rs` (about line 415); `corpus_parity` gains the switch-on axis; rewrite `inline-step.md` sections 2 and 4 |
+| C1 | callee path, parameter table, nested-scope rule. Nothing consumes them | **No behaviour change:** per-program list over the interpreter corpus, switch on and off, equal to the parent byte for byte on stdout, stderr and status, today's errors included. **Table checked before use:** `WJ_JIT_SHADOW_CHECK` also writes each parameter's value at the exit and compares it with what the table would build (counter `paramcheck`, non-zero on every program of section 1). Mutants killed by that check, on the matrix program: `inlstructfield`, `inlwidth`, `inlf32as64`; by the nested-frame assertion: `inlpurepath` (test below) |
+| C2 | ticket and resume, **only for calls with no scalar place parameter**. Calls with one keep today's behaviour exactly | every program of section 1 at parity; the loud-failure tests flip. `step_inline_mutscalar_trap` stays at parity, and new `step_inline_place_poison.wj` (place parameter, store, exit) still gets the loud error with `inlresume 0`. The `inldirty` row moves to that program. `corpus_parity` (`tests/interpreter_engine_parity_test.rs`) gains the switch-on axis, with `step_inline_place_poison.wj` as its only expected-error entry. All mutants of section 4 except the place ones |
+| C3 | scalar places aliased, copy-in/copy-out removed, the C2 exclusion lifted | `step_inline_place_poison.wj` flips to parity and its expected-error entry in `corpus_parity` is deleted; `inlplacenone`, `inlplacetwice`; retire `inlnocopyout`, `inlparamalias`; the `mutscalar` probe bar |
+| C4 | remove `dirty`, `note_commit`, `poison_if` | retire `inldirty`; update `STEP_MUTANTS` in `tests/interpreter_jit_inline_step_test.rs` (about line 415); rewrite `inline-step.md` sections 2 and 4 |
 
 ## 3. What must stay bit-exact
 
@@ -119,7 +119,8 @@ stage changes only the interpreter. On every path through a resume:
 ## 4. Gates and mutants
 
 1. Corpus with the switch on equals the walker and equals switch off, as a per-program list at default and eager
-   hotness, with no skip list and no `after it changed state` (from C3; in C2 only `step_inline_place_poison.wj`).
+   hotness, with no skip list and no `after it changed state`. Enforced from C2 by `corpus_parity` (C2 allows the one
+   expected error of `step_inline_place_poison.wj`; none from C3).
 2. Compiled-code parity, `engine_parity`, `fast_paths`, `jit_inline_step` green.
 3. Counter `inlresume` non-zero on every program of section 1, zero on nbody; `nofast-inlresume` brings back today's
    error.
@@ -149,8 +150,21 @@ equal and its stderr has no `internal:`. Mutants run with the shadow check off, 
 
 `inlpurepath` cannot be killed by output: a nested inline's variables have no callee slot (`inline_body`, `pure_call`
 and `inline_call` bind them all with `NO_SLOT`), so a ticket that wrongly lists them restores nothing from them. The
-check asserts that no entry of a `CalleeExit` belongs to a nested frame. The two programs are also parity gates
-(`inlresume > 0`, trap inside the helper, stderr equal to the walker).
+check asserts that no entry of a `CalleeExit` belongs to a nested frame.
+
+The check and its test land in C1:
+- **Where it runs:** with the shadow check, so in debug builds and in release builds under `WJ_JIT_SHADOW_CHECK`. It
+  runs before the loud error or the resume, and fails with `internal: callee exit lists a nested frame's variable:
+  <name>`. The mutant is debug-only, like the others.
+- **Killing test:** two rows in `SHADOW_MUTANTS`, run by `every_shadow_store_mutant_changes_a_program`: `inlpurepath`
+  on `step_inline_resume_helper.wj` and on `step_inline_resume_method.wj`. The mutant's stderr must contain that
+  `internal:` text.
+- **Reach:** the baseline has `calleeexit > 0`, `stepinline > 0`, and `inlinepure > 0` (helper) or `inline > 0`
+  (method). Each nested callee has a `let` that is live at the exit, so the mutant has a variable to list.
+- **Release:** both programs join the list in `the_shadow_check_switch_checks_every_exit_inside_an_inlined_call`,
+  which asserts no `internal: callee exit lists`.
+
+From C2 the two programs are also parity gates (`inlresume > 0`, trap inside the helper, stderr equal to the walker).
 
 The matrix, grow, reeval, place and defer programs are the ones inline-exit.md section 4 specifies.
 
@@ -162,13 +176,19 @@ on `step_inline_shadow_two_live`:
 | check | mutant | change |
 |---|---|---|
 | 1, `Site::call` finds a ticket that does not match | `inlticketwrongbase` | the ticket records another frame base |
+| 1 | `inlticketwrongsite` | the ticket records another call site |
+| 1 | `inlticketwrongcallee` | the ticket records another callee |
 | 2, ticket still present after `resume` returns | `inlticketskip` | `Site::call` ignores the ticket |
 | 3, ticket present on entry to `execute` | `inlticketleak` | as `inlticketskip`, with check 2 off |
 
-There is deliberately no mutant that drops `b` (or the callee, or the site) from the match. Between the exit and the
-consuming `Site::call` no program code runs (no argument is evaluated), so no other call can be offered the ticket and
-no run can tell the two apart. The keys guard against a future change to the resume order. A recursive caller that
-exits at several depths is added as a parity program.
+`inlticketleak` runs at eager hotness. The expected `execute` is the first one after the skipped ticket: `mix`'s own
+function unit (`enter_body`), entered from the call that `resume` runs through the closures. This comes from reading
+`enter` and `enter_body`, not from a run. The check 3 error names the unit's site, and the test asserts it is in `mix`.
+
+The three wrong-value mutants show that each key field is compared. A mutant that only drops a comparison has no
+witness program: between the exit and the consuming `Site::call` no program code runs (no argument is evaluated), so
+no other call can be offered the ticket. A recursive caller that exits at several depths is added as a parity
+program.
 
 ### Recursion limit
 
