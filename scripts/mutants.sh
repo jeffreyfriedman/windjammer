@@ -22,8 +22,10 @@ for f in "${files[@]}"; do args+=(--file "$f"); done
 FILTERS=(promise_registry_test:: fmt_fix_semantics_test:: check_build_differential_test:: installed_binary_smoke_test::)
 # preflight: the filters must run at least one test, or every mutant would look "missed" for the wrong reason
 pre="$(mktemp)"
-cargo test --release --test all -- "${FILTERS[@]}" >"$pre" 2>&1; rc=$?
-tc_require "$pre"; zr=$?; rm -f "$pre"
+# `if` keeps `set -e` from aborting before the message below
+if cargo test --release --test all -- "${FILTERS[@]}" >"$pre" 2>&1; then rc=0; else rc=$?; fi
+if tc_require "$pre"; then zr=0; else zr=$?; fi
+rm -f "$pre"
 [ $rc -eq 0 ] && [ $zr -eq 0 ] || { echo "mutants.sh: preflight failed (tests red, or the filters matched 0 tests)" >&2; exit 1; }
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT INT TERM
 # zero-test-ok: the preflight above runs the same FILTERS through tc_require

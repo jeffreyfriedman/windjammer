@@ -14,5 +14,10 @@ case "${1:-}" in
   "")       test_name=regenerate_architecture_baselines ;;
   *) echo "usage: $0 [--rebase]" >&2; exit 2 ;;
 esac
-cargo test --release --test all "architecture::${test_name}" -- --ignored
+. "$(pwd)/scripts/lib/test-count.sh"
+log=$(mktemp "${TMPDIR:-/tmp}/arch-baselines.XXXXXX")
+cargo test --release --test all "architecture::${test_name}" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
+cat "$log"
+tc_require "$log" || { rm -f "$log"; exit 1; }
+rm -f "$log"
 echo "Updated docs/architecture-allowlist.toml, docs/generated/deps.md, docs/generated/deps.dot"
