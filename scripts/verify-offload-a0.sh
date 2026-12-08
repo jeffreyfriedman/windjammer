@@ -9,8 +9,10 @@ BODY='
   cd "$1" || exit 2
   F=src/interpreter/resolved/jit/offload.rs
   cargo build --bin wj || exit 10
-  cargo test --lib offload || exit 11
   . "$1/scripts/lib/test-count.sh" || exit 2
+  L0=${TMPDIR:-/tmp}/offload-a0-lib.$$.log
+  cargo test --lib offload > "$L0" 2>&1 || { cat "$L0"; exit 11; }
+  tc_require "$L0" || exit 11
   L=${TMPDIR:-/tmp}/offload-a0.$$.log
   cargo test --test all -- gpu_offload_a0 > "$L" 2>&1 || { cat "$L"; exit 12; }
   tc_require "$L" || exit 12

@@ -17,6 +17,7 @@ echo -e "${BLUE}========================================${NC}"
 echo ""
 
 # Track results
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/test-count.sh"
 PASSED=0
 FAILED=0
 FAILED_TESTS=()
@@ -29,24 +30,22 @@ test_command() {
     
     echo -e "${YELLOW}Testing:${NC} $name"
     
-    if [ "$show_output" = "true" ]; then
-        if eval "$cmd"; then
+    local log rc
+    log=$(mktemp "${TMPDIR:-/tmp}/test-all-examples.XXXXXX") || return 2
+    eval "$cmd" > "$log" 2>&1; rc=$?
+    [ "$show_output" = "true" ] && cat "$log"
+    # a `cargo test` run that executed 0 tests (filter matched nothing) is a failure, not a pass
+    if [ $rc -eq 0 ]; then
+        case "$cmd" in "cargo test"*) tc_require "$log" >&2; rc=$? ;; esac
+    fi
+    rm -f "$log"
+    if [ $rc -eq 0 ]; then
         echo -e "${GREEN}✓${NC} $name passed"
-            PASSED=$((PASSED + 1))
-        else
-            echo -e "${RED}✗${NC} $name failed"
-            FAILED=$((FAILED + 1))
-            FAILED_TESTS+=("$name")
-        fi
-    else
-        if eval "$cmd" > /dev/null 2>&1; then
-            echo -e "${GREEN}✓${NC} $name passed"
-            PASSED=$((PASSED + 1))
+        PASSED=$((PASSED + 1))
     else
         echo -e "${RED}✗${NC} $name failed"
-            FAILED=$((FAILED + 1))
+        FAILED=$((FAILED + 1))
         FAILED_TESTS+=("$name")
-        fi
     fi
 }
 
@@ -70,9 +69,11 @@ echo -e "${BLUE}Part 2: Workspace Tests${NC}"
 echo "----------------------------------------"
 
 test_command "Lib tests" "cargo test --workspace --lib --release" true
+# zero-test-ok: test_command logs the run and applies tc_require to every cargo test
 test_command "Compiler integration tests" "cargo test --release --test all compiler_tests" true
 # Every program under examples/ runs or is checked (examples/EXAMPLES.toml); an unlisted or failing example fails here.
 test_command "Examples gate (examples/EXAMPLES.toml)" "cargo test --release --features cli --test examples_gate" true
+# zero-test-ok: test_command logs the run and applies tc_require to every cargo test
 test_command "Verified example corpus (examples/verified)" "cargo test --release --test all verified_examples" true
 echo ""
 
