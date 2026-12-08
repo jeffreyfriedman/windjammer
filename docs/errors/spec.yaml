@@ -86,6 +86,9 @@ codes:
   - code: WJ0212
     title: Function that changes its parameter used as a value
     rust_codes: []
+  - code: WJ0218
+    title: "Parameter changed without `edit`, or a call's `edit` marker does not match"
+    rust_codes: []
   - code: WJ0195
     title: Undefined shader function
     rust_codes: []

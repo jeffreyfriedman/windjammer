@@ -10,6 +10,7 @@
 //! One run covers the whole program (every file at once), so `wj check`, `wj build` and `wj run` report the same.
 
 mod decl;
+pub mod edit_marker;
 pub mod facts;
 pub mod fn_value;
 pub mod loop_copy;
@@ -41,20 +42,31 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     param_moved::kept_scalars(parsed, &mut facts);
     param_moved::lent_parameters(parsed, &mut facts);
     param_moved::run(parsed, &mut facts, &mut out);
+    let copied: std::collections::HashSet<(String, Option<usize>)> = out
+        .iter()
+        .filter(|d| d.code == param_moved::CODE)
+        .filter_map(|d| d.primary_span.as_ref().map(|s| (s.file.clone(), Some(s.byte_start))))
+        .collect();
     for p in parsed {
         if facts.unanalyzed.contains(&p.file) {
             continue;
         }
-        let mut w = Walker::new(&facts).with_loop_mut(p.parser.loop_mut_bindings());
+        let mut w = Walker::new(&facts).with_loop_mut(p.parser.loop_mut_bindings()).checking_edit(p.parser.edit_markers());
         functions(&p.program.items, &mut w);
         let ix = SourceIndex::new(p.file.clone(), &p.text);
         let loc = super::locate::Locator::new(&ix);
         let masked = super::locate::masked_ranges(&p.text);
         for f in &w.found {
-            if let Some(d) = diagnostic(f, &ix, &loc, &masked) {
-                out.push(d);
-            }
+            let d = match f.binding.kind {
+                // a parameter WJ0211 reports (changed and its value also leaves) gets WJ0211's private copy instead
+                Kind::Unmarked if copied.contains(&(p.file.clone(), loc.word(&f.at, &f.binding.name).map(|s| s.byte_start))) => None,
+                Kind::Unmarked => edit_marker::param_write(f, p, &ix, &loc),
+                _ => diagnostic(f, &ix, &loc, &masked),
+            };
+            out.extend(d);
         }
+        edit_marker::diagnostics(&w.edits, p, &ix, &loc, &mut out);
+        edit_marker::declarations(p, &ix, &mut out);
         for (f, copy) in &w.copies {
             if let Some(d) = loop_copy::diagnostic(f, copy, &ix, &loc, &masked) {
                 out.push(d);

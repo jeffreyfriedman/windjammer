@@ -23,6 +23,9 @@ pub struct Callable {
     pub has_self: bool,
     /// Per value parameter (receiver excluded): lent for change (`&mut`).
     pub lends_param: Vec<bool>,
+    /// Per value parameter (receiver excluded): declared `edit` (or the old `&mut T`), so every call marks it
+    /// (WJ0218, `edit_marker.rs`). Read from the declaration alone.
+    pub marked: Vec<bool>,
     /// The declared result type (`Self` replaced by the impl type).
     pub ret: Option<Type>,
 }
@@ -266,6 +269,7 @@ impl Facts {
                 changes_receiver: receiver.is_some_and(lends),
                 has_self: receiver.is_some(),
                 lends_param: m.parameters.iter().filter(|p| p.name != "self").map(|p| lends(p) && !is_copy_scalar(&p.type_)).collect(),
+                marked: marked_params(&m.parameters),
                 ret: m.return_type.as_ref().map(|t| self_to(t, &name)),
             };
             insert(&mut self.methods, (name.clone(), m.name.clone()), c);
@@ -323,7 +327,7 @@ impl Facts {
             Some(o) => self_to(t, o),
             None => t.clone(),
         });
-        let c = Callable { changes_receiver, has_self, lends_param, ret };
+        let c = Callable { changes_receiver, has_self, lends_param, marked: marked_params(&decl.parameters), ret };
         let kept: Vec<bool> = decl.parameters.iter().filter(|p| p.name != "self").map(|p| matches!(modes.get(&p.name), Some(OwnedType::Owned))).collect();
         self.kept
             .entry((owner.clone(), decl.name.clone()))
@@ -392,6 +396,15 @@ impl Facts {
     pub fn function(&self, name: &str) -> Option<&Callable> {
         self.fns.get(type_name_leaf(name))?.as_ref()
     }
+}
+
+/// Per value parameter (receiver excluded): declared `edit`, or the old spelling `&mut T`.
+pub fn marked_params(parameters: &[crate::parser::ast::core::Parameter<'_>]) -> Vec<bool> {
+    parameters
+        .iter()
+        .filter(|p| p.name != "self")
+        .map(|p| crate::parser::edit_marker::is_edit_parameter(p) || matches!(p.type_, Type::MutableReference(_)))
+        .collect()
 }
 
 /// A scalar passed by value (`int`, `f32`, `bool`, ...): the callee changes its own copy.

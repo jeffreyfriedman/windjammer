@@ -1,7 +1,7 @@
 // expect: WJ0212
 struct P { n: int }
 
-fn add(p: P) {
+fn add(edit p: P) {
     p.n += 1
 }
 

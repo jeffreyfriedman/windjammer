@@ -26,6 +26,8 @@ pub enum Kind {
     Closure,
     /// `self` in a method whose receiver is declared shared (`&self`), watched by `receiver_mut` (WJ0203).
     Receiver,
+    /// A value parameter declared without `edit`: it may not be changed (WJ0218, `edit_marker.rs`).
+    Unmarked,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +38,8 @@ pub struct Binding {
     pub ty: Option<Type>,
     /// The `let` / `for` statement's own location (the parser records the end of the statement).
     pub stmt_end: SourceLocation,
+    /// A parameter: its function's `parameters` buffer address and its index there (for its span, WJ0218).
+    pub param: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +89,14 @@ pub struct Walker<'f> {
     by_value: std::collections::HashMap<usize, LoopCopy>,
     /// WJ0208: the first change of each such variable, with the loop it copies in.
     pub copies: Vec<(Found, LoopCopy)>,
+    /// WJ0218 is checked: unmarked parameters are watched and call markers are matched (`edit_marker.rs`).
+    pub(super) check_edit: bool,
+    /// The parser's `edit` argument markers, by (line, column).
+    pub(super) edit_markers: std::collections::HashSet<(usize, usize)>,
+    /// The `for` iterable walked next (`for p in mut v` is not an old `&mut v`), by address.
+    pub(super) iterable: usize,
+    /// WJ0218 findings at calls and `&mut` expressions.
+    pub edits: Vec<super::edit_marker::EditFinding>,
 }
 
 impl Env for Walker<'_> {
@@ -172,7 +184,18 @@ impl<'f> Walker<'f> {
             values: Default::default(),
             by_value: Default::default(),
             copies: Vec::new(),
+            check_edit: false,
+            edit_markers: Default::default(),
+            iterable: 0,
+            edits: Vec::new(),
         }
+    }
+
+    /// Check WJ0218 in this walk: unmarked parameters may not change and every call's markers match its callee.
+    pub fn checking_edit(mut self, markers: &[(usize, usize)]) -> Self {
+        self.check_edit = true;
+        self.edit_markers = markers.iter().copied().collect();
+        self
     }
 
     /// Record the first change of `self` in every function walked (its receiver is a shared borrow).
@@ -201,7 +224,7 @@ impl<'f> Walker<'f> {
     }
 
     fn bind_other(&mut self, name: &str) {
-        self.bind(Binding { name: name.to_string(), kind: Kind::Other, declared_mut: false, ty: None, stmt_end: None });
+        self.bind(Binding { name: name.to_string(), kind: Kind::Other, declared_mut: false, ty: None, stmt_end: None, param: None });
     }
 
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
@@ -210,18 +233,29 @@ impl<'f> Walker<'f> {
         self.scopes.push(Vec::new());
         if self.watch_receiver && decl.parameters.iter().any(|p| p.name == "self") {
             let ty = self.self_type.clone();
-            self.bind(Binding { name: "self".to_string(), kind: Kind::Receiver, declared_mut: false, ty, stmt_end: None });
+            self.bind(Binding { name: "self".to_string(), kind: Kind::Receiver, declared_mut: false, ty, stmt_end: None, param: None });
         }
-        for p in &decl.parameters {
+        for (index, p) in decl.parameters.iter().enumerate() {
             if p.name == "self" {
                 continue;
             }
             match &p.pattern {
                 Some(pat) => self.bind_pattern(pat, None, Kind::Other, false, &None),
                 None => {
-                    let judged = self.watch_parameters && !is_reference(&p.type_);
-                    let kind = if judged { Kind::Parameter } else { Kind::Other };
-                    self.bind(Binding { name: p.name.clone(), kind, declared_mut: p.is_mutable, ty: Some(p.type_.clone()), stmt_end: None })
+                    // WJ0211 judges the unmarked parameters; an `edit` parameter is the caller's variable
+                    let judged = self.watch_parameters && !is_reference(&p.type_) && !crate::parser::edit_marker::is_edit_parameter(p);
+                    let unmarked = self.check_edit
+                        && !is_reference(&p.type_)
+                        && !p.is_mutable
+                        && !crate::parser::edit_marker::is_edit_parameter(p);
+                    let kind = if judged {
+                        Kind::Parameter
+                    } else if unmarked {
+                        Kind::Unmarked
+                    } else {
+                        Kind::Other
+                    };
+                    self.bind(Binding { name: p.name.clone(), kind, declared_mut: p.is_mutable, ty: Some(p.type_.clone()), stmt_end: None, param: Some((decl.parameters.as_ptr() as usize, index)) })
                 }
             }
         }
@@ -255,10 +289,10 @@ impl<'f> Walker<'f> {
         let part = |t: Option<Type>| if through_ref { t.map(|t| Type::Reference(Box::new(t))) } else { t };
         match p {
             Pattern::Identifier(n) => {
-                self.bind(Binding { name: n.clone(), kind, declared_mut: all_mut, ty, stmt_end: end.clone() });
+                self.bind(Binding { name: n.clone(), kind, declared_mut: all_mut, ty, stmt_end: end.clone(), param: None });
             }
             Pattern::MutBinding(n) => {
-                self.bind(Binding { name: n.clone(), kind, declared_mut: true, ty, stmt_end: end.clone() });
+                self.bind(Binding { name: n.clone(), kind, declared_mut: true, ty, stmt_end: end.clone(), param: None });
             }
             Pattern::Ref(n) | Pattern::RefMut(n) => self.bind_other(n),
             Pattern::Tuple(ps) => {
@@ -288,7 +322,7 @@ impl<'f> Walker<'f> {
                 match binding {
                     EnumPatternBinding::Single(n) => {
                         let t = payload.as_ref().and_then(|ts| ts.first().cloned());
-                        self.bind(Binding { name: n.clone(), kind, declared_mut: all_mut, ty: part(t), stmt_end: end.clone() });
+                        self.bind(Binding { name: n.clone(), kind, declared_mut: all_mut, ty: part(t), stmt_end: end.clone(), param: None });
                     }
                     EnumPatternBinding::Tuple(ps) => {
                         for (i, q) in ps.iter().enumerate() {
@@ -340,6 +374,7 @@ impl<'f> Walker<'f> {
                 self.bind_other(name);
             }
             Statement::Assignment { target, value, compound_op, .. } => {
+                self.rebind(target, value);
                 match compound_op {
                     None if matches!(target, Expression::Identifier { .. }) => self.value(value, Leaves::Bound),
                     None => self.value(value, Leaves::Stored),
@@ -386,6 +421,7 @@ impl<'f> Walker<'f> {
                         self.change(name, Change::LendMut, at, false);
                     }
                 }
+                self.iterable = *iterable as *const Expression<'_> as *const () as usize;
                 self.expr(iterable);
                 self.scopes.push(Vec::new());
                 // ADR-0002 (owner decision): a loop variable that is assigned or changed through is declared `mut`
@@ -495,7 +531,7 @@ impl<'f> Walker<'f> {
             return;
         }
         let judged_through = match b.kind {
-            Kind::Let | Kind::Receiver | Kind::Parameter => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
+            Kind::Let | Kind::Receiver | Kind::Parameter | Kind::Unmarked => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
             Kind::For | Kind::Closure => true,
             Kind::Other => false,
         };
@@ -524,7 +560,11 @@ impl<'f> Walker<'f> {
         for (i, (_, a)) in arguments.iter().enumerate() {
             if lends.get(i).copied().unwrap_or(false) {
                 self.closure_parameter_lent(a, callee);
-                self.changed_through(a, Change::Argument(callee.to_string()));
+                // with WJ0218 the marker says what changes: a marked argument is a change of its place (the `Unary`
+                // arm of `expr`), an unmarked one is `edit-arg-missing`
+                if !self.check_edit {
+                    self.changed_through(a, Change::Argument(callee.to_string()));
+                }
             }
         }
     }
@@ -550,6 +590,12 @@ impl<'f> Walker<'f> {
                         if let Some(c) = callee {
                             let lends = c.lends_param.clone();
                             self.args_lent(&lends, f, arguments);
+                            let marked = c.marked.clone();
+                            self.check_marks(&marked, f, arguments);
+                        } else if let Some(c) = owner.and_then(|o| self.facts.method(o, f)).filter(|c| c.has_self) {
+                            // `Q::up(q)`: the receiver is the first argument, marked when `up` changes `self`
+                            let marked: Vec<bool> = std::iter::once(c.changes_receiver).chain(c.marked.iter().copied()).collect();
+                            self.check_marks(&marked, f, arguments);
                         }
                         self.call_leaves(name, arguments);
                     }
@@ -563,6 +609,7 @@ impl<'f> Walker<'f> {
             }
             Expression::Unary { op, operand, .. } => {
                 if *op == UnaryOp::MutRef {
+                    self.mut_ref(e);
                     self.changed_through(e, Change::LendMut);
                 }
                 self.expr(operand);
@@ -579,7 +626,8 @@ impl<'f> Walker<'f> {
                 self.scopes.pop();
             }
             Expression::Block { statements, .. } => self.block(statements, None),
-            Expression::MacroInvocation { args, location, .. } => {
+            Expression::MacroInvocation { args, location, name, .. } => {
+                self.macro_arguments(name, args);
                 self.macro_locs.push(location.clone());
                 for a in args {
                     self.expr(a);
@@ -656,6 +704,8 @@ impl<'f> Walker<'f> {
                 if let Some(c) = self.facts.method(name, method).filter(|c| !c.has_self) {
                     let lends = c.lends_param.clone();
                     self.args_lent(&lends, method, arguments);
+                    let marked = c.marked.clone();
+                    self.check_marks(&marked, method, arguments);
                 }
                 self.call_leaves(&format!("{name}::{method}"), arguments);
                 return;
@@ -673,6 +723,7 @@ impl<'f> Walker<'f> {
                 self.changed_through(object, Change::Method(method.to_string()));
             }
             self.args_lent(&c.lends_param, method, arguments);
+            self.check_marks(&c.marked, method, arguments);
             self.user_call_leaves(Some(owner), method, arguments);
             return;
         }

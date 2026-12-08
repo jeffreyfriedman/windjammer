@@ -10,7 +10,7 @@ fn bump_all(ps: Vec<P>) {
     }
 }
 
-fn writes(ps: Vec<P>) {
+fn writes(edit ps: Vec<P>) {
     for p in mut ps {
         p.x += 1
     }
@@ -19,6 +19,6 @@ fn writes(ps: Vec<P>) {
 fn main() {
     let mut ps = [P { x: 1 }]
     bump_all(ps)
-    writes(ps)
+    writes(edit ps)
     print("${ps[0].x}")
 }

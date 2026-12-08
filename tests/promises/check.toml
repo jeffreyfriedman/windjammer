@@ -459,6 +459,29 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects a parameter changed without `edit` (WJ0218)"
+polarity = "negative"
+files = { "m.wj" = "fn bump(n: int) {\n    n += 1\n}\n\nfn main() {\n    let mut a = 1\n    bump(a)\n    println(\"${a}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0218\"", "is changed but is not declared `edit`", "let mut n = n"]
+
+[[case]]
+name = "check rejects a call that leaves out `edit` (WJ0218)"
+polarity = "negative"
+files = { "m.wj" = "fn bump(edit n: int) {\n    n += 1\n}\n\nfn main() {\n    let mut a = 1\n    bump(a)\n    println(\"${a}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0218\"", "so the call says `edit`"]
+
+[[case]]
+name = "check accepts an `edit` parameter and its marked call (WJ0218)"
+polarity = "positive"
+files = { "m.wj" = "fn bump(edit n: int) {\n    n += 1\n}\n\nfn main() {\n    let mut a = 1\n    bump(edit a)\n    println(\"${a}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check leaves out generated directories and says so"
 polarity = "positive"
 files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }

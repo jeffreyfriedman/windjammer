@@ -172,7 +172,7 @@ impl<'f> Walker<'f> {
             let written = annotation.map(str::trim).filter(|t| self.facts.types.contains(type_name_leaf(t))).map(|t| Type::Custom(t.to_string()));
             let ty = if whole { written.or_else(|| formal.map(|t| strip_refs(t).clone())) } else { None };
             let kind = if named { Kind::Closure } else { Kind::Other };
-            self.bind(Binding { name: w.to_string(), kind, declared_mut: false, ty, stmt_end: None });
+            self.bind(Binding { name: w.to_string(), kind, declared_mut: false, ty, stmt_end: None, param: None });
         }
     }
 

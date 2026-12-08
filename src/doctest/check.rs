@@ -56,7 +56,7 @@ fn analyze(prog: &crate::parser::Program<'static>) -> Result<(), String> {
 }
 
 fn lint_codes(prog: &crate::parser::Program<'static>, src: &str) -> Vec<String> {
-    let mut l = crate::linter::rust_leakage::RustLeakageLinter::new("doc.wj");
+    let mut l = crate::linter::rust_leakage::RustLeakageLinter::new("doc.wj").with_source(src);
     l.lint_program(prog);
     l.lint_source(src);
     l.into_diagnostics()

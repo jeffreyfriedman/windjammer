@@ -105,7 +105,7 @@ output_has = ["FAILED", "41"]
 [[case]]
 name = "test --jit-inline-step --jit-debug: the step call inlines in the test's interpreter, stdout as without"
 polarity = "positive"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/t"]
 stdout_has = ["test_step ... ok", "1 passed; 0 failed"]
 stderr_has = ["[fast]", "stepinline 1"]
@@ -113,7 +113,7 @@ stderr_has = ["[fast]", "stepinline 1"]
 [[case]]
 name = "test --jit-shadow-check: the test's interpreter takes the switch, stdout as without"
 polarity = "positive"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "--jit-inline-step", "--jit-shadow-check", "--jit-debug", "{w}/t"]
 stdout_has = ["test_step ... ok", "1 passed; 0 failed"]
 stderr_has = ["[fast]", "stepinline 1"]
@@ -121,7 +121,7 @@ stderr_has = ["[fast]", "stepinline 1"]
 [[case]]
 name = "test --jit-shadow-check takes no value"
 polarity = "negative"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "--jit-shadow-check=yes", "{w}/t"]
 exit = 2
 output_has = ["unexpected value"]
@@ -137,7 +137,7 @@ stderr_has = ["forwbdirect 1"]
 [[case]]
 name = "test --jit-mutant leaves a machine-code check out (debug builds) or is ignored (release)"
 polarity = "positive"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "--jit-mutant", "nosuchmutant", "{w}/t"]
 stdout_has = ["1 passed; 0 failed"]
 
@@ -152,7 +152,7 @@ output_has = ["unexpected value"]
 [[case]]
 name = "test --jit-inline-step takes no value"
 polarity = "negative"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "--jit-inline-step=yes", "{w}/t"]
 exit = 2
 output_has = ["unexpected value"]
@@ -160,7 +160,7 @@ output_has = ["unexpected value"]
 [[case]]
 name = "test --jit-debug takes no value"
 polarity = "negative"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "--jit-debug=yes", "{w}/t"]
 exit = 2
 output_has = ["unexpected value"]
@@ -168,7 +168,7 @@ output_has = ["unexpected value"]
 [[case]]
 name = "test --jit-mutant needs a name"
 polarity = "negative"
-files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+files = { "t/m_test.wj" = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
 args = ["test", "--interpret", "{w}/t", "--jit-mutant"]
 exit = 2
 output_has = ["a value is required"]

@@ -583,6 +583,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0218".to_string(),
+            title: "Parameter changed without `edit`, or a call's `edit` marker does not match".to_string(),
+            explanation: "A function changes its caller's variable only through a parameter declared `edit`, and every call says so at the argument: `fn bump(edit n: int)`, called `bump(edit a)`. A parameter declared without `edit` is read-only: the body may not assign it, assign its fields or elements, call a method that changes it, or pass it on as `edit`. A call must mark exactly the arguments whose parameters are `edit`, and `edit` must mark a place (a variable, a field or an element; for `Q::up(q)` the receiver counts as the first argument). The old spellings `&mut a`, `x: &mut T` and `mut x: T` are refused with the rewrite. To change a private copy, start the body with `let mut n = n`.".to_string(),
+            causes: vec!["`fn bump(n: int) { n += 1 }`: `n` is not declared `edit`, so the caller could not tell that `bump(a)` changes `a`.".to_string()],
+            solutions: vec!["Declare the parameter `edit n: T` and mark every call `f(edit a)`".to_string(), "Start the body with `let mut n = n` to change a private copy".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).
