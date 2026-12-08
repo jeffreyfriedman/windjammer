@@ -1,0 +1,23 @@
+// Conformance Test: std::mime lookups and the fallback type
+//
+// SEMANTIC CONTRACT (std/mime.wj doc comment):
+// - from_extension and from_path return the known MIME type for a known extension
+// - an unknown extension falls back to APPLICATION_OCTET_STREAM
+// - is_text and is_image classify by MIME type prefix
+//
+// EXPECTED OUTPUT:
+// [mime_txt] text/plain; charset=utf-8
+// [mime_png] image/png
+// [mime_checks] text=true image=true
+// [mime_fallback] application/octet-stream
+// [mime_all] PASSED
+
+use std::mime
+
+fn main() {
+    println("[mime_txt] ${mime::from_extension("txt")}")
+    println("[mime_png] ${mime::from_path("photos/cat.png")}")
+    println("[mime_checks] text=${mime::is_text("text/plain; charset=utf-8")} image=${mime::is_image("image/png")}")
+    println("[mime_fallback] ${mime::from_extension("xyz")}")
+    println("[mime_all] PASSED")
+}
