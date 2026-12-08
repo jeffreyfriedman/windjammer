@@ -24,20 +24,20 @@ Matches "the compiler does the hard work" and the 80/20 philosophy. `mut` become
 - Cons: mutation is no longer visible at the declaration; the old doc's "accidental mutation" concern applies.
 
 ### B. Explicit `let mut` required; inference removed (error instead)
-Keeps a visible safety guardrail. Cons: contradicts current behaviour; breaks existing `.wj` sources that rely on inference; more user-visible Rust-isms.
+Keeps a visible safety guardrail. Cons: contradicts current behavior; breaks existing `.wj` sources that rely on inference; more user-visible Rust-isms.
 
-### C. Hybrid (current behaviour, undocumented)
+### C. Hybrid (current behavior, undocumented)
 Infer silently, accept explicit `mut`. Cons: no canonical style; the two diverge when inference has bugs.
 
 ## Recommendation
-Option A, with a compiler warning-level lint (`W-mut-redundant`) off by default and the formatter normalising to
+Option A, with a compiler warning-level lint (`W-mut-redundant`) off by default and the formatter normalizing to
 "no `mut` on locals". Parameters and `self` are already inferred and stay so. Rewrite ownership-inference.md to match.
 
 If the owner prefers the explicitness of B, the fix is a diagnostic ("`x` is mutated but not declared `mut`") instead of silent insertion; either way the doc and code must agree.
 
 ## Consequences
 - ownership-inference.md, the language guide and examples change; EBNF keeps `[ "mut" ]` for compatibility.
-- Tests that pin `let mut` output remain valid (explicit `mut` still honoured).
+- Tests that pin `let mut` output remain valid (explicit `mut` still honored).
 - `variable_analysis/mut_inference.rs` becomes a documented, tested contract rather than a convenience.
 
 ## Decision needed from: project owner

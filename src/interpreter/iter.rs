@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 pub type Iter = Rc<IterState>;
 
-/// Materialising more items than this from one iterator is reported instead of looping forever.
-pub const MATERIALISE_LIMIT: usize = 50_000_000;
+/// Materializing more items than this from one iterator is reported instead of looping forever.
+pub const MATERIALIZE_LIMIT: usize = 50_000_000;
 
 pub struct IterState {
     pub src: IterSrc,
@@ -342,7 +342,7 @@ fn advance(it: &mut Interpreter, s: &Iter) -> R<Option<Value>> {
     }
 }
 
-/// Can `next_back` be answered without materialising?
+/// Can `next_back` be answered without materializing?
 pub fn double_ended(s: &Iter) -> bool {
     match &s.src {
         IterSrc::Buf { .. } | IterSrc::Range { .. } => true,
@@ -483,7 +483,7 @@ impl Interpreter {
         let mut out = Vec::new();
         while let Some(x) = next(self, s)? {
             out.push(x);
-            if out.len() > MATERIALISE_LIMIT {
+            if out.len() > MATERIALIZE_LIMIT {
                 return Err(unsupported(
                     "collecting an iterator that does not end within 50M items (put `take`/`take_while` before the consumer)",
                 ));

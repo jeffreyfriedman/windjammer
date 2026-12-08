@@ -56,7 +56,7 @@ impl JitSwitches {
         let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
-        // mutant `switchplumb` (debug builds): the test path forgets the two behaviour switches (tests/interpreter_test_switches_test.rs)
+        // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
@@ -584,7 +584,7 @@ pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<
     results
 }
 
-/// `run_specs_with` with the literal widths shared through `share` (`None`: every test analyses its own
+/// `run_specs_with` with the literal widths shared through `share` (`None`: every test analyzes its own
 /// programs, as before). The share is the test runner's, passed to each test's interpreter (never a static).
 pub fn run_specs_shared(
     specs: Vec<TestSpec>,

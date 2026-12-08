@@ -2,7 +2,7 @@
 //!
 //! `crate::intrinsics::Intrinsic` is the single name registry: every plain call `name(..)` and
 //! every deprecated macro spelling `name!(..)` that the registry knows is evaluated here, and
-//! nowhere else. Observable behaviour (stdout/stderr split, panic message text, `debug` output)
+//! nowhere else. Observable behavior (stdout/stderr split, panic message text, `debug` output)
 //! mirrors the compiled Rust backend. Shapes the interpreter does not model are explicit
 //! `Unsupported` errors (exit 2), never a guess.
 

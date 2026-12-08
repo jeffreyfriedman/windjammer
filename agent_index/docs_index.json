@@ -5402,7 +5402,7 @@
     "name": "Compiled path gaps (be honest with the user)",
     "signature": "",
     "source": "docs/agent/WINDJAMMER_REFERENCE.md",
-    "summary": "`wj run --interpret` is the reference for behaviour. `wj build` additionally runs rustc: about half of",
+    "summary": "`wj run --interpret` is the reference for behavior. `wj build` additionally runs rustc: about half of",
     "tags": [
       "build",
       "int",
@@ -5415,7 +5415,7 @@
       "adapter",
       "additionally",
       "bare",
-      "behaviour",
+      "behavior",
       "between",
       "carry",
       "chains",

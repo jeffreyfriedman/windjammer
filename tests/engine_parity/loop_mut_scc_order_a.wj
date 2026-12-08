@@ -1,4 +1,4 @@
-// Statement order of the cycle test: `bump` is analysed first. Must print `2 3` like `loop_mut_scc_order_b.wj`.
+// Statement order of the cycle test: `bump` is analyzed first. Must print `2 3` like `loop_mut_scc_order_b.wj`.
 struct P { x: int }
 
 fn bump(p: P, d: int) {

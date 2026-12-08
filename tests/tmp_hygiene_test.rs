@@ -6,8 +6,8 @@
 //!   allowlist is shrunk (ratchet). New harness code uses `tests/common/scratch.rs`.
 //! * End-to-end gate: converted tests run in a child process with a private `TMPDIR`; afterwards the
 //!   directory must hold no `wj-*` entry (and with `WJ_KEEP_TMP=1` it must, so the check is not vacuous).
-//! * Guard behaviour: removal on panic unwinding, `WJ_KEEP_TMP=1` opt-out.
-//! * Janitor: `wj clean --tmp` is a dry run by default, honours `--yes`, age and live pids.
+//! * Guard behavior: removal on panic unwinding, `WJ_KEEP_TMP=1` opt-out.
+//! * Janitor: `wj clean --tmp` is a dry run by default, honors `--yes`, age and live pids.
 
 #[path = "common/scratch.rs"]
 mod scratch;
