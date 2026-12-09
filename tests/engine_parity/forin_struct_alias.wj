@@ -110,7 +110,7 @@ fn live(v: &mut Vec<E>) -> f32 {
 }
 
 // each element is read when its turn comes: a change to the next one is seen on its turn
-fn neighbours(v: Vec<E>) {
+fn neighbors(v: Vec<E>) {
     let n = v.len() as int
     for i in 0..n {
         if i + 1 < n {
@@ -180,8 +180,8 @@ fn main() {
     show("grown", sum(v))
     println("snapshot ${grow_snapshot(v)} ${v.len()}")
     show("live", live(&mut v))
-    neighbours(v)
-    show("neighbours", sum(v))
+    neighbors(v)
+    show("neighbors", sum(v))
     println("byref ${by_ref_push(&mut v)} ${v.len()}")
     show("byref", sum(v))
     let mut small = make(6)

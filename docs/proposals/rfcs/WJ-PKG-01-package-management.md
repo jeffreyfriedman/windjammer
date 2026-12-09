@@ -741,7 +741,7 @@ Fix: wj update regex
 
 Continue build? [y/N] n
 
-Build cancelled. Fix vulnerabilities first:
+Build canceled. Fix vulnerabilities first:
   wj update regex
 ```
 

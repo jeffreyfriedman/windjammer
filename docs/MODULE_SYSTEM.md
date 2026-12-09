@@ -257,7 +257,7 @@ Verified against `src/module_system/`, `src/file_compiler.rs` and the tests in `
 - **Crate-local modules:** `use crate::path::to::item`. The path is preserved in the generated Rust.
 - **Relative paths:** `use super::...` (including repeated `super::super::`) and `use self::...`.
 - **Declared modules:** `mod name` declares an external file module (`name.wj` or `name/mod.wj`); `mod name { ... }` is an inline module;
-  `pub mod` / `pub use` in a `mod.wj` are honoured when it lists explicit modules.
+  `pub mod` / `pub use` in a `mod.wj` are honored when it lists explicit modules.
 - **Auto-discovery:** modules are discovered from the directory layout. `wj build --module-file` additionally generates
   `mod.rs` files with `pub mod` declarations and re-exports; `--library` excludes test `main()` functions.
 - **Source roots:** `[sources] roots = [...]` in `wj.toml` lists extra directories searched for modules.

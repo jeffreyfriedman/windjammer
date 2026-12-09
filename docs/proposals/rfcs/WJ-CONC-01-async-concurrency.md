@@ -838,7 +838,7 @@ select {
     }
 }
 
-// First branch to complete wins, others cancelled
+// First branch to complete wins, others canceled
 ```
 
 **Use cases:**
@@ -854,7 +854,7 @@ async {
     }
 }
 // Whichever API responds first wins
-// Others are cancelled automatically
+// Others are canceled automatically
 ```
 
 **2. Timeout pattern:**
@@ -2451,7 +2451,7 @@ tokio-console http://localhost:6669
 ```windjammer
 async {
     let r1 = fetch1()?  // If this fails...
-    let r2 = fetch2()?  // ...this is cancelled automatically
+    let r2 = fetch2()?  // ...this is canceled automatically
 }
 ```
 

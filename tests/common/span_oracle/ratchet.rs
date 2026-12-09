@@ -21,7 +21,7 @@ fn path(name: &str) -> std::path::PathBuf {
 }
 
 /// `SPAN_ORACLE_BLESS=1` rewrites a ratchet file to the current violations, but only to TIGHTEN
-/// it (never to add entries or raise counts). A file that is still empty may be initialised.
+/// it (never to add entries or raise counts). A file that is still empty may be initialized.
 fn bless_allowed() -> bool {
     std::env::var("SPAN_ORACLE_BLESS").is_ok_and(|v| v == "1" || v == "force")
 }

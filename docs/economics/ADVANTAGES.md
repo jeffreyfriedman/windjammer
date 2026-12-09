@@ -87,7 +87,7 @@ programmer has to decide by hand (and often decides expensively), or where it ca
   `&`-taking calls, comparisons) gets `Ref` when it is not Copy; call sites then pass `&x` and the clone disappears.
   Last-use move: a `.clone()` whose source is dead afterwards and not borrowed at that point becomes a move.
 - **Soundness:** `&T` for a never-moved, never-mutated parameter is accepted by rustc whenever the owned version was
-  (the body only reads); behaviour differs only in when the clone is dropped, so the rule is refused when `T` (or a
+  (the body only reads); behavior differs only in when the clone is dropped, so the rule is refused when `T` (or a
   field type) has a user `impl Drop`. Last-use move needs liveness (no later read, no live borrow), which the
   solver has and a text pass does not (PASSES.md "Considered and rejected").
 - **Gate:** the clone ratchet (`tests/optimizer_ratchet_test.rs` corpus plus the `dx` generated count from
@@ -99,7 +99,7 @@ programmer has to decide by hand (and often decides expensively), or where it ca
   programs ship with. Windjammer writes the profile itself: `lto = true` today; adding `codegen-units = 1` and
   `strip = "symbols"` is cheap. Binary size and run time then beat the default-profile twin and equal a hand-tuned one.
 - **Evidence:** RESULTS.md D6 `size_shipped` and D5 `run_shipped_instr` against the twin at rustc `-O3` defaults.
-- **Soundness:** LTO, codegen units and stripping symbols do not change behaviour; stripping symbols removes function
+- **Soundness:** LTO, codegen units and stripping symbols do not change behavior; stripping symbols removes function
   names from `RUST_BACKTRACE` output, so it is `strip = "debuginfo"` unless `--release-small`. `panic = "abort"` is
   excluded: it changes the exit status of a panic (101 vs 134), which the spec fixes.
 - **Gate:** D6 ratio recorded; the shipped run passes the same output checks.
@@ -134,7 +134,7 @@ programmer has to decide by hand (and often decides expensively), or where it ca
   (4). Each is work rustc does per build (D3 `compile_release_instr`).
 - **Pass/feature:** emission fixes in codegen (no `let _ =` on unit calls, fewer literal casts once widths are solved
   (ADR-0028), `#[inline]` only where P6 would keep it).
-- **Soundness:** each is the identity on behaviour; the existing optimizer fixtures and ratchet cover them.
+- **Soundness:** each is the identity on behavior; the existing optimizer fixtures and ratchet cover them.
 
 ## C11 Idiom lowering in codegen
 
@@ -147,7 +147,7 @@ programmer has to decide by hand (and often decides expensively), or where it ca
   `write!` (the P5 argument extended to `push_str`); a `0..n` loop whose only effect is `v.push(c)` with a loop-invariant
   `c` lowers to `v.resize(len + n, c)`; `match m.get(&k) { Some(v) => *v, None => d }` followed by `m.insert(k, f(..))`
   lowers to `entry` when the map is not read in between.
-- **Soundness:** each is an identity on observable behaviour under preconditions of the P4/P5 kind (no early exit, no
+- **Soundness:** each is an identity on observable behavior under preconditions of the P4/P5 kind (no early exit, no
   aliasing of the target, `Clone` of a Copy or literal value); each gets a PASSES.md section and a mutant before it is
   on.
 - **Gate:** the per-kernel cycle ratios in `bench/economics/results/` (a ratchet per kernel, 3% slack, the

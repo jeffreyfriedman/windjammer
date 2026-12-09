@@ -129,7 +129,7 @@ fn attach_impl(env: &ItemEnv, block: &ImplBlock, defaults: &Defaults, m: &mut PM
     Ok(())
 }
 
-/// Lower a trait method (declaration, or default body specialised for `for_type`).
+/// Lower a trait method (declaration, or default body specialized for `for_type`).
 fn lower_trait_method(env: &ItemEnv, tm: &TraitMethod, trait_name: &str, for_type: Option<(&String, &[String])>) -> PResult<PFn> {
     let decl = FunctionDecl {
         name: tm.name.clone(),

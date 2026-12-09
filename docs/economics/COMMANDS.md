@@ -35,7 +35,7 @@ wj optimize --list
 | `wj optimize --diff` | Unified diff of the emitted Rust without and with the optimizer (only the hunks of the selected passes) |
 | `wj optimize --list` | Every pass: name, default state, one-line rewrite, soundness section |
 
-Behaviour:
+Behavior:
 
 - The file is transpiled once with the optimizer off (the same code path as `wj build --no-cargo`, with
   `OptimizationConfig::disabled()`), then `optimizer::run(&OptimizationConfig::production())` is applied and its
@@ -77,7 +77,7 @@ wj economics --baseline [--write]
 | `wj economics --twin` | Also measure a hand-written Rust file and print Windjammer / Rust ratios |
 | `wj economics --baseline` | Compare with `.wj-economics.json`; `--write` records the current numbers (lower only unless `--allow-raise`) |
 
-Behaviour:
+Behavior:
 
 - The counter is chosen as in `scripts/wj/economics.wj`: `instructions retired` on macOS, `perf` instructions on
   Linux, CPU seconds otherwise; the report names the counter, and numbers from different counters are never compared.

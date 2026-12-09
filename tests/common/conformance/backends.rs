@@ -12,7 +12,7 @@ pub enum Backend {
     Rust,
     Go,
     Js,
-    /// TypeScript flavour of the JS emitter (run through Node type stripping). Not part of
+    /// TypeScript flavor of the JS emitter (run through Node type stripping). Not part of
     /// `ALL_BACKENDS`: only programs that opt in (the intrinsic corpus) are run on it.
     Ts,
 }

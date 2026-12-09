@@ -1,7 +1,7 @@
 # Drift findings
 
 Divergences the drift gate found between the interpreter (walker, resolved engine) and the compiled backend.
-Each has a minimal program under `tests/drift_corpus/repros/` (hand-minimised against the compiled output with
+Each has a minimal program under `tests/drift_corpus/repros/` (hand-minimized against the compiled output with
 `wj build --no-cargo` plus `rustc --emit=metadata`; `wj reduce` attempts are noted below), runs in the differential
 corpus as a case, and is listed in `tests/drift_corpus/known_divergences.txt`. Fixing one turns its ledger line
 stale: the gate then fails until the line is deleted.
@@ -72,7 +72,7 @@ callee's declared type. The 263 ledger lines are deleted, the compiled baseline 
 
 - `wj reduce --oracle 'rustc-error E0308:<regex>'` reports "does not hold on the input project" for programs whose
   generated Rust does contain that rustc error; plain `rustc-error E0382` reduced `vp_option_fields` to a different
-  E0382 shape than the original. The repros above were therefore minimised by hand with the cheap oracle
+  E0382 shape than the original. The repros above were therefore minimized by hand with the cheap oracle
   (`wj build --no-cargo` then `rustc --emit=metadata`).
 - The value-position programs in `tests/engine_parity/vp_*.wj` avoid the constructs above (annotated literals,
   no `Box<dyn Fn>`) so that they gate walker == resolved == compiled strictly; the constructs live in the repros.
@@ -182,7 +182,7 @@ fail on a line without one. Counts by stream at this change:
 | `codegen-refs`, `codegen-types`, `codegen-ownership` | see the ledger | 12 |
 | `runtime-surface`, `parser-lexer`, `language-decision`, `gate-harness`, `interp-literal-typing` | see the ledger | 4 |
 
-Fixed here (interpreter or checker side; compiled behaviour is the reference unless the spec says otherwise):
+Fixed here (interpreter or checker side; compiled behavior is the reference unless the spec says otherwise):
 
 - `tests/conformance/types/enums_and_matching.wj` and its `#accepted` row: `wj check` (and so the interpreter) reported
   WJ0010 for `match r { Result::Ok(Maybe::Some(v)) => .., Result::Ok(Maybe::None) => .., Result::Err(_) => .. }` over a
@@ -208,7 +208,7 @@ Baselines re-recorded and repros adopted (Linux run, values equal the Mac interp
 
 ## N. Interpreter correctness fixes (wt/interp-correct)
 
-Compiled behaviour is the reference unless the spec says otherwise; each fix has a test that fails without it.
+Compiled behavior is the reference unless the spec says otherwise; each fix has a test that fails without it.
 
 - **`DirEntry.name` field read.** `std/fs.wj` declares `DirEntry { name, path, is_file, is_dir }` and `Metadata { size, is_file, is_dir,
   is_readonly }`; the interpreter held them as host objects, so a field read panicked (`cannot project Field(name)`) while `.name()`

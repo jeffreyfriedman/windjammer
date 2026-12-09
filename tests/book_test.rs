@@ -349,7 +349,7 @@ fn compiled_samples_do_not_see_each_other_functions() {
 #[test]
 fn the_compiled_gate_fails_when_compiled_output_differs() {
     // Mutation check for the isolated compiled pass, self-contained: the runner's own test hook makes the compiled
-    // output of one sample differ, and the gate must fail naming that sample. No compiler behaviour is involved.
+    // output of one sample differ, and the gate must fail naming that sample. No compiler behavior is involved.
     let s = Scratch::new();
     s.page("```wj\n// expect: hi\nfn main() {\n    println(\"hi\")\n}\n```\n");
     let (ok, out) = run_samples_with(&s.ctx(), true, &[("BOOK_PLANT_COMPILED_DIFF", "page_L1")]);

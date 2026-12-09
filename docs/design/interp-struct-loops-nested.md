@@ -71,7 +71,7 @@ Probe programs used here (verdicts only, `WJ_JIT_DEBUG=1`, binary `~/own/bin/wj-
 | T6 | Row views cover `v[i].f` only, with `v` a local handle (`Target::IndexField`). `v[i].pos.x` has a `FieldAccess` whose object is not an `Index`, so it is not a target. A row view admits only `f64`/`i64` fields (`row_field`). A nested struct field has type `None` in the `Shape` and is not checked by `fill` | `jit/lower_expr.rs` (targets), `jit/rows.rs`, `jit/kinds.rs` (`Shape`, `ty_of`) |
 | T7 | A nested struct is `Value::Struct(Rc<StructVal>)` inside the parent's `fields: Vec<(Rc<str>, Value)>`. A nested read from the parent's field array is three dependent loads: the `Rc` pointer, then the `StructVal`'s `fields` pointer, then the payload | `interpreter/value.rs` (`StructVal`) |
 | T8 | Physical sharing is not observable. `Rc::strong_count` and `impl Drop` are answered by reachability from variable slots (`heap.rs`), and Rust-side temporaries such as an iterator's `Rc` are invisible to it. So a pin held in `Ctx` is observationally the closure engine's iterator | `interpreter/heap.rs` (module doc) |
-| T9 | The compiled build: `wj build --no-cargo` emits `for p in ps.iter().copied()` for a read-only loop over a `Copy` struct vector, `for q in &mut ps` for the write-back form, and `let p = ps[k]` as a copy. A body that pushes to `ps` inside `for p in ps` transpiles without a Windjammer diagnostic (probe `n3.wj`), and rustc's borrow checker rejects it (mutable borrow while `iter()` borrows). So such programs have **no compiled meaning**, and the interpreter's snapshot is the only defined behaviour | probes `n2.wj`, `n3.wj` (`~/own/perf/nested-variants/b2`, `b3`) |
+| T9 | The compiled build: `wj build --no-cargo` emits `for p in ps.iter().copied()` for a read-only loop over a `Copy` struct vector, `for q in &mut ps` for the write-back form, and `let p = ps[k]` as a copy. A body that pushes to `ps` inside `for p in ps` transpiles without a Windjammer diagnostic (probe `n3.wj`), and rustc's borrow checker rejects it (mutable borrow while `iter()` borrows). So such programs have **no compiled meaning**, and the interpreter's snapshot is the only defined behavior | probes `n2.wj`, `n3.wj` (`~/own/perf/nested-variants/b2`, `b3`) |
 
 ## 2. Nested fields: the two-level row view (N3)
 
@@ -178,7 +178,7 @@ called at lowering so that the two can never disagree):
 - **Write-back form** (T4): `{ n = v.len(); for k in 0..n { let mut p = v[k]; body; if !error { v[k] = p } } }`.
   The element is re-read every iteration, `n` is fixed, and the write-back happens on `break`/`continue`/`return` too.
 
-Both desugarings are exact for every body, including bodies that mutate `v`, because the interpreter's behaviour **is**
+Both desugarings are exact for every body, including bodies that mutate `v`, because the interpreter's behavior **is**
 the desugaring (T2-T4, probe `n4.wj`). The language side (T9): the compiled build rejects a body that mutates `v`
 during `for p in v`. **Recommendation, separate from this design:** an analyzer diagnostic, "`v` is mutated while
 `for .. in v` iterates it", so that the interpreter no longer accepts programs the compiler cannot build. It belongs on

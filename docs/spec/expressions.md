@@ -97,7 +97,7 @@ Output:
 **SPEC-EXPR-005** [OPEN Q-004] `as` binds tighter than prefix `-`?  Recommended: prefix `-` binds tighter, so `-1 as u8` is `(-1) as u8` (Rust, C). Today `as` is a postfix operator, so `-1 as u8` is `-(1 as u8)` and panics.
 
 <!-- example: tests/spec/expressions/SPEC-EXPR-005.wj -->
-<!-- ignore: known divergence Q-004; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-004; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn main() {
     println("${-1 as u8}")

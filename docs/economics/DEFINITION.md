@@ -50,7 +50,7 @@ times. Users weigh the dimensions for their workload; the report gives every dim
 | `interp` | 8 | `bench/interp/*.wj` | `bench/economics/twins/*.rs` (written for this suite, idiomatic: iterators, `entry()`, `write!`, `&mut [T]`) | none |
 
 the suite programs. Twins were written only where none existed (the 8 `interp` kernels). A twin is honest when it is what a
-competent Rust programmer writes first: idiomatic std, no unsafe, no micro-optimisation the Windjammer program does not
+competent Rust programmer writes first: idiomatic std, no unsafe, no micro-optimization the Windjammer program does not
 also get, the same algorithm. A twin that loses on purpose (strawman) or wins with tricks the Windjammer side cannot
 express (hand SIMD) is a defect: file it and fix the twin.
 
@@ -72,7 +72,7 @@ listed as a problem. The runner is `scripts/wj/economics.wj` (interpreted Windja
 **Loaded-box rule** (see the measurement-discipline note in RESULTS.md): on a machine with load above its core count,
 wall-clock is noise. Decisions use cycles and CPU seconds of the measured process (and peak RSS, which is stable
 under load). Wall-clock numbers
-are taken only on a quiet machine (the Linux PC), with alternating runs, and are labelled with the load.
+are taken only on a quiet machine (the Linux PC), with alternating runs, and are labeled with the load.
 
 ### D1 Agent cost
 

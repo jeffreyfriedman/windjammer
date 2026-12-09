@@ -97,18 +97,18 @@ interpreter loader already gate on.
 
 ### Rejected alternatives
 
-- **Write-through** (keep the interpreter's behaviour, make the compiler match it). The caller cannot see that
+- **Write-through** (keep the interpreter's behavior, make the compiler match it). The caller cannot see that
   `for mut p in v` changes `v`: nothing at the loop says so. It is inconsistent with `let mut e = v[i]; e.x = 1`,
   which changes a copy. And nested loops over the same list would need a mutable and a shared borrow of `v` at once,
   which the compiled backend cannot express without copying the list.
-- **Silent copy** (keep the compiled behaviour, make the interpreter match it). This is the trap itself: an update
+- **Silent copy** (keep the compiled behavior, make the interpreter match it). This is the trap itself: an update
   loop that runs, type-checks and does nothing.
 
 ## Consequences
 
 - Programs that relied on `wj run` writing a by-value loop variable back stop with WJ0208 and a one-word fix
   (`in mut`). Sources in this repository were migrated in the same change.
-- The interpreter no longer analyses every loop body for changes to its variable: a plain loop is a plain loop.
+- The interpreter no longer analyzes every loop body for changes to its variable: a plain loop is a plain loop.
 - `iter_mut()` stays retired (R010); `for p in mut v` is the one spelling.
 
 ## Tests

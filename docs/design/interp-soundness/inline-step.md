@@ -22,7 +22,7 @@ unit of its own first. Counter: `stepinline` (units that inline a step call).
 ## Why it is observationally the closure engine
 1. Which call. The callee is the one `expr.rs::call` resolves: no local of that name is in scope, then the module's
    function (mutant `inlshadow`). It has no return value, type parameters, decorators or `self`; no argument is
-   labelled. Facts only: no callee is chosen by its name.
+   labeled. Facts only: no callee is chosen by its name.
 2. Binding. A vector, map or struct handle binds the parameter to the caller's own slot: a parameter the callee
    mutates is the caller's place (`place::arg`), one it does not is a shared read, and for the latter a type the
    walker retags at binding (`vec_retag`) refuses. A struct local held as fields binds the same fields only for a
@@ -119,12 +119,12 @@ function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` 
    the unit leaves at the caller statement and the closure engine makes the call, which retags the caller's vector in
    place. The recording iteration already makes that call once, so the check trips only on a vector built after the
    unit compiled (`jit_inline_pure_coerce.wj` builds a fresh one each outer round: `vecretag` counts every round).
-   A float read of an untyped literal gives the converted value, so today the check is defence in depth: mutant
+   A float read of an untyped literal gives the converted value, so today the check is defense in depth: mutant
    `pureguard` drops it and changes only the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`).
 4. Exits. Nothing in the callee stores, so at an exit inside it the program state is the caller statement's start:
    the exit resumes at the caller statement, whose real call reproduces any error with its location and backtrace
    (`jit_inline_pure_trap.wj`). The depth check the call stands for is the unit-entry stack check of `inline_call`.
-5. The mutated-parameter refusal is defence in depth: a body of `let`s and a tail cannot store, so no lowered body
+5. The mutated-parameter refusal is defense in depth: a body of `let`s and a tail cannot store, so no lowered body
    mutates a parameter; mutant `puremut` only changes the `WJ_JIT_DEBUG` refusal reason.
 
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
@@ -162,7 +162,7 @@ Inside a loop that cannot change the guarded vector, the guard of rule 3 runs on
    (`jit_inline_pure_hoist_trap.wj`).
 5. Refused (the guard stays per call, `vbindhoist` 0): L replaces the vector (a closure-run assignment) or pushes to
    it (`jit_inline_pure_hoist_refused.wj`), or calls any helper outside `SAFE_CALLS`; the slot is defined in L
-   (defence in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: in
+   (defense in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: in
    the refused program's last loop an empty vector (no conversion needed) gets an untyped literal pushed mid-run, and
    the guard after the push no longer leaves for the walker's retag. A float read of an untyped literal gives the
    converted value, so like `pureguard` it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only.

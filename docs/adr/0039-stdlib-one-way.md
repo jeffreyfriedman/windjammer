@@ -157,9 +157,9 @@ non-negatives are non-negative; subtraction, negation and any other assignment a
   rest keep a run-time check, exactly as Rust keeps its bounds check on every index. No site needs a human annotation:
   an unproved site is checked at run time, never rejected.
 - The lint "`len() - k` used without a non-empty guard" was tried on all 105 such sites: 55 have a guard the analysis
-  recognises, 50 do not. Reading the surrounding code of 30 of the 50: **none is a reachable underflow.** 25 are safe
+  recognizes, 50 do not. Reading the surrounding code of 30 of the 50: **none is a reachable underflow.** 25 are safe
   by program logic a lint cannot see (the list was just pushed to, `split` always yields a piece, the subtraction is
-  inside `while i < xs.len()`, a fixed literal list), 5 have a guard the lexical recogniser missed (`xs.len() == 0 ||`
+  inside `while i < xs.len()`, a fixed literal list), 5 have a guard the lexical recognizer missed (`xs.len() == 0 ||`
   on the same line, a guard on a parallel list, `d > out.len() as int`), and 1 (`stat(v)` in
   `tests/interpreter_corpus/len_index_arith.wj`) would fail on an empty input that no caller passes; it panics under
   every option. A compile-time warning would be wrong about 29 times in 30, so it is not worth shipping; the run-time
@@ -292,7 +292,7 @@ functions duplicate the methods under other names (`strings.to_upper`, and `stri
 method is lazy), is deleted (R058).
 
 Counter-argument: `is_ascii_digit` and `to_ascii_uppercase` are what Rust programmers and agents know, and the Unicode
-forms change behaviour on non-ASCII input. Answer: the change is confined to non-ASCII letters, where the Unicode answer
+forms change behavior on non-ASCII input. Answer: the change is confined to non-ASCII letters, where the Unicode answer
 is the intended one in nearly every program; 20 call sites in code use the ASCII twins.
 
 Breaks: R050-R058 (4,086 in code, 3,518 of them `strings.` calls, 1,766 in the ecosystem), R060-R063 (21).
@@ -391,7 +391,7 @@ error on most agents' first draft. Confidence: medium.
 Every deprecation ends now. The ADR-0014 forms and the W-lints that policed Rust spellings become one diagnostic,
 WJ0180 "removed std form", driven by the `removed` table: its message names the row (`R040`), the replacement, and,
 for `fix = "auto"` / `"typed"` rows, a machine-applicable edit. The parser stops lowering `println!`, `vec![]`,
-`format!` and `{}` templates to the canonical nodes; it only recognises them to report WJ0180.
+`format!` and `{}` templates to the canonical nodes; it only recognizes them to report WJ0180.
 
 | Code | Today | After |
 |---|---|---|
@@ -850,10 +850,10 @@ arm only after the offline numbers move.
   S4 moves the decision to the shared checker, and the drift corpus gates that both engines agree.
 - **Ecosystem churn.** 3,518 `strings.` calls and most `Vec::new()` sites are in the ecosystem; all are `auto` rows, run
   by `wj fix` in its own repository with its own gates.
-- **Behaviour changes.** Unicode-aware predicates (R057, R060, R062: 40 sites), eager `ok_or` (R047: 0 sites), string
+- **Behavior changes.** Unicode-aware predicates (R057, R060, R062: 40 sites), eager `ok_or` (R047: 0 sites), string
   `substring` was character-indexed in the interpreter (R053: 474 sites, rewritten to a character-safe form when the
   receiver may be non-ASCII). Each is listed in the row's `note` and printed by `wj fix`.
-- **Decision B.** Until it is taken, lengths keep today's behaviour. The agent sheet's cast rule can be deleted now
+- **Decision B.** Until it is taken, lengths keep today's behavior. The agent sheet's cast rule can be deleted now
   whatever is decided (experiment 1).
 - **First drafts.** Agents will still write `unwrap`, `iter` and `Vec::new()`; each is one WJ0180 with a
   machine-applicable edit, applied by `--fix` without a turn.

@@ -79,7 +79,7 @@ class TrialRecord(unittest.TestCase):
                    [(["check"], 1), (["check"], 0), (["run", "--interpret", "m"], 1), (["run", "--interpret", "m"], 0), (["check"], 0)]]
             for e in log:
                 e["verb"], e["mode"] = shim.classify(e["argv"])
-            an = pilot.analyse_invocations(log)
+            an = pilot.analyze_invocations(log)
             self.assertEqual(an["verify_calls_to_green"], 4)
 
     def test_pilot6_fields_predictions_compile_errors_and_verify_arm(self):
@@ -90,7 +90,7 @@ class TrialRecord(unittest.TestCase):
             (["rustc", "main.rs"], 0, "")])]
         for e in log:
             e["verb"], e["mode"] = shim.classify(e["argv"], "rustc")
-        an = pilot.analyse_invocations(log, "rust")
+        an = pilot.analyze_invocations(log, "rust")
         self.assertEqual([p["call"] for p in an["predictions"]], [0])
         self.assertEqual(an["predictions"][0]["source"], "SRC0")  # the marker is found in any tool output
         self.assertEqual(an["compile_errors"], 3)   # 2 in the first failing call, 1 in the second (aborting/could not compile excluded)
@@ -367,7 +367,7 @@ class Regrade(unittest.TestCase):
                 self.assertFalse(t["divergence"]["diverged"])
             self.assertEqual(pilot.regrade_failures(d, grader("fail", "fail"), say=lambda *_: None), 0)   # passing trials untouched
 
-    def test_compiled_build_and_copy_are_serialised(self):
+    def test_compiled_build_and_copy_are_serialized(self):
         from agentdx import runners
         self.assertTrue(hasattr(runners, "_BUILD_LOCK"))
 

@@ -8,7 +8,7 @@ last_verified: a0f9b9daca72
 > ([interp-inline-callee.md](interp-inline-callee.md)) for game-shaped code. File and line references are to
 > `wt-rc3-int` a0f9b9dac. Measured numbers are quoted from pc-results measurement files, which are named at each use:
 > `findings/interp-e1-e6-game-shapes.md` (Ir per iteration and per update) and `findings/interp-f32-probes.md`
-> (libm comparisons, interpreter behaviour today, generated Rust). Numbers marked *assumed* are not measured.
+> (libm comparisons, interpreter behavior today, generated Rust). Numbers marked *assumed* are not measured.
 
 ## 0. Verdict
 
@@ -285,7 +285,7 @@ Three layers, because no single oracle covers everything:
 
 1. **Engine parity (exact, gates every stage).** Each `jit_f32_*.wj` program prints `to_bits()` of every result as
    hex. It runs on walker, resolved, and resolved with `WJ_JIT_LOOP_HOT=0`, and the outputs must be byte-identical.
-   - Inputs: ±0, ±inf, a quiet NaN, the smallest and largest subnormals, `MIN_POSITIVE`, `MAX`, neighbours one ulp
+   - Inputs: ±0, ±inf, a quiet NaN, the smallest and largest subnormals, `MIN_POSITIVE`, `MAX`, neighbors one ulp
      apart, 0.1, 1/3, 2^24±1, 2^53+1 as an integer, and a block of values from an in-program integer LCG mapped with
      `f32::from_bits` (exponent-limited to finite values).
    - Operations: every op and builtin of the stage, inside a hot `while` loop so the unit runs it, and once outside

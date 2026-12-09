@@ -1,5 +1,5 @@
 //! `let names: Vec<string> = pairs.map(|p| p.1)`: in Windjammer an adapter called on a list yields a list, in Rust it
-//! is a lazy iterator, so a `Vec` annotation on the binding materialises it.
+//! is a lazy iterator, so a `Vec` annotation on the binding materializes it.
 
 use crate::parser::{Expression, Type};
 use crate::ir::stdlib_tables::{surface_type_name, CoreSurface, ITERATOR};

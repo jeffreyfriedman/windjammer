@@ -4,7 +4,7 @@ last_verified: 5457283f4156
 ---
 # Typed scalar pipeline: soundness argument
 
-Scope: `drain_iter` (the materialising consumers: sum, product, count, collect, ...) over a chain
+Scope: `drain_iter` (the materializing consumers: sum, product, count, collect, ...) over a chain
 `Map|Filter` ... over a source of packed `Int` scalars (`Packed::Int` Vec body, or a bounded integer `Range`).
 Floats, bools, `take`/`skip`/`zip`/`enumerate`/... nodes, `find`/`any`/`all`/`for` (they pull with `next`, not drain)
 stay on the boxed path (dropped from this step: no argument written for them).
@@ -19,9 +19,9 @@ So the only things to argue are: the result of (a) equals the boxed result, and 
 ## Guards (all checked before the first element; any failure = decline, boxed path)
 G1 engine_resolved, no tparams, `drop_types` empty, no `hot`, no limits: exactly the conditions of `call_compiled_closure`
    (so a closure runs compiled-or-walker the same way); and the `fast_off("scalarpipe")` switch.
-G2 every node from the top down to the source is `Map` or `Filter`, with `peeked` empty (no lookahead state to honour);
+G2 every node from the top down to the source is `Map` or `Filter`, with `peeked` empty (no lookahead state to honor);
    the source is `Buf` over `Packed::Int`, over an unpacked body whose items are all `Int` of the first item's width
-   (each item checked as it is read; a mismatch or a non-i64 value is a bail), or a bounded `Range` (both ends fit i64, count <= MATERIALISE_LIMIT).
+   (each item checked as it is read; a mismatch or a non-i64 value is a bail), or a bounded `Range` (both ends fit i64, count <= MATERIALIZE_LIMIT).
 G3 each stage function is a `Callable::Closure` whose AST body (compared with the compiled form: same
    literal typing via `literal_width`/`int_literal`, same name resolution) is built only from: the single plain
    parameter `x` (`|x|`), integer literals, captured integer locals, `+ - * / %`, the six comparisons,

@@ -1,5 +1,5 @@
 //! bounded_counter (PASSES.md P10): overflow checks are removed only where they provably cannot fire.
-//! Rewrites and refusals on source text, then compiled behaviour (debug profile: overflow checks on, as Windjammer
+//! Rewrites and refusals on source text, then compiled behavior (debug profile: overflow checks on, as Windjammer
 //! release builds keep them): programs whose check must stay still panic after the pass, programs it rewrites print
 //! the same, and each deliberately unsound variant of the pass is caught.
 

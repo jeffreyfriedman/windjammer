@@ -433,14 +433,14 @@ impl Interpreter {
         }
     }
 
-    /// Materialise anything iterable.
+    /// Materialize anything iterable.
     pub(crate) fn to_items(&mut self, v: Value) -> R<Vec<Value>> {
         match deref_value(v)? {
             Value::Vec(v) => Ok(v.to_vec()),
             Value::Range(r, ty) => {
                 let (a, b) = *r;
                 if b - a > 50_000_000 {
-                    return Err(unsupported("materialising a range of more than 50M elements"));
+                    return Err(unsupported("materializing a range of more than 50M elements"));
                 }
                 Ok((a..b).map(|i| Value::Int(i, ty)).collect())
             }

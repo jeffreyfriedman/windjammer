@@ -48,7 +48,7 @@ Output:
 **SPEC-TYP-003** Combining different numeric types in one operation, or passing one where another is declared, is a compile-time error; use `as` (NUM-010). [OPEN Q-017] The interpreter and the Rust backend's literal inference accept some mixes silently.
 
 <!-- example: tests/spec/types/SPEC-TYP-003.wj -->
-<!-- ignore: known divergence Q-017; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-017; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn main() {
     let a: i32 = 1

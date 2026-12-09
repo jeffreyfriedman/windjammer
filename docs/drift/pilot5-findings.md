@@ -20,8 +20,8 @@ stay as regression cases. Counts are silent-divergence trials (10 in total: 9 in
 
 Notes:
 - 1 and 3 explain nine of the ten silent divergences. Seen once each in a discarded first run (a harness defect had masked exit statuses): `Fn(char)` closure mismatch for
-  `s.find(c)`-style calls (t105) and an `i32`/`i64` mix (t109); neither minimised.
+  `s.find(c)`-style calls (t105) and an `i32`/`i64` mix (t109); neither minimized.
 - The dropped-branch form `if c { st.pop() } else { st.push(..) }` compiles on this build in its minimal form; the reference solution of t108 hit it only inside a longer
-  `else if` chain (`let _ = st.pop()` fixed it). Not minimised.
+  `else if` chain (`let _ = st.pop()` fixed it). Not minimized.
 - Direction: all are compile-time failures, none corrupts output silently. Two further silent-looking records (t102 and t103) were grader flakes under load 40-60 (both modes
   pass on re-grade; fixed in the records by `pilot-regrade`).

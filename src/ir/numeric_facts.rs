@@ -80,7 +80,7 @@ fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32
     }
     // A name the walk met without a binding (a global, a closure parameter) is not named by the facts;
     // with lexical scoping every `let`/`for` binding has its own variable. A module constant with a
-    // declared type is modelled (NUM-DECLARED).
+    // declared type is modeled (NUM-DECLARED).
     let mut bound: BTreeSet<&str> = fc.binding_vars.iter().map(|(n, _)| n.as_str()).collect();
     bound.extend(fc.unmodelled.declared_constants.iter().map(String::as_str));
     // Sorted: iteration order must not depend on the hash map (codegen determinism).

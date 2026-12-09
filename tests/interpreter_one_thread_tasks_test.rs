@@ -100,7 +100,7 @@ fn the_book_samples_that_start_tasks_run_on_one_thread_with_the_thread_output() 
 }
 
 #[test]
-fn the_synchronised_corpus_program_agrees_in_both_modes() {
+fn the_synchronized_corpus_program_agrees_in_both_modes() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/interpreter_corpus");
     for seed in [3u64, 21] {
         let src = fs::read_to_string(dir.join("threads_sync.wj")).unwrap().replace("__SEED__", &seed.to_string());

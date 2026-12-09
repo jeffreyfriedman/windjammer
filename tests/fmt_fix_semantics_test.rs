@@ -3,7 +3,7 @@
 //! - fmt: for every program P (interpreter corpus at two seeds, verified examples):
 //!   run(P) == run(fmt(P)), fmt(fmt(P)) == fmt(P), and `wj fmt --check` accepts fmt(P).
 //! - fix: P is "un-fixed" into the deprecated surface (`println!`/`format!` with `{}` templates,
-//!   `vec![..]` initialisers), then `wj fix` must give a program with run(fix(unfix(P))) == run(P)
+//!   `vec![..]` initializers), then `wj fix` must give a program with run(fix(unfix(P))) == run(P)
 //!   and `wj fix --check` must accept the result.
 //! The oracle is the interpreter run of the untouched P (`wj run --interpret`); programs the
 //! interpreter cannot run are skipped (counted, must stay a minority).

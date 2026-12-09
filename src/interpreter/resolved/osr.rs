@@ -146,7 +146,7 @@ impl Reg {
 /// only, right after the statement is compiled: `f` is the module function the closure compiler resolved for this
 /// call (its registered site, `Reg::call`: a local of that name in scope makes it a call of the local, which is never
 /// registered; mutant `inlshadow` looks the name up in the module instead), the callee is a plain function without
-/// a return value, type parameters, decorators or `self`, every parameter is a name, and no argument is labelled.
+/// a return value, type parameters, decorators or `self`, every parameter is a name, and no argument is labeled.
 /// How each argument binds and what the body does are decided when it is lowered: an argument must bind as the walker
 /// binds it, and every statement must be machine code (a `return`, a call, recursion included, or a closure-run
 /// statement refuses the inlining, `inline_step.rs`).

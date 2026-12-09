@@ -63,4 +63,4 @@ Example file format (`tests/spec/<area>/SPEC-XXX-NNN.wj`): header comments `// s
 
 ## Rule markers
 
-`**SPEC-AREA-NNN**` starts a normative rule. `[OPEN Q-NNN]` in a rule means the text states the recommended behaviour and the implementation differs. `[PLANNED]` means decided (ADR) but unimplemented. `(untestable: reason)` exempts a rule from needing an example.
+`**SPEC-AREA-NNN**` starts a normative rule. `[OPEN Q-NNN]` in a rule means the text states the recommended behavior and the implementation differs. `[PLANNED]` means decided (ADR) but unimplemented. `(untestable: reason)` exempts a rule from needing an example.

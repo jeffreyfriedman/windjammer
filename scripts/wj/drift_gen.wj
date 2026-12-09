@@ -147,7 +147,7 @@ fn cell(i: int, p: Pick) -> string {
         // (`h` is also read outside the loop: a parameter used only in a break value is renamed unused, repros/param_used_only_in_break_value.wj)
         body = "    let y: ${t} = if h {\n        loop {\n            break ${r(mk)}\n        }\n    } else {\n        ${mk}\n    }\n    ${s}(y)\n"
     } else if p.pos == 12 {
-        // nested loops with a labelled `continue`
+        // nested loops with a labeled `continue`
         body = "    let mut out = \"\"\n    let mut i: int = 0\n    'outer: while i < num(4) {\n        i += num(1)\n        let mut j: int = 0\n        while j < num(3) {\n            j += num(1)\n            if j == num(2) {\n                continue 'outer\n            }\n            out = out + ${s}(${r(mk)}) + \",\"\n        }\n    }\n    out\n"
     } else if p.pos == 13 {
         // early `return` of the value from a `for` body

@@ -50,7 +50,7 @@ locals in `pick`:
   when cut), each value in Debug style, structurally rendered, at most 80 characters, 4 items per collection, 3 levels.
   Rendering never runs user code, so it cannot have effects or fail a second time.
 
-Nothing changes before `stack backtrace:`. Drift tooling compares the head (the existing normaliser cuts at that
+Nothing changes before `stack backtrace:`. Drift tooling compares the head (the existing normalizer cuts at that
 line), so the new detail is invisible to it.
 
 ### 2. `--error-format json`

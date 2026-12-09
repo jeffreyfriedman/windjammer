@@ -30,7 +30,7 @@ Pipeline: `parser AST -> lower (typing, ownership, desugaring) -> flatten -> emi
 - Anything not implemented returns `Unsupported` (compile error) - never placeholder code.
 - `let r = &mut place` lowers to `Let { init: PK::BorrowMut(place) }` and `r` is an alias local: emitters
   bind a pointer (Go) or the shared object / an accessor cell (JS/TS), never a copy. Other `&`/`&mut`/`*` are
-  erased; `&mut` arguments are recognised by the callee's `ParamMode::MutRef`.
+  erased; `&mut` arguments are recognized by the callee's `ParamMode::MutRef`.
 
 ## Owns
 Typing and ownership-driven copies.

@@ -3,7 +3,7 @@
 Language Server Protocol server for Windjammer (diagnostics, hover, completion, semantic tokens, inlay hints,
 refactorings, a debug adapter). It calls the compiler as a library and keeps its analysis in a Salsa database.
 
-Architecture, invariants and entry points: [MODULE.md](MODULE.md). Behaviour is defined by the code and its tests,
+Architecture, invariants and entry points: [MODULE.md](MODULE.md). Behavior is defined by the code and its tests,
 not by this file.
 
 ```bash

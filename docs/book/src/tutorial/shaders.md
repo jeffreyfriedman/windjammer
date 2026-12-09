@@ -53,7 +53,7 @@ The bindings turned into the `var<uniform>` and `var<storage, ...>` declarations
 
 ### A vertex and fragment pair
 
-A graphics pipeline pairs a vertex shader, which places points, with a fragment shader, which colours pixels. Entry points
+A graphics pipeline pairs a vertex shader, which places points, with a fragment shader, which colors pixels. Entry points
 are marked with `@vertex` and `@fragment`, and their inputs and outputs with `@location` and `@builtin`:
 
 ```sh,verify
@@ -139,7 +139,7 @@ The second route writes shaders as ordinary Windjammer: structs, functions, `let
 `float` is `f32`, `vec2<float>` is `vec2<f32>`.
 
 ```sh,verify
-$ cat > colour.wj <<'EOF'
+$ cat > color.wj <<'EOF'
 pub struct VertexOutput {
     position: vec4<float>,
     color: vec4<float>,
@@ -158,8 +158,8 @@ pub fn fs_main(@location(0) color: vec4<float>) -> @location(0) vec4<float> {
     color
 }
 EOF
-$ wj build colour.wj --target wgsl -o out
-$ cat out/colour.wgsl
+$ wj build color.wj --target wgsl -o out
+$ cat out/color.wgsl
 struct VertexOutput {
 @vertex
 fn vs_main(@location(0) pos: vec2<f32>) -> VertexOutput {

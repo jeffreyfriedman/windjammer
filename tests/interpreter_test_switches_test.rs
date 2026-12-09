@@ -14,7 +14,7 @@
 //! `--jit-debug`; one `JitSwitches` type in `src/interpreter/runner.rs`, applied to every test's interpreter).
 //! Each switch is judged by its counter on the `[fast]` line that `--jit-debug` prints on stderr (the `stepinline`
 //! counter for the inline switch, `forwbdirect` for the loop lowering): it fires with the switch, stays 0 without
-//! it, and the test run's stdout does not change. The mutant `switchplumb` (debug builds) drops the two behaviour
+//! it, and the test run's stdout does not change. The mutant `switchplumb` (debug builds) drops the two behavior
 //! switches on the test path and must bring both counters back to 0.
 
 #[path = "common/mutant.rs"]
@@ -151,7 +151,7 @@ fn filter_single_file_and_simulation_apply_the_switches() {
     }
 }
 
-/// The mutant `switchplumb` (debug builds) leaves the two behaviour switches off on the test path: the counters of
+/// The mutant `switchplumb` (debug builds) leaves the two behavior switches off on the test path: the counters of
 /// a baseline that fires them go to 0.
 #[cfg(debug_assertions)]
 #[test]

@@ -1,7 +1,7 @@
 //! GPU offload, rung A0 (`private-docs/design/interp-gpu-offload.md` §2, §3.3, §4.1, §8): which counted loops qualify
 //! for a GPU kernel, at f32 and at f64. Nothing here launches anything; A1 lowers the kernel IR recorded here.
 //!
-//! A loop is analysed once per classification of its locals, right after the CPU unit was compiled for that
+//! A loop is analyzed once per classification of its locals, right after the CPU unit was compiled for that
 //! classification (`osr.rs::unit_for`), so the decision is cached per (site, classification) on the unit's entry
 //! (§4.3). The decision is either an eligible kernel (its kernel IR, §4.1, and the entry guards it needs) or a refusal
 //! naming the rule of §2.1 that failed (E1..E11) with the reason. `WJ_JIT_DEBUG` prints one line per decision:
@@ -362,7 +362,7 @@ struct An<'a> {
 /// Rules E1 and E3..E9 on the loop's syntax and its locals' classification, building the kernel IR on the way.
 fn analyze(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class]) -> Res<Kernel> {
     if site.body.is_some() {
-        return no(Rule::E1, "a function unit (A0 analyses loop units)");
+        return no(Rule::E1, "a function unit (A0 analyzes loop units)");
     }
     let outer: Vec<(&'static str, Class)> = refs.iter().zip(sig).map(|((n, _), c)| (*n, c.clone())).collect();
     let (counter, lo, hi, body): (&'static str, Option<E>, E, &'static [S]) = match site.stmt {
@@ -500,7 +500,7 @@ impl An<'_> {
                 self.live = Live::Dead;
                 Ok(())
             }
-            Statement::Continue { .. } => no(Rule::E9, "a labelled `continue`"),
+            Statement::Continue { .. } => no(Rule::E9, "a labeled `continue`"),
             Statement::Break { .. } => no(Rule::E9, "a `break`"),
             Statement::Return { .. } => no(Rule::E9, "a `return`"),
             Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. } => no(Rule::E1, "a nested loop (one counted loop per kernel)"),
@@ -922,7 +922,7 @@ impl An<'_> {
             return no(Rule::E5, "the callee is generic, async, extern, decorated or a method");
         }
         if f.params.len() != arguments.len() || arguments.iter().any(|(l, _)| l.is_some()) {
-            return no(Rule::E5, "arity or a labelled argument");
+            return no(Rule::E5, "arity or a labeled argument");
         }
         if self.it.param_mutation(f).iter().any(|m| *m) {
             return no(Rule::E5, "the callee mutates a parameter");

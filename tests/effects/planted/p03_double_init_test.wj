@@ -1,4 +1,4 @@
-// bug: lazy initialisation checked and performed under separate locks, so the expensive setup can run twice
+// bug: lazy initialization checked and performed under separate locks, so the expensive setup can run twice
 use std::sync::{Arc, Mutex}
 use std::thread
 
