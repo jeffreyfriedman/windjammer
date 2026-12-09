@@ -17,7 +17,13 @@ fn link_file(target: &Path, link: &Path) -> bool {
     #[cfg(unix)]
     return std::os::unix::fs::symlink(target, link).is_ok();
     #[cfg(windows)]
-    return std::os::windows::fs::symlink_file(target, link).is_ok();
+    {
+        let made = std::os::windows::fs::symlink_file(target, link).is_ok();
+        if !made {
+            eprintln!("NOTE: no file symlink could be made here (the account lacks the symlink privilege): the symlinked-file case was NOT exercised; a CI run with the privilege covers it");
+        }
+        return made;
+    }
 }
 
 /// A link to a directory: a symlink, or on Windows (where symlinks need a privilege) a junction, which needs none.
@@ -27,6 +33,9 @@ fn link_dir(target: &Path, link: &Path) {
     #[cfg(windows)]
     if std::os::windows::fs::symlink_dir(target, link).is_err() {
         let st = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().unwrap();
+        if !st.status.success() {
+            eprintln!("NOTE: neither a directory symlink nor a junction could be made here: the link cases cannot run");
+        }
         assert!(st.status.success(), "mklink /J: {}", String::from_utf8_lossy(&st.stdout));
     }
 }
@@ -498,4 +507,90 @@ fn n1_the_worker_source_has_no_network_process_or_env_reads() {
         }
     }
     assert!(hits.is_empty(), "forbidden reach in the worker crate:\n{}", hits.join("\n"));
+}
+
+/// The child half of `win_known_folder_not_env`: print the default root, nothing else that matters.
+#[cfg(windows)]
+#[test]
+fn win_known_folder_child_prints_the_root() {
+    if std::env::var_os("WJ_TEST_PRINT_ROOT").is_none() {
+        return;
+    }
+    println!("ROOT={}", client::default_root().expect("a default root").display());
+}
+
+/// The default root comes from the known-folder API, not from the environment (design 3.2, 2): a child process with
+/// `USERPROFILE`, `LOCALAPPDATA`, `APPDATA` and `HOME` pointed at a bogus directory must answer exactly what this
+/// process does. (A child, because changing the environment here would leak into parallel tests.)
+#[cfg(windows)]
+#[test]
+fn win_known_folder_not_env() {
+    let bogus = spool("bogusenv");
+    let ask = |env: &[(&str, &Path)]| -> String {
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        c.args(["--exact", "win_known_folder_child_prints_the_root", "--nocapture", "--test-threads=1"]).env("WJ_TEST_PRINT_ROOT", "1");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let out = c.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().find_map(|l| l.strip_prefix("ROOT=")).unwrap_or_else(|| panic!("no ROOT line: {text}")).to_string()
+    };
+    let plain = ask(&[]);
+    let moved = ask(&[("USERPROFILE", &bogus), ("LOCALAPPDATA", &bogus), ("APPDATA", &bogus), ("HOME", &bogus)]);
+    assert_eq!(plain, moved, "the root moved with the environment");
+    assert!(!moved.to_ascii_lowercase().contains(&bogus.to_string_lossy().trim_start_matches(r"\\?\").to_ascii_lowercase()), "{moved}");
+    assert!(moved.ends_with(r"windjammer\gpu-worker"), "{moved}");
+    assert!(!moved.contains('/'), "mixed separators: {moved}");
+}
+
+/// A root written with mixed separators (`/` and `\`) and no verbatim prefix is served: the path check compares
+/// components, not text (design 2.1).
+#[cfg(windows)]
+#[test]
+fn win_mixed_separator_root_is_served() {
+    let base = spool("mixed");
+    let plain = base.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let root = PathBuf::from(format!("{plain}/gpu\\worker"));
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(root.to_string_lossy().contains('/') && root.to_string_lossy().contains('\\'));
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let j = saxpy(Width::F32, 64);
+    let got = ok(c.submit(&j).expect("result"));
+    assert_eq!(got.len(), reference(&j).len());
+}
+
+/// The temp directory exactly as `GetTempPathW` gives it (on GitHub runners the 8.3 form `RUNNER~1`) is a good root:
+/// the check resolves it through the file system. Where the temp path has no short name the test still runs, as the
+/// plain long-path case; the test says which one it was.
+#[cfg(windows)]
+#[test]
+fn win_short_name_spool_matches_long_name() {
+    let raw = std::env::temp_dir().join(format!("wjgw-short-{}", std::process::id()));
+    std::fs::create_dir_all(&raw).unwrap();
+    let has_short = raw.to_string_lossy().contains('~');
+    eprintln!("win_short_name_spool: the temp path {} an 8.3 component", if has_short { "has" } else { "has no" });
+    let root = raw.join("gpu-worker");
+    std::fs::create_dir_all(&root).unwrap();
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let long = std::fs::canonicalize(&root).unwrap();
+    assert!(client::connect(&root).is_ok(), "the short/raw form is not served");
+    assert!(client::connect(&long).is_ok(), "the long form does not reach the same spool");
+    let _ = std::fs::remove_dir_all(&raw);
+}
+
+/// A junction in the spool's own last two components is still refused, whatever the separators.
+#[cfg(windows)]
+#[test]
+fn win_junction_in_the_root_is_refused_with_mixed_separators() {
+    let base = spool("mixjunc");
+    let plain = base.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let real = base.join("real");
+    std::fs::create_dir_all(real.join("gpu-worker")).unwrap();
+    link_dir(&real, &base.join("windjammer"));
+    let via = PathBuf::from(format!("{plain}/windjammer\\gpu-worker"));
+    let mut dev = FakeDevice::new(BOTH, Fault::None);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    assert!(wj_gpu_worker::worker::serve_with(&via, &mut dev, &Caps::default(), &stop).is_err());
 }

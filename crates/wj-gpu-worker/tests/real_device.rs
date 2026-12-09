@@ -15,7 +15,7 @@ use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Kernel, Op, Uni,
 /// The test harness's device: the hardware adapter, else (the test-only feature `software-adapter-for-tests`, which
 /// this crate's test targets always enable) a software one: lavapipe on Linux, WARP on Windows. macOS has none.
 fn open_device() -> Result<GpuDevice, String> {
-    // `WJ_GPU_REQUIRE_DEVICE=1` (`verify-gpu-real-device.sh --require-gpu`): hardware only, and a missing adapter fails
+    // `WJ_GPU_REQUIRE_DEVICE=1` (`verify-gpu-real-device.sh --require-hardware`; `--require-gpu` leaves it unset): hardware only, and a missing adapter fails
     if require_device() {
         return GpuDevice::open();
     }
