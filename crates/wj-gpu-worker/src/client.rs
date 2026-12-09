@@ -179,14 +179,35 @@ impl Drop for Client {
 }
 
 /// The spool every worker and client of this user shares (§3.2): under the user's cache directory, from the password
-/// database (never from the environment). `None`: no home directory.
+/// database on unix and the known-folder API on Windows (never from the environment). `None`: no such directory.
 pub fn default_root() -> Option<PathBuf> {
-    let home = crate::home::home_dir()?;
-    Some(if cfg!(target_os = "macos") {
-        home.join("Library/Caches/windjammer/gpu-worker")
-    } else if cfg!(windows) {
-        home.join("AppData/Local/windjammer/gpu-worker")
-    } else {
-        home.join(".cache/windjammer/gpu-worker")
-    })
+    #[cfg(windows)]
+    let (base, rel): (PathBuf, &[&str]) = (crate::home::local_app_data()?, &["windjammer", "gpu-worker"]);
+    #[cfg(target_os = "macos")]
+    let (base, rel): (PathBuf, &[&str]) = (crate::home::home_dir()?, &["Library", "Caches", "windjammer", "gpu-worker"]);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let (base, rel): (PathBuf, &[&str]) = (crate::home::home_dir()?, &[".cache", "windjammer", "gpu-worker"]);
+    Some(join_each(base, rel))
+}
+
+/// `base` with each of `rel` joined as its own component, so no `/` is ever mixed into a Windows path.
+fn join_each(mut base: PathBuf, rel: &[&str]) -> PathBuf {
+    for c in rel {
+        base.push(c);
+    }
+    base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_root_joins_one_component_at_a_time() {
+        let base = if cfg!(windows) { PathBuf::from(r"C:\Users\x\AppData\Local") } else { PathBuf::from("/home/x/.cache") };
+        let root = join_each(base, &["windjammer", "gpu-worker"]).to_string_lossy().into_owned();
+        let foreign = if cfg!(windows) { '/' } else { '\\' };
+        assert!(!root.contains(foreign), "{root}");
+        assert!(root.ends_with(&format!("windjammer{}gpu-worker", std::path::MAIN_SEPARATOR)), "{root}");
+    }
 }
