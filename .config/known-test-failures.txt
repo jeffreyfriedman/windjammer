@@ -46,7 +46,6 @@ round2_findings_test::untyped_counter_compared_with_len_meets_int_formal
 
 # [owner: conformance] backend corpus and sender literal conversion
 backend_conformance_test::corpus_conforms_on_every_backend
-ecosystem_findings2_test::sender_send_string_channel_still_converts_literals
 
 # [owner: ownership] library unit tests recorded earlier (lib target; not part of the 'all' run, status unverified in this triage)
 analyzer::signature_registry::tests::merge_layered_fallback_keeps_mixed_owned_over_importer_stub
