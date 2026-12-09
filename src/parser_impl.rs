@@ -691,6 +691,11 @@ impl Parser {
                 let mut enum_decl = self.parse_enum()?;
                 enum_decl.is_pub = is_pub;
                 enum_decl.doc_comment = doc_comment;
+                for d in decorators.iter().filter(|d| d.is(DecoratorKind::Derive)) {
+                    for (_key, expr) in &d.arguments {
+                        collect_derive_identifiers(expr, &mut enum_decl.derives);
+                    }
+                }
                 Ok(Item::Enum {
                     decl: enum_decl,
                     location: self.current_location(),
@@ -946,4 +951,17 @@ impl Parser {
 
     // Helper: Extract a name from a pattern for backward compatibility
 
+}
+
+/// The trait names inside one `@derive(..)` argument (a bare identifier, or a tuple of them).
+fn collect_derive_identifiers(expr: &Expression<'_>, out: &mut Vec<String>) {
+    match expr {
+        Expression::Identifier { name, .. } => out.push(name.clone()),
+        Expression::Tuple { elements, .. } => {
+            for e in elements {
+                collect_derive_identifiers(e, out);
+            }
+        }
+        _ => {}
+    }
 }

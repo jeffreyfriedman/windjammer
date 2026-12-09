@@ -500,6 +500,13 @@ impl<'ast> CodeGenerator<'ast> {
             traits.push("Serialize".to_string());
             traits.push("Deserialize".to_string());
         }
+        // Traits the user listed in `@derive(..)` (`Eq`, `PartialOrd`, `Ord`, `Hash`, ..) are honored too;
+        // without them `a < b` on a `@derive(PartialOrd)` enum compiled to E0369 while the interpreter ran it.
+        for t in &e.derives {
+            if t != "Copy" && !traits.contains(t) {
+                traits.push(t.clone());
+            }
+        }
         self.drop_hand_implemented_traits(&e.name, &mut traits);
         if !traits.is_empty() {
             output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
