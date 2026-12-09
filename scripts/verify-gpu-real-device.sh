@@ -187,7 +187,7 @@ job "gpu_launch (lib)" "$JOB_T" cargo test --lib gpu_launch
 if [ $mutations = yes ]; then
     job "launch mutations" "$MUT_T" sh scripts/verify-gpu-launch-mutations.sh
     # per-mutant outcome and seconds, so the timeout bound comes from measurement
-    sed -n 's/^\(killed\|SURVIVED\|NOT APPLIED\|survivors\)/    mutant: \1/p' "$logs/launch_mutations.log"
+    sed -n 's/^\(killed\|SURVIVED\|NOT APPLIED\|survivors\)/    mutant: \1/p' "$logs/$(echo "launch mutations" | tr -c 'A-Za-z0-9_-' '_').log"
 else
     results+=("$(printf '%-34s %-20s' 'launch mutations' 'NOT RUN (--no-mutations)')")
 fi
