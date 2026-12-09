@@ -190,3 +190,18 @@ sieve	1	1x	ir	171297369	482
 sieve	1	1x	time_ns	8693901	0
 FAIL sieve 1x: output differs between switch off and on
 rc=1 (expected 1)
+
+== --compare: a row without its spread column (fib30 on 10x ir; OLD has 5 columns, NEW doubled): must end the run, not skip the cell
+$ wj run ... bench/interp/probes/kernels.wj -- --compare <old> <fixture>
+old1.tsv: a row has 5 columns, not 6: fib30	1	10x	ir	706317421
+rc=1 (expected 1)
+
+== --compare: a spread that is not a number (sieve on 1x ir): must end the run
+$ wj run ... bench/interp/probes/kernels.wj -- --compare <old> <fixture>
+old2.tsv: sieve 1 1x ir spread_ppm: abc is not a whole number
+rc=1 (expected 1)
+
+== --compare: a base that is not a number (sieve on 1x ir): must end the run
+$ wj run ... bench/interp/probes/kernels.wj -- --compare <old> <fixture>
+old3.tsv: sieve 1 1x ir base: x is not a whole number
+rc=1 (expected 1)

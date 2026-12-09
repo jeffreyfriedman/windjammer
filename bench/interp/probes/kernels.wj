@@ -51,7 +51,7 @@ fn committed_spread(rows: Vec<string>, key: string) -> int {
     for row in rows {
         let c = strings.split(row, "\t")
         if c[0] == key {
-            return c[2].parse::<int>() ?? 0
+            return must_int(c[2], "spread of ${key}")
         }
     }
     -1
@@ -142,14 +142,49 @@ fn spread_ppm(a: int, b: int, c: int) -> int {
     ((hi - lo) as f64 * 1000000.0 / (mid as f64)) as int
 }
 
-// The `ir` and `time_ns` rows of a recording, one per line "kernel switch size metric\tbase\tspread".
-fn ir_rows(text: string) -> Vec<string> {
+// A whole number in a recording, or the end of the run: a gate that cannot read a value must not pass.
+fn must_int(text: string, what: string) -> int {
+    match text.parse::<int>() {
+        Ok(v) => {
+            if v < 0 {
+                die("${what}: ${text} is negative")
+            }
+            v
+        },
+        Err(_) => {
+            die("${what}: ${text} is not a whole number")
+            0
+        },
+    }
+}
+
+// The `ir` and `time_ns` rows of a recording, one per line "kernel switch size metric\tbase\tspread". The recording
+// must be well formed: every row that is not a comment, the header or blank has 6 columns, a known metric, a base
+// over 0 and a spread, and no cell is listed twice. Anything else ends the run (`--compare` must not skip a row).
+fn ir_rows(text: string, source: string) -> Vec<string> {
     let mut rows: Vec<string> = Vec::new()
+    let mut seen: Vec<string> = Vec::new()
     for line in strings.split_lines(text) {
-        let c = strings.split(line, "\t")
-        if !line.starts_with("#") && c.len() >= 6 && (c[3] == "ir" || c[3] == "time_ns") {
-            rows.push(c[0] + " " + c[1] + " " + c[2] + " " + c[3] + "\t" + c[4] + "\t" + c[c.len() - 1])
+        if line.starts_with("#") || strings.trim(line) == "" || line.starts_with("kernel\tswitch") {
+            continue
         }
+        let c = strings.split(line, "\t")
+        if c.len() != 6 {
+            die("${source}: a row has ${c.len()} columns, not 6: ${line}")
+        }
+        if c[3] != "ir" && c[3] != "time_ns" {
+            die("${source}: unknown metric ${c[3]}: ${line}")
+        }
+        let key = c[0] + " " + c[1] + " " + c[2] + " " + c[3]
+        if seen.contains(key) {
+            die("${source}: ${key} is listed twice")
+        }
+        seen.push(key)
+        if must_int(c[4], "${source}: ${key} base") <= 0 {
+            die("${source}: ${key} base is not over 0")
+        }
+        must_int(c[5], "${source}: ${key} spread_ppm")
+        rows.push(key + "\t" + c[4] + "\t" + c[5])
     }
     rows
 }
@@ -219,19 +254,19 @@ fn report(
 
 // `--compare OLD NEW`: the ir rows of two recordings against the bars of OLD's spreads.
 fn compare(old_path: string, new_path: string) {
-    let old = ir_rows(read(old_path))
-    let new = ir_rows(read(new_path))
+    let old = ir_rows(read(old_path), old_path)
+    let new = ir_rows(read(new_path), new_path)
     let mut failures: Vec<string> = Vec::new()
     for row in old {
         let c = strings.split(row, "\t")
         let key = strings.split(c[0], " ")
-        let spread = c[2].parse::<int>() ?? 0
+        let spread = must_int(c[2], "spread of ${c[0]}")
         let mut found = false
         for other in new {
             let d = strings.split(other, "\t")
             if d[0] == c[0] {
                 found = true
-                let values = [c[1].parse::<int>() ?? 0, d[1].parse::<int>() ?? 0]
+                let values = [must_int(c[1], "base of ${c[0]}"), must_int(d[1], "new value of ${c[0]}")]
                 let bar = if key[3] == "ir" { ir_cell_bar(
                     key[0],
                     key[1],
@@ -299,7 +334,7 @@ fn main() {
         println("# " + sh("sha256sum " + quote(wj)))
     }
     let columns = if bins.len() == 2 { "base\tnew\tratio" } else { "base\tspread_ppm" }
-    let committed = if bins.len() == 2 { ir_rows(read(root + "/bench/interp/probes/kernels-base.tsv")) } else { Vec::new() }
+    let committed = if bins.len() == 2 { ir_rows(read(root + "/bench/interp/probes/kernels-base.tsv"), "kernels-base.tsv") } else { Vec::new() }
     println("kernel\tswitch\tsize\tmetric\t" + columns)
 
     let mut failures: Vec<string> = Vec::new()
