@@ -975,6 +975,28 @@ impl<'ast> Analyzer<'ast> {
                     receiver,
                 );
             }
+        } else if let Some(contract) =
+            Self::declared_trait_method_contract(registry, trait_name, trait_key, &func.name)
+        {
+            // The trait is declared in another file of this crate or in a dependency, so this
+            // file's analyzer has no `TraitDecl` for it. Its declared signature is still in the
+            // registry (declaration stub or dependency metadata). Non-self formals follow that
+            // contract by position, exactly as above: callers that resolve `Type::method` must
+            // pass what the trait-shaped formal takes (owned `Graph`, not `&Graph`).
+            if contract.param_ownership.len() == func.parameters.len() {
+                // The receiver is position 0 of both lists; its mode is settled by the trait receiver join.
+                let skip_receiver = usize::from(contract.has_self_receiver);
+                for (impl_param, mode) in
+                    func.parameters.iter().zip(contract.param_ownership.iter()).skip(skip_receiver)
+                {
+                    let mode = if *mode == OwnershipMode::Borrowed && self.is_copy_type(&impl_param.type_) {
+                        OwnershipMode::Owned
+                    } else {
+                        *mode
+                    };
+                    analyzed.inferred_ownership.insert(impl_param.name.clone(), mode);
+                }
+            }
         }
 
         // E0053: Parameter types in generated Rust must match the trait declaration (impls may
@@ -1061,6 +1083,25 @@ impl<'ast> Analyzer<'ast> {
                 );
             }
         }
+    }
+
+    /// The declared signature of `Trait::method` when the trait is declared outside this file: a
+    /// key the registry recorded from a trait definition (declaration stub of a sibling module,
+    /// or dependency metadata). `None` for anything that is not a trait-definition key.
+    fn declared_trait_method_contract<'r>(
+        registry: &'r SignatureRegistry,
+        trait_name: &str,
+        trait_key: &str,
+        method: &str,
+    ) -> Option<&'r FunctionSignature> {
+        [trait_name, trait_key].iter().find_map(|t| {
+            let key = format!("{t}::{method}");
+            if registry.is_trait_method_key(&key) {
+                registry.get_signature(&key)
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn build_signature(
