@@ -28,7 +28,7 @@ Measured on:
 Darwin arm64
 <!-- wj:end -->
 
-A compiled build is the right choice for shipping, and `wj build --release` gives you the optimised binary. The interpreter
+A compiled build is the right choice for shipping, and `wj build --release` gives you the optimized binary. The interpreter
 is the right choice for the loop in between: running a script, trying a change, re-running tests.
 
 ```sh,verify

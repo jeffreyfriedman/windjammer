@@ -268,7 +268,7 @@ struct Collect<'i> {
     closure_args: HashMap<String, Option<String>>,
     /// `let x: int = ..` / `let s = "lit"`: scalar kind and whether it was declared.
     scalars: HashMap<String, (Kind, bool)>,
-    /// Bindings initialised with a std iterator (`let parts = "a,b".split(",")`), by the std declaration.
+    /// Bindings initialized with a std iterator (`let parts = "a,b".split(",")`), by the std declaration.
     iter_locals: iterators::IterLocals,
     /// Bindings declared with a std surface type (`let m: HashMap<string, int>`, a `&Vec<int>` parameter).
     surface_of: HashMap<String, &'static str>,
@@ -766,7 +766,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
     }
 
     /// Insert `.collect()` at the end of the `let [mut] <name>[: T] = <iterator>` line when that line is exactly that
-    /// statement (one binding of the name, no trailing comment, the initialiser ends in `)`).
+    /// statement (one binding of the name, no trailing comment, the initializer ends in `)`).
     /// Byte range of the line `let [mut] <name>[: T] = ..` when the function binds the name exactly once on a line of
     /// its own.
     fn binding_line(&self, name: &str) -> Option<(usize, usize)> {

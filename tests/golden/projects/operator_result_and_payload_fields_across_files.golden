@@ -100,13 +100,13 @@ use self::geom::Bounds;
 use self::geom::Slot;
 mod geom;
 #[inline]
-fn centre(b: Bounds) -> P3 {
+fn center(b: Bounds) -> P3 {
     (b.lo + b.hi) * 0.5_f32
 }
 
 fn main() {
     let b = Bounds { lo: P3 { x: 0.0_f32, y: 0.0_f32, z: 0.0_f32 }, hi: P3 { x: 2.0_f32, y: 4.0_f32, z: 6.0_f32 } };
-    let c = centre(b);
+    let c = center(b);
     println!("{} {} {}", c.x, c.y, c.z);
     let p = P3 { x: 4.0_f32, y: 6.0_f32, z: 1.0_f32 };
     let q = P3 { x: 1.0_f32, y: 2.0_f32, z: 1.0_f32 };

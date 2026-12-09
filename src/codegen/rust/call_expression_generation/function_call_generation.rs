@@ -156,7 +156,7 @@ fn apply_owned_string_literal_coercion<'ast>(
     own_string_literal_args(gen, func_name, signature, arguments, args);
     // A literal an owned formal takes is spelled `"x".to_string()` (the IR call-site encoding) whichever pass owned it: the
     // literal-generation context (`String::from("x")`) or the call-site coercion. Which one ran depends on the order the
-    // files were analysed in; the output must not.
+    // files were analyzed in; the output must not.
     let free_fn_call = func_name.rsplit("::").nth(1).is_none_or(|owner| !owner.starts_with(|c: char| c.is_ascii_uppercase()));
     for ((_, arg_expr), arg_str) in arguments.iter().zip(args.iter_mut()) {
         if let (true, Expression::Literal { value: lit @ Literal::String(_), .. }) = (free_fn_call, arg_expr) {

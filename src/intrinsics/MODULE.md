@@ -12,7 +12,7 @@ In: call names and interpolation templates. Out: `Intrinsic` values, format-spec
 - `wj fix` is idempotent and writes a file only if the result still parses.
 
 ## Owns
-Names, default panic messages, newline behaviour, template parsing, macro-to-call rewriting.
+Names, default panic messages, newline behavior, template parsing, macro-to-call rewriting.
 
 ## Never decides
 Backend lowering (each backend/interpreter lowers an `Intrinsic`), ownership, widths.

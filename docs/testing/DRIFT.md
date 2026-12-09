@@ -59,7 +59,7 @@ is its prefix, so one ledger serves both). `scripts/wj/drift_fuzz.wj` is the ope
 (`Option<int>`, `Option<int>` from a map lookup, `Result`, an enum with unit/tuple/struct variants, a nested enum, a
 tuple, `Option<string>`, `Option<char>`, `string`) in one of 16 value positions (match arm result, return, return from
 a loop, closure, struct field, nested match, shadowing, `Vec` element, if-expression, bool match, by-value method
-receiver, `break` with a value, nested loops with a labelled `continue`, early `return` from a `for`, a closure built
+receiver, `break` with a value, nested loops with a labeled `continue`, early `return` from a `for`, a closure built
 from an argument, a closure with an early `return`), on a hit and on a miss. Every integer literal goes through `num(..)`, so
 literal typing is not what the grid probes. Oracles: the walker for the resolved engine (`gen/seed-N`: stdout and exit
 status), and rustc for the compiled backend (`gen/seed-N#rustc`: the generated Rust must type-check; `--run-compiled`
@@ -147,7 +147,7 @@ Every ledger line names an owner stream: `case | walker=A resolved=B compiled=C 
 | `runtime-surface` | a standard-library item or runtime feature the compiled side lacks or does not link |
 | `parser-lexer` | a source form the parser or lexer reads differently from the language |
 | `language-decision` | needs a ruling in the spec before either side is called wrong |
-| `gate-harness` | the gate's own recording, not behaviour |
+| `gate-harness` | the gate's own recording, not behavior |
 | `interp-literal-typing` | the interpreter types a computed literal later than the compiler does |
 | `interp-check` | the check `wj run` applies before interpreting accepts a program the compiled build rejects (a type or ownership error found only by codegen); closed by a check-side diagnostic, or a prediction that warns |
 

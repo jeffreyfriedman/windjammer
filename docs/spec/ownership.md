@@ -51,7 +51,7 @@ Output:
 
 ## Explicit clone
 
-**SPEC-OWN-003** `.clone()` produces a deep, independent copy of a value; it is always available and never changes behaviour compared with an inferred copy.
+**SPEC-OWN-003** `.clone()` produces a deep, independent copy of a value; it is always available and never changes behavior compared with an inferred copy.
 
 <!-- example: tests/spec/ownership/SPEC-OWN-003.wj -->
 ```windjammer

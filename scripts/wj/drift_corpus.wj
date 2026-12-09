@@ -211,7 +211,7 @@ fn run_program_once(o: Opts, file: string, mode: string) -> Outcome {
             let rejected = r.status != 0 && (strings.contains(r.stderr, "error[WJ") || strings.contains(r.stderr, "Error: not running") || strings.contains(r.stdout, "error[WJ"))
             let diag = if rejected { "rejected" } else if r.status != 0 && said { "refused" } else { "ran" }
             // the compiled build refuses deprecated surface forms (`println("{}")`, `vec![]`, `.iter()`) as lint errors even
-            // though the interpreter runs them with --no-lint: that is a policy difference, not a behavioural one
+            // though the interpreter runs them with --no-lint: that is a policy difference, not a behavioral one
             let linted = mode == "compiled" && r.status != 0 && (strings.contains(r.stderr, "Rust leakage") || strings.contains(r.stdout, "Rust leakage"))
             Outcome { token: if linted { "lint" } else { "exit${r.status}:${checksum(r.stdout)}" }, loc: loc, diag: diag, out: r.stdout, err: main_error_line(r.stderr) }
         },

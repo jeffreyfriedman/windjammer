@@ -36,4 +36,4 @@ extern boundary, ADR-0012) that inference cannot express. No parser work before 
 - Users who need owned semantics rely on `.clone()`/move patterns the solver already handles.
 
 ## Decision needed from: project owner
-Confirm A (reject for now), or authorise C for `pub` API signatures.
+Confirm A (reject for now), or authorize C for `pub` API signatures.

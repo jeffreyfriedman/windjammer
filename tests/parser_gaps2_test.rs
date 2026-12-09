@@ -12,7 +12,7 @@
 
 //! Parser gaps, round 2: STMT-011 (bare `return` + newline), GRAM-004 (`[` starts a statement),
 //! TRT-008 (bounds with type arguments), TRT-007 (generic trait methods), Q-004 (`-1 as u8`),
-//! Q-002 (nested block comments), Q-010 (generic type aliases). Backend behaviour:
+//! Q-002 (nested block comments), Q-010 (generic type aliases). Backend behavior:
 //! tests/conformance_programs/160..163.
 
 use windjammer::lexer::{Lexer, Token};

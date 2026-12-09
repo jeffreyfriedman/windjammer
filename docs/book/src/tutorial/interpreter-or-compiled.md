@@ -10,7 +10,7 @@ Windjammer has two ways to run a program, and they are meant to give the same an
 * The **interpreter** runs your source directly. There is no build step, a whole multi-module project starts in
   no build step, and it needs no Rust toolchain. It is the default for `wj run`.
 * The **compiled path** transpiles the program to Rust and builds it with `cargo`. It produces a native binary and the
-  full speed of optimised Rust. `wj build` and `wj run --compiled` take it, and `--release` turns the optimiser on.
+  full speed of optimized Rust. `wj build` and `wj run --compiled` take it, and `--release` turns the optimizer on.
 
 ## Which one to use
 
@@ -76,7 +76,7 @@ failing project to a small, anonymised reproduction. The current list of differe
 ## Speed
 
 The interpreter has no build step, and its start-up cost is measured in [A fast edit-run loop](../showcase/fast-loop.md). A
-compiled program pays for a build once and then runs as optimised Rust. Which one finishes your program sooner depends on how
+compiled program pays for a build once and then runs as optimized Rust. Which one finishes your program sooner depends on how
 much work the program does, so measure the one you care about: if it spends its time waiting for files, the network or the
 user, the build buys little; if it spends its time computing, build it.
 
