@@ -2,7 +2,7 @@ name: GPU tests
 
 # The GPU worker and the interpreter's offload route on a real adapter. Hosted runners have no hardware GPU, so the
 # test builds take a software adapter (the test-only feature `software-adapter-for-tests`, on for test builds
-# only): lavapipe on Linux, WARP on Windows. `--require-gpu` turns a SKIPPED "no GPU adapter" test into a failure.
+# only): lavapipe on Linux, WARP on Windows. `--require-gpu` turns a SKIPPED "no GPU adapter" test into a failure (any adapter, software included; `--require-hardware` is for GPU machines).
 # Production routing is unchanged: hardware, otherwise the CPU, never software; the script also builds the worker
 # WITHOUT the test feature and checks that it refuses software adapters.
 

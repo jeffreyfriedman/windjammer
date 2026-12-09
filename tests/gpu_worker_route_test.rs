@@ -149,7 +149,7 @@ fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
     }
 }
 
-/// Is a hardware device required (`WJ_GPU_REQUIRE_DEVICE=1`, set by `verify-gpu-real-device.sh --require-gpu`)? A missing
+/// Is a hardware device required (`WJ_GPU_REQUIRE_DEVICE=1`, set by `verify-gpu-real-device.sh --require-hardware`, not by `--require-gpu`)? A missing
 /// adapter is then a failure, never a skip.
 #[cfg(feature = "gpu-real")]
 fn require_device() -> bool {
@@ -160,7 +160,7 @@ fn require_device() -> bool {
 /// (`GpuDevice::open`, which never takes a software adapter) serves a worker, `wj run --gpu force` sends its loops
 /// there, and the route's own lines show them run on that adapter: the worker line names the adapter's key, loops
 /// were compared in full and committed, and nothing fell back to the CPU or was barred. The output is the CPU's.
-/// Without a hardware adapter it prints `SKIPPED: ... no GPU adapter`, or, with `WJ_GPU_REQUIRE_DEVICE=1`, fails.
+/// Without a hardware adapter it prints `SKIPPED: ... no hardware GPU adapter`, or, with `WJ_GPU_REQUIRE_DEVICE=1`, fails.
 #[cfg(feature = "gpu-real")]
 #[test]
 fn the_route_executes_on_the_hardware_adapter_and_not_the_cpu() {
@@ -173,7 +173,7 @@ fn the_route_executes_on_the_hardware_adapter_and_not_the_cpu() {
             Ok(d) => d,
             Err(e) => {
                 assert!(!require_device(), "WJ_GPU_REQUIRE_DEVICE=1 but there is no hardware GPU adapter ({e}): nothing was proved on a device");
-                println!("SKIPPED: the_route_executes_on_the_hardware_adapter: no GPU adapter ({e})");
+                println!("SKIPPED: the_route_executes_on_the_hardware_adapter: no hardware GPU adapter ({e}); software adapters never serve (not counted as a missing adapter by --require-gpu; --require-hardware fails it)");
                 return;
             }
         };

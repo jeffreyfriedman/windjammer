@@ -11,34 +11,39 @@
 # device was picked; 2 when no device at all was found (nothing was proved on a device); 1 otherwise.
 # The mutation job has its own timeout, WJ_GPU_MUTATION_TIMEOUT (default: mutants x WJ_GPU_MUTANT_SECS, 600, + 600).
 # `--no-mutations` skips step 3 (a quick run; the result then says so).
-# `--require-gpu` makes any "SKIPPED: ... no GPU adapter" line a failure (CI on Linux and Windows uses it), and sets
-# WJ_GPU_REQUIRE_DEVICE=1 so the tests themselves fail, on a hardware adapter only (a software adapter is not a device
-# proof), with the route proof (`gpu_worker_route`) and the launch mutants run with `gpu-real`. WJ_GPU_FEATURES (set here)
-# carries those root features to scripts/verify-gpu-launch-mutations.sh.
+# `--require-gpu` makes any "SKIPPED: ... no GPU adapter" line a failure and a run with no adapter at all exit 2: any
+# adapter will do, software included (hosted CI on Linux and Windows uses it, on lavapipe and WARP). It leaves
+# WJ_GPU_REQUIRE_DEVICE unset.
+# `--require-hardware` implies `--require-gpu` and also sets WJ_GPU_REQUIRE_DEVICE=1, so the tests themselves fail
+# unless they get a HARDWARE adapter (a software adapter is not a device proof): the flag for a machine with a GPU
+# (the owner's PC, a GPU runner). The route proof (`gpu_worker_route`) and the launch mutants run with `gpu-real` either
+# way. WJ_GPU_FEATURES (set here) carries those root features to scripts/verify-gpu-launch-mutations.sh.
 # The test builds always carry the test-only feature `software-adapter-for-tests` (no flag): a hardware adapter is
 # used when there is one, else a software one (lavapipe on Linux, WARP on Windows; macOS has no software Metal, so a
 # Mac without a GPU device prints `SKIPPED: no GPU adapter` and exits 2). The run says which adapter ran, e.g.
-# `ADAPTER: llvmpipe (LLVM 17) (vulkan, software) type=cpu`, and a software run is labelled "correctness only, not a
+# `ADAPTER: llvmpipe (LLVM 17) (vulkan, software) type=cpu`, and a software run is labeled "correctness only, not a
 # hardware result". Before the test builds, a build WITHOUT the test feature (the release configuration) is checked to
 # refuse software adapters and to refuse the retired `--allow-software-adapter` argument. Production routing is unchanged:
 # hardware, otherwise the CPU, never software.
 # `--allow-noncompliant-adapter` (CI/WSL only) builds the test-only feature `noncompliant-adapter-for-tests`, so a
-# non-conformant driver that reaches hardware (Mesa dzn: Vulkan on D3D12) is listed; the run is labelled
+# non-conformant driver that reaches hardware (Mesa dzn: Vulkan on D3D12) is listed; the run is labeled
 # "NONCOMPLIANT DRIVER (e.g. dzn): validation only". (dzn is hardware.)
 # `--self-test` checks the timeout machinery on a hung child and exits. Location-agnostic: works from any checkout
 # path, any current directory.
 set -u
 mutations=yes
 require=no
+hardware=no
 noncompliant=no
 selftest=no
 for a in "$@"; do
     case $a in
         --no-mutations) mutations=no ;;
         --require-gpu) require=yes ;;
+        --require-hardware) require=yes; hardware=yes ;;
         --allow-noncompliant-adapter) noncompliant=yes ;;
         --self-test) selftest=yes ;;
-        *) echo "usage: verify-gpu-real-device.sh [--no-mutations] [--require-gpu] [--allow-noncompliant-adapter] [--self-test]" >&2; exit 64 ;;
+        *) echo "usage: verify-gpu-real-device.sh [--no-mutations] [--require-gpu | --require-hardware] [--allow-noncompliant-adapter] [--self-test]" >&2; exit 64 ;;
     esac
 done
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
@@ -58,6 +63,12 @@ echo "os: $(uname -s 2>/dev/null) $(uname -r 2>/dev/null); commit $(git rev-pars
 results=()
 software_used=no
 passed=0; failed=0; skipped=0; jobs_failed=0; noadapter_skips=0; adapter_summary=""
+
+# apply_require: WJ_GPU_REQUIRE_DEVICE=1 (the tests demand a hardware adapter) only under --require-hardware; --require-gpu
+# (any adapter, no SKIPPED) and no flag leave it unset, so hosted CI on lavapipe or WARP stays green.
+apply_require() {
+    if [ $hardware = yes ]; then WJ_GPU_REQUIRE_DEVICE=1; export WJ_GPU_REQUIRE_DEVICE; else unset WJ_GPU_REQUIRE_DEVICE; fi
+}
 
 # bounded SECS LOG CMD...: run CMD with output to LOG, killed after SECS. Returns CMD's status, 124 on timeout.
 bounded() {
@@ -94,8 +105,22 @@ if [ $selftest = yes ]; then
     alive=no
     if [ -n "$gc" ] && kill -0 "$gc" 2>/dev/null; then alive=yes; kill -KILL "$gc" 2>/dev/null; fi
     rm -f "$tlog" "$pf"
-    if [ $rc -eq 124 ] && [ -n "$gc" ] && [ $alive = no ]; then echo "self-test: PASS (hung job's whole group killed, status 124)"; exit 0; fi
-    echo "self-test: FAIL (status $rc, grandchild '$gc' alive: $alive)"; exit 1
+    # the flags: --require-gpu must not demand hardware, --require-hardware must
+    flags_ok=yes
+    for mode in none gpu hardware; do
+        require=no; hardware=no
+        case $mode in gpu) require=yes ;; hardware) require=yes; hardware=yes ;; esac
+        WJ_GPU_REQUIRE_DEVICE=stale; export WJ_GPU_REQUIRE_DEVICE
+        apply_require
+        got=${WJ_GPU_REQUIRE_DEVICE:-unset}
+        want=unset; [ $mode = hardware ] && want=1
+        if [ "$got" != "$want" ]; then echo "self-test: FAIL (--require mode '$mode': WJ_GPU_REQUIRE_DEVICE=$got, want $want)"; flags_ok=no; fi
+    done
+    unset WJ_GPU_REQUIRE_DEVICE
+    # the parser itself: --require-gpu and --require-hardware are accepted, a typo is not
+    bash "$0" --require-gpu-typo >/dev/null 2>&1; [ $? -eq 64 ] || { echo "self-test: FAIL (an unknown flag was accepted)"; flags_ok=no; }
+    if [ $rc -eq 124 ] && [ -n "$gc" ] && [ $alive = no ] && [ $flags_ok = yes ]; then echo "self-test: PASS (hung job's whole group killed, status 124; --require-gpu does not set WJ_GPU_REQUIRE_DEVICE, --require-hardware does)"; exit 0; fi
+    echo "self-test: FAIL (status $rc, grandchild '$gc' alive: $alive, flags ok: $flags_ok)"; exit 1
 fi
 
 # job NAME SECS CMD...: run, count test results and SKIPPED lines, record the outcome.
@@ -105,8 +130,8 @@ job() {
     echo "--- $name: $*"
     bounded "$secs" "$log" "$@"; rc=$?
     p=0; f=0
-    while read -r a b; do p=$((p + a)); f=$((f + b)); done < <(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed.*/\1 \2/p' "$log")
-    s=$(grep -c '^SKIPPED:\|\.\.\. SKIPPED:' "$log")
+    while read -r a b; do p=$((p + a)); f=$((f + b)); done < <(sed -n -E 's/^test result: [a-zA-Z]*\. ([0-9]*) passed; ([0-9]*) failed.*/\1 \2/p' "$log")
+    s=$(grep -c -E '^SKIPPED:|\.\.\. SKIPPED:' "$log")
     grep 'SKIPPED:' "$log" | sed 's/^.*SKIPPED:/    SKIPPED:/'
     # which adapter ran (name, backend, hardware or software, device type), once per distinct line
     grep 'ADAPTER:' "$log" | sed 's/^.*ADAPTER:/    ADAPTER:/' | sort -u
@@ -139,7 +164,7 @@ fi
 # missing hardware adapter is a failure (`--require-gpu`: the tests then fail instead of printing SKIPPED).
 WJ_GPU_FEATURES=$feat_root
 export WJ_GPU_FEATURES
-if [ $require = yes ]; then WJ_GPU_REQUIRE_DEVICE=1; export WJ_GPU_REQUIRE_DEVICE; else unset WJ_GPU_REQUIRE_DEVICE; fi
+apply_require
 # The release configuration (no test feature) refuses software adapters: build it, check it, keep nothing of it.
 job "build worker (release cfg)" "$BUILD_T" cargo build -p wj-gpu-worker --features wgpu --bin wj-gpu-worker
 tdir=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
@@ -150,7 +175,7 @@ if [ ! -x "$rexe" ]; then refuse_ok=no; refuse_why="no release-cfg binary"; else
     if "$rexe" --version 2>/dev/null | grep -q 'TEST BUILD'; then refuse_ok=no; refuse_why="the release cfg says TEST BUILD"; fi
     "$rexe" adapters --allow-software-adapter >/dev/null 2>&1; [ $? -eq 2 ] || { refuse_ok=no; refuse_why="$refuse_why; the retired flag is not a usage error"; }
     "$rexe" adapters >"$logs/adapters-release-cfg.log" 2>&1; rrc=$?
-    if grep -q '^SOFTWARE ADAPTER\|^ADAPTER:.*software' "$logs/adapters-release-cfg.log"; then refuse_ok=no; refuse_why="$refuse_why; the release cfg picked a software adapter"; fi
+    if grep -q -E '^SOFTWARE ADAPTER|^ADAPTER:.*software' "$logs/adapters-release-cfg.log"; then refuse_ok=no; refuse_why="$refuse_why; the release cfg picked a software adapter"; fi
     if [ $rrc -ne 0 ] && [ $rrc -ne 3 ]; then refuse_ok=no; refuse_why="$refuse_why; adapters exit $rrc"; fi
 fi
 if [ $refuse_ok = yes ]; then
@@ -187,7 +212,7 @@ job "gpu_launch (lib)" "$JOB_T" cargo test --lib gpu_launch
 if [ $mutations = yes ]; then
     job "launch mutations" "$MUT_T" sh scripts/verify-gpu-launch-mutations.sh
     # per-mutant outcome and seconds, so the timeout bound comes from measurement
-    sed -n 's/^\(killed\|SURVIVED\|NOT APPLIED\|survivors\)/    mutant: \1/p' "$logs/$(echo "launch mutations" | tr -c 'A-Za-z0-9_-' '_').log"
+    sed -n -E 's/^(killed|SURVIVED|NOT APPLIED|survivors)/    mutant: \1/p' "$logs/$(echo "launch mutations" | tr -c 'A-Za-z0-9_-' '_').log"
 else
     results+=("$(printf '%-34s %-20s' 'launch mutations' 'NOT RUN (--no-mutations)')")
 fi
@@ -199,12 +224,16 @@ echo "tests: $passed passed, $failed failed, $skipped SKIPPED lines; jobs failed
 if [ -n "$adapter_summary" ]; then echo "$adapter_summary"; else echo "ADAPTER: none"; fi
 if [ "$device" != yes ]; then
     if [ $jobs_failed -ne 0 ] || [ $failed -ne 0 ]; then echo "RESULT: FAIL ($failed tests failed, $jobs_failed jobs failed)"; exit 1; fi
-    if [ $require = yes ]; then echo "RESULT: NO DEVICE with --require-gpu: failing the run"; exit 2; fi
+    if [ $require = yes ]; then echo "RESULT: NO DEVICE with --require-gpu/--require-hardware: failing the run"; exit 2; fi
     echo "RESULT: NO DEVICE - nothing was proved on a GPU (the build and the CPU paths only)"
     exit 2
 fi
+if [ $hardware = yes ] && [ $software_used = yes ]; then
+    echo "RESULT: FAIL (--require-hardware: the adapter picked is a software one)"
+    exit 1
+fi
 if [ $require = yes ] && [ $noadapter_skips -gt 0 ]; then
-    echo "RESULT: FAIL (--require-gpu: $noadapter_skips GPU tests were SKIPPED for want of an adapter)"
+    echo "RESULT: FAIL (--require-gpu/--require-hardware: $noadapter_skips GPU tests were SKIPPED for want of an adapter)"
     exit 1
 fi
 if [ $jobs_failed -eq 0 ] && [ $failed -eq 0 ]; then
