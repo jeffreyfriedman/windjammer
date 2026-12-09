@@ -1,0 +1,19 @@
+// Explicit @derive(PartialOrd, Ord, Eq, Hash) on an enum orders variants by declaration order.
+// expect: true false true
+// expect: Low
+fn main() {
+    let a = Level::Low
+    let b = Level::High
+    println("${a < b} ${a > b} ${a != b}")
+    let lo = if a < b { a } else { b }
+    match lo {
+        Level::Low => println("Low"),
+        Level::High => println("High"),
+    }
+}
+
+@derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)
+enum Level {
+    Low,
+    High,
+}

@@ -130,6 +130,7 @@ impl Parser {
             type_params,
             variants,
             doc_comment: None, // Set by parse_item if doc comments present
+            derives: Vec::new(), // Set by parse_item from `@derive(..)`
         })
     }
 }
