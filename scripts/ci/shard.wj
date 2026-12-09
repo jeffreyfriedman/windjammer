@@ -89,6 +89,10 @@ struct Parsed {
 fn parse_results(lines: Vec<string>) -> Parsed {
     let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     for l in lines {
+        if l == "failures:" {
+            // the failure report below this line replays captured output (nested `test X ... ok` lines of the programs under test)
+            break
+        }
         if !l.starts_with("test ") {
             continue
         }
@@ -112,7 +116,7 @@ fn parse_results(lines: Vec<string>) -> Parsed {
 // N from cargo's "test result: ok. N passed; ..." line, else 0 (the zero-test guard reads this)
 fn passed_in(line: string) -> int {
     let mut n = 0
-    if strings.contains(line, "test result:") {
+    if strings.contains(line, "test result:") && strings.contains(line, " measured;") {
         let words = strings.split_whitespace(line)
         let mut i = 0
         while i + 1 < words.len() {
@@ -174,7 +178,17 @@ fn run_tee(cmdline: string, args: Vec<string>) -> int {
     for a in args {
         argv.push(a)
     }
-    match process.run_inherit("bash", argv) {
+    // On Windows a bare `bash` is the WSL launcher in System32; Git for Windows' `sh` is bash itself (PIPESTATUS works).
+    let mut shell = "bash"
+    match process.run_with_output("sh", ["-c", "[ -n \"" + "$" + "BASH_VERSION\" ]"]) {
+        Ok(o) => {
+            if o.status == 0 {
+                shell = "sh"
+            }
+        },
+        Err(_) => {},
+    }
+    match process.run_inherit(shell, argv) {
         Ok(code) => code as int,
         Err(e) => {
             println("cannot start bash: ${e}")
@@ -242,6 +256,8 @@ fn main() {
 
     let listed = capture_list(cargo)
     let mut filters: Vec<string> = Vec::new()
+    let mut targets: Vec<string> = Vec::new()
+    let mut steps_file = ""
     if kind == "suite" {
         for m in bucket_modules(listed, k, n) {
             filters.push(m + "::")
@@ -250,7 +266,15 @@ fn main() {
         for nm in strings.split(names, ",") {
             let t = strings.trim(nm)
             if t.len() > 0 {
-                if strings.contains(t, "::") {
+                if t.starts_with("#") {
+                    steps_file = "scripts/ci/jobs/" + t[1..t.len()].to_string() + ".steps"
+                } else if t.starts_with("@") {
+                    targets.push(t[1..t.len()].to_string())
+                } else if t.starts_with("%") {
+                    targets.push("lib|" + t[1..t.len()].to_string())
+                } else if t.starts_with("~") {
+                    filters.push(t[1..t.len()].to_string())
+                } else if strings.contains(t, "::") {
                     filters.push(t)
                 } else {
                     filters.push(t + "::")
@@ -258,12 +282,21 @@ fn main() {
             }
         }
     }
-    let expected = matching(listed, filters)
+    let mut expected = matching(listed, filters)
     let mut problems: Vec<string> = Vec::new()
     let mut parsed = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     let mut passed_total = 0
-    if filters.len() == 0 {
+    if kind == "tests" {
+        // a selector that matches no listed test is a typo or a renamed module: say so, even when another selector ran tests
+        for f in filters {
+            if matching(listed, [f]).len() == 0 {
+                problems.push("selector '" + f + "' matches no listed test")
+            }
+        }
+    }
+    if filters.len() == 0 && targets.len() == 0 && steps_file == "" {
         problems.push("empty filter list: this shard owns no modules")
+    } else if filters.len() == 0 {
     } else {
         let mut argv: Vec<string> = Vec::new()
         for f in filters {
@@ -277,8 +310,150 @@ fn main() {
         parsed = parse_results(lines)
         println("shard ${k}/${n}: cargo exit ${code}, ok ${parsed.ok.len()} failed ${parsed.failed.len()} ignored ${parsed.ignored.len()}")
     }
+    for tspec in targets {
+        let tparts = strings.split(tspec, "|")
+        let tg = tparts[0]
+        let tfilter = if tparts.len() > 1 { tparts[1] } else { "" }
+        let tsel = if tg == "lib" { "--lib" } else { "--test " + tg }
+        // a target's tests are named TARGET::name, the same as the `all` binary names its modules, so a test that both
+        // a ~filter on `all` and the target run reach is one test, counted once (a failure beats an ok)
+        let mut have_ok: HashSet<string> = HashSet::new()
+        let mut have_failed: HashSet<string> = HashSet::new()
+        let mut have_ignored: HashSet<string> = HashSet::new()
+        let mut have_expected: HashSet<string> = HashSet::new()
+        for x in expected {
+            have_expected.insert(x)
+        }
+        for x in parsed.ok {
+            have_ok.insert(x)
+        }
+        for x in parsed.failed {
+            have_failed.insert(x)
+        }
+        for x in parsed.ignored {
+            have_ignored.insert(x)
+        }
+        let mut tlisted = 0
+        match process.run_with_output("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
+            Ok(o) => {
+                for x in parse_list(o.stdout) {
+                    tlisted += 1
+                    let q = qualify(tg, x)
+                    if !have_expected.contains(q) {
+                        have_expected.insert(q)
+                        expected.push(q)
+                    }
+                }
+            },
+            Err(_) => {},
+        }
+        let tcode = run_tee(cargo + " test --release " + tsel + " -- --test-threads=4 " + tfilter, Vec::new())
+        let tlines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
+        let mut tpassed = 0
+        for l in tlines {
+            tpassed += passed_in(l)
+        }
+        let tp = parse_results(tlines)
+        if tpassed != tp.ok.len() {
+            problems.push("target " + tg + ": " + tpassed.to_string() + " passed per cargo, " + tp.ok.len().to_string() + " ok lines parsed")
+        }
+        for x in tp.ok {
+            let q = qualify(tg, x)
+            if !have_ok.contains(q) && !have_failed.contains(q) {
+                have_ok.insert(q)
+                parsed.ok.push(q)
+                passed_total += 1
+            }
+        }
+        for x in tp.failed {
+            let q = qualify(tg, x)
+            if !have_failed.contains(q) {
+                have_failed.insert(q)
+                parsed.failed.push(q)
+            }
+        }
+        for x in tp.ignored {
+            let q = qualify(tg, x)
+            if !have_ignored.contains(q) {
+                have_ignored.insert(q)
+                parsed.ignored.push(q)
+            }
+        }
+        if tlisted == 0 {
+            problems.push("target " + tg + ": --list found no tests (the target does not exist, did not build, or the filter matches nothing)")
+        }
+        if tcode != 0 && tp.failed.len() == 0 {
+            problems.push("target " + tg + ": cargo exited " + tcode.to_string() + " with no failed test (a build or runner failure)")
+        }
+        println("target ${tg}: cargo exit ${tcode}, ok ${tp.ok.len()} failed ${tp.failed.len()}")
+    }
+    if steps_file != "" {
+        let steps_text = match fs.read_to_string(steps_file) {
+            Ok(t) => t,
+            Err(_) => {
+                problems.push("steps file " + steps_file + " is missing or unreadable")
+                ""
+            },
+        }
+        let mut step_lines = 0
+        for raw in strings.split_lines(steps_text) {
+            let line = strings.trim(raw)
+            if line.len() == 0 || line.starts_with("#") {
+                continue
+            }
+            step_lines += 1
+            let bar = line.find("|").unwrap_or(0)
+            if bar == 0 {
+                problems.push("bad step line: " + line)
+                continue
+            }
+            let mut label = line[0..bar].to_string()
+            let cmd = line[bar + 1..line.len()].to_string()
+            let mut only = ""
+            if label.starts_with("windows:") {
+                only = "windows"
+                label = label[8..label.len()].to_string()
+            } else if label.starts_with("linux:") {
+                only = "ubuntu"
+                label = label[6..label.len()].to_string()
+            } else if label.starts_with("macos:") {
+                only = "macos"
+                label = label[6..label.len()].to_string()
+            }
+            if only != "" && !strings.contains(os, only) {
+                continue
+            }
+            let name = "step::" + label
+            expected.push(name)
+            let scode = run_tee(cmd, Vec::new())
+            let slines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
+            for l in slines {
+                passed_total += passed_in(l)
+            }
+            let sp = parse_results(slines)
+            for x in sp.ok {
+                parsed.ok.push(x)
+            }
+            for x in sp.failed {
+                parsed.failed.push(x)
+            }
+            for x in sp.ignored {
+                parsed.ignored.push(x)
+            }
+            if scode == 0 {
+                parsed.ok.push(name)
+                passed_total += 1
+            } else {
+                parsed.failed.push(name)
+            }
+            println("step ${label}: exit ${scode}, tests ok ${sp.ok.len()} failed ${sp.failed.len()}")
+        }
+        if step_lines == 0 {
+            problems.push("steps file " + steps_file + " holds no step")
+        }
+    }
     if parsed.ok.len() + parsed.failed.len() == 0 {
-        problems.push("0 tests ran (the filters matched nothing, or the build failed)")
+        problems.push("INCOMPLETE(runner): 0 tests ran (cargo exit non-zero or the filters matched nothing; the build failed or the shell could not start cargo)")
     }
     let mut seen: HashSet<string> = HashSet::new()
     for t in parsed.ok {
@@ -323,4 +498,13 @@ fn main() {
         process.exit(1)
     }
     process.exit(0)
+}
+
+// TARGET::name for a test name that has no module path yet
+fn qualify(target: string, name: string) -> string {
+    if strings.contains(name, "::") {
+        name
+    } else {
+        target + "::" + name
+    }
 }
