@@ -108,11 +108,19 @@ impl Lo<'_, '_> {
     /// have here, at `base + index`, and the exit's number plus one at `2 * base` (`check`).
     pub(super) fn shadow_oracle(&mut self, id: usize) {
         let base = self.shadow_base;
-        let Some(c) = &self.exits[id].callee else { return };
-        for sp in c.spills.clone() {
+        let Some(c) = self.exits[id].callee.as_ref() else { return };
+        let (spills, params) = (c.spills.clone(), c.params.clone());
+        for sp in spills.iter() {
             let x = self.b.use_var(self.vars[sp.buf].var);
             let x = self.to_bits(x, sp.ty);
             self.b.ins().store(MemFlags::trusted(), x, self.buf, ((base + sp.buf) * 8) as i32);
+        }
+        // the parameter table's values the callee's variables do not cover (a mutated struct's fields are the caller's)
+        let own: Vec<(usize, super::kinds::Ty)> = params.iter().flat_map(|p| p.cells.iter().map(|k| (k.own, k.real))).filter(|(b, _)| !spills.iter().any(|sp| sp.buf == *b)).collect();
+        for (b, t) in own {
+            let x = self.b.use_var(self.vars[b].var);
+            let x = self.to_bits(x, t);
+            self.b.ins().store(MemFlags::trusted(), x, self.buf, ((base + b) * 8) as i32);
         }
         let k = self.b.ins().iconst(types::I64, id as i64 + 1);
         self.b.ins().store(MemFlags::trusted(), k, self.buf, (2 * base * 8) as i32);
@@ -259,17 +267,33 @@ pub(super) fn prune(func: &mut Function, stores: &[Store], exits: &[(Block, usiz
 
 /// Debug builds and `WJ_JIT_SHADOW_CHECK`, in `osr::execute` before the poison check: every callee variable of the
 /// exit taken has its shadow store's value (the exit block wrote the variables' values at `plan.shadow + index`;
-/// `Lo::shadow_oracle`). True when the exit taken has a callee part (it was checked).
-pub(crate) fn check(plan: &Plan, buf: &[i64]) -> bool {
+/// `Lo::shadow_oracle`), no variable of a nested frame is listed, and the parameter table rebuilds each parameter as
+/// the exit's oracle holds it. `None`: the exit taken has no callee part (it was not checked). `Some(n)`: it was, and
+/// `n` parameters were compared (the `paramcheck` counter counts the exits with `n > 0`).
+pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
     let base = plan.shadow;
     if base == 0 || buf[2 * base] == 0 {
-        return false;
+        return None;
     }
-    let Some(c) = &plan.exits[(buf[2 * base] - 1) as usize].callee else { return false };
+    let c = plan.exits[(buf[2 * base] - 1) as usize].callee.as_ref()?;
+    // a nested frame's variable among the callee's (mutant `inlpurepath`)
+    for (nb, name) in &c.nested {
+        if c.spills.iter().any(|sp| sp.buf == *nb) {
+            panic!("internal: callee exit lists a nested frame's variable: {}", name.replace('\0', ""));
+        }
+    }
     for (sp, name) in c.spills.iter().zip(&c.names) {
         if buf[sp.buf] != buf[base + sp.buf] {
             panic!("internal: shadow store mismatch: {}", name.replace('\0', ""));
         }
     }
-    true
+    // the parameter table: what it would rebuild (its buffer index and type) against what the exit holds
+    for p in &c.params {
+        for k in &p.cells {
+            if k.ty != k.real || buf[k.buf] != buf[base + k.own] {
+                panic!("internal: parameter table mismatch: {}", p.name);
+            }
+        }
+    }
+    Some(c.params.len())
 }
