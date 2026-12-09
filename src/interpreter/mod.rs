@@ -58,6 +58,7 @@ mod resolved;
 pub mod repl;
 pub mod source_scan;
 pub mod runner;
+pub mod test_watchdog;
 mod sched;
 mod virtual_cwd;
 mod scope;
