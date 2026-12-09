@@ -78,8 +78,30 @@ pub fn render(lock: &Lock) -> String {
     s
 }
 
-/// SHA-256 over the files of a package directory: sorted relative paths and bytes. Build output (`build/`, `target/`),
-/// VCS data and caches are not content.
+/// The files of `dir` that git tracks (`git ls-files`, paths relative to `dir`), or `None` when `dir` is not inside a git
+/// work tree, git is missing, or nothing in it is tracked (a brand-new package: the directory walk is the fallback).
+fn tracked_files(dir: &Path) -> Option<Vec<PathBuf>> {
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(["ls-files", "-z", "--cached", "--full-name", "--", "."]).output().ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    let top = std::process::Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
+    if !top.status.success() {
+        return None;
+    }
+    let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim_end_matches('\n').to_string());
+    let (dir_c, top_c) = (dir.canonicalize().ok()?, top.canonicalize().ok()?);
+    let out: Vec<PathBuf> = o.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()).map(|r| top_c.join(String::from_utf8_lossy(r).as_ref())).filter(|p| p.starts_with(&dir_c)).map(|p| dir.join(p.strip_prefix(&dir_c).unwrap_or(&p))).filter(|p| p.is_file()).collect();
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// SHA-256 over the files of a package directory: sorted relative paths and bytes.
+///
+/// Inside a git work tree the content is the files git tracks, read as they are in the working tree: a clean checkout
+/// hashes the same as a `git archive` of its commit, an edit to a tracked file changes the hash (a path dependency under
+/// development must show as drift), and untracked or ignored files (`.claude/`, editor droppings, build output) never
+/// do. Path dependencies are built in place, so this is also the set the build reads. Outside git (or with nothing
+/// tracked yet) every file counts except build output (`build/`, `target/`), VCS data, caches and `.claude/`.
 pub fn dir_hash(dir: &Path) -> Result<String, String> {
     fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
@@ -88,7 +110,7 @@ pub fn dir_hash(dir: &Path) -> Result<String, String> {
             let name = e.file_name().to_string_lossy().to_string();
             let ft = e.file_type().map_err(|e| e.to_string())?;
             if ft.is_dir() {
-                if !matches!(name.as_str(), ".git" | "target" | "build" | ".wj-cache" | "node_modules") {
+                if !matches!(name.as_str(), ".git" | "target" | "build" | ".wj-cache" | "node_modules" | ".claude") {
                     walk(base, &p, out)?;
                 }
             } else if ft.is_file() && name != ".wj-building" && name != ".DS_Store" {
@@ -97,8 +119,14 @@ pub fn dir_hash(dir: &Path) -> Result<String, String> {
         }
         Ok(())
     }
-    let mut files = Vec::new();
-    walk(dir, dir, &mut files)?;
+    let files = match tracked_files(dir) {
+        Some(f) => f,
+        None => {
+            let mut f = Vec::new();
+            walk(dir, dir, &mut f)?;
+            f
+        }
+    };
     let mut rel: Vec<(String, PathBuf)> = files.into_iter().map(|p| (p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p)).collect();
     rel.sort();
     let mut h = Sha256::new();
