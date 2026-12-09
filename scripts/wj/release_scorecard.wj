@@ -1112,7 +1112,7 @@ fn has(args: Vec<string>, name: string) -> bool {
 // Sibling public repos: WJ_ECOSYSTEM / WJ_UI name them (grant read access: `--allow fs.read=DIR`), or they are checked
 // out (or symlinked) at the repository root as windjammer-ecosystem/ and windjammer-ui/.
 // The ecosystem checkout: the directory WJ_ECOSYSTEM names (any directory name), else <root>/windjammer-ecosystem; "" when neither exists.
-// Never recognised by its folder name (the selftest runs it on a differently named checkout).
+// Never recognized by its folder name (the selftest runs it on a differently named checkout).
 fn resolve_ecosystem(root: string, eco_env: string) -> string {
     if eco_env != "" {
         if fs.is_dir(eco_env) {

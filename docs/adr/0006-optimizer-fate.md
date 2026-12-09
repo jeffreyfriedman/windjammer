@@ -17,7 +17,7 @@ pass scaffolding (DeferDrop, SmallVec, Cow stubs) and `--defer-drop` is a real b
 
 ## Options
 ### A. Delete `src/optimizer/` (and its docs); keep IR-level passes; reintroduce only with benchmarks
-The generated Rust is compiled by rustc/LLVM, which already performs most of these optimisations.
+The generated Rust is compiled by rustc/LLVM, which already performs most of these optimizations.
 - Pros: removes dead code and false claims. Cons: loses design history (kept in git history).
 
 ### B. Fix the lifetime architecture and re-enable

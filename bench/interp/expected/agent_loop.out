@@ -6,7 +6,7 @@ orders filled: 4, units: 48, revenue: $1311.59
   hardware: 201 in stock
   service: 36 in stock
   software: 102 in stock
-over $100: debugger licence, editor licence
+over $100: debugger license, editor license
 rejected (4):
   expected 5 fields in 'x500, broken line, hw', found 3
   bad price 'abc'

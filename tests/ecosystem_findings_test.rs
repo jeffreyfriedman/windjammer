@@ -442,7 +442,7 @@ fn read_generated(dir: &std::path::Path) -> std::collections::BTreeMap<String, S
 }
 
 /// E12: a rebuild after touching a file emits byte-identical Rust (and `Cargo.toml`) to a clean build. Std stubs
-/// (`std/http.wj`) are analysed on a clean build only; the runtime contracts must win in both.
+/// (`std/http.wj`) are analyzed on a clean build only; the runtime contracts must win in both.
 #[test]
 fn clean_build_equals_incremental_build() {
     let dir = write_project(&[

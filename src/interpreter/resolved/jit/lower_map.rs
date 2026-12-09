@@ -4,7 +4,7 @@
 //! The value's type is speculated from the map at entry (`Class::Map`); a value of another type fails the
 //! helper, and the closure engine runs the statement. An arm runs at most one statement (an assignment, an
 //! effect, or an `if` of such), so a failed check inside an arm has changed nothing yet: the exit resumes at
-//! the whole `match` (or the `let` it initialises), which the closure engine then runs from its start.
+//! the whole `match` (or the `let` it initializes), which the closure engine then runs from its start.
 
 use super::kinds::{code, Class, Elem, Ty};
 use super::lower::{cty, Bind, Lo, Val, E, NO_SLOT, S};
