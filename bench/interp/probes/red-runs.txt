@@ -130,20 +130,47 @@ mutscalar	0	368295716	1687499666	7328	7546	0	yes
 mutscalar	1	227066467	447738262	1225	1264	1	yes
 rc=0 (expected 0)
 
-== kernels.wj: output compared between switch off and on (mutant: the saved switch-off output altered)
-$ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 1x
-# 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  <bin>/wj-3acf96f1a-stamped
-kernel	switch	size	metric	base
-sieve	0	1x	ir	171353661
-sieve	0	1x	time_ns	8922200
-sieve	1	1x	ir	171178019
-sieve	1	1x	time_ns	8345500
-FAIL sieve 1x: output differs between switch off and on
-rc=1 (expected 1)
-
-
 == kernels.wj: a kernel with no work size (sieve 10x work removed from sizes.toml for this run)
 $ wj run ... bench/interp/probes/kernels.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 10x,100x
 FAIL sieve: no work for 10x or 100x in sizes.toml
 FAIL sieve: no work for 10x or 100x in sizes.toml
+rc=1 (expected 1)
+
+== 1x cell moved 0.3% (fib30 off, spread 514 ppm, bar 0.5%): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
+fib30	0	1x	ir	146743420	147183650	1.003
+rc=0 (expected 0)
+
+== 1x cell moved 0.8% (fib30 off, spread 514 ppm, bar 0.5%): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
+fib30	0	1x	ir	146743420	147917367	1.008
+FAIL fib30 0 1x ir: ratio 1.008 is over the bar 1.005
+rc=1 (expected 1)
+
+== 1x cell moved 1.5% (closures on, spread 8122 ppm, bar 1 + 3 x spread = 2.4%): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
+closures	1	1x	ir	113253263	114952061	1.015
+rc=0 (expected 0)
+
+== 1x cell moved 4% (closures on, spread 8122 ppm): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
+closures	1	1x	ir	113253263	117783393	1.040
+FAIL closures 1 1x ir: ratio 1.040 is over the bar 1.024366
+rc=1 (expected 1)
+
+== 10x cell moved 1.5% (closures on): the 1x spread does not widen it, must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
+closures	1	10x	ir	385733111	391519107	1.015
+FAIL closures 1 10x ir: ratio 1.015 is over the bar 1.005
+rc=1 (expected 1)
+
+== record mode with the spread column, and the switch off/on output mutant again (3 runs per 1x cell)
+$ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 1x
+# 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  <bin>/wj-3acf96f1a-stamped
+kernel	switch	size	metric	base	spread_ppm
+sieve	0	1x	ir	171197785	516
+sieve	0	1x	time_ns	7834391	0
+sieve	1	1x	ir	171340250	1773
+sieve	1	1x	time_ns	8245305	0
+FAIL sieve 1x: output differs between switch off and on
 rc=1 (expected 1)

@@ -210,6 +210,10 @@ for that kernel.
 `wj run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- <parent wj> <new wj>`, from the repository
 root, runs these cells, fails on one over its bar and prints the flag.
 The cells measured at C0's base are in `bench/interp/probes/kernels-base.tsv`.
+Ir at 1x is not exactly repeatable (three recordings of the same build differ by up to 0.8%). So a 1x Ir cell is the
+median of 3 runs per binary, and its bar is the larger of the one below and 1 + 3 x its spread, the spread being
+recorded in the `spread_ppm` column of that file from three recordings; 10x and 100x keep the bars below. Why the 1x
+count varies is not yet known (open item).
 
 | kernel | Ir, switch off | time, switch off | Ir, switch on | time, switch on |
 |---|---|---|---|---|
