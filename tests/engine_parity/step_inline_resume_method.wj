@@ -1,0 +1,34 @@
+// A method as the nested frame (C1): the step call calls a method on a struct local; an exit inside the callee has
+// the method's variables in a nested frame and the callee's own in its scopes. Traps at k == 13.
+struct Gauge {
+    total: int,
+}
+
+impl Gauge {
+    fn feed(self, v: int) -> int {
+        let scaled = v * 2 + 1
+        self.total += scaled
+        scaled
+    }
+}
+
+fn step(xs: Vec<int>, g: Gauge, k: int) {
+    let seen = k + 5
+    let mut r = 0
+    while r < 2 {
+        xs[0] = xs[0] + g.feed(seen + r)
+        r += 1
+    }
+    xs[1] = xs[1] + g.total + 100 / (k - 13)
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0]
+    let mut g = Gauge { total: 0 }
+    let mut i = 0
+    while i < 30 {
+        step(xs, g, i)
+        println("${xs[0]} ${xs[1]} ${g.total}")
+        i += 1
+    }
+}

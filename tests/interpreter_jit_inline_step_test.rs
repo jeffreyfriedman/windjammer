@@ -467,6 +467,14 @@ const SHADOW_MUTANTS: &[MutantRow] = &[
     ("dropkeptb", "step_inline_shadow_passb.wj", "a versioned loop runs and an exit inside the inlined call is taken", |e| {
         counter(e, "calleeexit") > 0 && counter(e, "hoisted") > 0 && e.contains("shadow stores (pass B)")
     }),
+    // the callee's exit lists the variables of a helper inlined into it, which belong to the nested frame
+    ("inlpurepath", "step_inline_resume_helper.wj", "an exit inside the inlined call is taken with a helper inlined in it", |e| counter(e, "calleeexit") > 0),
+    // the parameter table's mutated struct: its first two fields read from each other's variables
+    ("inlstructfield", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // an integer parameter rebuilt as an i64 whatever its declared width
+    ("inlwidth", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // an f32 parameter rebuilt as an f64
+    ("inlf32as64", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
 ];
 
 #[cfg(debug_assertions)]
@@ -488,6 +496,9 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
         "step_inline_shadow_stale.wj",
         "step_inline_shadow_two_live.wj",
         "step_inline_shadow_passb.wj",
+        "step_inline_resume_matrix.wj",
+        "step_inline_resume_helper.wj",
+        "step_inline_resume_method.wj",
     ] {
         let p = prog(name);
         let w = run(&p, "walker", false, None, Arm::NONE, false);
@@ -496,7 +507,7 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
         for hot in [None, HOT0] {
             let on = run(&p, "resolved", true, hot, Arm::NONE, true);
             assert!(counter(&on.err, "calleeexit") > 0, "{name} (hot {hot:?}): no exit inside the inlined call:\n{}", on.err);
-            assert!(!on.err.contains("shadow store mismatch"), "{name} (hot {hot:?}):\n{}", on.err);
+            assert!(!on.err.contains("shadow store mismatch") && !on.err.contains("parameter table mismatch"), "{name} (hot {hot:?}):\n{}", on.err);
             assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "{name} (hot {hot:?}): no loud error:\n{}", on.err);
         }
     }
@@ -516,11 +527,17 @@ fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
         "step_inline_shadow_stale.wj",
         "step_inline_shadow_two_live.wj",
         "step_inline_shadow_passb.wj",
+        "step_inline_resume_matrix.wj",
+        "step_inline_resume_helper.wj",
+        "step_inline_resume_method.wj",
     ] {
         let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
         let exits = counter(&on.err, "calleeexit");
         assert!(exits > 0 && counter(&on.err, "shadowcheck") == exits, "{name}: an exit inside the call went unchecked:\n{}", on.err);
-        assert!(!on.err.contains("shadow store mismatch"), "{name}:\n{}", on.err);
+        assert!(!on.err.contains("shadow store mismatch") && !on.err.contains("parameter table mismatch"), "{name}:\n{}", on.err);
+        if name == "step_inline_resume_matrix.wj" {
+            assert!(counter(&on.err, "paramcheck") > 0, "{name}: the parameter table was not compared:\n{}", on.err);
+        }
         if name == "step_inline_shadow_passb.wj" {
             assert!(counter(&on.err, "hoisted") > 0 && on.err.contains("shadow stores (pass B)"), "{name}: not lowered in pass B:\n{}", on.err);
         }
