@@ -4,6 +4,8 @@
 case "$*" in
 *mutants*) echo "${FAKE_MUTANTS:-0} mutants tested in 1m: 0 missed"; exit 0 ;;
 esac
+# FAKE_BUILD_FAIL=TARGET: `--test TARGET` does not build (exit 101, nothing on stdout)
+case " $* " in *" --test ${FAKE_BUILD_FAIL:-@@} "*) echo "error: could not compile" >&2; exit 101 ;; esac
 if echo "$*" | grep -q -- "--list"; then
     tgt=""; prev=""
     for a in "$@"; do [ "$prev" = "--test" ] && tgt=$a; prev=$a; done

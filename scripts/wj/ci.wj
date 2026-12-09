@@ -553,7 +553,7 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 2 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one shard
+// the matrix of a job preset (a lane caps at 10 shards and 2 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -587,7 +587,7 @@ fn matrix_for(job: string) -> Result<string, string> {
         if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
             return Err("tests: needs names without spaces or quotes")
         }
-        e = entries("linux", "tests", 3, 120, names)
+        e = entries("linux", "tests", 1, 120, names)
     } else if job.starts_with("suite:") {
         let p = strings.split(job, ":")
         if p.len() != 3 || (p[1] != "linux" && p[1] != "windows" && p[1] != "macos") {
@@ -599,7 +599,7 @@ fn matrix_for(job: string) -> Result<string, string> {
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
-        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], suite:OS:N)")
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], tests3os:NAME[,NAME], suite:OS:N)")
     }
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
@@ -1390,8 +1390,13 @@ fn gates_code(w: World) -> Gated {
 
 // run shard.wj against the fake cargo; returns its exit status and leaves the record at `out`
 fn run_shard(real: Cfg, dir: string, kind: string, k: int, n: int, extra: string, fail: string, mutants: string, out: string, sha: string) -> int {
+    run_shard_env(real, dir, kind, k, n, extra, fail, mutants, out, sha, "")
+}
+
+// envpre is shell text of VAR=value words put before the command (FAKE_BUILD_FAIL=TARGET)
+fn run_shard_env(real: Cfg, dir: string, kind: string, k: int, n: int, extra: string, fail: string, mutants: string, out: string, sha: string, envpre: string) -> int {
     let wj = getenv_or("WJ", "wj")
-    let cmd = "cd " + quote(dir) + " && FAKE_TESTS=" + quote(dir + "/fake/tests.txt") + " FAKE_FAIL=" + quote(fail) + " FAKE_MUTANTS=" + mutants + " "
+    let cmd = "cd " + quote(dir) + " && " + envpre + " FAKE_TESTS=" + quote(dir + "/fake/tests.txt") + " FAKE_FAIL=" + quote(fail) + " FAKE_MUTANTS=" + mutants + " "
         + quote(wj) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj"))
         + " --kind " + kind + " --shard " + k.to_string() + " --of " + n.to_string() + " --os ubuntu-latest --out " + quote(out) + " " + extra
         + " --cargo " + quote("sh " + dir + "/fake/cargo.sh") + " --tested-sha " + sha + " >/dev/null 2>&1"
@@ -1929,8 +1934,11 @@ fn mac_case(real: Cfg, name: string) -> bool {
     let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
     let mut ok = true
     if name == "k1" {
+        ok = show("k1", "tests:NAMES is one Linux shard (a tests shard ignores --shard: more would repeat the run)", 1, mac_count("") + strings.split(matrix_for("tests:a_test") ?? "", "\"kind\"").len() - 1, "")
+        let unk = match matrix_for("bogus") { Ok(_) => "", Err(e) => e }
+        ok = show("k1", "the unknown-job error lists tests3os:", 0, if strings.contains(unk, "tests3os:NAME") { 0 } else { 1 }, unk) && ok
         let full = matrix_for("full") ?? ""
-        ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "")
+        ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "") && ok
         let t3 = matrix_for("tests3os:a_test") ?? ""
         ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
         ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
@@ -1951,7 +1959,7 @@ fn mac_case(real: Cfg, name: string) -> bool {
         run("mkdir -p " + quote(w.cfg.home + "/results/full-aaaaaaa") + " && echo '{}' > " + quote(w.cfg.home + "/results/full-aaaaaaa/result.json"))
         ok = show("k2", "a ticket with a stored result no longer counts", 2, mac_open(w.cfg, ""), "") && ok
         let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:2", "--repo", w.src, "--lane", "1"])
-        ok = show("k2", "the same submit now fits (2 + 2 = 4) and is not refused by the cap", 0, if c2 == 15 { 1 } else { 0 }, "exit " + c2.to_string()) && ok
+        ok = show("k2", "the same submit now fits (2 + 2 = 4) and exits 0", 0, c2, "") && ok
     } else {
         let t = Ticket { id: "suite-macos-2-abc", lane: "ci/lane-3", repo: w.src, job: "suite:macos:2", local_sha: w.sha, local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
         run("printf '%s\\n' 'shard (macos-latest, suite, 1, 2)' > " + quote(w.dir + "/ghstate/jobs.txt"))
@@ -2224,6 +2232,30 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b && c && d && e && f && g && h
     }
+    if name == "v1" {
+        // a selector that cannot be satisfied must fail the shard even when another selector in it ran tests
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        run("mkdir -p " + quote(w.dir + "/scripts/ci/jobs") + " && printf '# only a comment\\n' > " + quote(w.dir + "/scripts/ci/jobs/empty.steps"))
+        let mut ok = true
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@broken", "", "0", w.dir + "/v1a.json", "abc", "FAKE_BUILD_FAIL=broken")
+        ok = show("v1", "a @target that fails to build, beside a selector that ran tests, fails the shard", 1, c1, "") && ok
+        ok = show("v1", "and the record names the cargo exit", 0, run("jq -e '.problems | map(test(\"cargo exited 101\")) | any' " + quote(w.dir + "/v1a.json") + " >/dev/null").status, "") && ok
+        let c2 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,#nosuchsteps", "", "0", w.dir + "/v1b.json", "abc", "")
+        ok = show("v1", "a missing #steps file beside a selector that ran tests fails the shard", 1, c2, "") && ok
+        ok = show("v1", "and the record says the file is missing", 0, run("jq -e '.problems | map(test(\"missing or unreadable\")) | any' " + quote(w.dir + "/v1b.json") + " >/dev/null").status, "") && ok
+        let c3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,#empty", "", "0", w.dir + "/v1c.json", "abc", "")
+        ok = show("v1", "a #steps file with no step fails the shard", 1, c3, "") && ok
+        let c4 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~zz_nomatch", "", "0", w.dir + "/v1d.json", "abc", "")
+        ok = show("v1", "a ~selector that matches nothing, beside one that ran tests, fails the shard", 1, c4, "") && ok
+        ok = show("v1", "and the record names the selector", 0, run("jq -e '.problems | map(test(\"zz_nomatch.*matches no listed test\")) | any' " + quote(w.dir + "/v1d.json") + " >/dev/null").status, "") && ok
+        let c6 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@nosuchtarget", "", "0", w.dir + "/v1f.json", "abc", "")
+        ok = show("v1", "a @target that lists no tests, beside a selector that ran tests, fails the shard", 1, c6, "") && ok
+        ok = show("v1", "and the record says the list was empty", 0, run("jq -e '.problems | map(test(\"found no tests\")) | any' " + quote(w.dir + "/v1f.json") + " >/dev/null").status, "") && ok
+        let c5 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/v1e.json", "abc", "FAKE_BUILD_FAIL=broken")
+        ok = show("v1", "control: satisfiable selectors stay green", 0, c5, "") && ok
+        drop_world(w)
+        return ok
+    }
     if name == "k1" || name == "k2" || name == "k3" {
         return mac_case(real, name)
     }
@@ -2264,7 +2296,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
