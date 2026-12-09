@@ -78,32 +78,134 @@ pub fn render(lock: &Lock) -> String {
     s
 }
 
-/// The files of `dir` that git tracks (`git ls-files`, paths relative to `dir`), or `None` when `dir` is not inside a git
-/// work tree, git is missing, or nothing in it is tracked (a brand-new package: the directory walk is the fallback).
-fn tracked_files(dir: &Path) -> Option<Vec<PathBuf>> {
-    let o = std::process::Command::new("git").arg("-C").arg(dir).args(["ls-files", "-z", "--cached", "--full-name", "--", "."]).output().ok()?;
+/// One hashed item: the path relative to the package (bytes, `/` separators) and what stands for its content.
+struct Item {
+    rel: Vec<u8>,
+    content: Content,
+}
+
+enum Content {
+    /// A file or symlink read from the working tree (a symlink hashes its link text, as `git archive` stores it).
+    Path(PathBuf),
+    /// A submodule (gitlink): the pinned commit id.
+    Gitlink(Vec<u8>),
+}
+
+fn path_bytes(p: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        p.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        p.to_string_lossy().replace('\\', "/").into_bytes()
+    }
+}
+
+fn path_from_bytes(b: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(b))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(b).to_string())
+    }
+}
+
+/// True when `dir` or one of its ancestors holds a `.git` (a directory, or the file of a worktree or submodule).
+fn inside_git_work_tree(dir: &Path) -> bool {
+    let abs = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    abs.ancestors().any(|a| a.join(".git").exists())
+}
+
+/// The index entries under `dir` (`git ls-files -s -z`), paths relative to `dir`. `Ok(None)` when `dir` is not inside a git
+/// work tree. Inside one, any git failure is an error: a lock must never depend on whether git happened to work.
+fn tracked_items(dir: &Path, git: &str) -> Result<Option<Vec<Item>>, String> {
+    if !inside_git_work_tree(dir) {
+        return Ok(None);
+    }
+    let o = std::process::Command::new(git)
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "ls-files", "-s", "-z", "--", "."])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .map_err(|e| format!("cannot hash {}: it is inside a git work tree but `{git}` failed to run: {e}", dir.display()))?;
     if !o.status.success() {
-        return None;
+        return Err(format!("cannot hash {}: `git ls-files` failed: {}", dir.display(), String::from_utf8_lossy(&o.stderr).trim()));
     }
-    let top = std::process::Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
-    if !top.status.success() {
-        return None;
+    let mut items = Vec::new();
+    for rec in o.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        // "<mode> <sha> <stage>\t<path>"
+        let tab = rec.iter().position(|b| *b == b'\t').ok_or_else(|| format!("unexpected `git ls-files -s` record in {}", dir.display()))?;
+        let meta = String::from_utf8_lossy(&rec[..tab]).to_string();
+        let rel = rec[tab + 1..].to_vec();
+        let mut f = meta.split(' ');
+        let (mode, sha, stage) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+        if stage != "0" {
+            return Err(format!("cannot hash {}: `{}` has unresolved merge conflicts", dir.display(), String::from_utf8_lossy(&rel)));
+        }
+        let content = if mode == "160000" { Content::Gitlink(sha.as_bytes().to_vec()) } else { Content::Path(dir.join(path_from_bytes(&rel))) };
+        items.push(Item { rel, content });
     }
-    let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim_end_matches('\n').to_string());
-    let (dir_c, top_c) = (dir.canonicalize().ok()?, top.canonicalize().ok()?);
-    let out: Vec<PathBuf> = o.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()).map(|r| top_c.join(String::from_utf8_lossy(r).as_ref())).filter(|p| p.starts_with(&dir_c)).map(|p| dir.join(p.strip_prefix(&dir_c).unwrap_or(&p))).filter(|p| p.is_file()).collect();
-    if out.is_empty() { None } else { Some(out) }
+    Ok(if items.is_empty() { None } else { Some(items) })
+}
+
+/// The bytes that stand for one working-tree entry: a symlink's link text, else the file with CRLF turned into LF
+/// (unless it holds a NUL byte, git's own test for binary), so a Windows checkout with autocrlf hashes like a Unix one.
+fn entry_bytes(p: &Path) -> Result<Vec<u8>, String> {
+    let md = std::fs::symlink_metadata(p).map_err(|e| format!("tracked file {} is missing or unreadable ({e}); restore it or `git rm` it", p.display()))?;
+    if md.file_type().is_symlink() {
+        let t = std::fs::read_link(p).map_err(|e| format!("cannot read link {}: {e}", p.display()))?;
+        return Ok(path_bytes(&t));
+    }
+    if md.is_dir() {
+        return Err(format!("tracked file {} is now a directory", p.display()));
+    }
+    let bytes = std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+    if bytes.contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
+        return Ok(bytes);
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Ok(out)
 }
 
 /// SHA-256 over the files of a package directory: sorted relative paths and bytes.
 ///
-/// Inside a git work tree the content is the files git tracks, read as they are in the working tree: a clean checkout
-/// hashes the same as a `git archive` of its commit, an edit to a tracked file changes the hash (a path dependency under
-/// development must show as drift), and untracked or ignored files (`.claude/`, editor droppings, build output) never
-/// do. Path dependencies are built in place, so this is also the set the build reads. Outside git (or with nothing
-/// tracked yet) every file counts except build output (`build/`, `target/`), VCS data, caches and `.claude/`.
+/// Inside a git work tree the content is exactly the index (`git ls-files`), read as it is in the working tree:
+/// * untracked and ignored files (`.claude/`, editor droppings, build output) never change the hash, and a clean
+///   checkout hashes the same as a `git archive` of its commit;
+/// * an edit to a tracked file is drift even before it is staged (a path dependency under development must show it), so
+///   the working-tree bytes are hashed, not the index blobs; CRLF is read as LF (see `entry_bytes`) and
+///   `core.autocrlf=false` is pinned, so the hash does not depend on the platform or the user's git config;
+/// * a tracked file that was deleted from the working tree is an error, never silently dropped;
+/// * a symlink hashes its link text (as `git archive` stores it), never the file it points at;
+/// * a submodule hashes its pinned commit id (its checked-out files are not this package's content);
+/// * paths are hashed as raw bytes (`-z`), so non-UTF-8 names are exact.
+/// Inside a work tree a git failure (git missing, corrupt index, conflicts) is an error, not a fallback. The directory
+/// walk is used only when there is no `.git` above `dir`, or git reports nothing tracked yet (a brand-new package); it
+/// counts every file and symlink except build output (`build/`, `target/`), VCS data, caches and `.claude/`.
 pub fn dir_hash(dir: &Path) -> Result<String, String> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    dir_hash_using(dir, "git")
+}
+
+/// `dir_hash` with an explicit git program (tests use a missing one to prove that a git failure is an error).
+pub fn dir_hash_using(dir: &Path, git: &str) -> Result<String, String> {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<Item>) -> Result<(), String> {
         let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
         for e in rd.flatten() {
             let p = e.path();
@@ -111,28 +213,30 @@ pub fn dir_hash(dir: &Path) -> Result<String, String> {
             let ft = e.file_type().map_err(|e| e.to_string())?;
             if ft.is_dir() {
                 if !matches!(name.as_str(), ".git" | "target" | "build" | ".wj-cache" | "node_modules" | ".claude") {
-                    walk(base, &p, out)?;
+                    walk(&p, base, out)?;
                 }
-            } else if ft.is_file() && name != ".wj-building" && name != ".DS_Store" {
-                out.push(p);
+            } else if (ft.is_file() || ft.is_symlink()) && name != ".wj-building" && name != ".DS_Store" {
+                out.push(Item { rel: path_bytes(p.strip_prefix(base).unwrap_or(&p)), content: Content::Path(p) });
             }
         }
         Ok(())
     }
-    let files = match tracked_files(dir) {
-        Some(f) => f,
+    let mut items = match tracked_items(dir, git)? {
+        Some(i) => i,
         None => {
-            let mut f = Vec::new();
-            walk(dir, dir, &mut f)?;
-            f
+            let mut v = Vec::new();
+            walk(dir, dir, &mut v)?;
+            v
         }
     };
-    let mut rel: Vec<(String, PathBuf)> = files.into_iter().map(|p| (p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().replace('\\', "/"), p)).collect();
-    rel.sort();
+    items.sort_by(|a, b| a.rel.cmp(&b.rel));
     let mut h = Sha256::new();
-    for (r, p) in rel {
-        let bytes = std::fs::read(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-        h.update(r.as_bytes());
+    for it in items {
+        let bytes = match &it.content {
+            Content::Path(p) => entry_bytes(p)?,
+            Content::Gitlink(sha) => [b"gitlink:".as_slice(), sha].concat(),
+        };
+        h.update(&it.rel);
         h.update([0]);
         h.update((bytes.len() as u64).to_le_bytes());
         h.update(&bytes);
