@@ -5,7 +5,7 @@
 //! miss: `wj check` reported success on `let x: int = "s"`.
 //!
 //! Programs: a seeded generator instantiates a valid base program and applies one of a set of
-//! mutation operators, each a known-invalid edit (labelled oracle: the program MUST be rejected),
+//! mutation operators, each a known-invalid edit (labeled oracle: the program MUST be rejected),
 //! plus unmutated controls and the interpreter corpus. Three classes of finding:
 //! - `check-miss`: pipeline rejects, `wj check` passes;
 //! - `check-false-error`: pipeline accepts, `wj check` fails;
@@ -56,7 +56,7 @@ fn check_accepts(dir: &Path, src: &Path) -> bool {
     c.status.success()
 }
 
-/// `class.operator` of the finding for one program, if any. `must_reject`: labelled invalid.
+/// `class.operator` of the finding for one program, if any. `must_reject`: labeled invalid.
 pub fn classify(must_reject: bool, pipeline: bool, check: bool, op: &str) -> Option<String> {
     match (pipeline, check) {
         (false, true) => Some(format!("check-miss.{op}")),

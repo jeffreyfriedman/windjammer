@@ -16,7 +16,7 @@ fn main() {
 
 This book takes you from that first program to a finished project, and then stays with you as a reference.
 
-## How the book is organised
+## How the book is organized
 
 * **Getting started** installs `wj` and walks through creating, running, checking and building a project.
 * **The tutorial** teaches the language one idea at a time. Each chapter builds on the last, and every example in it

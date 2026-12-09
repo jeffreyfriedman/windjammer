@@ -352,7 +352,7 @@ fn multi_line_import_lists_are_parsed_with_per_name_positions() {
 }
 
 // ---------------------------------------------------------------------------
-// Resolver behaviours that the mutation sweep pins (each is killed by a named test below)
+// Resolver behaviors that the mutation sweep pins (each is killed by a named test below)
 // ---------------------------------------------------------------------------
 
 const FRAG: &str = "@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(1.0);\n}\n";

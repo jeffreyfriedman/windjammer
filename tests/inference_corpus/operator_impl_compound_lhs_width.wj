@@ -38,7 +38,7 @@ fn mid(a: P2, b: P2) -> P2 {
     (a + b) * 0.5
 }
 
-fn centre(spans: Vec<Span>, i: usize) -> P2 {
+fn center(spans: Vec<Span>, i: usize) -> P2 {
     let s = spans[i]
     (s.lo + s.hi) * 0.5
 }
@@ -49,6 +49,6 @@ fn main() {
     let m = mid(a, b)
     let far = a.flipped() * 100.0
     let spans = [Span { lo: a, hi: b }]
-    let c = centre(spans, 0)
+    let c = center(spans, 0)
     println("${m.x} ${m.y} ${far.x} ${c.y}")
 }

@@ -1,6 +1,6 @@
 //! The runtime types a std module declares with an `impl` block (`std/sync/atomic.wj`: `impl AtomicI64 { fn new(v: int)
 //! -> AtomicI64 .. }`), parsed with the Windjammer parser. The Rust backend reads the value slot of such a type (the
-//! declared parameter of its constructor) instead of recognising the type by name. The parse is kept once per process
+//! declared parameter of its constructor) instead of recognizing the type by name. The parse is kept once per process
 //! with the other derived stdlib tables (`crate::ir::stdlib_tables::std_value_slot`).
 
 use crate::lexer::Token;
