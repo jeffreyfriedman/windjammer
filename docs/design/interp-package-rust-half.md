@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: fa06c7e54525
+last_verified: c3c671d73d16
 ---
 # The interpreter calls a package's own Rust code through the crate host
 

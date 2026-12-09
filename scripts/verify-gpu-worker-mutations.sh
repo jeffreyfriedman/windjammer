@@ -3,8 +3,12 @@
 # control, and the named test must then fail. Run from the repository root (through the build slot on shared
 # machines). Prints one line per mutation and exits non-zero if any mutation survives or does not apply.
 set -u
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$SCRIPT_DIR/lib/test-count.sh"
+TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-worker-mut.XXXXXX") || exit 2
 C=crates/wj-gpu-worker
 survivors=0
+notrun=0
 # mutate kill|spare FILE PERL-SUBSTITUTION TEST-ARGS... : apply, run, restore. `spare` marks a control another one
 # backs up (the test must still pass: the other control holds).
 mutate() {
@@ -17,11 +21,15 @@ mutate() {
     fi
     t0=$(date +%s)
     # in the background and waited for, so that a TERM reaches the trap at once, not after the build ends
-    cargo test -q -p wj-gpu-worker "$@" >/dev/null 2>&1 &
+    cargo test -q -p wj-gpu-worker "$@" >"$TMPF" 2>&1 &
     cpid=$!
     if wait "$cpid"; then r=passed; else r=failed; fi
     cpid=
     el="[$(( $(date +%s) - t0 )) s]"
+    # a run that executed 0 tests (filter matched nothing / compiled out) proves nothing either way
+    if [ "$r" = passed ] && [ "$(tc_sum "$TMPF")" -eq 0 ]; then
+        echo "NOT RUN (tests compiled out)  $file  $expr  ($*)"; notrun=$((notrun + 1)); mv "$file.mutbak" "$file"; return
+    fi
     case "$want/$r" in
         kill/failed) echo "killed       $file  $expr  ($*)  $el" ;;
         spare/passed) echo "spared (ok)  $file  $expr  ($*)  $el" ;;
@@ -31,7 +39,7 @@ mutate() {
 }
 # Safety: never leave a mutated tree behind. A leftover .mutbak means an earlier run died mid-mutation: refuse to start.
 for f in $C/src/*.mutbak; do
-    if [ -e "$f" ]; then echo "refusing to start: $f exists (an earlier run was killed mid-mutation; compare it with git, then restore it)" >&2; exit 2; fi
+    if [ -e "$f" ]; then rm -f "$TMPF"; echo "refusing to start: $f exists (an earlier run was killed mid-mutation; compare it with git, then restore it)" >&2; exit 2; fi
 done
 # $before: the working-tree diff of the mutated directory at the start, so the end check holds on a dirty tree too
 before=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
@@ -39,6 +47,7 @@ cpid=
 start=$(date +%s)
 restore() {
     [ -n "$cpid" ] && kill "$cpid" 2>/dev/null
+    rm -f "$TMPF"
     for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
 }
 # restore, then EXIT: a signal must end the script (a trap that only restores lets it go on to apply the next mutant)
@@ -51,11 +60,11 @@ mutate spare $C/src/spool.rs 's/libc::O_RDONLY \| libc::O_NOFOLLOW \| libc::O_NO
 # S2: results written by reopening out/ instead of through the descriptor opened at start
 mutate kill $C/src/worker.rs 's/spool::write_file\(&sp\.out, &res,/spool::write_file(&spool::open_dir(\&root.join(OUT))?, \&res,/' --test worker s2_
 # S3: a client bell that is a regular file is written
-mutate kill $C/src/spool.rs 's/    if !is\(&stat\(&fd\)\?, libc::S_IFIFO\) \{\n        return Err/    if false {\n        return Err/' --test worker s3_
+mutate kill $C/src/spool.rs 's/    if !is\(&stat\(&fd\)\?, libc::S_IFIFO\) \{\r?\n        return Err/    if false {\n        return Err/' --test worker s3_
 # The portable spool (Windows; its unit tests run on every OS): a job file reached through a second link is read, and a job
 # over the size cap is read
 mutate kill $C/src/spool_portable.rs 's/ \|\| sys::links\(&f\)\.map_or\(true, \|n\| n != 1\)//' --lib hard_linked
-mutate kill $C/src/spool_portable.rs 's/if md\.len\(\) > max \{\n                return Err\(Refused::TooBig\)/if false {\n                return Err(Refused::TooBig)/' --lib hard_linked
+mutate kill $C/src/spool_portable.rs 's/if md\.len\(\) > max \{\r?\n                return Err\(Refused::TooBig\)/if false {\n                return Err(Refused::TooBig)/' --lib hard_linked
 # C1: a cap admits one past its limit
 mutate kill $C/src/kir.rs 's/if k\.ops\.len\(\) > caps\.max_ops/if k.ops.len() > caps.max_ops + 1/' --lib caps_fail_closed_at_the_limit
 mutate kill $C/src/worker.rs 's/\*count > caps\.max_inflight_per_client/*count > caps.max_inflight_per_client + 1/' --test worker c1_one_client
@@ -67,7 +76,7 @@ mutate kill $C/src/worker.rs 's/\z/\nfn _probe() -> Option<String> { std::env::v
 mutate kill $C/src/kir.rs 's/return Err\(Invalid::Bounds\("a load reads outside its buffer"\)\);/return Ok(());/' --lib out_of_bounds_loads
 # F3: a job file that cannot be opened (mode 000, a socket) ends the worker
 # two layers back each other (spool refuses an unreadable entry, the worker skips any take_file error): each alone is spared
-mutate spare $C/src/spool.rs 's/Err\(_\) => return Ok\(Err\(Refused::NotAJobFile\)\),\n    \};/Err(e) => return Err(e),\n    };/' --test worker f3_
+mutate spare $C/src/spool.rs 's/Err\(_\) => return Ok\(Err\(Refused::NotAJobFile\)\),\r?\n    \};/Err(e) => return Err(e),\n    };/' --test worker f3_
 mutate spare $C/src/worker.rs 's/Err\(_\) \| Ok\(Err\(spool::Refused::NotAJobFile\)\) => continue,/Err(e) => return Err(e),\n                Ok(Err(spool::Refused::NotAJobFile)) => continue,/' --test worker f3_
 # F3: a result that cannot be written (its name is a directory in out/) ends the worker
 mutate kill $C/src/worker.rs 's/if spool::write_file\(&sp\.out, &res, &proto::encode_reply\(&reply, width\)\)\.is_ok\(\) \{/spool::write_file(\&sp.out, \&res, \&proto::encode_reply(\&reply, width))?;\n            {/' --test worker f3_
@@ -75,10 +84,12 @@ mutate kill $C/src/worker.rs 's/if spool::write_file\(&sp\.out, &res, &proto::en
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => true,/' --test worker f4_client_caused
 # F4: a timeout under the worker's own cap is not counted
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
-echo "survivors: $survivors; total $(( $(date +%s) - start )) s"
+echo "survivors: $survivors  not run: $notrun; total $(( $(date +%s) - start )) s"
 # the tree must be as it was before the run
 after=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
 if [ "$before" != "$after" ] || ls $C/src/*.mutbak >/dev/null 2>&1; then
     echo "FAIL: the tree under $C/src differs from its state at the start" >&2; exit 3
 fi
-[ "$survivors" -eq 0 ]
+[ "$survivors" -eq 0 ] || exit 1
+# a mutant that never ran is not a pass: exit 3
+[ "$notrun" -eq 0 ] || exit 3

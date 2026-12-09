@@ -245,11 +245,11 @@ digraph deps {
   "codegen" -> "inference" [label="2"];
   "codegen" -> "intrinsics" [label="3",color=red,fontcolor=red];
   "codegen" -> "ir" [label="469"];
-  "codegen" -> "lexer" [label="24"];
+  "codegen" -> "lexer" [label="26"];
   "codegen" -> "linter" [label="2",color=red,fontcolor=red];
   "codegen" -> "module_system" [label="2"];
-  "codegen" -> "parser" [label="754"];
-  "codegen" -> "parser_impl" [label="2"];
+  "codegen" -> "parser" [label="755"];
+  "codegen" -> "parser_impl" [label="4"];
   "codegen" -> "resolve" [label="4"];
   "codegen" -> "source_map" [label="9"];
   "codegen" -> "stdlib_surface" [label="8"];
