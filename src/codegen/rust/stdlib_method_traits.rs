@@ -2180,8 +2180,6 @@ mod pattern_registry_tests {
     }
 
     #[test]
-    #[test]
-    #[test]
     fn debug_get_suffix_conflict() {
         let reg = SignatureRegistry::stdlib();
         eprintln!(

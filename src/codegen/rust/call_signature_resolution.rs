@@ -189,7 +189,7 @@ pub(crate) fn has_ownership_collision_for_call(
 /// 1. **Exact key** — `registry.get_signature(func_name)`
 /// 2. **Receiver-qualified** — `"{receiver_type}::{method}"` (and base-type variant)
 /// 3. **Identifier-as-qualifier** — for `Foo::bar()` parsed as `Call(FieldAccess)`,
-/// try `"{identifier}::{method}"` when identifier differs from receiver_type
+///    try `"{identifier}::{method}"` when identifier differs from receiver_type
 /// 4. **Module alias** — resolve alias, retry with resolved qualifier
 /// 5. **Progressive qualification** — for `a::b::c`, try `b::c`, then `c` qualified
 /// 6. **Arg-count-validated suffix** — `find_signature_by_name_and_arg_count`

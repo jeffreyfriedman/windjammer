@@ -1571,15 +1571,12 @@ impl<'ast> CodeGenerator<'ast> {
                     || matches!(type_, Type::Custom(n) if n == "f32" || n == "f64")
             }
             Expression::Binary {
-                left, right, op, ..
-            } if matches!(
-                op,
-                crate::parser::BinaryOp::Add
+                left, right, op: crate::parser::BinaryOp::Add
                     | crate::parser::BinaryOp::Sub
                     | crate::parser::BinaryOp::Mul
                     | crate::parser::BinaryOp::Div
-                    | crate::parser::BinaryOp::Mod
-            ) =>
+                    | crate::parser::BinaryOp::Mod, ..
+            } =>
             {
                 self.if_branch_is_float(left) || self.if_branch_is_float(right)
             }

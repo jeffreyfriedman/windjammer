@@ -149,7 +149,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// - a field whose root is behind a reference (a borrowed parameter, a borrowed loop or match binding),
     /// - a field of an owned binding that is read again after this statement (liveness), or
     /// - a binding the function emits as a reference (`&Option<T>`, declared or inferred).
-    /// An owned binding that is not read again is moved as is. Returns whether the receiver was rewritten.
+    ///   An owned binding that is not read again is moved as is. Returns whether the receiver was rewritten.
     fn read_payload_default_receiver_by_value(&self, object: &Expression<'ast>, recv_ty: Option<&Type>, obj_str: &mut String) -> bool {
         let Some(owned @ (Type::Option(payload) | Type::Result(payload, _))) = recv_ty.map(peel_ref) else { return false };
         if matches!(payload.as_ref(), Type::Reference(_) | Type::MutableReference(_)) {
