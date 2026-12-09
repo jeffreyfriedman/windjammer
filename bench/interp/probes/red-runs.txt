@@ -1,62 +1,149 @@
-# Red runs of measure.wj. <bin>/wj-3acf96f1a has no commit stamp; <bin>/wj-3acf96f1a-stamped was built with WJ_GIT_HASH.
+# Red runs of measure.wj. <bin>/wj-3acf96f1a has no commit stamp; <bin>/wj-3acf96f1a-stamped was built with WJ_GIT_HASH; wj-3acf96f1a-dirty too, with one line added to src/lib.rs.
+# Output rows are cut to the first 8 of their 11 columns.
 == record refuses a build with no commit stamp
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a record --source-sha 3acf96f1a
-record: --source-sha '3acf96f1a' (9 or more digits) must equal the binary's commit 'unknown'
+record: --source-sha '3acf96f1a' and the binary's commit 'unknown' must name one commit, in 9 or more hex digits
 rc=1 (expected 1)
 
 == record refuses a missing --source-sha
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a record
-record: --source-sha '' (9 or more digits) must equal the binary's commit 'unknown'
+record: --source-sha '' and the binary's commit 'unknown' must name one commit, in 9 or more hex digits
 rc=1 (expected 1)
 
 == record refuses a --source-sha that is not the binary's commit
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-stamped record --source-sha 238b4752c
-record: --source-sha '238b4752c' (9 or more digits) must equal the binary's commit '3acf96f1a'
+record: --source-sha '238b4752c' and the binary's commit '3acf96f1a' must name one commit, in 9 or more hex digits
+rc=1 (expected 1)
+
+== record refuses a stamped build of changed sources (dirty tree, WJ_GIT_HASH=3acf96f1a)
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-dirty record --source-sha 3acf96f1a
+record: the binary is not built from the sources of 3acf96f1a:
+{
+  "binaries": [
+    {
+      "error": null,
+      "identity": {
+        "build_date": "2026-12-09T03:37:35Z",
+        "build_timestamp": 1796787455,
+        "commit": "3acf96f1a",
+        "commit_date": null,
+        "commit_short": "3acf96f1a",
+        "commit_timestamp": null,
+        "dirty": false,
+        "inputs_key": "c93c3d5427",
+        "name": "wj",
+        "profile": "release",
+        "version": "0.50.0"
+      },
+      "mtime": "2026-12-09T03:43:24Z",
+      "path": "/tmp/tmp.4HUDasgCE3/path/wj",
+      "resolved": "<bin>/wj-3acf96f1a-dirty",
+      "stale_days": null
+    }
+  ],
+  "cache": {
+    "age_days": null,
+    "dir": "/tmp/tmp.4HUDasgCE3/cache/windjammer/cargo-target/shared",
+    "exists": false
+  },
+  "checkout": "/tmp/tmp.4HUDasgCE3/sources",
+  "ok": false,
+  "problems": [
+    {
+      "fix": [
+        "wj cache setup",
+        "wj cache warm"
+      ],
+      "kind": "cache",
+      "message": "shared runtime cache is missing (/tmp/tmp.4HUDasgCE3/cache/windjammer/cargo-target/shared)"
+    }
+  ],
+  "rayon_threads": 16,
+  "running": {
+    "identity": {
+      "build_date": "2026-12-09T03:37:35Z",
+      "build_timestamp": 1796787455,
+      "commit": "3acf96f1a",
+      "commit_date": null,
+      "commit_short": "3acf96f1a",
+      "commit_timestamp": null,
+      "dirty": false,
+      "inputs_key": "c93c3d5427fcdfe125e0a1bc24857a00",
+      "name": "wj",
+      "profile": "release",
+      "version": "0.50.0"
+    },
+    "path": "<bin>/wj-3acf96f1a-dirty"
+  },
+  "warnings": [
+    {
+      "fix": [
+        "cargo build --release --bin wj && target/release/wj install-dev (in the checkout)"
+      ],
+      "kind": "behind",
+      "message": "/tmp/tmp.4HUDasgCE3/path/wj this wj (commit 3acf96f1a, sources c93c3d5427, built 2026-12-09T03:37:35Z) is not built from this checkout's sources (6ccc306c64); run `wj install-dev --from <fresh build>` (for example `cargo build --release --bin wj && target/release/wj install-dev`)"
+    }
+  ]
+}
 rc=1 (expected 1)
 
 == over the bar (nbody switch on lowered to 1100)
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a <tmp>/low.tsv --probes nbody
 probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal
-nbody	0	358003843	1581518316	6797	6999	0	yes
-nbody	1	227656404	447628028	1222	1100	1	yes
-FAIL nbody switch=1: 1222 Ir/step is over the bar 1100
+nbody	0	357752266	1581420035	6798	6999	0	yes
+nbody	1	227495756	447820030	1224	1100	1	yes
+FAIL nbody switch=1: 1224 Ir/step is over the bar 1100
 rc=1 (expected 1)
 
 == missing bar (nbody switch on removed)
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a <tmp>/missing.tsv --probes nbody
 probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal
-nbody	0	357687536	1580746382	6794	6999	0	yes
-nbody	1	227687681	447767813	1222	-1	1	yes
+nbody	0	357816618	1580639595	6793	6999	0	yes
+nbody	1	227642596	447493017	1221	-1	1	yes
 FAIL nbody switch=1: no bar
 rc=1 (expected 1)
 
 == record agreement (mutant: one reused program path); no rows written
 $ wj run ... bench/interp/probes/mutant_samepath.wj -- <bin>/wj-3acf96f1a-stamped record --source-sha 3acf96f1a --probes nbody
-FAIL nbody switch=0: ir_1x differs between the two passes: 290118807, 222403756
-FAIL nbody switch=0: ir_10x differs between the two passes: 1513053244, 1446097934
-FAIL nbody switch=1: ir_1x differs between the two passes: 160363301, 92761439
-FAIL nbody switch=1: ir_10x differs between the two passes: 380158486, 312690655
+FAIL nbody switch=0: ir_1x differs between the two passes: 290016280, 222399699
+FAIL nbody switch=0: ir_10x differs between the two passes: 1513789264, 1445392240
+FAIL nbody switch=1: ir_1x differs between the two passes: 160392734, 92762106
+FAIL nbody switch=1: ir_10x differs between the two passes: 380101113, 312657672
+FAIL nbody switch=0: bar would rise from 6999 to 7001
 rc=1 (expected 1)
 
 == ratchet (base.tsv temporarily lowered to 1100 for nbody switch on); no rows written
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-stamped record --source-sha 3acf96f1a --probes nbody
-FAIL nbody switch=1: bar would rise from 1100 to 1258
+FAIL nbody switch=1: bar would rise from 1100 to 1257
 rc=1 (expected 1)
 
 == green: check mode against the committed bars
 $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-stamped
 probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal
-nbody	0	357741294	1580677907	6794	6999	0	yes
-nbody	1	227742421	447566962	1221	1257	1	yes
-nbodyf32	0	305311906	706722772	2230	2294	0	yes
-nbodyf32	1	234473395	363702258	717	737	1	yes
-ret	0	359294552	1583100426	6798	7001	0	yes
-ret	1	229220305	449631912	1224	1263	1	yes
-mutscalar	0	368742006	1687075492	7324	7544	0	yes
-mutscalar	1	226961855	447766805	1226	1263	1	yes
+nbody	0	357519415	1581516944	6799	6995	0	yes
+nbody	1	227846099	447405994	1219	1258	1	yes
+nbodyf32	0	305540222	706276126	2226	2295	0	yes
+nbodyf32	1	234654045	363793680	717	740	1	yes
+ret	0	359157180	1582705305	6797	7010	0	yes
+ret	1	229207000	449865028	1225	1261	1	yes
+mutscalar	0	368295716	1687499666	7328	7546	0	yes
+mutscalar	1	227066467	447738262	1225	1264	1	yes
 rc=0 (expected 0)
 
 == kernels.wj: output compared between switch off and on (mutant: the saved switch-off output altered)
-$ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a --kernels sieve --sizes 1x
+$ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 1x
+# 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  <bin>/wj-3acf96f1a-stamped
+kernel	switch	size	metric	base
+sieve	0	1x	ir	171353661
+sieve	0	1x	time_ns	8922200
+sieve	1	1x	ir	171178019
+sieve	1	1x	time_ns	8345500
 FAIL sieve 1x: output differs between switch off and on
-rc=1 (expected 1); unmutated kernels.wj, same arguments: rc=0
+rc=1 (expected 1)
+
+
+== kernels.wj: a kernel with no work size (sieve 10x work removed from sizes.toml for this run)
+$ wj run ... bench/interp/probes/kernels.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 10x,100x
+FAIL sieve: no work for 10x or 100x in sizes.toml
+FAIL sieve: no work for 10x or 100x in sizes.toml
+rc=1 (expected 1)
