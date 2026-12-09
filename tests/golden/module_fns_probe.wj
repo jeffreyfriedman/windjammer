@@ -79,7 +79,6 @@ fn main() {
     let a = time::now_millis()
     time::sleep_millis(5)
     let b = time::now_millis()
-    println("{} {}", b >= a, time::now_unix() > 0 && time::timestamp() > 0)
-//~@5+71 WARN W0008 `println` with a `{}`
-//~@60+9 ERROR WJ0002 cannot find function `timestamp`
+    println("{} {}", b >= a, time::now_unix() > 0)
+//~@5+46 WARN W0008 `println` with a `{}`
 }

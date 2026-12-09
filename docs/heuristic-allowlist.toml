@@ -124,7 +124,6 @@
 "src/codegen/javascript/emit/refs.rs" = 2
 "src/codegen/portable/lower/call.rs" = 3
 "src/codegen/portable/lower/fmt.rs" = 6
-"src/codegen/portable/stdlib.rs" = 68
 "src/codegen/portable/ty.rs" = 15
 "src/codegen/rust/backend.rs" = 1
 "src/codegen/rust/block_generation.rs" = 1

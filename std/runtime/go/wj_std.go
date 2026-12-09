@@ -395,6 +395,5 @@ func wjstd_fs_is_dir(p string) bool {
 // ---- time ---------------------------------------------------------------------------------
 
 func wjstd_time_now_millis() int64      { return time.Now().UnixMilli() }
-func wjstd_time_timestamp() int64       { return time.Now().Unix() }
 func wjstd_time_now_unix() int64        { return time.Now().Unix() }
 func wjstd_time_sleep_millis(ms uint64) { time.Sleep(time.Duration(ms) * time.Millisecond) }

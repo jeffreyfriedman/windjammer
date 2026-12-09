@@ -10977,6 +10977,28 @@
   {
     "kind": "stdlib",
     "module": "std::time",
+    "name": "now_millis",
+    "signature": "fn now_millis() -> i64",
+    "source": "std/time.wj",
+    "summary": "/ Milliseconds since the Unix epoch.",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
+    "module": "std::time",
+    "name": "now_unix",
+    "signature": "fn now_unix() -> i64",
+    "source": "std/time.wj",
+    "summary": "/ Seconds since the Unix epoch.",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
+    "module": "std::time",
     "name": "parse",
     "signature": "fn parse(s: string, format: string) -> Result<DateTime, string>",
     "source": "std/time.wj",
@@ -11003,6 +11025,17 @@
     "signature": "fn parse_rfc3339(s: string) -> Result<DateTime, string>",
     "source": "std/time.wj",
     "summary": "",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
+    "module": "std::time",
+    "name": "sleep_millis",
+    "signature": "fn sleep_millis(millis: u64)",
+    "source": "std/time.wj",
+    "summary": "/ Block the current thread for `millis` milliseconds.",
     "tags": [
       "fn"
     ]

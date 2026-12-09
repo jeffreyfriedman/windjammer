@@ -68,7 +68,7 @@ impl<'m> Js<'m> {
                 let f = self.find_fn(None, name);
                 Ok(format!("{}({})", ident(name), self.args_for(f, args)?))
             }
-            PK::StdCall { module, name, args } => Ok(format!("$std_{module}_{name}({})", self.args(args)?)),
+            PK::StdCall { module, name, args } => Ok(format!("{}({})", crate::codegen::portable::std_modules::js_symbol(module, name), self.args(args)?)),
             PK::StaticCall { owner, name, args } => self.static_call(owner, name, args, &e.ty),
             PK::CallValue { f, args } => Ok(format!("{}({})", self.expr_paren(f)?, self.args(args)?)),
             PK::Method { recv, name, args, res } => self.method(recv, name, args, res, &e.ty),
