@@ -89,7 +89,7 @@ pub enum Ty {
     /// Struct or enum declared in the program, with type arguments.
     Adt(String, Vec<Ty>),
     Fn(Vec<Ty>, Box<Ty>),
-    /// Eagerly materialised iterator over elements.
+    /// Eagerly materialized iterator over elements.
     Iter(Box<Ty>),
     Range(Box<Ty>),
     Param(String),

@@ -1,12 +1,12 @@
-//! Initialiser of a `let` without a type annotation.
+//! Initializer of a `let` without a type annotation.
 
 use crate::parser::Expression;
 
 use super::{string_utilities, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
-    /// Generate the initialiser of an unannotated `let`. When the binding is ascribed `: String` because the
-    /// initialiser is a `match` / `if` yielding string literals, every literal arm is converted to an owned
+    /// Generate the initializer of an unannotated `let`. When the binding is ascribed `: String` because the
+    /// initializer is a `match` / `if` yielding string literals, every literal arm is converted to an owned
     /// `String` (otherwise the ascription is violated by `&str` arms: E0308).
     pub(in crate::codegen::rust) fn generate_untyped_let_value(&mut self, value: &Expression<'ast>) -> String {
         let owned_arms = matches!(value, Expression::Block { .. })

@@ -505,7 +505,7 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
 /// The same check in any build (release builds run it under the test switch `WJ_JIT_SHADOW_CHECK`, off by default):
 /// every exit inside an inlined call is checked (`shadowcheck`), with no mismatch, and pass B lowers the versioned
 /// program's unit with its kept stores. The mutants themselves are compiled out of release builds (`WJ_JIT_MUTANT` is
-/// honoured in debug builds only), so killing them stays with `every_shadow_store_mutant_changes_a_program`.
+/// honored in debug builds only), so killing them stays with `every_shadow_store_mutant_changes_a_program`.
 #[test]
 fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
     let check = [("WJ_JIT_SHADOW_CHECK", "1")];
@@ -747,7 +747,7 @@ fn the_inlinepure_gate_fires() {
 }
 
 /// Each obligation of the pure inline with a program its mutant changes (loops enter machine code at once).
-/// `pureshadow` changes the output. `pureguard` and `puremut` are defence in depth: a float read of a vector of untyped
+/// `pureshadow` changes the output. `pureguard` and `puremut` are defense in depth: a float read of a vector of untyped
 /// literals gives the same value as the converted read, and no lowered body can mutate a parameter, so they change
 /// the debug verdict only (`pureguard`: the unit no longer leaves for the walker's in-place retag, `jitexit` and
 /// `vecretag` drop; `puremut`: the refusal line).

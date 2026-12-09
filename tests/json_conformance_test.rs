@@ -11,7 +11,7 @@
 ))]
 
 //! Typed JSON conformance (ADR-0027). Every `tests/json_conformance/*.wj` program runs interpreted and
-//! compiled; both must print exactly its `// expect:` lines. The corpus is the behavioural oracle shared by the
+//! compiled; both must print exactly its `// expect:` lines. The corpus is the behavioral oracle shared by the
 //! two engines. Lines starting `enc ` are also wire-format goldens: Python's `json` module must parse them and
 //! re-print them byte for byte (compact separators, key order kept), an encoder independent of serde.
 

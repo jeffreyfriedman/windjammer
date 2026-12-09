@@ -185,7 +185,7 @@ impl<'m> Js<'m> {
 
     fn struct_lit(&mut self, name: &str, fields: &[(String, PExpr)]) -> PResult<String> {
         let Some(decl) = self.m.structs.iter().find(|s| s.name == name) else { return self.unsupported(format!("struct `{name}`")) };
-        // The spec evaluates the field initialisers in the order they are written, not the declaration order.
+        // The spec evaluates the field initializers in the order they are written, not the declaration order.
         let mut order = Vec::new();
         for (fname, _) in &decl.fields {
             let Some(at) = fields.iter().position(|(n, _)| n == fname) else { return self.unsupported(format!("missing field `{fname}` in `{name}` literal")) };
