@@ -324,6 +324,9 @@ pub struct Interpreter {
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
     pub(crate) project_loading: bool,
+    /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
+    /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
+    pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -449,6 +452,7 @@ impl Interpreter {
             root_crate: None,
             body_use_modules: HashMap::new(),
             project_loading: false,
+            unbridged_externs: None,
             host: None,
             crate_host: None,
             hot: None,
