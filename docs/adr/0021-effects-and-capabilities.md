@@ -33,7 +33,7 @@ package, and passable/attenuable as ordinary values. From those two notions:
   no resource refinement (host, path), no provenance.
 - **Build enforcement exists only behind a manifest.** `src/output_generation.rs` fails the build with
   "capability violation(s)" only when `wj.toml` has `[app_capabilities] allow/deny` (`src/config.rs`), application-wide,
-  printed with `eprintln!` (not the shared diagnostics schema; code `WJ0024` is catalogued with
+  printed with `eprintln!` (not the shared diagnostics schema; code `WJ0024` is cataloged with
   `front_end_checked: false`). `wj check` does not report effects. Calls are resolved by name (DefId resolution is
   convergence C3), so inference is unsound across same-named functions.
 - **Interpreter: one capability port, the rest ambient.** `std::http` goes through a port (`HttpMode::{Deny, Mock, Real}`,
@@ -99,8 +99,8 @@ and `ffi` are *authority* effects.
 
 ### 3. Inference by default, annotations optional (progressive disclosure)
 **Surface rule: keywords change execution; attributes make claims.** A keyword (`async fn`, `durable fn`, `spawn`,
-`scope`) changes how code runs: removing it changes behaviour. An attribute (`@uses`, `@pure`, `@effect`, `@derive`)
-states a claim the compiler checks or a name it records: removing a *true* claim never changes behaviour, and a false
+`scope`) changes how code runs: removing it changes behavior. An attribute (`@uses`, `@pure`, `@effect`, `@derive`)
+states a claim the compiler checks or a name it records: removing a *true* claim never changes behavior, and a false
 claim is a compile error. That is why `durable fn` is a keyword (it makes the runtime journal steps) and `@uses`/`@pure`
 are attributes (they only assert what inference already computes).
 
@@ -285,7 +285,7 @@ not repeat use an idempotency key (`step.key()`). Journal format = the effect lo
 ### 13. Prompt injection and information flow
 Capabilities bound the blast radius: a script that reads private data and is not granted any outbound channel cannot
 exfiltrate through Windjammer code (the "lethal trifecta" needs all three legs). They do not stop misuse of a
-granted channel. The precise defence is information-flow control: values from untrusted sources (tool results marked
+granted channel. The precise defense is information-flow control: values from untrusted sources (tool results marked
 `untrusted` by the binding, network responses) carry a provenance label in the interpreter, and `[policy.flows]`
 rules refuse flows such as `untrusted -> mcp.mail.send` (or require host approval). This extends the taint solver
 (WJ-SEC-02) to the dynamic interpreter. Research stage E6; not promised by this ADR.
@@ -337,7 +337,7 @@ grant status and the check placement (`proven` / `runtime guard` / `denied`).
 |---|---|---|---|---|
 | E0 (done with this ADR) | ADR, spec chapter `effects.md`, xfail examples `tests/spec/effects/`, harness modes | - | `scripts/wj/spec_check.wj` green; every EFF rule has an example | - |
 | E1 MVP | sink table (incl. `time`, `random`, `console`); effect pass with provenance + `latent`; `wj explain-effects`; `wj check` vs `[capabilities]` (coarse + literal host/path); interpreter capability context: `--sandbox`, `--allow`, per-host net, fs scopes, env names, process names; denial fault | convergence C2 (provenance); C3 (DefId) for the soundness gate | (1) soundness: on the conformance and examples corpus run in record mode, every performed effect is in the static set of the enclosing function (dynamic subset of static) in 100% of runs; (2) EFF-001..012, 018-021 examples pass; (3) escape suite v1 (fs, net, env, self, attribution; at least 60 cases): 0 escapes; (4) interpreter overhead of enforcement at most 5% on the interpreter benchmark | soundness below 100% after C3 (inference cannot be trusted; stop and fix resolution); false-positive effect errors on more than 2% of corpus programs with a correct manifest (vocabulary too fine: merge effects) |
-| E2 compile-time enforcement (delivered 2026-10-19, see "E2 status") | `wj build` uses facts (`Proven`/`Runtime`/`Denied`); guards in `windjammer-runtime` and portable wrappers; `@uses`/`@pure`; `[policy]`; per-dependency grants and lock file; `std::cap` values | E1; ADR-0010 for dependencies | (1) zero guards emitted for literal-only programs (counted in emitted code); (2) Rust benchmark suite delta at most 1% with effects on versus off (statically proven programs); (3) Go/JS conformance parity for guard behaviour; (4) EFF-013..017 pass | guards cannot be placed from facts without backend-local decisions (would violate ADR-0017): redesign the fact |
+| E2 compile-time enforcement (delivered 2026-10-19, see "E2 status") | `wj build` uses facts (`Proven`/`Runtime`/`Denied`); guards in `windjammer-runtime` and portable wrappers; `@uses`/`@pure`; `[policy]`; per-dependency grants and lock file; `std::cap` values | E1; ADR-0010 for dependencies | (1) zero guards emitted for literal-only programs (counted in emitted code); (2) Rust benchmark suite delta at most 1% with effects on versus off (statically proven programs); (3) Go/JS conformance parity for guard behavior; (4) EFF-013..017 pass | guards cannot be placed from facts without backend-local decisions (would violate ADR-0017): redesign the fact |
 | E3 record/replay + DST (interpreter) | effect port; log v1; `--record`, `--replay`; `wj test --simulate --seed/--seeds`; fault injection | E1 | (1) replay bit-exact on 100% of recorded corpus runs; (2) planted-bug study: 20 concurrency/timing bugs in sample apps, at least 80% found within 10 minutes of seeds; (3) record overhead at most 2x | replay below 100% because of hidden non-determinism the port cannot see (then find and route it, or narrow the claim) |
 | E4 `durable fn` | parser; DUR-* checks; journal over `DurableStore` (in-memory, file); crash injection | E3; ADR-0019 D1 (store port) | (1) mutation study: inject clock/random/IO/global/HashMap-order non-determinism into 10 sample workflows (ported from public workflow samples): 100% caught at compile time or journaled; (2) crash at every step boundary: final state equals the crash-free run in 100% of cases; (3) DUR examples pass | more than 20% of sample workflows need an escape hatch (rules too strict), or journaling costs more than 2x per step over an in-memory store |
 | E5 code mode | `wj mcp bind`; `--bind`; limits (fuel, memory, wall, output, effect count); `execute` tool in `windjammer-mcp` | E1 (can run in parallel with E2-E4) | (1) red-team suite of 50 prompt-injected scripts: 0 escapes; (2) sandbox cold start under 5 ms; (3) same-model comparison against TypeScript code mode on a public task set: task success at least equal at equal or fewer tokens | worse success at equal tokens: keep the sandbox, drop the code-mode positioning |
@@ -569,7 +569,7 @@ Kill criteria: none triggered. Replay stayed at 100% after routing the sources t
 
 **Lowering.** The facts are the ones the interpreter uses (`durable::analyze`: the step positions and the four checks). A lowering pass between the analyzer and the code generator rewrites each durable function: its body becomes the closure given to `windjammer_runtime::durable::run("qualified::name", [argument JSON], || body)`, and every call at a step position becomes `windjammer_runtime::durable::step("callee", || call)`. The pass works on the AST so the Rust generator, ownership inference and the portable backends see ordinary code (a call of two runtime functions and two closures). `return` inside the body returns from the closure, which is the right scope.
 
-**Run time.** `run` opens a run exactly as the interpreter does; `step` replays a journaled result or runs the closure, journals the result and honours the crash knob. The location of the journal is `WJ_JOURNAL_DIR` (the compiled program has no command line of its own for it), the crash knob `WJ_CRASH_AFTER=N[:mid]` (exit status 137), both documented next to `wj run --journal`. With neither, the journal is in memory, as in the interpreter.
+**Run time.** `run` opens a run exactly as the interpreter does; `step` replays a journaled result or runs the closure, journals the result and honors the crash knob. The location of the journal is `WJ_JOURNAL_DIR` (the compiled program has no command line of its own for it), the crash knob `WJ_CRASH_AFTER=N[:mid]` (exit status 137), both documented next to `wj run --journal`. With neither, the journal is in memory, as in the interpreter.
 
 **What compiled runs do not do.** The interpreter re-derives the random stream per step and restores the virtual clock so that a resumed run in a deterministic world equals an uninterrupted one. Compiled programs use the operating system's generators and clocks; their journaled values are stable across a resume, nothing more is promised. Step results of user-defined struct and enum types are not journalable in this slice: the build stops with an error naming the step and the type (a derive for user types is the next step).
 
@@ -674,7 +674,7 @@ Same treatment as the reads, adapted to what a write is. A write cannot be decid
 | `fs::write`, `append`, `write_string`, `write_bytes`, `create_dir`, `remove_file`, `remove_dir` (interpreter and compiled runtime) | **parent-descriptor verified** (`sinks::FD_VERIFIED_WRITES`; the runtime audit requires each to act through `caps::open_write` or `caps::entry_op`) | none for the checked parent and the last component |
 | `create_dir_all`, `remove_dir_all`, `rename`, `copy` (both operands), `set_current_dir`, `db::connect` | name check at the call, never cached | the microseconds between the check and the operation; designed, not done: `rename` and `copy` need two parent descriptors, `create_dir_all` and `remove_dir_all` one per level |
 
-One behaviour change, in the safe direction: the old check resolved `..` lexically before following links (so `link/../x` was decided as `x`, while the operating system would resolve it through the link); the write now acts on the lexical path it checked. Removing or creating through a link as the last component is decided on the link's own location for `unlink` (a link inside the grant can be removed even if its target is outside) and followed for writes.
+One behavior change, in the safe direction: the old check resolved `..` lexically before following links (so `link/../x` was decided as `x`, while the operating system would resolve it through the link); the write now acts on the lexical path it checked. Removing or creating through a link as the last component is decided on the link's own location for `unlink` (a link inside the grant can be removed even if its target is outside) and followed for writes.
 
 Tests (`tests/effects_fd_verify_test.rs`; the oracle is the denied directory, which must stay untouched while a swapper re-points the link between the granted and the denied directory as fast as it can): write 11,260 allowed or failed and 10,297 denied, **0 reached the denied directory**; `mkdir` 0 of 19,018 + 14,081 denied; `unlink` (a file of the same name in both directories, the denied one must survive) 0 of 3,757 + 1,812 denied. The old order (check the name, then write the name) leaks within the first second. Mutation check: checking the name instead of the parent descriptor leaks 1,098 times and fails the test. The 16 `bound/*`, 6 `run_inherit`, `cache/*` and `path/*` cases and the rest of the escape corpus are unchanged and green.
 
@@ -735,7 +735,7 @@ record/replay corpus identical.
 
 ## Consequences
 - `src/ir/effects.rs` heuristics are replaced by the sink table; `Effect` gains `Time`, `Random`, `Console`, refinements and
-  provenance. `[app_capabilities]` is deprecated in favour of `[capabilities]`.
+  provenance. `[app_capabilities]` is deprecated in favor of `[capabilities]`.
 - The interpreter's `HttpMode` becomes one case of the capability context; fs/env/process builtins gain checks.
 - Std effect classification becomes a compatibility surface (changing a std function's effect is a breaking change).
 - ADR-0009's choice (per-app now, per-dependency later, `unknown` for externs) is implemented by E1/E2.

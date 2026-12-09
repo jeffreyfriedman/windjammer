@@ -122,7 +122,7 @@ fn helper_not_a_test() {}
 }
 
 #[test]
-fn filter_and_empty_behaviour_match_the_compiled_runner() {
+fn filter_and_empty_behavior_match_the_compiled_runner() {
     let tmp = TempDir::new().unwrap();
     let d = tmp.path();
     fs::write(d.join("a.wj"), "fn test_alpha() {}\nfn test_beta() {}\n").unwrap();

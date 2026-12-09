@@ -73,7 +73,7 @@ impl Drop for Scratch {
     }
 }
 
-/// The OS temp directory path, for substituting into recorded text or labelling. Creates nothing: anything that
+/// The OS temp directory path, for substituting into recorded text or labeling. Creates nothing: anything that
 /// needs a directory to write into uses [`Scratch`].
 pub fn os_temp_root() -> PathBuf {
     std::env::temp_dir()

@@ -32,7 +32,7 @@ the selected test files.
 Test discovery/extraction, harness crate generation, filter selection, test reporting.
 
 ## Never decides
-Ownership/codegen behaviour, which cargo features a project uses.
+Ownership/codegen behavior, which cargo features a project uses.
 
 ## Allowed imports
 `lexer`, `parser`, `compiler` (build entry points), `cargo_cache`, `config`, `test_module_gate`.

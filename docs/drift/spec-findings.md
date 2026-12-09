@@ -98,8 +98,8 @@ Ledger: 34 -> 25, then +6 new second-round cases -> 31.
 (`10 % 0`): rustc's deny-by-default `arithmetic_overflow` and `unconditional_panic` lints reject the generated
 program ("this arithmetic operation will overflow"). The spec says these panic at run time with exit status 101.
 The new `SPEC-NUM-021` and `SPEC-NUM-023` hide the operand behind a `parse` call and pass in all three modes, which
-shows that the run-time behaviour is right and the lint is the whole difference. Suggested direction: emit
-`#![allow(arithmetic_overflow, unconditional_panic)]` in generated crates (the panic is the specified behaviour).
+shows that the run-time behavior is right and the lint is the whole difference. Suggested direction: emit
+`#![allow(arithmetic_overflow, unconditional_panic)]` in generated crates (the panic is the specified behavior).
 
 ### C. Emitted Rust is ill-typed or not borrow-clean for an ordinary program
 
