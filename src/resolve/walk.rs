@@ -5,6 +5,7 @@ use super::def::DefKind;
 use super::paths::Ctx;
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
+use crate::parser::UnaryOp;
 use std::collections::HashSet;
 
 /// Resolve every call in every collected body.
@@ -416,7 +417,7 @@ fn literal_string_args(e: &Expression<'_>) -> Vec<Option<String>> {
         .collect()
 }
 
-/// Plain identifier arguments of a call expression.
+/// Plain identifier arguments of a call expression (`x` or `edit x`).
 fn ident_args(e: &Expression<'_>) -> Vec<Option<String>> {
     let args = match e {
         Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => arguments,
@@ -424,6 +425,10 @@ fn ident_args(e: &Expression<'_>) -> Vec<Option<String>> {
     };
     args.iter()
         .map(|(_, a)| match a {
+            Expression::Unary { op: UnaryOp::MutRef, operand, .. } => match &**operand {
+                Expression::Identifier { name, .. } => Some(name.clone()),
+                _ => None,
+            },
             Expression::Identifier { name, .. } => Some(name.clone()),
             _ => None,
         })

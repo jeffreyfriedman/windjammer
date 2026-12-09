@@ -718,6 +718,8 @@ impl<'f> Walker<'f> {
         let Some(recv) = types::type_of(self.facts, self, object) else { return };
         let bound = match strip_refs(&recv) {
             Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| b.iter().find(|t| self.facts.method(t, method).is_some()).cloned()),
+            // `impl Meter` / `impl Seen + Meter`: the bound that declares the method
+            Type::ImplTrait(n) => n.split('+').map(|t| crate::type_classification::type_name_leaf(t.trim()).to_string()).find(|t| self.facts.method(t, method).is_some()),
             _ => None,
         };
         if let Some(owner) = bound.as_deref().or_else(|| user_type(self.facts, &recv)) {

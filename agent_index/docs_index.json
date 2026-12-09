@@ -3047,6 +3047,33 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0218",
+    "signature": "Parameter changed without `edit`, or a call's `edit` marker does not match",
+    "source": "",
+    "summary": "A function changes its caller's variable only through a parameter declared `edit`, and every call says so at the argument: `fn bump(edit n: int)`, called `bump(",
+    "tags": []
+  },
+  {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0219",
+    "signature": "Two `edit` arguments of one call reach the same place",
+    "source": "",
+    "summary": "Inside a call, each `edit` parameter is the only name for its place, so two `edit` arguments of one call may not overlap: `f(edit a, edit a)`, `f(edit p, edit p",
+    "tags": []
+  },
+  {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0220",
+    "signature": "`&mut` written outside a call argument",
+    "source": "",
+    "summary": "Windjammer source never takes a mutable reference: a place is changed by naming it, and a function changes it only through an `edit` argument. `let r = &mut x` ",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",
@@ -6077,6 +6104,7 @@
     "tags": [
       "int",
       "add_one_more",
+      "edit",
       "push",
       "takes",
       "total",
@@ -6093,8 +6121,7 @@
       "ownership",
       "parameter",
       "reads",
-      "stores",
-      "sum"
+      "stores"
     ]
   },
   {

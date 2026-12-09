@@ -30,16 +30,11 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
         .iter()
         .enumerate()
         .flat_map(|(i, (_label, arg))| {
-            // `edit x` with `x` already `&mut` (an `edit` parameter, or a binding of one): passed on as the binding
-            // itself, which Rust reborrows; the value rules would read through it (`*x`) or borrow it again (`&x`)
-            if let Some(Expression::Identifier { name, .. }) = gen.edit_passed_on_operand(arg) {
-                return vec![if crate::codegen::rust::stdlib_method_traits::rust_ident_is_keyword(name) { format!("r#{name}") } else { name.to_string() }];
+            if let Some(name) = gen.edit_passed_on_name(arg) {
+                return vec![name]; // `edit x`, `x` already `&mut`: the binding itself, which Rust reborrows
             }
-            // CRITICAL: Reset in_field_access_object for argument generation.
-            // Arguments are independent expressions, NOT part of a field/method/index chain.
-            // Without this, `process_property(prop.name, prop.value).as_str()` would
-            // leak in_field_access_object from the MethodCall handler into prop.name/prop.value,
-            // suppressing necessary .clone() calls.
+            // CRITICAL: arguments are independent expressions, not part of a field/method/index chain, so
+            // in_field_access_object must not leak in from the MethodCall handler (it would suppress needed .clone()s).
             let param_expects_borrowed = signature.as_ref().is_some_and(|sig| {
                 let idx = sig.arg_param_index(i);
                 matches!(

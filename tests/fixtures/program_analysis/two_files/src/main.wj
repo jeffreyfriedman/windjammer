@@ -5,7 +5,7 @@ fn relay(edit items: Vec<int>) {
 }
 
 fn main() {
-    let mut v: Vec<int> = Vec::new()
+    let v: Vec<int> = Vec::new()
     relay(edit v)
     println("${v.len()}")
 }

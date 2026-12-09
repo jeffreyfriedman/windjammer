@@ -7,6 +7,7 @@ fn fill(v: &mut Vec<i64>) -> i64 {
 }
 
 fn main() {
-    println!("{}", fill(&vec![9_i64]));
+    let mut arg1 = vec![9_i64];
+    println!("{}", fill(&mut arg1));
 }
 

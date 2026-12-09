@@ -7,7 +7,7 @@ examples/verified/hashset_basics.wj | error[E0308]: mismatched types
 examples/verified/iter_collect_hashmap.wj | error[E0277]: a value of type `HashMap<String, i64>` cannot be built from an iterator over elements of type `(String, usize)`
 examples/verified/iter_flat_map_chain.wj | error[E0271]: type mismatch resolving `<[i64; 2] as IntoIterator>::Item == &i64`
 examples/verified/iter_min_max_by.wj | error[E0061]: this method takes 1 argument but 0 arguments were supplied
-examples/verified/iter_partition_unzip.wj | error[E0277]: the trait bound `Vec<i64>: Extend<i32>` is not satisfied
+examples/verified/iter_partition_unzip.wj | error[E0277]: the trait bound `Vec<String>: Extend<&str>` is not satisfied
 examples/verified/prog_event_handlers.wj | error[E0308]: mismatched types
 examples/verified/prog_lru_cache.wj | error[E0308]: mismatched types
 examples/verified/result_collect_all_or_nothing.wj | error[E0308]: mismatched types
@@ -22,7 +22,7 @@ examples/verified/testing_naming_test.wj | error[E0433]: cannot find module or c
 examples/verified/testing_option_result_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 examples/verified/testing_panics_helper_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 examples/verified/testing_struct_methods_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
-examples/verified/vec_2d_grid.wj | error[E0277]: the trait bound `Vec<i32>: Copy` is not satisfied
+examples/verified/vec_2d_grid.wj | error[E0277]: the trait bound `Vec<i64>: Copy` is not satisfied
 tests/asi_paren_expression_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/basic_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/bug_newtype_wrapper_inference.wj | error[E0277]: can't compare `String` with `&String`
@@ -37,11 +37,10 @@ tests/extern_fn_test.wj | error[E0433]: cannot find module or crate `windjammer_
 tests/framework_validation.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/function_param_patterns.wj | wj build failed
 tests/generic_owned_param_test.wj | error[E0044]: foreign items may not have type parameters
-tests/generic_type_with_number_suffix.wj | error[E0432]: unresolved import `crate::math`
+tests/generic_type_with_number_suffix.wj | error[E0583]: file not found for module `math`
 tests/hashmap_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
-tests/imported_type_qualified_call.wj | error[E0432]: unresolved import `crate::math`
+tests/imported_type_qualified_call.wj | error[E0583]: file not found for module `math`
 tests/inference_corpus/closure_len_width.wj | error[E0308]: mismatched types
-tests/inference_corpus/closure_mut_capture.wj | error[E0308]: mismatched types
 tests/inline_mod_extern_fn_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/input_keyboard_test.wj | wj build failed
 tests/int_inference_backward_propagation_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
@@ -53,21 +52,21 @@ tests/let_patterns.wj | wj build failed
 tests/math_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/module_declaration_test.wj | error[E0583]: file not found for module `utils`
 tests/module_import_resolution_user.wj | error[E0432]: unresolved import `module_import_resolution`
-tests/navmesh_minimal_repro.wj | error[E0432]: unresolved import `crate::math`
-tests/navmesh_structs_only.wj | error[E0432]: unresolved import `crate::math`
+tests/navmesh_minimal_repro.wj | error[E0583]: file not found for module `math`
+tests/navmesh_structs_only.wj | error[E0583]: file not found for module `math`
 tests/return_in_match_arm.wj | error[E0069]: `return;` in a function whose return type is not `()`
 tests/static_method_inference_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/stdlib_all_tests.wj | wj build failed
 tests/stdlib_http_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/string_borrow_inference_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
-tests/string_call_arg_test.wj | error[E0432]: unresolved import `crate::ui`
+tests/string_call_arg_test.wj | error[E0583]: file not found for module `ui`
 tests/string_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/struct_with_missing_imports.wj | error[E0425]: cannot find type `Animation` in this scope
 tests/svo_convert_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/test_cases_basic.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/type_alias_test.wj | error[E0308]: mismatched types
 tests/type_registry_imports_test.wj | wj build failed
-tests/use_crate_path_test.wj | error[E0432]: unresolved import `crate::ffi`
+tests/use_crate_path_test.wj | error[E0583]: file not found for module `ffi`
 tests/vec_index_local_var.wj | error[E0382]: borrow of partially moved value: `node`
 tests/vec_new_then_method.wj | error[E0282]: type annotations needed
 tests/vec_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope

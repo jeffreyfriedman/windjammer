@@ -1,6 +1,6 @@
 trait T {
-    fn m(&self, d: int) -> int
-    fn w(&self, d: int) -> int
+    fn m(&self, edit d: int) -> int
+    fn w(&self, edit d: int) -> int
 }
 struct P { n: int }
 impl T for P {

@@ -41,24 +41,30 @@ fn main() {
     let mut b = a
     bump(edit b)
     println("{} {}", a, b)
+//~@5+22 WARN W0008 `println` with a `{}`
 
     // a private copy inside the callee leaves the caller's value alone
     let n = 5
     println("{} {}", n, local(n))
+//~@5+29 WARN W0008 `println` with a `{}`
 
     // a read-only argument is a value taken at the call: `x` is read before the writes
     let mut x = 1
     add_twice(edit x, x)
     let mut z = 0
     println("{} {}", x, z)
+//~@5+22 WARN W0008 `println` with a `{}`
     bump(edit z)
     bump(edit z)
     z = local(z) + local(1)
     println("{}", z)
+//~@5+16 WARN W0008 `println` with a `{}`
     println("{}", grow(P { x: 5 }))
+//~@5+31 WARN W0008 `println` with a `{}`
 
     let mut l = P { x: 1 }
     let mut r = P { x: 2 }
     swap_fields(edit l, edit r)
     println("{} {}", l.x, r.x)
+//~@5+26 WARN W0008 `println` with a `{}`
 }

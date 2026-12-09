@@ -11,6 +11,7 @@ For every parameter that a body changes, decide which of two meanings you want:
 
 1. **The caller should see the change.** Declare the parameter `edit` and mark every call:
 
+   <!-- ignore: a declaration and a call from two places in a larger program -->
    ```wj,ignore
    fn bump(edit n: int) { n += 1 }   // was: fn bump(n: int)
    bump(edit count)                  // was: bump(count)
@@ -18,6 +19,7 @@ For every parameter that a body changes, decide which of two meanings you want:
 
 2. **The change is private to the function.** Keep the parameter unmarked and copy it first:
 
+   <!-- ignore: one function of a larger program, shown without a caller -->
    ```wj,ignore
    fn padded(s: string) -> string {
        let mut s = s
@@ -28,7 +30,7 @@ For every parameter that a body changes, decide which of two meanings you want:
 
 A function that changes a parameter and also returns or stores it almost always meant the copy. A function that returns
 nothing and changes a parameter almost always meant `edit`. When unsure, choose `edit`: it keeps the
-behaviour the program had.
+behavior the program had.
 
 The old reference spellings become the marker: `x: &mut T` is `edit x: T`, and `f(&mut a)` is `f(edit a)`. A `mut x: T`
 parameter is either `edit x: T` or `x: T` with `let mut x = x`.

@@ -1005,14 +1005,10 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     // Shared-borrow last-writer must not undo Identity reborrow of `&mut T` / `&T`.
     for (i, arg) in args.iter_mut().enumerate() {
         crate::codegen::rust::expression_utilities::sanitize_mut_borrow_clone_temp(arg);
-        // an `edit` argument is lent for change: never re-borrowed shared
-        let already_rust_ref = arguments.get(i).is_some_and(|(_, expr)| {
-            matches!(expr, Expression::Unary { op: UnaryOp::MutRef, .. })
-                || matches!(
-                    expr,
-                    Expression::Identifier { name, .. }
-                        if gen.identifier_binding_already_rust_ref(name)
-                )
+        let already_rust_ref = arguments.get(i).is_some_and(|(_, expr)| match expr {
+            Expression::Unary { op: UnaryOp::MutRef, .. } => true, // `edit`: lent for change, never re-borrowed shared
+            Expression::Identifier { name, .. } => gen.identifier_binding_already_rust_ref(name),
+            _ => false,
         });
         let stale_shared_clone =
             arg.starts_with('&') && !arg.starts_with("&mut ") && arg.ends_with(".clone()");

@@ -142,6 +142,15 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The Rust text of `edit x` when `x` is a binding already `&mut` (`edit_passed_on_operand`): the binding itself.
+    pub(in crate::codegen::rust) fn edit_passed_on_name(&self, arg: &'ast Expression<'ast>) -> Option<String> {
+        match self.edit_passed_on_operand(arg)? {
+            Expression::Identifier { name, .. } if crate::codegen::rust::stdlib_method_traits::rust_ident_is_keyword(name) => Some(format!("r#{name}")),
+            Expression::Identifier { name, .. } => Some(name.to_string()),
+            _ => None,
+        }
+    }
+
     pub(in crate::codegen::rust) fn generate_unary(
         &mut self,
         op: &crate::parser::UnaryOp,
@@ -169,6 +178,15 @@ impl<'ast> CodeGenerator<'ast> {
         // borrowed iterator var) — deref is valid and necessary there.
         if matches!(op, crate::parser::UnaryOp::Deref) {
             if let Expression::Identifier { name, .. } = operand {
+                // an `edit` parameter is a `&mut` binding: `*c` reads and writes through it, once (a value read of
+                // the bare binding would add its own `*`)
+                if self.edit_passes_on_mut_binding(operand) {
+                    return if crate::codegen::rust::stdlib_method_traits::rust_ident_is_keyword(name) {
+                        format!("*r#{name}")
+                    } else {
+                        format!("*{name}")
+                    };
+                }
                 let is_borrowed = self.inferred_borrowed_params.contains(name.as_str())
                     || self.borrowed_iterator_vars.contains(name);
                 let is_local_ref = self.local_var_types.get(name.as_str()).is_some_and(|t| {
@@ -203,6 +221,10 @@ impl<'ast> CodeGenerator<'ast> {
         // `edit x` where `x` is already a `&mut` binding (an `edit` parameter passed on): Rust reborrows `x` at the
         // call, so `&mut x` would be `&mut &mut T` and need `mut x`.
         if matches!(op, crate::parser::UnaryOp::MutRef) && self.edit_passes_on_mut_binding(operand) {
+            // the binding itself: a value read would add `*` or a clone
+            if let Expression::Identifier { name, .. } = operand {
+                return if crate::codegen::rust::stdlib_method_traits::rust_ident_is_keyword(name) { format!("r#{name}") } else { name.to_string() };
+            }
             return self.generate_expression(operand);
         }
 

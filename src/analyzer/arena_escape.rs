@@ -133,7 +133,7 @@ fn is_arena_ctor(e: &Expression) -> bool {
 }
 
 /// Root variable of a place (`a`, `a.b`, `a[i].c`, `self.f`).
-fn place_root<'a>(e: &'a Expression<'_>) -> Option<&'a str> {
+pub(super) fn place_root<'a>(e: &'a Expression<'_>) -> Option<&'a str> {
     match e {
         Expression::Identifier { name, .. } => Some(name.as_str()),
         Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {

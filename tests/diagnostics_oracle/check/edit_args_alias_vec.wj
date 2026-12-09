@@ -1,3 +1,4 @@
+// oracle: check
 // expect: WJ0219
 // Aliased `edit` arguments: the same Vec bound to two parameters, with a push through one name, element stores through
 // one and reads through the other, packed and row-view shapes. Every such call is refused at check time, so no engine
@@ -92,6 +93,7 @@ fn main() {
     let mut k = 0
     while k < 300 {
         grow(edit v, edit v)
+//~@22+6 ERROR WJ0219 `grow` is given `v`
         if v.len() > 40 {
             v = [1, 2, 3]
         }
@@ -102,6 +104,7 @@ fn main() {
     let mut m = 0
     while m < 300 {
         rows(edit w, edit w)
+//~@22+6 ERROR WJ0219 `rows` is given `w`
         m += 1
     }
     println("${w[0].a} ${w[0].b} ${w[2].a} ${w[2].b}")
@@ -109,6 +112,7 @@ fn main() {
     let mut n = 0
     while n < 300 {
         pk(edit u, edit u)
+//~@20+6 ERROR WJ0219 `pk` is given `u`
         n += 1
     }
     println("${u[0]} ${u[1]} ${u[3]}")
@@ -116,6 +120,7 @@ fn main() {
     let mut c = 0
     while c < 4 {
         pushrows(edit w2, edit w2)
+//~@27+7 ERROR WJ0219 `pushrows` is given `w2`
         c += 1
     }
     println("${w2.len()} ${w2[0].a} ${w2[0].b} ${w2[w2.len() - 1].a}")
@@ -123,6 +128,7 @@ fn main() {
     let mut e = 0
     while e < 20 {
         floats(edit fl, edit fl)
+//~@25+7 ERROR WJ0219 `floats` is given `fl`
         e += 1
     }
     println("${fl.len()} ${fl[0]} ${fl[1]}")
@@ -130,6 +136,7 @@ fn main() {
     let mut f = 0
     while f < 20 {
         bytes(edit by, edit by)
+//~@24+7 ERROR WJ0219 `bytes` is given `by`
         f += 1
     }
     println("${by.len()} ${by[0]} ${by[1]}")

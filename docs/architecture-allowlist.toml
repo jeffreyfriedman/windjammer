@@ -196,7 +196,7 @@
 "src/codegen/rust/binary_expression_generation.rs::generate_binary_expression" = 1115
 "src/codegen/rust/block_generation.rs::generate_block_expr" = 465
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs::collect_regular_function_arguments" = 889
-"src/codegen/rust/call_expression_generation/function_call_generation.rs::generate_plain_function_call" = 670
+"src/codegen/rust/call_expression_generation/function_call_generation.rs::generate_plain_function_call" = 668
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 667
 "src/codegen/rust/call_signature_resolution.rs::effective_param_ownership" = 314
 "src/codegen/rust/data_structure_generation.rs::generate_struct_literal" = 358

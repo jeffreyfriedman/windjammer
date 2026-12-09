@@ -41,6 +41,9 @@ Generated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/code
 | `WJ0210` | `for` loop over a value that is not iterable | HighConfidence |  | A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool, a project struct or enum that implements no iterator, or a standard-library value type such as `Instant` |
 | `WJ0211` | Parameter changed and also moved out | HighConfidence |  | A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it |
 | `WJ0212` | Function that changes its parameter used as a value | HighConfidence |  | A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it |
+| `WJ0218` | Parameter changed without `edit`, or a call's `edit` marker does not match | HighConfidence |  | A function changes its caller's variable only through a parameter declared `edit`, and every call says so at the argument: `fn bump(edit n: int)`, called `bump(edit a)` |
+| `WJ0219` | Two `edit` arguments of one call reach the same place | HighConfidence |  | Inside a call, each `edit` parameter is the only name for its place, so two `edit` arguments of one call may not overlap: `f(edit a, edit a)`, `f(edit p, edit p.x)` and `f(edit v[i], edit v[j])` are refused |
+| `WJ0220` | `&mut` written outside a call argument | HighConfidence |  | Windjammer source never takes a mutable reference: a place is changed by naming it, and a function changes it only through an `edit` argument |
 
 ## Error catalog (translated rustc and intrinsic codes)
 

@@ -3,6 +3,7 @@
 
 pub trait GameState {
     fn tick(self)
+//~@13+4 WARN W0016 trait method `GameState::tick` has
 }
 
 // External FFI that takes &mut reference

@@ -1,4 +1,4 @@
-//! A scalar or string parameter the callee writes is the caller's value (SPEC-OWN-004) in the walker, the resolved interpreter and compiled Rust. Each `tests/fixtures/written_params/*.wj` prints its
+//! A scalar or string parameter declared `edit` and passed with `edit` is the caller's value (SPEC-OWN-004) in the walker, the resolved interpreter and compiled Rust. Each `tests/fixtures/written_params/*.wj` prints its
 //! `.out` on all three; a program the rule refuses is refused by all three with the same code.
 
 #[path = "common/scratch.rs"]
@@ -67,9 +67,9 @@ fn every_engine_writes_the_callers_value() {
 #[test]
 fn an_immutable_local_is_refused_by_every_engine() {
     let scratch = Scratch::new("written_params_immut");
-    for (i, (body, call)) in [("x += 1", "f(a)"), ("x = x + 1", "f(a)"), ("x += 1\n    return x * 2", "println(\"${f(a)}\")")].iter().enumerate() {
+    for (i, (body, call)) in [("x += 1", "f(edit a)"), ("x = x + 1", "f(edit a)"), ("x += 1\n    return x * 2", "println(\"${f(edit a)}\")")].iter().enumerate() {
         let p = scratch.join(&format!("immut{i}.wj"));
-        std::fs::write(&p, format!("fn f(x: int){} {{\n    {body}\n}}\nfn main() {{\n    let a = 1\n    {call}\n    println(\"${{a}}\")\n}}\n", if body.contains("return") { " -> int" } else { "" })).unwrap();
+        std::fs::write(&p, format!("fn f(edit x: int){} {{\n    {body}\n}}\nfn main() {{\n    let a = 1\n    {call}\n    println(\"${{a}}\")\n}}\n", if body.contains("return") { " -> int" } else { "" })).unwrap();
         for (engine, o) in [
             ("walker", interpreted(&p, "walker")),
             ("resolved", interpreted(&p, "resolved")),
@@ -86,9 +86,9 @@ fn an_immutable_local_is_refused_by_every_engine() {
 fn an_immutable_local_is_refused_through_a_trait() {
     let scratch = Scratch::new("written_params_trait");
     let p = scratch.join("m.wj");
-    for call in ["fn go(t: &dyn T, d: int) -> int { t.m(d) }", "fn go<U: T>(t: &U, d: int) -> int { t.m(d) }"] {
-        let call = call.replace(", d: int) -> int { t", ") -> int {\n    let d = 1\n    t").replace("m(d) }", "m(d)\n}");
-        std::fs::write(&p, format!("trait T {{\n    fn m(self, d: int) -> int\n}}\nstruct P {{ n: int }}\nimpl T for P {{\n    fn m(self, d: int) -> int {{\n        d += self.n\n        d * 2\n    }}\n}}\n{call}\nfn main() {{\n    let p = P {{ n: 2 }}\n    println(\"${{go(&p)}}\")\n}}\n")).unwrap();
+    for call in ["fn go(t: &dyn T, d: int) -> int { t.m(edit d) }", "fn go<U: T>(t: &U, d: int) -> int { t.m(edit d) }"] {
+        let call = call.replace(", d: int) -> int { t", ") -> int {\n    let d = 1\n    t").replace("m(edit d) }", "m(edit d)\n}");
+        std::fs::write(&p, format!("trait T {{\n    fn m(self, edit d: int) -> int\n}}\nstruct P {{ n: int }}\nimpl T for P {{\n    fn m(self, edit d: int) -> int {{\n        d += self.n\n        d * 2\n    }}\n}}\n{call}\nfn main() {{\n    let p = P {{ n: 2 }}\n    println(\"${{go(&p)}}\")\n}}\n")).unwrap();
         let o = interpreted(&p, "walker");
         let all = text(&o);
         assert!(!o.status.success() && all.contains("WJ0051"), "{call}: {all}");
@@ -100,9 +100,9 @@ fn an_immutable_local_is_refused_through_a_trait() {
 fn a_local_that_shadows_a_constant_is_written() {
     let scratch = Scratch::new("written_params_shadow");
     let p = scratch.join("m.wj");
-    std::fs::write(&p, "const K: int = 4\nfn g(x: int) { x += 10 }\nfn main() {\n    g(K)\n    let mut K = 1\n    g(K)\n    println(\"${K}\")\n}\n").unwrap();
+    std::fs::write(&p, "const K: int = 4\nfn g(edit x: int) { x += 10 }\nfn main() {\n    println(\"${K}\")\n    let mut K = 1\n    g(edit K)\n    println(\"${K}\")\n}\n").unwrap();
     for engine in ["walker", "resolved"] {
-        assert_eq!(printed(interpreted(&p, engine)).as_deref(), Ok("11"), "{engine}");
+        assert_eq!(printed(interpreted(&p, engine)).as_deref(), Ok("4\n11"), "{engine}");
     }
 }
 
@@ -138,7 +138,7 @@ fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-const HELPERS: &str = "struct B { s: string }\nstruct C { n: int, t: string }\nfn keep(s: string) -> B { B { s: s } }\nfn look(s: string) -> int { s.len() }\nfn bang(s: string) { s.push_str(\"?\") }\nstruct N { n: int }\nenum E { V(int), W }\nfn seen(n: int) -> int { n + 100 }\nfn hand_on(n: int) -> N { keep_n(n) }\nfn keep_n(n: int) -> N { N { n: n } }\nfn id<T>(x: T) -> T { x }\nstruct W(string)\nfn same(n: int) -> int { n }\nfn hold(n: int, o: Vec<int>) { o.push(n) }\n";
+const HELPERS: &str = "struct B { s: string }\nstruct C { n: int, t: string }\nfn keep(s: string) -> B { B { s: s } }\nfn look(s: string) -> int { s.len() }\nfn bang(edit s: string) { s.push_str(\"?\") }\nstruct N { n: int }\nenum E { V(int), W }\nfn seen(n: int) -> int { n + 100 }\nfn hand_on(n: int) -> N { keep_n(n) }\nfn keep_n(n: int) -> N { N { n: n } }\nfn id<T>(x: T) -> T { x }\nstruct W(string)\nfn same(n: int) -> int { n }\nfn hold(n: int, edit o: Vec<int>) { o.push(n) }\n";
 
 /// Changed and moved out: `(function, call)` of `a: string`, `v: Vec<int>` or `c: C`, all `let mut` in `main`.
 const MOVED: &[(&str, &str, &str)] = &[
@@ -184,7 +184,7 @@ const MOVED: &[(&str, &str, &str)] = &[
 ];
 
 fn program(function: &str, call: &str) -> String {
-    format!("{HELPERS}{function}\nfn main() {{\n    let mut a = \"a\"\n    let mut v = [1]\n    let mut c = C {{ n: 1, t: \"t\" }}\n    let mut n = 1\n    let mut b = true\n    let mut x = 1.5\n    {call}\n    println(\"${{a}} ${{v.len()}} ${{c.n}} ${{c.t}} ${{look(a)}} ${{n}} ${{b}} ${{x}}\")\n    bang(a)\n    v.push(2)\n    c.n += 5\n    n += 1\n    b = !b\n    x += 1.0\n}}\n")
+    format!("{HELPERS}{function}\nfn main() {{\n    let mut a = \"a\"\n    let mut v = [1]\n    let mut c = C {{ n: 1, t: \"t\" }}\n    let mut n = 1\n    let mut b = true\n    let mut x = 1.5\n    {call}\n    println(\"${{a}} ${{v.len()}} ${{c.n}} ${{c.t}} ${{look(a)}} ${{n}} ${{b}} ${{x}}\")\n    bang(edit a)\n    v.push(2)\n    c.n += 5\n    n += 1\n    b = !b\n    x += 1.0\n}}\n")
 }
 
 fn every_engine(p: &Path, scratch: &Scratch) -> [(&'static str, Result<String, String>); 3] {
@@ -225,45 +225,43 @@ fn a_parameter_changed_and_moved_out_is_refused_and_fixed_by_a_local_copy() {
     assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// Read, changed, passed to a reader or a changer, declared `mut`, or copied first: allowed, and the same everywhere.
+/// Read, changed, passed to a reader or a changer, or copied first: allowed, and the same everywhere.
 #[test]
 fn a_changed_parameter_that_stays_is_allowed() {
     let mut bad = Vec::new();
     for (name, function, call, want) in [
-        ("read_callee", "fn f(s: string) -> int {\n    s.push_str(\"!\")\n    look(s)\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
-        ("change_callee", "fn f(s: string) {\n    s.push_str(\"!\")\n    bang(s)\n}", "f(a)", "a!? 1 1 t 3 1 true 1.5"),
-        ("change_callee_only", "fn f(s: string) {\n    bang(s)\n}", "f(a)", "a? 1 1 t 2 1 true 1.5"),
-        ("change_method", "impl C {\n    fn mark(self, s: string) {\n        s.push_str(\"#\")\n    }\n    fn own(s: string) {\n        s.push_str(\"+\")\n    }\n    fn f(self, s: string) {\n        s.push_str(\"!\")\n        self.mark(s)\n        C.own(s)\n    }\n}", "c.f(a)", "a!#+ 1 1 t 4 1 true 1.5"),
-        ("change_recursive", "struct Tree { v: Vec<int> }\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn fwd(t: Tree, k: int) {\n    grow(t, k)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 5 true 1.5"),
-        ("change_forwarded", "struct Tree { v: Vec<int> }\nfn fwd(t: Tree, k: int) {\n    t.v.push(9)\n    grow(t, k)\n}\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 6 true 1.5"),
-        ("change_forwarded_then", "struct Tree { v: Vec<int> }\nfn fwd(t: Tree, k: int) {\n    t.v.push(9)\n    if k > 5 {\n        fwd(t, k - 1)\n    }\n    grow(t, k)\n}\nfn grow(t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(t, k - 1)\n}\nfn f(t: Tree, n: int) {\n    t.v.push(0)\n    fwd(t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(t, n)", "a 1 1 t 1 6 true 1.5"),
-        ("passed_again", "impl C {\n    fn mark(self, s: string) {\n        s.push_str(\"#\")\n    }\n    fn f(self, s: string) {\n        s.push_str(\"!\")\n        self.mark(s)\n        g(s)\n        bang(s)\n        bang(s)\n    }\n}\nfn g(s: string) {\n    s = s + \"x\"\n    bang(s)\n    if s.len() > 0 {\n        bang(s)\n    }\n}", "c.f(a)", "a!#x???? 1 1 t 8 1 true 1.5"),
-        ("read_closure", "fn f(s: string) -> int {\n    s.push_str(\"!\")\n    let g = |k: int| k + s.len() as int\n    g(1)\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
-        ("map_key", "use std::collections::HashMap\nfn f(s: string, m: HashMap<string, int>) -> bool {\n    s.push_str(\"!\")\n    m.contains_key(s)\n}", "let m: HashMap<string, int> = HashMap::new()\n    let r = f(a, m)", "a! 1 1 t 2 1 true 1.5"),
-        ("n_forwarded", "fn f(n: int) {\n    bump(n)\n    let t = n * 2\n}\nfn bump(n: int) { n += 10 }", "f(n)", "a 1 1 t 1 11 true 1.5"),
-        ("n_forwarded_first", "fn bump(n: int) { n += 10 }\nfn f(n: int) {\n    if seen(n) > 0 {\n        bump(n)\n    }\n}", "f(n)", "a 1 1 t 1 11 true 1.5"),
-        ("n_forwarded_twice", "fn f(n: int) {\n    g(n)\n}\nfn g(n: int) {\n    bump(n)\n}\nfn bump(n: int) { n += 10 }", "f(n)", "a 1 1 t 1 11 true 1.5"),
-        ("n_forwarded_round", "fn f(n: int) {\n    if n < 10 {\n        g(n)\n    }\n}\nfn g(n: int) {\n    n += 3\n    f(n)\n}", "f(n)", "a 1 1 t 1 10 true 1.5"),
-        ("n_forwarded_method", "impl C {\n    fn b(self, n: int) {\n        n += self.n\n    }\n    fn g(self, n: int) {\n        self.b(n)\n        let t = n * 2\n    }\n}\nfn f(n: int, c: C) {\n    c.g(n)\n    c.b(n)\n}", "f(n, c)", "a 1 1 t 1 3 true 1.5"),
-        ("n_forwarded_homonym", "impl C {\n    fn b(self, n: int) {\n        n += self.n\n    }\n}\nimpl N {\n    fn b(self, n: int) -> int {\n        n + self.n\n    }\n}\nfn f(n: int, c: C) {\n    c.b(n)\n}\nfn h(n: int, d: N) -> int {\n    d.b(n)\n}", "f(n, c)\n    let r = h(n, N { n: 5 })", "a 1 1 t 1 2 true 1.5"),
-        ("forwarded_method", "impl C {\n    fn b(self, s: string) {\n        s.push_str(\"#\")\n    }\n}\nfn f(s: string, c: C) {\n    c.b(s)\n}", "f(a, c)", "a# 1 1 t 2 1 true 1.5"),
-        ("mut_param", "fn f(mut s: string) -> string {\n    s.push_str(\"!\")\n    s\n}", "let r = f(a)", "a 1 1 t 1 1 true 1.5"),
+        ("read_callee", "fn f(edit s: string) -> int {\n    s.push_str(\"!\")\n    look(s)\n}", "let r = f(edit a)", "a! 1 1 t 2 1 true 1.5"),
+        ("change_callee", "fn f(edit s: string) {\n    s.push_str(\"!\")\n    bang(edit s)\n}", "f(edit a)", "a!? 1 1 t 3 1 true 1.5"),
+        ("change_callee_only", "fn f(edit s: string) {\n    bang(edit s)\n}", "f(edit a)", "a? 1 1 t 2 1 true 1.5"),
+        ("change_method", "impl C {\n    fn mark(self, edit s: string) {\n        s.push_str(\"#\")\n    }\n    fn own(edit s: string) {\n        s.push_str(\"+\")\n    }\n    fn f(self, edit s: string) {\n        s.push_str(\"!\")\n        self.mark(edit s)\n        C.own(edit s)\n    }\n}", "c.f(edit a)", "a!#+ 1 1 t 4 1 true 1.5"),
+        ("change_recursive", "struct Tree { v: Vec<int> }\nfn grow(edit t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(edit t, k - 1)\n}\nfn fwd(edit t: Tree, k: int) {\n    grow(edit t, k)\n}\nfn f(edit t: Tree, edit n: int) {\n    t.v.push(0)\n    fwd(edit t, 3)\n    n += t.v.len() as int\n}", "let mut t = Tree { v: [] }\n    f(edit t, edit n)", "a 1 1 t 1 5 true 1.5"),
+        ("change_forwarded", "struct Tree { v: Vec<int> }\nfn fwd(edit t: Tree, k: int) {\n    t.v.push(9)\n    grow(edit t, k)\n}\nfn grow(edit t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(edit t, k - 1)\n}\nfn f(edit t: Tree, edit n: int) {\n    t.v.push(0)\n    fwd(edit t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(edit t, edit n)", "a 1 1 t 1 6 true 1.5"),
+        ("change_forwarded_then", "struct Tree { v: Vec<int> }\nfn fwd(edit t: Tree, k: int) {\n    t.v.push(9)\n    if k > 5 {\n        fwd(edit t, k - 1)\n    }\n    grow(edit t, k)\n}\nfn grow(edit t: Tree, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.v.push(k)\n    grow(edit t, k - 1)\n}\nfn f(edit t: Tree, edit n: int) {\n    t.v.push(0)\n    fwd(edit t, 3)\n    n += t.v.len() as int\n}\nfn own(b: B) -> B {\n    b\n}", "let mut t = Tree { v: [] }\n    f(edit t, edit n)", "a 1 1 t 1 6 true 1.5"),
+        ("passed_again", "impl C {\n    fn mark(self, edit s: string) {\n        s.push_str(\"#\")\n    }\n    fn f(self, edit s: string) {\n        s.push_str(\"!\")\n        self.mark(edit s)\n        g(edit s)\n        bang(edit s)\n        bang(edit s)\n    }\n}\nfn g(edit s: string) {\n    s = s + \"x\"\n    bang(edit s)\n    if s.len() > 0 {\n        bang(edit s)\n    }\n}", "c.f(edit a)", "a!#x???? 1 1 t 8 1 true 1.5"),
+        ("read_closure", "fn f(edit s: string) -> int {\n    s.push_str(\"!\")\n    let g = |k: int| k + s.len() as int\n    g(1)\n}", "let r = f(edit a)", "a! 1 1 t 2 1 true 1.5"),
+        ("map_key", "use std::collections::HashMap\nfn f(edit s: string, m: HashMap<string, int>) -> bool {\n    s.push_str(\"!\")\n    m.contains_key(s)\n}", "let m: HashMap<string, int> = HashMap::new()\n    let r = f(edit a, m)", "a! 1 1 t 2 1 true 1.5"),
+        ("n_forwarded", "fn f(edit n: int) {\n    bump(edit n)\n    let t = n * 2\n}\nfn bump(edit n: int) { n += 10 }", "f(edit n)", "a 1 1 t 1 11 true 1.5"),
+        ("n_forwarded_first", "fn bump(edit n: int) { n += 10 }\nfn f(edit n: int) {\n    if seen(n) > 0 {\n        bump(edit n)\n    }\n}", "f(edit n)", "a 1 1 t 1 11 true 1.5"),
+        ("n_forwarded_twice", "fn f(edit n: int) {\n    g(edit n)\n}\nfn g(edit n: int) {\n    bump(edit n)\n}\nfn bump(edit n: int) { n += 10 }", "f(edit n)", "a 1 1 t 1 11 true 1.5"),
+        ("n_forwarded_round", "fn f(edit n: int) {\n    if n < 10 {\n        g(edit n)\n    }\n}\nfn g(edit n: int) {\n    n += 3\n    f(edit n)\n}", "f(edit n)", "a 1 1 t 1 10 true 1.5"),
+        ("n_forwarded_method", "impl C {\n    fn b(self, edit n: int) {\n        n += self.n\n    }\n    fn g(self, edit n: int) {\n        self.b(edit n)\n        let t = n * 2\n    }\n}\nfn f(edit n: int, c: C) {\n    c.g(edit n)\n    c.b(edit n)\n}", "f(edit n, c)", "a 1 1 t 1 3 true 1.5"),
+        ("n_forwarded_homonym", "impl C {\n    fn b(self, edit n: int) {\n        n += self.n\n    }\n}\nimpl N {\n    fn b(self, n: int) -> int {\n        n + self.n\n    }\n}\nfn f(edit n: int, c: C) {\n    c.b(edit n)\n}\nfn h(n: int, d: N) -> int {\n    d.b(n)\n}", "f(edit n, c)\n    let r = h(n, N { n: 5 })", "a 1 1 t 1 2 true 1.5"),
+        ("forwarded_method", "impl C {\n    fn b(self, edit s: string) {\n        s.push_str(\"#\")\n    }\n}\nfn f(edit s: string, c: C) {\n    c.b(edit s)\n}", "f(edit a, c)", "a# 1 1 t 2 1 true 1.5"),
         ("local_copy", "fn f(s: string) -> string {\n    let mut s = s\n    s.push_str(\"!\")\n    s\n}", "let r = f(a)", "a 1 1 t 1 1 true 1.5"),
-        ("cloned_out", "fn f(s: string) -> string {\n    s.push_str(\"!\")\n    s.clone()\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
+        ("cloned_out", "fn f(edit s: string) -> string {\n    s.push_str(\"!\")\n    s.clone()\n}", "let r = f(edit a)", "a! 1 1 t 2 1 true 1.5"),
         ("only_returned", "fn f(s: string) -> string {\n    s\n}", "let r = f(a)", "a 1 1 t 1 1 true 1.5"),
-        ("compared", "fn f(s: string) -> bool {\n    s.push_str(\"!\")\n    s == \"a!\"\n}", "let r = f(a)", "a! 1 1 t 2 1 true 1.5"),
+        ("compared", "fn f(edit s: string) -> bool {\n    s.push_str(\"!\")\n    s == \"a!\"\n}", "let r = f(edit a)", "a! 1 1 t 2 1 true 1.5"),
         ("n_copied", "fn f(n: int) -> int {\n    let mut n = n\n    n += 1\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
-        ("n_mut", "fn f(mut n: int) -> int {\n    n += 1\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
-        ("n_computed", "fn f(n: int) -> int {\n    n += 1\n    n * 2\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
-        ("n_reader", "fn f(n: int) -> int {\n    n += 1\n    seen(n)\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
-        ("n_local", "fn f(n: int) -> int {\n    n += 1\n    let t = n\n    t * 2\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
-        ("n_truncate", "fn f(n: int, o: Vec<int>) {\n    n += 1\n    o.truncate(n as usize)\n}", "let mut o = [1, 2, 3]\n    f(n, o)", "a 1 1 t 1 2 true 1.5"),
-        ("n_usize", "fn f(k: usize, o: Vec<int>) {\n    k += 1\n    o.truncate(k)\n}", "let mut o = [1, 2, 3]\n    f(1, o)", "a 1 1 t 1 1 true 1.5"),
-        ("n_operand", "fn f(n: int) -> int {\n    n += 1\n    9.min(n)\n}", "let r = f(n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_computed", "fn f(edit n: int) -> int {\n    n += 1\n    n * 2\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_reader", "fn f(edit n: int) -> int {\n    n += 1\n    seen(n)\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_local", "fn f(edit n: int) -> int {\n    n += 1\n    let t = n\n    t * 2\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
+        ("n_truncate", "fn f(edit n: int, edit o: Vec<int>) {\n    n += 1\n    o.truncate(n as usize)\n}", "let mut o = [1, 2, 3]\n    f(edit n, edit o)", "a 1 1 t 1 2 true 1.5"),
+        ("n_usize", "fn f(k: usize, edit o: Vec<int>) {\n    let mut k = k\n    k += 1\n    o.truncate(k)\n}", "let mut o = [1, 2, 3]\n    f(1, edit o)", "a 1 1 t 1 1 true 1.5"),
+        ("n_operand", "fn f(edit n: int) -> int {\n    n += 1\n    9.min(n)\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
         ("n_only_returned", "fn f(n: int) -> int {\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
-        ("n_changed_by_callee", "fn bump(n: int) { n += 10 }\nfn f(n: int) {\n    n += 1\n    bump(n)\n}", "f(n)", "a 1 1 t 1 12 true 1.5"),
-        ("n_shadowed_tail", "fn f(n: int, o: Option<int>) -> int {\n    n += 1\n    match o {\n        Some(n) => n,\n        None => 0,\n    }\n}", "let r = f(n, None)", "a 1 1 t 1 2 true 1.5"),
-        ("shadowed_tail", "fn f(s: string, o: Option<string>) -> string {\n    s.push_str(\"!\")\n    match o {\n        Some(s) => s,\n        None => \"none\",\n    }\n}", "let r = f(a, None)", "a! 1 1 t 2 1 true 1.5"),
+        ("n_changed_by_callee", "fn bump(edit n: int) { n += 10 }\nfn f(edit n: int) {\n    n += 1\n    bump(edit n)\n}", "f(edit n)", "a 1 1 t 1 12 true 1.5"),
+        ("n_shadowed_tail", "fn f(edit n: int, o: int?) -> int {\n    n += 1\n    match o {\n        Some(n) => n,\n        None => 0,\n    }\n}", "let r = f(edit n, None)", "a 1 1 t 1 2 true 1.5"),
+        ("shadowed_tail", "fn f(edit s: string, o: string?) -> string {\n    s.push_str(\"!\")\n    match o {\n        Some(s) => s,\n        None => \"none\",\n    }\n}", "let r = f(edit a, None)", "a! 1 1 t 2 1 true 1.5"),
     ] {
         let scratch = Scratch::new("written_params_stays");
         let p = scratch.join("m.wj");

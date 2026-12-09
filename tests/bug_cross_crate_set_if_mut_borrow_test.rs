@@ -44,7 +44,7 @@ impl VoxelGrid {
         r##"
 use engine::voxel::grid::VoxelGrid
 
-pub fn set_if(grid: VoxelGrid, x: i32, y: i32, z: i32, mat: i32) {
+pub fn set_if(edit grid: VoxelGrid, x: i32, y: i32, z: i32, mat: i32) {
     grid.set(x, y, z, mat)
 }
 "##,
@@ -76,16 +76,16 @@ fn compile_scene_builder(tmp: &TempDir, engine_meta: &std::path::Path) -> String
 use engine::voxel::grid::VoxelGrid
 use engine::scene::station_builder
 
-fn fill_hull(grid: VoxelGrid, logical_size: i32) {
+fn fill_hull(edit grid: VoxelGrid, logical_size: i32) {
     let mut x = 0
     while x < logical_size {
-        station_builder::set_if(grid, x, 0, 0, 1)
+        station_builder::set_if(edit grid, x, 0, 0, 1)
         x = x + 1
     }
 }
 
-fn station_builder_carve_room(grid: VoxelGrid, x0: i32, z0: i32, x1: i32, z1: i32, floor_y: i32, ceil_y: i32, floor_mat: i32) {
-    station_builder::set_if(grid, x0, floor_y, z0, floor_mat)
+fn station_builder_carve_room(edit grid: VoxelGrid, x0: i32, z0: i32, x1: i32, z1: i32, floor_y: i32, ceil_y: i32, floor_mat: i32) {
+    station_builder::set_if(edit grid, x0, floor_y, z0, floor_mat)
 }
 "##,
     )
@@ -162,8 +162,7 @@ fn test_cross_crate_set_if_mut_borrow_when_callee_missing_from_metadata() {
         "missing set_if metadata must fail closed with compile_error, not invent &mut. Got:\n{rs}"
     );
     assert!(
-        !rs.contains("fn fill_hull(grid: &mut VoxelGrid")
-            && !rs.contains("station_builder::set_if(&mut grid,"),
-        "must not invent MutBorrowed when set_if signature is absent. Got:\n{rs}"
+        !rs.contains("station_builder::set_if(&mut grid,"),
+        "an `edit` parameter is passed on as is, never borrowed again. Got:\n{rs}"
     );
 }
