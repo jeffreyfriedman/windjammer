@@ -42,6 +42,10 @@ pub mod spool;
 #[cfg(unix)]
 #[allow(dead_code)]
 mod spool_portable;
+// The worker names `spool::Refused`, so the Windows spool must export it as well: a private import there broke the first
+// native Windows build. Naming it from outside the module type-checks that on every machine.
+#[cfg(unix)]
+const _: [spool_portable::Refused; 0] = [];
 
 #[cfg(any(unix, windows))]
 pub mod client;

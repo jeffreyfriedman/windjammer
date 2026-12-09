@@ -18,7 +18,7 @@
 
 #![allow(dead_code)]
 
-use crate::spool_common::Refused;
+pub use crate::spool_common::Refused;
 pub use crate::spool_common::{valid_client, valid_name};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
