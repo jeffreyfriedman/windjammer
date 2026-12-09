@@ -6,7 +6,7 @@ status: measured
 Definitions, programs and thresholds: [DEFINITION.md](DEFINITION.md). Interpretation and fixes:
 [ADVANTAGES.md](ADVANTAGES.md). Raw data: `bench/economics/results/`.
 
-Every number below is labelled **measured** (a command in this repository produced it, the command is named) or
+Every number below is labeled **measured** (a command in this repository produced it, the command is named) or
 **reported** (from a source outside this repository's data). Nothing is estimated in this file.
 
 ## Conditions (read before quoting)
@@ -360,7 +360,7 @@ done
 rm -rf /tmp/econ-target-pc
 ```
 
-Commit `bench/economics/results/pc-*.{json,md}` and add the PC rows above, labelled "PC, quiet".
+Commit `bench/economics/results/pc-*.{json,md}` and add the PC rows above, labeled "PC, quiet".
 
 The "after" numbers of the later steps, on the integration head (wave 3, cf73e7fe4 or later), same session:
 

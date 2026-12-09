@@ -17,6 +17,7 @@
 use crate::analyzer::{AnalyzedFunction, FunctionSignature, OwnershipMode, SignatureRegistry};
 pub(crate) mod numeric;
 mod stored;
+mod call_result;
 mod opaque_receiver;
 mod structure;
 pub(crate) mod text_formals;
@@ -153,9 +154,9 @@ struct AstConstraintWalker<'a, 'ast> {
     /// The declared type a `match` value has when its arms agree on one (by the scrutinee's node).
     match_static_types: HashMap<usize, Type>,
     core_surface: Option<&'a crate::typing::core_surface::CoreSurface>,
-    /// Negated integer literals and loop bindings whose element type is not modelled.
+    /// Negated integer literals and loop bindings whose element type is not modeled.
     numeric_unmodelled: numeric::Unmodelled,
-    /// Call results whose structure the typed core surface fixed (their element relation is modelled).
+    /// Call results whose structure the typed core surface fixed (their element relation is modeled).
     surface_typed: std::collections::HashSet<ConstraintVar>,
     /// Parameter types a typed std method gives a closure argument, keyed by (closure node, parameter index).
     closure_param_types: HashMap<(usize, usize), Type>,
@@ -540,31 +541,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     &None,
                 ),
             );
-        }
-    }
-
-    /// Write callee return type (and language-level `.to_string()` / `.string()`) onto
-    /// the call result so later call sites see Owned String, not the receiver type.
-    fn emit_call_result_type_constraints(
-        &mut self,
-        result: ConstraintVar,
-        sig: Option<&FunctionSignature>,
-        method: Option<&str>,
-    ) {
-        if let Some(sig) = sig {
-            if let Some(ret) = sig.return_type.as_ref() {
-                let base = parser_type_to_base_type(ret);
-                if base != BaseType::Inferred {
-                    self.cs.add_because(Constraint::TypeIs(result, base), tagged("TY-CALL-RESULT"));
-                }
-                let ret_own = self.ownership_mode_to_owned(sig.return_ownership);
-                self.cs.add_because(Constraint::OwnershipIs(result, ret_own), tagged("RET-OWNED"));
-            }
-        }
-        if method.is_some_and(crate::type_classification::is_language_level_owned_string_convert) {
-            self.cs.add_because(Constraint::TypeIs(result, BaseType::String), tagged("TY-CALL-RESULT"));
-            self.cs
-                .add_because(Constraint::OwnershipIs(result, OwnedType::Owned), tagged("VAL-OWNED"));
         }
     }
 
@@ -1100,8 +1076,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         .cloned()
                     {
                         self.emit_call_site_constraints_declared(&sig, &arg_vars, arguments, expected_type.as_ref());
-                        self.emit_call_result_type_constraints(result, Some(&sig), None);
-                    } else if !self.call_is_modelled(&callee_name) {
+                        self.emit_call_result_type_constraints(result, Some(&sig), None, None);
+                    } else if !self.call_is_modeled(&callee_name) {
                         self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain([result]));
                     }
 

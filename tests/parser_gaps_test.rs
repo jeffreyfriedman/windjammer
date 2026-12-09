@@ -12,7 +12,7 @@
 
 //! Parser grammar gaps (range patterns, labeled loops, string-first interpolation, statement
 //! boundaries, turbofish scrutinee, `self::f` vs `self.f`, error positions).
-//! Behaviour on every backend is checked by tests/conformance_programs/15x_*.wj.
+//! Behavior on every backend is checked by tests/conformance_programs/15x_*.wj.
 
 use windjammer::lexer::Lexer;
 use windjammer::parser::{Parser, Program};

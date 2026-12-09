@@ -13,7 +13,7 @@
 //! The interpreter's trust contract (docs/testing/INTERPRETER_CONTRACT.md): output equal to the compiled output
 //! except for the ledgered divergences. This test keeps the ledger honest without running anything: it may not
 //! grow past its ceiling, every line is well formed and carries a reason, and ids are unique. The drift gate
-//! (scripts/wj/drift_gate.wj) is what compares behaviour; this is the cheap tripwire that fails in the default
+//! (scripts/wj/drift_gate.wj) is what compares behavior; this is the cheap tripwire that fails in the default
 //! test run when someone adds a divergence without raising the ceiling in the same diff.
 
 #[path = "common/scratch.rs"]

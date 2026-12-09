@@ -65,7 +65,7 @@ module function and not a callable local (`cx.local(name)` first, :426), builds 
   keyed by expression address, like `stmts`.
 
 The JIT never looks a function up by name. A local closure called `advance` shadows the module function in the
-closure compiler, so no `CallReg` is recorded, and the lowering keeps today's behaviour (a closure-run statement).
+closure compiler, so no `CallReg` is recorded, and the lowering keeps today's behavior (a closure-run statement).
 This also covers a gap in the lowering: `osr::stmt_names`/`expr_names` (jit/osr.rs:454-493) do not descend into
 `Expression::Call`, so the lowering's own scopes cannot tell a shadowed name from a function.
 
@@ -333,7 +333,7 @@ lowering emit `run_stmt` instead, which gives the A/B switch and the `nofast-cal
 Each step is separately mergeable, with byte-identical scaling outputs (1x, 10x, 100x), green engine parity, JIT
 loops, JIT differential and fast-path tests, and the step's mutants killed.
 
-### Step 2.0: refactor, no behaviour change
+### Step 2.0: refactor, no behavior change
 
 - `Rc<Site>` plus `Site::call`; `CallReg` registration; `CompiledFn::fn_unit` plus `fn_unit_run`;
   `run_compiled_at_with`; a handoff parameter threaded to `execute` and always `None`.
