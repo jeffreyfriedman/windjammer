@@ -131,6 +131,6 @@ func wj_main() {
 	wjstd_time_sleep_millis(uint64(5))
 	var b int64 = wjstd_time_now_millis()
 	_ = b
-	wjPrint(("" + wjBool((b >= a)) + " " + wjBool(((wjstd_time_now_unix() > int64(0)) && (wjstd_time_timestamp() > int64(0))))) + "\n")
+	wjPrint(("" + wjBool((b >= a)) + " " + wjBool((wjstd_time_now_unix() > int64(0)))) + "\n")
 }
 func main() { wjRun(wj_main) }

@@ -622,3 +622,44 @@ impl<'ast> CodeGenerator<'ast> {
             })
     }
 }
+
+impl<'ast> CodeGenerator<'ast> {
+    /// A formal the callee declares by value and emits owned (`find(self, id: Id)`, `Id` a non-text struct declared
+    /// in another module) takes the argument as is: the `&str`/key normalization is for text and map-key slots only.
+    pub(super) fn arg_is_emit_owned_value_formal(
+        &self,
+        sig: Option<&FunctionSignature>,
+        arg_index: usize,
+        receiver_type_name: Option<&str>,
+    ) -> bool {
+        sig.is_some_and(|sig| {
+            let pidx = sig.arg_param_index(arg_index);
+            !self.is_collection_key_lookup_at_site(sig, arg_index, receiver_type_name)
+                && crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, pidx)
+                && sig.formal_param_type(pidx).is_some_and(|t| {
+                    !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                        && !crate::codegen::rust::types::is_windjammer_text_type(t)
+                })
+        })
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// Method-level map-key is true when the *first* user arg is Borrowed (incl. demoted `&str` on `has_item`).
+    /// Never run string-key normalize on later Copy field args (`item.quantity` -> `&i32` E0308). Per-arg
+    /// collection-key / Pattern slots still normalize. `site` is (argument, signature, index, receiver type name);
+    /// `slots` is (expects_collection_key, expects_pattern).
+    pub(super) fn skips_copy_field_key_norm(
+        &self,
+        site: (&Expression<'ast>, Option<&FunctionSignature>, usize, Option<&str>),
+        slots: (bool, bool),
+    ) -> bool {
+        let (arg_expr, sig, i, receiver_type_name) = site;
+        let (expects_collection_key, expects_pattern) = slots;
+        expects_collection_key
+            && !expects_pattern
+            && matches!(arg_expr, Expression::FieldAccess { .. } | Expression::Index { .. })
+            && self.expression_is_copy(arg_expr)
+            && !sig.is_some_and(|sig| self.is_collection_key_lookup_at_site(sig, i, receiver_type_name))
+    }
+}
