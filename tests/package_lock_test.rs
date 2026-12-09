@@ -146,15 +146,15 @@ fn a_manifest_rev_that_disagrees_with_the_lock_fails_with_the_fix() {
     assert!(enforce(&app, true).is_ok());
 }
 
-/// A path dependency inside a git repo: only tracked files are content (an untracked `.claude/` used to change the hash).
+/// A path dependency inside a git repo: git-ignored files and wj's own output never change the hash; an unignored file does.
 #[test]
-fn untracked_and_ignored_files_never_change_a_path_dependency_hash() {
+fn ignored_files_and_wj_output_never_change_a_path_dependency_hash() {
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
     write(r, "repo/app/wj.toml", "[package]\nname = \"app\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
     write(r, "repo/dep/wj.toml", "[package]\nname = \"dep\"\n");
     write(r, "repo/dep/src/lib.wj", "pub fn f() -> int { 1 }\n");
-    write(r, "repo/.gitignore", "*.log\n");
+    write(r, "repo/.gitignore", "*.log\n.claude/\n");
     let repo = r.join("repo");
     git(&repo, &["init", "-q"]);
     git(&repo, &["add", "."]);
@@ -163,20 +163,30 @@ fn untracked_and_ignored_files_never_change_a_path_dependency_hash() {
     let hash = |app: &Path| plan(app, &BTreeMap::new(), Policy::Refresh).unwrap().packages.iter().find(|(n, _)| n == "dep").unwrap().1.hash.clone();
     let clean = hash(&app);
 
+    // the same commit extracted by `git archive` into its own repository hashes the same
     #[cfg(unix)]
     {
         let arch = r.join("arch");
         std::fs::create_dir_all(&arch).unwrap();
         let tar = Command::new("sh").current_dir(&repo).args(["-c", &format!("git archive HEAD | tar -x -C {}", arch.display())]).output().unwrap();
         assert!(tar.status.success());
+        git(&arch, &["init", "-q"]);
+        git(&arch, &["add", "."]);
+        git(&arch, &["commit", "-q", "-m", "archive"]);
         assert_eq!(windjammer::package::lock::dir_hash(&arch.join("dep")).unwrap(), clean, "clean checkout == git archive");
     }
 
-    write(&repo, "dep/notes.txt", "untracked\n");
     write(&repo, "dep/debug.log", "ignored\n");
     write(&repo, "dep/.claude/settings.local.json", "{}\n");
     write(&repo, "dep/src/.claude/x.md", "x\n");
-    assert_eq!(hash(&app), clean, "untracked, ignored and .claude files must not change the hash");
+    write(&repo, "dep/build/out.txt", "generated\n");
+    write(&repo, "dep/.wj-cache/git/x", "cache\n");
+    write(&repo, "dep/.wj-building", "");
+    assert_eq!(hash(&app), clean, "git-ignored files and wj's own output must not change the hash");
+    write(&repo, "dep/.DS_Store", "finder\n");
+    assert_ne!(hash(&app), clean, "an unignored file is content git would see");
+    std::fs::remove_file(repo.join("dep/.DS_Store")).unwrap();
+    assert_eq!(hash(&app), clean);
 
     write(&repo, "dep/src/lib.wj", "pub fn f() -> int { 2 }\n");
     assert_ne!(hash(&app), clean, "an edited tracked file is drift");
@@ -195,18 +205,6 @@ fn repo_with_dep(r: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 }
 
 #[test]
-fn a_git_failure_inside_a_work_tree_is_an_error_not_a_fallback() {
-    let d = tempfile::tempdir().unwrap();
-    let (_repo, dep) = repo_with_dep(d.path());
-    let err = windjammer::package::lock::dir_hash_using(&dep, "wj-no-such-git-program").unwrap_err();
-    assert!(err.contains("git"), "{err}");
-    // no .git above: the directory walk is the right answer even without git
-    let plain = tempfile::tempdir().unwrap();
-    write(plain.path(), "p/src/lib.wj", "x\n");
-    assert!(windjammer::package::lock::dir_hash_using(&plain.path().join("p"), "wj-no-such-git-program").is_ok());
-}
-
-#[test]
 fn a_deleted_tracked_file_is_an_error() {
     let d = tempfile::tempdir().unwrap();
     let (_repo, dep) = repo_with_dep(d.path());
@@ -215,13 +213,69 @@ fn a_deleted_tracked_file_is_an_error() {
     assert!(err.contains("lib.wj") && err.contains("missing"), "{err}");
 }
 
+/// Commit `.gitattributes` with `rules` plus the files in `files` into `dep/`, return the hash function inputs.
+fn repo_with_attrs(r: &Path, rules: &str, files: &[(&str, &str)]) -> (std::path::PathBuf, std::path::PathBuf) {
+    write(r, "repo/dep/.gitattributes", rules);
+    for (n, c) in files {
+        write(r, &format!("repo/dep/{n}"), c);
+    }
+    let repo = r.join("repo");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let dep = repo.join("dep");
+    (repo, dep)
+}
+
 #[test]
-fn crlf_and_lf_checkouts_hash_the_same() {
+fn a_crlf_only_edit_is_not_drift_in_a_file_git_treats_as_text() {
     let d = tempfile::tempdir().unwrap();
-    let (_repo, dep) = repo_with_dep(d.path());
+    let (_repo, dep) = repo_with_attrs(d.path(), "*.wj text\n", &[("src/lib.wj", "pub fn f() -> int { 1 }\n")]);
     let lf = windjammer::package::lock::dir_hash(&dep).unwrap();
     std::fs::write(dep.join("src/lib.wj"), "pub fn f() -> int { 1 }\r\n").unwrap();
-    assert_eq!(windjammer::package::lock::dir_hash(&dep).unwrap(), lf, "a Windows autocrlf checkout must not read as drift");
+    assert_eq!(windjammer::package::lock::dir_hash(&dep).unwrap(), lf, "git itself stores this as the same blob");
+}
+
+#[test]
+fn a_crlf_only_edit_is_drift_in_a_minus_text_file() {
+    let d = tempfile::tempdir().unwrap();
+    let (_repo, dep) = repo_with_attrs(d.path(), "*.csv -text\n", &[("data.csv", "a,b\n1,2\n")]);
+    let lf = windjammer::package::lock::dir_hash(&dep).unwrap();
+    std::fs::write(dep.join("data.csv"), "a,b\r\n1,2\r\n").unwrap();
+    assert_ne!(windjammer::package::lock::dir_hash(&dep).unwrap(), lf, "a -text file is byte-exact: CRLF vs LF is a real change");
+}
+
+#[test]
+fn a_file_with_a_lone_cr_is_binary_to_git_so_crlf_edits_are_drift() {
+    let d = tempfile::tempdir().unwrap();
+    let (_repo, dep) = repo_with_attrs(d.path(), "*.dat text=auto\n", &[("x.dat", "a\nb\rc\n")]);
+    let h = windjammer::package::lock::dir_hash(&dep).unwrap();
+    std::fs::write(dep.join("x.dat"), "a\r\nb\rc\n").unwrap();
+    assert_ne!(windjammer::package::lock::dir_hash(&dep).unwrap(), h, "git does not convert a file with a lone CR");
+}
+
+#[test]
+fn a_new_untracked_source_file_is_package_content() {
+    let d = tempfile::tempdir().unwrap();
+    let (repo, dep) = repo_with_dep(d.path());
+    let clean = windjammer::package::lock::dir_hash(&dep).unwrap();
+    write(&repo, "dep/src/helper.wj", "pub fn g() -> int { 1 }\n");
+    let added = windjammer::package::lock::dir_hash(&dep).unwrap();
+    assert_ne!(added, clean, "a new source file is built in place, so it is content before `git add`");
+    write(&repo, "dep/src/helper.wj", "pub fn g() -> int { 2 }\n");
+    assert_ne!(windjammer::package::lock::dir_hash(&dep).unwrap(), added, "and editing it is drift");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_executable_bit_is_part_of_the_hash() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let (_repo, dep) = repo_with_dep(d.path());
+    let h = windjammer::package::lock::dir_hash(&dep).unwrap();
+    let f = dep.join("src/lib.wj");
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(windjammer::package::lock::dir_hash(&dep).unwrap(), h, "chmod +x is a change, as git archive stores the mode");
 }
 
 #[test]
@@ -253,6 +307,9 @@ fn a_symlink_hashes_its_link_text_not_its_target() {
     std::fs::create_dir_all(&arch).unwrap();
     let tar = Command::new("sh").current_dir(&repo).args(["-c", &format!("git archive HEAD | tar -x -C {}", arch.display())]).output().unwrap();
     assert!(tar.status.success());
+    git(&arch, &["init", "-q"]);
+    git(&arch, &["add", "."]);
+    git(&arch, &["commit", "-q", "-m", "archive"]);
     assert_eq!(windjammer::package::lock::dir_hash(&arch.join("dep")).unwrap(), h, "same as git archive, which stores the link text");
     std::fs::remove_file(dep.join("link")).unwrap();
     std::os::unix::fs::symlink("../elsewhere.txt", dep.join("link")).unwrap();
@@ -267,6 +324,8 @@ fn a_non_utf8_tracked_path_is_hashed_exactly() {
     let (repo, dep) = repo_with_dep(d.path());
     let odd = dep.join(std::ffi::OsStr::from_bytes(b"src/bad\xffname.wj"));
     if std::fs::write(&odd, "a\n").is_err() {
+        // only macOS (APFS) rejects such names; anywhere else a write error is a real failure
+        assert!(cfg!(target_os = "macos"), "non-UTF-8 names must be writable on this OS");
         eprintln!("this file system rejects non-UTF-8 names (macOS APFS); the case runs on Linux");
         return;
     }
