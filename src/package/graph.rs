@@ -72,6 +72,22 @@ pub(crate) fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
+/// Runs git with `input` on stdin (used for `cat-file --batch-check`).
+fn git_stdin(args: &[&str], input: &str) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut c = Command::new("git").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
+    let mut si = c.stdin.take().ok_or("no stdin")?;
+    let data = input.to_string();
+    let w = std::thread::spawn(move || si.write_all(data.as_bytes()));
+    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = w.join();
+    if !o.status.success() {
+        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
 /// `<stem>-<hash>`: a single normal path component for any url. The stem keeps only `[A-Za-z0-9._-]` (everything
 /// else, including `\` and `:`, becomes `_`), so no separator, `..` or drive prefix can reach `cache.join(key)`.
 #[doc(hidden)]
@@ -97,9 +113,9 @@ pub fn is_remote_url(url: &str) -> bool {
     !url.contains("://") && url.find(':').is_some_and(|c| url[..c].contains('@') && !url[..c].contains('/'))
 }
 
-/// `-c` flags that limit git to the transports above; file:// and local paths only when `allow_local`.
+/// `-c` flags that make clone and fetch check every received object (`transfer.fsckObjects`) and limit git to the transports above; file:// and local paths only when `allow_local`.
 fn protocol_flags(allow_local: bool) -> Vec<&'static str> {
-    let mut v = vec!["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always"];
+    let mut v = vec!["-c", "transfer.fsckObjects=true", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always"];
     if allow_local {
         v.extend(["-c", "protocol.file.allow=always"]);
     }
@@ -131,10 +147,14 @@ fn refuse_option_like(what: &str, v: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `<pid>-<n>`: unique per process and per call, so two threads never share a temp name.
+/// `<pid>-<thread>-<nanos>`: no global state. Two threads differ by thread id, two calls on one thread by the
+/// clock, and two processes by pid.
 fn unique_suffix() -> String {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    format!("{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::thread::current().id().hash(&mut h);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{}-{:x}-{nanos}", std::process::id(), h.finish())
 }
 
 /// A full object name: 40 hex digits (SHA-1) or 64 (SHA-256).
@@ -178,12 +198,12 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     let key = cache_key(url)?;
     let bare = cache.join(format!("{key}.git"));
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
-    if let Some(w) = cache_ignore_warning(root) {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| eprintln!("{w}"));
-    }
     let bare_s = bare.to_string_lossy().to_string();
     if !bare.join("HEAD").is_file() {
+        // The warning is printed when a cache is first populated, not on every reuse.
+        if let Some(w) = cache_ignore_warning(root) {
+            eprintln!("{w}");
+        }
         // Clone into a private temp directory, then rename into place: git writes HEAD before the objects exist,
         // so a concurrent process must never see a half-made repository under the final name.
         let tmp = cache.join(format!("{key}.git.tmp-{}", unique_suffix()));
@@ -227,9 +247,15 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     let commit_by_id = |r: &str| -> Result<String, String> {
         let r = r.to_ascii_lowercase();
         let listed = gd(&["rev-parse", &format!("--disambiguate={r}")]).unwrap_or_default();
-        let commits: Vec<&str> = listed.lines().filter(|o| gd(&["cat-file", "-t", "--end-of-options", o]).is_ok_and(|t| t == "commit")).collect();
+        let mut kinds = Vec::new();
+        if !listed.is_empty() {
+            let out = git_stdin(&["--git-dir", &bare_s, "cat-file", "--batch-check=%(objectname) %(objecttype)"], &format!("{listed}\n"))?;
+            kinds = out.lines().filter_map(|l| l.split_once(' ')).map(|(o, t)| (o.to_string(), t.to_string())).collect();
+        }
+        let commits: Vec<&str> = kinds.iter().filter(|(_, t)| t == "commit").map(|(o, _)| o.as_str()).collect();
         match commits.as_slice() {
             [one] => Ok(one.to_string()),
+            [] if kinds.iter().any(|(_, t)| t == "tag") => Err(format!("rev `{r}` names a tag, not a commit; use the commit sha it points to")),
             [] => Err(format!("revision `{r}` was not found in {url}")),
             _ => Err(format!("revision `{r}` is ambiguous: it starts more than one commit; use more digits")),
         }
@@ -261,7 +287,10 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     }
     let src_root = root.join(".wj-cache").join("git-src");
     let dest = src_root.join(format!("{key}-{}", &full[..12]));
-    if !dest.is_dir() {
+    if dest.is_dir() {
+        // a cached export is not trusted: someone may have planted a link in it since it was checked
+        refuse_escaping_symlinks(&dest)?;
+    } else {
         std::fs::create_dir_all(&src_root).map_err(|e| e.to_string())?;
         let tmp = src_root.join(format!(".tmp-{key}-{}-{}", &full[..12], unique_suffix()));
         let _ = std::fs::remove_dir_all(&tmp);
