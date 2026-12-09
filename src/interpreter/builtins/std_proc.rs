@@ -1,5 +1,5 @@
 //! `std::subprocess` (line-oriented pipes to a child process) and `std::cli` (declarative argument
-//! parsing). Same behaviour as `crates/windjammer-runtime` (`subprocess.rs`) and clap.
+//! parsing). Same behavior as `crates/windjammer-runtime` (`subprocess.rs`) and clap.
 //!
 //! Reads block the interpreter (and every interpreted task) until the child writes a line, as a
 //! blocking read does in the compiled program's thread.
@@ -293,7 +293,7 @@ fn register_cli(r: &mut Registry) {
         match cmd.try_get_matches_from(argv) {
             Ok(m) => Ok(Value::Native(Rc::new(CliMatches(m, app.args.clone())))),
             Err(e) => {
-                // clap's own exit behaviour: help/version on stdout with status 0, errors on stderr with 2
+                // clap's own exit behavior: help/version on stdout with status 0, errors on stderr with 2
                 let text = e.render().to_string();
                 let code = e.exit_code();
                 if code == 0 {

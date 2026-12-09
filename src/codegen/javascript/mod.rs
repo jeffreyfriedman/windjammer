@@ -50,7 +50,7 @@ impl JavaScriptBackend {
         Self { typescript: false }
     }
 
-    /// The TypeScript flavour: same emitter, annotated output (`main.ts`).
+    /// The TypeScript flavor: same emitter, annotated output (`main.ts`).
     pub fn typescript() -> Self {
         Self { typescript: true }
     }

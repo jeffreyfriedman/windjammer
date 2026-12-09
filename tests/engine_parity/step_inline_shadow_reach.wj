@@ -1,5 +1,5 @@
 // Shadow stores, condition 1: values defined before the callee's first state change and read after an exit inside
-// it (pushing the literal-initialised counter `r` and reading it back leaves machine code there): a local, a by-value formal and an argument temporary.
+// it (pushing the literal-initialized counter `r` and reading it back leaves machine code there): a local, a by-value formal and an argument temporary.
 fn step(xs: Vec<int>, k: int, t: int) {
     let base = k * 10 + t
     let mut w = t % 5

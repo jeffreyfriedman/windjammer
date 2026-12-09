@@ -60,7 +60,7 @@ Each rung ships alone, with conformance programs on every backend that claims it
 3. **Supervisors** with the three strategies and restart budgets; trailing-block `child(..) { }` (ADR-0018 feature 4).
 4. **Deterministic testing**: the interpreter's deterministic scheduler (being built in `wt/interp-gaps2`) runs a
    process system reproducibly from a seed; `wj test` can replay an interleaving that failed.
-5. **Registry and named processes**, `GenServer`-style behaviours as traits (`handle_call`, `handle_cast`).
+5. **Registry and named processes**, `GenServer`-style behaviors as traits (`handle_call`, `handle_cast`).
 6. **Distribution** (processes on other machines) - only with a separate ADR; not part of this one.
 
 ## Mapping per backend
@@ -77,7 +77,7 @@ the `send` site with a Windjammer diagnostic, not a rustc trait error). Go/JS co
 (the portable backends already clone on move where needed).
 
 ## Durable processes (optional)
-Input (2026-10-11): Cloudflare's acquisition of Deno was reported to centre on celld, an open-source Rust
+Input (2026-10-11): Cloudflare's acquisition of Deno was reported to center on celld, an open-source Rust
 implementation of the Durable Objects model that depends only on object storage for coordination and persistence,
 so the Workers programming model can be self-hosted. The model fits this ADR: a process is already a single-writer
 owner of its state; making that state durable and the identity stable gives the same program three deployments.

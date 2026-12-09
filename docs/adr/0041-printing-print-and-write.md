@@ -65,7 +65,7 @@ The asymmetry (bare `print` for stdout, `stderr.print` for stderr) is deliberate
 
 ### What `stdout` and `stderr` are
 
-Unchanged by this ADR: reserved prelude names recognised as the receiver of these methods, not first-class
+Unchanged by this ADR: reserved prelude names recognized as the receiver of these methods, not first-class
 values. A local, parameter or import named `stdout` or `stderr` shadows them, by the ADR-0014 shadowing rule. Today
 `Parser::lower_stream_method_call` matches the identifier text without a scope check, so `let stdout = run(cmd).stdout`
 followed by `stdout.write(x)` would be captured: the implementation resolves the receiver first (gate T2 below).
@@ -100,7 +100,7 @@ ADR-0039 "Canonical surface (snapshot)" and the intrinsic rows of `docs/std_surf
 | add | intrinsic | `stderr.write` | `stderr.write(msg: string)` | write text to stderr exactly, no newline added |
 | add | intrinsic | `stdout.flush` | `stdout.flush()` | make written text visible now |
 
-Other rows that name the old forms and change with them: `debug` (no change in behaviour; its text says "print"),
+Other rows that name the old forms and change with them: `debug` (no change in behavior; its text says "print"),
 R002's replacement column (`println(..)` and `stderr.println(..)` become `print(..)` and `stderr.print(..)`), R003's
 pattern (`\b(println|print|panic)\(` becomes `\b(print|panic)\(` plus the stream forms), ADR-0014's Phase 1 bullet
 list, and ADR-0036's context sentence about adding `println` calls.
@@ -275,7 +275,7 @@ Every gate lists the mutation that must make it fail; a gate that has not been s
 | T5 | `wj fix` order test: a file with `print("a")` then `println("b")` then `eprint("c")` then `stderr.println("d")` becomes `stdout.write("a")`, `print("b")`, `stderr.write("c")`, `stderr.print("d")`, and prints the same bytes | the ordering rule | run the `println` rewrite before the `print` rewrite (the result is `print("a")`; the bytes differ) |
 | T6 | Idempotence property over the sources: `fix(fix(x)) == fix(x)`, including with `--from-edition 2025` refused the second time | the guard | remove the edition bump or the stamp |
 | T7 | Dialect guard tests: package at 2025 (rewritten, edition bumped, atomic on a failing file); package at 2026 with `print(` (untouched); loose file with retired forms (rewritten); loose file with only `print(` (reported, exit non-zero); shadowed names (untouched) | no guess, no double rewrite | classify an ambiguous-only loose file as old without the flag |
-| T8 | Differential output gate: every `examples/verified` program and `tests/spec` case is run with the pinned previous toolchain before the rewrite and with the new build after it; stdout, stderr and exit status must be byte-identical | the migration preserves behaviour end to end | skip the `print` to `stdout.write` row for one file |
+| T8 | Differential output gate: every `examples/verified` program and `tests/spec` case is run with the pinned previous toolchain before the rewrite and with the new build after it; stdout, stderr and exit status must be byte-identical | the migration preserves behavior end to end | skip the `print` to `stdout.write` row for one file |
 | T9 | Surface gates of ADR-0039 (G1/G2/G6, `tests/agent_index_builtins_coverage_test.rs`, `tests/agent_docs_test.rs`, `tests/docs_truth_test.rs`, `tests/promise_registry_test.rs`): toml rows, `agent_index/builtins.txt`, agent sheet, `llms*.txt`, book fences all show the new forms; removal rows R103-R106 at 0 outside the ADR and oracle fixtures | one description of the surface | leave `println` in `builtins.txt` |
 | T10 | String-match ledger: quoted `"print"`, `"println"`, `"eprint"`, `"eprintln"` outside `src/intrinsics` may only shrink, and reaches 0 in this change | the next rename is one file | add a `matches!(name, "print")` in the analyzer |
 | T11 | Runtime skew test: generated Rust from the new compiler against the previous `windjammer-runtime` fails to compile | no silent cross-version flip | keep `io::print` as an alias |
@@ -326,7 +326,7 @@ Manifests to move to edition 2026: 270 `wj.toml` files across the Windjammer rep
 ## Implementation order
 
 1. Registry clean-up: one intrinsic node, no quoted print names outside `src/intrinsics`; T10's ledger at 0. No
-   behaviour change; lands on its own.
+   behavior change; lands on its own.
 2. New surface in the registry, parser, runtimes and four engines; T1-T3, T11, T12.
 3. Removal rows, WJ0203, W0019, edition 2026; T4.
 4. `wj fix` table, guard and stamp; T5-T7.

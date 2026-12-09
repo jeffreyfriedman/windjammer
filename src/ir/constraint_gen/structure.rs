@@ -74,7 +74,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 
     /// `|a, (b, c)| body`: each parameter is bound in the closure's scope and is the closure's parameter part; the
-    /// body is its result part. A parameter with a written type (`|x: i32|`) is not modelled here.
+    /// body is its result part. A parameter with a written type (`|x: i32|`) is not modeled here.
     pub(super) fn walk_closure(&mut self, closure: &Expression<'ast>, parameters: &[String], body: &'ast Expression<'ast>) -> ConstraintVar {
         let result = self.cs.fresh_var();
         let id = crate::ir::numeric_defaults::node_id(closure);
@@ -546,8 +546,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         }
     }
 
-    /// A call with no signature is still modelled when it constructs a prelude payload or a declared variant.
-    pub(super) fn call_is_modelled(&self, callee: &str) -> bool {
+    /// A call with no signature is still modeled when it constructs a prelude payload or a declared variant.
+    pub(super) fn call_is_modeled(&self, callee: &str) -> bool {
         prelude_payload(callee).is_some() || self.variant_payload_fields(callee).is_some()
     }
 
@@ -764,9 +764,9 @@ fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// A built-in function (`println`, `debug`, `panic`, `assert`, ...; the registry is `intrinsics`) displays or checks its
-    /// arguments and never stores them at a width, so the call is modelled (not opaque). `assert_eq` / `assert_ne` compare
+    /// arguments and never stores them at a width, so the call is modeled (not opaque). `assert_eq` / `assert_ne` compare
     /// two values of one type, like `a == b`: the two are one class (a side the walk cannot type, such as a user type's
-    /// `len()`, holds that class for the legacy deciders). Returns whether the call is modelled here.
+    /// `len()`, holds that class for the legacy deciders). Returns whether the call is modeled here.
     pub(super) fn intrinsic_call(&mut self, callee: &str, arg_vars: &[ConstraintVar]) -> bool {
         if arg_vars.len() >= 2 && crate::intrinsics::Intrinsic::is_equality_assertion(callee) {
             self.relate_equality_assertion(arg_vars);

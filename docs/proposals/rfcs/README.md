@@ -85,7 +85,7 @@ Implementation legend: **Implemented** (works end to end on the main path), **Pa
 | WJ-PKG-01 Package management | Draft | Partial (stubs) | `src/package/{manifest,resolver,registry}.rs`; `DependencySpec` in `src/config.rs`; `wj add/remove/update` | Resolver accepts versions as-is, registry client makes no network calls, no lock file; `wj publish` does not exist. [ADR-0010](../../adr/0010-package-source-of-truth.md) |
 | WJ-PERF-01 Economic efficiency | Draft | Partial | `CompilationCostTracker` in the former `cost_model` module (deleted in convergence C4); the IR pass stub was deleted; `--defer-drop` build flag | `wj economics` and `wj optimize` do not exist; the 15-phase optimizer is disabled (`src/compiler_database.rs`). [ADR-0006](../../adr/0006-optimizer-fate.md) |
 | WJ-IMPL-02 FFI generation | Draft | Partial | `src/ffi/{idl,c_bindings}.rs` | No `wj` subcommand exposes it; C only. [ADR-0012](../../adr/0012-rust-interop-boundary.md) |
-| SECURITY-FRAMEWORK-OVERVIEW | Draft (overview) | n/a | Summarises SEC-01..04 | Keep in sync with the four rows above |
+| SECURITY-FRAMEWORK-OVERVIEW | Draft (overview) | n/a | Summarizes SEC-01..04 | Keep in sync with the four rows above |
 
 The previous table listed WJ-LANG-02 and WJ-LANG-04 nowhere (they were missing) and showed every RFC as Draft even though the
 CHANGELOG lists them as added in 0.50.0; the statuses and target versions that used to be here were not tied to evidence and were removed.

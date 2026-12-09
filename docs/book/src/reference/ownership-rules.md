@@ -6,7 +6,7 @@ and clone, is explained in the [ownership tutorial](../tutorial/ownership.md) an
 ## The governing principle
 
 Windjammer has value semantics: a program behaves as if every assignment, argument pass and return gave the receiver an
-independent copy. The compiler picks the cheapest implementation that preserves that behaviour.
+independent copy. The compiler picks the cheapest implementation that preserves that behavior.
 
 | Rule | Consequence |
 |---|---|
@@ -17,7 +17,7 @@ independent copy. The compiler picks the cheapest implementation that preserves 
 | a function that changes a parameter or its receiver is called, never held as a value | `let f = add` is the error `WJ0212`; call `add(p)` or return the new value |
 | a method that assigns to `self`'s fields, or calls a mutating method on them, mutates its receiver | the caller holds the receiver in `let mut` |
 | a method that returns `self`, or a value built from it, consumes its receiver | builders chain |
-| `.clone()` is always available and never changes behaviour | it makes an inferred copy explicit |
+| `.clone()` is always available and never changes behavior | it makes an inferred copy explicit |
 | `&`, `&mut` and lifetimes are never required in signatures | where written, they are accepted as hints |
 
 ## Locals and parameters
