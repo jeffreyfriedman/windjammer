@@ -1,5 +1,7 @@
 //! `rustc-error` oracle: the error code and message regex must persist. Uses a stand-in compiler
 //! that emits a tiny crate (real `cargo check` judges it), so the test needs no runtime crate.
+// These tests drive `#!/bin/sh` stand-ins, so the whole file is unix-only (whole items per OS, no cfg inside bodies).
+#![cfg(unix)]
 
 #[path = "common/reduce_fixtures.rs"]
 mod fx;

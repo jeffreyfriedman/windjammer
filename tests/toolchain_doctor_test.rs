@@ -1,5 +1,7 @@
 //! Gates: `wj doctor` finds every `wj` on PATH, resolves symlinks, flags duplicates with different commits,
 //! stale binaries and a missing shared cache, prints the fix commands and exits non-zero; `--json` mirrors it.
+// These tests drive `#!/bin/sh` stand-ins and symlinks, so the whole file is unix-only (whole items per OS, no cfg inside bodies).
+#![cfg(unix)]
 
 #[allow(dead_code)]
 #[path = "../build_support/content_key.rs"]
