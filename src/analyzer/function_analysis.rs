@@ -1097,7 +1097,7 @@ impl<'ast> Analyzer<'ast> {
         [trait_name, trait_key].iter().find_map(|t| {
             let key = format!("{t}::{method}");
             if registry.is_trait_method_key(&key) {
-                registry.get_signature(&key)
+                registry.signature_declared_at(&key)
             } else {
                 None
             }
