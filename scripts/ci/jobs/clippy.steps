@@ -1,2 +1,3 @@
 # one step per line: [windows:|ubuntu:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
 clippy|cargo clippy --all-targets -- -D warnings
+ubuntu:platform-cfg-gate|wj run --allow process --allow "fs.read=$PWD/**" --allow "fs.write=$PWD/**" scripts/ci/platform-cfg-gate.wj

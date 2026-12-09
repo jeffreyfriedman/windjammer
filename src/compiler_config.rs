@@ -46,23 +46,7 @@ pub fn cache_root_from_lookup(get: impl Fn(&str) -> Option<String>) -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    let home = || get("HOME").or_else(|| get("USERPROFILE")).map(PathBuf::from);
-    #[cfg(target_os = "macos")]
-    {
-        home().unwrap_or_else(|| PathBuf::from(".")).join("Library").join("Caches").join("windjammer")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        get("LOCALAPPDATA").map(PathBuf::from).or_else(home).unwrap_or_else(|| PathBuf::from(".")).join("windjammer")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        get("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home().map(|h| h.join(".cache")))
-            .unwrap_or_else(|| PathBuf::from(".cache"))
-            .join("windjammer")
-    }
+    crate::platform::user_cache_dir(&get)
 }
 
 /// The variables [`cache_root_from_lookup`] reads.

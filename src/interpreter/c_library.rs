@@ -21,10 +21,7 @@ pub(crate) struct Scalars {
 #[cfg(unix)]
 pub(crate) fn symbol(name: &str) -> Option<*const ()> {
     use libloading::os::unix::Library;
-    let mut libs = vec![Library::this()];
-    #[cfg(target_os = "linux")]
-    libs.extend(unsafe { Library::new("libm.so.6") }.ok());
-    for lib in libs {
+    for lib in std::iter::once(Library::this()).chain(crate::platform::extra_c_libraries()) {
         // SAFETY: only the address is taken; it is called after the signature check in `call`.
         if let Ok(s) = unsafe { lib.get::<*const ()>(name.as_bytes()) } {
             let p = *s;

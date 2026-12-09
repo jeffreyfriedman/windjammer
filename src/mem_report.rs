@@ -151,7 +151,7 @@ mod platform {
     /// VmRSS and VmHWM from /proc/self/status.
     pub fn rss_and_peak() -> (u64, u64) {
         let Ok(text) = std::fs::read_to_string("/proc/self/status") else {
-            return (0, super::rusage_peak());
+            return (0, crate::platform::peak_rss_bytes());
         };
         let field = |key: &str| {
             text.lines()
@@ -191,7 +191,7 @@ mod platform {
             task_info(mach_task_self_, MACH_TASK_BASIC_INFO, info.as_mut_ptr() as *mut i32, &mut count)
         };
         if kr != 0 {
-            return (0, super::rusage_peak());
+            return (0, crate::platform::peak_rss_bytes());
         }
         // SAFETY: task_info succeeded and filled the struct (it was zeroed beforehand).
         let info = unsafe { info.assume_init() };
@@ -203,31 +203,9 @@ mod platform {
 mod platform {
     /// Portable fallback: only the high-water mark is known; report it for both.
     pub fn rss_and_peak() -> (u64, u64) {
-        let peak = super::rusage_peak();
+        let peak = crate::platform::peak_rss_bytes();
         (peak, peak)
     }
-}
-
-/// Peak RSS from getrusage (bytes on macOS, KiB elsewhere); 0 when unavailable.
-#[cfg(all(unix, not(target_arch = "wasm32")))]
-fn rusage_peak() -> u64 {
-    // SAFETY: getrusage fills a plain struct; the pointer is valid for the call.
-    unsafe {
-        let mut ru: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) != 0 {
-            return 0;
-        }
-        #[cfg(target_os = "macos")]
-        let bytes = ru.ru_maxrss as u64;
-        #[cfg(not(target_os = "macos"))]
-        let bytes = (ru.ru_maxrss as u64) * 1024;
-        bytes
-    }
-}
-
-#[cfg(not(all(unix, not(target_arch = "wasm32"))))]
-fn rusage_peak() -> u64 {
-    0
 }
 
 #[cfg(test)]
