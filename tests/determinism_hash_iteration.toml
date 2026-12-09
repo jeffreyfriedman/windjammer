@@ -5,7 +5,6 @@
 "src/analyzer/function_analysis.rs" = 2
 "src/analyzer/module_analysis.rs" = 4
 "src/analyzer/optimization_detectors/loop_optimization_detection.rs" = 1
-"src/analyzer/optimization_detectors/struct_mapping_detection.rs" = 1
 "src/analyzer/program_initialization.rs" = 2
 "src/analyzer/self_dispatch_for_loops.rs" = 1
 "src/analyzer/signature_registry.rs" = 12
