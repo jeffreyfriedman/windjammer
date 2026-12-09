@@ -80,7 +80,6 @@ pub struct FunctionDecl<'ast> {
     /// `None` for inherent `impl Type`; `Some(trait)` for `impl Trait for Type` (disambiguates codegen).
     pub impl_trait: Option<String>,
     pub doc_comment: Option<String>, // Documentation comment (/// lines)
-    pub derives: Vec<String>, // Traits the user listed in `@derive(..)` on the enum (codegen adds them to the inferred set)
 }
 
 // ============================================================================
