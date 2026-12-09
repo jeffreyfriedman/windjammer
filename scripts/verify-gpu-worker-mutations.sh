@@ -2,7 +2,14 @@
 # Mutation checks for the GPU worker's gates (design interp-gpu-worker.md §3.3): each mutation below breaks one
 # control, and the named test must then fail. Run from the repository root (through the build slot on shared
 # machines). Prints one line per mutation and exits non-zero if any mutation survives or does not apply.
+# UNIX ONLY by default: the first list mutates spool.rs (descriptors, FIFOs, flock) and runs the unix-only tests (s1_, s3_).
+# The mutants that exist only on Windows (spool_portable.rs share modes, the bell probe, the link-count check on a bell)
+# are the Windows list: `WJ_MUT_WINDOWS=1 sh scripts/verify-gpu-worker-mutations.sh` (Git Bash on the Windows PC; needs
+# perl) runs that list alone, and each of its tests is compiled only on Windows, so on any other OS the list reports
+# NOT RUN and exits 3. SIGHUP, INT and TERM restore the tree and kill cargo's whole process group.
 set -u
+# job control: each background cargo gets its own process group (restore kills the group)
+set -m
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
 TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-worker-mut.XXXXXX") || exit 2
@@ -46,16 +53,17 @@ before=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
 cpid=
 start=$(date +%s)
 restore() {
-    [ -n "$cpid" ] && kill "$cpid" 2>/dev/null
+    [ -n "$cpid" ] && { kill -TERM -- "-$cpid" 2>/dev/null || kill "$cpid" 2>/dev/null; }
     rm -f "$TMPF"
     for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
 }
 # restore, then EXIT: a signal must end the script (a trap that only restores lets it go on to apply the next mutant)
 trap 'restore' EXIT
-trap 'restore; trap - EXIT; exit 130' INT TERM
+trap 'restore; trap - EXIT; exit 130' INT TERM HUP
+if [ "${WJ_MUT_WINDOWS:-}" != 1 ]; then
 # S1: a job file reached through a second link is read
 mutate kill $C/src/spool.rs 's/ \|\| st\.st_nlink != 0//' --test worker s1_
-# S1 (defence in depth, expected to be spared by the link check): open job files following symlinks
+# S1 (defense in depth, expected to be spared by the link check): open job files following symlinks
 mutate spare $C/src/spool.rs 's/libc::O_RDONLY \| libc::O_NOFOLLOW \| libc::O_NONBLOCK/libc::O_RDONLY | libc::O_NONBLOCK/' --test worker s1_
 # S2: results written by reopening out/ instead of through the descriptor opened at start
 mutate kill $C/src/worker.rs 's/spool::write_file\(&sp\.out, &res,/spool::write_file(&spool::open_dir(\&root.join(OUT))?, \&res,/' --test worker s2_
@@ -84,6 +92,23 @@ mutate kill $C/src/worker.rs 's/if spool::write_file\(&sp\.out, &res, &proto::en
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => true,/' --test worker f4_client_caused
 # F4: a timeout under the worker's own cap is not counted
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
+# the portable spool's name and root checks (their unit tests run on every OS)
+mutate kill $C/src/spool_portable.rs 's/ \|\| dos_device\(name\)//' --lib dos_device_names
+mutate kill $C/src/spool_portable.rs 's/i < tail && short_name\(b\)/short_name(b)/' --lib root_components
+mutate kill $C/src/spool_portable.rs 's/    if canon\.len\(\) != given\.len\(\) \{\r?\n        return false;/    if false {\n        return false;/' --lib root_components
+fi
+if [ "${WJ_MUT_WINDOWS:-}" = 1 ]; then
+# Windows list (Windows-only code: run on the Windows PC or the Windows runner)
+# T4: the directory the worker holds is opened sharing delete, so it can be renamed away and replaced
+mutate kill $C/src/spool_portable.rs 's/sys::share\(&mut o, sys::SHARE_RW\);\r?\n    sys::dir_semantics/sys::share(&mut o, sys::SHARE_ALL);\n    sys::dir_semantics/' --test worker s2_a_directory
+# the bell probe: "somebody listens" always, so a file nobody holds open gets written and no worker is never reported
+mutate kill $C/src/spool_portable.rs 's/(pub fn alive\(dir: &Fd, name: &str\) -> bool \{\r?\n)/$1    return true;\n/' --test worker s3_a_bell_nobody
+mutate kill $C/src/spool_portable.rs 's/(pub fn alive\(dir: &Fd, name: &str\) -> bool \{\r?\n)/$1    return true;\n/' --test worker no_worker_is_reported
+# the root check: text comparison again (mixed separators and 8.3 names refused)
+mutate kill $C/src/spool_portable.rs 's/Ok\(same_root\(&comps\(&canon\), &comps\(root\), cfg!\(windows\)\)\)/Ok(canon.as_path() == root)/' --test worker win_mixed_separator_root_is_served
+# a bell with a second link is written
+mutate kill $C/src/spool_portable.rs 's/    if sys::links\(&f\)\? != 1 \{\r?\n        return Err\(bad\("a bell with more than one link"\)\);\r?\n    \}\r?\n//' --lib a_bell_with_a_second_link
+fi
 echo "survivors: $survivors  not run: $notrun; total $(( $(date +%s) - start )) s"
 # the tree must be as it was before the run
 after=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
