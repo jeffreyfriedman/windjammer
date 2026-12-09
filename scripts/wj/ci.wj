@@ -593,8 +593,9 @@ fn matrix_for(job: string) -> Result<string, string> {
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
     if first == "tests" || first == "tests3os" {
-        let names = strings.split(strings.split(job, ":")[1], ",")[0]
-        "tests-" + names
+        let rest = job[first.len() + 1..job.len()].to_string()
+        let names = strings.split(rest, ",")[0]
+        "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
     } else {
         strings.replace(job, ":", "-")
     }
@@ -602,7 +603,7 @@ fn job_slug(job: string) -> string {
 
 // files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
 fn tool_files() -> Vec<string> {
-    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh"]
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps"]
 }
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
@@ -1160,7 +1161,14 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         return 11
     }
     if code == 12 || code == 4 {
-        say(t.id + ": RED (zero tests / coverage hole): " + strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; "))
+        // a shard job that GitHub never gave a runner (cancelled with no steps) is a capacity gap, not a lost record
+        let nr = run(cfg.gh + " api repos/" + cfg.slug + "/actions/runs/" + r.id + "/jobs --paginate --jq '.jobs[] | select(.conclusion == \"cancelled\" and (.steps | length) == 0) | .name'")
+        let nrs = strings.replace(strings.trim(nr.out), "\n", "; ")
+        if nrs != "" {
+            say(t.id + ": INCOMPLETE(no-runner): GitHub never assigned a runner to: " + nrs + " (retry once: gh run rerun " + r.id + " --failed --repo " + cfg.slug + "). Other problems: " + strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; "))
+            return 12
+        }
+        say(t.id + ": INCOMPLETE (missing record, count mismatch, zero tests or coverage hole; not a verdict on the tests): " + strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; "))
         return 12
     }
     // green or new failures: store the result with the local sha and the scrub verdict
@@ -1390,7 +1398,7 @@ fn wf_case(real: Cfg, name: string, what: string, from: string, to: string, want
 
 fn known_agg(real: Cfg, dir: string, matrix: string, record: string, sha: string) -> int {
     run("mkdir -p " + quote(dir + "/s/x") + " && printf '%s\\n' " + quote(matrix) + " > " + quote(dir + "/m.json") + " && printf '%s\\n' " + quote(record) + " > " + quote(dir + "/s/x/shard.json"))
-    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " >/dev/null 2>&1").status
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " > " + quote(dir + "/agg.json") + " 2>/dev/null").status
 }
 
 fn edit_shard(w: World, run_id: string, k: int, jq_prog: string) {
@@ -1959,12 +1967,35 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "w4" {
         return wf_case(real, "w4", "token permission widened to write", "permissions:\n  contents: read", "permissions:\n  contents: write", 10)
     }
-    if name == "m5" || name == "m8" || name == "m8b" || name == "m8c" {
+    if name == "m5" || name == "i1" || name == "n1" || name == "t1" || name == "m8" || name == "m8b" || name == "m8c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let mut ok = true
         if name == "m5" {
             ok = show("m5", "a shard whose filter matches nothing (zz_no_such_module::) is red", 1, run_shard(real, w.dir, "tests", 0, 1, "--names zz_no_such_module", "", "0", w.dir + "/m5.json", "abc"), "")
             ok = show("m5+", "control: a shard with a real module is green", 0, run_shard(real, w.dir, "tests", 0, 1, "--names a_test", "", "0", w.dir + "/m5p.json", "abc"), "") && ok
+        } else if name == "i1" {
+            // a run with a missing record or a count mismatch is INCOMPLETE (never red or green): the verdict on the tests is unknown
+            let two = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":2},{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":1,\"of\":2}]}"
+            let rec0 = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":2,\"listed_total\":2,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":1,\"failed\":0,\"ignored\":0,\"passed_lines\":1},\"failed_names\":[],\"problems\":[]}"
+            known_agg(real, w.dir, two, rec0, "abc")
+            ok = show("i1", "a missing shard record makes the run incomplete", 0, run("jq -e '.conclusion == \"incomplete\"' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "")
+            let one = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+            let skew = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":1,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":1,\"failed\":0,\"ignored\":0,\"passed_lines\":3},\"failed_names\":[],\"problems\":[]}"
+            known_agg(real, w.dir, one, skew, "abc")
+            ok = show("i1", "passed_lines != ok makes the run incomplete", 0, run("jq -e '.conclusion == \"incomplete\"' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "") && ok
+            let bad = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":1,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":0,\"failed\":1,\"ignored\":0,\"passed_lines\":0},\"failed_names\":[\"a::x\"],\"problems\":[]}"
+            known_agg(real, w.dir, one, bad, "abc")
+            ok = show("i1+", "control: a complete record with a new failure is red, not incomplete", 0, run("jq -e '.conclusion == \"red\"' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "") && ok
+        } else if name == "n1" {
+            // the failure report replays captured output; nested `test X ... ok` / `test result:` lines in it are not this run's results
+            let code = run_shard(real, w.dir, "tests", 0, 1, "--names a_test", "a_test::x", "0", w.dir + "/n1.json", "abc")
+            ok = show("n1", "a failing test with a replayed nested report is still a clean record (shard exits 0; aggregate judges the failure)", 0, code, "")
+            ok = show("n1", "ok equals passed_lines and the nested name is absent", 0, run("jq -e '.ran.ok == .ran.passed_lines and (.executed | index(\"nested::proj_case\") == null) and .ran.failed == 1' " + quote(w.dir + "/n1.json") + " >/dev/null").status, "") && ok
+        } else if name == "t1" {
+            // @target runs a whole cargo test target, ~name is a raw substring filter, a test both reach counts once
+            let code = run_shard(real, w.dir, "tests", 0, 1, "--names @a_test,~b_test,~a_test,%d_test::q", "", "0", w.dir + "/t1.json", "abc")
+            ok = show("t1", "@target plus ~substring runs green", 0, code, run("jq -c .problems " + quote(w.dir + "/t1.json")).out)
+            ok = show("t1", "a_test::x, a_test::y (target and filter, once each), b_test::z and the lib test d_test::q (%); passed_lines equals ok", 0, run("jq -e '(.executed | sort) == [\"a_test::x\",\"a_test::y\",\"b_test::z\",\"d_test::q\"] and .ran.ok == 4 and .ran.passed_lines == 4' " + quote(w.dir + "/t1.json") + " >/dev/null").status, "") && ok
         } else if name == "m8" {
             ok = show("m8", "a mutants shard that tested 0 mutants is red", 1, run_shard(real, w.dir, "mutants", 0, 4, "", "", "0", w.dir + "/m8.json", "abc"), "")
             ok = show("m8+", "control: 5 mutants tested is green", 0, run_shard(real, w.dir, "mutants", 0, 4, "", "", "5", w.dir + "/m8p.json", "abc"), "") && ok
@@ -2102,7 +2133,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
