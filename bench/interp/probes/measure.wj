@@ -162,9 +162,10 @@ fn is_commit_id(s: string) -> bool {
     sh("printf %s " + quote(s) + " | grep -Eq '^[0-9a-f]{9,40}$' && echo yes || echo no") == "yes"
 }
 
-// `wj doctor --json` of `wj` (first on PATH) inside the clone at `src`; it must have looked at that clone.
+// `wj doctor --json` of `wj` (first on PATH) inside the clone at `src`; it must have looked at that clone. Its exit
+// status is ignored: it is 1 for any problem, such as the empty cache used here. No report fails the test below.
 fn doctor(tmp: string, wj: string, src: string) -> string {
-    let report = sh("cd " + quote(src) + " && PATH=" + quote(tmp + "/path") + ":\"$PATH\" XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(tmp + "/path/wj") + " doctor --json")
+    let report = sh("cd " + quote(src) + " && PATH=" + quote(tmp + "/path") + ":\"$PATH\" XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(tmp + "/path/wj") + " doctor --json; true")
     if !report.contains(src) || !report.contains(tmp + "/path/wj") {
         die("record: wj doctor did not compare the binary with the clone:\n${report}")
     }
