@@ -286,6 +286,14 @@ fn main() {
     let mut problems: Vec<string> = Vec::new()
     let mut parsed = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     let mut passed_total = 0
+    if kind == "tests" {
+        // a selector that matches no listed test is a typo or a renamed module: say so, even when another selector ran tests
+        for f in filters {
+            if matching(listed, [f]).len() == 0 {
+                problems.push("selector '" + f + "' matches no listed test")
+            }
+        }
+    }
     if filters.len() == 0 && targets.len() == 0 && steps_file == "" {
         problems.push("empty filter list: this shard owns no modules")
     } else if filters.len() == 0 {
@@ -325,9 +333,11 @@ fn main() {
         for x in parsed.ignored {
             have_ignored.insert(x)
         }
+        let mut tlisted = 0
         match process.run_with_output("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
             Ok(o) => {
                 for x in parse_list(o.stdout) {
+                    tlisted += 1
                     let q = qualify(tg, x)
                     if !have_expected.contains(q) {
                         have_expected.insert(q)
@@ -369,14 +379,29 @@ fn main() {
                 parsed.ignored.push(q)
             }
         }
+        if tlisted == 0 {
+            problems.push("target " + tg + ": --list found no tests (the target does not exist, did not build, or the filter matches nothing)")
+        }
+        if tcode != 0 && tp.failed.len() == 0 {
+            problems.push("target " + tg + ": cargo exited " + tcode.to_string() + " with no failed test (a build or runner failure)")
+        }
         println("target ${tg}: cargo exit ${tcode}, ok ${tp.ok.len()} failed ${tp.failed.len()}")
     }
     if steps_file != "" {
-        for raw in strings.split_lines(fs.read_to_string(steps_file) ?? "") {
+        let steps_text = match fs.read_to_string(steps_file) {
+            Ok(t) => t,
+            Err(_) => {
+                problems.push("steps file " + steps_file + " is missing or unreadable")
+                ""
+            },
+        }
+        let mut step_lines = 0
+        for raw in strings.split_lines(steps_text) {
             let line = strings.trim(raw)
             if line.len() == 0 || line.starts_with("#") {
                 continue
             }
+            step_lines += 1
             let bar = line.find("|").unwrap_or(0)
             if bar == 0 {
                 problems.push("bad step line: " + line)
@@ -422,6 +447,9 @@ fn main() {
                 parsed.failed.push(name)
             }
             println("step ${label}: exit ${scode}, tests ok ${sp.ok.len()} failed ${sp.failed.len()}")
+        }
+        if step_lines == 0 {
+            problems.push("steps file " + steps_file + " holds no step")
         }
     }
     if parsed.ok.len() + parsed.failed.len() == 0 {
