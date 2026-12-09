@@ -1412,7 +1412,7 @@ mod tests {
 
     /// P3.590c: stale engine metadata may record `emitted_rust_ref_params[i]=true`
     /// + Borrowed for a WJ `string` that codegen emits as owned `String` (product
-    /// `BuildFingerprint::validate`). Call sites must still move, not `&source_dir`.
+    ///   `BuildFingerprint::validate`). Call sites must still move, not `&source_dir`.
     #[test]
     fn stale_metadata_emitted_ref_must_not_borrow_owned_string_formal() {
         let sig = FunctionSignature {

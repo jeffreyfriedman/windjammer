@@ -8,8 +8,8 @@
 //! - the build runs at the lowest priority (`nice -n 19`), detached, with no terminal I/O, and offline
 //!   (`CARGO_NET_OFFLINE`), so it never fetches;
 //! - a project with Rust crate dependencies is not built speculatively (their build scripts would run).
-//! Compiling runs none of the program's code and needs no grant. The verdict surfaces as the footer of the next
-//! interpreted run (`wj: note: the compiled build of this exact program failed ...`).
+//!   Compiling runs none of the program's code and needs no grant. The verdict surfaces as the footer of the next
+//!   interpreted run (`wj: note: the compiled build of this exact program failed ...`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

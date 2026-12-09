@@ -671,7 +671,6 @@ impl CodeGenerator<'_> {
     }
 
     #[allow(clippy::only_used_in_recursion)]
-    #[allow(clippy::only_used_in_recursion)]
     fn is_partial_eq_type(&self, ty: &Type) -> bool {
         match ty {
             Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String => true,
