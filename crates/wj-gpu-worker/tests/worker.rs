@@ -534,7 +534,7 @@ fn win_known_folder_not_env() {
         }
         let out = c.output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.lines().find_map(|l| l.strip_prefix("ROOT=")).unwrap_or_else(|| panic!("no ROOT line: {text}")).to_string()
+        text.lines().find_map(|l| l.find("ROOT=").map(|i| &l[i + "ROOT=".len()..])).unwrap_or_else(|| panic!("no ROOT line: {text}")).to_string()
     };
     let plain = ask(&[]);
     let moved = ask(&[("USERPROFILE", bogus.as_path()), ("LOCALAPPDATA", bogus.as_path()), ("APPDATA", bogus.as_path()), ("HOME", bogus.as_path())]);
