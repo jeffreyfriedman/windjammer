@@ -2181,8 +2181,8 @@ impl<'ast> CodeGenerator<'ast> {
     ///  - `inferred_borrowed_params` (analyzer ownership inference)
     ///  - `str_ref_optimized_params` (Phase 2 string→&str optimization)
     ///  - explicit `Reference`/`MutableReference`/`Custom("str")` AST types
-    /// Strip a leading `&ident` when `ident` already emits as a Rust shared-ref binding.
-    /// Prevents `map.get(&key)` → `&&str` for `key: &str` (Call(FieldAccess) and MethodCall).
+    ///    Strip a leading `&ident` when `ident` already emits as a Rust shared-ref binding.
+    ///    Prevents `map.get(&key)` → `&&str` for `key: &str` (Call(FieldAccess) and MethodCall).
     pub(crate) fn strip_stale_amp_on_already_ref_arg(
         &self,
         arg_expr: &Expression<'_>,

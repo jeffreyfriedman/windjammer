@@ -6552,15 +6552,12 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } => true,
             Expression::Binary {
-                op, left, right, ..
-            } if matches!(
-                op,
-                crate::parser::BinaryOp::Add
+                op: crate::parser::BinaryOp::Add
                     | crate::parser::BinaryOp::Sub
                     | crate::parser::BinaryOp::Mul
                     | crate::parser::BinaryOp::Div
-                    | crate::parser::BinaryOp::Mod
-            ) =>
+                    | crate::parser::BinaryOp::Mod, left, right, ..
+            } =>
             {
                 self.expression_emits_as_wj_int_width(left)
                     || self.expression_emits_as_wj_int_width(right)
