@@ -75,6 +75,8 @@ struct Shares {
     switches: JitSwitches,
     /// The fast-path counters of the tests run so far (printed once with `--jit-debug`).
     fast: std::cell::RefCell<super::engine::FastHits>,
+    /// `wj test --interpret --timeout`: the running test, watched by the timeout thread.
+    watch: Option<super::test_watchdog::Tracker>,
 }
 use super::engine::Interpreter;
 use super::error::{ErrorKind, RuntimeError};
@@ -572,10 +574,23 @@ pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<Tes
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
 pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
+    run_specs_watched(specs, sim, crates, switches, None)
+}
+
+/// `run_specs_with`, with `timeout`: a test still running after it stops the run, naming the test and its file
+/// (`test_watchdog.rs`).
+pub fn run_specs_watched(
+    specs: Vec<TestSpec>,
+    sim: Option<SimRun>,
+    crates: Option<super::crate_host::CrateHost>,
+    switches: JitSwitches,
+    timeout: Option<std::time::Duration>,
+) -> Vec<TestResult> {
+    let watchdog = timeout.map(super::test_watchdog::Watchdog::start);
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches);
+    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watchdog.as_ref().map(|w| w.tracker()));
     if debug {
         eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
@@ -603,7 +618,7 @@ pub fn run_specs_shared_with(
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
 ) -> Vec<TestResult> {
-    run_specs_core(specs, sim, crates, width, parse, JitSwitches::default()).0
+    run_specs_core(specs, sim, crates, width, parse, JitSwitches::default(), None).0
 }
 
 /// The one test loop: every test of `specs` in its own interpreter with `switches` applied; the results and the
@@ -615,8 +630,9 @@ fn run_specs_core(
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
     switches: JitSwitches,
+    watch: Option<super::test_watchdog::Tracker>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default() };
+    let shares = Shares { width, parse, switches, fast: Default::default(), watch };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -663,6 +679,9 @@ fn run_one_test(
     crates: Option<&std::rc::Rc<super::crate_host::CrateHost>>,
     share: &Shares,
 ) -> TestResult {
+    if let Some(w) = &share.watch {
+        w.begin(&spec.file, &spec.display_name);
+    }
     let spec = spec.clone();
     let mut it = Interpreter::new_capturing();
     it.width_share = share.width.clone();
@@ -706,6 +725,9 @@ fn run_one_test(
         }
         Err(e) => Err(e),
     };
+    if let Some(w) = &share.watch {
+        w.end();
+    }
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
         Ok(()) => (true, String::new()),
