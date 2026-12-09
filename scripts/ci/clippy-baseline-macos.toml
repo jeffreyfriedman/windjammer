@@ -1,4 +1,4 @@
-# Clippy diagnostics per lint (unique lint/file/line/column) under: cargo clippy --all-targets -- -D warnings
+# Clippy diagnostics per lint (unique lint/file/line/column) on macos under: cargo clippy --all-targets -- -D warnings
 # Numbers only go down. Update with scripts/ci/clippy-ratchet.sh --update (shrink only).
 "clippy::assertions_on_constants" = 2
 "clippy::blocks_in_conditions" = 1
