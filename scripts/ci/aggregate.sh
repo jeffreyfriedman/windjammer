@@ -58,7 +58,7 @@ jq -n --slurpfile m "$matrix" --slurpfile s "$tmp/shards.json" --slurpfile k "$t
   | ($shards | map((.executed // [])) | add // [] | unique) as $executed
   | (($known - $failed) | map(select(. as $t | $executed | index($t) != null))) as $fixed
   | { tested_sha: $sha,
-      conclusion: (if ($problems | length) > 0 or ($new | length) > 0 then "red" else "green" end),
+      conclusion: (if ($problems | length) > 0 then "incomplete" elif ($new | length) > 0 then "red" else "green" end),
       per_os: ($shards | group_by(.os) | map({key: .[0].os, value: {
           listed: (map(.listed_total // 0) | max), shards: length,
           ok: (map(.ran.ok // 0) | add), failed: (map(.ran.failed // 0) | add), ignored: (map(.ran.ignored // 0) | add),
