@@ -1,7 +1,7 @@
 // Conformance Test: std::http error kinds
 //
 // SEMANTIC CONTRACT (std/http.wj):
-// - HttpError is Timeout | Cancelled | Connect(why) | Status(code) | Other(why)
+// - HttpError is Timeout | Canceled | Connect(why) | Status(code) | Other(why)
 // - its text is the same in the interpreter and in compiled programs
 // - Timeout, Connect and the statuses 429, 502, 503, 504 are retryable; the others are not
 //
@@ -10,7 +10,7 @@
 // [http_connect] connection failed: refused retry=true
 // [http_status] HTTP status 404 retry=false
 // [http_busy] HTTP status 503 retry=true
-// [http_cancelled] request cancelled retry=false
+// [http_canceled] request canceled retry=false
 // [http_match] status 503
 // [http_all] PASSED
 
@@ -34,8 +34,8 @@ fn main() {
     let busy: u16 = 503
     let b = http::HttpError::Status(busy)
     println("[http_busy] ${b} retry=${b.is_retryable()}")
-    let x = http::HttpError::Cancelled
-    println("[http_cancelled] ${x} retry=${x.is_retryable()}")
+    let x = http::HttpError::Canceled
+    println("[http_canceled] ${x} retry=${x.is_retryable()}")
     println("[http_match] ${describe(http::HttpError::Status(code + 99))}")
     println("[http_all] PASSED")
 }

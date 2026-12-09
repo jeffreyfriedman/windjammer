@@ -103,7 +103,7 @@ struct ReqOpts {
 #[derive(Debug)]
 pub enum HttpErr {
     Timeout,
-    Cancelled,
+    Canceled,
     Connect(String),
     Status(u16),
     Other(String),
@@ -125,13 +125,13 @@ impl From<&str> for HttpErr {
 const RETRYABLE_STATUS: [i128; 4] = [429, 502, 503, 504];
 
 /// The variants of `HttpError`, in declaration order (index = the `idx` of the enum value).
-const HTTP_ERROR_VARIANTS: [&str; 5] = ["Timeout", "Cancelled", "Connect", "Status", "Other"];
+const HTTP_ERROR_VARIANTS: [&str; 5] = ["Timeout", "Canceled", "Connect", "Status", "Other"];
 
 impl HttpErr {
     fn to_value(&self) -> Value {
         let (idx, payload) = match self {
             HttpErr::Timeout => (0, Payload::Unit),
-            HttpErr::Cancelled => (1, Payload::Unit),
+            HttpErr::Canceled => (1, Payload::Unit),
             HttpErr::Connect(why) => (2, Payload::Tuple(vec![Value::str(why.clone())])),
             HttpErr::Status(code) => (3, Payload::Tuple(vec![Value::Int(*code as i128, IntTy::U16)])),
             HttpErr::Other(why) => (4, Payload::Tuple(vec![Value::str(why.clone())])),
@@ -157,7 +157,7 @@ pub(crate) fn http_error_display(e: &EnumVal) -> Option<String> {
     .unwrap_or_default();
     Some(match &*e.variant {
         "Timeout" => "timed out".to_string(),
-        "Cancelled" => "request cancelled".to_string(),
+        "Canceled" => "request canceled".to_string(),
         "Connect" => format!("connection failed: {}", text(&e.payload)),
         "Status" => format!("HTTP status {}", text(&e.payload)),
         _ => text(&e.payload),
@@ -351,7 +351,7 @@ pub fn register(r: &mut Registry) {
     r.type_name("ClientRequest");
     r.type_name("HttpError");
     r.add_const("HttpError::Timeout".to_string(), HttpErr::Timeout.to_value());
-    r.add_const("HttpError::Cancelled".to_string(), HttpErr::Cancelled.to_value());
+    r.add_const("HttpError::Canceled".to_string(), HttpErr::Canceled.to_value());
     r.func("HttpError::Connect", |_, a| Ok(HttpErr::Connect(arg_str(&a, 0, "Connect")?.to_string()).to_value()));
     r.func("HttpError::Status", |_, a| {
         let code = arg_int(&a, 0, "Status")?;

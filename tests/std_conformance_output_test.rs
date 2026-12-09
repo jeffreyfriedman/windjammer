@@ -1,6 +1,6 @@
 //! The std conformance cases say what they print (`// EXPECTED OUTPUT:` in the header). This gate runs each
 //! one on both engines, the interpreter and a compiled build, and compares stdout line for line, so a std
-//! behaviour that drifts (a flipped `is_retryable`, a dropped port, a changed fallback type) is red here.
+//! behavior that drifts (a flipped `is_retryable`, a dropped port, a changed fallback type) is red here.
 //!
 //! The process case starts children, so capabilities are off for these runs (`WJ_CAPS=off`).
 
@@ -46,6 +46,12 @@ fn run_file(engine: &str, file: &Path) -> (Vec<String>, String) {
 fn check_case(engine: &str, name: &str) {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/stdlib").join(format!("{name}.wj"));
     let want = expected(&std::fs::read_to_string(&file).unwrap());
+    // The process case runs `pwd` and `sh`: without /bin/sh (Windows) it prints one SKIPPED line and stops.
+    let want = if name == "std_process_cwd_and_status" && cfg!(windows) {
+        vec!["[process_all] SKIPPED no /bin/sh (not unix)".to_string()]
+    } else {
+        want
+    };
     assert!(!want.is_empty(), "{name}: no EXPECTED OUTPUT block");
     let (got, err) = run_file(engine, &file);
     assert_eq!(got, want, "{name} on {engine}\nstderr: {err}");

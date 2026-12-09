@@ -23,7 +23,7 @@ repository, ranks them, records the ports, and lists what each port taught us.
 
 ## How a port is verified
 
-A port is behaviourally identical when it prints the same bytes, exits with the same status and leaves the same files as the
+A port is behaviorally identical when it prints the same bytes, exits with the same status and leaves the same files as the
 original on the same inputs. `scripts/wj/port_gates.wj` checks exactly that:
 
 * every case lives in `tests/py_ports/<port>/<case>/`: a command line for the port (`cmd`), a command line for the original

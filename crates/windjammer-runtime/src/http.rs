@@ -108,8 +108,8 @@ impl From<axum::http::Method> for HttpMethod {
 pub enum HttpError {
     /// The request took longer than its timeout
     Timeout,
-    /// The request was cancelled before it finished
-    Cancelled,
+    /// The request was canceled before it finished
+    Canceled,
     /// The connection could not be made (DNS, refused, unreachable); the text says why
     Connect(String),
     /// The server answered with a non-2xx status (from `Response::error_for_status`)
@@ -120,13 +120,13 @@ pub enum HttpError {
 
 impl HttpError {
     /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or
-    /// briefly away (status 429, 502, 503 or 504, the usual convention). A cancelled request was stopped on
+    /// briefly away (status 429, 502, 503 or 504, the usual convention). A canceled request was stopped on
     /// purpose, and other statuses (404, 500, ...) answer the same way again, so they are not retried.
     pub fn is_retryable(&self) -> bool {
         match self {
             HttpError::Timeout | HttpError::Connect(_) => true,
             HttpError::Status(code) => matches!(code, 429 | 502 | 503 | 504),
-            HttpError::Cancelled | HttpError::Other(_) => false,
+            HttpError::Canceled | HttpError::Other(_) => false,
         }
     }
 }
@@ -135,7 +135,7 @@ impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             HttpError::Timeout => write!(f, "timed out"),
-            HttpError::Cancelled => write!(f, "request cancelled"),
+            HttpError::Canceled => write!(f, "request canceled"),
             HttpError::Connect(why) => write!(f, "connection failed: {why}"),
             HttpError::Status(code) => write!(f, "HTTP status {code}"),
             HttpError::Other(why) => write!(f, "{why}"),
@@ -150,14 +150,14 @@ impl From<reqwest::Error> for HttpError {
         if e.is_timeout() {
             return HttpError::Timeout;
         }
-        // reqwest exposes no typed predicate for a cancelled request (`is_timeout`, `is_connect`, `is_status`,
+        // reqwest exposes no typed predicate for a canceled request (`is_timeout`, `is_connect`, `is_status`,
         // `is_body`, `is_decode`, `is_redirect`, `is_builder` and `is_request` are all there is), and hyper's
         // `Error::is_canceled` sits behind a type reqwest does not re-export. The one place the cancellation is
         // recorded is hyper's message ("operation was canceled") in the source chain, so that is what we read.
         let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&e);
         while let Some(err) = source {
             if err.to_string().contains("canceled") {
-                return HttpError::Cancelled;
+                return HttpError::Canceled;
             }
             source = err.source();
         }
@@ -999,7 +999,7 @@ mod tests {
         for code in [400, 401, 404, 500, 501] {
             assert!(!HttpError::Status(code).is_retryable(), "{code}");
         }
-        assert!(!HttpError::Cancelled.is_retryable());
+        assert!(!HttpError::Canceled.is_retryable());
         assert!(!HttpError::Other("bad".into()).is_retryable());
     }
 
@@ -1015,7 +1015,7 @@ mod tests {
     #[test]
     fn http_error_text_is_the_contract_both_engines_share() {
         assert_eq!(HttpError::Timeout.to_string(), "timed out");
-        assert_eq!(HttpError::Cancelled.to_string(), "request cancelled");
+        assert_eq!(HttpError::Canceled.to_string(), "request canceled");
         assert_eq!(HttpError::Connect("refused".into()).to_string(), "connection failed: refused");
         assert_eq!(HttpError::Status(404).to_string(), "HTTP status 404");
         assert_eq!(HttpError::Other("boom".into()).to_string(), "boom");

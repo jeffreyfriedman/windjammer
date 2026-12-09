@@ -57,8 +57,8 @@ impl HttpMethod {
 pub enum HttpError {
     /// The request took longer than its timeout
     Timeout,
-    /// The request was cancelled before it finished
-    Cancelled,
+    /// The request was canceled before it finished
+    Canceled,
     /// The connection could not be made (DNS, refused, unreachable); the text says why
     Connect(string),
     /// The server answered with a non-2xx status (from `Response::error_for_status`)
@@ -69,7 +69,7 @@ pub enum HttpError {
 
 impl HttpError {
     /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or briefly
-    /// away (status 429, 502, 503 or 504, the usual convention). A cancelled request was stopped on purpose,
+    /// away (status 429, 502, 503 or 504, the usual convention). A canceled request was stopped on purpose,
     /// and other statuses (404, 500, ...) answer the same way again, so they are not retried.
     pub fn is_retryable(self) -> bool {
         match self {
