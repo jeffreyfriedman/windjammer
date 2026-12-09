@@ -426,7 +426,7 @@ fn indexed_vec_string_element_goes_into_a_string_map() {
     typechecks(include_str!("../docs/drift/pilot6-repros/map_insert_indexed_vec_string.wj"));
 }
 
-/// `let names: Vec<string> = keyed.map(|p| p.1)`: the annotation materialises the adapter.
+/// `let names: Vec<string> = keyed.map(|p| p.1)`: the annotation materializes the adapter.
 #[test]
 fn adapter_result_bound_to_a_list_annotation_is_collected() {
     typechecks(include_str!("../docs/drift/pilot6-repros/adapter_into_vec_annotation.wj"));

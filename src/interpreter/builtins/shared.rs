@@ -2,7 +2,7 @@
 //!
 //! `Rc` is a shared slot; strong/weak counts are answered by reachability (`heap.rs`), so they
 //! follow variables going out of scope and `drop(x)`. Borrow-state panics (`already borrowed`) and
-//! mutex poisoning are not modelled: `borrow_mut()`/`lock()` always succeed.
+//! mutex poisoning are not modeled: `borrow_mut()`/`lock()` always succeed.
 
 use super::*;
 use crate::interpreter::locks::{CellState, GuardToken};

@@ -1,4 +1,4 @@
-//! Normalisation of parser `use` items into one [`UseDecl`] per bound name.
+//! Normalization of parser `use` items into one [`UseDecl`] per bound name.
 
 use crate::source_map::Location;
 
@@ -19,7 +19,7 @@ pub struct UseDecl {
     pub location: Option<Location>,
 }
 
-/// Expand a parser `use` (`path`, `alias`) into normalised declarations.
+/// Expand a parser `use` (`path`, `alias`) into normalized declarations.
 pub fn expand_use(
     path: &[String],
     alias: &Option<String>,
@@ -119,7 +119,7 @@ fn normalize_relative(path: &[String]) -> Vec<String> {
 ///
 /// `aliases` maps a bound name to the written `use` target (`low` -> `crate::lowlevel`). The first
 /// segment of `callee` is expanded through it, relative prefixes (`./`, `../`, `self`, `super`,
-/// `crate`) are normalised like [`expand_use`], and the leading `crate`/`self`/`super` segments are
+/// `crate`) are normalized like [`expand_use`], and the leading `crate`/`self`/`super` segments are
 /// dropped: `low::make` -> `lowlevel::make`, `super::super::lowlevel::make` -> `lowlevel::make`.
 /// This is the one place codegen asks whether a qualified callee is a same-crate definition.
 pub fn same_crate_callee_key(

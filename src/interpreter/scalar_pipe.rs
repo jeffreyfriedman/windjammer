@@ -7,7 +7,7 @@
 use super::engine::Interpreter;
 use super::eval_expr::lead_loc;
 use super::int::IntTy;
-use super::iter::{Iter, IterSrc, MATERIALISE_LIMIT};
+use super::iter::{Iter, IterSrc, MATERIALIZE_LIMIT};
 use super::value::{Callable, Value};
 use super::vecbody::{Packed, VecBody};
 use crate::parser::{BinaryOp, Expression, Literal, UnaryOp};
@@ -436,7 +436,7 @@ fn plan<'a>(it: &mut Interpreter, s: &'a Iter) -> Option<Plan<'a>> {
         }
         _ => return None,
     };
-    if wide(xt) || count > MATERIALISE_LIMIT {
+    if wide(xt) || count > MATERIALIZE_LIMIT {
         return None;
     }
     // stages, source first

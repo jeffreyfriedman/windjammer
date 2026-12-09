@@ -89,7 +89,7 @@ pub fn signed(x: f64, decimals: int) -> string {
     "+" + body
 }
 
-/// A GitHub-flavoured markdown table: `| a | b |`, then `|---|---:|` (right-aligned columns end in `:`).
+/// A GitHub-flavored markdown table: `| a | b |`, then `|---|---:|` (right-aligned columns end in `:`).
 pub fn markdown(t: Table) -> string {
     let mut lines = Vec::new()
     lines.push("| " + t.headers.join(" | ") + " |")

@@ -4,7 +4,7 @@ Scope: `src/optimizer/` rewrites the Rust text emitted by the code generator.
 A pass is ON by default only if this file states sound preconditions, names where
 each fact comes from, and the test-suite contains a mutant of the pass that it
 catches (`tests/optimizer_mutation_test.rs`). Everything here is about preserving
-observable behaviour (stdout, exit status, panics) of the emitted program.
+observable behavior (stdout, exit status, panics) of the emitted program.
 
 Common machinery
 - Parsing: `syn::parse_file`; unparsable input, or a file declaring `macro_rules!`
@@ -167,7 +167,7 @@ Mutants caught (tests/optimizer_bounded_counter_test.rs, each turns a program th
   `auto_clone` analysis is the right place; we do not duplicate it.
 - `to_string()`-of-literal avoidance: depends on callee parameter types, which are
   unknown to a text pass; belongs in codegen with the signature registry.
-- Index loops -> iterators: changes bounds-check behaviour under panics and
+- Index loops -> iterators: changes bounds-check behavior under panics and
   aliasing; no benefit measured (LLVM already removes the checks in the kernels).
 - SIMD, escape analysis, string interning, AST loop invariants (retired phases 11-15):
   see ASSESSMENT.md.

@@ -277,7 +277,7 @@ fn main() {
     // Mutual recursion: both functions only compare their string param, so
     // ideally both converge to &str.  The current multi-pass analysis keeps
     // them as String because each callee's registry entry still shows
-    // String when the other is first analysed.  Both forms compile; accept
+    // String when the other is first analyzed.  Both forms compile; accept
     // either until convergence for circular deps is implemented.
     let foo_optimized = generated.contains("fn foo(x: &str)")
         || generated.contains("fn foo(x: &String)")
