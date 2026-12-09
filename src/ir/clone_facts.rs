@@ -252,7 +252,7 @@ fn element_stmts(body: &[&Statement<'_>], value_tail: bool, pick: Pick, out: &mu
         let is_tail = value_tail && i + 1 == body.len();
         let stmt = *s as *const Statement<'_> as *const () as usize;
         match s {
-            // A `let` initialiser is not included: the binding may borrow the element
+            // A `let` initializer is not included: the binding may borrow the element
             // (`let node = &nodes[0]` when it is only read), which the local's ownership decides.
             Statement::Let { value, .. } => nested_values(value, stmt, pick, out),
             Statement::Assignment { value, .. } => element_value(value, stmt, pick, out),
@@ -328,7 +328,7 @@ mod tests {
         let src = "struct Row { a: string }\nfn f(v: Vec<string>) -> Row {\n let x = v[0]\n take(v[1])\n let n = v[2].len()\n Row { a: v[3] }\n}\nfn take(s: string) {}\n";
         let d = decl_of(src, "f");
         let reads = owned_element_reads(&d.body, true);
-        assert_eq!(reads.len(), 1, "the struct field `v[3]`; not a let initialiser, an argument or a receiver");
+        assert_eq!(reads.len(), 1, "the struct field `v[3]`; not a let initializer, an argument or a receiver");
         assert!(reads.values().all(|r| r == "v"));
     }
 

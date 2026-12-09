@@ -127,7 +127,7 @@ scripts/wj-fix-surface.sh --check path/to/repo  # verify (exit 1 if anything is 
 ```
 
 The script uses `$WJ`, else `wj` from `PATH`, else builds this checkout. Run your tests before and
-after; the rewrite is behaviour preserving (differential tests in
+after; the rewrite is behavior preserving (differential tests in
 `tests/surface_syntax_phase1_test.rs` compile and run programs before/after and compare output).
 Markdown code fences tagged `windjammer`/`wj` are migrated too with `wj fix --docs <dir>`.
 

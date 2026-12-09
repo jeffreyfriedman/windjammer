@@ -143,7 +143,7 @@ Output:
 
 ## List literal
 
-**SPEC-INTR-007** `[a, b, c]` is the list literal (growable `Vec` in `let` and field initialisers), `[]` is the empty list (element type from use) and `[x; n]` repeats `x` `n` times.
+**SPEC-INTR-007** `[a, b, c]` is the list literal (growable `Vec` in `let` and field initializers), `[]` is the empty list (element type from use) and `[x; n]` repeats `x` `n` times.
 
 <!-- example: tests/spec/intrinsics/SPEC-INTR-007.wj -->
 ```windjammer

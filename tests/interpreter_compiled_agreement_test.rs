@@ -1,5 +1,5 @@
 //! Programs the compiled build rejects or fails must not pass interpreted (the compiled program is the oracle,
-//! ADR-0038 ladder 2). Each case is a reduced repro from ecosystem work; the expected behaviour is the compiled one.
+//! ADR-0038 ladder 2). Each case is a reduced repro from ecosystem work; the expected behavior is the compiled one.
 
 #[path = "common/scratch.rs"]
 mod scratch;

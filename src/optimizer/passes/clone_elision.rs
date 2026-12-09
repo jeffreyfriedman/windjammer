@@ -1,5 +1,5 @@
 //! temp_clone and copy_clone: remove `.clone()` whose removal cannot change
-//! behaviour (see docs/optimization/PASSES.md, P1 and P2).
+//! behavior (see docs/optimization/PASSES.md, P1 and P2).
 
 use super::Ctx;
 use crate::optimizer::edit::Edit;

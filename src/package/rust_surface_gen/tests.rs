@@ -131,7 +131,7 @@ fn every_public_function_is_declared_or_skipped_with_a_reason() {
 }
 
 #[test]
-fn enabled_features_are_honoured() {
+fn enabled_features_are_honored() {
     let g = generated(&["extra"]);
     assert_eq!(sig(&g, "extra"), "() -> bool");
 }

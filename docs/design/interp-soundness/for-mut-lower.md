@@ -43,7 +43,7 @@ the whole copy back unless the body failed. The accepted body:
 3. **Reads what it wrote.** A read of `p.f` after `p.f` was assigned sees the new value in both forms (the copy in one,
    the element in the other).
 4. **Never exits early.** No `break`, `continue` or `return`; so every turn runs the whole body and then the step. The
-   label is kept on the `while`, so a labelled `continue` from an inner loop would still find it (none is accepted).
+   label is kept on the `while`, so a labeled `continue` from an inner loop would still find it (none is accepted).
 5. **Reads the length once.** As the write-back loop does; the body cannot change the length anyway.
 6. **Writes through shared storage the same way.** `v[#i].a.f = x` is stored by the walker's `assign_to_place`, which
    copies on write through every shared `Rc` on the path, as `Place::write` does for the whole element. Elements built

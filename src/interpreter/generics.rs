@@ -35,7 +35,7 @@ pub(crate) fn value_type(v: &Value) -> Option<Type> {
     })
 }
 
-/// `(base name, type arguments)` of a type, normalising the parser's several spellings.
+/// `(base name, type arguments)` of a type, normalizing the parser's several spellings.
 fn shape(t: &Type) -> Option<(String, Vec<&Type>)> {
     Some(match t {
         Type::Reference(i) | Type::MutableReference(i) => return shape(i),

@@ -5,7 +5,7 @@ status: proposal
 
 > **Proposal: not implemented.** The design for stage 2b step 4; `async fn` and `@async` still parse today.
 
-Functions are not coloured: the caller decides how a call runs (`f()`, `async f()`, `spawn f()`). This note is the
+Functions are not colored: the caller decides how a call runs (`f()`, `async f()`, `spawn f()`). This note is the
 design for deleting `async fn`, `@async` and `.await` on plain calls, with the bridge that keeps the standard library's
 HTTP client and server (the only users of tokio today) working, and the exact code the compiler generates.
 
@@ -28,7 +28,7 @@ runtime's `net`/`db` feature groups, compiled only for programs that use `std::h
 ## The bridge: blocking calls, with overlap from the task surface
 
 Every runtime entry point is blocking (`fn get(url: &str) -> Result<Response, String>`). Overlap comes from the call
-site, not from the callee's colour:
+site, not from the callee's color:
 
 | Source | Meaning | Compiled (Rust) |
 |---|---|---|

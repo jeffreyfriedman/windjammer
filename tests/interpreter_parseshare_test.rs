@@ -195,9 +195,9 @@ fn results_do_not_depend_on_the_order_of_the_tests() {
 }
 
 #[test]
-fn a_failing_test_does_not_affect_its_neighbours() {
+fn a_failing_test_does_not_affect_its_neighbors() {
     let bad = "use crate::{apply, adder}\n\nfn test_a_wrong() {\n    assert_eq(apply(adder(1), 1), 99)\n}\n\nfn test_b_right() {\n    assert_eq(apply(adder(1), 1), 2)\n}\n\nfn test_c_wrong() {\n    assert_eq(apply(adder(2), 1), 99)\n}\n\nfn test_d_right() {\n    assert_eq(apply(adder(2), 1), 3)\n}\n";
-    let dir = project("neighbours", &[("a_test.wj", bad.to_string())]);
+    let dir = project("neighbors", &[("a_test.wj", bad.to_string())]);
     let shared = run(&dir, Some(Arc::new(ParseShare::verifying())));
     let passed: Vec<_> = shared.iter().filter(|r| r.1).map(|r| r.0.clone()).collect();
     assert_eq!(passed.len(), 2, "{shared:?}");

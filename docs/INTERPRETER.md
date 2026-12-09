@@ -21,7 +21,7 @@ the compiled path with one line on stderr (`wj: running compiled (cargo): ...`).
 | `wj run --watch` | Re-run on every change to `.wj`, `.rs`, `wj.toml`, `wj.lock` under the project (restarts long-running programs). |
 | `wj run --hot` | Preview: keep the program running and swap in edited function bodies (state survives; ADR-0024). |
 | `wj test --interpret [PATH] [--filter S] [--list] [--watch]` | Run exactly the tests `wj test` discovers (shared discovery: `@test`, `@test_cases`, `test_*` at top level, in inline `mod`s and receiver-less `impl` functions, in any `.wj` file). cargo-test-like report, exit 1 on failure. |
-| `wj run --sched-seed N` | Run threads/tasks with schedule seed N (0 = FIFO run-to-block; other seeds reproducibly explore interleavings at every synchronisation point). |
+| `wj run --sched-seed N` | Run threads/tasks with schedule seed N (0 = FIFO run-to-block; other seeds reproducibly explore interleavings at every synchronization point). |
 | `wj run --deterministic-time` | No real clock: time starts at a fixed instant and only `sleep` moves it; the global RNG is seeded. |
 | `wj run --mock-http FILE` / `--allow-network` | Answer `std::http` client and server calls from canned responses (no network capability needed) / allow network access, plain `http://` (default: denied with exit status 126). |
 | `wj run --sandbox` / `--allow EFFECT[=RESOURCE]` / `--caps enforce\|warn\|off` | Capabilities (ADR-0021): with no `[capabilities]` in `wj.toml` a run may use files inside the project directory, time, random and console, and nothing else (tests and the REPL also get a private scratch directory at `env::temp_dir()`); a denied call stops with exit status 126 and a message that contains the `--allow` flag and the `[capabilities]` block to add. Writing `wj.toml` or a `.wj` source needs a grant that says so: the exact path, or a pattern whose last segment ends in the file's own suffix (`fs.write = ["./gen/*.wj"]`, `["./tmp/**/wj.toml"]`); `./**` alone never reaches them. `WJ_CAPS=warn` (run, warn once) and `WJ_CAPS=off` are explicit opt-outs. |
@@ -227,7 +227,7 @@ Other unimplemented built-ins (for example std modules such as `http`, `json`, `
 `interpreter/intrinsics.rs` evaluates `print/println/eprint/eprintln` (and `stdout.*`/`stderr.*` sugar, lowered by the parser),
 `panic/todo/unreachable`, `assert/assert_eq/assert_ne`, `debug(x)`, `format` and the list literal, for both the plain call and the
 deprecated `name!(..)` macro spelling (same code path; `dbg!` is `debug`, `unimplemented!`/`debug_assert*!` map onto it). A user
-function, import or local variable with an intrinsic's name shadows it. Behaviour mirrors compiled Rust: stdout and stderr stay
+function, import or local variable with an intrinsic's name shadows it. Behavior mirrors compiled Rust: stdout and stderr stay
 separate; panics exit 101 with Rust's text (`assertion failed: <cond>`, ``assertion `left == right` failed: <msg>\n  left: ..\n right: ..``,
 `not yet implemented: <msg>`, `internal error: entered unreachable code: <msg>`); `debug(x)` writes `[file:line:col] <expr> = <{:#?} value>`
 to stderr and returns `x`; a single message argument is printed verbatim (`println("{x}")` prints braces), several arguments are the
@@ -249,7 +249,7 @@ rejected; an oracle for seed A must not accept the output of seed B; and source 
 must be killed (>= 80%) by the oracle comparison. The conventions (`// seeds:`, `// expect:`, `// exit:`, `.vectors/<seed>.out`)
 match the cross-backend conformance corpus, so these programs can be added to it unchanged. The `intrinsic_*` programs cover
 interpolation specs, list literals, pipe/closure-in-call-position, stream separation with `debug`, and a failing `assert_eq`
-(exit 101). `intrinsic_stderr_and_exit_match_compiled_rust` additionally compares stderr (locations and the backtrace footer normalised)
+(exit 101). `intrinsic_stderr_and_exit_match_compiled_rust` additionally compares stderr (locations and the backtrace footer normalized)
 for every panic/assert/todo/unreachable/debug/eprintln form against compiled Rust; its self-test checks that a message sent to the wrong
 stream or with wrong text is detected.
 
@@ -273,7 +273,7 @@ Findings from running the same programs through the compiled path (compiler bugs
   `Task.wait()`/`.await`, `std::sync::channel()` with `send`/`recv` methods). One OS thread per task, but a baton runs
   exactly one at a time: a run is a pure function of the program and `--sched-seed`. `sleep`/timeouts use a virtual clock
   (no real waiting); a state where every task is blocked and none waits on time is reported as a deadlock. Properly
-  synchronised programs print the same output under every seed (tested over 10 seeds); a check-then-act race across two lock
+  synchronized programs print the same output under every seed (tested over 10 seeds); a check-then-act race across two lock
   acquisitions shows both outcomes across seeds (tested).
 - **Ownership and memory** (`heap.rs`, `moves.rs`, `locks.rs`, `builtins/shared.rs`): `impl Drop` at scope exit, on reassignment,
   `drop(x)` (forced: the object dies even if an auto-borrowed alias remains), discarded temporaries, `let _ =`, and for elements a

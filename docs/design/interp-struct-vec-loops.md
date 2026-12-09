@@ -31,7 +31,7 @@ struct has only `f64` fields, a step loop that calls `advance(bodies, dt)`, and 
 4. **Represent struct-of-scalar vectors as packed rows**, decided by the struct's declaration. Elements of a packed
    body have no `Rc` of their own, so the sharing hazard that ruled out the row cache cannot exist for them, and
    building a view costs O(1).
-5. **Inline the callee last.** Inlining reuses the native call's frame builder as its deopt materialiser, so the
+5. **Inline the callee last.** Inlining reuses the native call's frame builder as its deopt materializer, so the
    callee-frame protocol that blocked P3 is built and tested first in a setting with no speculation.
 
 ## 2. Evidence
@@ -77,7 +77,7 @@ does not exist yet.
 
 ## 3. What the language guarantees and what the interpreter does
 
-Each fact below is labelled **verified** (read in the code at `ff6e395552fa`) or **assumption** (to be confirmed in
+Each fact below is labeled **verified** (read in the code at `ff6e395552fa`) or **assumption** (to be confirmed in
 step 0 before any code lands).
 
 | # | Fact | Status | Where |
@@ -144,7 +144,7 @@ For a quiet statement, `rt::run_stmt` skips `clear_rows`, the `views` reset and 
 and reloads the scalars. Soundness: by (1) and (2) the closure code can reach no aggregate local and run no user
 code, so it can neither clone an element `Rc` nor move or retype storage. By (3) it cannot rebind a resolved
 reference. Globals in Windjammer cannot hold a `Vec` that aliases a local (F1: a global read is a copy). The rule is
-deliberately syntactic and small. Anything outside it keeps today's behaviour.
+deliberately syntactic and small. Anything outside it keeps today's behavior.
 
 Gate:
 
@@ -184,12 +184,12 @@ A **function unit** is a loop unit whose root is a function body instead of a `w
   An exit from the function unit resumes in the closures, where the inner loop's own site may enter its loop unit
   again, which is already allowed today.
 
-### Exit state: what must be materialised
+### Exit state: what must be materialized
 
 Everything below already exists for loop units, so a function-unit exit is an ordinary exit whose outermost
 `Level` is the function body:
 
-| State | Materialised by | Notes |
+| State | Materialized by | Notes |
 |---|---|---|
 | scalar locals in scope (params and body `let`s) | `Exit::spills`, written by `osr::execute` with `fresh` for body `let`s | a boxed fresh `let` gets a new walker slot (`island::boxed`), as today |
 | struct locals held as fields | `Exit::structs` / `StructSpill`, rebuilt with `make_struct` | rebuilt values are fresh `Rc`s (no sharing created) |
@@ -265,7 +265,7 @@ step loop instead gets a native call:
 - **The caller's state across the call.** The callee cannot read or write the caller's locals. Windjammer scoping
   is lexical, and the only way in is through the arguments: scalars by value, handles through their cell. So the
   caller's register variables stay valid across the call, and no spill is needed on the fast path. On status 2
-  the caller takes a new exit flavour: `Exit { path: <the call statement, idx + 1>, after: false, spills: in_scope }`,
+  the caller takes a new exit flavor: `Exit { path: <the call statement, idx + 1>, after: false, spills: in_scope }`,
   with `raised` set. `osr::level` already returns a raised error when the path ends at that level, and the spills
   give `attach_slot_locals` the caller's bindings.
 - **Refusal rule.** `Lo::natives` counts a native call as native, so the step loop (`advance(...)`, `step += 1`)
@@ -324,7 +324,7 @@ RowShape { name: Rc<str>, copy: bool, fields: Vec<(Rc<str>, Ty)> }   // Ty: f64,
 The layout is array-of-structs, packed: one contiguous buffer, a fixed stride, the payload bits only, no `Rc<str>`
 name and no 32-byte `Value` per field. That matches V8's hidden class with in-object unboxed doubles, which is the
 reason node keeps the whole n-body nest in registers and cache lines. Struct-of-arrays was considered and not
-chosen. It helps vectorisation, which is not the bottleneck. It makes `push` and element materialisation touch one
+chosen. It helps vectorisation, which is not the bottleneck. It makes `push` and element materialization touch one
 buffer per field, and the machine code would need one base pointer per field instead of one per view.
 
 ### Decided by declaration, not by observation
@@ -343,7 +343,7 @@ same rule as the scalar packings.
 ### Why value semantics make this sound
 
 An element of a packed-rows body has no identity: no `Rc`, no destructor, no interior mutability (every field is a
-scalar). Reading `bodies[i]` as a value materialises a fresh `StructVal` (F1: a copy is what the language means
+scalar). Reading `bodies[i]` as a value materializes a fresh `StructVal` (F1: a copy is what the language means
 anyway). So the hazard that stopped the row cache, an element `Rc` cloned through `&` access, **cannot exist** for
 this representation. The remaining sharing is the body `Rc` itself (`let c = bodies`). `Rc::get_mut` on the body
 checks that once per view build, and copy-on-write on the body copies the buffer. Retyping a field (F6's fifth
@@ -357,7 +357,7 @@ views (F7).
   views, and the machine code address is `ptr + (i * width + f) * 8`. That is one load fewer per field access than
   `lower_rows.rs` emits today (the table entry load).
 - In the closure engine, `bodies[i].x` and `bodies[i].x += e` get `VecBody` fast paths (`row_field_get`,
-  `row_field_set`) that work on the buffer without materialising a `StructVal`. `src/interpreter/resolved/place.rs`
+  `row_field_set`) that work on the buffer without materializing a `StructVal`. `src/interpreter/resolved/place.rs`
   learns an `Index` then `Field` projection on a packed-rows body.
 
 ### Costs at the boundary, and how they are bounded
@@ -470,10 +470,10 @@ the work difference). That is the same formula as the attribution report, comput
   - `rowpackshare`: skip the body `Rc::get_mut` in the O(1) view;
   - `rowpackput`: accept a field of another type.
 
-### Step 5: inline the callee (P3), with lazy frame materialisation
+### Step 5: inline the callee (P3), with lazy frame materialization
 
 - What: inline a native-call callee's body into the caller unit. An exit inside the inlined body calls
-  `rt::materialise_callee(ctx, buf, exit)`. That helper runs the frame half of `call_unit` (`fill_frame`,
+  `rt::materialize_callee(ctx, buf, exit)`. That helper runs the frame half of `call_unit` (`fill_frame`,
   `enter_compiled`, `bind_params`), writes the callee spills into callee slots with the callee `Reg`'s slot kinds,
   resumes `level` over the callee path, runs `finish_value` and `leave_compiled`, and then continues the caller at
   the statement after the call. Every part except writing the callee spills already runs, and is already tested,
@@ -485,7 +485,7 @@ the work difference). That is the same formula as the attribution report, comput
   loop invariants such as `dt` and `n` stay in registers across calls.
 - Gate: the step 2 parity programs, run again with inlining forced. Mutants:
   - `inlspill`: write callee spills to caller slots;
-  - `inlbt`: skip `enter_compiled`'s backtrace push in materialisation, so a callee panic's backtrace must differ.
+  - `inlbt`: skip `enter_compiled`'s backtrace push in materialization, so a callee panic's backtrace must differ.
 
 ### Step 6: view-quiet statements
 
@@ -520,7 +520,7 @@ Rung 5 is the shape that the attribution report credits for node's 14.2x lead at
   not make closure-run statements cheaper.
 - **Do not inline before the native call has shipped.** Step 5's deopt is safe only because step 2 already runs
   and tests its frame half on every call.
-- **Do not specialise on values** (`dt`, `n`), only on classes. Classes are checked at entry; values would need
+- **Do not specialize on values** (`dt`, `n`), only on classes. Classes are checked at entry; values would need
   guards that exit inside the nest.
 - **Do not make packed rows the representation of every struct vector.** The shape is decided by declaration, and
   only for scalar-field, non-`Drop`, non-generic structs.

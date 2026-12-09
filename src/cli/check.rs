@@ -323,7 +323,7 @@ fn has_wj_files(root: &Path) -> bool {
     check::watch::snapshot(root).keys().next().is_some()
 }
 
-/// A plain Rust crate (a `Cargo.toml` and no `.wj` sources) keeps the old behaviour.
+/// A plain Rust crate (a `Cargo.toml` and no `.wj` sources) keeps the old behavior.
 fn cargo_check() -> Result<()> {
     let status = std::process::Command::new("cargo").arg("check").status()?;
     if !status.success() {

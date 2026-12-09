@@ -1,6 +1,6 @@
 # optimizer
 
-Post-codegen Rust optimizer: behaviour-preserving rewrites of the Rust text that
+Post-codegen Rust optimizer: behavior-preserving rewrites of the Rust text that
 `CodeGenerator::generate_program` emits.
 
 ## Purpose

@@ -78,7 +78,7 @@ fn mutants_of(name: &str, src: &str) -> Vec<String> {
 fn sample_and_mutants_do_not_depend_on_other_files() {
     let src = "fn main() {\n    let value = compute(1, 2)\n    print(value)\n}\n";
     let alone = mutants_of("a/one.wj", src);
-    let _ = mutants_of("b/two.wj", src); // a neighbour processed in between changes nothing
+    let _ = mutants_of("b/two.wj", src); // a neighbor processed in between changes nothing
     assert_eq!(alone, mutants_of("a/one.wj", src));
     assert_ne!(alone, mutants_of("b/two.wj", src), "the generator ignores the path: every file would get the same mutations");
     let corpus = |extra: &[&str]| -> Vec<(String, String)> {

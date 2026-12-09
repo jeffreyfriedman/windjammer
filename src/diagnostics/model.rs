@@ -23,7 +23,7 @@ pub enum Severity {
 pub enum Applicability {
     /// Semantics-preserving or certainly what the user meant; `wj check --fix` applies it.
     MachineApplicable,
-    /// A plausible fix that may change behaviour; never applied automatically.
+    /// A plausible fix that may change behavior; never applied automatically.
     MaybeIncorrect,
     /// Contains a placeholder the user must fill in.
     HasPlaceholders,

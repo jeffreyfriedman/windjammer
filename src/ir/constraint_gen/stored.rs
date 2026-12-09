@@ -15,7 +15,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         if let Some(&var) = self.param_vars.get(name).filter(|_| by_value) {
             self.cs.add_because(
                 Constraint::OwnershipIs(var, OwnedType::Owned),
-                origin("OWN-STORED", format!("`{name}` is moved into the mutable local it initialises"), location),
+                origin("OWN-STORED", format!("`{name}` is moved into the mutable local it initializes"), location),
             );
         }
     }

@@ -226,7 +226,7 @@ const GOLDEN_CASES: &[(&str, &str)] = &[
     ("clean", "fn main() {\n    println(\"hello\")\n}\n"),
 ];
 
-fn normalise(mut v: Value) -> Value {
+fn normalize(mut v: Value) -> Value {
     v["windjammer_version"] = Value::String("VERSION".into());
     v["summary"]["elapsed_ms"] = Value::from(0);
     v
@@ -237,7 +237,7 @@ fn json_goldens_are_stable() {
     let dir = root().join("tests/diagnostics/golden_json");
     let mut bad = Vec::new();
     for (name, src) in GOLDEN_CASES {
-        let v = normalise(report_json(check_one(&format!("{name}.wj"), src)));
+        let v = normalize(report_json(check_one(&format!("{name}.wj"), src)));
         assert_valid(&v, name);
         let got = serde_json::to_string_pretty(&v).unwrap() + "\n";
         let path = dir.join(format!("{name}.json"));

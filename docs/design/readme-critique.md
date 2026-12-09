@@ -47,4 +47,4 @@ Bun, Deno, Astro, Svelte and Tauri. No web fetch was needed for the patterns bel
    and the README must contain both files verbatim.
 4. Status is generated: the backend table is a `wj:gen` region; versions and counts come from metrics.
 5. A "For AI agents" block near the top, pointing at files that exist.
-6. Anything not measured is a goal, labelled as one (see docs/WHY.md).
+6. Anything not measured is a goal, labeled as one (see docs/WHY.md).

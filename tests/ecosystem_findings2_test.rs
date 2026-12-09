@@ -135,7 +135,7 @@ fn sender_send_string_channel_still_converts_literals() {
     assert!(rs.contains("send(\"hi\".to_string())"), "{rs}");
 }
 
-// (3) A mutable local initialised from a borrowed-inferred string param is owned.
+// (3) A mutable local initialized from a borrowed-inferred string param is owned.
 #[test]
 fn mut_local_from_string_param_takes_owned_strings() {
     expect_output(

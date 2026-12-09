@@ -1,6 +1,6 @@
 # Modules and visibility
 
-| Rule | Behaviour |
+| Rule | Behavior |
 |---|---|
 | `mod name { items }` | declares a namespace; reach its items with `name::item` |
 | `pub` | an item without `pub` is visible only inside its module and its children |

@@ -16,7 +16,7 @@ pub struct Unmodelled {
     /// Locals bound to a borrow (`let r = &x`, `opt.unwrap_or(&d)`): they hold a reference, so no width is
     /// published for the name (the class itself is still solved through the referent).
     pub borrowed_bindings: Vec<String>,
-    /// Unbound names that are module constants with a declared type: modelled (not held as unknown names).
+    /// Unbound names that are module constants with a declared type: modeled (not held as unknown names).
     pub declared_constants: Vec<String>,
     /// Receivers of a numeric method that are literals (`2.pow(10)`, `(-7).abs()`): rustc cannot infer their width
     /// (E0689), so their class is published even at its default (`int` / `float`).
@@ -497,7 +497,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 
     /// The static type of an expression, from declarations and the typed core surface (option C, stage C1).
-    /// `None` when a part of it is not declared: callers then keep their previous behaviour.
+    /// `None` when a part of it is not declared: callers then keep their previous behavior.
     pub(super) fn static_type(&self, expr: &Expression<'ast>) -> Option<Type> {
         match expr {
             Expression::Identifier { name, .. } => {
@@ -773,7 +773,7 @@ fn contains_generic(t: &Type) -> bool {
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
-    /// A module `const` / `static` has its declared type (`const SIZE: i32`): the class is modelled.
+    /// A module `const` / `static` has its declared type (`const SIZE: i32`): the class is modeled.
     pub(super) fn type_module_constant(&mut self, name: &str, v: ConstraintVar) {
         let Some(ty) = self.analyzed.module_const_types.get(name) else { return };
         let base = parser_type_to_base_type(ty);

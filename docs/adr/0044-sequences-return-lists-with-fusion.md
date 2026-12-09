@@ -123,8 +123,8 @@ tests the census found. The alternative, "each step runs over all elements befor
 was rejected: it is what an unfused list implementation does, it changes the output of those 5 tests, it makes an
 early exit run every closure on every element (+76% CPU in the measurement), it never finishes on an unbounded
 source, and it would make fusion legal only after an effect and panic analysis of every closure. With rule 1 and
-rule 2 as the semantics, fusing a chain into its loop or consumer is not an optimisation that has to be proven safe;
-it is the definition, and materialising intermediate lists is simply never done.
+rule 2 as the semantics, fusing a chain into its loop or consumer is not an optimization that has to be proven safe;
+it is the definition, and materializing intermediate lists is simply never done.
 
 ### Fusion contract
 
@@ -224,7 +224,7 @@ R103-R107 are taken by ADR-0041, so these are R108 and R109.
 ## Migration: `wj fix`
 
 The change rides on ADR-0041's edition guard: a package below edition `2026` does not build until `wj fix` has
-migrated it, so no program changes behaviour silently. The rewrites use the checker's types of the old program
+migrated it, so no program changes behavior silently. The rewrites use the checker's types of the old program
 (where the chain is an `Iter`) and are machine-applicable unless stated.
 
 | Old code | Detected by | Rewrite |
@@ -268,7 +268,7 @@ Every gate lists the mutation that must make it fail; a gate that has not been s
 | P3 | Quiet-check test: F3 candidates with a print, a captured mutation, an index, a `?`, a non-constant division and a non-quiet call are built, not fused (A1/A2 counts show one list) and print in rule-3 order | F3 never changes output | treat indexing as quiet |
 | R1 | Benchmark ratchet `bench/seq_fusion/`: the measured workloads (text fields, word count, CSV parse, per-frame game shapes, early exit, number pipeline, unbounded source) in two spellings, list-default and `.lazy()`; allocation counts and bytes equal, CPU within 3% (median of 7 interleaved runs) | the performance budget | remove early-exit fusion (early exit regresses by about 76%); disable F2 for `sum` (the number pipeline's bytes grow 20x) |
 | D1 | Diagnostics oracle `tests/diagnostics_oracle/check/seq_lists/`: WJ0205, WJ0206, R108, R109, with spans and fix edits, identical from `wj check`, `wj run --interpret`, `wj build` | diagnostics and fixes | give WJ0205 a fix when no early exit follows |
-| M1 | Migration differential: every `examples/verified` program and `tests/spec` case runs with the previous toolchain before `wj fix` and with the new build after it, byte-identical output; `fix(fix(x)) == fix(x)` | the migration preserves behaviour | skip the `.lazy()` rewrite for an effectful `let` chain |
+| M1 | Migration differential: every `examples/verified` program and `tests/spec` case runs with the previous toolchain before `wj fix` and with the new build after it, byte-identical output; `fix(fix(x)) == fix(x)` | the migration preserves behavior | skip the `.lazy()` rewrite for an effectful `let` chain |
 | S1 | Surface gates of ADR-0039 (`tests/std_surface_test.rs`, agent index, agent sheet, book fences): the rows above, R108/R109 counts at 0 outside `docs/adr/` and the oracle fixtures | one description of the surface | leave `map -> Iter<U>` in the agent index |
 
 ## Implementation order

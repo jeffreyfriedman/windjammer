@@ -62,7 +62,7 @@ pub fn first_divergence(a: &Trace, b: &Trace) -> Option<String> {
     None
 }
 
-/// One labelled oracle/backend verdict used to build a divergence report.
+/// One labeled oracle/backend verdict used to build a divergence report.
 pub struct Voice {
     pub label: String,
     pub trace: Option<Trace>,

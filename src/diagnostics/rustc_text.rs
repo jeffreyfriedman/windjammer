@@ -1,5 +1,5 @@
 //! Rewriting rustc messages into Windjammer terms: stable code, message and help text.
-//! Anything not recognised falls back to `WJ0099` (an internal coverage gap), never raw rustc.
+//! Anything not recognized falls back to `WJ0099` (an internal coverage gap), never raw rustc.
 
 /// Result of translating one rustc error.
 pub struct Translated {

@@ -116,7 +116,7 @@ impl Lo<'_, '_> {
                     }
                 },
                 // a field or index place of a mutated parameter: the walker passes the place and the callee's writes
-                // reach it (a store to a handle, not modelled here; mutant `inlfieldplace` binds a copy)
+                // reach it (a store to a handle, not modeled here; mutant `inlfieldplace` binds a copy)
                 _ if m && Interpreter::is_place_expr(a) && !self.it.mutant("inlfieldplace") => {
                     return self.not_inlined(s, &format!("argument {} is a field or index place of a parameter the callee mutates", i + 1));
                 }

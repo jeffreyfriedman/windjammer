@@ -153,7 +153,7 @@ impl<'a> Ctx<'a> {
         &self.src[r.0..r.1]
     }
 
-    /// A labelled loop (`'outer: for ..`) starts at its label; the loop keyword follows it.
+    /// A labeled loop (`'outer: for ..`) starts at its label; the loop keyword follows it.
     fn past_label(&self, r: Option<ByteRange>) -> Option<ByteRange> {
         let r = r?;
         let t = self.slice(r);

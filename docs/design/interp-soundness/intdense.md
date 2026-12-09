@@ -35,7 +35,7 @@ or tree as before); `remove` of a key without a slot that is not hash-exact (a f
 `clear()` keeps the typed array (empty, kt/vt retained): a later foreign insert demotes an empty array in O(1).
 Cost bound: promotion O(n) per doubling, demotion O(n) once per map: total amortized O(1) per insert, no cliff.
 
-## Observable behaviour that must be identical, and why it is
+## Observable behavior that must be identical, and why it is
 * **Iteration order.** Old Dense iterated its slots in index order = ascending key order; Table sorted by key; Tree sorted.
   The language documents HashMap order as unspecified (ADR-0021 D6; `--hash-seed` permutes it at `ordered()` by sorting
   on a hash of the key, independent of the store), but this repo's observable default is ascending key order for every

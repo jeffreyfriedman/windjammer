@@ -118,7 +118,7 @@ fn legacy_only_capabilities_are_reported() {
 }
 
 // ------------------------------------------------------------------------------------------
-// Self-tests: hand-labelled programs (independent oracle) the analyzer must classify exactly.
+// Self-tests: hand-labeled programs (independent oracle) the analyzer must classify exactly.
 // ------------------------------------------------------------------------------------------
 
 fn analyze(files: &[(&str, &str)], roots: &[&str]) -> BTreeMap<String, bool> {
@@ -146,7 +146,7 @@ pub fn via_macro() -> i32 { 1 }
 "#;
 
 #[test]
-fn selftest_labelled_program_is_classified_exactly() {
+fn selftest_labeled_program_is_classified_exactly() {
     let got = analyze(&[("src/bin/wj.rs", ROOT_SRC), ("src/lib.rs", LIB_SRC)], &["src/bin/wj.rs"]);
     let want = [
         ("a", true),

@@ -42,7 +42,7 @@ Mean agent turns, the same three arms:
 <!-- wj:end -->
 
 So today Windjammer is not yet cheaper than plain Rust for an agent on this task set; the differences are within the
-pilot's noise, and the point estimates favour Rust. The extra turns have identifiable causes, and each one is now a
+pilot's noise, and the point estimates favor Rust. The extra turns have identifiable causes, and each one is now a
 measured, gated item of work: programs the compiled build rejected although they looked right, a string escape that
 silently printed the wrong text, and build output the agent had to read on every call. The full report is in
 `bench/agent-dx/results/pilot6/report.md`.

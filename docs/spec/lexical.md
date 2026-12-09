@@ -291,7 +291,7 @@ a\nb ${x}
 **SPEC-LEX-015** [OPEN Q-002] `/* ... */` is a block comment and nests (`/* a /* b */ c */` is one comment). The lexer has no block comments today: `/*` lexes as `/` `*` and is a parse error.
 
 <!-- example: tests/spec/lexical/SPEC-LEX-015.wj -->
-<!-- ignore: known divergence Q-002; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-002; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn main() {
     /* outer /* inner */ still comment */

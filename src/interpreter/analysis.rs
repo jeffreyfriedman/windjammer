@@ -31,7 +31,7 @@ impl Muts {
 type MutFacts = (Rc<Vec<bool>>, bool);
 
 /// Fixpoint state of the mutation analysis over call-graph cycles. A function that calls back into one still being
-/// analysed (`f -> g -> f`) sees that function's PROVISIONAL answer (starts as "mutates nothing"); the cycle's root
+/// analyzed (`f -> g -> f`) sees that function's PROVISIONAL answer (starts as "mutates nothing"); the cycle's root
 /// re-runs until its own answer stops changing, and no member that depended on an in-progress function is cached early.
 #[derive(Default)]
 pub(crate) struct MutScc {

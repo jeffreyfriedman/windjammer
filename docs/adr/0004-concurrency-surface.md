@@ -29,7 +29,7 @@ channels via `std::sync`. `async fn` is deprecated with a migration lint, then r
 - Pros: one story; matches the design and the solver investment. Cons: parser, three backends, runtime story (tokio vs JS promises vs goroutines).
 
 ### B. Keep today's surface (`async fn`/`await`/`thread {}`) and drop WJ-CONC-01
-- Pros: nothing to build. Cons: function colouring stays; discards the RFC and the solver code; no caller control.
+- Pros: nothing to build. Cons: function coloring stays; discards the RFC and the solver code; no caller control.
 
 ### C. Add Go-style `go {}` and make `<-` channels the primary primitive
 - Pros: matches the original pitch. Cons: a third mechanism; needs runtime scheduler semantics on Rust; conflicts with A.

@@ -2,11 +2,11 @@
 status: current
 last_verified: b77ea8a63
 ---
-# Numeric widths: removing the legacy deciders instead of modelling their knowledge
+# Numeric widths: removing the legacy deciders instead of modeling their knowledge
 
 Design review for the owner's question: the C4 width convergence keeps needing the legacy codegen deciders (W3-W6,
 `docs/spec/convergence-burndown.md`) next to the IR solver, because the solver is a numeric side-system without type
-facts. Is there an approach that deletes the deciders instead of re-modelling their knowledge one fact class at a time?
+facts. Is there an approach that deletes the deciders instead of re-modeling their knowledge one fact class at a time?
 
 Short answer: yes. Two of the three hard problems the solver is trying to solve are not inference problems at all.
 
@@ -53,7 +53,7 @@ things the solver does not" because they consult this second, ad-hoc typer. The 
 `ir/constraint_gen.rs` 1971, `ir/constraint_gen/numeric.rs` 448, `ir/numeric_facts.rs` 215,
 `codegen/rust/solver_widths.rs` 124) re-derives a subset of the same knowledge a second time.
 
-### 1.2 Churn and regressions caused by piecemeal modelling
+### 1.2 Churn and regressions caused by piecemeal modeling
 
 - 62 non-merge commits since 2026-10-01 touched the four W3-W6 files; 202 commits in the history mention `usize`,
   `i32` or width.
@@ -133,7 +133,7 @@ that matter; it is a branch where the value enters the index.
 
 ## 2. Options
 
-### A. Keep modelling facts in the numeric solver (current path)
+### A. Keep modeling facts in the numeric solver (current path)
 
 **Missing fact classes.** The held-class reasons in `ir/numeric_facts.rs::held_classes` and
 `constraint_gen/numeric.rs::Unmodelled`, the burn-down and the drift ledger name these, each one a slice of a type
@@ -154,7 +154,7 @@ done). Each class has needed one or more regression rounds so far (section 1.2).
 - Deletes: eventually W2-W12 (~15k), but **0 lines until the last class lands**.
 - Adds: ~5k (solver) on top of the 4.7k solver/constraint code already there.
 - Risk: high and recurring: every unmodelled shape is a silent wrong width that rustc rejects or, worse, accepts with a
-  different overflow range. The corpus is the only defence, and section 1.2 shows it misses real shapes.
+  different overflow range. The corpus is the only defense, and section 1.2 shows it misses real shapes.
 - Kill criterion (already met): two steps without lowering `D-WIDTH-OWNERS`.
 
 ### B. `usize` is invisible: `int` at the surface, a boundary rule at the Rust sinks
@@ -208,7 +208,7 @@ becomes an `int` to the caller. A crate that needs a true `usize` value (bit pat
 - Adds: source/sink table (one data table, derived from `stdlib_surface::known_methods` plus Rust's `usize` positions,
   ~60 entries), `wj_ix` (3 lines), interpreter change (`Value::usize` callers return `int`, 19 `IntTy::Usize` sites
   reviewed), spec/std edits (`strings.wj`, `json.wj` `len -> int`). ~300 lines.
-- Risk: medium-low. Behaviour change only for programs that relied on `usize` wrap-around (none in the corpus; to be
+- Risk: medium-low. Behavior change only for programs that relied on `usize` wrap-around (none in the corpus; to be
   checked over the ecosystem). The goldens change widely (every `len()` site), which is a review cost, not a risk:
   gate 2 (rustc) and the drift differential corpus are the oracles.
 
@@ -254,7 +254,7 @@ helper `wj_ix` is the better form (track_caller location, Windjammer message, co
 | solver verdict for the literal's class | emitted |
 |---|---|
 | exact width W (declared, suffix, `as`, field, formal) | `5_W` or unsuffixed (both correct) |
-| *closed*: every member's use is modelled and none has a width | `5_i64` / `2.0` (float fallback is already f64) |
+| *closed*: every member's use is modeled and none has a width | `5_i64` / `2.0` (float fallback is already f64) |
 | *open*: some use the solver cannot see | **unsuffixed**: rustc infers from the use |
 | a literal-only class used as a **method receiver** (`(25.0).sqrt()`, `x.abs()`) | default suffix (`_f64`, `_i64`) unless an exact width is in the class |
 

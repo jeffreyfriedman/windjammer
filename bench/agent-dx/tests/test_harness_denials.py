@@ -18,7 +18,7 @@ def fixture(name):
 
 class DetectorTest(unittest.TestCase):
     def test_dont_ask_first_call_compound_is_counted_with_its_shape(self):
-        d = DN.summarise(fixture("dontask_first_compound_wj.jsonl"))
+        d = DN.summarize(fixture("dontask_first_compound_wj.jsonl"))
         self.assertEqual((d["count"], d["kinds"], d["first_bash_denied"]), (1, {"dont-ask": 1}, True))
         (shape,) = d["shapes"]
         self.assertTrue(shape.startswith("wj | head ; echo ; printf | ./main"), shape)
@@ -27,33 +27,33 @@ class DetectorTest(unittest.TestCase):
     def test_system_permission_denied_event_is_counted_and_a_string_message_does_not_crash(self):
         # Claude Code emits {"type":"system","subtype":"permission_denied",...,"message":"<string>"}: the parser used to
         # call .get on that string and crash the whole pilot (pilot 11).
-        d = DN.summarise(fixture("system_permission_denied_event.jsonl"))
+        d = DN.summarize(fixture("system_permission_denied_event.jsonl"))
         self.assertEqual((d["count"], d["kinds"], d["first_bash_denied"]), (1, {"dont-ask": 1}, True))
         self.assertTrue(any("[var]" in s for s in d["shapes"]), d["shapes"])
 
     def test_space_equals_in_a_printf_pipeline_is_marked(self):
-        d = DN.summarise(fixture("dontask_printf_equals_wj.jsonl"))
+        d = DN.summarize(fixture("dontask_printf_equals_wj.jsonl"))
         self.assertEqual(d["count"], 1)
         self.assertIn("[space-eq]", list(d["shapes"])[0])
         self.assertTrue(d["first_bash_denied"])
 
     def test_rust_arm_denial_is_counted_the_same_way(self):
-        d = DN.summarise(fixture("dontask_compound_rust.jsonl"))
+        d = DN.summarize(fixture("dontask_compound_rust.jsonl"))
         self.assertEqual((d["count"], d["first_bash_denied"]), (1, True))
         self.assertTrue(list(d["shapes"])[0].startswith("rustc | head && printf | ./main"))
 
     def test_capability_denial_is_its_own_kind_and_not_a_permission_denial(self):
-        d = DN.summarise(fixture("capability_and_clean.jsonl"))
+        d = DN.summarize(fixture("capability_and_clean.jsonl"))
         self.assertEqual((d["count"], d["capability"], d["first_bash_denied"]), (0, 1, False))
 
     def test_clean_transcript_has_no_denials(self):
-        self.assertEqual(DN.summarise(fixture("clean_first_call_ok.jsonl"))["count"], 0)
+        self.assertEqual(DN.summarize(fixture("clean_first_call_ok.jsonl"))["count"], 0)
 
     def test_result_json_permission_denials_alone_are_counted_once(self):
         j = {"permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "a && b"}}]}
-        d = DN.summarise("", j)
+        d = DN.summarize("", j)
         self.assertEqual((d["count"], d["commands"]), (1, ["a && b"]))
-        both = DN.summarise(fixture("dontask_first_compound_wj.jsonl"), json.loads(fixture("dontask_first_compound_wj.jsonl").splitlines()[-1]))
+        both = DN.summarize(fixture("dontask_first_compound_wj.jsonl"), json.loads(fixture("dontask_first_compound_wj.jsonl").splitlines()[-1]))
         self.assertEqual(both["count"], 1)   # stream tool result and result.permission_denials: same tool_use_id
 
     def test_matcher_needs_both_phrases(self):
@@ -67,7 +67,7 @@ class DetectorTest(unittest.TestCase):
 
 class ReportTest(Env):
     def write(self, arm, k, fixture_name, never=True):
-        d = DN.summarise(fixture(fixture_name))
+        d = DN.summarize(fixture(fixture_name))
         t = {"task": "t101_json_orders", "arm": arm, "trial": k, "pass_final": not never, "never_compiled": never, "denials": d, "usage": {}, "flags": []}
         os.makedirs(os.path.join(self.out, "haiku", "trials"), exist_ok=True)
         json.dump(t, open(os.path.join(self.out, "haiku", "trials", f"t101_json_orders.{arm}.{k}.json"), "w"))

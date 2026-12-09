@@ -30,7 +30,7 @@ process start + interpreter load; measured in `docs/INTERPRETER.md`. Target: und
    - function/method bodies whose signature is unchanged are swapped in `modules[m].funcs` / `methods`
      (closures already created keep their old body, like Erlang's old/new code);
    - a changed signature, struct/enum layout, trait, `const` or module structure forces a **restart** (the
-     `--watch` behaviour) with a one-line notice naming the change: state whose type changed cannot be kept.
+     `--watch` behavior) with a one-line notice naming the change: state whose type changed cannot be kept.
 4. Globals and heap values are untouched (same value model, same types), so state survives.
 
 Spike (landed): a loop calls `step::step(state)`; the test edits `step` from `n + 1` to `n + 1000` while it runs and

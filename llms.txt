@@ -2,7 +2,7 @@
 
 > Windjammer is a high-level language that compiles to Rust, with ownership and borrowing inferred by the compiler. The same `.wj` source also runs in an interpreter and has Go, JavaScript and WebAssembly backends of lower maturity.
 
-Version 0.50.0 (pre-1.0: language and compiler behaviour can change between minor versions). You have probably seen almost no Windjammer in training data: do not guess from Rust or Python. Use `wj check --json FILE` for diagnostics, `wj run --interpret FILE` for an instant run, and `wj docs <terms>` for offline search. `llms-full.txt` contains the agent guide, CLI reference, backend matrix, keywords and MCP tool list inline.
+Version 0.50.0 (pre-1.0: language and compiler behavior can change between minor versions). You have probably seen almost no Windjammer in training data: do not guess from Rust or Python. Use `wj check --json FILE` for diagnostics, `wj run --interpret FILE` for an instant run, and `wj docs <terms>` for offline search. `llms-full.txt` contains the agent guide, CLI reference, backend matrix, keywords and MCP tool list inline.
 
 ## Start here
 
@@ -24,7 +24,7 @@ Version 0.50.0 (pre-1.0: language and compiler behaviour can change between mino
 ## Project state
 
 - [Known gaps](https://raw.githubusercontent.com/jeffreyfriedman/windjammer/main/docs/known-gaps.md): The ranked, honest list of what is missing
-- [Why Windjammer](https://raw.githubusercontent.com/jeffreyfriedman/windjammer/main/docs/WHY.md): Comparisons with Rust, Go, Python, Zig, Mojo and Gleam; goals are labelled as goals
+- [Why Windjammer](https://raw.githubusercontent.com/jeffreyfriedman/windjammer/main/docs/WHY.md): Comparisons with Rust, Go, Python, Zig, Mojo and Gleam; goals are labeled as goals
 - [Roadmap](https://raw.githubusercontent.com/jeffreyfriedman/windjammer/main/ROADMAP.md): Work with a concrete plan attached
 
 ## Optional

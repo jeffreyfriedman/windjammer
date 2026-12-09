@@ -268,7 +268,7 @@ predictable families, and `--verify` (or the opt-in background build) becomes th
   - C: a `String` where `&str` is required or a `&str`/`&String` where `String` is (parameters of the file's
     functions, methods and annotated closures, fields, annotated `let`s, assignments, `match`/`if` arms), and
     `String + String` / `String += String`.
-- One level of deref coercion is honoured behind a reference (`&String` for `&str`, `&&T` for `&T`), so only shapes
+- One level of deref coercion is honored behind a reference (`&String` for `&str`, `&&T` for `&T`), so only shapes
   rustc never accepts are reported. `tests/prediction_families_test.rs` checks eleven positive and eleven negative
   shapes against rustc itself.
 - Corpus scan: every file with a prediction is again confirmed by rustc (E0308) on the build's output, and pinned.
@@ -293,7 +293,7 @@ predictable families, and `--verify` (or the opt-in background build) becomes th
   conflicts with `--compiled`) and the promise registry entry `wj run --speculate` with a positive and a negative case.
 - Not measured yet: the CPU it adds on the shared machine during a pilot (the kill criterion above). On this machine
   the load average is usually above the core count, so the bound keeps it off most of the time; that is the intended
-  behaviour for an opt-in on a busy host.
+  behavior for an opt-in on a busy host.
 
 ## Fifth slice (landed): the predictions generate the build in-process
 

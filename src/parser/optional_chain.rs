@@ -12,7 +12,7 @@ use crate::lexer::Token;
 use crate::parser::ast::*;
 use crate::parser_impl::Parser;
 
-/// Method name of the desugared form; backends and `wj check` recognise it.
+/// Method name of the desugared form; backends and `wj check` recognize it.
 pub const OPT_CHAIN: &str = "__opt_chain";
 /// The closure parameter standing for the unwrapped receiver.
 pub const OPT_CHAIN_PARAM: &str = "_oc";

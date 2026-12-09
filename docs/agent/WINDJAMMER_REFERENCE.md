@@ -350,7 +350,7 @@ same failure comes back every time. Put inputs the test needs in a `fixtures/` d
 
 To keep a live run, `wj run --interpret --record run.wjlog PROGRAM` writes every effect it performed; `--replay run.wjlog` re-runs the program
 answering all of them from the log and performing none, so a run that hit the network or the clock can be debugged offline and gives the same output.
-`durable fn name(...) { ... }` makes a function crash-safe: each call in its body that performs an effect (file, clock, random, print) is journaled, and `wj run --interpret --journal DIR` resumes a crashed run from the journal without repeating finished steps. Write ordinary code; `wj check` rejects what replay could not honour (WJ0045 a value that cannot be journaled, WJ0046 a step that mutates a local, WJ0047 a channel receive or lock, WJ0048 iterating a `HashMap`/`HashSet`: use `BTreeMap` or sort first). A crash between performing a step and journaling it runs the step again, so make steps safe to repeat. It runs only in the interpreter for now.
+`durable fn name(...) { ... }` makes a function crash-safe: each call in its body that performs an effect (file, clock, random, print) is journaled, and `wj run --interpret --journal DIR` resumes a crashed run from the journal without repeating finished steps. Write ordinary code; `wj check` rejects what replay could not honor (WJ0045 a value that cannot be journaled, WJ0046 a step that mutates a local, WJ0047 a channel receive or lock, WJ0048 iterating a `HashMap`/`HashSet`: use `BTreeMap` or sort first). A crash between performing a step and journaling it runs the step again, so make steps safe to repeat. It runs only in the interpreter for now.
 
 A replay that asks for something the log does not have stops with `WJ0049` and shows both requests. Calls that return a live handle
 (`subprocess::spawn`, `http::serve`, `db::connect`) cannot be recorded; the error names the call.
@@ -381,7 +381,7 @@ A replay that asks for something the log does not have stops with `WJ0049` and s
 22. `string.len()` is bytes, `.chars().count()` is characters; slicing is by bytes: `s[1..4]` (no `&`).
 23. `x / y` on `int` truncates toward zero and `%` keeps the sign of the dividend; overflow panics (exit 101).
 24. No ternary, no `while let` on non-patterns, no `async`/threads/`Rc`/`RefCell`/`impl Drop` in the interpreter (exit 2): use `wj build` for those.
-25. Declaring success from `wj check` alone: always `wj run --interpret` (or `wj test --interpret`) to see behaviour.
+25. Declaring success from `wj check` alone: always `wj run --interpret` (or `wj test --interpret`) to see behavior.
 
 ## What not to write
 
@@ -416,7 +416,7 @@ fn main() {
 
 ## Compiled path gaps (be honest with the user)
 
-`wj run --interpret` is the reference for behaviour. `wj build` additionally runs rustc: about half of
+`wj run --interpret` is the reference for behavior. `wj build` additionally runs rustc: about half of
 `examples/verified` compiles and matches (`// rust: ok`); the rest carry a recorded `// rust: gap` reason in the
 header. Known: adapter chains on a collection without `.iter()` (`v.map(..)` on a `Vec`),
 integer-width inference between `i32` and `i64` in mixed expressions, `HashMap` indexing with `&str` keys,

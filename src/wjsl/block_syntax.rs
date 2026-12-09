@@ -1,7 +1,7 @@
 //! Block-syntax shaders: `shader Name { uniform x: Vec2<f32> storage y: array<f32> }`.
 //!
 //! A compact front end that lowers into the WJSL AST types and prints through
-//! the shared [`wgsl_printer`]. Only declarations are modelled; the generated
+//! the shared [`wgsl_printer`]. Only declarations are modeled; the generated
 //! compute entry point is a fixed stub (function bodies are not supported).
 
 use crate::wjsl::ast::{ScalarType, StorageAccess, StructDecl, StructField, Type};

@@ -125,7 +125,7 @@ impl Lo<'_, '_> {
             return Some("type parameters, decorators, async, extern or a method");
         }
         if f.params.len() != args.len() || args.iter().any(|(l, _)| l.is_some()) {
-            return Some("arity or a labelled argument");
+            return Some("arity or a labeled argument");
         }
         if f.params.iter().any(|p| p.name == "self" || !matches!(p.pattern, None | Some(Pattern::Identifier(_)))) {
             return Some("a parameter that is not a plain name");

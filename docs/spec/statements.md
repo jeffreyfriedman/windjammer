@@ -260,7 +260,7 @@ Output:
 **SPEC-STMT-011** [OPEN Q-026] A bare `return` (no value) ends the function even when the next line starts another statement. The parser currently treats a newline after `return` as nothing and parses the next line as the returned expression, so `return` newline `println(..)` runs the `println`.
 
 <!-- example: tests/spec/statements/SPEC-STMT-011.wj -->
-<!-- ignore: known divergence Q-026; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-026; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn g() {
     return

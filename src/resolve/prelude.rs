@@ -1,4 +1,4 @@
-//! Names the language/runtime provides without an import. Data only; no per-name behaviour.
+//! Names the language/runtime provides without an import. Data only; no per-name behavior.
 
 /// Value-namespace prelude items (constructors usable as `Some(x)`).
 pub const PRELUDE_VALUES: &[&str] = &[

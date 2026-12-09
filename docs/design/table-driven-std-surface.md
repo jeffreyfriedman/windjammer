@@ -107,7 +107,7 @@ std call by matching the method name in Rust code. Per file and per function (ma
 That is 905 of 1,740 in one family. The same knowledge also lives in uncounted forms the scanner does not see:
 tuple patterns in `arg_want` (`("insert", 0) =>`, about 81 literals), `float_const` (13), `stores_args` (12), Go's
 `mutating` list (18) and the `matches!(name, "len" | "count" | "capacity")` narrowing in both emitters (6): about
-130 more name literals that decide behaviour.
+130 more name literals that decide behavior.
 
 Each fact is written three or four times: the result type of `xs.get(i)` is in `builtins.rs`, the Rust signature in
 `std/rust_core.wji`, the JS form in `builtin.rs`, the Go form in `builtin.rs`, and the interpreter's form in
@@ -301,7 +301,7 @@ amber; green needs the Rust-backend streams of `convergence-burndown.md` as well
 | risk | mitigation |
 |---|---|
 | the template language grows into a programming language | closed enums, G6 cap; complex forms become a tested runtime helper or a Windjammer default body |
-| a behaviour change hides in a "refactor" | G2 byte-identical hashes over the whole corpus per stage; G3 per row on every backend |
+| a behavior change hides in a "refactor" | G2 byte-identical hashes over the whole corpus per stage; G3 per row on every backend |
 | a removed alias is still produced by a desugaring | G2 catches the output change; the fix is an `@internal` row naming the desugaring |
 | decorator strings collide with string interpolation (`${`) | G1 rejects `${`; templates use `{..}` only |
 | compile-time cost (the build-speed promise) | the table is parsed once per session with `CoreSurface` (already done for the solver); measure `wj build` wall/RSS on the conformance corpus before and after stage 1, budget +2% |

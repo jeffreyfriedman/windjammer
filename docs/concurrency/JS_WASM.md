@@ -39,7 +39,7 @@ use a virtual clock in model A (jump to the next deadline when everything waits)
 
 Every function that may reach a blocking point (computed over the call graph: a blocking builtin, a task body, or a
 call of such a function) is emitted as `async function`, and every call of one is `await`ed. Tasks are promises
-started with `queueMicrotask`, so a task runs when its spawner awaits, as in the interpreter. Function colouring
+started with `queueMicrotask`, so a task runs when its spawner awaits, as in the interpreter. Function coloring
 exists only in the generated JS; Windjammer source never shows it.
 
 | Windjammer | JS (model B) |
@@ -55,7 +55,7 @@ exists only in the generated JS; Windjammer source never shows it.
 Exact: output order, panics, deadlock detection (a run whose promise graph settles with tasks still pending reports
 the interpreter's deadlock message instead of exiting silently).
 
-Approximated: none for output. Performance: `await` on a hot path costs a microtask turn; the transform only colours
+Approximated: none for output. Performance: `await` on a hot path costs a microtask turn; the transform only colors
 functions that can block, so pure code stays synchronous.
 
 ### C. Workers
