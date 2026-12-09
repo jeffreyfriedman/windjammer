@@ -63,8 +63,8 @@ fn module_file_same_package_import_must_not_flatten_to_crate_root() {
 
     let flat = bench_rs.contains("use crate::scale_from_path")
         || bench_rs.contains("use crate::expected_count_for_scale")
-        || bench_rs.contains("use super::scale_from_path") == false
-            && bench_rs.contains("use crate::counts::") == false
+        || !bench_rs.contains("use super::scale_from_path")
+            && !bench_rs.contains("use crate::counts::")
             && bench_rs.contains("scale_from_path")
             && !bench_rs.contains("use crate::counts::scale_from_path")
             && bench_rs.lines().any(|l| l.trim() == "use crate::scale_from_path;");

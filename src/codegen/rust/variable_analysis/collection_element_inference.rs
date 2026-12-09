@@ -102,9 +102,9 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // Callee `Vec<u64>` / `&Vec<u64>` beats default `vec![10]` → i32.
         let body: Vec<&Statement<'_>> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         if let Some(from_call) = self.infer_vec_element_from_function_call(var_name, &body) {
             return Some(from_call);

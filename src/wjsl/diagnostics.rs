@@ -179,7 +179,7 @@ fn storage_binding_name(line: &str) -> Option<&str> {
         .trim_start_matches("read ")
         .trim_start_matches("write ")
         .trim_start_matches("read_write ");
-    rest.split(':').next()?.trim().split_whitespace().next()
+    rest.split(':').next()?.split_whitespace().next()
 }
 
 pub(crate) fn levenshtein(a: &str, b: &str) -> u32 {

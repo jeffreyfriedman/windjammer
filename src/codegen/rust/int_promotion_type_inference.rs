@@ -74,11 +74,7 @@ impl<'ast> CodeGenerator<'ast> {
             (left, right)
         } else if right_ty == IntType::I64 && left_ty == IntType::I32 {
             (right, left)
-        } else if left_ty == IntType::I64 && right_ty == IntType::I64 {
-            return true;
-        } else {
-            return false;
-        };
+        } else { return left_ty == IntType::I64 && right_ty == IntType::I64 };
         if matches!(
             i64_side,
             Expression::Literal {
@@ -556,9 +552,9 @@ impl<'ast> CodeGenerator<'ast> {
         name: &str,
     ) -> Option<Type> {
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         let mut peer = None;
         self.scan_stmts_for_generic_element_slot(&body, name, &mut peer);
@@ -714,9 +710,9 @@ impl<'ast> CodeGenerator<'ast> {
         name: &str,
     ) -> Option<Type> {
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         let mut peer = None;
         self.scan_stmts_for_call_arg_int_formal(&body, name, &mut peer);
@@ -735,9 +731,9 @@ impl<'ast> CodeGenerator<'ast> {
         name: &str,
     ) -> bool {
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         Self::find_let_rhs_in_stmts(&body, name)
             .is_some_and(crate::codegen::rust::type_casting::expression_is_negative_int_init)
@@ -751,9 +747,9 @@ impl<'ast> CodeGenerator<'ast> {
             return Some(Type::Int);
         }
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         let mut peer = None;
         self.scan_stmts_for_while_compare_int_peer(&body, name, &mut peer);
@@ -891,9 +887,9 @@ impl<'ast> CodeGenerator<'ast> {
         {
             let body: Vec<&crate::parser::Statement> =
                 if !self.full_function_body_snapshot.is_empty() {
-                    self.full_function_body_snapshot.iter().copied().collect()
+                    self.full_function_body_snapshot.to_vec()
                 } else {
-                    self.current_function_body.iter().copied().collect()
+                    self.current_function_body.to_vec()
                 };
             if let Some(rhs) = Self::find_let_rhs_in_stmts(&body, bound_name) {
                 if let Some(t) = self.u32_width_from_expr_for_while_peer(rhs, Some(rhs)) {
@@ -926,9 +922,9 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 let body: Vec<&crate::parser::Statement> =
                     if !self.full_function_body_snapshot.is_empty() {
-                        self.full_function_body_snapshot.iter().copied().collect()
+                        self.full_function_body_snapshot.to_vec()
                     } else {
-                        self.current_function_body.iter().copied().collect()
+                        self.current_function_body.to_vec()
                     };
                 if let Some(rhs) = Self::find_let_rhs_scoped(&body, name, scope) {
                     return self.u32_width_from_expr_for_while_peer(rhs, Some(rhs));
@@ -1173,9 +1169,9 @@ impl<'ast> CodeGenerator<'ast> {
             return Some(Type::Int32);
         }
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         let mut peer = None;
         self.scan_stmts_for_mut_int_assign_peer(&body, name, &mut peer);
@@ -1217,9 +1213,9 @@ impl<'ast> CodeGenerator<'ast> {
 
     fn binding_is_added_to_i32(&self, name: &str) -> bool {
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         self.stmts_add_binding_to_i32(&body, name)
     }
@@ -1360,9 +1356,9 @@ impl<'ast> CodeGenerator<'ast> {
                         // `let count = counts[i]` in the enclosing while.
                         let full: Vec<&crate::parser::Statement> =
                             if !self.full_function_body_snapshot.is_empty() {
-                                self.full_function_body_snapshot.iter().copied().collect()
+                                self.full_function_body_snapshot.to_vec()
                             } else {
-                                self.current_function_body.iter().copied().collect()
+                                self.current_function_body.to_vec()
                             };
                         if let Some(ty) = self.int_width_type_from_assign_rhs(value, &full, None) {
                             *peer = Some(ty);

@@ -612,12 +612,11 @@ impl<'ast> CodeGenerator<'ast> {
         self.promote_readonly_operand_borrows(func, analyzed);
         self.strip_borrow_inference_for_owning_param_uses(func);
         self.strip_borrow_inference_for_explicit_clone_demoted_callees(func);
-        if self.in_impl_block {
-            if self.current_struct_name.is_some() {
+        if self.in_impl_block
+            && self.current_struct_name.is_some() {
                 self.sync_method_registry_from_inferred_borrows(func, analyzed);
                 self.promote_unused_readonly_vec_params_to_borrowed(func);
             }
-        }
         self.preserve_owned_formals_for_collection_key_only_params(func);
 
         // Analyzer converged Borrowed beats stale IR Owned for readonly passthrough wrappers.
@@ -986,12 +985,11 @@ impl<'ast> CodeGenerator<'ast> {
             // Returned/moved params must stay Owned (solver lattice + API intent).
             // Exception: associated WJ `string` identity returns may demote to `&str`
             // (`Self::extract_extension`) — free-function identity stays owned.
-            if analyzed.returned_parameters.contains(&param.name) {
-                if !self.associated_text_identity_return_may_borrow(func, param, analyzed) {
+            if analyzed.returned_parameters.contains(&param.name)
+                && !self.associated_text_identity_return_may_borrow(func, param, analyzed) {
                     self.inferred_borrowed_params.remove(&param.name);
                     continue;
                 }
-            }
             if self.param_stored_in_owned_payload(func.body.as_slice(), &param.name) {
                 self.inferred_borrowed_params.remove(&param.name);
                 continue;
@@ -1394,7 +1392,7 @@ impl<'ast> CodeGenerator<'ast> {
                 for arm in arms {
                     usage = usage.merge(
                         self.expression_param_projection_usage_skipping_bare_call_args(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         ),
                     );
                 }
@@ -1614,7 +1612,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut usage = self.expression_param_projection_usage(value, param_name);
                 for arm in arms {
                     usage =
-                        usage.merge(self.expression_param_projection_usage(&arm.body, param_name));
+                        usage.merge(self.expression_param_projection_usage(arm.body, param_name));
                 }
                 usage
             }
@@ -2091,7 +2089,7 @@ impl<'ast> CodeGenerator<'ast> {
                 );
                 for arm in arms {
                     usage = usage.merge(self.expression_owned_mut_facade_usage(
-                        &arm.body,
+                        arm.body,
                         param_name,
                         copy_nested_mut_keeps_owned,
                     ));
@@ -2373,7 +2371,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_has_use_outside_call_arguments(value, param_name, func, false)
                     || arms.iter().any(|arm| {
                         self.expression_has_use_outside_call_arguments(
-                            &arm.body, param_name, func, false,
+                            arm.body, param_name, func, false,
                         )
                     })
             }
@@ -3300,7 +3298,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_uses_param_as_read_operand(value, param_name)
                     || arms.iter().any(|arm| {
-                        self.expression_uses_param_as_read_operand(&arm.body, param_name)
+                        self.expression_uses_param_as_read_operand(arm.body, param_name)
                     })
             }
             Statement::Defer { statement, .. } => {
@@ -3547,7 +3545,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_has_owning_method_call_arg_use(value, param_name, func)
                     || arms.iter().any(|arm| {
-                        self.expression_has_owning_method_call_arg_use(&arm.body, param_name, func)
+                        self.expression_has_owning_method_call_arg_use(arm.body, param_name, func)
                     })
             }
             _ => false,
@@ -3677,7 +3675,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_has_owning_method_use(value, param_name, func)
                     || arms.iter().any(|arm| {
-                        self.expression_has_owning_method_use(&arm.body, param_name, func)
+                        self.expression_has_owning_method_use(arm.body, param_name, func)
                     })
             }
             Statement::Defer { statement, .. } => {
@@ -4078,7 +4076,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expr_mentions_param_name(param_name, value)
                     || arms
                         .iter()
-                        .any(|arm| self.expr_mentions_param_name(param_name, &arm.body))
+                        .any(|arm| self.expr_mentions_param_name(param_name, arm.body))
             }
             _ => false,
         }
@@ -4230,7 +4228,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_passes_param_as_call_argument(value, param_name, func)
                     || arms.iter().any(|arm| {
-                        self.expression_passes_param_as_call_argument(&arm.body, param_name, func)
+                        self.expression_passes_param_as_call_argument(arm.body, param_name, func)
                     })
             }
             Statement::Defer { statement, .. } => {
@@ -4833,7 +4831,7 @@ impl<'ast> CodeGenerator<'ast> {
                 );
                 for arm in arms {
                     self.expression_collect_param_direct_method_arg_uses(
-                        &arm.body, param_name, func, visitor,
+                        arm.body, param_name, func, visitor,
                     );
                 }
             }
@@ -4984,7 +4982,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return false;
             }
             let rt = Self::type_to_name(ty);
-            let rt_ref = rt.as_deref().or_else(|| match ty {
+            let rt_ref = rt.as_deref().or(match ty {
                 Type::Parameterized(base, _) | Type::Custom(base) => Some(base.as_str()),
                 _ => None,
             });
@@ -5175,7 +5173,7 @@ impl<'ast> CodeGenerator<'ast> {
                 );
                 for arm in arms {
                     self.expression_collect_param_borrowing_method_uses(
-                        &arm.body, param_name, func, visitor,
+                        arm.body, param_name, func, visitor,
                     );
                 }
             }
@@ -5329,7 +5327,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_passes_param_to_mut_borrowing_callee(value, param_name, func)
                     || arms.iter().any(|arm| {
                         self.expression_passes_param_to_mut_borrowing_callee(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         )
                     })
             }
@@ -5397,7 +5395,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_passes_param_to_borrowing_callee(value, param_name, func)
                     || arms.iter().any(|arm| {
                         self.expression_passes_param_to_borrowing_callee(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         )
                     })
             }
@@ -5809,7 +5807,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Self::expr_mentions_field_access_of(value, param_name)
                     || arms
                         .iter()
-                        .any(|arm| Self::expr_mentions_field_access_of(&arm.body, param_name))
+                        .any(|arm| Self::expr_mentions_field_access_of(arm.body, param_name))
             }
             _ => false,
         }
@@ -6065,7 +6063,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Self::expression_mentions_identifier(value, name)
                     || arms
                         .iter()
-                        .any(|arm| Self::expression_mentions_identifier(&arm.body, name))
+                        .any(|arm| Self::expression_mentions_identifier(arm.body, name))
             }
             Statement::Loop { body, .. } => body
                 .iter()
@@ -6269,7 +6267,7 @@ impl<'ast> CodeGenerator<'ast> {
                 };
                 scrutinee_stores
                     || arms.iter().any(|arm| {
-                        self.expression_moves_param_into_owned_payload(&arm.body, param_name)
+                        self.expression_moves_param_into_owned_payload(arm.body, param_name)
                     })
             }
             Statement::Defer { statement, .. } => {
@@ -6767,7 +6765,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_passes_to_other_param_receiver_method_arg(value, param_name, func)
                     || arms.iter().any(|arm| {
                         self.expression_passes_to_other_param_receiver_method_arg(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         )
                     })
             }
@@ -6922,7 +6920,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_passes_to_self_or_field_receiver_method_arg(value, param_name, func)
                     || arms.iter().any(|arm| {
                         self.expression_passes_to_self_or_field_receiver_method_arg(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         )
                     })
             }
@@ -7071,7 +7069,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_passes_to_non_self_receiver_method_arg(value, param_name, func)
                     || arms.iter().any(|arm| {
                         self.expression_passes_to_non_self_receiver_method_arg(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         )
                     })
             }
@@ -7218,7 +7216,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_passes_to_owned_self_method_arg(value, param_name, func)
                     || arms.iter().any(|arm| {
-                        self.expression_passes_to_owned_self_method_arg(&arm.body, param_name, func)
+                        self.expression_passes_to_owned_self_method_arg(arm.body, param_name, func)
                     })
             }
             _ => false,
@@ -7322,7 +7320,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_passes_to_wj_owned_sibling_call(value, param_name, func)
                     || arms.iter().any(|arm| {
-                        self.expression_passes_to_wj_owned_sibling_call(&arm.body, param_name, func)
+                        self.expression_passes_to_wj_owned_sibling_call(arm.body, param_name, func)
                     })
             }
             // Builder wrappers: `self.table = self.table.column(col)` forwards `col` into
@@ -8605,7 +8603,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_has_runtime_std_forward_of_param(value, param_name, found);
                 for arm in arms {
-                    self.expression_has_runtime_std_forward_of_param(&arm.body, param_name, found);
+                    self.expression_has_runtime_std_forward_of_param(arm.body, param_name, found);
                     if *found {
                         return;
                     }
@@ -9126,7 +9124,7 @@ impl<'ast> CodeGenerator<'ast> {
                 value, else_block, ..
             } => {
                 self.expression_param_only_asref_runtime_forward(value, param_name, saw_forward)
-                    && else_block.as_ref().map_or(true, |b| {
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter().all(|s| {
                             self.statement_param_only_asref_runtime_forward(
                                 s,
@@ -9146,7 +9144,7 @@ impl<'ast> CodeGenerator<'ast> {
                     && then_block.iter().all(|s| {
                         self.statement_param_only_asref_runtime_forward(s, param_name, saw_forward)
                     })
-                    && else_block.as_ref().map_or(true, |b| {
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter().all(|s| {
                             self.statement_param_only_asref_runtime_forward(
                                 s,
@@ -9160,7 +9158,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_param_only_asref_runtime_forward(value, param_name, saw_forward)
                     && arms.iter().all(|arm| {
                         self.expression_param_only_asref_runtime_forward(
-                            &arm.body,
+                            arm.body,
                             param_name,
                             saw_forward,
                         )
@@ -9512,7 +9510,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_has_mut_method_via_field(value, param_name)
                     || arms
                         .iter()
-                        .any(|arm| self.expression_has_mut_method_via_field(&arm.body, param_name))
+                        .any(|arm| self.expression_has_mut_method_via_field(arm.body, param_name))
             }
             _ => false,
         }
@@ -9677,7 +9675,7 @@ impl<'ast> CodeGenerator<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expression_has_direct_method_receiver(value, param_name)
                     || arms.iter().any(|arm| {
-                        self.expression_has_direct_method_receiver(&arm.body, param_name)
+                        self.expression_has_direct_method_receiver(arm.body, param_name)
                     })
             }
             _ => false,
@@ -9776,7 +9774,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_has_field_or_index_write(value, param_name)
                     || arms
                         .iter()
-                        .any(|arm| self.expression_has_field_or_index_write(&arm.body, param_name))
+                        .any(|arm| self.expression_has_field_or_index_write(arm.body, param_name))
             }
             _ => false,
         }
@@ -9960,7 +9958,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_passes_param_to_string_ref_formal_callee(value, param_name, func)
                     || arms.iter().any(|arm| {
                         self.expression_passes_param_to_string_ref_formal_callee(
-                            &arm.body, param_name, func,
+                            arm.body, param_name, func,
                         )
                     })
             }
@@ -10390,7 +10388,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_visit_explicit_user_clone_of_param(value, param_name, found);
                 for arm in arms {
                     self.expression_visit_explicit_user_clone_of_param(
-                        &arm.body, param_name, found,
+                        arm.body, param_name, found,
                     );
                 }
             }
@@ -11113,7 +11111,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_for_each_param_call_argument_site(value, param_name, func, visit);
                 for arm in arms {
                     self.expression_for_each_param_call_argument_site(
-                        &arm.body, param_name, func, visit,
+                        arm.body, param_name, func, visit,
                     );
                 }
             }
@@ -11820,7 +11818,7 @@ impl<'ast> CodeGenerator<'ast> {
         let qualified = format!("{rt}::{method}");
         let base_qualified = format!("{base}::{method}");
         let mut sig = self
-            .lookup_method_signature(&rt, method)
+            .lookup_method_signature(rt, method)
             .or_else(|| {
                 if base != rt {
                     self.lookup_method_signature(base, method)
@@ -11978,7 +11976,7 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(methods) = self.method_signatures_by_type.get_mut(&impl_type) {
             if let Some(sig) = methods.get_mut(func.name.as_str()) {
                 let mut param_idx = 0;
-                let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, &emitted_param_strings);
+                let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, emitted_param_strings);
                 for param in &func.parameters {
                     if param.name == "self" {
                         if emitted_idx < emitted_param_strings.len() {
@@ -12052,7 +12050,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                 let mut ms_emitted = vec![false; sig.param_types.len()];
                 let mut user_param_idx = 0;
-                let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, &emitted_param_strings);
+                let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, emitted_param_strings);
                 for param in &func.parameters {
                     if param.name == "self" {
                         if emitted_idx < emitted_param_strings.len() {
@@ -12462,7 +12460,7 @@ impl<'ast> CodeGenerator<'ast> {
         emitted_param_strings: &[String],
     ) {
         let mut user_param_idx = 0;
-        let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, &emitted_param_strings);
+        let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, emitted_param_strings);
         for param in &func.parameters {
             if param.name == "self" {
                 if emitted_idx < emitted_param_strings.len() {
@@ -12584,7 +12582,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         let mut emitted = vec![false; updated.param_ownership.len()];
         let mut user_param_idx = 0;
-        let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, &emitted_param_strings);
+        let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, emitted_param_strings);
         for param in &func.parameters {
             if param.name == "self" {
                 if emitted_idx < emitted_param_strings.len() {
@@ -12623,7 +12621,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Record `&String` formals (`@string_ref` / Phase-2 Vec::contains) separately from `&str`.
         let mut string_ref_flags = vec![false; updated.param_ownership.len()];
         let mut user_param_idx = 0;
-        let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, &emitted_param_strings);
+        let mut emitted_idx = super::function_self_helpers::first_declared_formal_index(func, emitted_param_strings);
         for param in &func.parameters {
             if param.name == "self" {
                 if emitted_idx < emitted_param_strings.len() {

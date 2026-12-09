@@ -406,16 +406,13 @@ pub fn type_qualified_associated_string_literal_needs_rust_owned_string(
     let simple = qualified_name.rsplit("::").next().unwrap_or(qualified_name);
     let receiver = qualified_name.rsplit_once("::").map(|(rt, _)| rt);
     let stdlib = crate::analyzer::SignatureRegistry::stdlib();
-    if crate::codegen::rust::stdlib_method_traits::method_arg_is_string_pattern_qualified(
-        simple, receiver, &stdlib, arg_index,
+    !(crate::codegen::rust::stdlib_method_traits::method_arg_is_string_pattern_qualified(
+        simple, receiver, stdlib, arg_index,
     ) || crate::codegen::rust::stdlib_method_traits::method_arg_expects_rust_str_ref_qualified(
-        simple, receiver, &stdlib, arg_index,
+        simple, receiver, stdlib, arg_index,
     ) || crate::codegen::rust::stdlib_method_traits::method_is_string_search_qualified(
-        simple, receiver, &stdlib,
-    ) {
-        return false;
-    }
-    true
+        simple, receiver, stdlib,
+    ))
 }
 
 /// Bare string literals on instance method calls (`table.empty_message("lit")`) must
@@ -458,7 +455,7 @@ pub fn unresolved_instance_method_string_literal_needs_rust_owned_string(
     }
 
     let stdlib = crate::analyzer::SignatureRegistry::stdlib();
-    if pattern_or_str_ref(&stdlib, receiver_type) || pattern_or_str_ref(&stdlib, None) {
+    if pattern_or_str_ref(stdlib, receiver_type) || pattern_or_str_ref(stdlib, None) {
         return false;
     }
 
@@ -758,7 +755,7 @@ pub fn string_literal_needs_owned_coercion_with_enum(
                     m,
                     arg_index,
                     None,
-                    &crate::analyzer::SignatureRegistry::stdlib(),
+                    crate::analyzer::SignatureRegistry::stdlib(),
                     None,
                     receiver_type,
                 );
@@ -796,7 +793,7 @@ pub fn string_literal_needs_owned_coercion_with_enum(
                 m,
                 arg_index,
                 None,
-                &crate::analyzer::SignatureRegistry::stdlib(),
+                crate::analyzer::SignatureRegistry::stdlib(),
                 None,
                 receiver_type,
             );
@@ -1512,7 +1509,7 @@ mod tests {
                 "empty_message",
                 0,
                 None,
-                &crate::analyzer::SignatureRegistry::stdlib(),
+                crate::analyzer::SignatureRegistry::stdlib(),
                 None,
                 Some("Table"),
             ),
@@ -1527,7 +1524,7 @@ mod tests {
                 "starts_with",
                 0,
                 None,
-                &crate::analyzer::SignatureRegistry::stdlib(),
+                crate::analyzer::SignatureRegistry::stdlib(),
                 None,
                 Some("String"),
             ),
@@ -1538,7 +1535,7 @@ mod tests {
                 "trim_end_matches",
                 0,
                 None,
-                &crate::analyzer::SignatureRegistry::stdlib(),
+                crate::analyzer::SignatureRegistry::stdlib(),
                 None,
                 Some("String"),
             ),

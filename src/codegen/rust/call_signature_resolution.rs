@@ -49,10 +49,7 @@ pub enum ResolutionMethod {
 pub(crate) fn ownership_collision_blocks_autoborrow(callee_name: &str) -> bool {
     // Any `Module::method` or `Type::method` path is disambiguated — do not strip
     // auto-borrows. Bare `query` still blocks (http::query vs Connection::query).
-    if callee_name.contains("::") {
-        return false;
-    }
-    true
+    !callee_name.contains("::")
 }
 
 /// Strip auto-borrow/coercion artifacts when homonym ownership collision forbids them.
@@ -648,17 +645,14 @@ pub fn resolve_method_for_call_site_in_module(
             // homonyms exist, higher caller-module affinity must win (bare
             // `AudioChannel::new` affinity 0 vs `audio::audio_mixer::…` affinity 200).
             if let Some(caller) = caller_module {
-                match (&l_out, &g_out) {
-                    (Some(lr), Some(gr)) => {
-                        let la = module_path_affinity(caller, &lr.qualified_key);
-                        let ga = module_path_affinity(caller, &gr.qualified_key);
-                        if ga > la {
-                            l_out = None;
-                        } else if la > ga {
-                            g_out = None;
-                        }
+                if let (Some(lr), Some(gr)) = (&l_out, &g_out) {
+                    let la = module_path_affinity(caller, &lr.qualified_key);
+                    let ga = module_path_affinity(caller, &gr.qualified_key);
+                    if ga > la {
+                        l_out = None;
+                    } else if la > ga {
+                        g_out = None;
                     }
-                    _ => {}
                 }
             }
             (l_out, g_out)
@@ -832,13 +826,13 @@ pub(super) fn apply_trait_owned_string_contracts_from(
                 continue;
             }
             // E0053: an impl declares text where its trait does (another trait's same-named method may not).
-            if !trait_declares_owned_text_param(&trait_sig, idx) || !trait_declares_owned_text_param(sig, idx) {
+            if !trait_declares_owned_text_param(trait_sig, idx) || !trait_declares_owned_text_param(sig, idx) {
                 continue;
             }
             // For trait definitions, the formal `string` type determines the contract
             // (Owned String). Body analysis may have overwritten param_ownership to
             // Borrowed, but the trait declaration is the source of truth.
-            if !global.is_trait_method_key(&key)
+            if !global.is_trait_method_key(key)
                 && !matches!(
                     trait_sig.param_ownership.get(idx),
                     Some(OwnershipMode::Owned)
@@ -1022,8 +1016,7 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                 if let Some(formal) = sig.formal_param_type(param_idx) {
                     if !matches!(formal, Type::Reference(_) | Type::MutableReference(_))
                         && formal == inner.as_ref()
-                    {
-                        if matches!(
+                        && (matches!(
                             sig.param_ownership.get(param_idx),
                             Some(OwnershipMode::Owned)
                         ) || (crate::codegen::rust::type_analysis_pure::is_copy_type(formal)
@@ -1032,11 +1025,10 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                                 Type::Custom(name)
                                     if crate::type_classification::is_known_copy_aggregate(name)
                             ))
-                            && !crate::type_classification::is_copy_pass_by_value_formal(formal)
+                            && !crate::type_classification::is_copy_pass_by_value_formal(formal))
                         {
                             return OwnershipMode::Owned;
                         }
-                    }
                 }
                 return OwnershipMode::Borrowed;
             }
@@ -1082,8 +1074,8 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
     if let Some(formal_ty) = sig.formal_param_type(param_idx) {
         if !matches!(formal_ty, Type::Reference(_) | Type::MutableReference(_)) {
             if let Some(converged_ty) = sig.param_types.get(param_idx) {
-                if matches!(converged_ty, Type::Reference(_) | Type::MutableReference(_)) {
-                    if crate::codegen::rust::types::is_windjammer_text_type(formal_ty) {
+                if matches!(converged_ty, Type::Reference(_) | Type::MutableReference(_))
+                    && crate::codegen::rust::types::is_windjammer_text_type(formal_ty) {
                         if crate::codegen::rust::call_site_borrow::plain_string_formal_passes_owned_at_call_site(
                             sig, param_idx,
                         ) {
@@ -1095,7 +1087,6 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                             .copied()
                             .unwrap_or(OwnershipMode::Owned);
                     }
-                }
             }
         }
     }

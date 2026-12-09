@@ -186,9 +186,9 @@ impl<'ast> CodeGenerator<'ast> {
             })
     }
 
-    pub(in crate::codegen::rust) fn refreshed_call_site_sig_for_arg<'a>(
+    pub(in crate::codegen::rust) fn refreshed_call_site_sig_for_arg(
         &self,
-        _registry: &'a SignatureRegistry,
+        _registry: &SignatureRegistry,
         callee_name: &str,
         arg_index: usize,
         sig: &crate::analyzer::FunctionSignature,
@@ -353,8 +353,8 @@ impl<'ast> CodeGenerator<'ast> {
                 && !crate::type_classification::is_set_type_name(base)
             {
                 if let Some(sn) = self.current_struct_name.as_deref() {
-                    if sn == base {
-                        if self
+                    if sn == base
+                        && self
                             .struct_method_ast_formal_param_types
                             .get(sn)
                             .and_then(|m| m.get(sig.name.rsplit("::").next().unwrap_or(&sig.name)))
@@ -372,7 +372,6 @@ impl<'ast> CodeGenerator<'ast> {
                         {
                             return false;
                         }
-                    }
                 }
             }
         }
@@ -2683,15 +2682,13 @@ impl<'ast> CodeGenerator<'ast> {
                     || crate::ir::emission_contract::plain_string_formal_passes_owned_at_call_site(
                         &peel_sig, peel_pidx,
                     ))
-            {
-                if coerced.starts_with("&mut ")
-                    || (coerced.starts_with('&') && !coerced.starts_with("&mut "))
+                && (coerced.starts_with("&mut ")
+                    || (coerced.starts_with('&') && !coerced.starts_with("&mut ")))
                 {
                     coerced =
                         crate::codegen::rust::expression_utilities::borrow_base_expr(&coerced)
                             .to_string();
                 }
-            }
         } else if !expects_mut_here
             && matches!(
                 crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
@@ -2780,14 +2777,12 @@ impl<'ast> CodeGenerator<'ast> {
                 || crate::ir::emission_contract::plain_string_formal_passes_owned_at_call_site(
                     &peel_sig, peel_pidx,
                 ))
-        {
-            if coerced.starts_with("&mut ")
-                || (coerced.starts_with('&') && !coerced.starts_with("&mut "))
+            && (coerced.starts_with("&mut ")
+                || (coerced.starts_with('&') && !coerced.starts_with("&mut ")))
             {
                 coerced = crate::codegen::rust::expression_utilities::borrow_base_expr(&coerced)
                     .to_string();
             }
-        }
 
         // Stale registry MutBorrowed must not become `&mut` when the slot is shared-ref.
         if coerced.starts_with("&mut ")
@@ -3196,7 +3191,7 @@ impl<'ast> CodeGenerator<'ast> {
             let borrow_sig = fresh_sig.as_ref().unwrap_or(&sig);
             let borrow_idx = borrow_sig.arg_param_index(arg_index);
             let body_refs: Vec<&Statement<'ast>> =
-                self.current_function_body.iter().copied().collect();
+                self.current_function_body.to_vec();
             let binding_is_text_param = self.current_function_params.iter().any(|p| {
                 p.name == *name && crate::codegen::rust::types::is_windjammer_text_type(&p.type_)
             });
@@ -3739,7 +3734,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         if self.in_if_condition {
             if let Expression::Identifier { name, .. } = arg_expr {
-                let body: Vec<_> = self.current_function_body.iter().copied().collect();
+                let body: Vec<_> = self.current_function_body.to_vec();
                 let if_facade_forward_ref = self.current_fn_forward_ref_if_params.contains(name)
                     && self.param_used_in_if_with_condition_and_branches(&body, name);
                 if !if_facade_forward_ref
@@ -4081,7 +4076,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         if self.in_if_condition {
             if let Expression::Identifier { name, .. } = arg_expr {
-                let body: Vec<_> = self.current_function_body.iter().copied().collect();
+                let body: Vec<_> = self.current_function_body.to_vec();
                 if (self.current_fn_forward_ref_if_params.contains(name)
                     || self.current_fn_mixed_forwarder_params.contains(name))
                     && self.param_used_in_if_with_condition_and_branches(&body, name)
@@ -4976,11 +4971,11 @@ impl<'ast> CodeGenerator<'ast> {
                 });
                 if is_text {
                     crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(
-                        crate::codegen::rust::expression_utilities::borrow_base_expr(&arg_str),
+                        crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str),
                     )
                 } else {
                     let base =
-                        crate::codegen::rust::expression_utilities::borrow_base_expr(&arg_str);
+                        crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str);
                     format!("{base}.clone()")
                 }
             } else {
@@ -6551,7 +6546,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .find(|p| p.name == *name)
                 .map(|p| &p.type_)
                 .or_else(|| self.local_var_types.get(name.as_str()))
-                .is_some_and(|t| crate::codegen::rust::type_casting::type_is_wj_int_formal(t)),
+                .is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal),
             Expression::Literal {
                 value: Literal::Int(_),
                 ..
@@ -6658,24 +6653,22 @@ impl<'ast> CodeGenerator<'ast> {
             crate::codegen::rust::stdlib_method_traits::runtime_module_segment_from_callee_path(
                 lookup,
             );
-        let from_stdlib_top;
-        let from_stdlib_fb;
-        if crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(lookup)
+        
+        
+        let (from_stdlib_top, from_stdlib_fb) = if crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(lookup)
             || crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(runtime_mod)
         {
             let stdlib = SignatureRegistry::stdlib();
-            from_stdlib_top = stdlib
+            (stdlib
                 .get_signature(lookup)
                 .or_else(|| stdlib.get_signature(&format!("{runtime_mod}::{simple}")))
-                .cloned();
-            from_stdlib_fb = stdlib
+                .cloned(), stdlib
                 .get_fallback_signature(lookup)
                 .or_else(|| stdlib.get_fallback_signature(&format!("{runtime_mod}::{simple}")))
-                .cloned();
+                .cloned())
         } else {
-            from_stdlib_top = None;
-            from_stdlib_fb = None;
-        }
+            (None, None)
+        };
         // Prefer defining-module / global refresh first so cross-module free calls
         // see `&str` (regression-049 `replay_to_lsn`) over stale local owned stubs.
         crate::codegen::rust::signature_promotion::pick_codegen_refreshed_signature([
@@ -7322,7 +7315,7 @@ impl<'ast> CodeGenerator<'ast> {
             // must not run same-fn forwarder peel (strip `&id` meant for HashMap::get).
             if receiver_is_self && (caller_owned_param || is_mixed_forwarder) && !is_collection_key
             {
-                let body: Vec<_> = self.current_function_body.iter().copied().collect();
+                let body: Vec<_> = self.current_function_body.to_vec();
                 let if_facade_param =
                     self.param_used_in_if_with_condition_and_branches(&body, name);
                 let mixed_forward_ref =
@@ -7558,7 +7551,7 @@ impl<'ast> CodeGenerator<'ast> {
             && !coerced.starts_with('&')
         {
             if let Expression::Identifier { name, .. } = arg_expr {
-                let body: Vec<_> = self.current_function_body.iter().copied().collect();
+                let body: Vec<_> = self.current_function_body.to_vec();
                 let if_facade_forward_ref = self.current_fn_forward_ref_if_params.contains(name)
                     && self.param_used_in_if_with_condition_and_branches(&body, name);
                 if if_facade_forward_ref && self.caller_owned_non_copy_formal(name) {
@@ -8800,7 +8793,7 @@ impl<'ast> CodeGenerator<'ast> {
                 && (self
                     .local_var_types
                     .get(name)
-                    .is_some_and(|t| pointee_is_copy(t))
+                    .is_some_and(&pointee_is_copy)
                     || self
                         .infer_expression_type(arg_expr)
                         .is_some_and(|t| pointee_is_copy(&t))
@@ -8842,7 +8835,7 @@ impl<'ast> CodeGenerator<'ast> {
             let base = self
                 .infer_expression_type(arg_expr)
                 .as_ref()
-                .map(|ty| crate::ir::node::parser_type_to_base_type(ty))
+                .map(crate::ir::node::parser_type_to_base_type)
                 .unwrap_or(BaseType::Inferred);
             return SafetyType::owned(base);
         }
@@ -8895,7 +8888,6 @@ impl<'ast> CodeGenerator<'ast> {
             arg_expr,
             Expression::Unary {
                 op: crate::parser::UnaryOp::Ref | crate::parser::UnaryOp::MutRef,
-                operand: _,
                 ..
             }
         ) {
@@ -9047,7 +9039,7 @@ impl<'ast> CodeGenerator<'ast> {
             let base = self
                 .infer_expression_type(arg_expr)
                 .as_ref()
-                .map(|ty| crate::ir::node::parser_type_to_base_type(ty))
+                .map(crate::ir::node::parser_type_to_base_type)
                 .unwrap_or(BaseType::Inferred);
             let mut from_ast = SafetyType {
                 base,
@@ -9118,7 +9110,7 @@ impl<'ast> CodeGenerator<'ast> {
         let base = self
             .infer_expression_type(arg_expr)
             .as_ref()
-            .map(|ty| type_pointee_base(ty))
+            .map(type_pointee_base)
             .unwrap_or(BaseType::Inferred);
         SafetyType {
             base,
@@ -9841,15 +9833,14 @@ impl<'ast> CodeGenerator<'ast> {
         if !lookup.contains("::") && registry.lookup_method(lookup).is_some_and(check) {
             return true;
         }
-        if !lookup.contains("::") {
-            if self
+        if !lookup.contains("::")
+            && self
                 .global_signature_registry
                 .as_ref()
                 .is_some_and(|g| g.lookup_method(lookup).is_some_and(check))
             {
                 return true;
             }
-        }
         if let Some((rt, method)) = callee_name.rsplit_once("::") {
             let arg_count = user_arg_count.unwrap_or(arg_index + 1);
             if let Some(sig) = self.resolve_method_function_signature(rt, method, arg_count) {

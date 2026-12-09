@@ -29,7 +29,7 @@ use scratch::Scratch;
 fn compile_wj_to_rust(source: &str) -> String {
     use std::process::Command;
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = Scratch::new("collision_test");
     std::fs::create_dir_all(&dir).unwrap();
     let wj_file = dir.join("test.wj");

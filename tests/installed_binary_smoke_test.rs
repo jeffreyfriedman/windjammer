@@ -431,7 +431,7 @@ fn new_is_cwd_independent_for_every_template() {
                 "{t}: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
-            let base = tree(&w.join("p"));
+            let _base = tree(&w.join("p"));
             // From the unrelated cwd (a unique project name, then compare contents).
             let name = format!("wjsmoke_{t}_{}", label.replace('-', "_"));
             let target = cwd.join(&name);

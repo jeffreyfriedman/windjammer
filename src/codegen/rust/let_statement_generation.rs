@@ -216,9 +216,9 @@ impl<'ast> CodeGenerator<'ast> {
             })
         }
         let body: Vec<&Statement<'_>> = if self.full_function_body_snapshot.is_empty() {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         } else {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         };
         matches!(body.last(), Some(Statement::Expression { expr, .. }) if is_name(expr, name))
             || has_return(&body, name)
@@ -1442,17 +1442,12 @@ impl<'ast> CodeGenerator<'ast> {
                     } else {
                         false
                     };
-                if (is_var || is_field_of_var)
-                    && super::self_analysis::method_is_mutating(
+                (is_var || is_field_of_var) && super::self_analysis::method_is_mutating(
                         method,
                         Some(&self.signature_registry),
                         None,
                         Some(&self.self_receiver_upgrades),
                     )
-                {
-                    return true;
-                }
-                false
             }
             Expression::Block { statements, .. } => statements
                 .iter()

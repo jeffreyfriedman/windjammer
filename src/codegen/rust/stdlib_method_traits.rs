@@ -816,11 +816,11 @@ pub fn hashmap_key_method_signature_for_wrapper(
                 || stdlib.suffix_has_conflicting_first_arg_ownership(method, 1);
             if conflicting {
                 // ok
-            } else if method_is_map_key_qualified(method, Some("HashMap"), &stdlib)
+            } else if method_is_map_key_qualified(method, Some("HashMap"), stdlib)
                 || method_is_map_key_qualified(method, Some("HashMap"), project_registry)
             {
                 // Only when no non-map type registers an Owned self-method of this name.
-                let owned_non_map = [project_registry, &stdlib].into_iter().any(|reg| {
+                let owned_non_map = [project_registry, stdlib].into_iter().any(|reg| {
                     reg.signatures.iter().any(|(key, sig)| {
                         key.ends_with(&format!("::{method}"))
                             && sig.has_self_receiver
@@ -846,7 +846,7 @@ pub fn hashmap_key_method_signature_for_wrapper(
         }
     }
     if !method_is_map_key_qualified(method, Some("HashMap"), project_registry)
-        && !method_is_map_key_qualified(method, Some("HashMap"), &stdlib)
+        && !method_is_map_key_qualified(method, Some("HashMap"), stdlib)
     {
         return None;
     }
@@ -1685,7 +1685,7 @@ pub fn runtime_or_str_ref_formal_skips_literal_owned(
     if sig
         .param_types
         .get(pidx)
-        .is_some_and(|t| crate::codegen::rust::string_utilities::param_is_owned_string_type(t))
+        .is_some_and(crate::codegen::rust::string_utilities::param_is_owned_string_type)
         && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, pidx)
     {
         return false;
@@ -2125,11 +2125,11 @@ mod pattern_registry_tests {
     fn map_key_lookup_with_non_map_receiver_type_name() {
         let reg = SignatureRegistry::stdlib();
         assert!(
-            method_is_map_key_qualified("get", Some("MapCell"), &reg),
+            method_is_map_key_qualified("get", Some("MapCell"), reg),
             "g.data.get on MapCell must still classify as map key lookup"
         );
         assert!(
-            !method_is_map_key_qualified("get", Some("NoteStore"), &reg),
+            !method_is_map_key_qualified("get", Some("NoteStore"), reg),
             "P3.581: unregistered NoteStore::get must not inherit HashMap::get `&K`"
         );
         let mut project = SignatureRegistry::empty();
@@ -2152,29 +2152,29 @@ mod pattern_registry_tests {
             !method_is_map_key_qualified_with_project(
                 "get",
                 Some("MemoryEngine"),
-                &reg,
+                reg,
                 Some(&project),
             ),
             "MemoryEngine::get(key: Key) must not inherit HashMap::get borrow homonym"
         );
         assert!(
-            method_is_map_key_qualified("contains_key", Some("MutexGuard"), &reg),
+            method_is_map_key_qualified("contains_key", Some("MutexGuard"), reg),
             "contains_key through guard wrapper must classify as map key lookup"
         );
         assert!(
-            method_is_map_key_qualified("get", Some("MutexGuard"), &reg),
+            method_is_map_key_qualified("get", Some("MutexGuard"), reg),
             "get through guard wrapper must classify as map key lookup"
         );
         assert!(
-            !method_is_map_key_qualified("remove", Some("Vec"), &reg),
+            !method_is_map_key_qualified("remove", Some("Vec"), reg),
             "Vec::remove(usize) must not inherit HashMap::remove borrowed-key homonym"
         );
         assert!(
-            !method_is_map_key_qualified("remove", None, &reg),
+            !method_is_map_key_qualified("remove", None, reg),
             "unknown-receiver remove must not map-consensus borrow (Vec Owned vs HashMap Borrowed)"
         );
         assert!(
-            method_is_map_key_qualified("remove", Some("HashMap"), &reg),
+            method_is_map_key_qualified("remove", Some("HashMap"), reg),
             "HashMap::remove must classify as borrowed-key lookup"
         );
     }
@@ -2203,7 +2203,7 @@ mod pattern_registry_tests {
                 other => eprintln!("other {} {:?}", name, other),
             }
         }
-        eprintln!("OWNED get ({}): {:?}", owned.len(), &owned);
+        eprintln!("OWNED get ({}): {:?}", owned.len(), owned);
         eprintln!("BORROWED get count {}", borrowed);
     }
 
@@ -2391,7 +2391,7 @@ mod p3654_crypto_borrow_contract {
         );
         assert!(
             runtime_std_param_needs_auto_borrow_resolved(
-                &reg,
+                reg,
                 "crypto::verify_password",
                 Some(sig),
                 0
@@ -2400,7 +2400,7 @@ mod p3654_crypto_borrow_contract {
         );
         assert!(
             runtime_std_param_needs_auto_borrow_resolved(
-                &reg,
+                reg,
                 "crypto::verify_password",
                 Some(sig),
                 1
@@ -2417,7 +2417,7 @@ mod p3654_crypto_borrow_contract {
                 .get_signature(key)
                 .unwrap_or_else(|| panic!("{key} must be scanned from runtime"));
             assert!(
-                runtime_std_param_needs_auto_borrow_resolved(&reg, key, Some(sig), 0),
+                runtime_std_param_needs_auto_borrow_resolved(reg, key, Some(sig), 0),
                 "{key} arg0 must need auto-borrow"
             );
         }

@@ -849,11 +849,10 @@ pub fn apply_call_site_borrow(decision: &CallSiteBorrowDecision, arg_str: &mut S
         expression_utilities::strip_trailing_clone(arg_str);
     }
 
-    if decision.add_mut_ref {
-        if !arg_str.starts_with("&mut ") {
+    if decision.add_mut_ref
+        && !arg_str.starts_with("&mut ") {
             Coercion::BorrowMut.apply(arg_str);
         }
-    }
 
     if decision.add_ref && !arg_str.starts_with('&') {
         crate::codegen::rust::expression_utilities::apply_shared_borrow_prefix(arg_str);
@@ -1026,7 +1025,7 @@ pub(crate) fn format_temp_arg_pass_expr(
     }
     if sig
         .param_type_for_arg(arg_index)
-        .is_some_and(|t| string_utilities::param_is_rust_str_ref(t))
+        .is_some_and(string_utilities::param_is_rust_str_ref)
     {
         return format!("&{temp_name}");
     }
@@ -1046,7 +1045,7 @@ pub(crate) fn format_temp_arg_pass_expr(
         OwnershipMode::Borrowed
     ) && sig
         .formal_param_type(param_idx)
-        .is_some_and(|t| types::is_windjammer_text_type(t))
+        .is_some_and(types::is_windjammer_text_type)
     {
         return format!("&{temp_name}");
     }
@@ -1059,6 +1058,65 @@ pub(crate) fn format_temp_arg_pass_expr(
         return format!("&{temp_name}");
     }
     temp_name.to_string()
+}
+
+impl<'ast> crate::codegen::rust::generator::CodeGenerator<'ast> {
+    /// Whether the formal at `arg_index` of the call-site signature wants `&arg` or an owned argument.
+    pub(crate) fn call_site_slot_wants_ref_and_owned_for(
+        &self,
+        sig: &crate::analyzer::FunctionSignature,
+        arg_index: usize,
+        callee_name: &str,
+    ) -> (bool, bool) {
+        let slot_sig = self.refreshed_call_site_sig_for_arg(
+            &self.signature_registry,
+            callee_name,
+            arg_index,
+            sig,
+        );
+        let pidx = slot_sig.arg_param_index(arg_index);
+        if crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
+            &self.signature_registry,
+            callee_name,
+            Some(&slot_sig),
+            arg_index,
+        ) {
+            return (true, false);
+        }
+        let wants_owned =
+            crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(&slot_sig, pidx)
+                || crate::codegen::rust::call_site_borrow::sig_formal_is_copy_aggregate_owned(
+                    &slot_sig,
+                    pidx,
+                    |t| self.is_type_copy(t),
+                );
+        let wants_ref = !wants_owned
+            && crate::ir::signature_bridge::call_site_needs_shared_ref_at_emit(&slot_sig, pidx);
+        (wants_ref, wants_owned)
+    }
+}
+
+impl<'ast> crate::codegen::rust::generator::CodeGenerator<'ast> {
+    /// Whether the Rust value of `operand` is already a reference, by its type: a string literal or a text slice is
+    /// `&str`, a binding or call typed `&T` is a reference; a number, `bool`, `char`, tuple or arithmetic is a value.
+    /// A written `&` on a reference operand is redundant at a `key: &K` formal (`m.get(&"b")` on a `String`-keyed
+    /// map passes `"b"`); on a value it is the borrow the formal needs (`m.get(&0)`).
+    pub(in crate::codegen::rust) fn operand_rust_type_is_reference(&self, operand: &Expression<'ast>) -> bool {
+        matches!(operand, Expression::Literal { value: crate::parser::Literal::String(_), .. })
+            || self.expression_is_static_str_value(operand)
+            || self.is_text_slice_expr(operand)
+            || self.infer_expression_type(operand).is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
+    }
+}
+
+/// Rewrites each `param.clone()` in `cond` to `&param`, except the one wrapped by `string_to_ffi(..)` (an owned FfiString conversion).
+pub(crate) fn borrow_stale_param_clones(cond: &str, param: &str) -> String {
+    let clone_guard = format!("{param}.clone()");
+    let ffi_wrapped = format!("string_to_ffi({clone_guard})");
+    let ffi_marker = "\u{1}FFI_WRAPPED_CLONE\u{1}";
+    cond.replace(&ffi_wrapped, ffi_marker)
+        .replace(&clone_guard, &format!("&{param}"))
+        .replace(ffi_marker, &ffi_wrapped)
 }
 
 #[cfg(test)]
@@ -1166,63 +1224,4 @@ fn bar(y: string) -> bool {
         apply_call_site_borrow(&decision, &mut arg);
         assert_eq!(arg, "&value");
     }
-}
-
-impl<'ast> crate::codegen::rust::generator::CodeGenerator<'ast> {
-    /// Whether the formal at `arg_index` of the call-site signature wants `&arg` or an owned argument.
-    pub(crate) fn call_site_slot_wants_ref_and_owned_for(
-        &self,
-        sig: &crate::analyzer::FunctionSignature,
-        arg_index: usize,
-        callee_name: &str,
-    ) -> (bool, bool) {
-        let slot_sig = self.refreshed_call_site_sig_for_arg(
-            &self.signature_registry,
-            callee_name,
-            arg_index,
-            sig,
-        );
-        let pidx = slot_sig.arg_param_index(arg_index);
-        if crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
-            &self.signature_registry,
-            callee_name,
-            Some(&slot_sig),
-            arg_index,
-        ) {
-            return (true, false);
-        }
-        let wants_owned =
-            crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(&slot_sig, pidx)
-                || crate::codegen::rust::call_site_borrow::sig_formal_is_copy_aggregate_owned(
-                    &slot_sig,
-                    pidx,
-                    |t| self.is_type_copy(t),
-                );
-        let wants_ref = !wants_owned
-            && crate::ir::signature_bridge::call_site_needs_shared_ref_at_emit(&slot_sig, pidx);
-        (wants_ref, wants_owned)
-    }
-}
-
-impl<'ast> crate::codegen::rust::generator::CodeGenerator<'ast> {
-    /// Whether the Rust value of `operand` is already a reference, by its type: a string literal or a text slice is
-    /// `&str`, a binding or call typed `&T` is a reference; a number, `bool`, `char`, tuple or arithmetic is a value.
-    /// A written `&` on a reference operand is redundant at a `key: &K` formal (`m.get(&"b")` on a `String`-keyed
-    /// map passes `"b"`); on a value it is the borrow the formal needs (`m.get(&0)`).
-    pub(in crate::codegen::rust) fn operand_rust_type_is_reference(&self, operand: &Expression<'ast>) -> bool {
-        matches!(operand, Expression::Literal { value: crate::parser::Literal::String(_), .. })
-            || self.expression_is_static_str_value(operand)
-            || self.is_text_slice_expr(operand)
-            || self.infer_expression_type(operand).is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
-    }
-}
-
-/// Rewrites each `param.clone()` in `cond` to `&param`, except the one wrapped by `string_to_ffi(..)` (an owned FfiString conversion).
-pub(crate) fn borrow_stale_param_clones(cond: &str, param: &str) -> String {
-    let clone_guard = format!("{param}.clone()");
-    let ffi_wrapped = format!("string_to_ffi({clone_guard})");
-    let ffi_marker = "\u{1}FFI_WRAPPED_CLONE\u{1}";
-    cond.replace(&ffi_wrapped, ffi_marker)
-        .replace(&clone_guard, &format!("&{param}"))
-        .replace(ffi_marker, &ffi_wrapped)
 }

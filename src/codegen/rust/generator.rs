@@ -927,7 +927,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 (Some(l), Some(g))
                     if crate::codegen::rust::signature_promotion::converged_has_reference_params_over_bare(
-                        &l, &g,
+                        l, g,
                     ) =>
                 {
                     Some(finalize(g.clone()))
@@ -968,11 +968,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.find_method_on_receiver_with_global(receiver_type, method, arg_count)
         {
             Some(finalize(sig.clone()))
-        } else if let Some(ms) = self.lookup_method_signature(receiver_type, method) {
-            Some(finalize(ms.to_function_signature()))
-        } else {
-            None
-        }?;
+        } else { self.lookup_method_signature(receiver_type, method).map(|ms| finalize(ms.to_function_signature())) }?;
 
         if let Some(recv_ty) =
             crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
@@ -1229,10 +1225,10 @@ impl<'ast> CodeGenerator<'ast> {
     /// Get parameter ownership, preferring IR data when cutover is enabled.
     /// Falls back to `AnalyzedFunction.inferred_ownership` when IR data is unavailable
     /// or the ownership cutover flag is off.
-    pub(crate) fn get_param_ownership<'a>(
+    pub(crate) fn get_param_ownership(
         &self,
         param_name: &str,
-        analyzed: &'a AnalyzedFunction<'_>,
+        analyzed: &AnalyzedFunction<'_>,
     ) -> Option<OwnershipMode> {
         if self.ir_cutover.ownership {
             if let Some(ir_fn) = &self.current_ir_function {
@@ -2071,14 +2067,10 @@ impl<'ast> CodeGenerator<'ast> {
                 } => {
                     let stem = rust_stem.as_str();
                     let under_module = registry
-                        .runtime_exported_types_for_module(module)
-                        .iter()
-                        .any(|t| *t == type_name);
+                        .runtime_exported_types_for_module(module).contains(&type_name);
                     let under_stem = stem != module.as_str()
                         && registry
-                            .runtime_exported_types_for_module(stem)
-                            .iter()
-                            .any(|t| *t == type_name);
+                            .runtime_exported_types_for_module(stem).contains(&type_name);
                     if !(under_module || under_stem) {
                         continue;
                     }
@@ -2914,9 +2906,9 @@ impl<'ast> CodeGenerator<'ast> {
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty()
             && self.current_function_body.len() != self.full_function_body_snapshot.len()
         {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         crate::auto_clone::AutoCloneAnalysis::stmt_restores_binding_after_move(
             &body,
@@ -2995,7 +2987,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
             return;
         }
-        let body: Vec<_> = self.current_function_body.iter().copied().collect();
+        let body: Vec<_> = self.current_function_body.to_vec();
         let is_forward_ref = self.current_fn_forward_ref_if_params.contains(name)
             || self.param_used_in_if_with_condition_and_branches(&body, name)
             || self.param_used_in_any_if_condition(&body, name);
@@ -3191,7 +3183,7 @@ impl<'ast> CodeGenerator<'ast> {
         condition: &Expression<'ast>,
         mut cond_str: String,
     ) -> String {
-        let body: Vec<_> = self.current_function_body.iter().copied().collect();
+        let body: Vec<_> = self.current_function_body.to_vec();
         for param in &self.current_function_params {
             if param.name == "self" || self.emitted_rust_ref_formals.contains(&param.name) {
                 continue;
@@ -3252,7 +3244,7 @@ impl<'ast> CodeGenerator<'ast> {
         condition: &Expression<'ast>,
         mut cond_str: String,
     ) -> String {
-        let body: Vec<_> = self.current_function_body.iter().copied().collect();
+        let body: Vec<_> = self.current_function_body.to_vec();
         for param in &self.current_function_params {
             if param.name == "self" || self.is_type_copy(&param.type_) {
                 continue;

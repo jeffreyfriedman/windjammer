@@ -345,7 +345,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 let pidx = sig.arg_param_index(i);
                                 let this_arg_expects_shared_borrow =
                                     !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                                        &sig, pidx,
+                                        sig, pidx,
                                     )
                                         && (sig.param_types.get(pidx).is_some_and(|t| {
                                             matches!(
@@ -356,7 +356,7 @@ impl<'ast> CodeGenerator<'ast> {
                                         })
                                             || matches!(
                                                 crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_method_arg(
-                                                    &sig,
+                                                    sig,
                                                     i,
                                                     receiver_type_name.as_deref(),
                                                 ),
@@ -381,7 +381,7 @@ impl<'ast> CodeGenerator<'ast> {
                     );
                     if !collection_key_slot
                         && crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                            &sig, sig_param_idx,
+                            sig, sig_param_idx,
                         )
                         && arg_str.starts_with('&')
                         && !arg_str.starts_with("&mut ")
@@ -411,7 +411,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                     if crate::codegen::rust::call_signature_resolution::callee_user_arg_expects_mut_borrow(
-                        &sig, i,
+                        sig, i,
                     ) {
                         ownership = OwnershipMode::MutBorrowed;
                     } else if let Some(rt) = receiver_type_name.as_deref() {
@@ -540,10 +540,10 @@ impl<'ast> CodeGenerator<'ast> {
                                 })
                         });
                         let from_sig = crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                            &sig, sig_param_idx,
+                            sig, sig_param_idx,
                         )
                             || crate::codegen::rust::signature_promotion::bare_formal_is_owned_user_type(
-                                &sig, sig_param_idx,
+                                sig, sig_param_idx,
                             );
                         let resolve_owned = receiver_type_name.as_ref().is_some_and(|rt| {
                             self.resolve_method_function_signature(
@@ -588,7 +588,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let apply_borrow = |arg_str: &mut String| {
                         if callee_arg_emits_owned
                             && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                &sig, sig_param_idx,
+                                sig, sig_param_idx,
                             )
                         {
                             return;
@@ -602,7 +602,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 Some(OwnershipMode::Owned)
                             )
                             && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                &sig, sig_param_idx,
+                                sig, sig_param_idx,
                             )
                         {
                             return;
@@ -611,7 +611,7 @@ impl<'ast> CodeGenerator<'ast> {
                             !matches!(t, Type::Reference(_) | Type::MutableReference(_))
                                 && crate::codegen::rust::types::is_windjammer_text_type(t)
                         }) && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                            &sig, sig_param_idx,
+                            sig, sig_param_idx,
                         ) {
                             return;
                         }
@@ -710,7 +710,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 )
                             });
                             let defining_module_emits_mut =
-                                receiver_type_name.as_deref().map_or(false, |rt| {
+                                receiver_type_name.as_deref().is_some_and(|rt| {
                                     let qualified = format!("{rt}::{method}");
                                     self.function_emitted_mut_arg_indices
                                         .get(&qualified)
@@ -893,10 +893,10 @@ impl<'ast> CodeGenerator<'ast> {
                                 if caller_passes_str_slice && !arg_str.ends_with(".to_string()") {
                                     let callee_accepts_str_ref =
                                         crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                            &sig, sig_param_idx,
+                                            sig, sig_param_idx,
                                         )
                                         || crate::ir::signature_bridge::call_site_expects_shared_borrow(
-                                            &sig, sig_param_idx,
+                                            sig, sig_param_idx,
                                         )
                                         || sig.string_ref_string_formal_for_arg(sig_param_idx)
                                         || sig.formal_param_type(sig_param_idx).is_some_and(
@@ -944,13 +944,13 @@ impl<'ast> CodeGenerator<'ast> {
                                         | Some(crate::analyzer::OwnershipMode::Borrowed)
                                 )
                                 && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                    &sig, sig_param_idx,
+                                    sig, sig_param_idx,
                                 )
                             {
                                 arg_str.trim_start_matches('&').to_string()
                             } else if !arg_str.starts_with('&')
                                 && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                    &sig, sig_param_idx,
+                                    sig, sig_param_idx,
                                 )
                             {
                                 apply_borrow(&mut arg_str);
@@ -971,7 +971,7 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                             if self.emitted_rust_ref_formals.contains(name)
                                 && (crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                    &sig, sig_param_idx,
+                                    sig, sig_param_idx,
                                 )
                                     || sig.param_types.get(sig_param_idx).is_some_and(|t| {
                                         crate::codegen::rust::string_utilities::param_is_rust_str_ref(
@@ -1195,7 +1195,7 @@ impl<'ast> CodeGenerator<'ast> {
                             );
                             let callee_wants_mut = matches!(
                                 crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_method_arg(
-                                    &sig,
+                                    sig,
                                     i,
                                     receiver_type_name.as_deref(),
                                 ),
@@ -1225,7 +1225,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 );
                                 let owned_contract = callee_arg_emits_owned
                                     || crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                                        &sig, pidx,
+                                        sig, pidx,
                                     )
                                     || sig.formal_param_type(pidx).is_some_and(|t| {
                                         let bare = match t {
@@ -1244,15 +1244,15 @@ impl<'ast> CodeGenerator<'ast> {
                                 } else {
                                 let mut needs_borrow = matches!(
                                     crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_method_arg(
-                                        &sig,
+                                        sig,
                                         i,
                                         receiver_type_name.as_deref(),
                                     ),
                                     OwnershipMode::Borrowed,
                                 ) || crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                    &sig, pidx,
+                                    sig, pidx,
                                 ) || crate::ir::signature_bridge::call_site_expects_shared_borrow(
-                                    &sig, pidx,
+                                    sig, pidx,
                                 );
                                 if !needs_borrow {
                                     if let Some(rt) = receiver_type_name.as_deref() {
@@ -1340,7 +1340,7 @@ impl<'ast> CodeGenerator<'ast> {
                     if let Some((_, arg_expr)) = arguments.get(i) {
                         let callee_wants_shared =
                             crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-                                &sig, sig_param_idx,
+                                sig, sig_param_idx,
                             );
                         let callee_wants_owned = callee_arg_emits_owned;
                         self.finalize_owned_outer_formal_call_arg(
@@ -1364,7 +1364,7 @@ impl<'ast> CodeGenerator<'ast> {
                             arg_expr,
                             Some(strip_callee.as_str()),
                             Some(i),
-                            Some(&sig),
+                            Some(sig),
                         );
                         // Single-statement consuming moves: strip over-eager `.clone()`
                         // (`local.merge(remote)`). Finalize runs after arguments.rs.

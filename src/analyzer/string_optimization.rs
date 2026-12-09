@@ -478,7 +478,7 @@ impl<'ast> Analyzer<'ast> {
                 then_block
                     .iter()
                     .all(|s| self.stmt_param_uses_only_in_call_args(param_name, s, saw_use))
-                    && else_block.as_ref().map_or(true, |b| {
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter()
                             .all(|s| self.stmt_param_uses_only_in_call_args(param_name, s, saw_use))
                     })
@@ -1146,7 +1146,7 @@ impl<'ast> Analyzer<'ast> {
                 value, else_block, ..
             } => {
                 self.expr_asref_runtime_forward(param_name, value, saw, func)
-                    && else_block.as_ref().map_or(true, |b| {
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter()
                             .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
                     })
@@ -1161,7 +1161,7 @@ impl<'ast> Analyzer<'ast> {
                     && then_block
                         .iter()
                         .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
-                    && else_block.as_ref().map_or(true, |b| {
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter()
                             .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
                     })
@@ -1169,7 +1169,7 @@ impl<'ast> Analyzer<'ast> {
             Statement::Match { value, arms, .. } => {
                 self.expr_asref_runtime_forward(param_name, value, saw, func)
                     && arms.iter().all(|arm| {
-                        self.expr_asref_runtime_forward(param_name, &arm.body, saw, func)
+                        self.expr_asref_runtime_forward(param_name, arm.body, saw, func)
                     })
             }
             Statement::While {
@@ -1821,7 +1821,7 @@ impl<'ast> Analyzer<'ast> {
                 );
                 for arm in arms {
                     self.expression_collect_qualified_map_get_key_uses(
-                        &arm.body, param_name, func, key_uses, other_uses,
+                        arm.body, param_name, func, key_uses, other_uses,
                     );
                 }
             }
@@ -1864,7 +1864,7 @@ impl<'ast> Analyzer<'ast> {
             let receiver_base =
                 receiver_ty.and_then(crate::type_classification::type_to_registry_base);
             for (i, (_, arg)) in arguments.iter().enumerate() {
-                if self.expr_is_identifier(*arg, param_name) {
+                if self.expr_is_identifier(arg, param_name) {
                     if qualified_receiver
                         && super::stdlib_method_traits::is_collection_key_arg_on_receiver(
                             method,
@@ -1884,7 +1884,7 @@ impl<'ast> Analyzer<'ast> {
             );
             for (_, arg) in arguments {
                 self.expression_collect_qualified_map_get_key_uses(
-                    *arg, param_name, func, key_uses, other_uses,
+                    arg, param_name, func, key_uses, other_uses,
                 );
             }
             return;
@@ -1900,10 +1900,10 @@ impl<'ast> Analyzer<'ast> {
                     .receiver_param_type_from_expr(object, func)
                     .is_some_and(super::stdlib_method_traits::is_qualified_collection_type);
                 for (i, (_, arg)) in arguments.iter().enumerate() {
-                    if self.expr_is_identifier(*arg, param_name) {
+                    if self.expr_is_identifier(arg, param_name) {
                         let receiver = self
                             .receiver_param_type_from_expr(object, func)
-                            .and_then(|t| crate::type_classification::type_to_registry_base(t));
+                            .and_then(crate::type_classification::type_to_registry_base);
                         if qualified_receiver
                             && super::stdlib_method_traits::is_collection_key_arg_on_receiver(
                                 method,
@@ -1923,7 +1923,7 @@ impl<'ast> Analyzer<'ast> {
                 );
                 for (_, arg) in arguments {
                     self.expression_collect_qualified_map_get_key_uses(
-                        *arg, param_name, func, key_uses, other_uses,
+                        arg, param_name, func, key_uses, other_uses,
                     );
                 }
             }
@@ -1937,7 +1937,7 @@ impl<'ast> Analyzer<'ast> {
                 );
                 for (_, arg) in arguments {
                     self.expression_collect_qualified_map_get_key_uses(
-                        *arg, param_name, func, key_uses, other_uses,
+                        arg, param_name, func, key_uses, other_uses,
                     );
                 }
             }
@@ -2055,7 +2055,7 @@ impl<'ast> Analyzer<'ast> {
                 );
                 for arm in arms {
                     self.expression_collect_map_get_key_uses(
-                        &arm.body, param_name, func, key_uses, other_uses,
+                        arm.body, param_name, func, key_uses, other_uses,
                     );
                 }
             }
@@ -2089,7 +2089,7 @@ impl<'ast> Analyzer<'ast> {
             super::stdlib_method_traits::decompose_collection_key_lookup(expr)
         {
             for (i, (_, arg)) in arguments.iter().enumerate() {
-                if self.expr_is_identifier(*arg, param_name) {
+                if self.expr_is_identifier(arg, param_name) {
                     let receiver = self.receiver_type_name_from_expr(object, func);
                     if super::stdlib_method_traits::is_collection_key_arg_on_receiver(
                         method,
@@ -2108,7 +2108,7 @@ impl<'ast> Analyzer<'ast> {
             );
             for (_, arg) in arguments {
                 self.expression_collect_map_get_key_uses(
-                    *arg, param_name, func, key_uses, other_uses,
+                    arg, param_name, func, key_uses, other_uses,
                 );
             }
             return;
@@ -2121,7 +2121,7 @@ impl<'ast> Analyzer<'ast> {
                 ..
             } => {
                 for (i, (_, arg)) in arguments.iter().enumerate() {
-                    if self.expr_is_identifier(*arg, param_name) {
+                    if self.expr_is_identifier(arg, param_name) {
                         let receiver = self.receiver_type_name_from_expr(object, func);
                         if super::stdlib_method_traits::is_collection_key_arg_on_receiver(
                             method,
