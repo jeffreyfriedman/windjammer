@@ -119,7 +119,7 @@ pub struct AnalyzedFunction<'ast> {
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
     /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
-    pub param_traits: HashMap<String, Vec<String>>,
+    pub param_traits: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// `type` aliases by name: (the alias's generic parameters, its target type).
