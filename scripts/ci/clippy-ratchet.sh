@@ -10,7 +10,7 @@
 #   scripts/ci/clippy-ratchet.sh --rebase       reset baselines to the measured numbers (integrator only)
 # A diagnostic is counted once per (lint, file, line, column), so lib and lib-test duplicates collapse.
 # Every run prints the measured table, so a CI log is enough to seed another OS's file.
-# Requires bash and jq (both preinstalled on GitHub's ubuntu, macos and windows runners). Same shape as scripts/update-architecture-baselines.sh: one data file, numbers only go down.
+# Requires bash and jq (both preinstalled on GitHub's ubuntu, macos and windows runners). Same idea as scripts/update-architecture-baselines.sh: baselines in data files, numbers only go down.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=check; from=""; os=""
