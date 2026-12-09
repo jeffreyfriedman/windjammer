@@ -9,3 +9,54 @@ $ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a record
 record: --source-sha '' (9 or more digits) must equal the binary's commit 'unknown'
 rc=1 (expected 1)
 
+== record refuses a --source-sha that is not the binary's commit
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-stamped record --source-sha 238b4752c
+record: --source-sha '238b4752c' (9 or more digits) must equal the binary's commit '3acf96f1a'
+rc=1 (expected 1)
+
+== over the bar (nbody switch on lowered to 1100)
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a <tmp>/low.tsv --probes nbody
+probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal
+nbody	0	358003843	1581518316	6797	6999	0	yes
+nbody	1	227656404	447628028	1222	1100	1	yes
+FAIL nbody switch=1: 1222 Ir/step is over the bar 1100
+rc=1 (expected 1)
+
+== missing bar (nbody switch on removed)
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a <tmp>/missing.tsv --probes nbody
+probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal
+nbody	0	357687536	1580746382	6794	6999	0	yes
+nbody	1	227687681	447767813	1222	-1	1	yes
+FAIL nbody switch=1: no bar
+rc=1 (expected 1)
+
+== record agreement (mutant: one reused program path); no rows written
+$ wj run ... bench/interp/probes/mutant_samepath.wj -- <bin>/wj-3acf96f1a-stamped record --source-sha 3acf96f1a --probes nbody
+FAIL nbody switch=0: ir_1x differs between the two passes: 290118807, 222403756
+FAIL nbody switch=0: ir_10x differs between the two passes: 1513053244, 1446097934
+FAIL nbody switch=1: ir_1x differs between the two passes: 160363301, 92761439
+FAIL nbody switch=1: ir_10x differs between the two passes: 380158486, 312690655
+rc=1 (expected 1)
+
+== ratchet (base.tsv temporarily lowered to 1100 for nbody switch on); no rows written
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-stamped record --source-sha 3acf96f1a --probes nbody
+FAIL nbody switch=1: bar would rise from 1100 to 1258
+rc=1 (expected 1)
+
+== green: check mode against the committed bars
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a-stamped
+probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal
+nbody	0	357741294	1580677907	6794	6999	0	yes
+nbody	1	227742421	447566962	1221	1257	1	yes
+nbodyf32	0	305311906	706722772	2230	2294	0	yes
+nbodyf32	1	234473395	363702258	717	737	1	yes
+ret	0	359294552	1583100426	6798	7001	0	yes
+ret	1	229220305	449631912	1224	1263	1	yes
+mutscalar	0	368742006	1687075492	7324	7544	0	yes
+mutscalar	1	226961855	447766805	1226	1263	1	yes
+rc=0 (expected 0)
+
+== kernels.wj: output compared between switch off and on (mutant: the saved switch-off output altered)
+$ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a --kernels sieve --sizes 1x
+FAIL sieve 1x: output differs between switch off and on
+rc=1 (expected 1); unmutated kernels.wj, same arguments: rc=0
