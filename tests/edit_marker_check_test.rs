@@ -95,7 +95,7 @@ fn marked_immutable_local_is_wj0051() {
     assert!(!ok && out.contains("WJ0051"), "{out}");
 }
 
-/// `(name, items, body, code, message)`: the neighbours of WJ0218. WJ0219: two `edit` arguments of one call reach the
+/// `(name, items, body, code, message)`: the neighbors of WJ0218. WJ0219: two `edit` arguments of one call reach the
 /// same place. WJ0220: `&mut` written outside an argument.
 const REFUSED_OTHER: &[(&str, &str, &str, &str, &str)] = &[
     ("same_place_twice", "", "two(edit p, edit p)", "WJ0219", "two `edit` arguments reach the same place"),

@@ -101,7 +101,7 @@ fn marked_arguments() {
 
 #[test]
 fn edit_stays_an_identifier_elsewhere() {
-    // a call of a function named `edit`, index, binary, postfix, bare, labelled
+    // a call of a function named `edit`, index, binary, postfix, bare, labeled
     for src in [
         "fn main() { f(edit(a)) }",
         "fn main() { f(edit (a)) }",
