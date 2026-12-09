@@ -1,5 +1,7 @@
 //! Gates: `wj install-dev` installs atomically, keeps a timestamped backup (last five), refuses to downgrade
 //! without --force, and refuses a binary that cannot report `--version`.
+// These tests drive `#!/bin/sh` stand-ins, so the whole file is unix-only (whole items per OS, no cfg inside bodies).
+#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
