@@ -141,6 +141,10 @@ pub struct Diagnostic {
     /// How much the compiler trusts this diagnostic (`proven`, `high_confidence`, `heuristic`, `hint`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maturity: Option<String>,
+    /// A stable sub-kind within the code (WJ0218 `edit-arg-missing`, `param-write-unmarked`, ...), for tools that
+    /// act on one form of a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl Diagnostic {
@@ -163,6 +167,7 @@ impl Diagnostic {
                 url: format!("https://windjammer.dev/errors/{code}"),
             },
             maturity: info.map(|i| i.maturity.to_string()),
+            kind: None,
         }
     }
 
@@ -179,6 +184,11 @@ impl Diagnostic {
     }
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help.push(help.into());
+        self
+    }
+    /// Set the sub-kind within the code (`kind` in the JSON report).
+    pub fn with_kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
         self
     }
     pub fn with_note(mut self, note: impl Into<String>) -> Self {

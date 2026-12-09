@@ -91,7 +91,8 @@
           "items": { "type": "object", "required": ["name", "value", "redacted"], "properties": { "name": { "type": "string" }, "value": { "type": "string" }, "redacted": { "type": "boolean" } } }
         },
         "locals_omitted": { "type": "integer", "minimum": 1, "description": "`run` only: bindings that did not fit under the cap" },
-        "maturity": { "enum": ["proven", "high_confidence", "heuristic", "hint"] }
+        "maturity": { "enum": ["proven", "high_confidence", "heuristic", "hint"] },
+        "kind": { "type": "string", "description": "A stable sub-kind within the code, for tools that act on one form of it (WJ0218: `edit-arg-missing`, `edit-arg-unexpected`, `edit-arg-not-a-place`, `old-mut-ref-arg`, `old-mut-ref-param`, `old-mut-param`, `rebind-param`, `param-write-unmarked`; WJ0219: `edit-args-overlap`, `receiver-alias`; WJ0220: `local-mut-ref`)" }
       }
     }
   }
