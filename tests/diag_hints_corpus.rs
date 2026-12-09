@@ -92,7 +92,7 @@ fn between<'a>(t: &'a str, a: &str, b: &str) -> Option<&'a str> {
     Some(&r[..r.find(b)?])
 }
 
-/// Normalised kind of a block (names and numbers erased) for the ratchet file.
+/// Normalized kind of a block (names and numbers erased) for the ratchet file.
 fn kind(b: &Block) -> String {
     // the checkout's own location never belongs in a ratchet key
     let msg = b.msg.replace(&*root().to_string_lossy(), "{REPO}");
