@@ -1,14 +1,15 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH]
-//        take a lane, make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4]
+//        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
 //        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
 //   ci.sh status ID           queued | in_progress | completed + conclusion + per-shard states
 //   ci.sh wait ID [--timeout 6h] [--poll 60]      exit 0 completed, 3 timeout   (run it in the background)
 //   ci.sh fetch ID            download the run by head sha, judge it (G2, G3), write ~/.wj-ci/results/ID/result.json
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p7 (real execute.sh, needs WJ_CI_REWRITE)
+//   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy.
@@ -19,7 +20,7 @@
 // the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
 // printed push / delete line must equal the canonical allow-rule line (HOME's histscrub mirror) or ci.sh exits 10.
 // execute.sh owns the mirror locks and ci.sh never takes them. submit runs `LANE=ci/lane-N execute.sh phase1-build`: the build is private to
-// the lane ($SCRATCH/windjammer.ci-lock.ci-lane-N, windjammer.git.build.ci-lane-N), so both public lanes scrub in parallel; only the swap
+// the lane ($SCRATCH/windjammer.ci-lock.ci-lane-N, windjammer.git.build.ci-lane-N), so all four public lanes scrub in parallel; only the swap
 // into the approved path takes the global $SCRATCH/windjammer.ci-lock (seconds). ci.sh refuses (14) while a publish or a whole-run
 // build holds the global lock, but not while it is only a swap (owner file says "swap").
 // Everything that touches files or git runs through `sh`, so the grants of scripts/wj/wj.toml are enough.
@@ -186,9 +187,18 @@ fn cfg_from_env() -> Cfg {
 
 // ---- G1d: lane names and the exact push / delete command lines -----------------------------------------------------------
 
-// exactly ci/lane-1 or ci/lane-2: no refspec, no flag, no suffix
+// exactly ci/lane-1, ci/lane-2, ci/lane-3 or ci/lane-4: no refspec, no flag, no suffix, no pattern (an exact string match per lane)
+fn lane_numbers() -> Vec<int> {
+    [1, 2, 3, 4]
+}
+
 fn lane_ok(name: string) -> bool {
-    name == "ci/lane-1" || name == "ci/lane-2"
+    for n in lane_numbers() {
+        if name == lane_name(n) {
+            return true
+        }
+    }
+    false
 }
 
 fn lane_name(n: int) -> string {
@@ -207,7 +217,7 @@ fn canonical(lane: string, del: bool) -> string {
 
 fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
     if !lane_ok(lane) {
-        return Err("G1d: lane name '" + lane + "' is not exactly ci/lane-1 or ci/lane-2")
+        return Err("G1d: lane name '" + lane + "' is not exactly one of ci/lane-1, ci/lane-2, ci/lane-3, ci/lane-4")
     }
     let line = if del {
         "git -C " + cfg.mirror + " push " + cfg.push_url + " --delete refs/heads/" + lane
@@ -711,10 +721,53 @@ fn remote_has(cfg: Cfg, lane: string) -> bool {
     strings.trim(o.out).len() > 0
 }
 
-// take lane 1 or 2: the remote lane must be absent and the local mkdir atomic
-fn take_lane(cfg: Cfg) -> int {
+// which lanes a job tries, in order: --lane N pins one; targeted jobs (tests:NAMES, suite:OS:N) prefer lanes 3-4 so the full
+// suites keep lanes 1-2; every other job prefers 1-2. All four stay usable by either kind when the preferred pair is busy.
+fn lane_order(job: string, want: int) -> Vec<int> {
+    if want > 0 {
+        return [want]
+    }
+    if job.starts_with("tests:") || job.starts_with("suite:") {
+        return [3, 4, 1, 2]
+    }
+    [1, 2, 3, 4]
+}
+
+// a lane is free when no ticket holds it locally and its remote branch is absent
+fn lane_is_free(cfg: Cfg, n: int) -> bool {
+    if run("test -d " + quote(cfg.home + "/lanes/" + n.to_string())).status == 0 {
+        return false
+    }
+    !remote_has(cfg, lane_name(n))
+}
+
+// the first free lane in `order`, 0 when none (a query: nothing is taken)
+fn pick_free(cfg: Cfg, order: Vec<int>) -> int {
+    for n in order {
+        if lane_is_free(cfg, n) {
+            return n
+        }
+    }
+    0
+}
+
+// `--lane N` as given: "" means no pin (0), else exactly 1..4 spelled canonically; -1 is a usage error
+fn parse_lane_arg(s: string) -> int {
+    if s == "" {
+        return 0
+    }
+    for n in lane_numbers() {
+        if s == n.to_string() {
+            return n
+        }
+    }
+    -1
+}
+
+// take the first free lane of `order`: the remote lane must be absent and the local mkdir atomic
+fn take_lane(cfg: Cfg, order: Vec<int>) -> int {
     run("mkdir -p " + quote(cfg.home + "/lanes"))
-    for n in [1, 2] {
+    for n in order {
         if remote_has(cfg, lane_name(n)) {
             continue
         }
@@ -816,8 +869,9 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         repo = out_of("git rev-parse --show-toplevel 2>/dev/null")
     }
     let sha_arg = flag(args, "--sha", "")
-    if job == "" || sha_arg == "" || repo == "" {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH]")
+    let want = parse_lane_arg(flag(args, "--lane", ""))
+    if job == "" || sha_arg == "" || repo == "" || want < 0 {
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4]")
         return 4
     }
     let rev = git_in(repo, "rev-parse --verify -q " + quote(sha_arg) + "^{commit}")
@@ -866,9 +920,9 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 4
     }
     docs_check_warning(cfg)
-    let n = take_lane(cfg)
+    let n = take_lane(cfg, lane_order(job, want))
     if n == 0 {
-        say("submit: both lanes are busy (a ticket owns them or the remote lane exists); ci.sh list")
+        say("submit: " + (if want > 0 { lane_name(want) + " is busy" } else { "all four lanes are busy" }) + " (a ticket owns it or the remote lane exists); ci.sh list, ci.sh free-lane")
         return 14
     }
     let lane = lane_name(n)
@@ -884,7 +938,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     say("submit: rebuilding the scrub mirror (execute.sh phase1-build windjammer) ...")
     let mut log = cfg.home + "/execute.log"
     run("mkdir -p " + quote(cfg.home))
-    // LANE makes the build private to this lane (own lock, build dir, verify file), so lane-1 and lane-2 scrub in parallel; log per lane too
+    // LANE makes the build private to this lane (own lock, build dir, verify file), so the lanes scrub in parallel; log per lane too
     log = cfg.home + "/execute-" + strings.replace(lane, "/", "-") + ".log"
     let b = run("SCRATCH=" + quote(cfg.scratch) + " LANE=" + quote(lane) + " bash " + quote(cfg.rewrite + "/execute.sh") + " phase1-build windjammer > " + quote(log) + " 2>&1")
     say(strings.trim(run("tail -15 " + quote(log)).out))
@@ -1165,6 +1219,17 @@ fn cmd_list(cfg: Cfg) -> int {
     0
 }
 
+// ci.sh free-lane [--job JOB]: print the lane a submit of JOB would take (ci/lane-N); exit 14 when all four are busy
+fn cmd_free_lane(cfg: Cfg, args: Vec<string>) -> int {
+    let n = pick_free(cfg, lane_order(flag(args, "--job", ""), 0))
+    if n == 0 {
+        say("free-lane: all four lanes are busy")
+        return 14
+    }
+    say(lane_name(n))
+    0
+}
+
 // ---- selftest: every gate and every mutant against scratch repos and fake runs (no network, no push) ------------------------------
 
 struct World {
@@ -1274,7 +1339,7 @@ fn set_runs(w: World, mirror_j: string, run_id: string) {
 }
 
 fn submit_in(w: World) -> int {
-    cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src])
+    cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "1"])
 }
 
 // a world whose ticket exists (end-to-end submit) and whose fake gh serves one run with the given artifacts
@@ -1701,6 +1766,38 @@ fn lane_case(real: Cfg, name: string) -> bool {
         drop_world(w4)
         return g == 0 && a && a2 && b && b2 && b3 && c && d && e && f
     }
+    if name == "p8" {
+        // four lanes: lane-3 parks after its verify holding STALE copies of lanes 1, 2 and 4; those three get new job commits and swap in
+        // first; lane-3's swap must keep all three at their NEW job commits (the approved mirror is authoritative for every sibling)
+        for n in lane_numbers() {
+            lane_branch(lw, n)
+        }
+        let hold = w.dir + "/hold"
+        run("touch " + quote(hold))
+        run("( " + lane_cmd(lw, "ci/lane-3", "LANE_TEST_HOLD=" + quote(hold), "l3.log") + "; echo $? > " + quote(w.dir + "/rc3") + " ) > /dev/null 2>&1 &")
+        run("n=0; while [ ! -e " + quote(hold + ".reached") + " ] && [ $n -lt 900 ]; do sleep 0.2; n=$((n+1)); done")
+        let mut rcs = 0
+        for n in [1, 2, 4] {
+            run("cd " + quote(w.src) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q ci/lane-" + n.to_string() + " && echo new > job" + n.to_string() + ".md && git add -A && git commit -q -m 'job spec " + n.to_string() + " new' && git checkout -q work")
+            rcs = rcs + run(lane_cmd(lw, lane_name(n), "", "l" + n.to_string() + ".log")).status
+        }
+        let before = mirror_has(lw, "refs/heads/ci/lane-1") + mirror_has(lw, "refs/heads/ci/lane-2") + mirror_has(lw, "refs/heads/ci/lane-4") + mirror_has(lw, "refs/heads/ci/lane-3")
+        run("rm -f " + quote(hold) + "; n=0; while [ ! -e " + quote(w.dir + "/rc3") + " ] && [ $n -lt 900 ]; do sleep 0.5; n=$((n+1)); done")
+        let rc3 = out_of("cat " + quote(w.dir + "/rc3")).parse::<int>().unwrap_or(99)
+        let a = show("p8", "the lane 1, 2, 4 builds and the held lane-3 build all exit 0", 0, rcs + rc3, strings.trim(run("tail -2 " + quote(w.dir + "/l3.log")).out))
+        let b = show("p8", "before the lane-3 swap the mirror held lanes 1, 2 and 4 but not lane-3", 3, before, "")
+        let mut kept = 0
+        for n in [1, 2, 4] {
+            if out_of("git -C " + quote(lw.sc + "/windjammer.git") + " log -1 --format=%s refs/heads/ci/lane-" + n.to_string()) == "job spec " + n.to_string() + " new" {
+                kept = kept + 1
+            }
+        }
+        let c = show("p8", "the lane-3 swap kept lane-1, lane-2 and lane-4 at their NEW job commits, not its stale copies", 3, kept, strings.trim(run("grep kept " + quote(w.dir + "/l3.log")).out))
+        let d = show("p8", "lane-3 itself is in the approved mirror", 1, mirror_has(lw, "refs/heads/ci/lane-3"), "")
+        let e = show("p8", "no private marker in the mirror", 0, mirror_marker_count(lw), "")
+        drop_world(w)
+        return a && b && c && d && e
+    }
     if name == "p6" || name == "p7" {
         // lane-1 parks after its verify holding a STALE copy of lane-2; lane-2 gets a new job commit and swaps in first; lane-1 then swaps.
         // p6: the mirror's lane-2 survives the lane-1 swap (the approved mirror is authoritative for sibling refs), and a sibling the
@@ -1752,7 +1849,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
-    if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" {
+    if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" {
         return lane_case(real, name)
     }
     if name == "b0" {
@@ -1812,7 +1909,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "m4" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let mut all = true
-        for bad in ["ci/lane-1:refs/heads/main", "ci/lane-3", "ci/lane-1 --force", "refs/heads/ci/lane-1", "ci/lane-1:ci/lane-1", "main"] {
+        for bad in ["ci/lane-1:refs/heads/main", "ci/lane-5", "ci/lane-3x", "ci/lane-0", "ci/lane-10", "ci/lane-03", "ci/lane-*", "ci/lane-", "ci/lane-3 --force", "ci/lane-1 --force", "refs/heads/ci/lane-1", "ci/lane-1:ci/lane-1", "main"] {
             let r = push_cmd(w.cfg, bad)
             let got = match r {
                 Ok(_) => 0,
@@ -1925,11 +2022,66 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "m4b" {
+        // lanes 1 to 4 are each accepted, for push and delete, with the exact one-ref line
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut all = true
+        for n in [1, 2, 3, 4] {
+            let l = "ci/lane-" + n.to_string()
+            let want = "git -C " + w.cfg.mirror + " push " + w.cfg.push_url + " refs/heads/" + l + ":refs/heads/" + l
+            let wantd = "git -C " + w.cfg.mirror + " push " + w.cfg.push_url + " --delete refs/heads/" + l
+            let pushed = push_cmd(w.cfg, l) ?? ""
+            let deleted = delete_cmd(w.cfg, l) ?? ""
+            if !show("m4b", "lane name '" + l + "' accepted for push and delete with the exact line", 0, if pushed == want && deleted == wantd { 0 } else { 1 }, "") {
+                all = false
+            }
+        }
+        drop_world(w)
+        return all
+    }
+    if name == "q0" {
+        // free-lane / pick_free: targeted jobs prefer 3-4, the rest 1-2; taken lanes (remote ref or local ticket) are skipped; all four busy is 0
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let a = show("q0", "no lane busy: a full job gets lane 1", 1, pick_free(w.cfg, lane_order("full", 0)), "")
+        let b = show("q0", "no lane busy: a tests: job gets lane 3", 3, pick_free(w.cfg, lane_order("tests:foo", 0)), "")
+        run("git -C " + quote(w.src) + " push -q " + quote(w.dir + "/remote.git") + " work:refs/heads/ci/lane-1 work:refs/heads/ci/lane-3")
+        let c = show("q0", "remote lanes 1 and 3 taken: a full job gets lane 2", 2, pick_free(w.cfg, lane_order("full", 0)), "")
+        let d = show("q0", "remote lanes 1 and 3 taken: a tests: job gets lane 4", 4, pick_free(w.cfg, lane_order("tests:foo", 0)), "")
+        run("mkdir -p " + quote(w.cfg.home + "/lanes/4"))
+        let e = show("q0", "lane 4 held by a local ticket too: a tests: job falls back to lane 2", 2, pick_free(w.cfg, lane_order("tests:foo", 0)), "")
+        let f = show("q0", "free-lane command prints and exits 0 when a lane is free", 0, cmd_free_lane(w.cfg, ["--job", "tests:foo"]), "")
+        run("mkdir -p " + quote(w.cfg.home + "/lanes/2"))
+        let g = show("q0", "all four busy: pick_free is 0", 0, pick_free(w.cfg, lane_order("full", 0)), "")
+        let h = show("q0", "all four busy: free-lane exits 14", 14, cmd_free_lane(w.cfg, Vec::new()), "")
+        drop_world(w)
+        return a && b && c && d && e && f && g && h
+    }
+    if name == "q1" {
+        // submit --lane N takes exactly lane N; a bad or busy pin is refused
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut bad = true
+        for x in ["5", "0", "3x", "03", "lane-3", "ci/lane-3", "-1"] {
+            let code = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", x])
+            if !show("q1", "submit --lane '" + x + "' is a usage error", 4, code, "") {
+                bad = false
+            }
+        }
+        let code = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3"])
+        let t = read_ticket(w.cfg, tid(w)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        let a = show("q1", "submit --lane 3 exits 0 and the ticket is on ci/lane-3", 0, if code == 0 && t.lane == "ci/lane-3" { 0 } else { 1 }, "exit " + code.to_string() + " lane " + t.lane)
+        let held = show("q1", "lane 3 is now held, lanes 1, 2 and 4 are not", 1, if lane_is_free(w.cfg, 3) || !lane_is_free(w.cfg, 1) || !lane_is_free(w.cfg, 2) || !lane_is_free(w.cfg, 4) { 0 } else { 1 }, "")
+        let w2 = make_world(real, "q1b", "", "suite:linux:2", 2, Vec::new())
+        run("mkdir -p " + quote(w2.cfg.home + "/lanes/3"))
+        let busy = show("q1", "submit --lane 3 while lane 3 is busy exits 14 even though other lanes are free", 14, cmd_submit(w2.cfg, ["--sha", w2.sha, "--job", "suite:linux:2", "--repo", w2.src, "--lane", "3"]), "")
+        drop_world(w2)
+        drop_world(w)
+        return bad && a && held && busy
+    }
     if name == "l0" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
-        run("git -C " + quote(w.src) + " push -q " + quote(w.dir + "/remote.git") + " work:refs/heads/ci/lane-1 work:refs/heads/ci/lane-2")
+        run("git -C " + quote(w.src) + " push -q " + quote(w.dir + "/remote.git") + " work:refs/heads/ci/lane-1 work:refs/heads/ci/lane-2 work:refs/heads/ci/lane-3 work:refs/heads/ci/lane-4")
         let c = submit_in(w)
-        let ok = show("l0", "both remote lanes taken: submit exits 14", 14, c, "")
+        let ok = show("l0", "all four remote lanes taken: submit exits 14", 14, c, "")
         drop_world(w)
         return ok
     }
@@ -1938,7 +2090,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
@@ -1970,7 +2122,7 @@ fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
 fn main() {
     let args = env.args()
     if args.len() < 2 {
-        say("usage: ci.sh submit|status|wait|fetch|release|list|selftest ...  (see the header of scripts/wj/ci.wj)")
+        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest ...  (see the header of scripts/wj/ci.wj)")
         process.exit(4)
     }
     let cfg = cfg_from_env()
@@ -1993,6 +2145,8 @@ fn main() {
         cmd_release(cfg, rest)
     } else if cmd == "list" {
         cmd_list(cfg)
+    } else if cmd == "free-lane" {
+        cmd_free_lane(cfg, rest)
     } else if cmd == "selftest" {
         cmd_selftest(cfg, rest)
     } else {
