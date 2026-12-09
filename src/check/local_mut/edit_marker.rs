@@ -18,6 +18,7 @@ use crate::check::front::Parsed;
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::parser::ast::core::{Expression, Item, Parameter};
 use crate::parser::{SourceLocation, Type, UnaryOp};
+use crate::type_classification::type_name_leaf;
 
 /// The registry code.
 pub const CODE: &str = "WJ0218";
@@ -43,6 +44,23 @@ pub enum EditIssue {
     Rebind { param: String },
     /// Two marked arguments of one call overlap (`other` is the earlier one's text position, for the label).
     Overlap { callee: String, other: usize },
+    /// A marked argument reaches the place the method is called on (`receiver` is its address, for the label).
+    ReceiverAlias { callee: String, receiver: usize },
+}
+
+impl EditIssue {
+    /// The stable sub-kind within its code, in the JSON report (`kind`).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            EditIssue::Missing { .. } => "edit-arg-missing",
+            EditIssue::Unexpected { .. } => "edit-arg-unexpected",
+            EditIssue::NotAPlace => "edit-arg-not-a-place",
+            EditIssue::OldMutRef => "old-mut-ref-arg",
+            EditIssue::Rebind { .. } => "rebind-param",
+            EditIssue::Overlap { .. } => "edit-args-overlap",
+            EditIssue::ReceiverAlias { .. } => "receiver-alias",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -78,8 +96,9 @@ impl Walker<'_> {
         self.edits.push(EditFinding { issue, expr: addr(e), operand: addr(operand), root, place });
     }
 
-    /// Match a resolved call's arguments against its declared markers (`marked`, by position).
-    pub(super) fn check_marks(&mut self, marked: &[bool], callee: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
+    /// Match a resolved call's arguments against its declared markers (`marked`, by position). `receiver`: the value
+    /// a method is called on, which may not be the place of an `edit` argument either (WJ0219).
+    pub(super) fn check_marks(&mut self, marked: &[bool], callee: &str, arguments: &[(Option<String>, &Expression<'_>)], receiver: Option<&Expression<'_>>) {
         if !self.check_edit {
             return;
         }
@@ -96,7 +115,43 @@ impl Walker<'_> {
                 self.finding(EditIssue::Unexpected { callee: callee.to_string() }, a);
             }
         }
-        // two marked places of one call may not overlap: the callee would see one place under two names
+        // an argument past the declared parameters (a variadic std call) takes no marker either
+        for (_, a) in arguments.iter().skip(marked.len()) {
+            if self.is_marked(a) {
+                self.finding(EditIssue::Unexpected { callee: callee.to_string() }, a);
+            }
+        }
+        self.check_overlaps(callee, arguments, receiver);
+    }
+
+    /// A call whose callee no single declaration decides (a std function or method, a constructor, a name two
+    /// declarations disagree on, a receiver of unknown type): an `edit` argument is refused unless some declaration of
+    /// that name marks its position. Nothing is required of an unmarked argument.
+    pub(super) fn check_undecided(&mut self, has_self: bool, callee: &str, arguments: &[(Option<String>, &Expression<'_>)], receiver: Option<&Expression<'_>>) {
+        if !self.check_edit {
+            return;
+        }
+        let mut known = self.facts.marks_by_name(has_self, callee).to_vec();
+        if !has_self {
+            // `Q::up(q, ..)` may be a method called with its receiver first, which is marked when `up` changes it
+            let method = self.facts.marks_by_name(true, callee);
+            if self.facts.has_method_named(callee) {
+                let shifted: Vec<bool> = std::iter::once(true).chain(method.iter().copied()).collect();
+                known.resize(known.len().max(shifted.len()), false);
+                shifted.iter().enumerate().for_each(|(i, m)| known[i] |= m);
+            }
+        }
+        for (i, (_, a)) in arguments.iter().enumerate() {
+            if self.is_marked(a) && !known.get(i).copied().unwrap_or(false) {
+                self.finding(EditIssue::Unexpected { callee: type_name_leaf(callee).to_string() }, a);
+            }
+        }
+        self.check_overlaps(type_name_leaf(callee), arguments, receiver);
+    }
+
+    /// Two marked places of one call may not overlap, and neither may the receiver and a marked place: the callee
+    /// would see one place under two names.
+    fn check_overlaps(&mut self, callee: &str, arguments: &[(Option<String>, &Expression<'_>)], receiver: Option<&Expression<'_>>) {
         let marked_paths: Vec<(&Expression<'_>, Vec<Seg>)> = arguments
             .iter()
             .filter(|(_, a)| self.is_marked(a))
@@ -108,6 +163,18 @@ impl Walker<'_> {
         for (j, (a, pa)) in marked_paths.iter().enumerate() {
             if let Some((b, _)) = marked_paths[..j].iter().find(|(_, pb)| overlaps(pa, pb)) {
                 self.finding(EditIssue::Overlap { callee: callee.to_string(), other: addr(b) }, a);
+            }
+        }
+        // `b.take_from(edit b)`, `self.f(edit self.n)`, `Q::f(q, edit q)`: a marked receiver is one of the arguments
+        let Some(r) = receiver.filter(|r| !self.is_marked(r)) else { return };
+        let r = match r {
+            Expression::Unary { op: UnaryOp::Ref, operand, .. } => *operand,
+            other => other,
+        };
+        let Some(pr) = place_path(r) else { return };
+        for (a, pa) in &marked_paths {
+            if overlaps(pa, &pr) {
+                self.finding(EditIssue::ReceiverAlias { callee: callee.to_string(), receiver: addr(r) }, a);
             }
         }
     }
@@ -206,7 +273,30 @@ fn text<'t>(ix: &'t SourceIndex<'_>, s: &crate::parser::span_log::NodeSpan) -> &
 /// The source byte before a span, skipping blanks: `(` or `,` (or a label's `:`) means the span is an argument.
 fn is_argument_position(ix: &SourceIndex<'_>, start: usize) -> bool {
     let before = ix.text()[..start].trim_end();
-    before.ends_with('(') || before.ends_with(',') || before.ends_with(':')
+    (before.ends_with('(') || before.ends_with(',') || before.ends_with(':')) && open_bracket(before) == Some('(')
+}
+
+/// The innermost bracket still open at the end of `before` (`(`, `[` or `{`), skipping string literals.
+fn open_bracket(before: &str) -> Option<char> {
+    let mut stack = Vec::new();
+    let mut in_str = false;
+    let mut prev = ' ';
+    for c in before.chars() {
+        if in_str {
+            in_str = !(c == '"' && prev != '\\');
+        } else {
+            match c {
+                '"' => in_str = true,
+                '(' | '[' | '{' => stack.push(c),
+                ')' | ']' | '}' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        }
+        prev = if prev == '\\' && c == '\\' { ' ' } else { c };
+    }
+    stack.pop()
 }
 
 /// WJ0218 diagnostics for one file's call and expression findings.
@@ -262,9 +352,9 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
             }
             EditIssue::NotAPlace => {
                 let Some(at) = at() else { continue };
-                Diagnostic::error(CODE, format!("`edit` marks a place (a variable, a field or an element); `{place}` is not one"))
+                Diagnostic::error(CODE, format!("bind it first: `edit` marks a place (a variable, a field or an element), and `{place}` is not one"))
                     .at(at.with_label("not a place"))
-                    .with_help(format!("bind it first: `let mut v = {place}`, then pass `edit v`"))
+                    .with_help(format!("`let mut v = {place}`, then pass `edit v` (and read `v` after the call for the change)"))
                     .with_note(NOTE)
             }
             EditIssue::OldMutRef => {
@@ -275,7 +365,7 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
                 }
                 let at = ix.span(s.byte_start, s.byte_end);
                 if !is_argument_position(ix, s.byte_start) {
-                    out.push(local_ref(ix, s, &place, at));
+                    out.push(local_ref(ix, s, &place, at).with_kind("local-mut-ref"));
                     continue;
                 }
                 Diagnostic::error(CODE, format!("`&mut` is the old spelling of a changed argument: write `edit {place}`"))
@@ -298,6 +388,19 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
                 }
                 d
             }
+            EditIssue::ReceiverAlias { callee, receiver } => {
+                let Some(at) = at() else { continue };
+                let recv = p.parser.span_at_address(*receiver);
+                let recv_text = recv.as_ref().map(|r| text(ix, r).to_string()).unwrap_or_else(|| "the receiver".to_string());
+                let mut d = Diagnostic::error(CODE_OVERLAP, format!("`{callee}` is called on `{recv_text}` and given `edit {place}`: the receiver and an `edit` argument reach the same place"))
+                    .at(at.with_label("reaches the receiver's place"))
+                    .with_help(format!("pass a copy (`let mut b = {place}`, then `edit b`) and assign it back after the call, or make `{callee}` take the value it needs"))
+                    .with_note("inside the call each `edit` parameter is the only name for its place, and the receiver is another name");
+                if let Some(r) = recv {
+                    d = d.with_secondary(ix.span(r.byte_start, r.byte_end).with_label("the receiver"));
+                }
+                d
+            }
             EditIssue::Rebind { param: n } => {
                 let Some(at) = at() else { continue };
                 Diagnostic::error(CODE, format!("parameter `{n}` cannot be pointed at another place: assign it a value"))
@@ -306,7 +409,7 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
                     .with_note(NOTE)
             }
         };
-        out.push(d);
+        out.push(d.with_kind(f.issue.kind()));
     }
 }
 
@@ -314,6 +417,14 @@ pub(super) fn diagnostics(findings: &[EditFinding], p: &Parsed, ix: &SourceIndex
 /// declared again or pointed elsewhere in its block, the fix drops the line and names `x` wherever `r` (or `*r`) was
 /// used: the program then changes `x` itself, which is what it did through `r`.
 fn local_ref(ix: &SourceIndex<'_>, s: &crate::parser::span_log::NodeSpan, place: &str, at: Span) -> Diagnostic {
+    let before = ix.text()[..s.byte_start].trim_end();
+    if before.ends_with(':') && open_bracket(before) == Some('{') {
+        // `P { r: &mut x }`: a field holds a value, and no call is there to take `edit`
+        return Diagnostic::error(CODE_LOCAL_REF, format!("`&mut` is not written in Windjammer: a field holds a value, not a reference to `{place}`"))
+            .at(at.with_label("written `&mut`"))
+            .with_help(format!("store the value (`{place}`, or `{place}.clone()` to keep both), and change the struct's field where `{place}` was changed"))
+            .with_note("a place is changed by naming it; only a call's `edit` argument lends it");
+    }
     let d = Diagnostic::error(CODE_LOCAL_REF, format!("`&mut` is not written in Windjammer: use `{place}` itself"))
         .at(at.with_label("written `&mut`"))
         .with_help(format!("write `{place}` where the reference was used; to let a function change it, pass `edit {place}`"))
@@ -332,8 +443,91 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// Byte edits for the `local_ref` fix, or `None` when the rewrite is not certainly the same program.
+/// One token of the `local_ref` fix's scan, with its byte range in the file.
+struct Tok {
+    token: crate::lexer::Token,
+    start: usize,
+    end: usize,
+}
+
+/// The file's tokens, with the expressions inside `${..}` lexed in place (a use of the reference there is a use too).
+/// `None` when an interpolation's text is not where the lexer says it is.
+fn file_tokens(text: &str) -> Option<Vec<Tok>> {
+    use crate::lexer::{Lexer, StringPart, Token};
+    let mut out = Vec::new();
+    for t in Lexer::new(text).tokenize_with_locations() {
+        let Token::InterpolatedString(parts) = &t.token else {
+            out.push(Tok { token: t.token.clone(), start: t.byte_start, end: t.byte_end });
+            continue;
+        };
+        // the string itself is opaque; each `${expr}` is its own token run, fenced as `( expr )`
+        out.push(Tok { token: Token::StringLiteral(String::new()), start: t.byte_start, end: t.byte_start });
+        let exprs = parts.iter().filter_map(|p| match p {
+            StringPart::Expression(e) => Some(e),
+            StringPart::Literal(_) => None,
+        });
+        // find each `${expr}` in the string's own text, in order
+        let mut from = t.byte_start;
+        for e in exprs {
+            let hole = text.get(from..t.byte_end)?.find("${")? + from + 2;
+            let at = hole + text.get(hole..t.byte_end)?.find(e.as_str())?;
+            if text[hole..at].trim() != "" {
+                return None;
+            }
+            from = at + e.len();
+            out.push(Tok { token: Token::LParen, start: at, end: at });
+            for inner in Lexer::new(e).tokenize_with_locations() {
+                if !matches!(inner.token, Token::Eof | Token::Newline) {
+                    out.push(Tok { token: inner.token, start: at + inner.byte_start, end: at + inner.byte_end });
+                }
+            }
+            out.push(Tok { token: Token::RParen, start: at + e.len(), end: at + e.len() });
+        }
+    }
+    Some(out)
+}
+
+/// Whether the name at `k` is (part of) a pattern that binds it anew: between `let` / `for` / `if let` / `while let`
+/// and its `=` / `in` on the same line, before a match arm's `=>`, or a closure's parameter.
+fn binds_again(toks: &[Tok], k: usize) -> bool {
+    use crate::lexer::Token;
+    let line_start = toks[..k].iter().rposition(|t| t.token == Token::Newline).map_or(0, |i| i + 1);
+    let line_end = toks[k..].iter().position(|t| matches!(t.token, Token::Newline | Token::Eof)).map_or(toks.len(), |i| k + i);
+    let before = &toks[line_start..k];
+    if let Some(kw) = before.iter().rposition(|t| matches!(t.token, Token::Let | Token::For)) {
+        if !before[kw..].iter().any(|t| matches!(t.token, Token::Assign | Token::In)) {
+            return true;
+        }
+    }
+    // a match arm's pattern (or its guard) runs up to `=>` on its line
+    let after = &toks[k..line_end];
+    if after.iter().any(|t| t.token == Token::FatArrow) && !after.iter().take_while(|t| t.token != Token::FatArrow).any(|t| matches!(t.token, Token::Assign | Token::LBrace)) {
+        return true;
+    }
+    // `|r| ..`, `|a, r| ..`: an odd number of `|` before it on the line
+    before.iter().filter(|t| t.token == Token::Pipe).count() % 2 == 1
+}
+
+/// The innermost bracket open at `k` (`{`, `(` or `[`), if any.
+fn enclosing(toks: &[Tok], k: usize) -> Option<&crate::lexer::Token> {
+    use crate::lexer::Token;
+    let mut depth = 0usize;
+    for t in toks[..k].iter().rev() {
+        match t.token {
+            Token::RBrace | Token::RParen | Token::RBracket => depth += 1,
+            Token::LBrace | Token::LParen | Token::LBracket if depth == 0 => return Some(&t.token),
+            Token::LBrace | Token::LParen | Token::LBracket => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Byte edits for the `local_ref` fix, or `None` when the rewrite is not certainly the same program. The scan reads
+/// tokens, so text in strings, labels, fields of other values and struct-literal field names are never renamed, and a
+/// pattern, a closure parameter or a field label of the same name gives up instead of guessing.
 fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option<Vec<(usize, usize, String)>> {
+    use crate::lexer::Token;
     if !place.split('.').all(|w| !w.is_empty() && w.chars().all(is_word)) {
         return None; // an element `&mut v[i]` names a different place when `i` changes later
     }
@@ -343,41 +537,66 @@ fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option
     let rest = rest.strip_prefix("mut ").unwrap_or(rest).trim_start();
     let name: String = rest.chars().take_while(|c| is_word(*c)).collect();
     let after = rest[name.len()..].trim();
-    if name.is_empty() || !(after == "=" || (after.starts_with(':') && after.ends_with('='))) || !text[end..].starts_with(|c: char| c == '\n' || c == '\r') {
+    let line_end = if text[end..].starts_with("\r\n") {
+        end + 2
+    } else if text[end..].starts_with('\n') {
+        end + 1
+    } else {
+        return None;
+    };
+    if name.is_empty() || !(after == "=" || (after.starts_with(':') && after.ends_with('='))) {
         return None;
     }
+    let toks = file_tokens(text)?;
+    let first = toks.iter().position(|t| t.start >= end)?;
     // the block that holds the `let`: up to the `}` that closes it
-    let mut depth = 0i32;
-    let mut close = text.len();
-    for (i, c) in text[end..].char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' if depth == 0 => {
-                close = end + i;
+    let mut depth = 0usize;
+    let mut close = toks.len();
+    for (i, t) in toks.iter().enumerate().skip(first) {
+        match t.token {
+            Token::LBrace => depth += 1,
+            Token::RBrace if depth == 0 => {
+                close = i;
                 break;
             }
-            '}' => depth -= 1,
+            Token::RBrace => depth -= 1,
             _ => {}
         }
     }
-    let body = &text[end..close];
-    let mut edits = vec![(line_start, end + 1, String::new())];
-    let mut i = 0;
-    while i < body.len() {
-        let prev = body[..i].chars().next_back();
-        if body[i..].starts_with(name.as_str()) && !prev.is_some_and(|p| is_word(p) || p == '.') && !body[i + name.len()..].starts_with(is_word) {
-            let before = body[..i].trim_end();
-            let tail = body[i + name.len()..].trim_start();
-            let starred = prev == Some('*') && !body[..i - 1].trim_end().ends_with(|c: char| is_word(c) || c == ')' || c == ']');
-            if before.ends_with("let") || before.ends_with("mut") || before.ends_with("for") || (!starred && tail.starts_with('=') && !tail.starts_with("==")) {
-                return None; // declared again, or pointed at another place
-            }
-            let from = if starred { end + i - 1 } else { end + i };
-            edits.push((from, end + i + name.len(), place.to_string()));
-            i += name.len();
+    let mut edits = vec![(line_start, line_end, String::new())];
+    for k in first..close {
+        if !matches!(&toks[k].token, Token::Ident(w) if *w == name) {
             continue;
         }
-        i += body[i..].chars().next().map_or(1, char::len_utf8);
+        let prev = k.checked_sub(1).map(|i| &toks[i].token);
+        let next = toks.get(k + 1).map(|t| &t.token);
+        if prev == Some(&Token::Dot) {
+            continue; // `x.r`: a field of another value
+        }
+        if next == Some(&Token::Colon) && !binds_again(&toks, k) && matches!(prev, Some(Token::LBrace | Token::Comma | Token::LParen | Token::Newline)) {
+            continue; // `Q { r: 5 }`, `f(r: 5)`: a field's or a parameter's label, not the reference
+        }
+        let starred = prev == Some(&Token::Star)
+            && !k.checked_sub(2).is_some_and(|i| {
+                matches!(
+                    toks[i].token,
+                    Token::Ident(_) | Token::RParen | Token::RBracket | Token::IntLiteral(_) | Token::FloatLiteral(_) | Token::StringLiteral(_)
+                )
+            });
+        // `Q { r }`, `Q {\n r,\n}` (or a block's last line `r`): a field named by shorthand is left to a person
+        let shorthand = matches!(prev, Some(Token::LBrace | Token::Comma | Token::Newline))
+            && matches!(next, Some(Token::RBrace | Token::Comma | Token::Newline))
+            && enclosing(&toks, k) == Some(&Token::LBrace);
+        let refused = matches!(prev, Some(Token::Let | Token::Mut | Token::For | Token::ColonColon))
+            || matches!(next, Some(Token::Colon | Token::ColonColon | Token::FatArrow))
+            || (!starred && next == Some(&Token::Assign))
+            || shorthand
+            || binds_again(&toks, k);
+        if refused {
+            return None; // declared again, pointed at another place, a label or a pattern: a person decides
+        }
+        let from = if starred { toks[k - 1].start } else { toks[k].start };
+        edits.push((from, toks[k].end, place.to_string()));
     }
     Some(edits)
 }
@@ -393,7 +612,8 @@ pub(super) fn param_write(f: &Found, p: &Parsed, ix: &SourceIndex<'_>, loc: &cra
         .with_help(format!(
             "declare it `edit {n}: {ty}` and call with `edit` to change the caller's variable, or start the body with `let mut {n} = {n}` to change a private copy"
         ))
-        .with_note(NOTE);
+        .with_note(NOTE)
+        .with_kind("param-write-unmarked");
     // the migration's default (`wj fix`): the caller sees the change, as it did before 0.50.0
     if let Some(s) = f.binding.param.and_then(|(params, i)| p.parser.param_span_at_address(params, i)) {
         d = d.with_secondary(ix.span(s.byte_start, s.byte_end).with_label("declared without `edit`")).with_fix(Fix {
@@ -412,28 +632,33 @@ fn copy_edits(ix: &SourceIndex<'_>, s: &crate::parser::span_log::NodeSpan, n: &s
     let written = &text[s.byte_start..s.byte_end];
     let mut_len = written.len() - written.trim_start_matches("mut").len();
     let after_mut = written[mut_len..].len() - written[mut_len..].trim_start().len();
-    let close = s.byte_end + text[s.byte_end..].find(')')?;
-    let open = close + text[close..].find('{')?;
+    // the body's `{`: the first `{` after the parameter that no `;` precedes (a bodiless trait method has none)
+    let open = s.byte_end + text[s.byte_end..].find(['{', ';'])?;
+    if text.as_bytes()[open] != b'{' {
+        return None;
+    }
     let rest = &text[open + 1..];
-    let same_line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+    // the file's own line ending: a CRLF file stays CRLF
+    let nl = if text[..open].ends_with('\r') || rest.contains("\r\n") { "\r\n" } else { "\n" };
+    let same_line = rest[..rest.find('\n').unwrap_or(rest.len())].trim_end_matches('\r');
     let insert = if same_line.trim().is_empty() {
         let next_line = rest.find('\n').map(|i| &rest[i + 1..]).unwrap_or("");
         let indent: String = next_line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
         let indent = if indent.is_empty() { "    ".to_string() } else { indent };
-        Edit { span: ix.span(open + 1, open + 1), replacement: format!("\n{indent}let mut {n} = {n}") }
+        Edit { span: ix.span(open + 1, open + 1), replacement: format!("{nl}{indent}let mut {n} = {n}") }
     } else {
         // the body goes on after `{` (`fn f(mut n: int) { n += 1 }`): the copy gets its own line and the body the next
         let line_start = text[..open].rfind('\n').map_or(0, |i| i + 1);
         let outer: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
         let gap = same_line.len() - same_line.trim_start().len();
-        Edit { span: ix.span(open + 1, open + 1 + gap), replacement: format!("\n{outer}    let mut {n} = {n}\n{outer}    ") }
+        Edit { span: ix.span(open + 1, open + 1 + gap), replacement: format!("{nl}{outer}    let mut {n} = {n}{nl}{outer}    ") }
     };
     Some(vec![Edit { span: ix.span(s.byte_start, s.byte_start + mut_len + after_mut), replacement: String::new() }, insert])
 }
 
 /// The old parameter forms in every declaration of a file: `x: &mut T` (fix: `edit x: T`) and `mut x: T`.
 pub(super) fn declarations(p: &Parsed, ix: &SourceIndex<'_>, out: &mut Vec<Diagnostic>) {
-    fn params(p: &Parsed, ix: &SourceIndex<'_>, ps: &[Parameter<'_>], out: &mut Vec<Diagnostic>) {
+    fn params(p: &Parsed, ix: &SourceIndex<'_>, ps: &[Parameter<'_>], has_body: bool, out: &mut Vec<Diagnostic>) {
         for (i, param) in ps.iter().enumerate() {
             if param.name == "self" || param.pattern.is_some() {
                 continue;
@@ -448,6 +673,7 @@ pub(super) fn declarations(p: &Parsed, ix: &SourceIndex<'_>, out: &mut Vec<Diagn
                     Diagnostic::error(CODE, format!("`{n}: &mut ..` is the old spelling of a changed parameter: write `edit {n}: {ty}`"))
                         .at(at.with_label("written `&mut`"))
                         .with_note(NOTE)
+                        .with_kind("old-mut-ref-param")
                         .with_fix(Fix {
                             description: format!("write `edit {n}: {ty}`"),
                             applicability: Applicability::MachineApplicable,
@@ -458,9 +684,18 @@ pub(super) fn declarations(p: &Parsed, ix: &SourceIndex<'_>, out: &mut Vec<Diagn
                 let mut d = Diagnostic::error(CODE, format!("a `mut` parameter is not a form: `{n}` changes either the caller's variable or a private copy"))
                     .at(at.with_label("declared `mut`"))
                     .with_help(format!("write `edit {n}` to change the caller's variable, or `{n}` with `let mut {n} = {n}` as the body's first line for a private copy"))
-                    .with_note(NOTE);
+                    .with_note(NOTE)
+                    .with_kind("old-mut-param");
                 // `mut n` was a private copy: the same program is `n` and `let mut n = n` first in the body
-                if let Some(edits) = copy_edits(ix, &s, n) {
+                // a bodiless trait method has no copy to make: dropping `mut` is the whole fix
+                let edits = if has_body {
+                    copy_edits(ix, &s, n)
+                } else {
+                    let written = &ix.text()[s.byte_start..s.byte_end];
+                    let cut = written.len() - written.trim_start_matches("mut").trim_start().len();
+                    Some(vec![Edit { span: ix.span(s.byte_start, s.byte_start + cut), replacement: String::new() }])
+                };
+                if let Some(edits) = edits {
                     d = d.with_fix(Fix { description: format!("copy `{n}` into `let mut {n} = {n}`"), applicability: Applicability::MachineApplicable, edits });
                 }
                 out.push(d);
@@ -470,9 +705,9 @@ pub(super) fn declarations(p: &Parsed, ix: &SourceIndex<'_>, out: &mut Vec<Diagn
     fn items(p: &Parsed, ix: &SourceIndex<'_>, its: &[Item<'_>], out: &mut Vec<Diagnostic>) {
         for item in its {
             match item {
-                Item::Function { decl, .. } => params(p, ix, &decl.parameters, out),
-                Item::Impl { block, .. } => block.functions.iter().for_each(|f| params(p, ix, &f.parameters, out)),
-                Item::Trait { decl, .. } => decl.methods.iter().for_each(|m| params(p, ix, &m.parameters, out)),
+                Item::Function { decl, .. } => params(p, ix, &decl.parameters, true, out),
+                Item::Impl { block, .. } => block.functions.iter().for_each(|f| params(p, ix, &f.parameters, true, out)),
+                Item::Trait { decl, .. } => decl.methods.iter().for_each(|m| params(p, ix, &m.parameters, m.body.is_some(), out)),
                 Item::Mod { items: inner, .. } => items(p, ix, inner, out),
                 _ => {}
             }

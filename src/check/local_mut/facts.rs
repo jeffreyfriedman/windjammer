@@ -60,6 +60,10 @@ pub struct Facts {
     /// Trait name -> the types that implement it: a method whose receiver the trait leaves to inference changes it
     /// when an implementation does.
     trait_impls: HashMap<String, Vec<String>>,
+    /// Every declaration of the program, analyzed or not, by name (last path segment): the value-parameter
+    /// positions any of them marks `edit`. A call the facts above do not decide (an unknown, ambiguous or std callee)
+    /// may mark only these; `false` for functions without a receiver, `true` for methods with one.
+    marks_by_name: HashMap<(bool, String), Vec<bool>>,
 }
 
 fn strip_generics(name: &str) -> &str {
@@ -244,15 +248,40 @@ impl Facts {
                     }
                 }
                 Item::Mod { items, .. } => self.declarations(items),
-                Item::Trait { decl, .. } => self.trait_methods(decl),
+                Item::Trait { decl, .. } => {
+                    decl.methods.iter().for_each(|m| self.marks_of(&m.name, &m.parameters));
+                    self.trait_methods(decl)
+                }
                 Item::Impl { block, .. } => {
+                    block.functions.iter().for_each(|f| self.marks_of(&f.name, &f.parameters));
                     if let Some(t) = &block.trait_name {
                         self.trait_impls.entry(strip_generics(t).to_string()).or_default().push(strip_generics(&block.type_name).to_string());
                     }
                 }
+                Item::Function { decl, .. } => self.marks_of(&decl.name, &decl.parameters),
                 _ => {}
             }
         }
+    }
+
+    /// Add one declaration's `edit` positions to [`Facts::marks_by_name`].
+    fn marks_of(&mut self, name: &str, parameters: &[crate::parser::ast::core::Parameter<'_>]) {
+        let has_self = parameters.iter().any(|p| p.name == "self");
+        let marked = marked_params(parameters);
+        let known = self.marks_by_name.entry((has_self, name.to_string())).or_default();
+        known.resize(known.len().max(marked.len()), false);
+        marked.iter().enumerate().for_each(|(i, m)| known[i] |= m);
+    }
+
+    /// The value-parameter positions some declaration named `name` marks `edit` (`has_self`: a method called on a
+    /// value). Empty when no declaration of the program has that name, as for a std function or method.
+    pub fn marks_by_name(&self, has_self: bool, name: &str) -> &[bool] {
+        self.marks_by_name.get(&(has_self, type_name_leaf(name).to_string())).map_or(&[], Vec::as_slice)
+    }
+
+    /// Some declaration of the program is a method named `name` (with a `self` receiver).
+    pub fn has_method_named(&self, name: &str) -> bool {
+        self.marks_by_name.contains_key(&(true, type_name_leaf(name).to_string()))
     }
 
     /// A trait's methods, by their declared receivers: a call through `dyn Trait` (or `Box<dyn Trait>`) of a `&mut self`

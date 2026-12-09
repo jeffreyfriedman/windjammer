@@ -25,7 +25,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("missing_field", "", "bump(p.n)", "`bump` changes `p.n`"),
     ("unexpected", "", "println(\"${read(edit p)}\")", "`read` does not change this argument: drop `edit`"),
     ("unexpected_receiverless_method", "", "let n = p.get()\n    bump(edit a)\n    println(\"${n}\")\n    read(edit q)", "`read` does not change this argument"),
-    ("not_a_place_call", "fn make() -> int { 1 }", "bump(edit make())", "`edit` marks a place"),
+    ("not_a_place_call", "fn make() -> int { 1 }", "bump(edit make())", "bind it first: `edit` marks a place"),
     ("not_a_place_binary", "", "bump(edit a + 1)", "`edit` marks a place"),
     ("not_a_place_const", "const K: int = 4", "bump(edit K)", "`edit` marks a place"),
     ("param_write_scalar", "fn inc(n: int) { n += 1 }", "inc(a)", "parameter `n` is changed but is not declared `edit`"),
@@ -43,6 +43,15 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     // a pipe has no place for the marker: the call is written out
     ("pipe_into_edit", "", "p |> add", "a pipe passes a value: call it directly, `add(edit p)`"),
     ("impl_edit_trait_plain", "trait Op { fn go(self, p: P) }\nstruct O {}\nimpl Op for O { fn go(self, edit p: P) { p.n += 1 } }", "O {}.go(edit p)", "`O::go` declares `edit p`, but trait `Op` declares `p` without `edit`"),
+    // a call through a function value matches the value's type, as a direct call matches the declaration
+    ("closure_value_unmarked", "", "let g = |edit w: Vec<int>| w.push(9)\n    g(v)", "`g` changes `v`, so the call says `edit`"),
+    ("closure_value_unexpected", "", "let g = |w: Vec<int>| println(\"${w.len()}\")\n    g(edit v)", "`g` does not change this argument"),
+    ("fn_value_local_unmarked", "", "let f = put\n    f(v)", "`f` changes `v`, so the call says `edit`"),
+    ("fn_type_param_unmarked", "fn apply(f: fn(edit Vec<int>), edit w: Vec<int>) { f(w) }", "apply(put, edit v)", "`f` changes `w`, so the call says `edit`"),
+    // a std or undeclared callee takes no `edit`: only a declaration that says `edit` does
+    ("std_method_edit", "", "v.push(edit a)", "`push` does not change this argument: drop `edit`"),
+    ("constructor_edit", "", "let o = Some(edit a)\n    println(\"${o ?? 0}\")", "`Some` does not change this argument"),
+    ("tuple_struct_edit", "struct T(int)", "let t = T(edit a)\n    println(\"${t.0}\")", "`T` does not change this argument"),
     ("impl_plain_trait_edit", "trait Op { fn go(self, edit p: P) }\nstruct O {}\nimpl Op for O { fn go(self, p: P) { println(\"${p.n}\") } }", "O {}.go(p)", "trait `Op` declares `edit p`, but `O::go` declares `p` without `edit`"),
 ];
 
@@ -61,6 +70,10 @@ const ACCEPTED: &[(&str, &str, &str)] = &[
     ("method_call_receiver_unmarked", "", "q.up()"),
     ("for_mut_loop", "", "for x in mut v {\n        x += 1\n    }"),
     ("impl_follows_trait_edit", "trait Op { fn go(self, edit p: P) }\nstruct O {}\nimpl Op for O { fn go(self, edit p: P) { p.n += 1 } }", "O {}.go(edit p)"),
+    ("closure_value_marked", "", "let g = |edit w: Vec<int>| w.push(9)\n    g(edit v)"),
+    ("fn_value_local_marked", "", "let f = put\n    f(edit v)"),
+    ("fn_type_param_marked", "fn apply(f: fn(edit Vec<int>), edit w: Vec<int>) { f(edit w) }", "apply(put, edit v)"),
+    ("std_method_plain", "", "v.push(a)"),
     ("a_parameter_named_edit", "fn twice(edit: int) -> int { edit * 2 }", "println(\"${twice(a)}\")"),
 ];
 
@@ -102,6 +115,13 @@ const REFUSED_OTHER: &[(&str, &str, &str, &str, &str)] = &[
     ("field_of_a_marked_place", "fn both(edit p: P, edit n: int) { p.n += n\n    n += 1 }", "both(edit p, edit p.n)", "WJ0219", "reach the same place"),
     ("two_dynamic_elements", "fn pair(edit a: int, edit b: int) { a += b\n    b += 1 }", "v.push(1)\n    v.push(2)\n    let i = 0\n    let j = 1\n    pair(edit v[i], edit v[j])", "WJ0219", "reach the same place"),
     ("local_mut_ref", "", "let r = &mut a\n    *r += 1", "WJ0220", "`&mut` is not written in Windjammer: use `a` itself"),
+    // the receiver of a method is a place too: it may not be an `edit` argument's place as well
+    ("receiver_is_the_edit_argument", "struct B { n: int }\nimpl B { fn take_from(self, edit o: B) { self.n += o.n\n    o.n = 0 } }", "let mut b = B { n: 1 }\n    b.take_from(edit b)\n    println(\"${b.n}\")", "WJ0219", "the receiver and an `edit` argument reach the same place"),
+    ("receiver_field_is_the_edit_argument", "struct B { n: int }\nimpl B { fn bump_by(self, edit k: int) { self.n += k\n    k = 0 } }", "let mut b = B { n: 1 }\n    b.bump_by(edit b.n)\n    println(\"${b.n}\")", "WJ0219", "the receiver and an `edit` argument reach the same place"),
+    ("self_field_is_the_edit_argument", "struct C { n: int }\nimpl C {\n    fn grow(self, edit k: int) { self.n += 1\n    k += 1 }\n    fn run(self) { self.grow(edit self.n) }\n}", "let mut c = C { n: 0 }\n    c.run()\n    println(\"${c.n}\")", "WJ0219", "reach the same place"),
+    ("path_call_receiver_is_the_edit_argument", "struct B { n: int }\nimpl B { fn take_from(self, edit o: B) { self.n += o.n\n    o.n = 0 } }", "let mut b = B { n: 1 }\n    B::take_from(edit b, edit b)\n    println(\"${b.n}\")", "WJ0219", "reach the same place"),
+    // a struct literal's field holds a value: no call is there to take `edit`
+    ("struct_field_mut_ref", "struct H { r: int }", "let h = H { r: &mut a }\n    println(\"${h.r}\")", "WJ0220", "a field holds a value"),
     ("local_mut_ref_repointed", "", "let mut r = &mut p\n    r.n += 1\n    r = &mut q\n    r.n += 1", "WJ0220", "use `p` itself"),
 ];
 
@@ -109,6 +129,7 @@ const REFUSED_OTHER: &[(&str, &str, &str, &str, &str)] = &[
 const ACCEPTED_OTHER: &[(&str, &str, &str)] = &[
     ("two_literal_elements", "fn pair(edit a: int, edit b: int) { a += b\n    b += 1 }", "v.push(1)\n    v.push(2)\n    pair(edit v[0], edit v[1])"),
     ("two_distinct_values", "", "two(edit p, edit q)"),
+    ("receiver_and_another_place", "struct B { n: int }\nimpl B { fn take_from(self, edit o: B) { self.n += o.n\n    o.n = 0 } }", "let mut b = B { n: 1 }\n    let mut d = B { n: 2 }\n    b.take_from(edit d)\n    println(\"${b.n} ${d.n}\")"),
 ];
 
 #[test]
@@ -122,7 +143,7 @@ fn overlap_and_local_references_are_refused() {
     }
     for (name, items, body) in ACCEPTED_OTHER {
         let (ok, out) = check(name, items, body);
-        if !ok || out.contains("WJ0219") {
+        if !ok || out.contains("WJ0219") || out.contains("WJ0218") {
             bad.push(format!("--- {name}\n{out}"));
         }
     }
@@ -183,4 +204,77 @@ fn fix_leaves_a_pipe_into_edit_for_the_direct_call() {
     std::fs::write(&p, src).unwrap();
     let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
     assert_eq!(std::fs::read_to_string(&p).unwrap(), src, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+
+/// A struct literal's `&mut` field names no `edit` (no call is there), and the JSON report carries each refusal's
+/// sub-kind (`kind`).
+#[test]
+fn struct_field_reference_suggests_no_edit_and_json_has_kinds() {
+    let (_, out) = check("struct_field_no_edit", "struct H { r: int }", "let h = H { r: &mut a }\n    println(\"${h.r}\")");
+    assert!(out.contains("WJ0220") && !out.contains("edit a"), "{out}");
+    let s = Scratch::new("edit_marker_json_kind");
+    let p = s.join("m.wj");
+    let src = "struct B { n: int }\nimpl B {\n    fn take_from(self, edit o: B) {\n        self.n += o.n\n        o.n = 0\n    }\n}\nfn bump(edit n: int) {\n    n += 1\n}\nfn main() {\n    let mut a = 1\n    let mut b = B { n: 1 }\n    bump(a)\n    b.take_from(edit b)\n    println(\"${a} ${b.n}\")\n}\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).args(["check", "--json"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    for kind in ["edit-arg-missing", "receiver-alias"] {
+        assert!(out.contains(&format!("\"{kind}\"")), "no kind {kind}:\n{out}");
+    }
+}
+
+/// The `local_ref` fix reads tokens: a string, a struct-literal field label, another value's field and a loop label
+/// with the reference's name stay as written; a pattern that binds the name again leaves the whole fix to a person.
+#[test]
+fn fix_renames_only_the_reference() {
+    let s = Scratch::new("edit_marker_fix_tokens");
+    let p = s.join("m.wj");
+    let src = "struct Q { r: int }\nfn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    let q = Q { r: 5 }\n    let n = q.r\n    'r: for i in 0..3 {\n        if i == 1 {\n            break 'r\n        }\n    }\n    println(\"r ${*r} ${n} {r}\")\n}\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let got = std::fs::read_to_string(&p).unwrap();
+    let want = "struct Q { r: int }\nfn main() {\n    let mut z = 7\n    z += 1\n    let q = Q { r: 5 }\n    let n = q.r\n    'r: for i in 0..3 {\n        if i == 1 {\n            break 'r\n        }\n    }\n    println(\"r ${z} ${n} {r}\")\n}\n";
+    assert_eq!(got, want, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    // a pattern binding `r` again, and a shorthand field: no fix, the file is untouched
+    for (name, tail) in [
+        ("pattern", "    let o: int? = Some(3)\n    match o {\n        Some(r) => println(\"${r}\"),\n        None => {}\n    }\n"),
+        ("closure_param", "    let f = |r: int| r + 1\n    println(\"${f(1)}\")\n"),
+        ("shorthand_field", "    let q = Q {\n        r,\n    }\n    println(\"${q.r}\")\n"),
+    ] {
+        let p = s.join(&format!("{name}.wj"));
+        let src = format!("struct Q {{ r: int }}\nfn main() {{\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n{tail}    println(\"${{z}}\")\n}}\n");
+        std::fs::write(&p, &src).unwrap();
+        let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), src, "{name}: {}", String::from_utf8_lossy(&o.stdout));
+    }
+}
+
+/// `wj fix` keeps a CRLF file CRLF, and a bodiless trait method loses `mut` with no copy (it has no body to copy in).
+#[test]
+fn fix_keeps_crlf_and_bodiless_trait_methods() {
+    let s = Scratch::new("edit_marker_fix_crlf");
+    let p = s.join("m.wj");
+    let src = "fn two(mut n: int) -> int {\r\n    n += 2\r\n    n\r\n}\r\nfn main() {\r\n    let mut z = 7\r\n    let r = &mut z\r\n    *r += 1\r\n    println(\"${two(1)} ${z}\")\r\n}\r\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let want = "fn two(n: int) -> int {\r\n    let mut n = n\r\n    n += 2\r\n    n\r\n}\r\nfn main() {\r\n    let mut z = 7\r\n    z += 1\r\n    println(\"${two(1)} ${z}\")\r\n}\r\n";
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), want, "{}", String::from_utf8_lossy(&o.stdout));
+    let p = s.join("t.wj");
+    let src = "trait T {\n    fn f(mut n: int) -> int\n}\nstruct S {}\nimpl T for S {\n    fn f(n: int) -> int {\n        n + 1\n    }\n}\nfn main() {\n    println(\"${S::f(1)}\")\n}\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), src.replace("f(mut n", "f(n"), "{}", String::from_utf8_lossy(&o.stdout));
+}
+
+/// `wj fix --check` counts one rewrite per fix (not per edit) and counts what it cannot fix as manual.
+#[test]
+fn fix_counts_fixes_and_manual_migrations() {
+    let s = Scratch::new("edit_marker_fix_count");
+    let p = s.join("m.wj");
+    let src = "fn bump(edit n: int) {\n    n += 1\n}\nfn make() -> int {\n    1\n}\nfn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    *r += 2\n    bump(edit make())\n    println(\"${z}\")\n}\n";
+    std::fs::write(&p, src).unwrap();
+    let o = Command::new(WJ).args(["fix", "--check"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("1 rewrite(s), 1 occurrence(s) need manual migration"), "{out}{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), src, "--check writes nothing");
 }
