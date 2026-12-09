@@ -556,12 +556,24 @@ fn matrix_for(job: string) -> Result<string, string> {
         e = entries("windows", "suite", 6, 120, "")
     } else if job == "mutants" {
         e = entries("linux", "mutants", 10, 350, "")
+    } else if job.starts_with("tests3os:") {
+        let names = job[9..job.len()].to_string()
+        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
+            return Err("tests3os: needs names without spaces or quotes")
+        }
+        e = entries("linux", "tests", 1, 120, names)
+        for x in entries("windows", "tests", 1, 120, names) {
+            e.push(x)
+        }
+        for x in entries("macos", "tests", 1, 120, names) {
+            e.push(x)
+        }
     } else if job.starts_with("tests:") {
         let names = job[6..job.len()].to_string()
         if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
             return Err("tests: needs names without spaces or quotes")
         }
-        e = entries("linux", "tests", 1, 120, names)
+        e = entries("linux", "tests", 3, 120, names)
     } else if job.starts_with("suite:") {
         let p = strings.split(job, ":")
         if p.len() != 3 || (p[1] != "linux" && p[1] != "windows" && p[1] != "macos") {
@@ -580,7 +592,7 @@ fn matrix_for(job: string) -> Result<string, string> {
 
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
-    if first == "tests" {
+    if first == "tests" || first == "tests3os" {
         let names = strings.split(strings.split(job, ":")[1], ",")[0]
         "tests-" + names
     } else {
