@@ -229,7 +229,9 @@ The four probes also have absolute bars in Ir per step, with the switch off and 
 `bench/interp/probes/base.tsv`, which is 1.03 x the base measured there. They replace the bars of inline-exit.md
 section 6, whose base is out of date: C0's base is about 36% below that table's "on today" column (nbody 1,221
 against 1,920), already so at 43172254b (1,201), after the loop bounds and overflow check removals that followed its
-measurement at 3383f7a8d (2cfafd5af, e9f3eacfd, f0ff7c606, 01aa1b154; not bisected). `bench/interp/probes/measure.wj -- <wj>` (run the same way) fails when a probe is over its bar, when
+measurement at 3383f7a8d (2cfafd5af, e9f3eacfd, f0ff7c606, 01aa1b154; not bisected). Rows: 1,221 is `nbody` switch 1
+in `bench/interp/probes/base.tsv`; 1,201 is `parent_ir_per_step` of `nbody` switch 1 in
+`bench/interp/probes/stage1-ir.tsv`; 1,920 is `nbody` "on today" in inline-exit.md section 6. `bench/interp/probes/measure.wj -- <wj>` (run the same way) fails when a probe is over its bar, when
 `stepinline` differs from the switch, or when the output differs between switch off and on. Run it on every build
 commit.
 
@@ -238,8 +240,8 @@ The method is part of the gate, because without it the numbers move by more than
 - runs start in a temp directory (inside a compiler checkout, a `wj` built from other sources hashes them again when
   its cached verdict is over 60 s old);
 - `measure.wj -- <wj> record` measures twice and fails, writing no rows, unless the two passes agree within 0.5%;
-- `record` takes only a clean release build whose stamped commit equals `--source-sha`, and writes no rows when a bar
-  would rise without `--allow-raise <reason>`.
+- `record` takes only a release build whose stamped commit equals `--source-sha` and whose source key equals that of
+  a clean checkout of that commit, and writes no rows when a bar would rise without `--allow-raise <reason>`.
 
 `mutscalar` is the bar for C3, because aliasing changes the caller loop's hoisting facts. C3 is only expected to stay
 under the bar, not to improve it: in the base, `mutscalar` already costs about what `nbody` does. Over the bar, the

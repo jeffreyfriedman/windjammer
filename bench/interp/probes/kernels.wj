@@ -8,8 +8,8 @@
 //
 // Method as in measure.wj: a primed cache, a fresh copy of the program for every run, run from a temp directory.
 // Exit 1: a cell is over its bar, a run fails, the output differs (between runs, binaries, or switch off and on), or
-// a kernel has no `work` in sizes.toml. A superlinear kernel is only flagged. Each binary must be a clean release
-// build.
+// a kernel has no `work` in sizes.toml. A superlinear kernel is only flagged. Each binary must be a release build;
+// which sources it was built from is checked by measure.wj record, not here.
 use std::env
 use std::fs
 use std::process
@@ -180,8 +180,8 @@ fn main() {
     }
     for wj in bins {
         let version = sh(quote(wj) + " --version")
-        if !version.contains(", clean, ") || !version.contains(", release, ") {
-            die("not a clean release build: ${version}")
+        if !version.contains(", release, ") {
+            die("not a release build: ${version}")
         }
     }
     let root = sh("pwd")

@@ -1,4 +1,6 @@
 # Stage 1 Ir cost: f709abd71 against its parent 43172254b, Ir per step, measure.wj record on release builds of both.
+# Recorded with measure.wj as it was before record checked the binary: --source-sha was written down unchecked, and
+# the two builds have no commit stamp. They are identified by the wj_sha256 columns.
 # ir_per_step = (ir_10x - ir_1x) / 180000. command, per binary: WJ_NO_STALE_WARN=1 <wj-3acf96f1a> run --allow process --allow 'fs.read=**' bench/interp/probes/measure.wj -- <wj> record --source-sha <commit>
 probe	switch	parent_ir_per_step	stage1_ir_per_step	ratio	parent_wj_sha256	stage1_wj_sha256	parent_ir_1x	parent_ir_10x	stage1_ir_1x	stage1_ir_10x	command
 nbody	0	6703	6748	1.0067	44819843a0adf99e6df59c4f649a2207a2d9e769ef84dfdaa4009e7c96e697df	3a63c2f649f9e50e4d6b723edd58318171947ff258968bd117acf5d5ace1d1ad	351472235	1558135751	352214181	1566930465	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP=0 valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj

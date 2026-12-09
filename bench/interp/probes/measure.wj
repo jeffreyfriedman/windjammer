@@ -7,8 +7,11 @@
 //       base.tsv: record reads base.tsv, and `> base.tsv` would empty it first.
 //   `--probes ret,mutscalar` limits the run.
 //
-// Which binary. Both modes need `wj --version` to say `clean` and `release`. `record` also needs --source-sha equal
-// to the commit in that text, so build it with WJ_GIT_HASH=<commit> (a plain build says `commit unknown`).
+// Which binary. Both modes need a `release` build. `record` also needs
+//   - --source-sha and the commit in `wj --version` to name one commit, each 9 or more hex digits, so build with
+//     WJ_GIT_HASH=<commit> (a plain build says `commit unknown`);
+//   - the binary's source key to equal that of a clean checkout of the commit: the stamp is only a claim, and the
+//     `clean` in `--version` is fixed text. The check is `wj doctor`'s `behind` warning, run in a temporary clone.
 // Ratchet. `record` writes no rows when a bar would be higher than base.tsv's, unless `--allow-raise REASON` is
 // given; the reason is written into the new file.
 //
@@ -137,11 +140,11 @@ fn step_inlines(stderr: string) -> int {
     found
 }
 
-// `wj --version` of a clean release build, and its commit (`unknown` unless the build stamped one).
+// The commit in `wj --version` of a release build (`unknown` unless the build stamped one).
 fn build_commit(wj: string) -> string {
     let version = sh(quote(wj) + " --version")
-    if !version.contains(", clean, ") || !version.contains(", release, ") {
-        die("not a clean release build: ${version}")
+    if !version.contains(", release, ") {
+        die("not a release build: ${version}")
     }
     let words = strings.split_whitespace(version)
     let mut i = 0
@@ -153,6 +156,36 @@ fn build_commit(wj: string) -> string {
     }
     die("no commit field in: ${version}")
     ""
+}
+
+fn is_commit_id(s: string) -> bool {
+    sh("printf %s " + quote(s) + " | grep -Eq '^[0-9a-f]{9,40}$' && echo yes || echo no") == "yes"
+}
+
+// `wj doctor --json` of `wj` (first on PATH) inside the clone at `src`; it must have looked at that clone.
+fn doctor(tmp: string, wj: string, src: string) -> string {
+    let report = sh("cd " + quote(src) + " && PATH=" + quote(tmp + "/path") + ":\"$PATH\" XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(tmp + "/path/wj") + " doctor --json")
+    if !report.contains(src) || !report.contains(tmp + "/path/wj") {
+        die("record: wj doctor did not compare the binary with the clone:\n${report}")
+    }
+    report
+}
+
+// Dies unless `wj` was built from the sources of `commit`.
+fn check_sources(tmp: string, wj: string, root: string, commit: string) {
+    let src = tmp + "/sources"
+    sh("git clone -q --shared --no-checkout " + quote(root) + " " + quote(src) + " && git -C " + quote(src) + " checkout -q --detach " + quote(commit))
+    sh("mkdir " + quote(tmp + "/path") + " && ln -s " + quote(wj) + " " + quote(tmp + "/path/wj"))
+    let clean = doctor(tmp, wj, src)
+    if clean.contains("\"behind\"") {
+        die("record: the binary is not built from the sources of ${commit}:\n${clean}")
+    }
+    // the comparison must be able to fail: one changed source line has to be seen
+    sh("echo '// changed' >> " + quote(src + "/src/lib.rs"))
+    if !doctor(tmp, wj, src).contains("\"behind\"") {
+        die("record: wj doctor does not see a changed source file, so it cannot vouch for the binary")
+    }
+    sh("rm -rf " + quote(src) + " " + quote(tmp + "/path"))
 }
 
 // The `bar` column of the (probe, switch) row of `bars`, -1 when there is none.
@@ -305,8 +338,8 @@ fn main() {
     let commit = build_commit(wj)
     let mut old_bars = ""
     if record {
-        if source_sha.len() < 9 || commit == "unknown" || !(commit.starts_with(source_sha) || source_sha.starts_with(commit)) {
-            die("record: --source-sha '${source_sha}' (9 or more digits) must equal the binary's commit '${commit}'")
+        if !is_commit_id(source_sha) || !is_commit_id(commit) || !(commit.starts_with(source_sha) || source_sha.starts_with(commit)) {
+            die("record: --source-sha '${source_sha}' and the binary's commit '${commit}' must name one commit, in 9 or more hex digits")
         }
         old_bars = read(here + "/base.tsv")
         if strings.trim(old_bars) == "" && raise_reason == "" {
@@ -317,7 +350,10 @@ fn main() {
     }
     let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
     let sha256 = words[0]
-    let tmp = sh("mktemp -d")
+    let tmp = sh("cd \"$(mktemp -d)\" && pwd -P")
+    if record {
+        check_sources(tmp, wj, root, source_sha)
+    }
     sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")
 
     let mut failures: Vec<string> = Vec::new()
