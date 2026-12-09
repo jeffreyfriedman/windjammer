@@ -45,6 +45,7 @@ pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`
 /// (`--jit-debug`, `--for-mut-lower`, `--jit-inline-step`), applied to every test's interpreter.
+/// `timeout`: `--timeout`, a test still running after it stops the run, naming the test and its file.
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
@@ -54,6 +55,7 @@ pub fn run_interpreted(
     sim: Option<crate::interpreter::runner::SimRun>,
     crates: Option<crate::interpreter::crate_host::CrateHost>,
     switches: crate::interpreter::runner::JitSwitches,
+    timeout: Option<std::time::Duration>,
 ) -> Result<()> {
     let test_dir = path.unwrap_or_else(|| Path::new("."));
     if !test_dir.exists() {
@@ -84,7 +86,7 @@ pub fn run_interpreted(
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
-    let results = crate::interpreter::runner::run_specs_with(specs, sim, crates, switches);
+    let results = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout);
     if json {
         let failed = results.iter().filter(|r| !r.passed).count();
         let tests: Vec<_> = results
