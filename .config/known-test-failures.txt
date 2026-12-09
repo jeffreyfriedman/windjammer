@@ -43,8 +43,6 @@ round2_findings_test::json_parse_target_type_inferred_from_later_use
 round2_findings_test::untyped_counter_compared_with_len_meets_int_formal
 
 # [owner: codegen/wj-test crate] wj test crate format temps and demoted str formals
-codegen_wj_test_crate_str_formal_format_temp_test::wj_test_crate_format_temps_must_match_demoted_str_formals
-codegen_wj_test_crate_str_formal_format_temp_test::wj_test_crate_hashmap_formal_must_accept_borrowed_query
 
 # [owner: conformance] backend corpus and sender literal conversion
 backend_conformance_test::corpus_conforms_on_every_backend
