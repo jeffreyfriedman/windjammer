@@ -314,7 +314,7 @@ pub fn analyze_fn(prog: &Program<'_, '_>, summaries: &HashMap<DefId, Summary>, d
     let tail = w.block(&decl.body);
     w.ret.extend(tail);
     let mut summary = Summary { ret: std::mem::take(&mut w.ret), sinks: std::mem::take(&mut w.sinks), sanitizer: pr == Pragma::Sanitizer };
-    if decl.return_type.as_ref().map_or(true, is_scalar) || summary.sanitizer {
+    if decl.return_type.as_ref().is_none_or(is_scalar) || summary.sanitizer {
         summary.ret.clear();
     }
     if matches!(pr, Pragma::Trusted | Pragma::TrustedNoReason) {

@@ -13,7 +13,6 @@
 //! TDD: `parent::symbol` in generated Rust when symbol lives in `parent/child/*.wj` (FFI layout).
 
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 use windjammer::{build_project_ext, CompilationTarget};
 

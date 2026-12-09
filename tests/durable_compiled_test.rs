@@ -11,7 +11,7 @@
 mod scratch;
 use scratch::Scratch;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");

@@ -623,7 +623,7 @@ impl<'ast> CodeGenerator<'ast> {
                     // index sites still emit `as usize` after `.len()` usize promotion.
                     let annotated_usize = type_
                         .as_ref()
-                        .is_some_and(|t| crate::codegen::rust::type_casting::type_is_usize(t));
+                        .is_some_and(crate::codegen::rust::type_casting::type_is_usize);
                     if !annotated_usize
                         && crate::codegen::rust::type_casting::expression_is_int_literal_init(value)
                     {
