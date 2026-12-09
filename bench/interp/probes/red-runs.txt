@@ -181,6 +181,8 @@ vecpass	0	1x	time_ns	229251301	238421353	1.040
 rc=0 (expected 0)
 
 == switch off/on output mutant (3 Ir runs per cell)
+mutant_off.wj is kernels.wj with one line changed and is not kept: sed 's/off\.push(outputs\[0\])/off.push(outputs[0] + "x")/' kernels.wj > mutant_off.wj
+(the output saved for switch off gets a suffix, so switch on never equals it)
 $ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 1x
 # 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  <bin>/wj-3acf96f1a-stamped
 kernel	switch	size	metric	base	spread_ppm
