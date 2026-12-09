@@ -1,5 +1,9 @@
 # Written by measure.wj record. command: {switch} is the switch column, {size} is 1x or 10x.
-# source_sha: release build of exactly 3acf96f1a.
+# source_sha: release build of exactly 3acf96f1a. command: WJ_NO_STALE_WARN=1 <wj-3acf96f1a> run --allow process --allow 'fs.read=**' bench/interp/probes/measure.wj -- <wj-3acf96f1a> record --source-sha 3acf96f1a
+# Recorded before record checked the commit: the binary has no commit stamp and is identified by wj_sha256.
+# Against the earlier bars, nbody off and ret on and off rose by 1 to 4 Ir: those came from a build with the same src/
+# plus one extra [[test]] entry in Cargo.toml, and the re-base on an exact build of 3acf96f1a moved each per-step
+# figure by at most 3 Ir, up or down.
 probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal	source_sha	wj_sha256	command
 nbody	0	357477181	1580812228	6796	6999	0	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj
 nbody	1	227537233	447496948	1221	1257	1	yes	3acf96f1a	b4eca595ddac1bbc3bf3aafd1becc74f58a60287aaf5b9a78ecdabb54a5f3a45	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj

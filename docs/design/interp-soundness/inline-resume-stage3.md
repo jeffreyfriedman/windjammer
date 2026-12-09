@@ -112,7 +112,7 @@ stage changes only the interpreter. On every path through a resume:
 - each store, push and print happens once, in walker order; argument expressions are evaluated once;
 - every integer keeps its declared width and overflow behavior; `f64` keeps its bits; `f32` (held as `f64` bits in
   machine code) comes back as `f32` with the same value. For NaN the claim covers quiet NaNs only: the trip through
-  `f64` may quiet a signalling NaN;
+  `f64` may quiet a signaling NaN;
 - a mutated parameter is the caller's place: the caller sees each write, once;
 - the recursion limit trips at the same depth.
 
@@ -227,7 +227,9 @@ The cells measured at C0's base are in `bench/interp/probes/kernels-base.tsv`.
 
 The four probes also have absolute bars in Ir per step, with the switch off and on: the `bar` column of
 `bench/interp/probes/base.tsv`, which is 1.03 x the base measured there. They replace the bars of inline-exit.md
-section 6, whose base is out of date. `bench/interp/probes/measure.wj -- <wj>` (run the same way) fails when a probe is over its bar, when
+section 6, whose base is out of date: C0's base is about 36% below that table's "on today" column (nbody 1,221
+against 1,920), already so at 43172254b (1,201), after the loop bounds and overflow check removals that followed its
+measurement at 3383f7a8d (2cfafd5af, e9f3eacfd, f0ff7c606, 01aa1b154; not bisected). `bench/interp/probes/measure.wj -- <wj>` (run the same way) fails when a probe is over its bar, when
 `stepinline` differs from the switch, or when the output differs between switch off and on. Run it on every build
 commit.
 
@@ -235,7 +237,9 @@ The method is part of the gate, because without it the numbers move by more than
 - every measured run gets a fresh copy of the program (`wj` caches a run by path);
 - runs start in a temp directory (inside a compiler checkout, a `wj` built from other sources hashes them again when
   its cached verdict is over 60 s old);
-- `measure.wj -- <wj> record` measures twice and fails, writing no rows, unless the two passes agree within 0.5%.
+- `measure.wj -- <wj> record` measures twice and fails, writing no rows, unless the two passes agree within 0.5%;
+- `record` takes only a clean release build whose stamped commit equals `--source-sha`, and writes no rows when a bar
+  would rise without `--allow-raise <reason>`.
 
 `mutscalar` is the bar for C3, because aliasing changes the caller loop's hoisting facts. C3 is only expected to stay
 under the bar, not to improve it: in the base, `mutscalar` already costs about what `nbody` does. Over the bar, the

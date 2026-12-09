@@ -1,0 +1,11 @@
+# Red runs of measure.wj. <bin>/wj-3acf96f1a has no commit stamp; <bin>/wj-3acf96f1a-stamped was built with WJ_GIT_HASH.
+== record refuses a build with no commit stamp
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a record --source-sha 3acf96f1a
+record: --source-sha '3acf96f1a' (9 or more digits) must equal the binary's commit 'unknown'
+rc=1 (expected 1)
+
+== record refuses a missing --source-sha
+$ wj run ... bench/interp/probes/measure.wj -- <bin>/wj-3acf96f1a record
+record: --source-sha '' (9 or more digits) must equal the binary's commit 'unknown'
+rc=1 (expected 1)
+

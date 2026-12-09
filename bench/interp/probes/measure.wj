@@ -3,8 +3,14 @@
 //   wj run --allow process --allow 'fs.read=**' bench/interp/probes/measure.wj -- WJ [BARS]
 //       measure the release binary WJ (absolute path) and check it against BARS (default: base.tsv here)
 //   ... measure.wj -- WJ record --source-sha SHA
-//       print a new base.tsv: each bar is 1.03 x the measured Ir per step
+//       print a new base.tsv: each bar is 1.03 x the measured Ir per step. Send it to a new file, then move it over
+//       base.tsv: record reads base.tsv, and `> base.tsv` would empty it first.
 //   `--probes ret,mutscalar` limits the run.
+//
+// Which binary. Both modes need `wj --version` to say `clean` and `release`. `record` also needs --source-sha equal
+// to the commit in that text, so build it with WJ_GIT_HASH=<commit> (a plain build says `commit unknown`).
+// Ratchet. `record` writes no rows when a bar would be higher than base.tsv's, unless `--allow-raise REASON` is
+// given; the reason is written into the new file.
 //
 // Method. All three are needed for repeatable numbers; do not simplify them away:
 //   1. Every measured run gets a fresh copy of the program. wj caches a run by path, so a second run of one path
@@ -131,6 +137,24 @@ fn step_inlines(stderr: string) -> int {
     found
 }
 
+// `wj --version` of a clean release build, and its commit (`unknown` unless the build stamped one).
+fn build_commit(wj: string) -> string {
+    let version = sh(quote(wj) + " --version")
+    if !version.contains(", clean, ") || !version.contains(", release, ") {
+        die("not a clean release build: ${version}")
+    }
+    let words = strings.split_whitespace(version)
+    let mut i = 0
+    while i + 1 < words.len() {
+        if words[i] == "(commit" {
+            return words[i + 1]
+        }
+        i += 1
+    }
+    die("no commit field in: ${version}")
+    ""
+}
+
 // The `bar` column of the (probe, switch) row of `bars`, -1 when there is none.
 fn bar_of(bars: string, probe: string, switch: string) -> int {
     for line in strings.split_lines(bars) {
@@ -149,6 +173,19 @@ struct Row {
     ir_10x: int,
     per_step: int,
     text: string,
+}
+
+// The ratchet: each recorded bar that is higher than base.tsv's.
+fn raised_bars(rows: Vec<Row>, old: string, failures: Vec<string>) {
+    for row in rows {
+        let before = bar_of(old, row.probe, row.switch)
+        let after = row.per_step * 103 / 100
+        if before < 0 {
+            failures.push("${row.probe} switch=${row.switch}: no bar in base.tsv to compare with")
+        } else if after > before {
+            failures.push("${row.probe} switch=${row.switch}: bar would rise from ${before} to ${after}")
+        }
+    }
 }
 
 // One pass over the probes. `bars` is empty when recording. Check failures go to `failures`.
@@ -233,7 +270,8 @@ fn main() {
     let args = env.args()
     let mut plain: Vec<string> = Vec::new()
     let mut probes = PROBES
-    let mut source_sha = "unknown"
+    let mut source_sha = ""
+    let mut raise_reason = ""
     let mut i = 1
     while i < args.len() {
         if args[i] == "--probes" && i + 1 < args.len() {
@@ -241,6 +279,9 @@ fn main() {
             i += 2
         } else if args[i] == "--source-sha" && i + 1 < args.len() {
             source_sha = args[i + 1]
+            i += 2
+        } else if args[i] == "--allow-raise" && i + 1 < args.len() {
+            raise_reason = args[i + 1]
             i += 2
         } else {
             if args[i] != "--" {
@@ -250,7 +291,7 @@ fn main() {
         }
     }
     if plain.len() < 1 || plain.len() > 2 {
-        die("usage: measure.wj -- WJ [BARS|record] [--source-sha SHA] [--probes a,b]")
+        die("usage: measure.wj -- WJ [BARS|record] [--source-sha SHA] [--allow-raise REASON] [--probes a,b]")
     }
     let wj = plain[0]
     let root = sh("pwd")
@@ -260,6 +301,19 @@ fn main() {
     let bars = if record { "" } else { read(which) }
     if !record && strings.trim(bars) == "" {
         die("no bars in ${which}")
+    }
+    let commit = build_commit(wj)
+    let mut old_bars = ""
+    if record {
+        if source_sha.len() < 9 || commit == "unknown" || !(commit.starts_with(source_sha) || source_sha.starts_with(commit)) {
+            die("record: --source-sha '${source_sha}' (9 or more digits) must equal the binary's commit '${commit}'")
+        }
+        old_bars = read(here + "/base.tsv")
+        if strings.trim(old_bars) == "" && raise_reason == "" {
+            die("record: base.tsv is empty, so no bar can be compared (was the output sent to base.tsv?)")
+        }
+    } else if source_sha == "" {
+        source_sha = commit
     }
     let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
     let sha256 = words[0]
@@ -278,12 +332,18 @@ fn main() {
             agree(name + " ir_per_step", first[r].per_step, second[r].per_step, failures)
             r += 1
         }
+        if raise_reason == "" {
+            raised_bars(first, old_bars, failures)
+        }
     }
     sh("rm -rf " + quote(tmp))
     // a recording with any failure writes no rows
     if !record || failures.len() == 0 {
         if record {
             println("# Written by measure.wj record. command: {switch} is the switch column, {size} is 1x or 10x.")
+            if raise_reason != "" {
+                println("# bars allowed to rise: " + raise_reason)
+            }
         }
         println(HEADER)
         for row in first {
