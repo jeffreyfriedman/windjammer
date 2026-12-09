@@ -69,7 +69,7 @@ pub fn start(input: &Path) -> Option<u32> {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
-    let out = root.join("speculative").join(crate::cli::verdict::program_key(input)?.get(..16)?.to_string());
+    let out = root.join("speculative").join(crate::cli::verdict::program_key(input)?.get(..16)?);
     let _ = std::fs::create_dir_all(&out);
     // `wj build` records the verdict (cli::verdict::record_cargo_json); the scratch output is removed afterwards
     let script = "nice -n 19 \"$0\" build \"$1\" --output \"$2\" --no-lint >/dev/null 2>&1; rm -rf \"$2\"";

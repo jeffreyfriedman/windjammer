@@ -21,7 +21,7 @@ pub(crate) struct Scalars {
 #[cfg(unix)]
 pub(crate) fn symbol(name: &str) -> Option<*const ()> {
     use libloading::os::unix::Library;
-    let mut libs = vec![Library::this()];
+    let libs = vec![Library::this()];
     #[cfg(target_os = "linux")]
     libs.extend(unsafe { Library::new("libm.so.6") }.ok());
     for lib in libs {

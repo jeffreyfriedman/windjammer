@@ -282,44 +282,6 @@ pub(crate) fn section_keywords(body: &[&str]) -> Vec<String> {
     v.into_iter().take(20).map(|(w, _)| w).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn section_keywords_surface_words_that_are_only_in_code_or_deep_in_the_section() {
-        let body = ["Programs read input.", "", "```windjammer", "let t = fs::read_to_string(\"/dev/stdin\")", "```", "`stdin` is a device."];
-        let kw = section_keywords(&body);
-        assert!(kw.contains(&"stdin".to_string()), "{kw:?}");
-        assert!(kw.contains(&"read_to_string".to_string()), "{kw:?}");
-        assert!(!kw.contains(&"the".to_string()));
-    }
-
-    #[test]
-    fn keywords_are_capped_and_deterministic() {
-        let text: Vec<String> = (0..60).map(|i| format!("word{i:02}x")).collect();
-        let body: Vec<&str> = text.iter().map(|s| s.as_str()).collect();
-        let a = section_keywords(&body);
-        assert_eq!(a.len(), 20);
-        assert_eq!(a, section_keywords(&body));
-    }
-
-    #[test]
-    fn a_term_only_present_in_a_section_body_finds_that_section() {
-        let idx = vec![DocEntry {
-            kind: "guide".into(),
-            name: "Reading input and arguments".into(),
-            module: "REF".into(),
-            signature: String::new(),
-            summary: "Programs that read standard input".into(),
-            source: "docs/agent/REF.md".into(),
-            tags: section_keywords(&["`fs::read_to_string(\"/dev/stdin\")`", "stdin stdin"]),
-        }];
-        assert_eq!(search(&idx, "stdin", 5).len(), 1);
-        assert!(search(&idx, "zzzz", 5).is_empty());
-    }
-}
-
 fn error_entries(out: &mut Vec<DocEntry>) {
     let registry = crate::error_codes::get_registry();
     for c in registry.all_codes() {
@@ -357,5 +319,43 @@ pub fn run_cli(query: &str, limit: usize, json: bool) {
         for h in hits {
             println!("{}", format_entry(h));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_keywords_surface_words_that_are_only_in_code_or_deep_in_the_section() {
+        let body = ["Programs read input.", "", "```windjammer", "let t = fs::read_to_string(\"/dev/stdin\")", "```", "`stdin` is a device."];
+        let kw = section_keywords(&body);
+        assert!(kw.contains(&"stdin".to_string()), "{kw:?}");
+        assert!(kw.contains(&"read_to_string".to_string()), "{kw:?}");
+        assert!(!kw.contains(&"the".to_string()));
+    }
+
+    #[test]
+    fn keywords_are_capped_and_deterministic() {
+        let text: Vec<String> = (0..60).map(|i| format!("word{i:02}x")).collect();
+        let body: Vec<&str> = text.iter().map(|s| s.as_str()).collect();
+        let a = section_keywords(&body);
+        assert_eq!(a.len(), 20);
+        assert_eq!(a, section_keywords(&body));
+    }
+
+    #[test]
+    fn a_term_only_present_in_a_section_body_finds_that_section() {
+        let idx = vec![DocEntry {
+            kind: "guide".into(),
+            name: "Reading input and arguments".into(),
+            module: "REF".into(),
+            signature: String::new(),
+            summary: "Programs that read standard input".into(),
+            source: "docs/agent/REF.md".into(),
+            tags: section_keywords(&["`fs::read_to_string(\"/dev/stdin\")`", "stdin stdin"]),
+        }];
+        assert_eq!(search(&idx, "stdin", 5).len(), 1);
+        assert!(search(&idx, "zzzz", 5).is_empty());
     }
 }
