@@ -145,3 +145,36 @@ fn a_manifest_rev_that_disagrees_with_the_lock_fails_with_the_fix() {
     assert!(std::fs::read_to_string(app.join(LOCKFILE)).unwrap().contains(&two));
     assert!(enforce(&app, true).is_ok());
 }
+
+/// A path dependency inside a git repo: only tracked files are content (an untracked `.claude/` used to change the hash).
+#[test]
+fn untracked_and_ignored_files_never_change_a_path_dependency_hash() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "repo/app/wj.toml", "[package]\nname = \"app\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    write(r, "repo/dep/wj.toml", "[package]\nname = \"dep\"\n");
+    write(r, "repo/dep/src/lib.wj", "pub fn f() -> int { 1 }\n");
+    write(r, "repo/.gitignore", "*.log\n");
+    let repo = r.join("repo");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let app = repo.join("app");
+    let hash = |app: &Path| plan(app, &BTreeMap::new(), Policy::Refresh).unwrap().packages.iter().find(|(n, _)| n == "dep").unwrap().1.hash.clone();
+    let clean = hash(&app);
+
+    let arch = r.join("arch");
+    std::fs::create_dir_all(&arch).unwrap();
+    let tar = Command::new("sh").current_dir(&repo).args(["-c", &format!("git archive HEAD | tar -x -C {}", arch.display())]).output().unwrap();
+    assert!(tar.status.success());
+    assert_eq!(windjammer::package::lock::dir_hash(&arch.join("dep")).unwrap(), clean, "clean checkout == git archive");
+
+    write(&repo, "dep/notes.txt", "untracked\n");
+    write(&repo, "dep/debug.log", "ignored\n");
+    write(&repo, "dep/.claude/settings.local.json", "{}\n");
+    write(&repo, "dep/src/.claude/x.md", "x\n");
+    assert_eq!(hash(&app), clean, "untracked, ignored and .claude files must not change the hash");
+
+    write(&repo, "dep/src/lib.wj", "pub fn f() -> int { 2 }\n");
+    assert_ne!(hash(&app), clean, "an edited tracked file is drift");
+}
