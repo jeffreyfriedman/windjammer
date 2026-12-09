@@ -180,7 +180,7 @@ fn run_tee(cmdline: string, args: Vec<string>) -> int {
     }
     // On Windows a bare `bash` is the WSL launcher in System32; Git for Windows' `sh` is bash itself (PIPESTATUS works).
     let mut shell = "bash"
-    match process.run_with_output("sh", ["-c", "[ -n \"" + "$" + "BASH_VERSION\" ]"]) {
+    match process.run_with_args("sh", ["-c", "[ -n \"" + "$" + "BASH_VERSION\" ]"]) {
         Ok(o) => {
             if o.status == 0 {
                 shell = "sh"
@@ -334,7 +334,7 @@ fn main() {
             have_ignored.insert(x)
         }
         let mut tlisted = 0
-        match process.run_with_output("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
+        match process.run_with_args("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
             Ok(o) => {
                 for x in parse_list(o.stdout) {
                     tlisted += 1
