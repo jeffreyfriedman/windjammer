@@ -461,7 +461,7 @@ digraph deps {
   "test_runner" -> "cargo_toml" [label="3"];
   "test_runner" -> "check" [label="6"];
   "test_runner" -> "compiler_config" [label="1"];
-  "test_runner" -> "config" [label="5"];
+  "test_runner" -> "config" [label="6"];
   "test_runner" -> "diagnostics" [label="1"];
   "test_runner" -> "interpreter" [label="5"];
   "test_runner" -> "lexer" [label="2"];

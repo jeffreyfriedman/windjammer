@@ -475,3 +475,65 @@ fn git_dep_cache_reuse_checks_the_origin_url() {
     let err = resolve(&r.join("app")).expect_err("a bare repo of another origin must not be reused");
     assert!(err.contains("belongs to"), "{err}");
 }
+
+#[cfg(unix)]
+#[test]
+fn git_dep_cached_export_is_rechecked_for_escaping_links() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    setup(r);
+    let n = resolve(&r.join("app")).unwrap();
+    let src = r.join("app/.wj-cache/git-src");
+    let export = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", export.join("planted")).unwrap();
+    let err = resolve(&r.join("app")).expect_err("a link planted in a cached export must be refused");
+    assert!(err.contains("symlink") && err.contains("source tree"), "{err}");
+}
+
+#[test]
+fn git_dep_tag_object_sha_says_it_names_a_tag() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let url = setup(r);
+    git(&r.join("lib"), &["-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", "rel", "v1"]);
+    let tag = git(&r.join("lib"), &["rev-parse", "v1"]);
+    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\", rev = \"{tag}\" }}\n"));
+    let err = resolve(&r.join("app")).expect_err("a tag object is not a commit");
+    assert!(err.contains("names a tag, not a commit"), "{err}");
+}
+
+#[test]
+fn git_dep_clone_checks_received_objects() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let url = setup(r);
+    // a tree with two entries of the same name: git's own fsck calls it an error, so a checked transfer refuses it
+    let lib = r.join("lib");
+    let blob = git(&lib, &["hash-object", "-w", "src/lib.wj"]);
+    let raw: Vec<u8> = {
+        let mut v = Vec::new();
+        for _ in 0..2 {
+            v.extend_from_slice(b"100644 dup\0");
+            v.extend((0..20).map(|i| u8::from_str_radix(&blob[i * 2..i * 2 + 2], 16).unwrap()));
+        }
+        v
+    };
+    let f = r.join("badtree");
+    std::fs::write(&f, raw).unwrap();
+    let tree = git(&lib, &["hash-object", "-t", "tree", "--literally", "-w", f.to_str().unwrap()]);
+    let commit = git(&lib, &["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", &tree, "-m", "bad"]);
+    git(&lib, &["update-ref", "refs/heads/master", &commit]);
+    git(&lib, &["update-ref", "refs/heads/main", &commit]);
+    let _ = url;
+    let err = resolve(&r.join("app")).expect_err("a repository with a corrupt tree must be refused at clone");
+    assert!(err.contains("fsck") || err.contains("duplicate") || err.contains("failed"), "{err}");
+}
