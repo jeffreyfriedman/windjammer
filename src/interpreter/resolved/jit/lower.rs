@@ -75,10 +75,58 @@ pub(crate) struct Exit {
 /// definition that reaches the exit stored its value there (`shadow.rs`).
 pub(crate) struct CalleeExit {
     /// The callee's variables in scope (its parameters bound to variables, its lets, its `for` counters); a slot is
-    /// the callee frame's (`NO_SLOT` for a parameter or a hidden variable).
+    /// the callee frame's (`NO_SLOT` for a parameter or a hidden variable). The scopes of the callee only: a nested
+    /// inlined helper's or method's are not here (`nested`).
     pub(crate) spills: Vec<Spill>,
     /// The name of each of `spills` (a struct local's for its fields; a hidden variable's starts with `\0`).
     pub(crate) names: Vec<&'static str>,
+    /// The callee's part of the statement path: from the first statement list of its body to the statement that holds
+    /// the exit (the caller's part is `Exit::path`). Stops at the callee statement that contains a nested inlined
+    /// call, as `inline_body` lowers a helper without extending the path. Resuming (C2) consumes it.
+    #[allow(dead_code)]
+    pub(crate) path: Path,
+    /// One entry per parameter, in declaration order: how the callee's frame gets it back (`ParamEntry`).
+    pub(crate) params: Vec<ParamEntry>,
+    /// The variables of frames nested in the callee at the exit (an inlined helper's or method's), by buffer index
+    /// and name. Never in `spills`: the shadow check asserts it (mutant `inlpurepath`).
+    pub(crate) nested: Vec<(usize, &'static str)>,
+}
+
+/// How a parameter of an inlined step call is rebuilt in the callee's frame on resume.
+#[derive(Clone)]
+pub(crate) struct ParamEntry {
+    pub(crate) name: &'static str,
+    pub(crate) kind: ParamKind,
+    /// The variables that hold its value (a scalar's one, a mutated struct's fields in declaration order); none for a
+    /// handle (the walker's slot is the caller's).
+    pub(crate) cells: Vec<ParamCell>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ParamKind {
+    /// A scalar passed by value: a frame variable of the callee.
+    ByValue,
+    /// A scalar the callee mutates: a frame variable copied in and out (the caller's variable, `Arg::Place`).
+    Place,
+    /// A vector, map or struct handle the callee mutates.
+    MutHandle,
+    /// A handle the callee only reads.
+    ReadHandle,
+    /// A struct local the callee mutates, held as its fields.
+    MutStruct,
+}
+
+/// One value of a parameter: what the table would rebuild it from and as, and what it truly is (the shadow check
+/// compares them; the mutants `inlstructfield`, `inlwidth` and `inlf32as64` change the table's side).
+#[derive(Clone, Copy)]
+pub(crate) struct ParamCell {
+    /// The buffer index the table reads.
+    pub(crate) buf: usize,
+    /// The type the table rebuilds it as.
+    pub(crate) ty: Ty,
+    /// The variable that holds it and its type (what the exit's oracle writes).
+    pub(crate) own: usize,
+    pub(crate) real: Ty,
 }
 
 /// A struct local machine code keeps as one variable per field: written back as a struct value.
@@ -712,11 +760,13 @@ impl Lo<'_, '_> {
     /// Inside an inlined step call: the callee part of an exit (`CalleeExit`). `caller` are the caller's spills (a
     /// parameter bound to a caller variable or struct is the caller's, not stored twice).
     fn callee_exit(&self, caller: &[Spill]) -> Option<Box<CalleeExit>> {
-        self.inl.as_ref()?;
+        let inl = self.inl.as_ref()?;
         let top = self.frames.first().copied().unwrap_or(self.scopes.len());
+        // the callee's scopes end where a nested inlined frame's begin (mutant `inlpurepath` takes them all)
+        let end = if self.it.mutant("inlpurepath") { self.scopes.len() } else { self.frames.get(1).copied().unwrap_or(self.scopes.len()) };
         let theirs = |b: usize| caller.iter().any(|sp| sp.buf == b);
         let (mut spills, mut names) = (Vec::new(), Vec::new());
-        for scope in &self.scopes[top..] {
+        for scope in &self.scopes[top..end.max(top)] {
             for (name, bind) in scope {
                 match bind {
                     Bind::Var(id) if !theirs(*id) => {
@@ -739,7 +789,20 @@ impl Lo<'_, '_> {
                 }
             }
         }
-        Some(Box::new(CalleeExit { spills, names }))
+        // the frames nested in the callee: their variables are never the callee's
+        let mut nested = Vec::new();
+        if let Some(&n) = self.frames.get(1) {
+            for scope in &self.scopes[n.min(self.scopes.len())..] {
+                for (name, bind) in scope {
+                    match bind {
+                        Bind::Var(id) => nested.push((*id, *name)),
+                        Bind::Struct(sid) => nested.extend(self.struct_spill(*sid).fields.iter().map(|(_, b, _)| (*b, *name))),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some(Box::new(CalleeExit { spills, names, path: self.path[inl.path_len.min(self.path.len())..].to_vec(), params: inl.params.clone(), nested }))
     }
 
     fn new_exit(&mut self, planned: bool) -> usize {
