@@ -3,15 +3,22 @@
 //   wj run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- BASE [NEW]
 //
 // One binary: record it (Ir at 1x and 10x, steady time at 1x, 10x and 100x, switch off and on). Two: the same for
-// both, runs interleaved, and check NEW against the bars. BASE and NEW are absolute paths to release `wj` binaries.
-// Options after the binaries: `--kernels a,b` and `--sizes 1x,10x` limit the run.
+// both, runs interleaved, and check NEW against the bars of kernels-base.tsv. BASE and NEW are absolute paths to
+// release `wj` binaries. Options after the binaries: `--kernels a,b` and `--sizes 1x,10x` limit the run; `--time-only`
+// skips the Ir runs (it prints "# Ir skipped").
 //
-// Ir is not exactly repeatable, so each Ir cell (1x and 10x; 100x has none) takes the median of 3 runs per binary, and
-// recording also writes the cell's spread, (max - min) / median of those 3, in parts per million, in the last column
-// of kernels-base.tsv. The Ir bar of a cell is the larger of its usual bar and 1 + 3 x that spread. The time bar of a
-// cell (TIME_BAR, or the short-run rule) is widened the same way by its time spread: the largest distance from 1.0 of
-// the cell's ratio in 3 runs of the same binary against itself (`BASE BASE --time-only`), kept in its time_ns row.
-// `--compare OLD.tsv NEW.tsv` applies the same bars to two recordings, run nothing: the fixtures in red-runs.txt.
+// Ir is not exactly repeatable, so each Ir cell (1x and 10x; 100x has none) takes the median of 3 runs per binary. A
+// recording writes, in the last column of a row, the spread (max - min) / median of those 3 runs in parts per million
+// for an ir row, and 0 for a time_ns row (a time spread needs a second binary: the A/A runs below). The Ir bar of a cell
+// is the larger of its usual bar and 1 + 3 x its spread in kernels-base.tsv. The time bar is TIME_BAR, or 1 + 3 x the
+// cell's time spread when that is larger, and never over TIME_BAR_MAX; the time spread is the largest distance from 1.0
+// of the cell's ratio in 3 runs of one binary against itself (`BASE BASE`, the first complete, the others
+// `--time-only`). A time cell is the median of 3 runs per binary, of 7 for the WIDE_CELLS.
+//
+// kernels-base.tsv is not edited by hand: `--merge-spreads REC1 REC2 REC3 --aa AA1 AA2 AA3` prints it from three
+// recordings and three A/A outputs (committed in record/), and refuses to raise a committed spread without
+// `--allow-raise REASON`. `--compare OLD.tsv NEW.tsv` applies the bars to two recordings and runs nothing (the
+// fixtures in red-runs.txt); it ends the run on a row it cannot read.
 //
 // Method as in measure.wj: a primed cache, a fresh copy of the program for every run, run from a temp directory.
 // Exit 1: a cell is over its bar, a run fails, the output differs (between runs, binaries, or switch off and on), or
@@ -26,6 +33,14 @@ const KERNELS: string = "nbody,nbodyf32,ecsf32,vecpass,closures,fib30,hashmap,lo
 const SIZES: string = "1x,10x,100x"
 const IR_BAR_OFF: f64 = 1.005
 const TIME_BAR: f64 = 1.05
+// No time bar is wider than this. A cell whose spread would need a wider one is either measured with more samples
+// (WIDE_CELLS) or, when its recorded spread still needs more, the gate fails it: "spread over cap, re-record".
+const TIME_BAR_MAX: f64 = 1.15
+const WIDE_SAMPLES: int = 7
+const NARROW_SAMPLES: int = 3
+// The cells ("kernel switch size") whose time is the median of WIDE_SAMPLES runs per binary, in the gate, in a
+// recording and in the A/A runs that measure their spread: the cells whose spread over 3 samples needed a bar over the cap.
+const WIDE_CELLS: string = "nbody 0 10x,vecpass 0 10x,vecpass 1 1x,closures 0 1x,closures 1 1x,fib30 0 1x,fib30 1 1x,hashmap 0 1x,loop5m 0 10x,loop5m 1 1x,loop5m 1 10x,loop5m 1 100x,sieve 0 1x,sieve 1 1x,sieve 1 10x,structs 0 1x"
 const SHORT_NS: int = 100000000
 const SHORT_SLACK_NS: int = 5000000
 
@@ -39,11 +54,45 @@ fn ir_bar_on(kernel: string) -> f64 {
     }
 }
 
-// The time bar of a cell: TIME_BAR, or 1 + 3 x spread (parts per million) when that is larger. Its spread is the
-// largest distance from 1.0 of the cell's ratio in 3 runs of one binary against itself.
+// The time bar of a cell: TIME_BAR, or 1 + 3 x spread (parts per million) when that is larger, never over
+// TIME_BAR_MAX. Its spread is the largest distance from 1.0 of the cell's ratio in 3 runs of one binary against
+// itself (`spread_over_cap` says when 1 + 3 x spread would not fit under the cap).
 fn time_cell_bar(spread: int) -> f64 {
     let wide = 1.0 + 3.0 * (spread as f64) / 1000000.0
-    if wide > TIME_BAR { wide } else { TIME_BAR }
+    if wide > TIME_BAR_MAX {
+        TIME_BAR_MAX
+    } else if wide > TIME_BAR {
+        wide
+    } else {
+        TIME_BAR
+    }
+}
+
+fn spread_over_cap(spread: int) -> bool {
+    1.0 + 3.0 * (spread as f64) / 1000000.0 > TIME_BAR_MAX
+}
+
+// How many runs per binary a time cell takes the median of.
+fn time_samples(kernel: string, switch: string, size: string) -> int {
+    if strings.split(
+        WIDE_CELLS,
+        ",",
+    ).contains("${kernel} ${switch} ${size}") { WIDE_SAMPLES } else { NARROW_SAMPLES }
+}
+
+// The median of any odd number of values.
+fn median_of(values: Vec<int>) -> int {
+    let mut a: Vec<int> = Vec::new()
+    for v in values {
+        let mut at = a.len()
+        a.push(v)
+        while at > 0 && a[at - 1] > v {
+            a[at] = a[at - 1]
+            at -= 1
+        }
+        a[at] = v
+    }
+    a[a.len() / 2]
 }
 
 // The spread recorded for `key` ("kernel switch size metric") in `rows` (`ir_rows`), or -1.
@@ -236,14 +285,14 @@ fn report(
                     cell,
                     "\t",
                     " ",
-                ) + " ${metric}: ratio ${ratio:.3} is over the bar base + 5 ms and ${bar}")
+                ) + " ${metric}: ratio ${ratio:.3} is over the bar base + 5 ms and ${bar:.4}")
             }
         } else if ratio > bar {
             failures.push(strings.replace(
                 cell,
                 "\t",
                 " ",
-            ) + " ${metric}: ratio ${ratio:.3} is over the bar ${bar}")
+            ) + " ${metric}: ratio ${ratio:.3} is over the bar ${bar:.4}")
         }
     }
     if values.len() == 1 {
@@ -279,6 +328,9 @@ fn compare(old_path: string, new_path: string) {
                 report(key[0] + "\t" + key[1] + "\t" + key[2], key[3], values, bar, 0, failures)
             }
         }
+        if key[3] == "time_ns" && spread_over_cap(spread) {
+            failures.push("${c[0]}: spread over cap, re-record")
+        }
         if !found {
             failures.push("${c[0]}: not in ${new_path}")
         }
@@ -288,6 +340,168 @@ fn compare(old_path: string, new_path: string) {
     }
     if failures.len() > 0 {
         process::exit(1)
+    }
+}
+
+// The value of the row `key` in `rows` (`ir_rows`), column `col` (1 base, 2 spread), or "".
+fn row_field(rows: Vec<string>, key: string, col: int) -> string {
+    for row in rows {
+        let c = strings.split(row, "\t")
+        if c[0] == key {
+            return c[col]
+        }
+    }
+    ""
+}
+
+// How far a ratio is from 1.0.
+fn distance(ratio: f64) -> f64 {
+    if ratio > 1.0 { ratio - 1.0 } else { 1.0 - ratio }
+}
+
+// The ratios of `key` ("kernel switch size time_ns") in the A/A outputs `aa`, as the text of each file's rows.
+fn aa_distance(aa: Vec<string>, key: string, source: Vec<string>) -> int {
+    let mut worst = 0.0
+    let mut n = 0
+    for k in 0..aa.len() {
+        for line in strings.split_lines(aa[k]) {
+            let c = strings.split(line, "\t")
+            if !line.starts_with("#") && c.len() == 7 && c[0] + " " + c[1] + " " + c[2] + " " + c[3] == key {
+                let r = match c[6].parse::<f64>() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        die("${source[k]}: ${key}: ratio ${c[6]} is not a number")
+                        0.0
+                    },
+                }
+                if distance(r) > worst {
+                    worst = distance(r)
+                }
+                n += 1
+            }
+        }
+    }
+    if n != aa.len() {
+        die("${key}: found in ${n} of ${aa.len()} A/A outputs")
+    }
+    (worst * 1000000.0 + 0.5) as int
+}
+
+// The sha256 of each binary in an A/A output ("# <sha>  <path>" lines): the two must be the same file.
+fn check_same_binary(text: string, source: string) {
+    let mut shas: Vec<string> = Vec::new()
+    for line in strings.split_lines(text) {
+        if line.starts_with("# ") {
+            shas.push(strings.split_whitespace(line)[1])
+        }
+    }
+    if shas.len() != 2 || shas[0] != shas[1] {
+        die("${source}: not an A/A output (two lines `# <sha256>  <path>` of one binary)")
+    }
+}
+
+// `--merge-spreads REC1 REC2 REC3 --aa AA1 AA2 AA3 [--allow-raise REASON]`: print the new kernels-base.tsv.
+// RECn are three recordings (`kernels.wj -- BASE`); a cell's base is the median of its three values. An ir row's spread
+// is the larger of the spread of those three values and the worst spread inside a recording. A time_ns row's spread is
+// the largest distance from 1.0 of its ratio in AAn, three runs of one binary against itself (`BASE BASE`, the others
+// with `--time-only`). Rows and comments the recordings do not hold (the 100x Ir rows) come from the committed file.
+// A spread above the committed one needs `--allow-raise REASON`; a time spread over the cap is refused.
+fn merge_spreads(args: Vec<string>, from: int) {
+    let mut recs: Vec<string> = Vec::new()
+    let mut aas: Vec<string> = Vec::new()
+    let mut reason = ""
+    let mut mode = 0
+    let mut i = from
+    while i < args.len() {
+        if args[i] == "--aa" {
+            mode = 1
+        } else if args[i] == "--allow-raise" && i + 1 < args.len() {
+            reason = args[i + 1]
+            i += 1
+        } else if mode == 0 {
+            recs.push(args[i])
+        } else {
+            aas.push(args[i])
+        }
+        i += 1
+    }
+    if recs.len() != 3 || aas.len() != 3 {
+        die("usage: kernels.wj -- --merge-spreads REC1 REC2 REC3 --aa AA1 AA2 AA3 [--allow-raise REASON]")
+    }
+    let mut aatext: Vec<string> = Vec::new()
+    for a in aas {
+        let t = read(a)
+        check_same_binary(t, a)
+        aatext.push(t)
+    }
+    let mut tables: Vec<Vec<string>> = Vec::new()
+    for r in recs {
+        tables.push(ir_rows(read(r), r))
+    }
+    let path = "bench/interp/probes/kernels-base.tsv"
+    let old_text = read(path)
+    let old = ir_rows(old_text, path)
+    let mut out: Vec<string> = Vec::new()
+    let mut made: Vec<string> = Vec::new()
+    let mut raised: Vec<string> = Vec::new()
+    for row in tables[0] {
+        let key = strings.split(row, "\t")[0]
+        let mut base: Vec<int> = Vec::new()
+        let mut inrun = 0
+        for t in 0..3 {
+            let got = row_field(tables[t], key, 1)
+            if got == "" {
+                die("${recs[t]}: ${key} is missing")
+            }
+            base.push(must_int(got, "${recs[t]}: ${key}"))
+            let sp = must_int(row_field(tables[t], key, 2), "${recs[t]}: ${key} spread")
+            if sp > inrun {
+                inrun = sp
+            }
+        }
+        let c = strings.split(key, " ")
+        let mut spread = 0
+        if c[3] == "ir" {
+            spread = spread_ppm(base[0], base[1], base[2])
+            if inrun > spread {
+                spread = inrun
+            }
+        } else {
+            spread = aa_distance(aatext, key, aas)
+            if spread_over_cap(spread) {
+                die("${key}: spread ${spread} ppm needs a bar over ${TIME_BAR_MAX}: spread over cap, re-record (more samples or a longer run)")
+            }
+        }
+        let before = row_field(old, key, 2)
+        if before != "" && spread > must_int(before, "${path}: ${key} spread") {
+            raised.push("${key}: ${before} -> ${spread}")
+        }
+        made.push(key)
+        out.push(c[0] + "\t" + c[1] + "\t" + c[2] + "\t" + c[3] + "\t${median3(base[0], base[1], base[2])}\t${spread}")
+    }
+    if raised.len() > 0 && reason == "" {
+        for r in raised {
+            eprintln("RAISED ${r}")
+        }
+        die("a spread went up: pass --allow-raise REASON to commit it")
+    }
+    for line in strings.split_lines(old_text) {
+        if line.starts_with("#") {
+            println(line)
+        }
+    }
+    for r in raised {
+        println("# spread raised (--allow-raise ${reason}): ${r}")
+    }
+    println("kernel\tswitch\tsize\tmetric\tbase\tspread_ppm")
+    for line in out {
+        println(line)
+    }
+    for line in strings.split_lines(old_text) {
+        let c = strings.split(line, "\t")
+        if !line.starts_with("#") && c.len() == 6 && c[0] != "kernel" && !made.contains(c[0] + " " + c[1] + " " + c[2] + " " + c[3]) {
+            println(line)
+        }
     }
 }
 
@@ -305,6 +519,9 @@ fn main() {
         } else if args[i] == "--time-only" {
             time_only = true
             i += 1
+        } else if args[i] == "--merge-spreads" {
+            merge_spreads(args, i + 1)
+            return
         } else if args[i] == "--compare" && i + 2 < args.len() {
             compare(args[i + 1], args[i + 2])
             return
@@ -335,6 +552,9 @@ fn main() {
     for wj in bins {
         sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")
         println("# " + sh("sha256sum " + quote(wj)))
+    }
+    if time_only && bins.len() == 2 {
+        println("# Ir skipped (--time-only)")
     }
     let columns = if bins.len() == 2 { "base\tnew\tratio" } else { "base\tspread_ppm" }
     let committed = if bins.len() == 2 { ir_rows(
@@ -395,7 +615,8 @@ fn main() {
                     )
                 }
                 let mut samples: Vec<int> = Vec::new()
-                for rep in 0..3 {
+                let reps = time_samples(kernel, switch, size)
+                for rep in 0..reps {
                     for wj in bins {
                         let r = run_once(tmp, wj, program, name, switch, false)
                         samples.push(r.value)
@@ -405,13 +626,20 @@ fn main() {
                 let n = bins.len()
                 let mut times: Vec<int> = Vec::new()
                 for b in 0..n {
-                    times.push(median3(samples[b], samples[n + b], samples[2 * n + b]))
+                    let mut mine: Vec<int> = Vec::new()
+                    for rep in 0..reps {
+                        mine.push(samples[rep * n + b])
+                    }
+                    times.push(median_of(mine))
                 }
                 let mut tspread = 0
                 if n == 2 {
                     let known = committed_spread(committed, "${kernel} ${switch} ${size} time_ns")
                     if known >= 0 {
                         tspread = known
+                        if spread_over_cap(known) {
+                            failures.push("${kernel} ${switch} ${size} time_ns: spread over cap, re-record")
+                        }
                     } else {
                         failures.push(strings.replace(
                             cell,
