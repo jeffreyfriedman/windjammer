@@ -224,7 +224,7 @@ impl CoreSurface {
         self.inner.enumerable.get_or_init(|| {
             let mut table = BTreeMap::new();
             collect_entries(ENUMERABLE, "std/enumerable.wj", &mut table);
-            table.into_iter().flat_map(|(_, methods)| methods).collect()
+            table.into_values().flatten().collect()
         })
     }
 
@@ -642,6 +642,19 @@ fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
     }
 }
 
+/// Whether a surface type mentions one of its own type parameters (a single capital letter, or `Generic`).
+fn mentions_type_parameter(t: &Type) -> bool {
+    match t {
+        Type::Generic(_) => true,
+        Type::Custom(n) => n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase()),
+        Type::Reference(i) | Type::MutableReference(i) | Type::Vec(i) | Type::Option(i) | Type::Array(i, _) => mentions_type_parameter(i),
+        Type::Result(a, b) => mentions_type_parameter(a) || mentions_type_parameter(b),
+        Type::Tuple(v) => v.iter().any(mentions_type_parameter),
+        Type::Parameterized(_, v) => v.iter().any(mentions_type_parameter),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -817,18 +830,5 @@ mod tests {
     fn unknown_receivers_and_methods_have_no_signature() {
         assert!(method_signature(&Type::Custom("Grid".into()), "get", &[]).is_none());
         assert!(method_signature(&vec_of(Type::Int), "frobnicate", &[]).is_none());
-    }
-}
-
-/// Whether a surface type mentions one of its own type parameters (a single capital letter, or `Generic`).
-fn mentions_type_parameter(t: &Type) -> bool {
-    match t {
-        Type::Generic(_) => true,
-        Type::Custom(n) => n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase()),
-        Type::Reference(i) | Type::MutableReference(i) | Type::Vec(i) | Type::Option(i) | Type::Array(i, _) => mentions_type_parameter(i),
-        Type::Result(a, b) => mentions_type_parameter(a) || mentions_type_parameter(b),
-        Type::Tuple(v) => v.iter().any(mentions_type_parameter),
-        Type::Parameterized(_, v) => v.iter().any(mentions_type_parameter),
-        _ => false,
     }
 }

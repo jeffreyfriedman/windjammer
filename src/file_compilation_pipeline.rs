@@ -3,7 +3,7 @@
 //! Separated from `file_compiler` so `ModuleCompiler` and path resolution stay in one place.
 
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::CompilationTarget;
@@ -308,7 +308,7 @@ fn compile_file_impl(
     // Compile dependencies first (both use statements and mod declarations)
     for item in &program.items {
         // Handle use statements
-        if let parser::Item::Use { path, alias: _, .. } = item {
+        if let parser::Item::Use { path, .. } = item {
             let module_path = path.join("::");
 
             // Handle item imports: ./main::Args -> compile ./main, not ./main::Args

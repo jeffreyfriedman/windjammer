@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Mutate `struct_fields` in place: wrap one owned field per recursive SCC in `Box<_>`.
 pub fn apply_recursive_struct_boxing(struct_fields: &mut HashMap<String, HashMap<String, Type>>) {
-    if struct_fields.len() < 1 {
+    if struct_fields.is_empty() {
         return;
     }
 

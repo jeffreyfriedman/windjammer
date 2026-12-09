@@ -502,7 +502,8 @@ fn prune_stale_fingerprint_dirs(root: &Path, deletable: &dyn Fn(&Path, &Path) ->
     // `.fingerprint` itself is needed; remove only empty nested leftovers is risky.
     // Instead remove `incremental` entirely under debug when aggressive+low disk —
     // next build regenerates quickly relative to full clean.
-    for profile in ["debug"] {
+    {
+        let profile = "debug";
         let incr = root.join(profile).join("incremental");
         if incr.is_dir() && deletable(root, &incr) {
             let size = dir_size(&incr);
@@ -598,7 +599,7 @@ mod tests {
         evict::mark(tmp.path()).unwrap();
         let old = SystemTime::now() - Duration::from_secs(3 * 3600);
         let older = old - Duration::from_secs(3600);
-        let mut seed = |name: &str, mtime: SystemTime| {
+        let seed = |name: &str, mtime: SystemTime| {
             let hash = format!("{:016x}", name.len() as u64 * 0x1111);
             let p = tmp.path().join("release/deps").join(format!("lib{name}-{hash}.rlib"));
             fs::create_dir_all(p.parent().unwrap()).unwrap();
