@@ -103,6 +103,68 @@ The receiver is never marked: `ship.repair(10)` changes `ship` when `repair` cha
 changes `self` is still inferred from its body. When a method is called by its path, the receiver becomes the first
 argument and is marked like any other: `Ship::repair(edit ship, 10)`.
 
+## Functions and closures as values
+
+An `edit` parameter is part of a function's type. `fn fill(edit v: Vec<int>)` has the type `fn(edit Vec<int>)`, and a
+closure that changes its parameter says so the same way, `|edit w: Vec<int>| ..`. A call through the value marks the
+argument exactly as a direct call does:
+
+```wj,run
+fn fill(edit v: Vec<int>) {
+    v.push(7)
+}
+
+fn apply(f: fn(edit Vec<int>), edit v: Vec<int>) {
+    f(edit v)
+}
+
+fn main() {
+    let mut a: Vec<int> = []
+    apply(fill, edit a)
+    let g = |edit w: Vec<int>| w.push(9)
+    g(edit a)
+    println("${a.len()} ${a[0]} ${a[1]}") // expect: 2 7 9
+}
+```
+
+`g(a)` without the marker, or `g(edit a)` for a closure whose parameter is not `edit`, is `WJ0218`, as for a direct call.
+Handing such a function to a place whose type does not say `edit` (a `fn(Vec<int>)` formal, a field, a core method such
+as `for_each`) is `WJ0212`: the call through the value would change a copy, and the change would be lost.
+
+## One place, one name
+
+Inside a call, each `edit` parameter is the only name for its place. Two `edit` arguments of one call may not reach the
+same place, and neither may the receiver of a method and one of its `edit` arguments. Both are `WJ0219`:
+
+```wj
+struct Tank { level: int }
+
+impl Tank {
+    fn take_from(self, edit other: Tank) {
+        self.level += other.level
+        other.level = 0
+    }
+}
+
+fn main() {
+    let mut a = Tank { level: 3 }
+    let mut b = Tank { level: 4 }
+    a.take_from(edit b) // fine: two places
+    a.take_from(edit a) // WJ0219: the receiver and `edit a` are one place
+    println("${a.level} ${b.level}")
+}
+```
+
+Two fields of one value (`edit w.left, edit w.right`) and two literal elements (`edit v[0], edit v[1]`) are distinct
+places; `edit v[i], edit v[j]` is refused, since `i` and `j` may be equal.
+
+## No `&mut` in source
+
+A place is changed by naming it, so `&mut` is never written. `let r = &mut x` followed by `*r += 1` is `WJ0220`; write
+`x += 1`. `wj fix` makes that rewrite when the reference is never pointed elsewhere or declared again in its block, and
+leaves the rest (a pattern or a closure parameter that reuses the name, a field written by shorthand) to you. A struct
+field holds a value, never a reference to a local.
+
 ## The word `edit`
 
 `edit` is a contextual word. It is the marker only when it is followed, on the same line, by a name: in a parameter
@@ -118,8 +180,9 @@ a parameter named `edit`).
 | `f(&mut a)` | `f(edit a)` |
 | `fn f(mut x: T)` | `fn f(edit x: T)` to change the caller's variable, or `fn f(x: T)` with `let mut x = x` |
 | `p = &mut other` (a parameter) | `p = other` assigns the value |
+| `let r = &mut x` | name `x` itself (`WJ0220`) |
 | `fn f(edit self)` | `fn f(self)`: the receiver is never marked |
 | `fn f(edit x: int = 0)` | an `edit` parameter has no default |
 
-`wj check` reports the first four as `WJ0218` with the rewrite; the last two do not parse. Moving an existing project is described in
+`wj check` reports the first four as `WJ0218` and the fifth as `WJ0220`, with the rewrite; the last two do not parse. Moving an existing project is described in
 [the migration note](edit-migration.md).

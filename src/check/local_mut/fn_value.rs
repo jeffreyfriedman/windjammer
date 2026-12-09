@@ -3,7 +3,8 @@
 //! A direct call hands the function the caller's variable. A call through a value (a function held in a local, a
 //! field or a collection, or given to a parameter of a function type) hands over a value of its own, on every
 //! engine, so the caller would never see the change. The same is true of a closure's parameter: a change of it
-//! reaches the caller's variable only where a core method hands it over (`iter_mut().for_each`).
+//! reaches the caller's variable only where the closure declares it `edit` (`|edit v: T|`) or a loop hands the item
+//! over (`for x in mut v`).
 //!
 //! An `edit` parameter is in the function's type (design 2.4): a function that has one is a value only where the
 //! type it is given says `edit` at that place (`fn apply(f: fn(edit Vec<int>), ..)`), so the call through it says
@@ -316,7 +317,7 @@ fn span(ix: &SourceIndex<'_>, loc: &crate::check::locate::Locator<'_>, at: &Sour
     loc.word(at, word).or_else(|| at.as_ref().map(|l| ix.span_at(l.line, l.column, 1)))
 }
 
-const NOTE: &str = "changing a parameter changes the caller's variable (SPEC-OWN-004), and a call through a value has no variable of the caller to change";
+const NOTE: &str = "an `edit` parameter is the caller's variable (SPEC-OWN-004): a function value carries it only where its type says `edit` (`fn(edit T)`, `|edit v: T|`), and the call through it says `edit` too";
 
 fn function_diagnostic(function: &str, changed: &str, at: Span) -> Diagnostic {
     let what = if changed == "self" { "its receiver".to_string() } else { format!("its parameter `{changed}`") };

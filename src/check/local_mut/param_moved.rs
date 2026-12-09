@@ -299,14 +299,14 @@ fn diagnostic(name: &str, function: &str, u: &Use, declared: Option<Span>, fix: 
     };
     let mut d = Diagnostic::error(CODE, format!("parameter `{name}` is changed and {how}")).at(at);
     if let Some(s) = declared {
-        d = d.with_secondary(s.with_label("declared without `mut`: a change is the caller's"));
+        d = d.with_secondary(s.with_label("declared `edit`: a change is the caller's"));
     }
     if let Some(span) = loc.word(left_at, name) {
         d = d.with_secondary(span.with_label("its value leaves the function here"));
     }
     d = d
         .with_help(format!("work on a local copy: make `let mut {name} = {name}` the first statement of `{function}`; the caller's variable then stays as it was"))
-        .with_note("changing a parameter changes the caller's variable (SPEC-OWN-004), so its value cannot also be taken away; `wj fix` adds the local copy");
+        .with_note("an `edit` parameter is the caller's variable (SPEC-OWN-004), so its value cannot also be taken away; `wj fix` adds the local copy, and the parameter then needs no `edit`");
     Some(match fix {
         Some(f) => d.with_fix(f),
         None => d,
