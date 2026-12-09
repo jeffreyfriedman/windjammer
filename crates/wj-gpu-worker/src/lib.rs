@@ -8,7 +8,8 @@
 //!
 //! - `kir`: the kernel IR, its validator and its reference semantics.
 //! - `proto`: the job and result files.
-//! - `spool`: descriptor-relative file and FIFO primitives.
+//! - `spool`: descriptor-relative file and FIFO primitives (unix); `spool_portable`: the same API on `std` files and
+//!   share modes (Windows).
 //! - `worker`: the `serve` loop and the `Device` trait.
 //! - `device`: the `Device` trait a worker serves with (and its plain types).
 //! - `lower`: a kernel lowered to WGSL with the exactness guards, and its launch packing.
@@ -28,11 +29,23 @@ pub mod lower;
 pub mod probe;
 pub mod proto;
 
-#[cfg(unix)]
-pub mod client;
-#[cfg(unix)]
-pub mod home;
+pub mod spool_common;
+
+// The spool has two implementations of one API: descriptors, FIFOs and `flock` on unix, `std` files and share modes on
+// Windows (`spool_portable`). The portable one is also compiled (not used) on unix, so its unit tests run on every
+// development machine.
 #[cfg(unix)]
 pub mod spool;
+#[cfg(windows)]
+#[path = "spool_portable.rs"]
+pub mod spool;
 #[cfg(unix)]
+#[allow(dead_code)]
+mod spool_portable;
+
+#[cfg(any(unix, windows))]
+pub mod client;
+#[cfg(any(unix, windows))]
+pub mod home;
+#[cfg(any(unix, windows))]
 pub mod worker;

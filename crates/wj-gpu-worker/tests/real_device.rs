@@ -15,10 +15,19 @@ use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Kernel, Op, Uni,
 /// The test harness's device: the hardware adapter, else (the test-only feature `software-adapter-for-tests`, which
 /// this crate's test targets always enable) a software one: lavapipe on Linux, WARP on Windows. macOS has none.
 fn open_device() -> Result<GpuDevice, String> {
+    // `WJ_GPU_REQUIRE_DEVICE=1` (`verify-gpu-real-device.sh --require-gpu`): hardware only, and a missing adapter fails
+    if require_device() {
+        return GpuDevice::open();
+    }
     #[cfg(feature = "software-adapter-for-tests")]
     return GpuDevice::open_allowing_software();
     #[cfg(not(feature = "software-adapter-for-tests"))]
     GpuDevice::open()
+}
+
+/// Is a hardware device required (a skip is then a failure)?
+fn require_device() -> bool {
+    std::env::var_os("WJ_GPU_REQUIRE_DEVICE").is_some_and(|v| v == "1")
 }
 
 fn open(test: &str) -> Option<GpuDevice> {
@@ -28,6 +37,7 @@ fn open(test: &str) -> Option<GpuDevice> {
             Some(d)
         }
         Err(e) => {
+            assert!(!require_device(), "{test}: WJ_GPU_REQUIRE_DEVICE=1 but there is no hardware GPU adapter ({e}): nothing was proved on a device");
             println!("SKIPPED: {test}: no GPU adapter ({e})");
             None
         }
@@ -211,7 +221,6 @@ fn edge_values_are_exact_or_flagged() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn the_worker_serves_the_real_device_end_to_end() {
     use wj_gpu_worker::client;
@@ -246,7 +255,6 @@ fn the_worker_serves_the_real_device_end_to_end() {
 }
 
 /// A fresh directory under the system temp dir (no dev-dependency).
-#[cfg(unix)]
 fn tempfile_dir() -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let p = std::env::temp_dir().join(format!("wj-gpu-real-{}-{nanos}", std::process::id()));
@@ -267,6 +275,7 @@ fn the_production_open_never_returns_a_software_adapter() {
         }
         Err(e) => assert!(!e.is_empty()),
     }
+    assert!(!require_device(), "WJ_GPU_REQUIRE_DEVICE=1 but there is no hardware GPU adapter: nothing was proved on a device");
     let Ok(sw) = GpuDevice::open_allowing_software() else {
         println!("SKIPPED: the_production_open_never_returns_a_software_adapter: no adapter of any kind on this machine");
         return;
@@ -275,7 +284,6 @@ fn the_production_open_never_returns_a_software_adapter() {
     assert!(sw.is_software());
     let err = GpuDevice::open().err().expect("open() must refuse");
     assert!(err.contains("refusing software adapter"), "{err}");
-    #[cfg(unix)]
     {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker"));
         cmd.arg("serve");
@@ -299,7 +307,6 @@ fn without_a_device_serve_refuses_and_adapters_picks_none() {
     }
     let exe = env!("CARGO_BIN_EXE_wj-gpu-worker");
     // `serve` refuses any DYLD_* variable (cargo sets DYLD_FALLBACK_LIBRARY_PATH on macOS): start it without them.
-    #[cfg(unix)]
     {
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("serve");

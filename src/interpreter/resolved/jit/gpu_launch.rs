@@ -63,7 +63,7 @@ pub(crate) enum Conn {
     Untried,
     /// No worker route for the rest of the run.
     Off,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Up(Box<wj_gpu_worker::client::Client>),
 }
 
@@ -314,7 +314,7 @@ fn slot_of(refs: &[(&'static str, usize)], name: &str) -> Option<usize> {
 
 /// Send the kernel; the written vectors' new lanes, or `None` (the CPU runs the loop).
 fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         use wj_gpu_worker::proto::{Job, Reply};
         let width = k.width;
@@ -341,7 +341,7 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (it, site, g, k);
         None
@@ -349,7 +349,7 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
 }
 
 /// The run's client, connecting on first use (one `[gpu]` line when there is no worker).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
     if matches!(it.gpu, Conn::Untried) {
         let root = it.gpu_spool.clone().or_else(wj_gpu_worker::client::default_root);

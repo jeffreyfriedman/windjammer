@@ -1,9 +1,6 @@
 //! The worker and its client end to end on a temporary spool, with the fake device (design `interp-gpu-worker.md`
 //! §3.3 gates S1-S3, C1, F1, F2, N1 and §5 P2). Each security control has a test that fails when the control is
 //! removed; `scripts/verify-gpu-worker-mutations.sh` removes each in turn and checks the test turns red.
-#![cfg(unix)]
-
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use wj_gpu_worker::caps::Caps;
@@ -14,6 +11,25 @@ use wj_gpu_worker::proto::{self, Code, Job, Reply};
 use wj_gpu_worker::worker::{Admitted, Handle, Stopped};
 
 const BOTH: Admitted = Admitted { f32: true, f64: true };
+
+/// A symlink to a file, or `false` when this account may not make one (Windows without developer mode or admin).
+fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link).is_ok();
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(target, link).is_ok();
+}
+
+/// A link to a directory: a symlink, or on Windows (where symlinks need a privilege) a junction, which needs none.
+fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(target, link).is_err() {
+        let st = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().unwrap();
+        assert!(st.status.success(), "mklink /J: {}", String::from_utf8_lossy(&st.stdout));
+    }
+}
 
 fn spool(tag: &str) -> PathBuf {
     let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
@@ -132,7 +148,7 @@ fn a_spool_path_through_a_symlink_is_refused() {
     let root = spool("link");
     let real = root.join("real");
     std::fs::create_dir_all(&real).unwrap();
-    symlink(&real, root.join("alias")).unwrap();
+    link_dir(&real, &root.join("alias"));
     let mut dev = FakeDevice::new(BOTH, Fault::None);
     let stop = std::sync::atomic::AtomicBool::new(false);
     assert!(wj_gpu_worker::worker::serve_with(&root.join("alias"), &mut dev, &Caps::default(), &stop).is_err());
@@ -159,7 +175,11 @@ fn s1_symlinked_and_hardlinked_job_files_are_never_read() {
     let _w = start(&root, Fault::None, BOTH, Caps::default());
     let secret = root.join("secret.job.bytes");
     std::fs::write(&secret, proto::encode_job(&saxpy(Width::F32, 4))).unwrap();
-    assert!(!plant(&root, "evil-1.job", |p| symlink(&secret, p).unwrap()), "a symlinked job was answered");
+    // a symlinked job (where this account can make one: Windows needs a privilege for it)
+    let mut linked = false;
+    let answered = plant(&root, "evil-1.job", |p| linked = link_file(&secret, p));
+    assert!(!answered, "a symlinked job was answered");
+    assert!(linked || cfg!(windows), "no symlink could be made");
     assert!(!plant(&root, "evil-2.job", |p| std::fs::hard_link(&secret, p).unwrap()), "a hardlinked job was answered");
     assert!(secret.exists(), "the link target is untouched");
     // a plain file of the same bytes is served (the test can tell an answer from none)
@@ -171,18 +191,31 @@ fn s1_symlinked_and_hardlinked_job_files_are_never_read() {
 /// refused and skipped; the worker carries on and answers the next good job.
 #[test]
 fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
-    use std::os::unix::fs::PermissionsExt;
     let root = spool("f3");
     let w = start(&root, Fault::None, BOTH, Caps::default());
     let bytes = proto::encode_job(&saxpy(Width::F32, 4));
     let inq = root.join("in");
     // names sort before `good-9.job`, so each is met first
+    // an entry that cannot be opened: mode 000 (unix), or held open by another process with no sharing (Windows)
     std::fs::write(inq.join("bad1-1.job"), &bytes).unwrap();
-    std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(inq.join("bad1-1.job")).unwrap()
+    };
     // a socket (binding one is refused inside some sandboxes: then this entry is simply absent) and a FIFO
+    #[cfg(unix)]
     let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).ok();
-    let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
+    #[cfg(unix)]
+    {
+        let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
+    }
     std::fs::create_dir(inq.join("bad3-1.job")).unwrap();
     // a good job whose result name is a directory in out/
     std::fs::create_dir(root.join("out").join("bad4-1.res")).unwrap();
@@ -224,6 +257,7 @@ fn f4_a_timeout_under_the_workers_own_cap_counts() {
     assert!(matches!(w.stop(), Ok(Stopped::DeviceFailed)));
 }
 
+#[cfg(unix)]
 #[test]
 fn s2_swapping_out_for_a_symlink_after_start_redirects_nothing() {
     let root = spool("s2");
@@ -231,7 +265,7 @@ fn s2_swapping_out_for_a_symlink_after_start_redirects_nothing() {
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::fs::rename(root.join("out"), root.join("out.old")).unwrap();
-    symlink(&elsewhere, root.join("out")).unwrap();
+    link_dir(&elsewhere, &root.join("out"));
     let bytes = proto::encode_job(&saxpy(Width::F32, 4));
     std::fs::write(root.join("in").join("swap-1.job"), &bytes).unwrap();
     let d = wj_gpu_worker::spool::open_dir(&root).unwrap();
@@ -247,6 +281,22 @@ fn s2_swapping_out_for_a_symlink_after_start_redirects_nothing() {
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing was written through the swapped link");
 }
 
+/// S2 on Windows: the worker holds `out/` open without delete sharing, so it cannot be renamed away and replaced by a
+/// link at all; a result lands in the directory opened at start and nothing is written anywhere else.
+#[cfg(windows)]
+#[test]
+fn s2_a_directory_the_worker_holds_cannot_be_swapped_after_start() {
+    let root = spool("s2");
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    assert!(std::fs::rename(root.join("out"), root.join("out.old")).is_err(), "out/ was moved while the worker held it");
+    let bytes = proto::encode_job(&saxpy(Width::F32, 4));
+    assert!(plant(&root, "swap-1.job", |p| std::fs::write(p, &bytes).unwrap()), "the result went to the directory opened at start");
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing was written elsewhere");
+}
+
+#[cfg(unix)]
 #[test]
 fn s3_a_client_bell_that_is_not_a_fifo_is_not_written() {
     let root = spool("s3");
@@ -257,6 +307,21 @@ fn s3_a_client_bell_that_is_not_a_fifo_is_not_written() {
     assert!(plant(&root, "victim-1.job", |p| std::fs::write(p, &bytes).unwrap()));
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(std::fs::metadata(&fake_bell).unwrap().len(), 0, "the worker wrote into a regular file posing as a bell");
+}
+
+/// S3 on Windows (a bell is a small regular file there): a file nobody has open is no bell, and the worker never
+/// writes into it.
+#[cfg(windows)]
+#[test]
+fn s3_a_bell_nobody_listens_on_is_not_written() {
+    let root = spool("s3");
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let fake_bell = root.join("ring").join("victim.bell");
+    std::fs::write(&fake_bell, b"").unwrap();
+    let bytes = proto::encode_job(&saxpy(Width::F32, 4));
+    assert!(plant(&root, "victim-1.job", |p| std::fs::write(p, &bytes).unwrap()));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(std::fs::metadata(&fake_bell).unwrap().len(), 0, "the worker wrote into a file nobody listens on");
 }
 
 fn reply_of(root: &Path, name: &str, bytes: &[u8], w: Width, n: u32) -> Reply {

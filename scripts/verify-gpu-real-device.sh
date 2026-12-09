@@ -9,8 +9,12 @@
 # Each job runs under a hard timeout (WJ_GPU_JOB_TIMEOUT seconds, default 900; builds WJ_GPU_BUILD_TIMEOUT, default
 # 3600), so a driver reset (TDR) or a hung launch ends that job, not the run. Exit 0 only when every job passed and a
 # device was picked; 2 when no device at all was found (nothing was proved on a device); 1 otherwise.
+# The mutation job has its own timeout, WJ_GPU_MUTATION_TIMEOUT (default: mutants x WJ_GPU_MUTANT_SECS, 600, + 600).
 # `--no-mutations` skips step 3 (a quick run; the result then says so).
-# `--require-gpu` makes any "SKIPPED: ... no GPU adapter" line a failure (CI on Linux and Windows uses it).
+# `--require-gpu` makes any "SKIPPED: ... no GPU adapter" line a failure (CI on Linux and Windows uses it), and sets
+# WJ_GPU_REQUIRE_DEVICE=1 so the tests themselves fail, on a hardware adapter only (a software adapter is not a device
+# proof), with the route proof (`gpu_worker_route`) and the launch mutants run with `gpu-real`. WJ_GPU_FEATURES (set here)
+# carries those root features to scripts/verify-gpu-launch-mutations.sh.
 # The test builds always carry the test-only feature `software-adapter-for-tests` (no flag): a hardware adapter is
 # used when there is one, else a software one (lavapipe on Linux, WARP on Windows; macOS has no software Metal, so a
 # Mac without a GPU device prints `SKIPPED: no GPU adapter` and exits 2). The run says which adapter ran, e.g.
@@ -41,10 +45,14 @@ here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$here" || exit 1
 JOB_T=${WJ_GPU_JOB_TIMEOUT:-900}
 BUILD_T=${WJ_GPU_BUILD_TIMEOUT:-3600}
+# The mutation job rebuilds and runs the route tests once per mutant: its bound scales with the mutant count (the
+# per-mutant seconds are printed by the script; measure, then set WJ_GPU_MUTANT_SECS). Default 600 s per mutant.
+n_mutants=$(grep -c '^mutate ' scripts/verify-gpu-launch-mutations.sh 2>/dev/null || echo 9)
+MUT_T=${WJ_GPU_MUTATION_TIMEOUT:-$(( n_mutants * ${WJ_GPU_MUTANT_SECS:-600} + 600 ))}
 # logs: $WJ_GPU_LOGS if set (created), else a fresh temp directory
 if [ $selftest = yes ]; then logs=${TMPDIR:-/tmp}
 elif [ -n "${WJ_GPU_LOGS:-}" ]; then logs=$WJ_GPU_LOGS; mkdir -p "$logs" || exit 1; else logs=$(mktemp -d 2>/dev/null || mktemp -d -t wjgpu) || exit 1; fi
-echo "verify-gpu-real-device: repo $here; logs $logs; job timeout ${JOB_T}s, build timeout ${BUILD_T}s"
+echo "verify-gpu-real-device: repo $here; logs $logs; job timeout ${JOB_T}s, build timeout ${BUILD_T}s, mutation timeout ${MUT_T}s"
 echo "os: $(uname -s 2>/dev/null) $(uname -r 2>/dev/null); commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 results=()
@@ -127,6 +135,11 @@ if [ $noncompliant = yes ]; then
     feat_root="$feat_root,gpu-noncompliant-for-tests"
     echo "NONCOMPLIANT DRIVER (e.g. dzn): validation only (--allow-noncompliant-adapter)"
 fi
+# What the launch mutation script and the tests read: the root crate's features (gpu-real is in both sets), and whether a
+# missing hardware adapter is a failure (`--require-gpu`: the tests then fail instead of printing SKIPPED).
+WJ_GPU_FEATURES=$feat_root
+export WJ_GPU_FEATURES
+if [ $require = yes ]; then WJ_GPU_REQUIRE_DEVICE=1; export WJ_GPU_REQUIRE_DEVICE; else unset WJ_GPU_REQUIRE_DEVICE; fi
 # The release configuration (no test feature) refuses software adapters: build it, check it, keep nothing of it.
 job "build worker (release cfg)" "$BUILD_T" cargo build -p wj-gpu-worker --features wgpu --bin wj-gpu-worker
 tdir=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
@@ -172,7 +185,9 @@ job "route through the device" "$JOB_T" cargo test --features "$feat_root" --tes
 job "gpu_offload_a0" "$JOB_T" cargo test --features "$feat_root" --test all -- gpu_offload_a0
 job "gpu_launch (lib)" "$JOB_T" cargo test --lib gpu_launch
 if [ $mutations = yes ]; then
-    job "launch mutations" "$BUILD_T" sh scripts/verify-gpu-launch-mutations.sh
+    job "launch mutations" "$MUT_T" sh scripts/verify-gpu-launch-mutations.sh
+    # per-mutant outcome and seconds, so the timeout bound comes from measurement
+    sed -n 's/^\(killed\|SURVIVED\|NOT APPLIED\|survivors\)/    mutant: \1/p' "$logs/launch_mutations.log"
 else
     results+=("$(printf '%-34s %-20s' 'launch mutations' 'NOT RUN (--no-mutations)')")
 fi

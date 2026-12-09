@@ -15,15 +15,35 @@ mutate() {
         echo "NOT APPLIED  $file  $expr"
         mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
     fi
-    if cargo test -q -p wj-gpu-worker "$@" >/dev/null 2>&1; then r=passed; else r=failed; fi
+    t0=$(date +%s)
+    # in the background and waited for, so that a TERM reaches the trap at once, not after the build ends
+    cargo test -q -p wj-gpu-worker "$@" >/dev/null 2>&1 &
+    cpid=$!
+    if wait "$cpid"; then r=passed; else r=failed; fi
+    cpid=
+    el="[$(( $(date +%s) - t0 )) s]"
     case "$want/$r" in
-        kill/failed) echo "killed       $file  $expr  ($*)" ;;
-        spare/passed) echo "spared (ok)  $file  $expr  ($*)" ;;
+        kill/failed) echo "killed       $file  $expr  ($*)  $el" ;;
+        spare/passed) echo "spared (ok)  $file  $expr  ($*)  $el" ;;
         *) echo "UNEXPECTED   $want $r  $file  $expr  ($*)"; survivors=$((survivors + 1)) ;;
     esac
     mv "$file.mutbak" "$file"
 }
-trap 'for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+# Safety: never leave a mutated tree behind. A leftover .mutbak means an earlier run died mid-mutation: refuse to start.
+for f in $C/src/*.mutbak; do
+    if [ -e "$f" ]; then echo "refusing to start: $f exists (an earlier run was killed mid-mutation; compare it with git, then restore it)" >&2; exit 2; fi
+done
+# $before: the working-tree diff of the mutated directory at the start, so the end check holds on a dirty tree too
+before=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
+cpid=
+start=$(date +%s)
+restore() {
+    [ -n "$cpid" ] && kill "$cpid" 2>/dev/null
+    for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
+}
+# restore, then EXIT: a signal must end the script (a trap that only restores lets it go on to apply the next mutant)
+trap 'restore' EXIT
+trap 'restore; trap - EXIT; exit 130' INT TERM
 # S1: a job file reached through a second link is read
 mutate kill $C/src/spool.rs 's/ \|\| st\.st_nlink != 0//' --test worker s1_
 # S1 (defence in depth, expected to be spared by the link check): open job files following symlinks
@@ -32,6 +52,10 @@ mutate spare $C/src/spool.rs 's/libc::O_RDONLY \| libc::O_NOFOLLOW \| libc::O_NO
 mutate kill $C/src/worker.rs 's/spool::write_file\(&sp\.out, &res,/spool::write_file(&spool::open_dir(\&root.join(OUT))?, \&res,/' --test worker s2_
 # S3: a client bell that is a regular file is written
 mutate kill $C/src/spool.rs 's/    if !is\(&stat\(&fd\)\?, libc::S_IFIFO\) \{\n        return Err/    if false {\n        return Err/' --test worker s3_
+# The portable spool (Windows; its unit tests run on every OS): a job file reached through a second link is read, and a job
+# over the size cap is read
+mutate kill $C/src/spool_portable.rs 's/ \|\| sys::links\(&f\)\.map_or\(true, \|n\| n != 1\)//' --lib hard_linked
+mutate kill $C/src/spool_portable.rs 's/if md\.len\(\) > max \{\n                return Err\(Refused::TooBig\)/if false {\n                return Err(Refused::TooBig)/' --lib hard_linked
 # C1: a cap admits one past its limit
 mutate kill $C/src/kir.rs 's/if k\.ops\.len\(\) > caps\.max_ops/if k.ops.len() > caps.max_ops + 1/' --lib caps_fail_closed_at_the_limit
 mutate kill $C/src/worker.rs 's/\*count > caps\.max_inflight_per_client/*count > caps.max_inflight_per_client + 1/' --test worker c1_one_client
@@ -51,5 +75,10 @@ mutate kill $C/src/worker.rs 's/if spool::write_file\(&sp\.out, &res, &proto::en
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => true,/' --test worker f4_client_caused
 # F4: a timeout under the worker's own cap is not counted
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
-echo "survivors: $survivors"
+echo "survivors: $survivors; total $(( $(date +%s) - start )) s"
+# the tree must be as it was before the run
+after=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
+if [ "$before" != "$after" ] || ls $C/src/*.mutbak >/dev/null 2>&1; then
+    echo "FAIL: the tree under $C/src differs from its state at the start" >&2; exit 3
+fi
 [ "$survivors" -eq 0 ]

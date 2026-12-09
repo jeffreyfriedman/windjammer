@@ -1,12 +1,22 @@
 //! The user's home directory from the password database (never `$HOME`, §3.2), and whether this process runs under
 //! the macOS sandbox (§1.2: a hint that skips a local device probe known to fail; the device open stays the authority).
 
-use std::ffi::CStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-/// This user's home directory (`getpwuid_r`).
+/// This user's home directory. Windows: the user's profile directory as `std` reports it (the system's own profile
+/// answer, not a variable this crate reads), absolute only.
+#[cfg(windows)]
 pub fn home_dir() -> Option<PathBuf> {
+    #[allow(deprecated)]
+    let p = std::env::home_dir()?;
+    p.is_absolute().then_some(p)
+}
+
+/// This user's home directory (`getpwuid_r`).
+#[cfg(unix)]
+pub fn home_dir() -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
     // SAFETY: an all-zero `passwd` is a valid out-parameter; `buf` outlives the call and the read of `pw_dir`.
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut out: *mut libc::passwd = std::ptr::null_mut();

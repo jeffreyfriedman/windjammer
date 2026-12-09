@@ -46,7 +46,7 @@ fn dyld_set() -> bool {
     std::env::vars_os().any(|(k, _)| k.to_string_lossy().starts_with("DYLD_"))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn serve() -> ExitCode {
     let Some(root) = wj_gpu_worker::client::default_root() else {
         eprintln!("wj-gpu-worker: no home directory for this user");
@@ -55,7 +55,7 @@ fn serve() -> ExitCode {
     serve_at(&root)
 }
 
-#[cfg(all(unix, feature = "wgpu"))]
+#[cfg(all(any(unix, windows), feature = "wgpu"))]
 fn serve_at(root: &std::path::Path) -> ExitCode {
     use wj_gpu_worker::device::Device;
     let mut dev = match wj_gpu_worker::gpu::GpuDevice::open() {
@@ -88,7 +88,7 @@ fn serve_at(root: &std::path::Path) -> ExitCode {
     }
 }
 
-#[cfg(all(unix, not(feature = "wgpu")))]
+#[cfg(all(any(unix, windows), not(feature = "wgpu")))]
 fn serve_at(root: &std::path::Path) -> ExitCode {
     eprintln!("wj-gpu-worker: this build has no GPU device backend (build with `--features wgpu`); nothing is served at {}", root.display());
     ExitCode::from(3)
@@ -156,7 +156,7 @@ fn adapters(_software: bool) -> ExitCode {
     ExitCode::from(3)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn status() -> ExitCode {
     let Some(root) = wj_gpu_worker::client::default_root() else { return ExitCode::from(5) };
     let dir = match wj_gpu_worker::spool::open_dir(&root) {
@@ -180,13 +180,13 @@ fn status() -> ExitCode {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn serve() -> ExitCode {
-    eprintln!("wj-gpu-worker: the spool transport is unix-only in this version");
+    eprintln!("wj-gpu-worker: this platform has no spool transport");
     ExitCode::from(3)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn status() -> ExitCode {
     ExitCode::from(1)
 }

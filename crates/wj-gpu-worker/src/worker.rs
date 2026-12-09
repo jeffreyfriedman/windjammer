@@ -58,7 +58,7 @@ pub enum Stopped {
 
 /// Open the spool at `root` (absolute and canonical: no component a symlink, §3.2), creating what is missing.
 fn open(root: &Path) -> io::Result<Option<Spool>> {
-    if !root.is_absolute() || std::fs::canonicalize(root)? != root {
+    if !root.is_absolute() || !spool::is_canonical(root)? {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "the spool path must be absolute and canonical"));
     }
     let dir = spool::open_dir(root)?;

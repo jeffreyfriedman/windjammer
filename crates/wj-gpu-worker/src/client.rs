@@ -182,5 +182,11 @@ impl Drop for Client {
 /// database (never from the environment). `None`: no home directory.
 pub fn default_root() -> Option<PathBuf> {
     let home = crate::home::home_dir()?;
-    Some(if cfg!(target_os = "macos") { home.join("Library/Caches/windjammer/gpu-worker") } else { home.join(".cache/windjammer/gpu-worker") })
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library/Caches/windjammer/gpu-worker")
+    } else if cfg!(windows) {
+        home.join("AppData/Local/windjammer/gpu-worker")
+    } else {
+        home.join(".cache/windjammer/gpu-worker")
+    })
 }

@@ -78,7 +78,7 @@ fn cmd_doctor(json: bool, expect_head: bool, strict: bool, pin: bool) -> Result<
 
 /// The GPU worker's state for `wj doctor` (design `interp-gpu-worker.md` §6): its device key and admitted widths,
 /// read from the spool's status without connecting.
-#[cfg(all(feature = "jit", unix))]
+#[cfg(all(feature = "jit", any(unix, windows)))]
 fn gpu_worker_line() -> Option<String> {
     use wj_gpu_worker::client::{default_root, peek_status, Absent};
     let root = windjammer::toolchain::env::get("WJ_GPU_SPOOL").filter(|s| !s.is_empty()).map(std::path::PathBuf::from).or_else(default_root)?;
@@ -90,7 +90,7 @@ fn gpu_worker_line() -> Option<String> {
     })
 }
 
-#[cfg(not(all(feature = "jit", unix)))]
+#[cfg(not(all(feature = "jit", any(unix, windows))))]
 fn gpu_worker_line() -> Option<String> {
     None
 }
