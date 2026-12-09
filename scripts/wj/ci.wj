@@ -8,7 +8,7 @@
 //   ci.sh fetch ID            download the run by head sha, judge it (G2, G3), write ~/.wj-ci/results/ID/result.json
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p7 (real execute.sh, needs WJ_CI_REWRITE)
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy.
@@ -856,8 +856,9 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     // the global lock is held by a publish (phase2-push), a legacy whole-run build, or, for seconds, by another lane's swap. A swap is
     // not a reason to refuse: this lane builds in its own directory under its own lock and queues for its own swap.
     let lock = cfg.scratch + "/windjammer.ci-lock"
-    if run("test -e " + quote(lock) + " && ! grep -q ' swap ' " + quote(lock + "/owner") + " 2>/dev/null").status == 0 {
-        say("submit: the mirror lock " + lock + " is held by execute.sh (a publish or a whole-run rebuild is running). If no execute.sh runs, clear a stale lock: rm -rf " + lock + " " + cfg.scratch + "/windjammer.git.build")
+    // A swap owner counts only while its owner file is under ~10 minutes old (a real swap takes seconds): an older one is a swap that died.
+    if run("test -e " + quote(lock) + " && ! { grep -q ' swap ' " + quote(lock + "/owner") + " 2>/dev/null && test -n \"$(find " + quote(lock + "/owner") + " -mmin -10 2>/dev/null)\"; }").status == 0 {
+        say("submit: the mirror lock " + lock + " is held by execute.sh (a publish, a whole-run rebuild, or a swap that died more than 10 minutes ago). If no execute.sh runs, clear a stale lock: rm -rf " + lock + " " + cfg.scratch + "/windjammer.git.build; a lane's own leftovers: rm -rf " + cfg.scratch + "/windjammer.{ci-lock,git.build,verify.build}.ci-lane-N")
         return 14
     }
     if cfg.rewrite == "" || run("test -f " + quote(cfg.rewrite + "/execute.sh")).status != 0 {
@@ -1565,6 +1566,8 @@ struct LaneWorld {
     w: World,
     hr: string,
     sc: string,
+    m1: string,
+    m2: string,
 }
 
 fn lane_world(real: Cfg, tag: string, mode: string) -> LaneWorld {
@@ -1572,13 +1575,17 @@ fn lane_world(real: Cfg, tag: string, mode: string) -> LaneWorld {
     let hr = w.dir + "/hr"
     let sc = w.dir + "/histscrub"
     run("mkdir -p " + quote(sc) + " && cp -R " + quote(real.rewrite) + " " + quote(hr) + " && printf 'windjammer|%s|" + mode + "|main\\n' " + quote(w.src) + " > " + quote(hr + "/repos.conf"))
-    LaneWorld { w: w, hr: hr, sc: sc }
+    // the private markers planted in the lane job commits come from a private file shipped with the history-rewrite directory (never from this repo)
+    let mk = run("grep -v '^#' " + quote(hr + "/selftest-markers.txt") + " 2>/dev/null")
+    let lines = strings.split_lines(strings.trim(mk.out))
+    let have = mk.status == 0 && lines.len() >= 2
+    LaneWorld { w: w, hr: hr, sc: sc, m1: if have { lines[0] } else { "" }, m2: if have { lines[1] } else { "" } }
 }
 
 // a local branch ci/lane-N whose job commit plants a private marker (a project name and an absolute path) in a new file
 fn lane_branch(lw: LaneWorld, n: int) {
     let id = "ci/lane-" + n.to_string()
-    run("cd " + quote(lw.w.src) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git checkout -q -b " + id + " && printf 'lane " + n.to_string() + " DownstreamApp /home/user/x\\n' > lane" + n.to_string() + ".md && git add -A && git commit -q -m 'job spec' && git checkout -q work")
+    run("cd " + quote(lw.w.src) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git checkout -q -b " + id + " && printf 'lane " + n.to_string() + " %s %s\\n' " + quote(lw.m1) + " " + quote(lw.m2) + " > lane" + n.to_string() + ".md && git add -A && git commit -q -m 'job spec' && git checkout -q work")
 }
 
 fn lane_cmd(lw: LaneWorld, lane: string, extra: string, log: string) -> string {
@@ -1591,7 +1598,7 @@ fn mirror_has(lw: LaneWorld, ref: string) -> int {
 
 // private marker occurrences anywhere in the approved mirror's history (trees, messages): must be 0
 fn mirror_marker_count(lw: LaneWorld) -> int {
-    run("git -C " + quote(lw.sc + "/windjammer.git") + " log --all -p 2>/dev/null | grep -ci 'downstreamapp\\|/home/user'").out.trim().parse::<int>().unwrap_or(-1)
+    run("git -C " + quote(lw.sc + "/windjammer.git") + " log --all -p 2>/dev/null | grep -ciF -e " + quote(lw.m1) + " -e " + quote(lw.m2)).out.trim().parse::<int>().unwrap_or(-1)
 }
 
 fn no_leftovers(lw: LaneWorld) -> int {
@@ -1617,6 +1624,11 @@ fn lane_case(real: Cfg, name: string) -> bool {
     }
     let lw = lane_world(real, name, "public")
     let w = lw.w
+    if lw.m1 == "" {
+        say("SKIP " + name + "  no selftest-markers.txt in " + real.rewrite + " (the private marker file of history-rewrite/)")
+        drop_world(w)
+        return true
+    }
     if name == "p1" {
         lane_branch(lw, 1)
         lane_branch(lw, 2)
@@ -1647,7 +1659,7 @@ fn lane_case(real: Cfg, name: string) -> bool {
         run("rm -f " + quote(hold) + "; n=0; while [ ! -e " + quote(w.dir + "/rc1") + " ] && [ $n -lt 600 ]; do sleep 0.5; n=$((n+1)); done")
         let rc1 = out_of("cat " + quote(w.dir + "/rc1")).parse::<int>().unwrap_or(99)
         let a = show("p2", "both builds exit 0", 0, rc1 + rc2, strings.trim(run("tail -3 " + quote(w.dir + "/l1.log")).out))
-        let b = show("p2", "the sibling lane-2 swapped in first (its own source clone also holds lane-1) while the lane-1 build, cloned before lane-2 existed, was held", 11, before, "")
+        let b = show("p2", "the sibling lane-2 swapped in first while the lane-1 build, cloned before lane-2 existed, was held; the mirror holds only lane-2 (a sibling the mirror lacks is not published by another lane's swap)", 1, before, "")
         let c = show("p2", "the older lane-1 build swapped in AFTER and the mirror still has lane-2 (carried over) and lane-1", 2, mirror_has(lw, "refs/heads/ci/lane-1") + mirror_has(lw, "refs/heads/ci/lane-2"), strings.trim(run("grep kept " + quote(w.dir + "/l1.log")).out))
         let d = show("p2", "no private marker in the mirror", 0, mirror_marker_count(lw), "")
         let e = show("p2", "the commit-map still maps lane-2's job commit", 1, run("grep -c \"^$(git -C " + quote(w.src) + " rev-parse ci/lane-2) \" " + quote(lw.sc + "/backup-pre-rewrite/windjammer.filter-repo-maps/commit-map")).out.trim().parse::<int>().unwrap_or(0), "")
@@ -1683,7 +1695,44 @@ fn lane_case(real: Cfg, name: string) -> bool {
         run("mkdir -p " + quote(w3.cfg.scratch + "/windjammer.ci-lock") + " && echo 'pid 1 phase2-push 2026-12-09T00:00:00Z' > " + quote(w3.cfg.scratch + "/windjammer.ci-lock/owner"))
         let e = show("p3", "submit refuses (14) while the global lock is a publish", 14, submit_in(w3), "")
         drop_world(w3)
-        return g == 0 && a && a2 && b && b2 && b3 && c && d && e
+        let w4 = make_world(real, "p3f", "", "suite:linux:2", 2, Vec::new())
+        run("mkdir -p " + quote(w4.cfg.scratch + "/windjammer.ci-lock") + " && echo 'pid 1 swap 2026-12-09T00:00:00Z' > " + quote(w4.cfg.scratch + "/windjammer.ci-lock/owner") + " && touch -t 202001010000 " + quote(w4.cfg.scratch + "/windjammer.ci-lock/owner"))
+        let f = show("p3", "submit refuses (14) when a 'swap' owner file is older than 10 minutes (a swap that died), with the per-lane hint", 14, submit_in(w4), "")
+        drop_world(w4)
+        return g == 0 && a && a2 && b && b2 && b3 && c && d && e && f
+    }
+    if name == "p6" || name == "p7" {
+        // lane-1 parks after its verify holding a STALE copy of lane-2; lane-2 gets a new job commit and swaps in first; lane-1 then swaps.
+        // p6: the mirror's lane-2 survives the lane-1 swap (the approved mirror is authoritative for sibling refs), and a sibling the
+        //     mirror lacks is dropped. p7: no ref the swap placed is newer than the verify file (gate G1a for the sibling lane).
+        lane_branch(lw, 1)
+        lane_branch(lw, 2)
+        let hold = w.dir + "/hold"
+        run("touch " + quote(hold))
+        run("( " + lane_cmd(lw, "ci/lane-1", "LANE_TEST_HOLD=" + quote(hold), "l1.log") + "; echo $? > " + quote(w.dir + "/rc1") + " ) > /dev/null 2>&1 &")
+        run("n=0; while [ ! -e " + quote(hold + ".reached") + " ] && [ $n -lt 900 ]; do sleep 0.2; n=$((n+1)); done")
+        run("cd " + quote(w.src) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q ci/lane-2 && echo new > job2.md && git add -A && git commit -q -m 'job spec 2 new' && git checkout -q work")
+        let rc2 = run(lane_cmd(lw, "ci/lane-2", "", "l2.log")).status
+        run("rm -f " + quote(hold) + "; n=0; while [ ! -e " + quote(w.dir + "/rc1") + " ] && [ $n -lt 900 ]; do sleep 0.5; n=$((n+1)); done")
+        let rc1 = out_of("cat " + quote(w.dir + "/rc1")).parse::<int>().unwrap_or(99)
+        let subj = out_of("git -C " + quote(lw.sc + "/windjammer.git") + " log -1 --format=%s refs/heads/ci/lane-2")
+        if name == "p7" {
+            let newer = run("find " + quote(lw.sc + "/windjammer.git/refs") + " " + quote(lw.sc + "/windjammer.git/packed-refs") + " -type f -newer " + quote(lw.sc + "/windjammer.verify") + " | wc -l").out.trim().parse::<int>().unwrap_or(-1)
+            let a = show("p7", "both builds exit 0 (lane-2 carried over at the lane-1 swap)", 0, rc1 + rc2, strings.trim(run("tail -2 " + quote(w.dir + "/l1.log")).out))
+            let b = show("p7", "no ref file in the approved mirror is newer than the verify file (G1a will not refuse the carried-over lane)", 0, newer, "")
+            drop_world(w)
+            return a && b
+        }
+        let a = show("p6", "both builds exit 0", 0, rc1 + rc2, strings.trim(run("tail -2 " + quote(w.dir + "/l1.log")).out))
+        let b = show("p6", "the lane-1 swap kept the mirror's lane-2 at its NEW job commit, not the stale copy in its own build", 1, if subj == "job spec 2 new" { 1 } else { 0 }, "lane-2 is '" + subj + "'")
+        let c = show("p6", "lane-1 itself is in the mirror", 1, mirror_has(lw, "refs/heads/ci/lane-1"), "")
+        let d = show("p6", "no private marker in the mirror", 0, mirror_marker_count(lw), "")
+        // drop: a fresh scratch dir has no approved mirror, so a sibling lane ref in the source must not reach it
+        run("rm -rf " + quote(lw.sc) + " && mkdir -p " + quote(lw.sc))
+        let rc3 = run(lane_cmd(lw, "ci/lane-1", "", "l3.log")).status
+        let e = show("p6", "a sibling lane ref the approved mirror lacks is dropped from the build (not published by this lane's swap)", 0, rc3 + mirror_has(lw, "refs/heads/ci/lane-2"), strings.trim(run("grep dropped " + quote(w.dir + "/l3.log")).out))
+        drop_world(w)
+        return a && b && c && d && e
     }
     // p4: a lane build whose rewrite scrubbed nothing is not CLEAN: exit 1, the previous mirror survives, lane lock + build dir are gone, the global lock was never taken
     lane_branch(lw, 1)
@@ -1703,7 +1752,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
-    if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" {
+    if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" {
         return lane_case(real, name)
     }
     if name == "b0" {
@@ -1889,7 +1938,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
