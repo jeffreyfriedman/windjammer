@@ -6,9 +6,11 @@
 // both, runs interleaved, and check NEW against the bars. BASE and NEW are absolute paths to release `wj` binaries.
 // Options after the binaries: `--kernels a,b` and `--sizes 1x,10x` limit the run.
 //
-// Ir at 1x is not exactly repeatable, so each 1x cell takes the median of 3 runs per binary, and recording also writes
-// the cell's spread, (max - min) / median of those 3, in parts per million, in the last column of kernels-base.tsv.
-// The 1x Ir bar of a cell is the larger of its usual bar and 1 + 3 x that spread. Larger sizes keep their usual bars.
+// Ir is not exactly repeatable, so each Ir cell (1x and 10x; 100x has none) takes the median of 3 runs per binary, and
+// recording also writes the cell's spread, (max - min) / median of those 3, in parts per million, in the last column
+// of kernels-base.tsv. The Ir bar of a cell is the larger of its usual bar and 1 + 3 x that spread. The time bar of a
+// cell (TIME_BAR, or the short-run rule) is widened the same way by its time spread: the largest distance from 1.0 of
+// the cell's ratio in 3 runs of the same binary against itself (`BASE BASE --time-only`), kept in its time_ns row.
 // `--compare OLD.tsv NEW.tsv` applies the same bars to two recordings, run nothing: the fixtures in red-runs.txt.
 //
 // Method as in measure.wj: a primed cache, a fresh copy of the program for every run, run from a temp directory.
@@ -37,11 +39,29 @@ fn ir_bar_on(kernel: string) -> f64 {
     }
 }
 
-// The Ir bar of a cell: the usual one, or at 1x 1 + 3 x spread (parts per million) when that is larger.
+// The time bar of a cell: TIME_BAR, or 1 + 3 x spread (parts per million) when that is larger. Its spread is the
+// largest distance from 1.0 of the cell's ratio in 3 runs of one binary against itself.
+fn time_cell_bar(spread: int) -> f64 {
+    let wide = 1.0 + 3.0 * (spread as f64) / 1000000.0
+    if wide > TIME_BAR { wide } else { TIME_BAR }
+}
+
+// The spread recorded for `key` ("kernel switch size metric") in `rows` (`ir_rows`), or -1.
+fn committed_spread(rows: Vec<string>, key: string) -> int {
+    for row in rows {
+        let c = strings.split(row, "\t")
+        if c[0] == key {
+            return c[2].parse::<int>() ?? 0
+        }
+    }
+    -1
+}
+
+// The Ir bar of a cell: the usual one, or 1 + 3 x spread (parts per million) when that is larger.
 fn ir_cell_bar(kernel: string, switch: string, size: string, spread: int) -> f64 {
     let usual = if switch == "0" { IR_BAR_OFF } else { ir_bar_on(kernel) }
     let wide = 1.0 + 3.0 * (spread as f64) / 1000000.0
-    if size == "1x" && wide > usual { wide } else { usual }
+    if wide > usual { wide } else { usual }
 }
 
 fn die(message: string) {
@@ -122,13 +142,13 @@ fn spread_ppm(a: int, b: int, c: int) -> int {
     ((hi - lo) as f64 * 1000000.0 / (mid as f64)) as int
 }
 
-// The `ir` rows of a recording as "kernel switch size" -> (base, spread), one per line "key\tbase\tspread".
+// The `ir` and `time_ns` rows of a recording, one per line "kernel switch size metric\tbase\tspread".
 fn ir_rows(text: string) -> Vec<string> {
     let mut rows: Vec<string> = Vec::new()
     for line in strings.split_lines(text) {
         let c = strings.split(line, "\t")
-        if !line.starts_with("#") && c.len() >= 6 && c[3] == "ir" {
-            rows.push(c[0] + " " + c[1] + " " + c[2] + "\t" + c[4] + "\t" + c[c.len() - 1])
+        if !line.starts_with("#") && c.len() >= 6 && (c[3] == "ir" || c[3] == "time_ns") {
+            rows.push(c[0] + " " + c[1] + " " + c[2] + " " + c[3] + "\t" + c[4] + "\t" + c[c.len() - 1])
         }
     }
     rows
@@ -176,12 +196,12 @@ fn report(
         let ratio = (values[1] as f64) / (values[0] as f64)
         row = row + "\t${ratio:.3}"
         if metric == "time_ns" && values[0] < SHORT_NS {
-            if values[1] > values[0] + SHORT_SLACK_NS {
+            if values[1] > values[0] + SHORT_SLACK_NS && ratio > bar {
                 failures.push(strings.replace(
                     cell,
                     "\t",
                     " ",
-                ) + " ${metric}: ratio ${ratio:.3} is over the bar base + 5 ms")
+                ) + " ${metric}: ratio ${ratio:.3} is over the bar base + 5 ms and ${bar}")
             }
         } else if ratio > bar {
             failures.push(strings.replace(
@@ -212,14 +232,13 @@ fn compare(old_path: string, new_path: string) {
             if d[0] == c[0] {
                 found = true
                 let values = [c[1].parse::<int>() ?? 0, d[1].parse::<int>() ?? 0]
-                report(
-                    key[0] + "\t" + key[1] + "\t" + key[2],
-                    "ir",
-                    values,
-                    ir_cell_bar(key[0], key[1], key[2], spread),
-                    0,
-                    failures,
-                )
+                let bar = if key[3] == "ir" { ir_cell_bar(
+                    key[0],
+                    key[1],
+                    key[2],
+                    spread,
+                ) } else { time_cell_bar(spread) }
+                report(key[0] + "\t" + key[1] + "\t" + key[2], key[3], values, bar, 0, failures)
             }
         }
         if !found {
@@ -239,11 +258,15 @@ fn main() {
     let mut bins: Vec<string> = Vec::new()
     let mut kernels = KERNELS
     let mut sizes = SIZES
+    let mut time_only = false
     let mut i = 1
     while i < args.len() {
         if args[i] == "--kernels" && i + 1 < args.len() {
             kernels = args[i + 1]
             i += 2
+        } else if args[i] == "--time-only" {
+            time_only = true
+            i += 1
         } else if args[i] == "--compare" && i + 2 < args.len() {
             compare(args[i + 1], args[i + 2])
             return
@@ -258,7 +281,7 @@ fn main() {
         }
     }
     if bins.len() < 1 || bins.len() > 2 {
-        die("usage: kernels.wj -- BASE [NEW] [--kernels a,b] [--sizes 1x,10x]")
+        die("usage: kernels.wj -- BASE [NEW] [--kernels a,b] [--sizes 1x,10x] [--time-only]")
     }
     for wj in bins {
         let version = sh(quote(wj) + " --version")
@@ -292,11 +315,10 @@ fn main() {
                 let program = "${scaling}/gen/${size}/${name}"
                 let cell = "${kernel}\t${switch}\t${size}"
                 let mut outputs: Vec<string> = Vec::new()
-                if size != "100x" {
-                    let reps = if size == "1x" { 3 } else { 1 }
+                if size != "100x" && !time_only {
                     let n = bins.len()
                     let mut runs: Vec<int> = Vec::new()
-                    for rep in 0..reps {
+                    for rep in 0..3 {
                         for wj in bins {
                             let r = run_once(tmp, wj, program, name, switch, true)
                             runs.push(r.value)
@@ -305,25 +327,16 @@ fn main() {
                     }
                     let mut ir: Vec<int> = Vec::new()
                     for b in 0..n {
-                        ir.push(if reps == 3 { median3(
-                            runs[b],
-                            runs[n + b],
-                            runs[2 * n + b],
-                        ) } else { runs[b] })
+                        ir.push(median3(runs[b], runs[n + b], runs[2 * n + b]))
                     }
                     let mut spread = 0
-                    if reps == 3 && n == 1 {
+                    if n == 1 {
                         spread = spread_ppm(runs[0], runs[1], runs[2])
-                    } else if reps == 3 {
-                        let mut known = false
-                        for row in committed {
-                            let c = strings.split(row, "\t")
-                            if c[0] == "${kernel} ${switch} ${size}" {
-                                spread = c[2].parse::<int>() ?? 0
-                                known = true
-                            }
-                        }
-                        if !known {
+                    } else {
+                        let known = committed_spread(committed, "${kernel} ${switch} ${size} ir")
+                        if known >= 0 {
+                            spread = known
+                        } else {
                             failures.push(strings.replace(
                                 cell,
                                 "\t",
@@ -353,7 +366,20 @@ fn main() {
                 for b in 0..n {
                     times.push(median3(samples[b], samples[n + b], samples[2 * n + b]))
                 }
-                report(cell, "time_ns", times, TIME_BAR, 0, failures)
+                let mut tspread = 0
+                if n == 2 {
+                    let known = committed_spread(committed, "${kernel} ${switch} ${size} time_ns")
+                    if known >= 0 {
+                        tspread = known
+                    } else {
+                        failures.push(strings.replace(
+                            cell,
+                            "\t",
+                            " ",
+                        ) + ": no time spread in kernels-base.tsv")
+                    }
+                }
+                report(cell, "time_ns", times, time_cell_bar(tspread), tspread, failures)
                 if size == "10x" {
                     time10 = times[n - 1]
                 }

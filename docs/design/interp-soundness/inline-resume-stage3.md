@@ -210,10 +210,15 @@ for that kernel.
 `wj run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- <parent wj> <new wj>`, from the repository
 root, runs these cells, fails on one over its bar and prints the flag.
 The cells measured at C0's base are in `bench/interp/probes/kernels-base.tsv`.
-Ir at 1x is not exactly repeatable (three recordings of the same build differ by up to 0.8%). So a 1x Ir cell is the
-median of 3 runs per binary, and its bar is the larger of the one below and 1 + 3 x its spread, the spread being
-recorded in the `spread_ppm` column of that file from three recordings; 10x and 100x keep the bars below. Why the 1x
-count varies is not yet known (open item).
+Ir is not exactly repeatable (three recordings of the same build differ by up to 0.8% at 1x and 0.6% at 10x). So an Ir
+cell (1x and 10x; 100x has none) is the median of 3 runs per binary, and its bar is the larger of the one in the table
+below and 1 + 3 x its spread, the spread being the `spread_ppm` column of that file, measured over three recordings. A
+time cell has a spread too: the largest distance from 1.0 of the cell's ratio in three runs of the base build against
+itself (`kernels.wj -- <wj> <wj>`, then twice with `--time-only`), kept in the `time_ns` rows. Its bar is the larger of
+5% and 1 + 3 x that spread, and a cell under 100 ms fails only when it is over both that bar and base + 5 ms. A full run
+now takes 3 Ir runs per binary and cell at 1x and 10x instead of one (see the report for the measured wall time).
+Open items: why the 1x and 10x Ir counts vary is not yet known; some time bars are over 15% (they need a longer run, not
+a looser bar), listed in the report of the commit that recorded them.
 
 | kernel | Ir, switch off | time, switch off | Ir, switch on | time, switch on |
 |---|---|---|---|---|
