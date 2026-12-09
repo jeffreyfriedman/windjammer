@@ -16,7 +16,7 @@
 
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 /// Diagnostic code of an un-waited task.
 pub const CODE: &str = "WJ0190";
@@ -71,7 +71,7 @@ impl UnwaitedTask {
 /// Every un-waited task of `program`, in source order.
 pub fn check(program: &Program<'_>) -> Vec<UnwaitedTask> {
     let mut cx = Cx {
-        task_fns: HashSet::new(),
+        task_fns: BTreeSet::new(),
         scope_depth: 0,
         out: Vec::new(),
     };
@@ -108,7 +108,7 @@ fn defines_task_type(items: &[Item<'_>]) -> bool {
     })
 }
 
-fn collect_task_fns(items: &[Item<'_>], out: &mut HashSet<String>) {
+fn collect_task_fns(items: &[Item<'_>], out: &mut BTreeSet<String>) {
     for item in items {
         match item {
             Item::Function { decl, .. } if decl.return_type.as_ref().is_some_and(is_task_type) => {
@@ -125,7 +125,7 @@ fn pos(loc: &SourceLocation) -> (usize, usize) {
 }
 
 struct Cx {
-    task_fns: HashSet<String>,
+    task_fns: BTreeSet<String>,
     scope_depth: usize,
     out: Vec<UnwaitedTask>,
 }

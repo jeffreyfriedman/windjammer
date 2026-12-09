@@ -1,6 +1,6 @@
 //! Function signature storage and lookup for ownership inference.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::parser::Type;
@@ -153,7 +153,7 @@ pub struct SignatureRegistry {
     trait_impl_method_keys: HashSet<String>,
     /// Keys two impls of one type define with different formals (`Mul<f32>` and `Mul<V>`); not in the snapshot.
     overloads: identity::Overloads,
-    impl_method_traits: HashMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
+    impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
     /// Types declared by dependencies, with whether their crate derives `Serialize` for them.
     dependency_type_serde: std::collections::BTreeMap<String, bool>,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
@@ -238,7 +238,7 @@ impl SignatureRegistry {
             method_index: HashMap::new(),
             trait_method_keys: TraitKeySet::default(),
             trait_impl_method_keys: HashSet::new(),
-            impl_method_traits: HashMap::new(),
+            impl_method_traits: BTreeMap::new(),
             overloads: Default::default(),
             dependency_type_serde: std::collections::BTreeMap::new(),
             inherent_method_keys: HashSet::new(),
