@@ -7,7 +7,9 @@
 // Options after the binaries: `--kernels a,b` and `--sizes 1x,10x` limit the run.
 //
 // Method as in measure.wj: a primed cache, a fresh copy of the program for every run, run from a temp directory.
-// Exit 1: a cell is over its bar, a run fails, or the output differs. A superlinear kernel is only flagged.
+// Exit 1: a cell is over its bar, a run fails, the output differs (between runs, binaries, or switch off and on), or
+// a kernel has no `work` in sizes.toml. A superlinear kernel is only flagged. Each binary must be a clean release
+// build.
 use std::env
 use std::fs
 use std::process
@@ -176,6 +178,12 @@ fn main() {
     if bins.len() < 1 || bins.len() > 2 {
         die("usage: kernels.wj -- BASE [NEW] [--kernels a,b] [--sizes 1x,10x]")
     }
+    for wj in bins {
+        let version = sh(quote(wj) + " --version")
+        if !version.contains(", clean, ") || !version.contains(", release, ") {
+            die("not a clean release build: ${version}")
+        }
+    }
     let root = sh("pwd")
     let scaling = root + "/bench/interp/scaling"
     let toml = read(scaling + "/sizes.toml")
@@ -190,9 +198,12 @@ fn main() {
 
     let mut failures: Vec<string> = Vec::new()
     for kernel in strings.split(kernels, ",") {
+        // the switch-off output of each size, to compare with switch on
+        let mut off: Vec<string> = Vec::new()
         for switch in strings.split("0,1", ",") {
             let mut time10 = 0
             let mut time100 = 0
+            let mut at = 0
             for size in strings.split(sizes, ",") {
                 let name = "${kernel}.wj"
                 let program = "${scaling}/gen/${size}/${name}"
@@ -238,11 +249,21 @@ fn main() {
                         break
                     }
                 }
+                if switch == "0" {
+                    off.push(outputs[0])
+                } else if outputs[0] != off[at] {
+                    failures.push("${kernel} ${size}: output differs between switch off and on")
+                }
+                at += 1
             }
             if time10 > 0 && time100 > 0 {
-                let r = work_of(toml, kernel, "100x") / work_of(toml, kernel, "10x")
+                let work10 = work_of(toml, kernel, "10x")
+                let work100 = work_of(toml, kernel, "100x")
+                let r = work100 / work10
                 let grown = (time100 as f64) / (time10 as f64)
-                if grown > 1.2 * r {
+                if work10 <= 0.0 || work100 <= 0.0 {
+                    failures.push("${kernel}: no work for 10x or 100x in sizes.toml")
+                } else if grown > 1.2 * r {
                     eprintln("FLAG ${kernel} switch=${switch}: time grew ${grown:.2}x from 10x to 100x for ${r:.2}x the work; take its 100x Ir")
                 }
             }
