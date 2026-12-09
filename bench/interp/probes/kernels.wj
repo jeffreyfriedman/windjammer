@@ -266,7 +266,10 @@ fn compare(old_path: string, new_path: string) {
             let d = strings.split(other, "\t")
             if d[0] == c[0] {
                 found = true
-                let values = [must_int(c[1], "base of ${c[0]}"), must_int(d[1], "new value of ${c[0]}")]
+                let values = [
+                    must_int(c[1], "base of ${c[0]}"),
+                    must_int(d[1], "new value of ${c[0]}"),
+                ]
                 let bar = if key[3] == "ir" { ir_cell_bar(
                     key[0],
                     key[1],
@@ -334,7 +337,10 @@ fn main() {
         println("# " + sh("sha256sum " + quote(wj)))
     }
     let columns = if bins.len() == 2 { "base\tnew\tratio" } else { "base\tspread_ppm" }
-    let committed = if bins.len() == 2 { ir_rows(read(root + "/bench/interp/probes/kernels-base.tsv"), "kernels-base.tsv") } else { Vec::new() }
+    let committed = if bins.len() == 2 { ir_rows(
+        read(root + "/bench/interp/probes/kernels-base.tsv"),
+        "kernels-base.tsv",
+    ) } else { Vec::new() }
     println("kernel\tswitch\tsize\tmetric\t" + columns)
 
     let mut failures: Vec<string> = Vec::new()
