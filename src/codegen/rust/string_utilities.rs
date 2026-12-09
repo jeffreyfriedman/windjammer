@@ -505,7 +505,7 @@ pub fn callee_borrows_string_param(
 ///
 /// - `"lit".to_string()` → `"lit"` (literal is already `&str`)
 /// - other `….to_string()` / `….to_owned()` → `&….to_string()` (borrow for `Pattern`)
-/// Peel a leading `&` from char literals (`&'.'` → `'.'`).
+///   Peel a leading `&` from char literals (`&'.'` → `'.'`).
 ///
 /// P3.402: `str::split('.')` must emit bare `'.'` (Pattern by value). Call-site
 /// Borrow may still prefix `&` when Pattern formal lookup misses.

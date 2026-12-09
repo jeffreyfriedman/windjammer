@@ -114,7 +114,7 @@ impl<'ast> CodeGenerator<'ast> {
                 continue;
             };
             if let Some(alias_name) = alias {
-                if self.module_alias_map.get(alias_name).is_none() {
+                if !self.module_alias_map.contains_key(alias_name) {
                     if let Some(last) = path.last() {
                         self.module_alias_map
                             .insert(alias_name.clone(), last.clone());

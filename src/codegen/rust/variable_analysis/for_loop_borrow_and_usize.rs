@@ -712,8 +712,8 @@ impl<'ast> CodeGenerator<'ast> {
     fn assign_rhs_forces_usize_accumulator(&self, value: &Expression) -> bool {
         match value {
             Expression::Binary {
-                op, left, right, ..
-            } if matches!(op, BinaryOp::Add | BinaryOp::Sub) => {
+                op: BinaryOp::Add | BinaryOp::Sub, left, right, ..
+            } => {
                 self.assign_rhs_forces_usize_accumulator(left)
                     || self.assign_rhs_forces_usize_accumulator(right)
             }

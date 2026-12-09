@@ -337,8 +337,8 @@ impl<'ast> Analyzer<'ast> {
     ) -> bool {
         match expr {
             Expression::Binary {
-                left, right, op, ..
-            } if matches!(op, crate::parser::BinaryOp::Add) => {
+                left, right, op: crate::parser::BinaryOp::Add, ..
+            } => {
                 let readonly_append = (self.expr_is_bare_param(param_name, left)
                     && Self::expr_is_empty_string_literal(right))
                     || (self.expr_is_bare_param(param_name, right)
@@ -398,8 +398,8 @@ impl<'ast> Analyzer<'ast> {
     fn expr_uses_param_bare_in_string_concat(&self, param_name: &str, expr: &Expression) -> bool {
         match expr {
             Expression::Binary {
-                left, right, op, ..
-            } if matches!(op, crate::parser::BinaryOp::Add) => {
+                left, right, op: crate::parser::BinaryOp::Add, ..
+            } => {
                 self.expr_is_bare_param(param_name, left)
                     || self.expr_is_bare_param(param_name, right)
             }
@@ -440,8 +440,8 @@ impl<'ast> Analyzer<'ast> {
     fn expr_uses_param_in_string_concat(&self, param_name: &str, expr: &Expression) -> bool {
         match expr {
             Expression::Binary {
-                left, right, op, ..
-            } if matches!(op, crate::parser::BinaryOp::Add) => {
+                left, right, op: crate::parser::BinaryOp::Add, ..
+            } => {
                 self.expr_contains_bare_param(param_name, left)
                     || self.expr_contains_bare_param(param_name, right)
             }

@@ -6147,7 +6147,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Associated/`Self::` helpers that only return a WJ `string` param may emit `&str`
     /// + `.to_string()` so constructors can reuse the binding without clone.
-    /// Free-function identity returns stay owned (`extract_path(p)` move, not `&p`).
+    ///   Free-function identity returns stay owned (`extract_path(p)` move, not `&p`).
     pub(in crate::codegen::rust) fn associated_text_identity_return_may_borrow(
         &self,
         func: &FunctionDecl<'ast>,
@@ -11895,13 +11895,7 @@ impl<'ast> CodeGenerator<'ast> {
         for i in 0..len {
             let stub = sig.param_ownership[i];
             let analyzed = reg.param_ownership[i];
-            let upgrade = match (stub, analyzed) {
-                (OwnershipMode::Owned, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed) => {
-                    true
-                }
-                (OwnershipMode::Borrowed, OwnershipMode::MutBorrowed) => true,
-                _ => false,
-            };
+            let upgrade = matches!((stub, analyzed), (OwnershipMode::Owned, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed) | (OwnershipMode::Borrowed, OwnershipMode::MutBorrowed));
             if upgrade {
                 sig.param_ownership[i] = analyzed;
                 sig.param_types[i] = reg.param_types[i].clone();

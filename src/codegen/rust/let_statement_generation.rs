@@ -437,10 +437,7 @@ impl<'ast> CodeGenerator<'ast> {
                     // P3.280: `let cx = VIEWER_GRID / 2` — Binary must prefer module-const /
                     // param width (i32) over default WJ `int` from a Literal sibling.
                     Expression::Binary {
-                        left, right, op, ..
-                    } if matches!(
-                        op,
-                        crate::parser::BinaryOp::Add
+                        left, right, op: crate::parser::BinaryOp::Add
                             | crate::parser::BinaryOp::Sub
                             | crate::parser::BinaryOp::Mul
                             | crate::parser::BinaryOp::Div
@@ -449,8 +446,8 @@ impl<'ast> CodeGenerator<'ast> {
                             | crate::parser::BinaryOp::BitOr
                             | crate::parser::BinaryOp::BitXor
                             | crate::parser::BinaryOp::Shl
-                            | crate::parser::BinaryOp::Shr
-                    ) =>
+                            | crate::parser::BinaryOp::Shr, ..
+                    } =>
                     {
                         let l = self.infer_expression_type(left);
                         let r = self.infer_expression_type(right);
