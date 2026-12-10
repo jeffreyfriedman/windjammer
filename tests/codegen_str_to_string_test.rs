@@ -44,7 +44,7 @@ fn main() {
     let test_file = test_dir.join("str_to_string.wj");
     fs::write(&test_file, test_content).unwrap();
 
-    let output = Command::new(&wj_binary)
+    let output = Command::new(wj_binary)
         .current_dir(&test_dir)
         .arg("build")
         .arg("--no-cargo")
@@ -119,7 +119,7 @@ fn main() {
     let test_file = test_dir.join("field_str_to_string.wj");
     fs::write(&test_file, test_content).unwrap();
 
-    let output = Command::new(&wj_binary)
+    let output = Command::new(wj_binary)
         .current_dir(&test_dir)
         .arg("build")
         .arg("--no-cargo")

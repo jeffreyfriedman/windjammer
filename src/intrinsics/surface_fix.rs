@@ -536,7 +536,7 @@ impl Rewriter {
                     let rewritten =
                         self.rewrite_range(&text[body_start..body_end], base + body_start, false);
                     if rewritten.trim_start().starts_with('"')
-                        && rewritten != &text[body_start..body_end]
+                        && rewritten != text[body_start..body_end]
                     {
                         out.push('(');
                         out.push_str(&rewritten);

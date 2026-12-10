@@ -16,7 +16,7 @@
 
 use super::constraints::Constraint;
 use super::effects::{self, EffectConstraint};
-use super::safety_type::{BaseType, EffectSet, OwnedType, Region, SafetyType};
+use super::safety_type::{BaseType, EffectSet, OwnedType, Region};
 use super::stdlib_tables::StdlibTables;
 use super::taint;
 use super::{constraint_gen, EffectSolver, ExecutionValidator, IrFunction, Solver, TaintSolver};
@@ -201,7 +201,7 @@ impl IrPipeline {
         let core_surface = self.core_surface();
 
         for (i, af) in analyzed.iter().enumerate() {
-            let fc = constraint_gen::generate_constraints_typed(af, Some(registry), Some(struct_field_types), Some(&core_surface));
+            let fc = constraint_gen::generate_constraints_typed(af, Some(registry), Some(struct_field_types), Some(core_surface));
             total_constraints += fc.constraints.len();
 
             // Forward effect constraints to the domain solver.
@@ -553,6 +553,27 @@ pub fn ir_pipeline_available() -> bool {
     true
 }
 
+/// Solver results onto the IR function's parameter `SafetyType`s (results are indexed by variable).
+fn write_back_param_types(
+    fc: &crate::ir::constraint_gen::FunctionConstraints,
+    result: &crate::ir::solver::SolverResult,
+    ir_fn: &mut IrFunction,
+) {
+    for (param_name, &var) in &fc.var_map.params {
+        let Some(st) = ir_fn.param_types.get_mut(param_name) else { continue };
+        if let Some(Some(base)) = result.types.get(var.0 as usize) {
+            if *base != BaseType::Inferred {
+                st.base = base.clone();
+            }
+        }
+        if let Some(Some(own)) = result.ownership.get(var.0 as usize) {
+            if *own != OwnedType::Inferred {
+                st.ownership = own.clone();
+            }
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -571,7 +592,7 @@ mod tests {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         (analyzed, registry)
     }
 
@@ -697,26 +718,5 @@ pub fn display(name: string) {}
         assert_eq!(violations.len(), 1);
         assert!(violations[0].message.contains("fetch_data"));
         assert!(violations[0].message.contains("net_egress"));
-    }
-}
-
-/// Solver results onto the IR function's parameter `SafetyType`s (results are indexed by variable).
-fn write_back_param_types(
-    fc: &crate::ir::constraint_gen::FunctionConstraints,
-    result: &crate::ir::solver::SolverResult,
-    ir_fn: &mut IrFunction,
-) {
-    for (param_name, &var) in &fc.var_map.params {
-        let Some(st) = ir_fn.param_types.get_mut(param_name) else { continue };
-        if let Some(Some(base)) = result.types.get(var.0 as usize) {
-            if *base != BaseType::Inferred {
-                st.base = base.clone();
-            }
-        }
-        if let Some(Some(own)) = result.ownership.get(var.0 as usize) {
-            if *own != OwnedType::Inferred {
-                st.ownership = own.clone();
-            }
-        }
     }
 }
