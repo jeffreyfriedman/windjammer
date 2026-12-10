@@ -116,13 +116,8 @@ fn the_found_shapes_are_rejected_by_rustc() {
 #[test]
 fn drift_repros_of_the_families_are_predicted() {
     let repros = root().join("tests/drift_corpus/repros");
-    for (f, line) in [
-        ("let_literal_captured_by_closure.wj", 5),
-        // `shadow_match_binding_literal` and `shadowed_option_literal_arms` are no longer here: `wj build` (the
-        // configuration the prediction now builds with) emits `1_i64` for both and rustc accepts them
-        // family C (`String` against `&str`) at a call of a let-bound closure is fixed: closure_string_param_literal.wj is no
-        // longer predicted; family B (`&3` dropped on a map key) is fixed: explicit_ref_literal_arg.wj is no longer predicted
-    ] {
+    {
+        let (f, line) = ("let_literal_captured_by_closure.wj", 5);
         let d = predicted_widths(&repros.join(f));
         assert!(!d.is_empty(), "{f}: no prediction");
         assert!(d.iter().all(|x| x.code == "WJ0003"), "{f}: {d:?}");

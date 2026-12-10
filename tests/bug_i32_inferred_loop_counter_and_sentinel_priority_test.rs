@@ -79,6 +79,6 @@ fn i32_inferred_loop_counter_and_sentinel_priority_must_stay_i32() {
     let map = test.compile().expect("P3.323 compile");
     let camera_rs = map.get("camera.rs").expect("camera.rs");
     let audio_rs = map.get("audio.rs").expect("audio.rs");
-    let combined = format!("{camera_rs}\n{audio_rs}");
+    let _combined = format!("{camera_rs}\n{audio_rs}");
     test.cargo_check().expect("P3.323 cargo-check");
 }

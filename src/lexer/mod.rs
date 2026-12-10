@@ -177,7 +177,9 @@ impl Lexer {
             self.numeric_field_index_after_dot = false;
         }
 
-        let token = match self.current_char {
+        
+
+        match self.current_char {
             None => Token::Eof,
             Some('\n') => {
                 self.advance();
@@ -212,9 +214,9 @@ impl Lexer {
             Some('/') if self.peek(1) == Some('/') => {
                 // Regular comment: // text
                 self.skip_comment();
-                return self.next_token();
+                self.next_token()
             }
-            Some('/') if self.peek(1) == Some('*') => return self.after_block_comment(),
+            Some('/') if self.peek(1) == Some('*') => self.after_block_comment(),
             Some('r') if self.peek(1) == Some('#') && self.is_raw_string_start() => {
                 // Raw string literal r#"..."# (r#ident is a raw identifier: read_identifier)
                 self.read_raw_string()
@@ -464,9 +466,7 @@ impl Lexer {
                 self.advance();
                 Token::Invalid(Self::unexpected_char_message(ch))
             }
-        };
-
-        token
+        }
     }
 
     /// Diagnostic text for a character that starts no token. `#` gets a fix suggestion: ADR-0014
