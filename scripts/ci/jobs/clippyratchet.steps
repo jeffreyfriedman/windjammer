@@ -1,0 +1,3 @@
+# one step per line: [windows:|ubuntu:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+clippy-ratchet|bash scripts/ci/clippy-ratchet.sh
+ubuntu:clippy-where-unnecessary-cast|bash scripts/ci/clippy-ratchet.sh --where clippy::unnecessary_cast; true

@@ -1,0 +1,1 @@
+{"include":[{"os":"macos-15-intel","kind":"suite","shard":0,"of":2,"timeout":120,"names":""},{"os":"macos-15-intel","kind":"suite","shard":1,"of":2,"timeout":120,"names":""}]}
