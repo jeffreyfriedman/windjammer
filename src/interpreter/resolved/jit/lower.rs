@@ -895,14 +895,22 @@ impl Lo<'_, '_> {
         if self.shadow_base > 0 {
             self.shadow_oracle(id);
         }
+        let spill = |lo: &mut Self| {
+            for sp in lo.exits[id].spills.clone() {
+                let x = lo.b.use_var(lo.vars[sp.buf].var);
+                let x = lo.to_bits(x, sp.ty);
+                lo.b.ins().store(MemFlags::trusted(), x, lo.buf, (sp.buf * 8) as i32);
+            }
+        };
         if let Some(dirty) = self.exit_dirty.get(&id).copied() {
+            // a poisoned exit resumes nothing, but `shadow::check` compares the exit's values with the oracle's: they
+            // are stored before the poison branch when the check is on
+            if self.shadow_base > 0 {
+                spill(self);
+            }
             self.poison_if(id, dirty);
         }
-        for sp in self.exits[id].spills.clone() {
-            let x = self.b.use_var(self.vars[sp.buf].var);
-            let x = self.to_bits(x, sp.ty);
-            self.b.ins().store(MemFlags::trusted(), x, self.buf, (sp.buf * 8) as i32);
-        }
+        spill(self);
         let r = self.b.ins().iconst(types::I64, id as i64);
         self.b.ins().return_(&[r]);
     }

@@ -291,7 +291,7 @@ pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
     for p in &c.params {
         for k in &p.cells {
             if k.ty != k.real || buf[k.buf] != buf[base + k.own] {
-                panic!("internal: parameter table mismatch: {}", p.name);
+                panic!("internal: parameter table mismatch: {} (cell {}: table {:?}, real {:?}, exit {:#x}, oracle {:#x})", p.name, k.buf, k.ty, k.real, buf[k.buf], buf[base + k.own]);
             }
         }
     }

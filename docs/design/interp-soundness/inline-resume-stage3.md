@@ -146,7 +146,7 @@ equal and its stderr has no `internal:`. Mutants run with the shadow check off, 
 | `inlf32as64` | an `f32` comes back as `f64` | matrix `f32` row, `x * 3.0` stored to a `Vec<f64>` | output (the walker's two widths print differently) |
 | `inlplacenone` | the caller's place variable is not spilled | `step_inline_place_resume.wj` | output |
 | `inlplacetwice` | the exit-time value is written again after the call | same | output |
-| `inlpurepath` | callee scopes include nested frames' | `step_inline_resume_helper.wj`, `step_inline_resume_method.wj` | **debug check only** (see below) |
+| `inlpurepath` | callee scopes include nested frames' | `step_inline_resume_helper.wj` | **debug check only** (see below) |
 
 `inlpurepath` cannot be killed by output: a nested inline's variables have no callee slot (`inline_body`, `pure_call`
 and `inline_call` bind them all with `NO_SLOT`), so a ticket that wrongly lists them restores nothing from them. The
@@ -156,12 +156,12 @@ The check and its test land in C1:
 - **Where it runs:** with the shadow check, so in debug builds and in release builds under `WJ_JIT_SHADOW_CHECK`. It
   runs before the loud error or the resume, and fails with `internal: callee exit lists a nested frame's variable:
   <name>`. The mutant is debug-only, like the others.
-- **Killing test:** two rows in `SHADOW_MUTANTS`, run by `every_shadow_store_mutant_changes_a_program`: `inlpurepath`
-  on `step_inline_resume_helper.wj` and on `step_inline_resume_method.wj`. The mutant's stderr must contain that
+- **Killing test:** a row in `SHADOW_MUTANTS`, run by `every_shadow_store_mutant_changes_a_program`: `inlpurepath`
+  on `step_inline_resume_helper.wj`. A method program was dropped: a method call in a callee statement is not lowered
+  (`not inlined: MethodCall`), so no method can be a nested frame yet. The mutant's stderr must contain that
   `internal:` text.
-- **Reach:** the baseline has `calleeexit > 0`, `stepinline > 0`, and `inlinepure > 0` (helper) or `inline > 0`
-  (method). Each nested callee has a `let` that is live at the exit, so the mutant has a variable to list.
-- **Release:** both programs join the list in `the_shadow_check_switch_checks_every_exit_inside_an_inlined_call`,
+- **Reach:** the baseline has `calleeexit > 0`, `stepinline > 0`, and `inlinepure > 0`. The nested callee has a `let` that is live at the exit, so the mutant has a variable to list.
+- **Release:** the program joins the list in `the_shadow_check_switch_checks_every_exit_inside_an_inlined_call`,
   which asserts no `internal: callee exit lists`.
 
 From C2 the two programs are also parity gates (`inlresume > 0`, trap inside the helper, stderr equal to the walker).

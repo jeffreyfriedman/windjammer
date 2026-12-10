@@ -498,7 +498,6 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
         "step_inline_shadow_passb.wj",
         "step_inline_resume_matrix.wj",
         "step_inline_resume_helper.wj",
-        "step_inline_resume_method.wj",
     ] {
         let p = prog(name);
         let w = run(&p, "walker", false, None, Arm::NONE, false);
@@ -529,7 +528,6 @@ fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
         "step_inline_shadow_passb.wj",
         "step_inline_resume_matrix.wj",
         "step_inline_resume_helper.wj",
-        "step_inline_resume_method.wj",
     ] {
         let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
         let exits = counter(&on.err, "calleeexit");
