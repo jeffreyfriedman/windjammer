@@ -2,9 +2,14 @@
 //!
 //! Shared code calls the functions here; each OS provides a whole item with the same signature, selected by an
 //! item-level `#[cfg]`. No shared function carries a `#[cfg]` statement or a `cfg!()` branch
-//! (design: docs/design/platform-boundary.md; gate: scripts/ci/platform-cfg-gate.wj).
+//! (design: docs/design/platform-boundary.md; gate: tests/platform_cfg_gate_test.rs).
 
 use std::path::{Path, PathBuf};
+
+// The OS-specific file operations the compiler and the runtime share: ONE source, compiled into both.
+#[path = "../crates/windjammer-runtime/src/platform_core/mod.rs"]
+mod platform_core;
+pub use platform_core::sync_path;
 
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 
@@ -48,9 +53,69 @@ pub fn peak_rss_bytes() -> u64 {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
+/// No process-memory counter on this target (not Unix-with-getrusage, not Windows: wasm32, bare targets).
+#[cfg(not(any(all(unix, not(target_arch = "wasm32")), windows)))]
 pub fn peak_rss_bytes() -> u64 {
     0
+}
+
+/// Current and peak resident set size of this process in bytes (0 when unknown): Linux reads VmRSS and VmHWM from
+/// /proc/self/status.
+#[cfg(target_os = "linux")]
+pub fn rss_and_peak() -> (u64, u64) {
+    let Ok(text) = std::fs::read_to_string("/proc/self/status") else {
+        return (0, peak_rss_bytes());
+    };
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+            .map(|kb| kb * 1024)
+            .unwrap_or(0)
+    };
+    (field("VmRSS:"), field("VmHWM:"))
+}
+
+// mach_task_basic_info (MACH_TASK_BASIC_INFO = 20); time_value_t is two 32-bit integers.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct MachTaskBasicInfo {
+    virtual_size: u64,
+    resident_size: u64,
+    resident_size_max: u64,
+    user_time: [i32; 2],
+    system_time: [i32; 2],
+    policy: i32,
+    suspend_count: i32,
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    static mach_task_self_: u32;
+    fn task_info(task: u32, flavor: u32, info: *mut i32, count: *mut u32) -> i32;
+}
+
+/// Current and peak resident set size of this process in bytes (0 when unknown): macOS asks `task_info`.
+#[cfg(target_os = "macos")]
+pub fn rss_and_peak() -> (u64, u64) {
+    const MACH_TASK_BASIC_INFO: u32 = 20;
+    let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
+    let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
+    // SAFETY: task_info writes at most `count` 32-bit words into `info`, which is that large.
+    let kr = unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, info.as_mut_ptr() as *mut i32, &mut count) };
+    if kr != 0 {
+        return (0, peak_rss_bytes());
+    }
+    // SAFETY: task_info succeeded and filled the struct (it was zeroed beforehand).
+    let info = unsafe { info.assume_init() };
+    (info.resident_size, info.resident_size_max)
+}
+
+/// Portable fallback: only the high-water mark is known; report it for both.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn rss_and_peak() -> (u64, u64) {
+    let peak = peak_rss_bytes();
+    (peak, peak)
 }
 
 // ---- C library lookup -------------------------------------------------------------------------------------------
@@ -125,25 +190,28 @@ pub fn path_key_case(key: String) -> String {
 
 // ---- directories ------------------------------------------------------------------------------------------------
 
+/// The user's home directory from environment-style variables (`HOME`, else `USERPROFILE`); every OS arm of
+/// [`user_cache_dir`] starts from it.
+fn home_from(get: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    get("HOME").or_else(|| get("USERPROFILE")).map(PathBuf::from)
+}
+
 /// The per-user cache directory from environment-style variables (pure; `get` reads one variable).
 #[cfg(target_os = "macos")]
 pub fn user_cache_dir(get: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    let home = get("HOME").or_else(|| get("USERPROFILE")).map(PathBuf::from);
-    home.unwrap_or_else(|| PathBuf::from(".")).join("Library").join("Caches").join("windjammer")
+    home_from(get).unwrap_or_else(|| PathBuf::from(".")).join("Library").join("Caches").join("windjammer")
 }
 
 #[cfg(target_os = "windows")]
 pub fn user_cache_dir(get: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    let home = get("HOME").or_else(|| get("USERPROFILE")).map(PathBuf::from);
-    get("LOCALAPPDATA").map(PathBuf::from).or(home).unwrap_or_else(|| PathBuf::from(".")).join("windjammer")
+    get("LOCALAPPDATA").map(PathBuf::from).or(home_from(get)).unwrap_or_else(|| PathBuf::from(".")).join("windjammer")
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn user_cache_dir(get: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    let home = get("HOME").or_else(|| get("USERPROFILE")).map(PathBuf::from);
     get("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .or_else(|| home.map(|h| h.join(".cache")))
+        .or_else(|| home_from(get).map(|h| h.join(".cache")))
         .unwrap_or_else(|| PathBuf::from(".cache"))
         .join("windjammer")
 }
