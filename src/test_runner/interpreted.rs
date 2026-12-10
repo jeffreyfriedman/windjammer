@@ -86,27 +86,49 @@ pub fn run_interpreted(
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
-    let results = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout);
+    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
+    // the stopped test is reported as the timeout, not as an ordinary failure
+    if let Some(t) = &timed_out {
+        if results.last().is_some_and(|r| r.name == t.name && r.file == t.file && !r.passed) {
+            results.pop();
+        }
+    }
     if json {
         let failed = results.iter().filter(|r| !r.passed).count();
         let tests: Vec<_> = results
             .iter()
             .map(|r| serde_json::json!({ "file": r.file.display().to_string(), "name": r.name, "passed": r.passed, "message": r.message }))
             .collect();
-        let doc = serde_json::json!({
+        let mut doc = serde_json::json!({
             "mode": "interpreted",
-            "success": failed == 0,
+            "success": failed == 0 && timed_out.is_none(),
             "passed": results.len() - failed,
             "failed": failed,
             "tests": tests,
         });
+        if let Some(t) = &timed_out {
+            // stdout stays one JSON document: the plain `TIMEOUT` line goes to stderr with the error
+            doc["timed_out"] = t.json();
+            eprintln!("{}", t.line);
+            eprintln!("{}", t.error);
+        }
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+        if timed_out.is_some() {
+            std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
+        }
         if failed > 0 {
             std::process::exit(1);
         }
         return Ok(());
     }
+    if let Some(t) = &timed_out {
+        println!("{}", t.line);
+    }
     let code = report_tests(&results);
+    if let Some(t) = &timed_out {
+        eprintln!("{}", t.error);
+        std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
+    }
     if code != 0 {
         std::process::exit(code);
     }
