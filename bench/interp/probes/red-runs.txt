@@ -257,3 +257,7 @@ BAD  gate-ir-spread-26667: rc=0, wanted rc=* with text fib30 0 1x ir: spread ove
 C1 review round: the gate rows use `--spreads-only` (no valgrind needed; nothing is run before the committed spreads are read).
 - Disabled the cap test in both places (`if false && ir_spread_over_cap(known)`): `gate-ir-spread-26667` goes BAD ("rc=0, wanted rc=1 with text fib30 0 1x ir: spread over cap, re-record"); `gate-ir-spread-26666` still passes, and it now needs the marker "committed Ir spreads within the cap: 2 cells", so it can no longer pass by running nothing.
 - Restored; 27 of 27 fixtures pass again.
+Quiet re-record (2026-12-10): the merge refuses an A/A output that carries a `# FAIL` line (the gate run now prints its own failures to stdout as `# FAIL <cell>: <reason>` lines), and it reads the time files it is given.
+- Disabled the refusal (`if false && aa_failed`): merge-aa-failed and merge-aa-failed-cell go BAD (rc=0, wanted rc=1).
+- Made the merge ignore `--time` (`let from_time = false`): merge-reads-time-unchanged and merge-reads-time-changed go BAD (the cell takes the Ir recordings' value instead of the time files' median).
+- Restored; 31 of 31 fixtures pass.

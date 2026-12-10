@@ -82,7 +82,7 @@ fn main() {
         println("== ${c[5]}")
         println("$ wj run ... bench/interp/probes/kernels.wj -- ${shown}")
         for l in lines {
-            if l.contains("FAIL ") || l.contains("OVER CAP") || l.contains("RAISED") || l.contains("spread raised") || l.contains("spread over") || l.contains("committed Ir spreads within") || l.contains("\t") && l.starts_with(strings.split(
+            if l.contains("FAIL ") || l.contains("A/A FAILED") || l.contains("OVER CAP") || l.contains("RAISED") || l.contains("spread raised") || l.contains("spread over") || l.contains("committed Ir spreads within") || l.contains("\t") && l.starts_with(strings.split(
                 c[2],
                 "\t",
             )[0]) {
