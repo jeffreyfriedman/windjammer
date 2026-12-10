@@ -2,7 +2,7 @@
 //! is a lazy iterator, so a `Vec` annotation on the binding materializes it.
 
 use crate::parser::{Expression, Type};
-use crate::ir::stdlib_tables::{surface_type_name, CoreSurface, ITERATOR};
+use crate::ir::stdlib_tables::{surface_type_name, ITERATOR};
 
 use super::CodeGenerator;
 

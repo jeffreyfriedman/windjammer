@@ -150,7 +150,7 @@ fn build(dir: &Path, target: Option<&str>, out: &Path) -> Result<(), String> {
 }
 
 /// What each backend runs: the rows its lowering supports (the interpreter and Rust run them all).
-fn rows_for<'a>(rows: &'a [Case], target: Option<Target>) -> Vec<&'a Case> {
+fn rows_for(rows: &[Case], target: Option<Target>) -> Vec<&Case> {
     rows.iter().filter(|c| !target.is_some_and(|t| c.unsupported.iter().any(|(u, _)| *u == t))).collect()
 }
 
