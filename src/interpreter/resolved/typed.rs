@@ -182,7 +182,7 @@ fn checked<A: Get, B: Get, F: Fn(i64, i64) -> Option<i64> + 'static>(
         let y = b.get(it, base)?;
         it.mark(loc);
         match f(x, y) {
-            Some(v) if range.map_or(true, |(lo, hi)| v >= lo && v <= hi) => Ok(v),
+            Some(v) if range.is_none_or(|(lo, hi)| v >= lo && v <= hi) => Ok(v),
             _ => slow(op, x, lt, y, rt),
         }
     })
@@ -238,7 +238,7 @@ pub(super) fn negate(x: I, t: IntTy, loc: Loc) -> ICode {
         let v = x.get(it, b)?;
         it.mark(loc);
         match v.checked_neg() {
-            Some(n) if range.map_or(true, |(lo, hi)| n >= lo && n <= hi) => Ok(n),
+            Some(n) if range.is_none_or(|(lo, hi)| n >= lo && n <= hi) => Ok(n),
             _ => Err(panic_ctl("attempt to negate with overflow")),
         }
     })
