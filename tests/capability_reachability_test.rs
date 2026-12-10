@@ -171,7 +171,7 @@ fn selftest_labeled_program_is_classified_exactly() {
 fn selftest_a_capability_used_only_by_tests_is_dead() {
     let lib = "pub fn eject_project() {}\n#[cfg(test)] mod tests { #[test] fn ok() { super::eject_project() } }";
     let got = analyze(&[("src/bin/wj.rs", "fn main() {}"), ("src/ejector.rs", lib)], &["src/bin/wj.rs"]);
-    assert_eq!(got["eject_project"], false);
+    assert!(!got["eject_project"]);
     let r = reach::report(&scan_source("src/ejector.rs", lib).unwrap());
     assert_eq!(r.dead_files, vec!["src/ejector.rs".to_string()], "a file with no reachable item is a dead file");
 }

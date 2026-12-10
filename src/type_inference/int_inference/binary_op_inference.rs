@@ -140,11 +140,7 @@ impl IntInference {
                 true
             }
             Expression::Unary { op: UnaryOp::Neg, operand, .. } => Self::literal_only_leaves(operand, out),
-            Expression::Binary { left, op, right, .. }
-                if matches!(
-                    op,
-                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
-                ) =>
+            Expression::Binary { left, op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, right, .. } =>
             {
                 Self::literal_only_leaves(left, out) && Self::literal_only_leaves(right, out)
             }
@@ -162,18 +158,14 @@ impl IntInference {
             return None;
         }
         match expr {
-            Expression::Binary { left, op, right, .. }
-                if matches!(
-                    op,
-                    BinaryOp::Add
+            Expression::Binary { left, op: BinaryOp::Add
                         | BinaryOp::Sub
                         | BinaryOp::Mul
                         | BinaryOp::Div
                         | BinaryOp::Mod
                         | BinaryOp::BitAnd
                         | BinaryOp::BitOr
-                        | BinaryOp::BitXor
-                ) =>
+                        | BinaryOp::BitXor, right, .. } =>
             {
                 self.resolve_expression_int_type(left)
                     .or_else(|| self.resolve_expression_int_type(right))
