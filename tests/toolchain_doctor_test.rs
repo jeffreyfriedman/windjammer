@@ -1,18 +1,26 @@
 //! Gates: `wj doctor` finds every `wj` on PATH, resolves symlinks, flags duplicates with different commits,
 //! stale binaries and a missing shared cache, prints the fix commands and exits non-zero; `--json` mirrors it.
-// These tests drive `#!/bin/sh` stand-ins and symlinks, so the whole file is unix-only (whole items per OS, no cfg inside bodies).
-#![cfg(unix)]
 
 #[allow(dead_code)]
 #[path = "../build_support/content_key.rs"]
 mod content_key;
 
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const DAY: i64 = 86_400;
+
+/// Mark a stand-in script executable (Unix mode bits; Windows has none).
+#[cfg(unix)]
+fn make_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+}
+#[cfg(not(unix))]
+fn make_executable(_: &Path) {}
 
 fn current() -> serde_json::Value {
     let o = Command::new(env!("CARGO_BIN_EXE_wj"))
@@ -27,7 +35,7 @@ fn fake(dir: &Path, line: &str) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
     let p = dir.join("wj");
     fs::write(&p, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    make_executable(&p);
     p
 }
 
@@ -93,6 +101,8 @@ fn line(commit: &str, t: i64) -> String {
     )
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn healthy_path_exits_zero() {
     let e = env(true);
@@ -111,6 +121,8 @@ fn healthy_path_exits_zero() {
     assert!(text.contains("no problems found"), "{text}");
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn duplicates_with_different_commits_are_flagged_with_fix_commands() {
     let e = env(true);
@@ -136,6 +148,8 @@ fn duplicates_with_different_commits_are_flagged_with_fix_commands() {
     );
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn identical_duplicates_and_symlinks_are_not_problems() {
     let e = env(true);
@@ -168,6 +182,8 @@ fn identical_duplicates_and_symlinks_are_not_problems() {
     assert!(!kinds(&r).contains(&"duplicate".to_string()), "{r}");
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn old_and_unstamped_binaries_are_stale() {
     let e = env(true);
@@ -214,6 +230,8 @@ fn missing_cache_and_missing_wj_are_reported() {
     assert_eq!(r["cache"]["exists"], false);
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn text_report_lists_version_commit_and_mtime_per_binary() {
     let e = env(true);
@@ -251,6 +269,8 @@ fn checkout_with_head() -> (tempfile::TempDir, String) {
     (d, head)
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn expect_head_accepts_only_a_wj_built_from_the_checkout_head() {
     let (co, head) = checkout_with_head();
@@ -285,6 +305,8 @@ fn expect_head_accepts_only_a_wj_built_from_the_checkout_head() {
     assert!(err.contains("HEAD") && err.contains("install-dev"), "{err}");
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn expect_head_compares_an_unstamped_build_by_its_source_key() {
     // A dev build names no commit (build.rs never queries git); `--expect-head` compares the content key of the
