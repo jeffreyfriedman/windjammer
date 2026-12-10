@@ -145,9 +145,7 @@ fn build_wgsl(source: &str) -> String {
         return format!(
             "ERROR: {}",
             String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .last()
+                .lines().rfind(|l| !l.trim().is_empty())
                 .unwrap_or("")
         );
     }

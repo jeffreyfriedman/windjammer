@@ -238,12 +238,11 @@ impl Interpreter {
                     Self::glue_order_in(&x, out, seen, shared);
                 }
             }
-            Value::Rc(slot) | Value::Cell(_, slot, _) => {
-                if seen.insert(Rc::as_ptr(slot) as usize) {
+            Value::Rc(slot) | Value::Cell(_, slot, _)
+                if seen.insert(Rc::as_ptr(slot) as usize) => {
                     let inner = slot.borrow().clone();
                     Self::glue_order_in(&inner, out, seen, true);
                 }
-            }
             _ => {}
         }
     }
