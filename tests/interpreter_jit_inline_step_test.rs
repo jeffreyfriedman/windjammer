@@ -486,6 +486,8 @@ const SHADOW_MUTANTS: &[MutantRow] = &[
     // the table leaves out a mutated struct's last field: the table is incomplete, not wrong in any cell it has
     ("inlfieldcell", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
     // the table has no entry for one of several scalar parameters passed by value (`small`, `scale`, `k`)
+    // the callee declares a parameter its parameter scope does not bind: the check reports it, it is not skipped
+    ("inlmissingparam", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
     ("inlentry", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
 ];
 

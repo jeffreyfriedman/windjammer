@@ -291,6 +291,9 @@ pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
     // the parameter table against the callee's parameter scope: exactly one entry per declared parameter, of the matching
     // kind and with the same cells (field by field for a struct); an entry that matches no parameter is an error too
     for sp in &c.scope_params {
+        if sp.kind == ScopeKind::Missing {
+            panic!("internal: callee parameter `{}` is not bound in the callee's parameter scope", sp.name);
+        }
         let entries: Vec<_> = c.params.iter().filter(|e| e.name == sp.name).collect();
         let [e] = entries.as_slice() else {
             if entries.is_empty() {
@@ -302,6 +305,7 @@ pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
             ScopeKind::Var => matches!(e.kind, ParamKind::ByValue | ParamKind::Place),
             ScopeKind::Struct => e.kind == ParamKind::MutStruct,
             ScopeKind::Handle => matches!(e.kind, ParamKind::MutHandle | ParamKind::ReadHandle),
+            ScopeKind::Missing => false,
         };
         if !kind_ok {
             panic!("internal: parameter table mismatch: `{}` is {:?} in the callee's scope but {:?} in the table", sp.name, sp.kind, e.kind);
