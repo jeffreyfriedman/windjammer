@@ -620,7 +620,7 @@ pub(crate) fn stdlib_modules_from_source(source: &str) -> HashSet<String> {
         if let Some(rest) = trimmed.strip_prefix("use std::") {
             if let Some(module) = rest.split("::").next() {
                 let module = module
-                    .split(|c: char| c == ';' || c == ' ' || c == '{')
+                    .split([';', ' ', '{'])
                     .next()
                     .unwrap_or(module);
                 if !module.is_empty() {

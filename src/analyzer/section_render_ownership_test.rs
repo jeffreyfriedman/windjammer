@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[allow(clippy::module_inception)] // file name mirrors the module it tests by repo convention
 mod section_render_ownership_test {
     use crate::analyzer::{Analyzer, OwnershipMode};
     use crate::lexer::Lexer;
@@ -89,7 +90,6 @@ fn sort_and_return(items: Vec<i32>) -> Vec<i32> {
         );
     }
 
-    #[test]
     #[test]
     fn evaluate_method_keeps_owned_val_formals() {
         let src = r#"

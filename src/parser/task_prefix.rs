@@ -56,11 +56,7 @@ impl Parser {
             Token::Async => "async",
             _ => return false,
         };
-        let starts_operand = match (self.peek(1), kw) {
-            (Some(Token::LBrace), _) => true,
-            (Some(Token::Ident(_) | Token::Self_), "spawn" | "async") => true,
-            _ => false,
-        };
+        let starts_operand = matches!((self.peek(1), kw), (Some(Token::LBrace), _) | (Some(Token::Ident(_) | Token::Self_), "spawn" | "async"));
         starts_operand && self.next_on_same_line()
     }
 

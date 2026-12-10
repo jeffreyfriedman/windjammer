@@ -372,7 +372,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// Relate `var` to a surface type: a generic is one variable per call, a container type relates `var` to its
     /// parts, a numeric type is exact (`usize` is an index use). References carry no width.
     fn bind_surface_type(&mut self, ty: &Type, var: ConstraintVar, g: &mut SurfaceGenerics, at: &crate::parser::SourceLocation) {
-        let mut sub = |w: &mut Self, part: Part, inner: &Type, g: &mut SurfaceGenerics| {
+        let sub = |w: &mut Self, part: Part, inner: &Type, g: &mut SurfaceGenerics| {
             let pv = w.cs.fresh_var();
             w.part(var, part, pv, "NUM-STD-SIG");
             w.bind_surface_type(inner, pv, g, at);

@@ -62,7 +62,7 @@ pub(crate) fn unify(pat: &Type, actual: &Type, params: &[String], out: &mut Bind
     let pat = strip_ref(pat);
     let actual = strip_ref(actual);
     if let Some((n, args)) = shape(pat) {
-        if args.is_empty() && params.iter().any(|p| *p == n) {
+        if args.is_empty() && params.contains(&n) {
             if let Some(slot) = out.iter_mut().find(|(k, _)| **k == *n) {
                 if slot.1.is_none() {
                     slot.1 = Some(actual.clone());

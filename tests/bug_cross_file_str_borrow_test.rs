@@ -175,7 +175,7 @@ fn find_generated_button_rs(build_dir: &std::path::Path) -> String {
     if let Ok(entries) = std::fs::read_dir(build_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() && path.file_name().map_or(false, |n| n == "button.rs") {
+            if path.is_file() && path.file_name().is_some_and(|n| n == "button.rs") {
                 return std::fs::read_to_string(&path).unwrap_or_default();
             }
             if path.is_dir() {

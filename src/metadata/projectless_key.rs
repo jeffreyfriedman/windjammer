@@ -171,7 +171,7 @@ fn closure(seeds: &[PathBuf], crate_root: &Path, mods_everywhere: bool) -> Vec<P
         // a `crate::` path resolves from any directory between the file and the crate root
         let bases: Vec<&Path> = std::iter::once(child_dir.as_path()).chain(dir.ancestors().take_while(|a| a.starts_with(crate_root) || *a == dir)).chain([crate_root]).collect();
         for name in info.uses.iter().chain(info.mods.iter().filter(|_| with_mods)) {
-            for base in bases.iter().copied() {
+            for base in bases.iter() {
                 for cand in [base.join(format!("{name}.wj")), base.join(name).join("mod.wj")] {
                     if cand.is_file() && seen.insert(cand.clone()) {
                         queue.push(cand);

@@ -455,7 +455,7 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
             }
         }
         Err(e) => out.push(
-            Diagnostic::error("WJ0028", format!("{e}")).with_note(format!("in {}", p.file)),
+            Diagnostic::error("WJ0028", e.to_string()).with_note(format!("in {}", p.file)),
         ),
     }
     // uses after a move rustc would reject, read from the generated Rust (ADR-0030); only for a file

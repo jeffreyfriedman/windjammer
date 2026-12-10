@@ -244,7 +244,7 @@ digraph deps {
   "codegen" -> "embedded_assets" [label="2"];
   "codegen" -> "inference" [label="2"];
   "codegen" -> "intrinsics" [label="3",color=red,fontcolor=red];
-  "codegen" -> "ir" [label="469"];
+  "codegen" -> "ir" [label="468"];
   "codegen" -> "lexer" [label="26"];
   "codegen" -> "linter" [label="2",color=red,fontcolor=red];
   "codegen" -> "module_system" [label="2"];
@@ -361,7 +361,7 @@ digraph deps {
   "interpreter" -> "error" [label="2"];
   "interpreter" -> "intrinsics" [label="3",color=red,fontcolor=red];
   "interpreter" -> "ir" [label="49"];
-  "interpreter" -> "lexer" [label="4"];
+  "interpreter" -> "lexer" [label="3"];
   "interpreter" -> "module_system" [label="14"];
   "interpreter" -> "package" [label="4"];
   "interpreter" -> "parser" [label="161"];

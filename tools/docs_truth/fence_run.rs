@@ -3,7 +3,6 @@
 use std::path::Path;
 
 pub use windjammer::doctest::check::check_wj;
-pub use windjammer::doctest::fence::expects;
 
 /// Run a `sh,verify` fence: lines starting `$ ` are commands (run with `sh -c` in a fresh temp dir
 /// whose PATH starts with the directory of `wj_bin`); other lines are expected output lines, each

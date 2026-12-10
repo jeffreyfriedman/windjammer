@@ -87,7 +87,6 @@ pub fn unescape(text: &str) -> Result<Vec<u8>, EscapeError> {
             _ => {
                 // report the whole (possibly multi-byte) character
                 let ch = text[start + 1..].chars().next().unwrap_or('?');
-                i = start + 1 + ch.len_utf8();
                 return err(start, format!("unknown escape `\\{ch}` (use \\n \\t \\r \\\\ \\' \\\" \\xNN \\NNN \\u{{...}})"));
             }
         }
