@@ -169,7 +169,8 @@ impl Interpreter {
         self.root_crate = self.own_crate.clone();
         let own = self.own_crate.clone().filter(|n| !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n)));
         self.own_crate = own.clone();
-        let resolved = crate::resolve::resolve_program_named(&inputs, &dep_names, own.as_deref());
+        let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
+        let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
         self.reject_shadowed_type_names(&resolved)?;
         let module_ids = self.module_ids(&resolved.collected);
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
