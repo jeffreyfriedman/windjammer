@@ -44,22 +44,27 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    on `wj build` and `wj check`, governs release builds; the default is `"requires"`. The interpreter, tests, debug
    builds and `wj run --verify` check every contract. Only `"proven"` runs the prover and allows solver-based check
    elision.
-8. **A type invariant is not a precondition.** It holds for every value of the type outside the bodies of the type's
-   own methods, and is checked after every write path, shallowly: each check evaluates the invariant of the values on
-   the write's access path, never a walk over every value reachable by ownership. At the `"requires"` level the only
-   invariant check compiled into a release build is the `pub` boundary check: at the entry of each `pub` function, for
-   each parameter whose own type has an invariant. A proof assumes an invariant at a function's entry only when every
-   way into the function establishes it (the boundary check, or a proven obligation at each call site), and never at
-   any level below `"proven"`.
-9. **A call on `self` from inside the type's own methods neither checks nor assumes the invariant** (Eiffel's rule): no
-   check at its entry or exit, and the caller learns nothing about the invariant when it returns. Every other call to a
-   method of the type checks the invariant on exit. Receivers stay unmarked under the `edit` decision; a field passed
-   as `edit self.used` follows the call-site marker like any other place.
+8. **One contract for type invariants**, from which every write-path and entry rule of the design is derived:
+   - **where it holds:** a type invariant holds for every value of the type outside the bodies of the type's own
+     methods; it is not a precondition, so no function gets an entry check for it except the `pub` boundary check
+     (at the entry of each `pub` function, for each parameter whose own type has an invariant);
+   - **checked after every write:** after a write, every value on its access path whose type has an invariant is
+     checked, innermost first and shallowly, except `self` inside its own type's methods, which is checked on exit from
+     the external entry that is running. A call on `self` from inside the type's own methods therefore neither checks
+     nor assumes the invariant of `self` (Eiffel's rule), while `self.inner` and every other value below `self` is
+     checked at once. Receivers stay unmarked under the `edit` decision;
+   - **assumed only where every way in is covered:** a proof assumes an invariant at an entry (external, or the internal
+     entry used by calls on `self`) only if every way into that entry is enumerable in this build and each is checked at
+     run time or carries a proven obligation, or the `pub` boundary check covers them all. In a build that can load code
+     after it was built, nothing is enumerable, so nothing is assumed; below `"proven"` nothing is assumed either.
+
+   At the `"requires"` level the only invariant check compiled into a release build is the `pub` boundary check.
 
 ## Consequences
 
-- Release binaries stop checking `@ensures` and loop contracts by default, a behavior change listed in the design's
-  removal table; `contracts = "all"` restores it.
+- Release binaries stop checking `@ensures`, loop contracts and the type-invariant write-path checks of rule 8 by
+  default (only the `pub` boundary check of type invariants stays), a behavior change listed in the design's removal
+  table; `contracts = "all"` restores them.
 - The `edit` parameter marker is not a prerequisite: rule 2 and the design's framing rule read ownership facts today
   and the marker once it lands.
 - The runtime's public `contracts::old` and the duplicate helper set are deleted; the decorators are the one spelling.
