@@ -148,7 +148,7 @@ fn main() {
     agrees_everywhere(src, "15 105 8 7 4 10\n");
 }
 
-/// Every row's behaviour on every backend: a row dropped or with a corrupted template fails here.
+/// Every row's behavior on every backend: a row dropped or with a corrupted template fails here.
 #[test]
 fn the_enumerable_rows_run_alike_on_every_backend() {
     let src = r#"

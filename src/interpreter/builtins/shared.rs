@@ -2,7 +2,7 @@
 //!
 //! `Rc` is a shared slot; strong/weak counts are answered by reachability (`heap.rs`), so they
 //! follow variables going out of scope and `drop(x)`. Borrow-state panics (`already borrowed`) and
-//! mutex poisoning are not modelled: `borrow_mut()`/`lock()` always succeed.
+//! mutex poisoning are not modeled: `borrow_mut()`/`lock()` always succeed.
 
 use super::*;
 use crate::interpreter::locks::{CellState, GuardToken};
@@ -57,7 +57,8 @@ pub fn register(r: &mut Registry) {
     for n in ["Rc::downgrade", "Arc::downgrade"] {
         r.func(n, |_, a| Ok(Value::Weak(Rc::downgrade(&rc_slot(&raw(&a, 0, "downgrade")?, "downgrade")?))));
     }
-    for n in ["Weak::new"] {
+    {
+        let n = "Weak::new";
         r.func(n, |_, _| Ok(Value::Weak(std::rc::Weak::new())));
     }
     for n in ["Rc::try_unwrap", "Arc::try_unwrap"] {

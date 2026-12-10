@@ -58,7 +58,7 @@ impl<'ast> CodeGenerator<'ast> {
             // Reuse after the condition requires `.clone()`, not `&` — except if-facade
             // forward-ref (param in condition + then/else): borrow at guard, move in branches.
             if callee_wants_owned && !callee_wants_shared_borrow {
-                let body: Vec<_> = self.current_function_body.iter().copied().collect();
+                let body: Vec<_> = self.current_function_body.to_vec();
                 let if_facade_forward_ref = self.current_fn_forward_ref_if_params.contains(name)
                     && self.param_used_in_if_with_condition_and_branches(&body, name);
                 if if_facade_forward_ref {
@@ -93,10 +93,7 @@ impl<'ast> CodeGenerator<'ast> {
                 && !self.current_fn_forward_ref_if_params.contains(name)
                 && !self.param_used_in_if_with_condition_and_branches(
                     &self
-                        .current_function_body
-                        .iter()
-                        .copied()
-                        .collect::<Vec<_>>(),
+                        .current_function_body.to_vec(),
                     name,
                 )
             {

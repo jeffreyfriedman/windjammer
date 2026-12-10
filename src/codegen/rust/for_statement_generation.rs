@@ -488,7 +488,7 @@ impl<'ast> CodeGenerator<'ast> {
                     self.range_loop_int_counter_type(start, end).or_else(|| {
                         self.infer_expression_type(start)
                             .or_else(|| self.infer_expression_type(end))
-                            .filter(|t| Self::assignment_target_needs_int_codegen_context(t))
+                            .filter(Self::assignment_target_needs_int_codegen_context)
                     })
                 {
                     self.local_var_types.insert(var.clone(), bound_ty.clone());
@@ -642,7 +642,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Expression::Literal {
                     value: Literal::Int(n),
                     ..
-                } => (-4096_i64..=4096_i64).contains(&n),
+                } => (-4096_i64..=4096_i64).contains(n),
                 Expression::Unary {
                     op: UnaryOp::Neg,
                     operand,
@@ -651,7 +651,7 @@ impl<'ast> CodeGenerator<'ast> {
                     Expression::Literal {
                         value: Literal::Int(n),
                         ..
-                    } => (0_i64..=4096_i64).contains(&n),
+                    } => (0_i64..=4096_i64).contains(n),
                     _ => false,
                 },
                 _ => false,

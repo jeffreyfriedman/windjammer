@@ -1,5 +1,5 @@
 // `push_str("${n}")` of integers of every width and sign through the resolved engine's integer
-// display path: zero, one, powers of ten and their neighbours, every MIN and MAX, a value that is
+// display path: zero, one, powers of ten and their neighbors, every MIN and MAX, a value that is
 // negative in the narrow type, a value in the upper half of the unsigned range, a second and third
 // argument in one template, nested formats, a width-specified format (the old route), and a
 // string appended to between the pushes.

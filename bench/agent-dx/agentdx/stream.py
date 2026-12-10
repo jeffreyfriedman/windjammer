@@ -66,7 +66,7 @@ def parse(text):
     return result, log, tools
 
 
-def summarise(log, tools):
+def summarize(log, tools):
     """Per-trial attribution inputs: first-turn context, tool-result tokens (chars/3.5), call counts by kind."""
     calls = [c for t in log for c in t["calls"]]
     mcp = {}

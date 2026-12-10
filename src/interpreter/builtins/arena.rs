@@ -1,6 +1,6 @@
 //! `std::arena` (ADR-0025): `Arena<T>`, `Handle<T>`, `Scratch` on the interpreter heap.
 //!
-//! Same observable behaviour as `windjammer_runtime::arena` in a debug build: handles are checked on every
+//! Same observable behavior as `windjammer_runtime::arena` in a debug build: handles are checked on every
 //! access (stale handle after `reset()` and foreign handle both panic with the runtime's messages). Scratch
 //! values are ordinary heap strings/lists (the Go/JS story); the compile-time escape check
 //! (`analyzer::arena_escape`) runs on interpreted programs too, so a program the compiler rejects never runs.
@@ -67,6 +67,8 @@ fn items_mut(v: &mut Value) -> &mut Vec<Value> {
         slot.1 = Value::vec(Vec::new());
     }
     match &mut slot.1 {
+        // The explicit deref chain selects the slice-backed Vec; clippy's auto-deref suggestion does not compile here.
+        #[allow(clippy::explicit_auto_deref)]
         Value::Vec(x) => &mut **Rc::make_mut(x),
         _ => unreachable!(),
     }

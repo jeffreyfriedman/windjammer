@@ -159,7 +159,7 @@ def first_bash_denied(text):
     return False
 
 
-def summarise(stream_text, result_json=None):
+def summarize(stream_text, result_json=None):
     """The per-trial denial record. result_json's permission_denials are merged in when the stream lacks them."""
     stream_text = stream_text or ""
     if result_json and result_json.get("permission_denials"):   # merged by tool_use_id: a denial in both sources counts once
@@ -190,7 +190,7 @@ RUN_CMD = re.compile(r"\bwj\s+(?:run|test)\b|(?:^|[\s;&|])\./|--stdin")
 
 def runs_program(cmd):
     """True when the command RUNS the built program (wj run/test, ./main, ./build/..., --stdin...): its exit status and its own `error:` or
-    panic lines are the PROGRAM's behaviour (a spec-mandated `exit 1` after error lines is a correct run), not evidence that the compile failed."""
+    panic lines are the PROGRAM's behavior (a spec-mandated `exit 1` after error lines is a correct run), not evidence that the compile failed."""
     return bool(RUN_CMD.search(cmd or ""))
 
 
