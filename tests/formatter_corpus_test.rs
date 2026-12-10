@@ -101,7 +101,7 @@ fn formatter_is_idempotent_over_corpus() {
     let mut bad = Vec::new();
     for_each_parsed(|p, _, once, _| {
         let twice = format_source(once, &opts).unwrap();
-        if &twice != once {
+        if twice != once {
             bad.push(p.display().to_string());
         }
     });

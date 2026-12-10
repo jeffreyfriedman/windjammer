@@ -2,7 +2,7 @@
 //! (`impl T`, `D: T`, `where D: T`, `dyn T`, `Box<dyn T>`). The trait's declaration answers: a declared `&mut self`,
 //! a default body that writes, or any implementation that writes (the receiver is the join over all of them).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::{Analyzer, FunctionSignature, OwnershipMode, SignatureRegistry};
@@ -14,8 +14,8 @@ use crate::type_classification::type_name_leaf;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TraitReceivers {
     /// `(trait, method)` some implementation writes through, where the trait leaves the receiver to be inferred.
-    written: HashSet<(String, String)>,
-    supertraits: HashMap<String, Vec<String>>,
+    written: BTreeSet<(String, String)>,
+    supertraits: BTreeMap<String, Vec<String>>,
 }
 
 impl TraitReceivers {
@@ -121,7 +121,7 @@ impl<'ast> Analyzer<'ast> {
     }
 
     /// `AnalyzedFunction::param_traits`.
-    pub(super) fn param_traits(&self, func: &FunctionDecl<'ast>) -> HashMap<String, Vec<String>> {
+    pub(super) fn param_traits(&self, func: &FunctionDecl<'ast>) -> BTreeMap<String, Vec<String>> {
         let known = func.parameters.iter().map(|p| (p.name.clone(), self.bound_traits(&p.type_)));
         known.filter(|(_, traits)| !traits.is_empty()).collect()
     }
