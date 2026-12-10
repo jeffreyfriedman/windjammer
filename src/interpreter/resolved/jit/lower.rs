@@ -80,11 +80,6 @@ pub(crate) struct CalleeExit {
     pub(crate) spills: Vec<Spill>,
     /// The name of each of `spills` (a struct local's for its fields; a hidden variable's starts with `\0`).
     pub(crate) names: Vec<&'static str>,
-    /// The callee's part of the statement path: from the first statement list of its body to the statement that holds
-    /// the exit (the caller's part is `Exit::path`). Stops at the callee statement that contains a nested inlined
-    /// call, as `inline_body` lowers a helper without extending the path. Resuming (C2) consumes it.
-    #[allow(dead_code)]
-    pub(crate) path: Path,
     /// One entry per parameter, in declaration order: how the callee's frame gets it back (`ParamEntry`).
     pub(crate) params: Vec<ParamEntry>,
     /// The same parameters as the callee's parameter scope holds them at the exit, found from the callee's declared
@@ -136,6 +131,9 @@ pub(crate) enum ScopeKind {
     Struct,
     /// A handle (`ParamKind::MutHandle` or `ReadHandle`): no cell.
     Handle,
+    /// The callee declares the parameter but its parameter scope does not bind it: an internal error that
+    /// `shadow::check` reports (never silently skipped).
+    Missing,
 }
 
 /// One declared parameter of the inlined callee, as its scope binds it at an exit: the variable and type of each cell.
@@ -826,7 +824,11 @@ impl Lo<'_, '_> {
         let mut scope_params = Vec::new();
         if let Some(scope) = self.scopes.get(top) {
             for name in &inl.names {
-                let Some((_, bind)) = scope.iter().find(|(n, _)| n == name) else { continue };
+                let found = scope.iter().find(|(n, _)| n == name).filter(|_| !(self.it.mutant("inlmissingparam") && Some(name) == inl.names.first()));
+                let Some((_, bind)) = found else {
+                    scope_params.push(ScopeParam { name, kind: ScopeKind::Missing, cells: Vec::new() });
+                    continue;
+                };
                 let (kind, cells) = match bind {
                     Bind::Var(id) => (ScopeKind::Var, vec![(*id, self.vars[*id].ty)]),
                     Bind::Struct(sid) => (ScopeKind::Struct, self.struct_spill(*sid).fields.iter().map(|(_, b, t)| (*b, *t)).collect()),
@@ -836,7 +838,7 @@ impl Lo<'_, '_> {
             }
         }
         let params = inl.params.clone();
-        Some(Box::new(CalleeExit { spills, names, path: self.path[inl.path_len.min(self.path.len())..].to_vec(), params, scope_params, nested }))
+        Some(Box::new(CalleeExit { spills, names, params, scope_params, nested }))
     }
 
     fn new_exit(&mut self, planned: bool) -> usize {
