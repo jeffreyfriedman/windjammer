@@ -145,21 +145,27 @@ impl std::fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+/// True when a hyper error in the source chain says the request was canceled. reqwest has no predicate for
+/// this, but the chain holds the typed `hyper::Error`, so the answer comes from its type and never from the
+/// error text (which also carries the request URL: `.../orders/canceled` is not a cancellation).
+fn is_canceled(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = source {
+        if err.downcast_ref::<hyper::Error>().is_some_and(|h| h.is_canceled()) {
+            return true;
+        }
+        source = err.source();
+    }
+    false
+}
+
 impl From<reqwest::Error> for HttpError {
     fn from(e: reqwest::Error) -> Self {
         if e.is_timeout() {
             return HttpError::Timeout;
         }
-        // reqwest exposes no typed predicate for a canceled request (`is_timeout`, `is_connect`, `is_status`,
-        // `is_body`, `is_decode`, `is_redirect`, `is_builder` and `is_request` are all there is), and hyper's
-        // `Error::is_canceled` sits behind a type reqwest does not re-export. The one place the cancellation is
-        // recorded is hyper's message ("operation was canceled") in the source chain, so that is what we read.
-        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&e);
-        while let Some(err) = source {
-            if err.to_string().contains("canceled") {
-                return HttpError::Canceled;
-            }
-            source = err.source();
+        if is_canceled(&e) {
+            return HttpError::Canceled;
         }
         if e.is_connect() {
             return HttpError::Connect(e.to_string());
@@ -988,6 +994,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connect_error_whose_url_says_canceled_is_still_a_connect_error() {
+        // Port 1 on loopback refuses at once; the URL path carries the word the old text search matched.
+        let err = reqwest::blocking::get("http://127.0.0.1:1/orders/canceled").unwrap_err();
+        assert!(err.to_string().contains("canceled"), "the error text must carry the URL: {err}");
+        assert!(!is_canceled(&err));
+        assert!(matches!(HttpError::from(err), HttpError::Connect(_)));
+    }
+
+    #[test]
+    fn error_text_alone_never_means_canceled() {
+        let plain = std::io::Error::new(std::io::ErrorKind::Other, "operation was canceled");
+        assert!(!is_canceled(&plain));
+    }
 
     #[test]
     fn retryable_errors_are_timeouts_connects_and_busy_server_statuses() {

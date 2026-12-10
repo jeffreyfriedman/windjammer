@@ -26,10 +26,22 @@ fn main() {
         println("[process_all] SKIPPED no /bin/sh (not unix)")
         return
     }
-    let base = fs::current_dir().unwrap()
+    let base = match fs::current_dir() {
+        Ok(b) => b,
+        Err(e) => {
+            println("[process_cwd] FAIL current_dir ${e}")
+            return
+        }
+    }
     let dir = fs::join(base, "child")
     let _ = fs::create_dir_all(dir)
-    let want = fs::canonicalize(dir).unwrap()
+    let want = match fs::canonicalize(dir) {
+        Ok(w) => w,
+        Err(e) => {
+            println("[process_cwd] FAIL canonicalize ${e}")
+            return
+        }
+    }
     match process::command("pwd", []).cwd(dir).run() {
         Ok(o) => println("[process_cwd] ${o.stdout.trim() == want}"),
         Err(e) => println("[process_cwd] FAIL ${e}"),

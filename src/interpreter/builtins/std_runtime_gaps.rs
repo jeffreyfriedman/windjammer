@@ -1,7 +1,7 @@
 //! Module-qualified standard-library functions that compiled programs reach through the runtime
 //! (`windjammer_runtime::{encoding, mime, math, env, fs, process, regex}`) and that the interpreter
 //! lacked: `encoding.base64_encode_string(..)`, `encoding.url_decode(..)`, `hex_*`, `form_parse`,
-//! `regex.find_all(..)` / `regex.escape(..)`, `mime.from_filename(..)`, `math.TAU`, ...
+//! `regex.find_all(..)` / `regex.escape(..)`, `math.TAU`, ...
 //!
 //! Semantics follow the runtime functions of the same name (same crates, same error texts).
 //! The agreement gate `tests/std_interpreter_agreement_test.rs` keeps this surface from drifting.
@@ -254,12 +254,6 @@ fn register_misc(r: &mut Registry) {
     });
 
     r.func("mime::is_application", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_application")?.starts_with("application/"))));
-    // `from_filename` is `from_path` under its runtime name
-    r.func("mime::from_filename", |it, a| match it.builtins.function("mime::from_path") {
-        Some(f) => f(it, a),
-        None => Err(semantic("mime::from_path is not registered")),
-    });
-
     // the program shares this process's stdout, stderr and stdin (a test runner whose progress should be seen as it
     // happens); the result is its exit status (`-1` when a signal ended it)
     r.func("process::run_inherit", |it, a| {

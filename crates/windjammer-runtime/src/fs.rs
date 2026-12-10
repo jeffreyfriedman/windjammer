@@ -51,6 +51,16 @@ pub fn set_current_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
     std::env::set_current_dir(path).map_err(|e| e.to_string())
 }
 
+/// The working directory (the interpreter's `fs::current_dir` has no capability check either)
+pub fn current_dir() -> Result<String, String> {
+    std::env::current_dir().map(|p| p.to_string_lossy().to_string()).map_err(|e| e.to_string())
+}
+
+/// Append one path component to a base path with the platform separator
+pub fn join<P: AsRef<Path>, C: AsRef<Path>>(base: P, component: C) -> String {
+    base.as_ref().join(component).to_string_lossy().to_string()
+}
+
 /// What `fs::metadata` knows about a path
 #[derive(Debug, Clone)]
 pub struct Metadata {
@@ -94,6 +104,23 @@ pub fn append<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> Result<()
     use std::io::Write;
     let mut f = crate::caps::open_write(path, true).map_err(|e| e.to_string())?;
     f.write_all(contents.as_ref()).map_err(|e| e.to_string())
+}
+
+/// Append bytes to a file, creating it when missing
+pub fn append_bytes<P: AsRef<Path>>(path: P, contents: &[u8]) -> Result<(), String> {
+    append(path, contents)
+}
+
+/// Flush a file's or directory's data and metadata to the storage device (fsync). Windows opens no directory as a
+/// file, so a directory is a no-op there; a file needs write access to be flushed there.
+pub fn sync<P: AsRef<Path>>(path: P) -> Result<(), String> {
+    crate::caps::fs_write(&path);
+    let p = path.as_ref();
+    if cfg!(windows) && p.is_dir() {
+        return Ok(());
+    }
+    let f = if cfg!(windows) { std::fs::OpenOptions::new().write(true).open(p) } else { std::fs::File::open(p) };
+    f.and_then(|f| f.sync_all()).map_err(|e| e.to_string())
 }
 
 /// Write string to file (helper for common case)
@@ -207,6 +234,15 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> Result<Vec<DirEntry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_current_dir_and_join() {
+        let here = current_dir().unwrap();
+        assert_eq!(here, std::env::current_dir().unwrap().to_string_lossy());
+        let joined = join(&here, "child");
+        assert!(std::path::Path::new(&joined).ends_with("child"));
+        assert!(std::path::Path::new(&joined).starts_with(&here));
+    }
 
     #[test]
     fn test_append_creates_then_extends() {

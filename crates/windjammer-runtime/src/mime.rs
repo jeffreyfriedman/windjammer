@@ -86,7 +86,7 @@ fn normalize_extension(ext: &str) -> String {
 }
 
 /// MIME type from a file path: the table above, else `application/octet-stream`
-pub fn from_filename<P: AsRef<Path>>(path: P) -> String {
+pub fn from_path<P: AsRef<Path>>(path: P) -> String {
     let path = path.as_ref();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         if let Some(mime) = known_extension_mime(&normalize_extension(ext)) {
@@ -94,11 +94,6 @@ pub fn from_filename<P: AsRef<Path>>(path: P) -> String {
         }
     }
     APPLICATION_OCTET_STREAM.to_string()
-}
-
-/// Same as `from_filename`
-pub fn from_path<P: AsRef<Path>>(path: P) -> String {
-    from_filename(path)
 }
 
 /// MIME type from a file extension: the table above, else `application/octet-stream`
@@ -143,12 +138,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_from_filename() {
-        assert_eq!(from_filename("test.html"), TEXT_HTML);
-        assert_eq!(from_filename("test.js"), APPLICATION_JAVASCRIPT);
-        assert_eq!(from_filename("test.json"), APPLICATION_JSON);
-        assert_eq!(from_filename("test.png"), IMAGE_PNG);
-        assert_eq!(from_filename("test.wasm"), APPLICATION_WASM);
+    fn test_from_path() {
+        assert_eq!(from_path("test.html"), TEXT_HTML);
+        assert_eq!(from_path("test.js"), APPLICATION_JAVASCRIPT);
+        assert_eq!(from_path("test.json"), APPLICATION_JSON);
+        assert_eq!(from_path("test.png"), IMAGE_PNG);
+        assert_eq!(from_path("test.wasm"), APPLICATION_WASM);
     }
 
     #[test]
@@ -163,8 +158,8 @@ mod tests {
     fn unknown_extension_is_octet_stream() {
         assert_eq!(from_extension("xyz"), APPLICATION_OCTET_STREAM);
         assert_eq!(from_extension(".XYZ"), APPLICATION_OCTET_STREAM);
-        assert_eq!(from_filename("a/b.xyz"), APPLICATION_OCTET_STREAM);
-        assert_eq!(from_filename("noext"), APPLICATION_OCTET_STREAM);
+        assert_eq!(from_path("a/b.xyz"), APPLICATION_OCTET_STREAM);
+        assert_eq!(from_path("noext"), APPLICATION_OCTET_STREAM);
     }
 
     #[test]
