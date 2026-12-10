@@ -60,14 +60,20 @@ pub fn run_interpreted(
         anyhow::bail!("Test path does not exist: {:?}", test_dir);
     }
     let discovery = test_discovery::discover(test_dir)?;
-    if !discovery.errors.is_empty() {
-        anyhow::bail!("{}", discovery.error_summary());
+    // a file that does not parse is skipped and reported; the other files' tests still run, and the run still ends
+    // non-zero (`finish`), so a skipped file can never turn the result silently green
+    let skipped = discovery.error_summary_opt();
+    if let Some(s) = &skipped {
+        eprint!("warning: skipped, {s}");
     }
     if list {
         super::print_listing(&discovery, json);
-        return Ok(());
+        return finish(&skipped, 0);
     }
     if discovery.test_count() == 0 {
+        if skipped.is_some() {
+            return finish(&skipped, 0);
+        }
         return super::report_no_tests(test_dir, allow_empty, json);
     }
     let specs = specs_for(&discovery, filter);
@@ -75,7 +81,7 @@ pub fn run_interpreted(
         let f = filter.unwrap_or_default();
         if allow_empty {
             println!("No tests match filter {f:?} (--allow-empty).");
-            return Ok(());
+            return finish(&skipped, 0);
         }
         anyhow::bail!(
             "filter {f:?} matched none of the {} discovered test(s); use `wj test --list` to see them, or --allow-empty",
@@ -93,20 +99,26 @@ pub fn run_interpreted(
             .collect();
         let doc = serde_json::json!({
             "mode": "interpreted",
-            "success": failed == 0,
+            "success": failed == 0 && skipped.is_none(),
+            "skipped_files": discovery.errors.iter().map(|e| serde_json::json!({ "file": e.path.display().to_string(), "message": e.message })).collect::<Vec<_>>(),
             "passed": results.len() - failed,
             "failed": failed,
             "tests": tests,
         });
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
-        if failed > 0 {
-            std::process::exit(1);
-        }
-        return Ok(());
+        return finish(&skipped, if failed > 0 { 1 } else { 0 });
     }
     let code = report_tests(&results);
-    if code != 0 {
-        std::process::exit(code);
+    finish(&skipped, code)
+}
+
+/// End the run: exit non-zero when a test failed (`code`) or a file was skipped, else return.
+fn finish(skipped: &Option<String>, code: i32) -> Result<()> {
+    if skipped.is_some() {
+        eprintln!("FAILED: the files above were skipped, so the run is incomplete");
+    }
+    if code != 0 || skipped.is_some() {
+        std::process::exit(if code != 0 { code } else { 1 });
     }
     Ok(())
 }

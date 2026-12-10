@@ -300,13 +300,19 @@ pub fn run(cli: Cli) -> Result<()> {
                 std::process::exit(windjammer::cli::watch::watch(&root, child_args, None));
             }
             // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`.
-            let doc_count = if list || json { 0 } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
+            // A doctest failure is reported and remembered; the tests still run, and the run ends non-zero.
+            let (doc_count, doc_failed) = if list || json { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
             if doc {
+                if doc_failed > 0 {
+                    std::process::exit(1);
+                }
                 return Ok(());
             }
             let allow_empty = allow_empty || doc_count > 0;
             if interpret {
-                return run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), switches);
+                run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), switches)?;
+                exit_if_doctests_failed(doc_failed);
+                return Ok(());
             }
             windjammer::run_tests_with_options(windjammer::TestRunOptions {
                 path,
@@ -327,6 +333,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 list,
                 allow_empty,
             })?;
+            exit_if_doctests_failed(doc_failed);
         }
         Commands::Replay { paths, script, json, simulate, seed, faults, allow, at_effect } => windjammer::cli::replay::execute(windjammer::cli::replay::Args { paths, script, json, simulate, seed, faults, allow, at_effect })?,
         Commands::Reduce {
@@ -652,18 +659,25 @@ fn run_repl() -> Result<()> {
     Ok(())
 }
 
-/// Run the doctests under `path`; exits non-zero on a failure. Returns how many ran.
-fn run_doctests(path: Option<&std::path::Path>, filter: Option<&str>, compiled: bool) -> Result<usize> {
+/// Run the doctests under `path` and report them. Returns how many ran and how many failed; the caller decides when to
+/// exit (a failure must not stop the tests that follow, but it must still fail the run).
+fn run_doctests(path: Option<&std::path::Path>, filter: Option<&str>, compiled: bool) -> Result<(usize, usize)> {
     let root = path.unwrap_or_else(|| std::path::Path::new("."));
     let exe = std::env::current_exe()?;
     let results = windjammer::doctest::run::run_doctests(root, filter, compiled.then_some(exe.as_path()));
     if results.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
-    if windjammer::doctest::run::report(&results) > 0 {
+    let failed = windjammer::doctest::run::report(&results);
+    Ok((results.len(), failed))
+}
+
+/// Exit with status 1 after the tests ran when a doctest failed before them.
+fn exit_if_doctests_failed(failed: usize) {
+    if failed > 0 {
+        eprintln!("FAILED: {failed} doctest(s) failed");
         std::process::exit(1);
     }
-    Ok(results.len())
 }
 
 
