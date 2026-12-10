@@ -86,17 +86,25 @@ bounded() {
     # No `timeout`: run the job in its own process group (job control gives a background job its own group, whose id
     # is the job's pid) and kill the whole group, so cargo's children (rustc, the test binary, a hung driver call) die
     # with it, not only cargo. The watchdog has its own group too, so stopping it also stops its `sleep` (no orphan).
+    # The timeout decision comes from a flag, not from the exit status: the watchdog creates a flag file in this job's
+    # own private scratch dir before it kills anything, and whenever that flag exists the job timed out (124). What
+    # status a killed job reports is up to the OS (143/137 on POSIX, 0 for a job killed by `taskkill /T` on Windows,
+    # 0 for a job that traps TERM and exits cleanly), so no status is trusted and nothing here branches on the OS.
+    bounded_flagdir=$(mktemp -d "${TMPDIR:-/tmp}/wjbounded.XXXXXX") || return 1
     set -m
     "$@" >"$log" 2>&1 &
     pid=$!
-    ( sleep "$secs"; kill_tree "$pid" TERM; sleep "${WJ_GPU_KILL_GRACE:-30}"; kill_tree "$pid" KILL ) &
+    ( sleep "$secs"; : >"$bounded_flagdir/fired"; kill_tree "$pid" TERM; sleep "${WJ_GPU_KILL_GRACE:-30}"; kill_tree "$pid" KILL ) &
     dog=$!
     set +m
     bounded_dog=$dog
     wait "$pid"; rc=$?
     kill -TERM -- "-$dog" 2>/dev/null; wait "$dog" 2>/dev/null
     kill_tree "$pid" KILL
-    if [ $rc -eq 143 ] || [ $rc -eq 137 ]; then return 124; fi
+    fired=no
+    [ -e "$bounded_flagdir/fired" ] && fired=yes
+    rm -rf "$bounded_flagdir"
+    if [ $fired = yes ]; then return 124; fi
     return $rc
 }
 
@@ -112,6 +120,9 @@ if [ $selftest = yes ]; then
     alive=no
     if [ -n "$gc" ] && kill -0 "$gc" 2>/dev/null; then alive=yes; kill -KILL "$gc" 2>/dev/null; fi
     rm -f "$tlog" "$pf"
+    # a job that traps TERM and exits 0 (what a Windows job killed by taskkill reads as): the watchdog fired, so 124
+    bounded 1 "$tlog" sh -c 'trap "exit 0" TERM; while :; do sleep 1; done'; trap_rc=$?
+    rm -f "$tlog"
     # a job that ends on its own (after the watchdog has started its `sleep`): the watchdog and that `sleep` must be
     # gone with it (its group is empty)
     bounded 300 "$tlog" sleep 1
@@ -156,10 +167,10 @@ if [ $selftest = yes ]; then
     unset WJ_GPU_REQUIRE_DEVICE
     # the parser itself: --require-gpu and --require-hardware are accepted, a typo is not
     bash "$0" --require-gpu-typo >/dev/null 2>&1; [ $? -eq 64 ] || { echo "self-test: FAIL (an unknown flag was accepted)"; flags_ok=no; }
-    if [ $hung_rc -eq 124 ] && [ -n "$gc" ] && [ $alive = no ] && [ $dog_left = no ] && [ "$native" != alive ] && [ "$native" != "no pid recorded" ] && [ "${native#status}" = "$native" ] && { [ "$trc" = n/a ] || [ "$trc" = 124 ]; } && [ $flags_ok = yes ]; then
-        echo "self-test: PASS (hung job's whole group killed, status 124; watchdog reaped; native grandchild: $native; timeout -k status: $trc; --require-gpu does not set WJ_GPU_REQUIRE_DEVICE, --require-hardware does)"; exit 0
+    if [ $hung_rc -eq 124 ] && [ $trap_rc -eq 124 ] && [ -n "$gc" ] && [ $alive = no ] && [ $dog_left = no ] && [ "$native" != alive ] && [ "$native" != "no pid recorded" ] && [ "${native#status}" = "$native" ] && { [ "$trc" = n/a ] || [ "$trc" = 124 ]; } && [ $flags_ok = yes ]; then
+        echo "self-test: PASS (hung job's whole group killed, status 124; a TERM-trapping job that exits 0 still 124; watchdog reaped; native grandchild: $native; timeout -k status: $trc; --require-gpu does not set WJ_GPU_REQUIRE_DEVICE, --require-hardware does)"; exit 0
     fi
-    echo "self-test: FAIL (status $hung_rc, grandchild '$gc' alive: $alive, watchdog left: $dog_left, native grandchild: $native, timeout -k status: $trc (want 124), flags ok: $flags_ok)"; exit 1
+    echo "self-test: FAIL (status $hung_rc, TERM-trapping exit-0 job status $trap_rc (want 124), grandchild '$gc' alive: $alive, watchdog left: $dog_left, native grandchild: $native, timeout -k status: $trc (want 124), flags ok: $flags_ok)"; exit 1
 fi
 
 # job NAME SECS CMD...: run, count test results and SKIPPED lines, record the outcome.

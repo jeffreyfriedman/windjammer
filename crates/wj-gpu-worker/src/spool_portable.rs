@@ -5,7 +5,7 @@
 //!   the worker serves (the Windows twin of reaching every file relative to a descriptor, T2/S2). Every path used
 //!   afterwards is therefore under the directory that was checked at open.
 //! - A job file is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`), and must be a regular file with
-//!   one link (`GetFileInformationByHandle`, on the open handle), within the size cap (S1, T3, T5). Ownership is not
+//!   one link (`GetFileInformationByHandleEx`, on the open handle), within the size cap (S1, T3, T5). Ownership is not
 //!   checked: the spool lives under the user's profile, whose ACL admits this user alone.
 //! - A bell is a small regular file. A listener holds it open for reading and writing; "somebody listens" is an
 //!   exclusive open failing with a sharing violation, and a ring writes one byte into it only then (S3: a file nobody
@@ -77,35 +77,35 @@ mod sys {
         md.file_type().is_symlink()
     }
 
-    /// The number of hard links of an open file.
+    /// The number of hard links of an open file, from the handle itself: `GetFileInformationByHandleEx` with
+    /// `FileStandardInfo` (class 1) fills a `FILE_STANDARD_INFO`, whose `NumberOfLinks` is the file's current count
+    /// of directory entries, read from the file object the handle refers to, so a link made after the handle was
+    /// opened is counted. The struct is `AllocationSize: i64, EndOfFile: i64, NumberOfLinks: u32, DeletePending: u8,
+    /// Directory: u8` (24 bytes with padding). An error from the call is returned, never read as "one link".
     #[cfg(windows)]
     pub fn links(f: &File) -> io::Result<u32> {
         use std::ffi::c_void;
         use std::os::windows::io::AsRawHandle;
+        const FILE_STANDARD_INFO_CLASS: i32 = 1;
         #[repr(C)]
         #[derive(Default)]
-        struct ByHandleFileInformation {
-            attributes: u32,
-            creation: [u32; 2],
-            access: [u32; 2],
-            write: [u32; 2],
-            volume: u32,
-            size_high: u32,
-            size_low: u32,
-            links: u32,
-            index_high: u32,
-            index_low: u32,
+        struct FileStandardInfo {
+            allocation_size: i64,
+            end_of_file: i64,
+            number_of_links: u32,
+            delete_pending: u8,
+            directory: u8,
         }
         extern "system" {
-            fn GetFileInformationByHandle(h: *mut c_void, info: *mut ByHandleFileInformation) -> i32;
+            fn GetFileInformationByHandleEx(h: *mut c_void, class: i32, info: *mut c_void, size: u32) -> i32;
         }
-        let mut info = ByHandleFileInformation::default();
-        // SAFETY: `f` is an open file handle and `info` a correctly laid-out out-parameter.
-        let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle().cast(), &mut info) };
+        let mut info = FileStandardInfo::default();
+        // SAFETY: `f` is an open file handle and `info` a correctly laid-out out-parameter of the stated size.
+        let ok = unsafe { GetFileInformationByHandleEx(f.as_raw_handle().cast(), FILE_STANDARD_INFO_CLASS, (&mut info as *mut FileStandardInfo).cast(), std::mem::size_of::<FileStandardInfo>() as u32) };
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(info.links)
+        Ok(info.number_of_links)
     }
     #[cfg(not(windows))]
     pub fn links(f: &File) -> io::Result<u32> {
@@ -536,22 +536,43 @@ mod tests {
         }
     }
 
+    /// A held bell, a second hard link to it, and the open file the ring would check.
+    fn linked_bell(tag: &str) -> (PathBuf, Fd, Fd) {
+        let (p, d) = dir(tag);
+        make_fifo(&d, "victim.bell").unwrap();
+        let l = listen(&d, "victim.bell").unwrap();
+        std::fs::hard_link(p.join("victim.bell"), p.join("other")).unwrap();
+        (p, d, l)
+    }
+
+    /// Unix: there is no share-mode listener here, so `alive` need not hold; test the link count the ring reads, and
+    /// the refusal whenever the bell is alive.
+    #[cfg(unix)]
     #[test]
     fn a_bell_with_a_second_link_is_not_written() {
-        let (p, d) = dir("ringlink");
-        make_fifo(&d, "victim.bell").unwrap();
-        let _l = listen(&d, "victim.bell").unwrap();
-        std::fs::hard_link(p.join("victim.bell"), p.join("other")).unwrap();
-        // without Windows share modes `alive` is false here, so also test the link count the ring reads; on Windows
-        // the listener makes it alive, so the guarded check below must run there
-        #[cfg(windows)]
-        assert!(alive(&d, "victim.bell"), "a held bell is alive on Windows");
+        let (p, d, _l) = linked_bell("ringlink");
         let f = open_entry(&p.join("victim.bell")).unwrap();
         assert_eq!(sys::links(&f).unwrap(), 2);
         if alive(&d, "victim.bell") {
             assert!(ring(&d, "victim.bell").is_err());
             assert_eq!(std::fs::read(p.join("victim.bell")).unwrap().len(), 0, "a linked bell was written");
         }
+    }
+
+    /// Windows: the listener's share mode makes the bell alive, so the ring must get as far as the link check. The
+    /// count comes from `sys::links`, which asks the open handle (`GetFileInformationByHandleEx`, `FileStandardInfo`,
+    /// field `NumberOfLinks`), so a link made after the listener opened is counted. The ring has to refuse, and write
+    /// nothing. The messages carry each value so a red run says which step failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_bell_with_a_second_link_is_not_written() {
+        let (p, d, _l) = linked_bell("ringlink");
+        assert!(alive(&d, "victim.bell"), "a held bell is alive on Windows");
+        let f = open_entry(&p.join("victim.bell")).expect("open the linked bell");
+        assert_eq!(sys::links(&f).expect("link count"), 2, "link count of the second handle");
+        let rung = ring(&d, "victim.bell");
+        assert!(rung.is_err(), "ring on a bell with 2 links returned {rung:?}");
+        assert_eq!(std::fs::read(p.join("victim.bell")).unwrap().len(), 0, "a linked bell was written");
     }
 
     /// A link at any component, not only the last, makes the root not canonical; `..` too.

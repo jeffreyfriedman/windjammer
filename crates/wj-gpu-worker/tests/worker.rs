@@ -13,26 +13,38 @@ use wj_gpu_worker::worker::{Admitted, Handle, Stopped};
 const BOTH: Admitted = Admitted { f32: true, f64: true };
 
 /// A symlink to a file, or `false` when this account may not make one (Windows without developer mode or admin).
+#[cfg(unix)]
 fn link_file(target: &Path, link: &Path) -> bool {
-    #[cfg(unix)]
-    return std::os::unix::fs::symlink(target, link).is_ok();
-    #[cfg(windows)]
-    {
-        let made = std::os::windows::fs::symlink_file(target, link).is_ok();
-        // CI runners hold the privilege: there the case must run, never be skipped (`gpu-windows` sets this)
-        assert!(made || std::env::var_os("WJ_REQUIRE_SYMLINK").is_none(), "WJ_REQUIRE_SYMLINK is set but no file symlink could be made");
-        if !made {
-            eprintln!("NOTE: no file symlink could be made here (the account lacks the symlink privilege): the symlinked-file case was NOT exercised; a CI run with the privilege covers it");
-        }
-        return made;
+    std::os::unix::fs::symlink(target, link).is_ok()
+}
+
+/// A symlink to a file, or `false` when this account may not make one (Windows without developer mode or admin).
+#[cfg(windows)]
+fn link_file(target: &Path, link: &Path) -> bool {
+    let made = std::os::windows::fs::symlink_file(target, link).is_ok();
+    // CI runners hold the privilege: there the case must run, never be skipped (`gpu-windows` sets this)
+    assert!(made || std::env::var_os("WJ_REQUIRE_SYMLINK").is_none(), "WJ_REQUIRE_SYMLINK is set but no file symlink could be made");
+    if !made {
+        eprintln!("NOTE: no file symlink could be made here (the account lacks the symlink privilege): the symlinked-file case was NOT exercised; a CI run with the privilege covers it");
     }
+    made
+}
+
+/// Whether a file symlink must have been made for the symlinked-job case to count: always on unix, optional on Windows.
+#[cfg(unix)]
+const FILE_SYMLINK_REQUIRED: bool = true;
+#[cfg(windows)]
+const FILE_SYMLINK_REQUIRED: bool = false;
+
+/// A link to a directory: a symlink.
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
 }
 
 /// A link to a directory: a symlink, or on Windows (where symlinks need a privilege) a junction, which needs none.
+#[cfg(windows)]
 fn link_dir(target: &Path, link: &Path) {
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
-    #[cfg(windows)]
     if std::os::windows::fs::symlink_dir(target, link).is_err() {
         let st = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().unwrap();
         if !st.status.success() {
@@ -40,6 +52,36 @@ fn link_dir(target: &Path, link: &Path) {
         }
         assert!(st.status.success(), "mklink /J: {}", String::from_utf8_lossy(&st.stdout));
     }
+}
+
+/// An entry the worker cannot open: mode 000.
+#[cfg(unix)]
+fn unopenable_job(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    None
+}
+
+/// An entry the worker cannot open: held by this process with no sharing, until the returned handle drops.
+#[cfg(windows)]
+fn unopenable_job(path: &Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path).ok()
+}
+
+/// A socket (binding one is refused inside some sandboxes: then the entry is simply absent) and a FIFO in `inq`.
+#[cfg(unix)]
+fn socket_and_fifo(inq: &Path) -> Option<std::os::unix::net::UnixListener> {
+    let sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).ok();
+    let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
+    sock
+}
+
+/// Windows has neither sockets in the spool nor FIFOs: nothing to plant.
+#[cfg(windows)]
+fn socket_and_fifo(_inq: &Path) -> Option<std::fs::File> {
+    None
 }
 
 fn spool(tag: &str) -> PathBuf {
@@ -113,6 +155,21 @@ fn no_worker_is_reported_at_connect_without_waiting() {
     drop(w); // stopped: the bell has no listener again
     assert_eq!(client::connect(&root).err(), Some(Absent::NoWorker));
     assert!(t.elapsed() < Duration::from_secs(5));
+}
+
+/// A dead worker is distinguishable from a live one by `alive`, on every OS: a bell nobody ever opened has no listener,
+/// the same bell held by a listener has one. (A mutant that makes `alive` always true, or always false, turns this red;
+/// the connect test above cannot tell, because a missing status file already answers NoWorker.) A fresh bell is used,
+/// not a stopped worker's, so no forked child can be holding a copy.
+#[test]
+fn no_worker_is_reported_by_alive_until_somebody_listens() {
+    let root = spool("alive");
+    let dir = wj_gpu_worker::spool::open_dir(&root).unwrap();
+    wj_gpu_worker::spool::make_fifo(&dir, "dead.bell").unwrap();
+    assert!(!wj_gpu_worker::spool::alive(&dir, "dead.bell"), "a bell nobody listens on is alive");
+    let _l = wj_gpu_worker::spool::listen(&dir, "dead.bell").unwrap();
+    assert!(wj_gpu_worker::spool::alive(&dir, "dead.bell"), "a held bell is not alive");
+    assert!(!wj_gpu_worker::spool::alive(&dir, "missing.bell"), "a missing bell is alive");
 }
 
 /// The end state of the intermittent failure, made deterministic. Another thread of the test binary starts a program
@@ -203,7 +260,7 @@ fn s1_symlinked_and_hardlinked_job_files_are_never_read() {
     let mut linked = false;
     let answered = plant(&root, "evil-1.job", |p| linked = link_file(&secret, p));
     assert!(!answered, "a symlinked job was answered");
-    assert!(linked || cfg!(windows), "no symlink could be made");
+    assert!(linked || !FILE_SYMLINK_REQUIRED, "no symlink could be made");
     assert!(!plant(&root, "evil-2.job", |p| std::fs::hard_link(&secret, p).unwrap()), "a hardlinked job was answered");
     assert!(secret.exists(), "the link target is untouched");
     // a plain file of the same bytes is served (the test can tell an answer from none)
@@ -222,24 +279,9 @@ fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
     // names sort before `good-9.job`, so each is met first
     // an entry that cannot be opened: mode 000 (unix), or held open by another process with no sharing (Windows)
     std::fs::write(inq.join("bad1-1.job"), &bytes).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0o000)).unwrap();
-    }
-    #[cfg(windows)]
-    let _held = {
-        use std::os::windows::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(inq.join("bad1-1.job")).unwrap()
-    };
-    // a socket (binding one is refused inside some sandboxes: then this entry is simply absent) and a FIFO
-    #[cfg(unix)]
-    let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).ok();
-    #[cfg(unix)]
-    {
-        let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
-    }
+    let _held = unopenable_job(&inq.join("bad1-1.job"));
+    // a socket and a FIFO (unix only)
+    let _sock = socket_and_fifo(&inq);
     std::fs::create_dir(inq.join("bad3-1.job")).unwrap();
     // a good job whose result name is a directory in out/
     std::fs::create_dir(root.join("out").join("bad4-1.res")).unwrap();
