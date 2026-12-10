@@ -92,7 +92,7 @@ struct Watch;
 #[cfg(target_arch = "wasm32")]
 impl Watch {
     fn begin(&self, _file: &std::path::Path, _name: &str) {}
-    fn end(&self) {}
+    fn end(&self, _stopped: bool) {}
     fn stop_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         Default::default()
     }
@@ -772,7 +772,8 @@ fn run_one_test(
         Err(e) => Err(e),
     };
     if let Some(w) = &share.watch {
-        w.end();
+        // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)
+        w.end(matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED));
     }
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
@@ -824,6 +825,12 @@ pub fn install_simulation(it: &mut Interpreter, cfg: &super::effect_port::sim::S
 
 /// Print a cargo-test-like report. Returns the process exit code.
 pub fn report_tests(results: &[TestResult]) -> i32 {
+    report_tests_timed_out(results, false)
+}
+
+/// `report_tests`; `timed_out`: a test the `--timeout` watchdog stopped is not among `results` (the run printed its
+/// `TIMEOUT` line), and it counts as a failure: the summary never says `ok` for a run that did not finish.
+pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
     for r in results {
         println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
     }
@@ -831,13 +838,15 @@ pub fn report_tests(results: &[TestResult]) -> i32 {
     for r in &failed {
         println!("\n---- {} ----\n{}", r.name, r.message);
     }
+    let stopped = usize::from(timed_out);
     println!(
-        "\ntest result: {}. {} passed; {} failed (interpreted, no cargo)",
-        if failed.is_empty() { "ok" } else { "FAILED" },
+        "\ntest result: {}. {} passed; {} failed{} (interpreted, no cargo)",
+        if failed.is_empty() && !timed_out { "ok" } else { "FAILED" },
         results.len() - failed.len(),
-        failed.len()
+        failed.len() + stopped,
+        if timed_out { " (1 timed out)" } else { "" }
     );
-    if failed.is_empty() { 0 } else { 1 }
+    if failed.is_empty() && !timed_out { 0 } else { 1 }
 }
 
 impl Interpreter {

@@ -2,13 +2,19 @@
 //! the limit stops the whole run with exit status 124 (the status of `wj run --limits`), naming the test and its file,
 //! so a hang never ends a run in silence. The tracker is handed to the test loop (`runner.rs`); it is never a static.
 //!
-//! The stop is cooperative, like the `--limits wall` limit: the watchdog sets a flag the interpreter polls every 1024
-//! steps, the test ends, the loop stops, and everything unwinds normally (scratch directories removed, crate and MCP
-//! hosts and their child processes dropped). Only when the test does not reach a poll within [`GRACE`] (a blocking
-//! host call) does the watchdog fall back to removing this process's scratch directories and `process::exit`.
+//! The stop is cooperative, like the `--limits wall` limit: the watchdog sets the interpreter's stop flag (one contract
+//! for both engines: the tree walker polls it every 1024 steps, the resolved engine at every loop iteration and call,
+//! machine code at every loop head), the test ends, the loop stops, and everything unwinds normally (scratch
+//! directories removed, crate and MCP hosts and their child processes dropped). Only when the test does not reach a
+//! poll within [`GRACE`] (a blocking host call) does the watchdog fall back to removing this process's scratch
+//! directories and `process::exit`.
+//!
+//! A test that finishes as the watchdog fires is reported as what it did: [`Tracker::end`] decides under the same lock
+//! the watchdog fires under, so the test either ended first (no timeout) or was fired on and counts as stopped only if
+//! it ended with the stop error.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,6 +25,7 @@ pub const TIMEOUT_EXIT: i32 = 124;
 const GRACE: Duration = Duration::from_secs(3);
 
 struct Running {
+    seq: u64,
     file: PathBuf,
     name: String,
     started: Instant,
@@ -46,6 +53,7 @@ struct Shared {
     running: Mutex<Option<Running>>,
     fired: Mutex<Option<TimeoutReport>>,
     stop: Arc<AtomicBool>,
+    seq: AtomicU64,
 }
 
 /// Marks the test that is running (cheap to clone; shared with the watchdog thread).
@@ -56,14 +64,22 @@ impl Tracker {
     /// `name` in `file` starts now.
     pub fn begin(&self, file: &Path, name: &str) {
         if let Ok(mut g) = self.0.running.lock() {
-            *g = Some(Running { file: file.to_path_buf(), name: name.to_string(), started: Instant::now() });
+            let seq = self.0.seq.fetch_add(1, Ordering::Relaxed);
+            *g = Some(Running { seq, file: file.to_path_buf(), name: name.to_string(), started: Instant::now() });
         }
     }
 
-    /// No test is running.
-    pub fn end(&self) {
-        if let Ok(mut g) = self.0.running.lock() {
-            *g = None;
+    /// The test ended. `stopped`: it ended with the stop error. A watchdog that fired on a test that ended otherwise
+    /// (it passed, or failed on its own, just as the limit passed) is taken back: the real outcome stands and the
+    /// run goes on, so the race is decided by what the test did, never by which thread was a tick earlier.
+    pub fn end(&self, stopped: bool) {
+        let Ok(mut running) = self.0.running.lock() else { return };
+        *running = None;
+        if let Ok(mut fired) = self.0.fired.lock() {
+            if fired.is_some() && !stopped {
+                *fired = None;
+                self.0.stop.store(false, Ordering::Relaxed);
+            }
         }
     }
 
@@ -77,12 +93,13 @@ impl Tracker {
         self.0.fired.lock().ok().and_then(|g| g.clone())
     }
 
-    /// The report of a test that has run for `limit` or longer, if one has.
-    fn overdue(&self, limit: Duration) -> Option<TimeoutReport> {
+    /// Fire on a test that has run for `limit` or longer: record the report and set the stop flag, both under the
+    /// lock `end` takes. Returns the report and the test's number.
+    fn fire(&self, limit: Duration) -> Option<(TimeoutReport, u64)> {
         let g = self.0.running.lock().ok()?;
         let r = g.as_ref()?;
         let secs = limit.as_secs();
-        (r.started.elapsed() >= limit).then(|| TimeoutReport {
+        let report = (r.started.elapsed() >= limit).then(|| TimeoutReport {
             line: format!("test {} ... TIMEOUT", r.name),
             error: format!(
                 "error: test `{}` in {} still running after {secs}s: the run was stopped by --timeout {secs} [test.timeout]",
@@ -92,7 +109,17 @@ impl Tracker {
             file: r.file.clone(),
             name: r.name.clone(),
             limit_secs: secs,
-        })
+        })?;
+        if let Ok(mut f) = self.0.fired.lock() {
+            *f = Some(report.clone());
+        }
+        self.0.stop.store(true, Ordering::Relaxed);
+        Some((report, r.seq))
+    }
+
+    /// Is test `seq` still the one running?
+    fn still_running(&self, seq: u64) -> bool {
+        self.0.running.lock().ok().is_some_and(|g| g.as_ref().is_some_and(|r| r.seq == seq))
     }
 }
 
@@ -126,18 +153,27 @@ impl Watchdog {
             .name("wj-test-watchdog".into())
             .spawn(move || {
                 while !d.load(Ordering::Relaxed) {
-                    if let Some(report) = t.overdue(limit) {
-                        if let Ok(mut f) = t.0.fired.lock() {
-                            *f = Some(report.clone());
-                        }
-                        t.0.stop.store(true, Ordering::Relaxed);
-                        // the cooperative stop: the run ends, the loop stops and drops this watchdog
+                    if let Some((report, seq)) = t.fire(limit) {
+                        // the cooperative stop: the run ends, the loop stops and drops this watchdog; a test that
+                        // ended on its own after all (`Tracker::end`) is left alone
                         let deadline = Instant::now() + GRACE;
                         while Instant::now() < deadline {
                             if d.load(Ordering::Relaxed) {
                                 return;
                             }
+                            if !t.still_running(seq) {
+                                break;
+                            }
                             std::thread::sleep(Duration::from_millis(5));
+                        }
+                        // decided under the lock `Tracker::end` takes: held through the exit, so a test that ends now
+                        // waits and the process leaves as the timeout it was
+                        let running = t.0.running.lock();
+                        if !running.as_ref().ok().is_some_and(|g| g.as_ref().is_some_and(|r| r.seq == seq)) {
+                            if t.fired().is_some() {
+                                return; // the stopped test ended: the run reports the timeout and stops
+                            }
+                            continue; // the test ended on its own: back to watching
                         }
                         // the test never reached a poll (a blocking host call): clean up and leave
                         use std::io::Write;
@@ -170,5 +206,46 @@ impl Drop for Watchdog {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running(t: &Tracker) {
+        t.begin(Path::new("a_test.wj"), "test_a");
+    }
+
+    /// A watchdog that fired on a test that then ended without the stop error is taken back: the real outcome wins.
+    #[test]
+    fn a_test_that_ends_on_its_own_as_the_watchdog_fires_is_not_a_timeout() {
+        let t = Tracker::default();
+        running(&t);
+        assert!(t.fire(Duration::ZERO).is_some());
+        assert!(t.fired().is_some() && t.stop_flag().load(Ordering::Relaxed));
+        t.end(false);
+        assert!(t.fired().is_none(), "the test passed or failed on its own");
+        assert!(!t.stop_flag().load(Ordering::Relaxed), "the next test must not start stopped");
+    }
+
+    #[test]
+    fn a_test_stopped_by_the_watchdog_is_a_timeout() {
+        let t = Tracker::default();
+        running(&t);
+        t.fire(Duration::ZERO).expect("overdue");
+        t.end(true);
+        let r = t.fired().expect("reported");
+        assert_eq!((r.name.as_str(), r.limit_secs), ("test_a", 0));
+        assert!(t.stop_flag().load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_test_that_ended_before_the_watchdog_looked_is_not_fired_on() {
+        let t = Tracker::default();
+        running(&t);
+        t.end(false);
+        assert!(t.fire(Duration::ZERO).is_none());
+        assert!(t.fired().is_none());
     }
 }
