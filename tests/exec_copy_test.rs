@@ -31,7 +31,10 @@ fn a_copy_runs_while_other_threads_spawn_processes() {
     for i in 0..40 {
         let copy = d.path().join(format!("wj-copy-{i}"));
         exec_copy::copy_executable(Path::new(WJ), &copy);
-        match Command::new(&copy).arg("--version").stdin(Stdio::null()).output() {
+        let ran = Command::new(&copy).arg("--version").stdin(Stdio::null()).output();
+        // Delete each copy right after use: 40 copies of wj would keep over a GB on disk.
+        let _ = std::fs::remove_file(&copy);
+        match ran {
             Ok(o) if o.status.success() => {}
             Ok(o) => failure = Some(format!("round {i}: exit {:?}", o.status)),
             Err(e) => failure = Some(format!("round {i}: {e}")),
