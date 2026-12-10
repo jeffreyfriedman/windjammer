@@ -268,7 +268,7 @@ struct Collect<'i> {
     closure_args: HashMap<String, Option<String>>,
     /// `let x: int = ..` / `let s = "lit"`: scalar kind and whether it was declared.
     scalars: HashMap<String, (Kind, bool)>,
-    /// Bindings initialised with a std iterator (`let parts = "a,b".split(",")`), by the std declaration.
+    /// Bindings initialized with a std iterator (`let parts = "a,b".split(",")`), by the std declaration.
     iter_locals: iterators::IterLocals,
     /// Bindings declared with a std surface type (`let m: HashMap<string, int>`, a `&Vec<int>` parameter).
     surface_of: HashMap<String, &'static str>,
@@ -766,7 +766,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
     }
 
     /// Insert `.collect()` at the end of the `let [mut] <name>[: T] = <iterator>` line when that line is exactly that
-    /// statement (one binding of the name, no trailing comment, the initialiser ends in `)`).
+    /// statement (one binding of the name, no trailing comment, the initializer ends in `)`).
     /// Byte range of the line `let [mut] <name>[: T] = ..` when the function binds the name exactly once on a line of
     /// its own.
     fn binding_line(&self, name: &str) -> Option<(usize, usize)> {
@@ -1117,7 +1117,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             let pool: Vec<String> = idx.types.iter().cloned().collect();
             d = match closest(&n, pool.iter()) {
                 Some(best) => d.with_help(format!("a type with a similar name exists: `{best}`")),
-                None => d.with_help(format!("define it, or import it with `use`")),
+                None => d.with_help("define it, or import it with `use`".to_string()),
             };
             self.cx.out.push(d);
         }

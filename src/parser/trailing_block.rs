@@ -6,7 +6,7 @@
 //
 // A call `f(args)` followed on the SAME line by `{` passes the block as one more positional argument, a closure
 // (`{ params -> body }` or `{ body }`). Exactly one trailing block per call; parentheses are required.
-// Not recognised in the header of `if` / `while` / `for` / `match` (where `{` opens the body): decided by scanning
+// Not recognized in the header of `if` / `while` / `for` / `match` (where `{` opens the body): decided by scanning
 // back from the `(` of the call to the start of the expression (`header_context`).
 // Lowering: `Expression::Closure`, appended after the positional arguments (named ones keep their place).
 

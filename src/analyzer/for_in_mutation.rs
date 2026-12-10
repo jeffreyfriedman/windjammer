@@ -27,7 +27,7 @@ use super::stdlib_method_traits::{lookup_method_signature, method_call_mutates_r
 use super::task_structure::children;
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Diagnostic code of a loop that changes what it iterates.
 pub const CODE: &str = "WJ0202";
@@ -111,7 +111,7 @@ impl LoopMutation {
 /// Every loop of `program` that changes the collection it iterates, in source order. `spans` is the parser's span
 /// log (`SpanSnapshot::default()` when there is none).
 pub fn check(program: &Program<'_>, spans: &SpanSnapshot) -> Vec<LoopMutation> {
-    let mut cx = Cx { structs: HashMap::new(), free_fns: HashMap::new(), methods: HashMap::new(), spans, env: Vec::new(), out: Vec::new() };
+    let mut cx = Cx { structs: BTreeMap::new(), free_fns: BTreeMap::new(), methods: BTreeMap::new(), spans, env: Vec::new(), out: Vec::new() };
     cx.collect(&program.items);
     cx.items(&program.items);
     // an inner loop over the same path owns the change: keep the last (innermost) report per change
@@ -134,10 +134,10 @@ pub fn gate(program: &Program<'_>) -> Result<(), String> {
 }
 
 struct Cx<'a, 'ast> {
-    structs: HashMap<String, &'a StructDecl<'ast>>,
-    free_fns: HashMap<String, Type>,
+    structs: BTreeMap<String, &'a StructDecl<'ast>>,
+    free_fns: BTreeMap<String, Type>,
     /// `(type, method)` -> declared return type, `Self` already replaced.
-    methods: HashMap<(String, String), Type>,
+    methods: BTreeMap<(String, String), Type>,
     spans: &'a SpanSnapshot,
     /// Bindings in scope, innermost last; `None` = type not declared.
     env: Vec<(String, Option<Type>)>,

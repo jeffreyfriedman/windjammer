@@ -34,7 +34,7 @@ fn rewrite_crate_qualified_paths(code: &str, lib_crate_name: &str, test_modules:
         out.push_str(before);
         let standalone = !before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':');
         let segment: String = tail[PATH.len()..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        if standalone && !segment.is_empty() && !test_modules.iter().any(|m| *m == segment) {
+        if standalone && !segment.is_empty() && !test_modules.contains(&segment) {
             out.push_str(lib_crate_name);
             out.push_str("::");
         } else {

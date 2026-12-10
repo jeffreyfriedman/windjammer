@@ -179,7 +179,7 @@ impl IrFunction {
     pub fn record_ownership_stage(&mut self, stage: &'static str) {
         for (name, st) in &self.param_types {
             let trail = self.ownership_trail.entry(name.clone()).or_default();
-            let changed = trail.last().map_or(true, |(_, last)| {
+            let changed = trail.last().is_none_or(|(_, last)| {
                 std::mem::discriminant(last) != std::mem::discriminant(&st.ownership)
             });
             if changed {
@@ -397,7 +397,7 @@ impl IrFunction {
             .decl
             .return_type
             .as_ref()
-            .map(|rt| parser_type_to_base_type(rt))
+            .map(parser_type_to_base_type)
             .unwrap_or(BaseType::Unit);
         let return_type = SafetyType::owned(return_base);
 

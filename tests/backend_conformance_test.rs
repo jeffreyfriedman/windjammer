@@ -14,7 +14,7 @@ use scratch::Scratch;
 
 use conformance::backends::{compile_and_run_with, Backend, Outcome, ALL_BACKENDS};
 use conformance::compare::{first_divergence, Trace};
-use conformance::genrun::{make_cases, run_bundle, shrink_report, Verdict as GenVerdict};
+use conformance::genrun::{make_cases, shrink_report, Verdict as GenVerdict};
 use conformance::program::{self, Program};
 use conformance::runner::{eval_program, run_all, Ctx, Verdict};
 use conformance::support::Support;
@@ -106,7 +106,7 @@ fn corpus_conforms_on_every_backend() {
     assert!(failures.is_empty(), "{}\n{} conformance failure(s):\n{}", report.summary(), failures.len(), failures.join("\n"));
 }
 
-/// The whole corpus must behave identically on the TypeScript flavour (it shares the JS emitter,
+/// The whole corpus must behave identically on the TypeScript flavor (it shares the JS emitter,
 /// but annotations, cells and class layouts differ).
 #[test]
 fn corpus_conforms_on_typescript() {

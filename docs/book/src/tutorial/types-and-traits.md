@@ -3,7 +3,7 @@
 <!-- feature: patterns -->
 
 You build your own types from three pieces: structs group values, enums choose between alternatives, and traits describe
-behaviour that several types share. Generics let one definition work for many types.
+behavior that several types share. Generics let one definition work for many types.
 
 ## Structs
 
@@ -102,7 +102,7 @@ fn main() {
 
 ## Traits
 
-A trait names behaviour. A type opts in with `impl Trait for Type`. In a trait declaration a method has no body to
+A trait names behavior. A type opts in with `impl Trait for Type`. In a trait declaration a method has no body to
 read, so you state the receiver you mean: `&self` when implementations only read. A method with a default body can use
 the other methods of its trait:
 
