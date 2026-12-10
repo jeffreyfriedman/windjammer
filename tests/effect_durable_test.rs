@@ -212,7 +212,7 @@ const MUTATIONS: &[Mutation] = &[
 ];
 
 fn last_result(o: &Out) -> String {
-    o.stdout.lines().filter(|l| l.starts_with("RESULT ")).last().unwrap_or("").to_string()
+    o.stdout.lines().rfind(|l| l.starts_with("RESULT ")).unwrap_or("").to_string()
 }
 
 #[test]

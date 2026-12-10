@@ -2255,6 +2255,16 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b && c && d && e && f && g && h
     }
+    if name == "h1" {
+        // ci.sh must refuse a stale wj for selftest, warn for harness subcommands, and fail closed on a missing or failing wj
+        let o = run("sh " + quote(real.root + "/scripts/ci/ci_sh_stale_wj_test.sh") + " 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return a
+    }
     if name == "v1" {
         // a selector that cannot be satisfied must fail the shard even when another selector in it ran tests
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2319,7 +2329,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {

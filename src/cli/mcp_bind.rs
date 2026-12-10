@@ -258,7 +258,7 @@ fn emit_struct(out: &mut String, s: &Struct) {
         let key = key_literal(&f.json_name);
         if f.required {
             let (stmts, e) = encode(&f.ty, &format!("v.{}", f.name), &format!("f{i}"), "    ");
-            let _ = write!(out, "{stmts}    parts.push(\"{key}${{{e}}}\")\n");
+            let _ = writeln!(out, "{stmts}    parts.push(\"{key}${{{e}}}\")");
         } else {
             let (stmts, e) = encode(&f.ty, "x", &format!("f{i}"), "            ");
             let _ = write!(out, "    match v.{} {{\n        Some(x) => {{\n{stmts}            parts.push(\"{key}${{{e}}}\")\n        }}\n        None => {{}}\n    }}\n", f.name);
