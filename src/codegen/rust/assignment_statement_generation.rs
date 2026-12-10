@@ -702,91 +702,6 @@ impl<'ast> CodeGenerator<'ast> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::analyzer::Analyzer;
-    use crate::codegen::rust::CodeGenerator;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
-    use crate::CompilationTarget;
-
-    /// P3.646: Map::values() &usize into usize compound assign must deref.
-    #[test]
-    fn p3646_hashmap_values_usize_sum_must_deref() {
-        let source = r#"
-use std::collections::HashMap
-pub struct Bus { counts: HashMap<string, usize> }
-impl Bus {
-    pub fn listener_count(self) -> usize {
-        let mut total: usize = 0usize
-        for count in self.counts.values() {
-            total = total + count
-        }
-        total
-    }
-}
-"#;
-        let mut lexer = Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(Parser::new(tokens)));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
-        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-        let generated = codegen.generate_program(&program, &analyzed);
-        assert!(
-            !generated.contains("count as usize"),
-            "P3.646 unit RED: must not cast &usize:\n{generated}"
-        );
-        assert!(
-            generated.contains("*count"),
-            "P3.646 unit RED: expect *count:\n{generated}"
-        );
-    }
-
-    // helper `u32` assigned to a field and reused must not `.clone()`.
-    #[test]
-    fn copy_u32_helper_return_assign_must_not_clone() {
-        let source = r#"
-pub fn get_screen_width() -> u32 {
-    1280
-}
-
-pub fn get_screen_height() -> u32 {
-    720
-}
-
-pub struct Renderer {
-    pub screen_width: u32,
-    pub screen_height: u32,
-}
-
-impl Renderer {
-    pub fn init_gpu(self) {
-        let w = get_screen_width()
-        let h = get_screen_height()
-        self.screen_width = w
-        self.screen_height = h
-        let pixel_count = w * h
-        let _ = pixel_count
-    }
-}
-"#;
-        let mut lexer = Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(Parser::new(tokens)));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
-        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-        let generated = codegen.generate_program(&program, &analyzed);
-        assert!(
-            !generated.contains("w.clone()") && !generated.contains("h.clone()"),
-            "Copy u32 helper return must not clone on field assign/reuse:\n{generated}"
-        );
-    }
-}
-
 impl<'ast> CodeGenerator<'ast> {
     /// Whole-value reassignment of a `&mut T` binding (`v = Vec::new()`, `slot = 0`, a `for` variable over
     /// `&mut` items) writes through the reference, exactly like the compound branch.
@@ -810,7 +725,7 @@ impl<'ast> CodeGenerator<'ast> {
                     || (self.borrowed_iterator_vars.contains(name)
                         && !self.match_arm_bindings.contains(name.as_str())
                         // a later `let` of the same name that holds an owned value is not the loop binding
-                        && !self.local_var_types.get(name.as_str()).is_some_and(|t| is_owned_type(t))));
+                        && !self.local_var_types.get(name.as_str()).is_some_and(&is_owned_type)));
         if borrowed_text
             && self.infer_expression_type(target).is_some_and(|t| is_owned_type(&t) && crate::codegen::rust::types::is_windjammer_text_type(&t))
             && !crate::codegen::rust::literals::is_already_owned_string(&value_str)
@@ -887,5 +802,90 @@ impl<'ast> CodeGenerator<'ast> {
             return self.copy_if_read_again_at(value, value_str, super::move_at_last_use::MoveSite::Element);
         }
         value_str
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::analyzer::Analyzer;
+    use crate::codegen::rust::CodeGenerator;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::CompilationTarget;
+
+    /// P3.646: Map::values() &usize into usize compound assign must deref.
+    #[test]
+    fn p3646_hashmap_values_usize_sum_must_deref() {
+        let source = r#"
+use std::collections::HashMap
+pub struct Bus { counts: HashMap<string, usize> }
+impl Bus {
+    pub fn listener_count(self) -> usize {
+        let mut total: usize = 0usize
+        for count in self.counts.values() {
+            total = total + count
+        }
+        total
+    }
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+        let generated = codegen.generate_program(program, &analyzed);
+        assert!(
+            !generated.contains("count as usize"),
+            "P3.646 unit RED: must not cast &usize:\n{generated}"
+        );
+        assert!(
+            generated.contains("*count"),
+            "P3.646 unit RED: expect *count:\n{generated}"
+        );
+    }
+
+    // helper `u32` assigned to a field and reused must not `.clone()`.
+    #[test]
+    fn copy_u32_helper_return_assign_must_not_clone() {
+        let source = r#"
+pub fn get_screen_width() -> u32 {
+    1280
+}
+
+pub fn get_screen_height() -> u32 {
+    720
+}
+
+pub struct Renderer {
+    pub screen_width: u32,
+    pub screen_height: u32,
+}
+
+impl Renderer {
+    pub fn init_gpu(self) {
+        let w = get_screen_width()
+        let h = get_screen_height()
+        self.screen_width = w
+        self.screen_height = h
+        let pixel_count = w * h
+        let _ = pixel_count
+    }
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+        let generated = codegen.generate_program(program, &analyzed);
+        assert!(
+            !generated.contains("w.clone()") && !generated.contains("h.clone()"),
+            "Copy u32 helper return must not clone on field assign/reuse:\n{generated}"
+        );
     }
 }

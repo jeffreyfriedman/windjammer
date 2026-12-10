@@ -6,7 +6,7 @@
 //! * `ignore`             not checked
 //! * `check`              must also pass the analyzer
 //! * `should_fail`        must fail to parse/analyze; `should_fail=WJ0007` the error must carry the code;
-//!                        `should_fail=W0002` the Rust-leakage linter must report that lint
+//!   `should_fail=W0002` the Rust-leakage linter must report that lint
 //! * `run`                must run in the interpreter
 //! * `// expect: line`    inside the code: run, stdout lines must equal (in order)
 //! * `sh,verify`          (bash fences, docs-truth only) executed in a sandbox temp dir

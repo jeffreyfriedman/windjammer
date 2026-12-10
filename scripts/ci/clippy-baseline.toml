@@ -1,0 +1,21 @@
+# Clippy diagnostics per lint (unique lint/file/line/column) under: cargo clippy --all-targets -- -D warnings
+# Numbers only go down. Update with scripts/ci/clippy-ratchet.sh --update (shrink only).
+"clippy::assertions_on_constants" = 2
+"clippy::blocks_in_conditions" = 1
+"clippy::chunks_exact_to_as_chunks" = 1
+"clippy::field_reassign_with_default" = 19
+"clippy::filter_next" = 1
+"clippy::manual_strip" = 5
+"clippy::missing_transmute_annotations" = 16
+"clippy::mutable_key_type" = 33
+"clippy::needless_range_loop" = 2
+"clippy::result_large_err" = 31
+"clippy::should_implement_trait" = 1
+"clippy::type_complexity" = 18
+"clippy::unnecessary_unwrap" = 1
+"clippy::vec_box" = 2
+"clippy::while_let_loop" = 2
+"clippy::wrong_self_convention" = 4
+"private_interfaces" = 2
+"unreachable_patterns" = 3
+"unused_assignments" = 1
