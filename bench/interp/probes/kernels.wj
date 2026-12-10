@@ -402,7 +402,7 @@ fn aa_distance(aa: Vec<string>, key: string, source: Vec<string>) -> int {
 fn check_same_binary(text: string, source: string) {
     let mut shas: Vec<string> = Vec::new()
     for line in strings.split_lines(text) {
-        if line.starts_with("# ") && !line.starts_with("# Ir skipped") {
+        if line.starts_with("# ") && !line.starts_with("# Ir skipped") && !line.starts_with("# FAIL ") {
             shas.push(strings.split_whitespace(line)[1])
         }
     }
@@ -416,7 +416,8 @@ fn check_same_binary(text: string, source: string) {
 // is the larger of the spread of those three values and the worst spread inside a recording. A time_ns row's spread is
 // the largest distance from 1.0 of its ratio in AAn, three runs of one binary against itself (`BASE BASE --time-only`). Rows and comments the recordings do not hold (the 100x Ir rows) come from the committed file.
 // A spread above the committed one needs the reason of its kind (`--allow-raise-ir`, `--allow-raise-time`); each raised cell
-// is listed in the header with its kind and reason. A spread over its cap (time or Ir) is refused.
+// is listed in the header with its kind and reason. A spread over its cap (time or Ir) is refused, and so is an A/A output that
+// carries a `# FAIL` line (the run's own check failed; the line names the cell).
 fn merge_spreads(args: Vec<string>, from: int) {
     let mut recs: Vec<string> = Vec::new()
     let mut aas: Vec<string> = Vec::new()
@@ -449,10 +450,20 @@ fn merge_spreads(args: Vec<string>, from: int) {
         die("usage: kernels.wj -- --merge-spreads REC1 REC2 REC3 [--time T1 T2 T3] --aa AA1 AA2 AA3 [--allow-raise-ir REASON] [--allow-raise-time REASON]")
     }
     let mut aatext: Vec<string> = Vec::new()
+    let mut aa_failed = false
     for a in aas {
         let t = read(a)
         check_same_binary(t, a)
+        for line in strings.split_lines(t) {
+            if line.starts_with("# FAIL ") {
+                eprintln("A/A FAILED ${a}: ${strings.replace(line, "# FAIL ", "")}")
+                aa_failed = true
+            }
+        }
         aatext.push(t)
+    }
+    if aa_failed {
+        die("an A/A run failed its own check (its `# FAIL` lines, named above): re-run it before recording")
     }
     let mut tables: Vec<Vec<string>> = Vec::new()
     for r in recs {
@@ -781,6 +792,8 @@ fn main() {
     sh("rm -rf " + quote(tmp))
     for f in failures {
         eprintln("FAIL ${f}")
+        // the run's own verdict travels with its output: `--merge-spreads` refuses an A/A output that carries one
+        println("# FAIL ${f}")
     }
     if failures.len() > 0 {
         process::exit(1)
