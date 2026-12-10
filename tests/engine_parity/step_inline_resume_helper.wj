@@ -1,21 +1,22 @@
 // Nested frames (C1): the step call calls a helper that is inlined into it, and the exit is taken inside the helper.
-// The helper's variables (`h`, `g`) belong to the nested frame: the callee's exit must not list them as the callee's
-// own (the shadow check asserts it), and the callee's `base` and `acc` stay listed. The division traps at k == 11.
-fn helper(xs: Vec<int>, g: int) -> int {
+// The helper's variables (`h`, `g`, `d`) belong to the nested frame: the callee's exit must not list them as the
+// callee's own (the shadow check asserts it), and the callee's `base` and `s` stay listed. The helper's division
+// traps at k == 11.
+fn helper(g: int, k: int) -> int {
     let h = g * 3 + 1
-    xs[0] = xs[0] + h
-    h + g
+    let d = 100 / (k - 11)
+    h + d
 }
 
 fn step(xs: Vec<int>, k: int) {
     let base = k * 7
-    let mut acc = 0
-    let mut r = 0
-    while r < 2 {
-        acc += helper(xs, k + r)
-        r += 1
+    let mut j = 0
+    while j < 2 {
+        xs[0] = xs[0] + base + j
+        j += 1
     }
-    xs[1] = xs[1] + acc + base + 100 / (k - 11)
+    let s = helper(base, k)
+    xs[1] = xs[1] + s
 }
 
 fn main() {
