@@ -200,8 +200,10 @@ walker's error. `stepinlnoroom` stays.
 
 Bars are ratios to the parent commit of each build commit, at the sizes of `bench/interp/scaling/sizes.toml`.
 **Ir cells apply separately at 1x and 10x; time cells apply separately at 1x, 10x and 100x.** Ir is callgrind's total
-for the run (100x is too slow under callgrind). Time is steady time, median of 3, interleaved with the base; for a
-base under 100 ms the time bar is +5 ms instead.
+for the run (100x is too slow under callgrind). Time is steady time, interleaved with the base: the median of 9 runs per
+binary for the cells at 10x and 100x and the 1x cells whose committed time is 100 ms or more, the median of 3 for the
+other 1x cells. The time bar is 5%, or 1 + 3 x the cell's spread when that is larger, and never more than 1.15. A cell
+under 100 ms (a short cell) fails only when it is over both its bar and base + 5 ms.
 
 Superlinear check, per kernel and switch setting: let `r` be `work` at 100x divided by `work` at 10x (3 to 10,
 depending on the kernel). If time at 100x is more than 1.2 x `r` times the time at 10x, flag it and take the 100x Ir
@@ -210,15 +212,22 @@ for that kernel.
 `wj run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- <parent wj> <new wj>`, from the repository
 root, runs these cells, fails on one over its bar and prints the flag.
 The cells measured at C0's base are in `bench/interp/probes/kernels-base.tsv`.
-Ir is not exactly repeatable (three recordings of the same build differ by up to 0.8% at 1x and 0.6% at 10x). So an Ir
-cell (1x and 10x; 100x has none) is the median of 3 runs per binary, and its bar is the larger of the one in the table
-below and 1 + 3 x its spread, the spread being the `spread_ppm` column of that file, measured over three recordings. A
-time cell has a spread too: the largest distance from 1.0 of the cell's ratio in three runs of the base build against
-itself (`kernels.wj -- <wj> <wj>`, then twice with `--time-only`), kept in the `time_ns` rows. Its bar is the larger of
-5% and 1 + 3 x that spread, and a cell under 100 ms fails only when it is over both that bar and base + 5 ms. A full run
-now takes 3 Ir runs per binary and cell at 1x and 10x instead of one (see the report for the measured wall time).
-Open items: why the 1x and 10x Ir counts vary is not yet known; some time bars are over 15% (they need a longer run, not
-a looser bar), listed in the report of the commit that recorded them.
+Ir is not exactly repeatable (three recordings of the same build differ by up to 2.4% at 1x, `structs` off, and 0.9% at
+10x, `structs` on). So an Ir cell (1x and 10x; 100x has none) is the median of 3 runs per binary, and its bar is the
+larger of the one in the table below and 1 + 3 x its spread, the spread being the `spread_ppm` column of that file,
+measured over three recordings. A time cell has a spread too: the largest distance from 1.0 of the cell's ratio in three
+runs of the base build against itself (`kernels.wj -- <wj> <wj> --time-only`), kept in the `time_ns` rows. A cell of 100 ms
+or more whose spread would need a bar over 1.15 fails the gate and the merge ("spread over cap, re-record"); none of the
+re-recorded cells does. Eleven short cells (1.99 to 87 ms) have a spread that would need a bar over 1.15 (50000 ppm and
+up, `loop5m` off at 100x the largest, 95000 ppm); they are held to the cap of 1.15 and to +5 ms, whichever is the looser.
+`kernels-base.tsv` is not edited by hand: its header gives the `--merge-spreads` command, and the raw recordings are in
+`bench/interp/probes/record/`. A spread above the committed one needs `--allow-raise REASON`.
+
+Wall time: the full gate run (3 Ir runs per binary and cell at 1x and 10x, with the time cells) took 2458 s (41 min) under
+the sampling rule before the 9-sample rule; a time-only run of one binary takes about 316 s and a time-only A/A about
+640 s under it. A full run under the 9-sample rule has not been timed.
+Open items: why the 1x and 10x Ir counts vary is not yet known (callgrind variance, not measured); the `structs` 1x Ir bars
+are about 6% and so too wide to catch a small change there.
 
 | kernel | Ir, switch off | time, switch off | Ir, switch on | time, switch on |
 |---|---|---|---|---|
