@@ -8,7 +8,7 @@
 use super::test_discovery::{self, Discovery};
 use super::test_extraction::TestScope;
 use super::test_harness::select_files;
-use crate::interpreter::runner::{report_tests, TestSpec};
+use crate::interpreter::runner::TestSpec;
 use anyhow::Result;
 use std::path::Path;
 
@@ -124,7 +124,7 @@ pub fn run_interpreted(
     if let Some(t) = &timed_out {
         println!("{}", t.line);
     }
-    let code = report_tests(&results);
+    let code = crate::interpreter::runner::report_tests_timed_out(&results, timed_out.is_some());
     if let Some(t) = &timed_out {
         eprintln!("{}", t.error);
         std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
