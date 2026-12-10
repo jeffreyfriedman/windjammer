@@ -623,11 +623,19 @@ fn tool_files() -> Vec<string> {
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
 // `extra` is a "path=content" list: a hook for the selftest mutants (a source file smuggled into the job-spec commit).
 fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>) -> Gate {
+    make_job_commit_eco(cfg, repo, sha, lane, id, job, matrix, extra, "")
+}
+
+// `eco` is "" (the runners check out the ecosystem sibling at its default branch) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
+fn make_job_commit_eco(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, eco: string) -> Gate {
     let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
     }
-    let spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    let mut spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    if eco != "" {
+        spec = spec + "ecosystem_ref = \"" + eco + "\"\n"
+    }
     let mut cmd = "set -e; ident=''; git -C " + quote(repo) + " config user.email >/dev/null || ident='-c user.name=wj-ci -c user.email=wj-ci@users.noreply.github.com'; export GIT_INDEX_FILE=" + quote(tmp + "/index") + "; cd " + quote(repo) + "; git read-tree " + sha + "\n"
     cmd = cmd + "printf '%s\\n' " + quote(matrix) + " > " + quote(tmp + "/matrix.json") + "\n"
     cmd = cmd + "printf '%s' " + quote(spec) + " > " + quote(tmp + "/job.toml") + "\n"
@@ -928,8 +936,13 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let sha_arg = flag(args, "--sha", "")
     let want = parse_lane_arg(flag(args, "--lane", ""))
     let mac = flag(args, "--macos", "macos-latest")
+    let eco = flag(args, "--ecosystem-ref", "")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--ecosystem-ref FULL_SHA]")
+        return 4
+    }
+    if eco != "" && !is_sha40(eco) {
+        say("submit: --ecosystem-ref '" + eco + "' must be a full 40-hex commit sha of jeffreyfriedman/windjammer-ecosystem")
         return 4
     }
     if !mac_label_ok(mac) {
@@ -994,7 +1007,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 14
     }
     let lane = lane_name(n)
-    let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new())
+    let made = make_job_commit_eco(cfg, repo, sha, lane, id, job, matrix, Vec::new(), eco)
     if made.code != 0 {
         say("submit: " + made.msg)
         free_lane(cfg, n)
@@ -1578,6 +1591,25 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
     }
+    if name == "e1" {
+        // --ecosystem-ref: carried as ecosystem_ref in the job-spec commit's .ci/job.toml, read by the plan job, and passed as `ref:` to the ecosystem checkout in the shard job
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let eco = "f9e673802cb4ba431b6af60aa204e0a03e2efb2d"
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let j = make_job_commit_eco(w.cfg, w.src, w.sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), eco)
+        let spec = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.ci/job.toml")
+        let a = show("e1", "the job-spec commit carries ecosystem_ref", 0, if strings.contains(spec, "ecosystem_ref = \"" + eco + "\"") { 0 } else { 1 }, spec)
+        let j0 = make_job_commit(w.cfg, w.src, w.sha, "ci/lane-2", "selftest", "suite:linux:2", m, Vec::new())
+        let spec0 = out_of("git -C " + quote(w.src) + " show " + j0.msg + ":.ci/job.toml")
+        let b = show("e1", "without --ecosystem-ref the spec has no ecosystem_ref (default branch)", 0, if strings.contains(spec0, "ecosystem_ref") { 1 } else { 0 }, spec0)
+        let wf = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.github/workflows/offload.yml")
+        let c = show("e1", "the workflow passes the plan job's eco_ref as the ref of the ecosystem checkout", 0, if strings.contains(wf, "repository: jeffreyfriedman/windjammer-ecosystem\n          ref: ") && strings.contains(wf, "needs.plan.outputs.eco_ref }}\n          path: windjammer-ecosystem") { 0 } else { 1 }, "")
+        let d = show("e1", "the plan job reads ecosystem_ref from .ci/job.toml into the eco_ref output", 0, if strings.contains(wf, "eco_ref=$eco") && strings.contains(wf, "ecosystem_ref") { 0 } else { 1 }, "")
+        let bad = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", "main"])
+        let e = show("e1", "a branch name or short sha is refused (full 40-hex sha only)", 4, bad, "")
+        drop_world(w)
+        return a && b && c && d && e
+    }
     if name == "o1" {
         // a base that already carries scripts/ci/shard.wj (and the other tool files) is never overlaid; a base that lacks one gets the harness copy
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2019,7 +2051,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" {
@@ -2329,7 +2361,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
