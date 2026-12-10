@@ -872,6 +872,9 @@ func wjDbgValue(v reflect.Value, f *wjFmt) string {
 
 func wjEq[T any](a, b T) bool { return reflect.DeepEqual(a, b) }
 
+// wjOrd is a field-less enum value's declaration ordinal (derived ordering compares it).
+func wjOrd(v any) int { return v.(interface{ wjOrd() int }).wjOrd() }
+
 func wjIs[T any](x any) bool {
 	_, ok := x.(T)
 	return ok

@@ -492,6 +492,13 @@ impl<'ast> CodeGenerator<'ast> {
             traits = CodeGenerator::merge_standard_derive_traits(e.derives.clone(), traits);
         }
         self.drop_hand_implemented_traits(&e.name, &mut traits);
+        // a `Copy` the user asked for is a Copy type to the rest of codegen, as for a struct
+        if traits.iter().any(|t| t == "Copy") {
+            self.copy_types_registry.insert(e.name.clone());
+            if e.derives.iter().any(|t| t == "Copy") {
+                self.explicit_copy_types_registry.insert(e.name.clone());
+            }
+        }
         if !traits.is_empty() {
             output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
         }
@@ -1573,3 +1580,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "enum_copy_registry_tests.rs"]
+mod enum_copy_registry_tests;
