@@ -1,6 +1,6 @@
 # Offload: long compiler suites on GitHub-hosted runners (free on public repositories).
 #
-# Fires ONLY on a push to the two lane branches ci/lane-1 and ci/lane-2 (scripts/wj/ci.wj submits to them; the push is made by a
+# Fires ONLY on a push to the four lane branches ci/lane-1, ci/lane-2, ci/lane-3 and ci/lane-4 (scripts/wj/ci.wj submits to them; the push is made by a
 # person or agent with an explicit allow rule). No pull_request trigger, no workflow_dispatch, no schedule, no secrets: the token
 # is read-only. Every action is pinned by full commit sha (the tag is in the trailing comment).
 # The lane head is a job-spec commit: its parent is the tree under test; .ci/matrix.json lists the shards.
