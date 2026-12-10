@@ -9,7 +9,7 @@ In: source paths, target, flags. Out: generated Rust/Go/JS files, `.wj.meta` met
 ## Invariants
 - Owns the multi-pass loop; later passes re-run analysis with global signatures.
 - `compilation_pipeline.rs` and `library_multipass.rs` are large; function-length ratchets apply.
-- `std_stubs.rs`: the `std/<module>.wj` stubs of a build (always re-analysed, never overriding declared runtime formals).
+- `std_stubs.rs`: the `std/<module>.wj` stubs of a build (always re-analyzed, never overriding declared runtime formals).
 - `rust_surface_metadata.rs`: Rust crate signature surfaces (`rust/<crate>.wji`, ADR-0026) become `metadata.json` under `.wj-cache/rust-surfaces/<crate>/` and join the external-metadata paths, so every build mode borrows what the crate borrows.
 - `path_dep_metadata.rs`: a `wj.toml` path dependency with Windjammer sources and no `metadata.json` is analyzed as a
   library into `<cache root>/path-deps/<crate>-<fingerprint>/` (compiler identity, location, sources), and that

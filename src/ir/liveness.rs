@@ -354,7 +354,7 @@ impl Collector {
                     _ => self.expr(function),
                 }
                 // RET-NO-BORROW: a function result never borrows from its arguments, so a
-                // binding initialised by a call does not keep the arguments alive.
+                // binding initialized by a call does not keep the arguments alive.
                 self.without_sources(|c| arguments.iter().for_each(|(_, a)| c.expr(a)));
             }
             Expression::MethodCall { object, method, arguments, .. } => {

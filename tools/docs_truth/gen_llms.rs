@@ -21,7 +21,7 @@ const INDEX: &[(&str, &str, &str, &str)] = &[
     ("Language", "docs/language-design/ownership-inference.md", "Ownership inference", "What the compiler infers and how"),
     ("Language", "docs/agent/cheatsheet_from_rust.md", "Cheatsheet from Rust", "Rust to Windjammer mapping (also from Go, Python and TypeScript in the same directory)"),
     ("Project state", "docs/known-gaps.md", "Known gaps", "The ranked, honest list of what is missing"),
-    ("Project state", "docs/WHY.md", "Why Windjammer", "Comparisons with Rust, Go, Python, Zig, Mojo and Gleam; goals are labelled as goals"),
+    ("Project state", "docs/WHY.md", "Why Windjammer", "Comparisons with Rust, Go, Python, Zig, Mojo and Gleam; goals are labeled as goals"),
     ("Project state", "ROADMAP.md", "Roadmap", "Work with a concrete plan attached"),
     ("Optional", "docs/INTERPRETER.md", "Interpreter", "What `wj run --interpret` supports and rejects (generated)"),
     ("Optional", "docs/adr/README.md", "Architecture decision records", "Open and accepted design decisions"),
@@ -75,7 +75,7 @@ fn require(ctx: &Ctx, path: &str) -> Result<String, String> {
 pub fn llms_txt(ctx: &Ctx) -> Result<String, String> {
     let mut out = format!("# Windjammer\n\n> {TAGLINE}\n\n");
     out.push_str(&format!(
-        "Version {} (pre-1.0: language and compiler behaviour can change between minor versions). You have probably seen almost no Windjammer in training data: do not guess from Rust or Python. Use `wj check --json FILE` for diagnostics, `wj run --interpret FILE` for an instant run, and `wj docs <terms>` for offline search. `llms-full.txt` contains the agent guide, CLI reference, backend matrix, keywords and MCP tool list inline.\n",
+        "Version {} (pre-1.0: language and compiler behavior can change between minor versions). You have probably seen almost no Windjammer in training data: do not guess from Rust or Python. Use `wj check --json FILE` for diagnostics, `wj run --interpret FILE` for an instant run, and `wj docs <terms>` for offline search. `llms-full.txt` contains the agent guide, CLI reference, backend matrix, keywords and MCP tool list inline.\n",
         version(ctx)
     ));
     let mut section = "";

@@ -235,7 +235,7 @@ fn default_receivers(rs: &str) -> Vec<String> {
         for (at, _) in rs.match_indices(marker) {
             let head = &rs[..at];
             let start = head.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == '(' || c == ')')).map_or(0, |i| i + 1);
-            let recv = head[start..].trim_start_matches(|c: char| c == '(');
+            let recv = head[start..].trim_start_matches('(');
             found.push(recv.to_string());
         }
     }
@@ -266,7 +266,7 @@ fn coalesce_on_borrowed_option_compiles_and_matches_interpreter_in_every_positio
 
 /// `wj fix` rewrites `x.unwrap_or(d)` to `x ?? d`: the fixed program must still compile, to the same output.
 #[test]
-fn wj_fix_coalesce_rewrite_preserves_compiled_behaviour() {
+fn wj_fix_coalesce_rewrite_preserves_compiled_behavior() {
     let mut failures = Vec::new();
     for (name, src) in CASES {
         let dir = tempfile::tempdir().unwrap();

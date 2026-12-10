@@ -23,7 +23,7 @@ printf '# known failures\n%s\n' "$known" > "$S/src/.config/known-test-failures.t
 git -C "$S/src" add -A
 git -C "$S/src" commit -q -m "add a test"
 cp "$here/execute.sh" "$S/rewrite/execute.sh"
-printf '# selftest patterns\nzz-forbidden-zz\ntext:(?<![a-z0-9])zzwdbzz(?![a-z0-9])\n' > "$S/rewrite/forbidden-patterns.txt"
+printf '# selftest patterns\nzz-forbidden-zz\ntext:(?<![a-z0-9])zzsecretzz(?![a-z0-9])\n' > "$S/rewrite/forbidden-patterns.txt"
 git init -q --bare "$S/remote.git"
 cp "$here/gh.sh" "$S/gh"
 cp "$here/cargo.sh" "$S/fake/cargo.sh"

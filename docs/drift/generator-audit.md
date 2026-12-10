@@ -12,7 +12,7 @@ None => None }` evaluated to `()` on a miss in the resolved engine) passed the p
 | `tests/interpreter_jit_loops_test.rs`, `interpreter_jit_differential_test.rs` (generated) | seeded | integers of every width, `f64`, `bool`, `Vec` elements, struct fields; loop control (`break`/`continue`/nested), overflow, zero divisors, out-of-bounds. No Option, Result, enum, String, closure or map value anywhere. |
 | `tests/interpreter_packed_vec_test.rs` (generated) | seeded | packed vs boxed vectors of scalars |
 | `tests/interpreter_corpus` (74 files, seeded) | hand-written | 2 of them mention `Some`/`None`; none has an `=> None` arm |
-| `tests/conformance_programs` + `examples/verified` (370 files) | hand-written | `=> None` arm in 1 file, `Err(e) => Err(e)` in none, `return Some/None/Ok/Err` in 37, `break <value>` in 14, labelled loops in 1 |
+| `tests/conformance_programs` + `examples/verified` (370 files) | hand-written | `=> None` arm in 1 file, `Err(e) => Err(e)` in none, `return Some/None/Ok/Err` in 37, `break <value>` in 14, labeled loops in 1 |
 | `tests/engine_parity` (34 files before this change) | hand-written | `map_get_match`, `option_arm_values`, `match_arms`, `condvar_guard_match` only |
 
 ## Gaps (before)
@@ -22,7 +22,7 @@ None => None }` evaluated to `()` on a miss in the resolved engine) passed the p
 | Option as an arm result (`None => None`, `Some(v) => Some(v)`) | one program (added with the fix) |
 | Result as an arm result, `Err(e) => Err(e)` | none |
 | user enum (unit, tuple, struct variant) as arm result / return / struct field / Vec element | partly (`13_enum_unit_match`, `14_enum_data_match`), never with bare variant names as patterns in value position except the fix's program |
-| nested matches (match as arm result, as `let` initialiser, as call argument, inside a binary expression, `Option<Option<_>>`) | none |
+| nested matches (match as arm result, as `let` initializer, as call argument, inside a binary expression, `Option<Option<_>>`) | none |
 | lookup misses (map get/remove, `first`/`last`/`pop` on empty, `find`/`position` without a match, string `find`, parse errors) used as values | only the fix's program (map get) |
 | shadowing (parameter, loop variable, match binding, retyping) | `33_shadow_and_blocks`, `77_shadowing_blocks` (scalar) |
 | early `return` of Option/Result/enum values from inside nested loops | partly (`return Some/None` in many programs, none nested in `while` inside `for`) |
@@ -39,10 +39,10 @@ resolved, with and without eager machine-code loops) because it lives in `tests/
 |---|---|
 | `vp_result_values` | `Ok`/`Err` as arm results, `Err(e) => Err(e)`, `?` inside loops, `return Err` from `while`, Results in a `Vec` and a struct field |
 | `vp_enum_values` | unit/tuple/struct variants as arm results, returns from `for`, struct fields, `Vec` elements, closure captures, bare variant names as patterns |
-| `vp_nested_matches` | match as arm result, as `let` initialiser, as an operand of `+`, as a call argument; `Option<Option<Option<_>>>`; tuple scrutinees |
+| `vp_nested_matches` | match as arm result, as `let` initializer, as an operand of `+`, as a call argument; `Option<Option<Option<_>>>`; tuple scrutinees |
 | `vp_collection_misses` | map `get`/`remove`/`contains_key` misses, `first`/`last`/`pop` on empty, `find`/`position` misses, string `find`, `parse` failures, `and_then`/`map`/`unwrap_or` on them, lookups in a loop |
 | `vp_shadowing` | parameter, loop variable (nested), match binding, retyping, block value, closure parameter |
-| `vp_loop_exits` | `return` of enum/Option/Result from nested `while`/`for`/`loop`, labelled `break`/`continue`, `break <value>` |
+| `vp_loop_exits` | `return` of enum/Option/Result from nested `while`/`for`/`loop`, labeled `break`/`continue`, `break <value>` |
 | `vp_ref_rebind` | `r = &mut b` on a variable holding a reference (vectors, structs, a loop that may run in machine code, after a reborrow), shared references rebound, a reference chosen inside a function |
 | `vp_param_reassign` | a parameter reassigned whole (`slot = f(slot)`, `slot = slot + 1`, reassigned then used in the result, in a method) next to compound and field writes: always the caller's variable (SPEC-OWN-004) |
 | `vp_implicit_self` | a method written without `self` that assigns `self.field` (called directly and in a loop), next to one that only reads it |

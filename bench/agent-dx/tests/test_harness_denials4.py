@@ -98,7 +98,7 @@ class ExitCodeIsNotTheCompile(unittest.TestCase):
         self.assertTrue(DN.result_shows_success("error: expected `}`", runs=True), "for a run this is the program's own output")
         self.assertFalse(DN.result_shows_success("error[E0308]: mismatched types", runs=True))
 
-    def test_runs_program_recognises_the_run_shapes(self):
+    def test_runs_program_recognizes_the_run_shapes(self):
         for cmd in ("wj run --compiled main.wj", "cat in.txt | ./main", "wj run --compiled --stdin-file in.txt main.wj", "./build/target/debug/main"):
             self.assertTrue(DN.runs_program(cmd), cmd)
         for cmd in ("wj build main.wj 2>&1 | head -40", "wj check main.wj", "rustc main.rs"):

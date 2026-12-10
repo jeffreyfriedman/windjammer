@@ -13,7 +13,7 @@ current executor (overlap, no parallelism). Both evaluate to one handle type, `T
 started inside it (also by those tasks), even when the block ends early, and a task's panic propagates out of the
 scope; outside a scope a task must be kept and waited on, and a dropped task is a compile error (WJ0190). Channels are
 values with methods (`tx.send(v)`, `rx.recv()`); `thread { }` and the `<-` operators are removed (WJ0191, migrated by
-`wj fix`). `select { }` waits for the first ready arm (SPEC-CONC-010). Functions are not coloured: there is no `async` on a
+`wj fix`). `select { }` waits for the first ready arm (SPEC-CONC-010). Functions are not colored: there is no `async` on a
 declaration in the target surface (`async fn` stays until stage 2b removes it with a `wj fix`). `Send`/`Sync` never
 appear in source: the solver decides them.
 
@@ -61,10 +61,10 @@ Mutation check (2026-11-16, one mutant build with three planted bugs, then resto
 line after the scope) and `conformance_programs_print_their_expected_output_under_every_schedule` (`scope_waits.wj`:
 `[nested_tasks] received 1`) fail; (3) the `thread { }` fix carries no edit: `removed_forms_are_refused_with_their_fix`
 and `wj_fix_migrates_thread_blocks_and_channel_operators` fail. `scopes_are_per_task_under_interleaving` survives
-mutant 2 (its `recv()` calls synchronise on their own); it guards the per-task scope stacks, which no mutant touched.
+mutant 2 (its `recv()` calls synchronize on their own); it guards the per-task scope stacks, which no mutant touched.
 
 What is approximated in stage 1: the interpreter runs `async` and `spawn` on the same cooperative scheduler (only one
-task runs at a time; a schedule seed explores interleavings at synchronisation points). The observable contract is the
+task runs at a time; a schedule seed explores interleavings at synchronization points). The observable contract is the
 same: output that depends only on `wait()`, `recv()` and scope exit is identical. WJ0190 counts any later mention of a
 task's name as "waited on" (it may be passed to a function that waits); the runtime does not yet report a task that
 is dropped through such a call (stage 2a adds a run-time check at program exit in the interpreter).
@@ -86,7 +86,7 @@ compile error naming the three forms). Sources are evaluated once, in order, bef
 runs when nothing is ready (never waits). A closed, empty channel is never ready; when no arm can ever become ready
 the `select` panics ("every channel of this select is closed") instead of hanging. Interpreter: one `Wait::Any` over
 the arms' waits, so the virtual clock and deadlock detection cover `select`. A `select` is an expression (the chosen
-arm's value). Losing arms are not cancelled in 2a (a `wait()` arm keeps its task; a `recv()` arm takes nothing).
+arm's value). Losing arms are not canceled in 2a (a `wait()` arm keeps its task; a `recv()` arm takes nothing).
 
 ## Rust backend (stage 2b)
 
@@ -122,7 +122,7 @@ another thread: it holds an `Rc`"), with the fix "use `async`" (same thread) or 
 `Send` error. The user never writes `Send`.
 
 Variants on demand (decision 5): a function called with `async` needs no special variant in this design (it runs on
-the local executor as an ordinary closure), so function colouring disappears without generating async twins. A call
+the local executor as an ordinary closure), so function coloring disappears without generating async twins. A call
 the backend cannot satisfy (an `extern` that blocks inside `async` on JS) is the error decision 5 describes.
 
 Conformance: the stage-1 programs compiled with `wj run --compiled` must print the expected output; `wj run --verify`

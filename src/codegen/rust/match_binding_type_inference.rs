@@ -165,8 +165,8 @@ impl<'ast> CodeGenerator<'ast> {
                 };
                 if let Some(container) = nested_container {
                     if let EnumPatternBinding::Tuple(pats) = binding {
-                        if pats.len() == 1 {
-                            if matches!(&pats[0], Pattern::EnumVariant(..)) {
+                        if pats.len() == 1
+                            && matches!(&pats[0], Pattern::EnumVariant(..)) {
                                 // Nested enum behind `Option<&Enum>` still yields ref payloads.
                                 let nested_yields = yields_refs
                                     || matches!(
@@ -179,7 +179,6 @@ impl<'ast> CodeGenerator<'ast> {
                                     nested_yields,
                                 );
                             }
-                        }
                     }
                 }
             }

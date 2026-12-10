@@ -23,7 +23,7 @@ the function unit; the step loop in `main` is refused (it runs closures), so `ad
 | Cranelift verifier off | 45M (10%) measured with an experiment build | none: a verifier error today makes `compile` refuse the unit gracefully | 1 line | removes a runtime fallback | NO-GO, owner decision |
 | `opt_level = none` | 40M (9%) at 1x, but about +150 Ir/step steady, so a net loss from about 100x | none | 1 line | steady regression | NO-GO |
 | regalloc `single_pass` | 0 on nbody, 85M on nbodyf32 | none | 1 line | worse code for hot loops | record |
-| `row_build` fill micro-optimisations | about 1% | per-cell guards unchanged | medium | low | below the 3% bar |
+| `row_build` fill micro-optimizations | about 1% | per-cell guards unchanged | medium | low | below the 3% bar |
 | classify/entry diet | about 2% at 1x | guard order | medium | medium | below the 3% bar |
 | L2/L3 (step loop as a unit, native call or inlining) | about 75% of steady Ir | large | large | high | recorded in [interp-nbody-ladder.md](interp-nbody-ladder.md) |
 | N1 struct locals | not measured here | N1's note | n/a | n/a | N1 job |
