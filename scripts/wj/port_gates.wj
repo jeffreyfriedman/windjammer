@@ -132,9 +132,15 @@ fn changed_files(w: string, initial: string) -> Vec<string> {
 }
 
 // run one case; the list of problems (empty = pass)
+// the scratch base honors $TMPDIR (a sandboxed or per-user temp dir may be the only writable place); no trailing slash
+fn chomp_slash(s: string) -> string {
+    if strings.ends_with(s, "/") && s.len() > 1 { strings.substring(s, 0, s.len() - 1) } else { s }
+}
+
 fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, record: bool) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
-    let w = "/tmp/wj-port-gate-${process.pid()}-" + (fs.file_name(fs.parent(case_dir) ?? "port") ?? "port") + "-" + (fs.file_name(case_dir) ?? "case")
+    let tmp = chomp_slash(env.get_or("TMPDIR", "/tmp"))
+    let w = tmp + "/wj-port-gate-${process.pid()}-" + (fs.file_name(fs.parent(case_dir) ?? "port") ?? "port") + "-" + (fs.file_name(case_dir) ?? "case")
     let _ = fs.remove_dir_all(w)
     let _ = fs.create_dir_all(w)
     copy_tree(case_dir + "/tree", w)
@@ -216,7 +222,7 @@ fn time_case(case_dir: string, wj: string, repo: string, cases_root: string, ori
     let mut samples: Vec<f64> = Vec::new()
     let mut k = 0
     while k < reps {
-        let w = "/tmp/wj-port-time-${process.pid()}"
+        let w = env.get_or("TMPDIR", "/tmp") + "/wj-port-time-${process.pid()}"
         let _ = fs.remove_dir_all(w)
         let _ = fs.create_dir_all(w)
         copy_tree(case_dir + "/tree", w)
@@ -246,7 +252,7 @@ fn main() {
     let only_port = long_flag_value_or(args, "port", "")
     let only_case = long_flag_value_or(args, "case", "")
     let record = args.contains("--record")
-    let repo = env.current_dir()
+    let repo = env.current_dir() ?? "."
     let time_reps: int = (long_flag_value_or(args, "time", "0")).parse::<int>() ?? 0
     if time_reps > 0 {
         println("load average at start: ${fixed(load_avg(), 1)}; CPU seconds (user + sys), median of ${time_reps} runs per cell\n")

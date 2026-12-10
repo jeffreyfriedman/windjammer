@@ -125,11 +125,11 @@ fn main() {
     }
     let mut wj = args[1]
     if !wj.starts_with("/") {
-        wj = env.current_dir() + "/" + wj
+        wj = (env.current_dir() ?? ".") + "/" + wj
     }
     let n: int = (long_flag_value_or(args, "files", "50")).parse::<int>() ?? 50
     let runs: int = (long_flag_value_or(args, "runs", "15")).parse::<int>() ?? 15
-    let d = "/tmp/wj-project-bench-${process.pid()}"
+    let d = env.get_or("TMPDIR", "/tmp") + "/wj-project-bench-${process.pid()}"
     let _ = fs.create_dir_all(d)
     let _ = fs.write(d + "/hello.wj", "fn main() {\n    println(\"hi\")\n}\n")
     let run_cmd = quote(wj) + " run"

@@ -82,7 +82,7 @@ fn main() {
     let mut programs = object()
     let mut speedups = object()
     for f in progs {
-        let p = env.current_dir() + "/" + BENCH + "/" + f
+        let p = (env.current_dir() ?? ".") + "/" + BENCH + "/" + f
         let w = measure(wj, p, "walker")
         let r = measure(wj, p, "resolved")
         let mut entry = with(with(object(), "walker_s", from_float(round_to(w, 3))), "resolved_s", from_float(round_to(r, 3)))

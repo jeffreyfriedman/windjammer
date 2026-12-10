@@ -94,7 +94,7 @@ fn main() {
         Case { label: "labels_loop", file: "labels_loop.wj", auto_arena: false },
         Case { label: "labels_loop+auto_arena", file: "labels_loop.wj", auto_arena: true },
     ]
-    let tmp = "/tmp/wj-arena-bench-${process.pid()}"
+    let tmp = env.get_or("TMPDIR", "/tmp") + "/wj-arena-bench-${process.pid()}"
     let _ = fs.create_dir_all(tmp)
     let target = tmp + "/target"
     println("load before: ${load_tuple()}")

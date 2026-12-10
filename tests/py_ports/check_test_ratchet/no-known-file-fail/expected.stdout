@@ -10,3 +10,4 @@ failures:
     b::broken
 
 test result: FAILED. 2 failed
+stderr line

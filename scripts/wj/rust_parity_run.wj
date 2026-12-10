@@ -208,7 +208,7 @@ fn main() {
     if kernels.len() == 0 {
         kernels = ["sieve", "matmul", "collatz", "string_build", "fib", "vec_fill", "insertion_sort", "nbody", "byte_hash", "histogram"]
     }
-    let work = "/tmp/wj-parity-${process.pid()}"
+    let work = env.get_or("TMPDIR", "/tmp") + "/wj-parity-${process.pid()}"
     let _ = fs.create_dir_all(work)
     let mut results = object()
     for k in kernels {
