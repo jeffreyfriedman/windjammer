@@ -31,11 +31,11 @@ fn main() {
         Err(e) => println("chdir failed: ${e}"),
     }
     match process::run_with_args("pwd", ["-P"]) {
-        Ok(out) => println("child=${out.trim()}"),
+        Ok(out) => println("child=${out.stdout.trim()}"),
         Err(e) => println("child failed: ${e}"),
     }
     match process::run_with_args("pwd", ["-P"]) {
-        Ok(out) => println("after=${out.trim()}"),
+        Ok(out) => println("after=${out.stdout.trim()}"),
         Err(e) => println("after failed: ${e}"),
     }
     let _ = fs::write("made.txt", "hi")
