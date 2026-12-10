@@ -22,6 +22,22 @@ impl Decorator<'_> {
     }
 }
 
+impl Decorator<'_> {
+    /// The trait names this decorator lists (`@derive(Eq, (Ord, Hash))` gives `Eq`, `Ord`, `Hash`), appended to `out`.
+    pub fn collect_trait_identifiers(&self, out: &mut Vec<String>) {
+        fn walk(e: &super::core::Expression<'_>, out: &mut Vec<String>) {
+            match e {
+                super::core::Expression::Identifier { name, .. } => out.push(name.clone()),
+                super::core::Expression::Tuple { elements, .. } => elements.iter().for_each(|x| walk(x, out)),
+                _ => {}
+            }
+        }
+        for (_key, expr) in &self.arguments {
+            walk(expr, out);
+        }
+    }
+}
+
 impl DecoratorKind {
     /// The first decorator of this kind in `decorators`.
     pub fn find<'d, 'ast>(self, decorators: &'d [Decorator<'ast>]) -> Option<&'d Decorator<'ast>> {
