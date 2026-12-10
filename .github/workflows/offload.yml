@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      eco_ref: ${{ steps.m.outputs.eco_ref }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -50,6 +51,9 @@ jobs:
           jq -e '.include | length > 0 and length <= 10 and ([.[] | select(.os | startswith("macos"))] | length) <= 2' .ci/matrix.json > /dev/null
           echo "tested tree: $(git rev-parse HEAD^)"
           echo "matrix=$(jq -c . .ci/matrix.json)" >> "$GITHUB_OUTPUT"
+          # the ecosystem sibling the shards check out: a full commit sha from .ci/job.toml, or empty for its default branch
+          eco=$(sed -n 's/^ecosystem_ref = "\([0-9a-f]\{40\}\)"$/\1/p' .ci/job.toml | head -1)
+          echo "eco_ref=$eco" >> "$GITHUB_OUTPUT"
 
   shard:
     needs: plan
@@ -69,6 +73,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Check out the ecosystem sibling (the commit named by the submission's --ecosystem-ref; empty means its default branch)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: jeffreyfriedman/windjammer-ecosystem
+          ref: ${{ needs.plan.outputs.eco_ref }}
+          path: windjammer-ecosystem
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
