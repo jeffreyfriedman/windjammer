@@ -561,8 +561,10 @@ pub struct TestSpec {
     pub assoc: Option<String>,
     /// Journaled step positions of the file's `durable fn`s (empty without any).
     pub durable_sites: Vec<(PathBuf, usize, usize)>,
-    /// The project directory: the test's working directory and the anchor of its capability scope, as cargo runs a
-    /// package's tests from the package root (the compiled run enters the same directory).
+    /// The test's own project directory (canonical, no `\\?\` prefix): the nearest `wj.toml` at or above the test file,
+    /// else the layout root of the path given to `wj test`. It is the test's working directory and the anchor of its
+    /// capability scope, as cargo runs a package's tests from the package root (the compiled harness enters the same
+    /// directory, per file).
     pub project_dir: PathBuf,
 }
 
@@ -668,9 +670,6 @@ fn run_one_test(
 ) -> TestResult {
     let spec = spec.clone();
     let mut it = Interpreter::new_capturing();
-    // A test of a nested project (`sub/wj.toml`) run from an outer root: relative paths mean the test's own project, as
-    // when run from `sub/` (the compiled harness does the same, `mark_tests`); its grant is that project's.
-    it.virtual_cwd = project_cwd(&spec.file);
     it.width_share = share.width.clone();
     it.parse_share = share.parse.clone();
     share.switches.apply(&mut it);
@@ -683,10 +682,10 @@ fn run_one_test(
     it.set_engine_resolved(!walker);
     // tests are sandboxed like `wj run` (ADR-0021): the project's [capabilities], else the local profile
     let scratch = super::caps::Scratch::new();
-    // relative paths in the test (`data/x.txt`) mean the project's, whatever directory `wj` was started from
-    it.virtual_cwd = std::fs::canonicalize(&spec.project_dir).ok();
-    let gate_entry = spec.project_dir.join(spec.file.file_name().unwrap_or_default());
-    match super::caps::gate_for_run(&gate_entry, false, &[], false, "") {
+    // relative paths in the test (`data/x.txt`) mean its own project's, whatever directory `wj` was started from
+    // (a nested project's test run from an outer root included); the project's grant is the capability scope
+    it.virtual_cwd = Some(spec.project_dir.clone());
+    match super::caps::gate_for_project(&spec.project_dir, false, &[], false, "") {
         Ok(gate) => it.set_caps(gate.map(|g| {
             let g = g.for_tests();
             match &scratch {
@@ -701,7 +700,7 @@ fn run_one_test(
     }
     if let Some(cfg) = sim {
         let tmp = scratch.as_ref().map(|s| s.path().to_path_buf()).unwrap_or_else(std::env::temp_dir);
-        install_simulation(&mut it, cfg, &super::caps::project_root(&spec.file), &tmp);
+        install_simulation(&mut it, cfg, &spec.project_dir, &tmp);
     }
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
@@ -721,19 +720,6 @@ fn run_one_test(
         Err(e) => (false, e.render()),
     };
     TestResult { file: spec.file, name: spec.display_name, passed, message }
-}
-
-/// The project root of `file` when the process's working directory is not inside it (a test of a nested project run
-/// from an outer root). The test's relative paths then resolve against its own project, the root its capability grant
-/// covers; the process keeps its directory (see `virtual_cwd.rs`).
-fn project_cwd(file: &Path) -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
-    let root = super::caps::project_root(file);
-    let canon_cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
-    if canon_cwd.starts_with(&root) {
-        return None;
-    }
-    std::fs::canonicalize(&root).ok().filter(|r| r.is_dir())
 }
 
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash

@@ -13,8 +13,11 @@ use anyhow::Result;
 use std::path::Path;
 
 /// The discovered tests as interpreter specs, filtered like the compiled run (a test is selected
-/// when its name or display path contains the filter).
-pub fn specs_for(discovery: &Discovery, filter: Option<&str>, project_dir: &Path) -> Vec<TestSpec> {
+/// when its name or display path contains the filter). Each test's project is the nearest `wj.toml` at or above its
+/// file (`layout_detect::manifest_root_of`, as the compiled harness marks it); a file under no manifest uses
+/// `fallback_dir`, the layout root of the path given to `wj test`.
+pub(crate) fn specs_for(discovery: &Discovery, filter: Option<&str>, fallback_dir: &Path) -> Vec<TestSpec> {
+    let mut projects: std::collections::HashMap<std::path::PathBuf, std::path::PathBuf> = std::collections::HashMap::new();
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
@@ -32,7 +35,10 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>, project_dir: &Path
                 TestScope::Assoc(ty) => Some(ty.clone()),
                 _ => None,
             },
-            project_dir: project_dir.to_path_buf(),
+            project_dir: projects
+                .entry(t.file.clone())
+                .or_insert_with(|| super::layout_detect::manifest_root_of(&t.file).unwrap_or_else(|| fallback_dir.to_path_buf()))
+                .clone(),
             durable_sites: sites.entry(t.file.clone()).or_insert_with(|| crate::check::durable_sites::discover(&t.file).unwrap_or_default()).clone(),
         })
         .collect()
@@ -40,8 +46,8 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>, project_dir: &Path
 
 /// Every test under `dir` as interpreter specs (the discovery `wj test --interpret` runs).
 pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
-    let project_dir = super::layout_detect::find_project_root(dir)?;
-    Ok(specs_for(&test_discovery::discover(dir)?, None, &project_dir))
+    let fallback_dir = super::layout_detect::find_project_root(dir)?;
+    Ok(specs_for(&test_discovery::discover(dir)?, None, &fallback_dir))
 }
 
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
@@ -72,9 +78,10 @@ pub fn run_interpreted(
     if discovery.test_count() == 0 {
         return super::report_no_tests(test_dir, allow_empty, json);
     }
-    // the project is found from the test path, like the compiled run (`layout_detect::find_project_root`)
-    let project_dir = super::layout_detect::find_project_root(test_dir)?;
-    let specs = specs_for(&discovery, filter, &project_dir);
+    // a test's project is its own nearest manifest; the path given to `wj test` decides only for files under none
+    // (`layout_detect::find_project_root`, like the compiled run)
+    let fallback_dir = super::layout_detect::find_project_root(test_dir)?;
+    let specs = specs_for(&discovery, filter, &fallback_dir);
     if specs.is_empty() {
         let f = filter.unwrap_or_default();
         if allow_empty {
