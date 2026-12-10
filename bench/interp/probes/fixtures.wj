@@ -1,6 +1,7 @@
 // Runs the --compare fixtures of fixtures/manifest.tsv (one row per fixture: name, wanted exit code, text that must
 // appear, OLD file, NEW file, title) with the given wj, from the repository root:
 //   wj run --allow process --allow 'fs.read=**' bench/interp/probes/fixtures.wj -- <wj>
+// The opt-in corpus comparison of two binaries is corpus.wj in this directory (it needs two builds, so it is not a fixture).
 // Prints a transcript in the format of red-runs.txt and exits 1 when a fixture does not give its code and text.
 // The fixture files are the committed base with one cell changed; the title says which, and how.
 use std::env

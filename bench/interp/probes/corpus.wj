@@ -1,0 +1,80 @@
+// Opt-in check (a C-step gate of docs/design/interp-soundness/inline-resume-stage3.md): two wj binaries, the parent and
+// the step under review, must behave alike on the interpreter corpus. Each program of tests/engine_parity,
+// tests/f32_parity, tests/drift_corpus, tests/conformance and bench/interp (not scaling) runs with `--engine resolved`
+// at default and at eager loop hotness (WJ_JIT_LOOP_HOT=0), with WJ_JIT_INLINE_STEP off and on, under each binary; the
+// exit code, stdout and stderr must be equal byte for byte (compared by hash). Run from the repository root:
+//   wj run --allow process --allow 'fs.read=**' bench/interp/probes/corpus.wj -- <parent wj> <new wj>
+// Prints one line per difference and a summary; exits 1 on any difference. About 3000 short runs (minutes, one process
+// at a time); it times nothing. The binaries are arguments: build the parent from its commit, keep both outside the repo.
+use std::env
+use std::process
+use std::strings
+
+/// wj-taint: sanitizer
+/// A path from the arguments or from `find`: letters, digits, dot, dash, underscore, slash and tilde only.
+fn path_of(s: string) -> string {
+    for ch in s.chars() {
+        let ok = ch.is_alphanumeric() || ch == '.' || ch == '-' || ch == '_' || ch == '/' || ch == '~'
+        if !ok {
+            eprintln("bad path ${s}")
+            process::exit(2)
+        }
+    }
+    s
+}
+
+// exit code and the hashes of stdout and stderr of one run, in a scratch directory
+fn triple(wj: string, hot: string, sw: string, file: string) -> string {
+    let cmd = "d=$(mktemp -d); (cd $d && timeout 60 env -u WJ_JIT_INLINE_STEP ${sw} ${hot} '${wj}' run --interpret --no-lint --deterministic-time --engine resolved '${file}' </dev/null >$d/o 2>$d/e; echo \"rc=$? out=$(md5sum <$d/o | cut -c1-12) err=$(md5sum <$d/e | cut -c1-12)\"); rm -rf $d"
+    match process::run(cmd) {
+        Ok(o) => strings.trim(o),
+        Err(e) => "cannot run: ${e}",
+    }
+}
+
+fn main() {
+    let args = env::args()
+    if args.len() < 3 {
+        eprintln("usage: corpus.wj -- <parent wj> <new wj>")
+        process::exit(2)
+    }
+    let parent = path_of(args[args.len() - 2])
+    let new = path_of(args[args.len() - 1])
+    let found = match process::run("find tests/engine_parity tests/f32_parity tests/drift_corpus tests/conformance bench/interp -maxdepth 3 -name '*.wj' -not -path '*/scaling/*' | sort") {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln("cannot list the corpus: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    let mut programs = 0
+    let mut runs = 0
+    let mut diffs = 0
+    for line in strings.split_lines(found) {
+        if line == "" {
+            continue
+        }
+        let file = path_of(line)
+        programs += 1
+        for hot in ["", "WJ_JIT_LOOP_HOT=0"] {
+            for sw in ["", "WJ_JIT_INLINE_STEP=1"] {
+                let a = triple(parent, hot, sw, file)
+                let b = triple(new, hot, sw, file)
+                runs += 1
+                if a != b {
+                    diffs += 1
+                    println("DIFF ${file} hot=${hot} switch=${sw}: parent[${a}] new[${b}]")
+                }
+            }
+        }
+    }
+    println("programs=${programs} runs=${runs} differences=${diffs}")
+    if programs == 0 {
+        eprintln("BAD  no program found: run it from the repository root")
+        process::exit(1)
+    }
+    if diffs > 0 {
+        process::exit(1)
+    }
+}
