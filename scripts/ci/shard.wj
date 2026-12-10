@@ -18,7 +18,9 @@ use std::fs
 use std::process
 use std::strings
 
-const LOG_COPY: string = "shard.log"
+// The copy of the run's output lives under target/ (gitignored, created by the build step), never in the checkout:
+// the suite's untracked-files gate runs inside this very output and would count a stray file at the root.
+const LOG_COPY: string = "target/shard.log"
 
 // FNV-1a, 32 bit (the product stays below 2^57, so int arithmetic is exact)
 fn fnv32(s: string) -> int {
@@ -173,7 +175,7 @@ fn shell_quote(s: string) -> string {
 // run `CMD ARGS` through bash with stderr folded into stdout; the output reaches the Actions log as it is produced and a
 // copy lands in LOG_COPY. Returns the command's exit status (not tee's).
 fn run_tee(cmdline: string, args: Vec<string>) -> int {
-    let script = cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
+    let script = "mkdir -p target; " + cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
     let mut argv = ["-c", script, "bash"]
     for a in args {
         argv.push(a)
