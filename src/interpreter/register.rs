@@ -198,6 +198,7 @@ impl Interpreter {
                     if block.trait_name.as_deref() == Some("Drop") {
                         self.drop_types.insert(ty.clone());
                     }
+                    let mut pending_methods: Vec<(String, Rc<FuncDef>)> = Vec::new();
                     for func in &block.functions {
                         let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
                         if let (Some("From"), Some([src]), "from") =
@@ -213,19 +214,22 @@ impl Interpreter {
                                 .unwrap_or_else(|| Type::Custom(block.type_name.clone()));
                             self.op_impls.entry((ty.clone(), func.name.clone())).or_default().push((rhs, f.clone()));
                         }
-                        if let Some(tr) = &block.trait_name {
-                            // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt
-                            self.methods.insert((ty.clone(), format!("{}::{}", base_type_name(tr), func.name)), f.clone());
+                        if block.trait_name.is_some() {
+                            // the trait-qualified key (`Display::fmt` vs `Debug::fmt`) is added by `settle_trait_impls`
+                            pending_methods.push((func.name.clone(), f.clone()));
                             self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
                         } else {
                             self.methods.insert((ty.clone(), func.name.clone()), f);
                         }
                     }
                     if let Some(tr) = &block.trait_name {
-                        // the trait as written here: two modules may each declare a trait of this name
-                        let tr_key = self.type_key(module, &base_type_name(tr)).to_string();
-                        self.trait_impls.push((ty.clone(), tr_key.clone()));
-                        self.declared_traits.insert((ty.clone(), tr_key));
+                        // the trait is named by what the module's imports bind, which is known only after `use` is bound
+                        self.pending_trait_impls.push(PendingTraitImpl {
+                            module,
+                            ty: ty.clone(),
+                            trait_written: base_type_name(tr),
+                            methods: pending_methods,
+                        });
                     }
                 }
                 Item::Const { name, value, type_, .. } | Item::Static { name, value, type_, .. } => {
@@ -288,6 +292,20 @@ impl Interpreter {
         self.modules.len() - 1
     }
 
+    /// Resolve every pending `impl Trait for T` to the trait it names in its own module (through the imports bound by
+    /// now), then record the trait-qualified method keys and the implemented trait under that trait's key. Two traits
+    /// of one name in two modules thus stay two traits.
+    pub(crate) fn settle_trait_impls(&mut self) {
+        for p in std::mem::take(&mut self.pending_trait_impls) {
+            let tr_key = self.type_key(p.module, &p.trait_written).to_string();
+            for (name, f) in p.methods {
+                self.methods.insert((p.ty.clone(), format!("{tr_key}::{name}")), f);
+            }
+            self.trait_impls.push((p.ty.clone(), tr_key.clone()));
+            self.declared_traits.insert((p.ty, tr_key));
+        }
+    }
+
     /// After all definitions are known: fill trait default methods, compute mutating-method names.
     pub(crate) fn finish_registration(&mut self) -> Result<(), RuntimeError> {
         if let Some(t) = self.drop_types.iter().find(|t| !self.structs.contains_key(*t)) {
@@ -296,6 +314,7 @@ impl Interpreter {
                 format!("`impl Drop for {}`: only structs can have destructors in the interpreter", t),
             ));
         }
+        self.settle_trait_impls();
         let impls = self.trait_impls.clone();
         for (ty, tr) in impls {
             let mut chain = vec![tr.clone()];
@@ -305,9 +324,11 @@ impl Interpreter {
                 if let Some(ms) = self.trait_methods.get(&t).cloned() {
                     for m in ms {
                         let key = (ty.clone(), m.name.clone());
-                        if !self.methods.contains_key(&key) {
+                        let qualified = (ty.clone(), format!("{}::{}", t, m.name));
+                        if !self.methods.contains_key(&key) || !self.methods.contains_key(&qualified) {
                             if let Some(f) = self.func_from_trait_default(m, 0, &ty) {
-                                self.methods.insert(key, f);
+                                self.methods.entry(key).or_insert_with(|| f.clone());
+                                self.methods.entry(qualified).or_insert(f);
                             }
                         }
                     }
