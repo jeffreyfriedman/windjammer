@@ -92,8 +92,8 @@ impl Shared {
 
     /// The stored analysis of `text`, with diagnostics naming `file`.
     pub fn get(&self, file: &str, text: &str) -> Option<Vec<Diagnostic>> {
-        let found = self.store.get(&self.key(text)).and_then(|s| restore(&s, file));
-        found
+        
+        self.store.get(&self.key(text)).and_then(|s| restore(&s, file))
     }
 
     pub fn put(&self, file: &str, text: &str, diags: &[Diagnostic]) {

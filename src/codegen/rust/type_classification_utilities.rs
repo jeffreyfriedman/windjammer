@@ -118,7 +118,7 @@ pub fn maybe_cast_int_arg_to_float(
         return false;
     }
     // A float argument is not an integer to convert (`is_huge(2.0 * 10.0)` is already a float).
-    if contains_float_literal(arg_expr) || arg_type.is_some_and(|t| crate::codegen::rust::type_classification_utilities::is_float_type(t)) {
+    if contains_float_literal(arg_expr) || arg_type.is_some_and(crate::codegen::rust::type_classification_utilities::is_float_type) {
         return false;
     }
 
@@ -195,6 +195,16 @@ pub fn type_is_string_element_vec(ty: &Type) -> bool {
     }
 }
 
+/// An arithmetic expression over a float literal (`2.0 * x`, `-1.5`): its value is a float.
+fn contains_float_literal(e: &Expression) -> bool {
+    match e {
+        Expression::Literal { value: Literal::Float(_), .. } => true,
+        Expression::Unary { operand, .. } => contains_float_literal(operand),
+        Expression::Binary { left, right, .. } => contains_float_literal(left) || contains_float_literal(right),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod string_vec_tests {
     use super::*;
@@ -206,15 +216,5 @@ mod string_vec_tests {
         assert!(!type_is_string_element_vec(&Type::Custom("Vec<Vec<string>>".into())));
         assert!(!type_is_string_element_vec(&Type::Custom("Vec<Labelstring>".into())));
         assert!(!type_is_string_element_vec(&Type::Custom("Vec<(int, string)>".into())));
-    }
-}
-
-/// An arithmetic expression over a float literal (`2.0 * x`, `-1.5`): its value is a float.
-fn contains_float_literal(e: &Expression) -> bool {
-    match e {
-        Expression::Literal { value: Literal::Float(_), .. } => true,
-        Expression::Unary { operand, .. } => contains_float_literal(operand),
-        Expression::Binary { left, right, .. } => contains_float_literal(left) || contains_float_literal(right),
-        _ => false,
     }
 }
