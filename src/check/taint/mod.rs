@@ -29,9 +29,9 @@ pub use catalog::{SOURCES, STD_SANITIZERS};
 ///   imports one (under any alias), takes a request-shaped parameter or imports `http` has no origin at all.
 /// * A sink is a call of a std function the effect table gives a process or file-write role, or `query`/`execute` of a database
 ///   connection (`catalog::sink_roles`, `db_method_role`); a program with no call named like one has no sink.
-/// Either absent means no finding is possible and the walk (a second resolution of the whole program and the function summaries)
-/// is skipped. The names are the last segments of the tables, so any module path, alias or method spelling is covered; the test is a
-/// superset (`read` of anything counts), never a subset.
+///   Either absent means no finding is possible and the walk (a second resolution of the whole program and the function summaries)
+///   is skipped. The names are the last segments of the tables, so any module path, alias or method spelling is covered; the test is a
+///   superset (`read` of anything counts), never a subset.
 fn may_flow(parsed: &[&Parsed]) -> bool {
     let sinks = catalog::sink_names();
     // sinks first: the cheaper, and most programs that read input never write a path or start a process
