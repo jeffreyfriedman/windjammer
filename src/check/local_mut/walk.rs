@@ -607,36 +607,6 @@ impl<'f> Walker<'f> {
         }
     }
 
-    /// The `edit` positions of a function value: a closure literal (`|edit w: Vec<int>| ..`), a function named as a
-    /// value (`fill`), or a local that holds one. `None` when no declaration decides them.
-    fn value_marks(&self, value: &Expression<'_>) -> Option<Vec<bool>> {
-        match value {
-            Expression::Closure { parameters, .. } => {
-                // the parser writes `|edit w: T|` as `w: &mut T` in the closure's text
-                Some(parameters.iter().map(|p| p.split_once(':').is_some_and(|(_, t)| t.trim_start().starts_with("&mut"))).collect())
-            }
-            Expression::Identifier { name, .. } => match self.lookup(name) {
-                Some(id) => self.fn_marks.get(&id).cloned().or_else(|| self.bindings[id].ty.as_ref().and_then(fn_type_marks)),
-                None => {
-                    let (owner, f) = types::path_call(self.facts, name);
-                    match owner {
-                        Some(o) => self.facts.method(o, f).filter(|c| !c.has_self).map(|c| c.marked.clone()),
-                        None => self.facts.function(name).map(|c| c.marked.clone()),
-                    }
-                }
-            },
-            other => types::type_of(self.facts, self, other).as_ref().and_then(fn_type_marks),
-        }
-    }
-
-    /// A call through a function value (`g(edit a)` with `g` a closure or a parameter of type `fn(edit T)`): the value's
-    /// type decides the markers, as a declaration does for a direct call (SPEC-OWN-004, WJ0218).
-    fn call_through_value(&mut self, function: &Expression<'_>, callee: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
-        if let Some(marks) = self.value_marks(function) {
-            self.check_marks(&marks, callee, arguments, None);
-        }
-    }
-
     pub(super) fn expr(&mut self, e: &Expression<'_>) {
         match e {
             Expression::MethodCall { object, method, arguments, .. } => {
@@ -841,16 +811,6 @@ impl<'f> Walker<'f> {
         let kept: Vec<bool> = sig.params.iter().map(|t| !is_reference(t)).collect();
         let keeps_scalar = self.core_keeps_scalar(&recv, method);
         self.arguments_leave(&kept, &keeps_scalar, method, arguments);
-    }
-}
-
-/// The `edit` positions of a function or closure type (`fn(edit Vec<int>)`, `Box<dyn Fn(edit int)>`): the parser
-/// carries a marked parameter type as `&mut T`.
-fn fn_type_marks(t: &Type) -> Option<Vec<bool>> {
-    match strip_refs(t) {
-        Type::FunctionPointer { params, .. } | Type::ClosureTrait { params, .. } => Some(params.iter().map(|p| matches!(p, Type::MutableReference(_))).collect()),
-        Type::Parameterized(n, args) if crate::type_classification::type_name_leaf(n) == "Box" && args.len() == 1 => fn_type_marks(&args[0]),
-        _ => None,
     }
 }
 
