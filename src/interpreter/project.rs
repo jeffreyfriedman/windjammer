@@ -170,7 +170,6 @@ impl Interpreter {
         let own = self.own_crate.clone().filter(|n| !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n)));
         self.own_crate = own.clone();
         let resolved = crate::resolve::resolve_program_named(&inputs, &dep_names, own.as_deref());
-        self.reject_shadowed_type_names(&resolved)?;
         let module_ids = self.module_ids(&resolved.collected);
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
         if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
@@ -230,37 +229,6 @@ impl Interpreter {
             .filter(|d| d.kind == DefKind::Module)
             .filter_map(|d| by_path.get(&d.path).map(|&m| (d.id, m)))
             .collect()
-    }
-
-    /// Structs and enums with a shared name are keyed by module path (`type_keys.rs`); traits are still keyed by name,
-    /// so refuse (loudly) programs where that would merge two traits.
-    fn reject_shadowed_type_names(&self, r: &ResolvedProgram<'static>) -> Result<(), RuntimeError> {
-        let mut seen: HashMap<&str, &Def> = HashMap::new();
-        for d in r.collected.defs.iter() {
-            if !matches!(d.kind, DefKind::Trait) {
-                continue;
-            }
-            if let Some(prev) = seen.get(d.name.as_str()) {
-                if prev.module != d.module {
-                    let m = |x: &Def| {
-                        let p = r.collected.module_path_of(x.module);
-                        if p.is_empty() { "crate".to_string() } else { p.to_string() }
-                    };
-                    let what = format!(
-                        "{} `{}` is defined in two modules (`{}` and `{}`)",
-                        noun(d.kind),
-                        d.name,
-                        m(prev),
-                        m(d)
-                    );
-                    let (file, line, col) = d.location.as_ref().map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
-                    let e = super::preflight::err("modules.same_name_types", what, &file, line, col);
-                    return Err(e);
-                }
-            }
-            seen.insert(&d.name, d);
-        }
-        Ok(())
     }
 
     fn import_for(&self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, d: &Def) -> Option<Import> {
