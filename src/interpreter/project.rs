@@ -10,7 +10,7 @@ use super::engine::*;
 use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
-use crate::resolve::{noun, Collected, Def, DefId, DefKind, Found, ResolvedProgram};
+use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

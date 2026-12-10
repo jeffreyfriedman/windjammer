@@ -144,6 +144,15 @@ impl Epoch {
     }
 }
 
+/// An `impl Trait for T` seen during registration: the trait as written, the module it is written in, and the methods it defines.
+pub(crate) struct PendingTraitImpl {
+    pub module: usize,
+    pub ty: String,
+    pub trait_written: String,
+    pub methods: Vec<(String, Rc<FuncDef>)>,
+}
+
+
 pub struct Interpreter {
     // SAFETY note for `retained`: it is declared last, so it is dropped after every field that holds `&'static` AST
     // references (fields drop in declaration order); see `retain_program`.
@@ -156,6 +165,8 @@ pub struct Interpreter {
     /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,
+    /// `impl Trait for T` blocks whose trait path is resolved once the module imports are bound (`settle_trait_impls`).
+    pub(crate) pending_trait_impls: Vec<PendingTraitImpl>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
@@ -358,6 +369,7 @@ impl Interpreter {
             trait_methods: HashMap::new(),
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
+            pending_trait_impls: Vec::new(),
             methods: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),

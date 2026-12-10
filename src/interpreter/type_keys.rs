@@ -3,7 +3,8 @@
 //! written type name (`P`, `b::P`, an imported or renamed `P`) resolves to its key through the module scope.
 //! A program with no duplicate names pays one empty-set check; its keys are the plain names, as before.
 
-use super::engine::{Import, Interpreter};
+use super::engine::{FuncDef, Import, Interpreter};
+use super::value::Value;
 use crate::parser::Item;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -247,11 +248,23 @@ impl Interpreter {
         name.to_string()
     }
 
-    /// Is `written` (a trait name as written in a path) a trait of the program? With two traits of one name the
-    /// keys are module paths, so any trait that prints as `written` counts.
-    pub(crate) fn is_trait_name(&self, written: &str) -> bool {
-        self.traits.contains_key(written)
-            || (self.dup_types.contains(written) && self.traits.keys().any(|k| display_type_name(k) == written))
+    /// Is `written` (a trait path as written in `module`) a trait of the program? A name declared in two modules is keyed
+    /// by module path, so it is the module's own scope that picks the trait.
+    pub(crate) fn is_trait_name(&self, module: usize, written: &str) -> bool {
+        let last = written.rsplit("::").next().unwrap_or(written);
+        self.traits.contains_key(&*self.type_key(module, written)) || (!self.dup_types.contains(last) && self.traits.contains_key(last))
+    }
+
+    /// The method `Trait::method(x, ..)` calls on `recv`: the one implemented for the trait `trait_written` names in the
+    /// current module, so a type implementing two same-named traits dispatches by the trait written.
+    pub(crate) fn trait_method(&self, recv: &Value, trait_written: &str, method: &str) -> Option<Rc<FuncDef>> {
+        let tn = match recv {
+            Value::Struct(s) => s.name.to_string(),
+            Value::Enum(e) => e.ty.to_string(),
+            _ => return self.find_user_method(recv, method),
+        };
+        let tr_key = self.type_key(self.scope.module, trait_written).to_string();
+        self.methods.get(&(tn, format!("{tr_key}::{method}"))).cloned().or_else(|| self.find_user_method(recv, method))
     }
 
     /// Does the type name written in a pattern or path denote type `key`?

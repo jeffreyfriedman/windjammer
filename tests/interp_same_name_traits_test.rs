@@ -81,3 +81,122 @@ fn same_name_traits_in_a_project_do_not_stop_tests() {
     assert!(o.status.success(), "{s}");
     assert!(s.contains("1 passed; 0 failed"), "{s}");
 }
+
+/// Two modules declare `Port`; each program below implements one of them for a type in a third module, through
+/// the module's own `use`. The trait is named by the import, not by its bare name.
+const TWO_PORTS: &str = r#"mod a {
+    pub trait Port {
+        fn id(self) -> int
+        fn describe(self) -> int { self.id() + 100 }
+    }
+}
+mod b {
+    pub trait Port {
+        fn id(self) -> int
+        fn describe(self) -> int { self.id() + 200 }
+    }
+}
+"#;
+
+fn run_main(body: &str) -> String {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}{body}"));
+    let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+    assert!(o.status.success(), "{s}");
+    s
+}
+
+#[test]
+fn an_impl_under_a_use_of_a_nested_trait_ignores_a_root_trait_of_that_name() {
+    let s = run_main(
+        r#"trait Port {
+    fn id(self) -> int
+    fn describe(self) -> int { self.id() + 900 }
+}
+mod z {
+    use super::b::Port
+    pub struct Z { pub n: int }
+    impl Port for Z {
+        fn id(self) -> int { self.n }
+    }
+}
+use z::Z
+fn main() {
+    let z = Z { n: 1 }
+    println("${z.describe()}")
+}
+"#,
+    );
+    assert!(s.contains("201"), "{s}");
+}
+
+#[test]
+fn an_impl_under_a_plain_use_gets_that_traits_default_methods() {
+    let s = run_main(
+        r#"mod z {
+    use super::a::Port
+    pub struct Z { pub n: int }
+    impl Port for Z {
+        fn id(self) -> int { self.n }
+    }
+}
+use z::Z
+fn main() {
+    let z = Z { n: 1 }
+    println("${z.describe()}")
+}
+"#,
+    );
+    assert!(s.contains("101"), "{s}");
+}
+
+#[test]
+fn an_impl_under_an_aliased_use_gets_that_traits_default_methods() {
+    let s = run_main(
+        r#"mod z {
+    use super::a::Port as APort
+    pub struct Z { pub n: int }
+    impl APort for Z {
+        fn id(self) -> int { self.n }
+    }
+}
+use z::Z
+fn main() {
+    let z = Z { n: 1 }
+    println("${z.describe()}")
+}
+"#,
+    );
+    assert!(s.contains("101"), "{s}");
+}
+
+#[test]
+fn one_type_implementing_two_same_named_traits_dispatches_by_the_trait_written() {
+    let s = run_main(
+        r#"use a::Port as APort
+use b::Port as BPort
+struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    let x = APort::id(t)
+    let y = BPort::id(t)
+    println("${x} ${y}")
+}
+"#,
+    );
+    assert!(s.contains("1 2"), "{s}");
+}
