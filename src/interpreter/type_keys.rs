@@ -1,4 +1,4 @@
-//! Types are keyed by name inside the interpreter. When two modules declare a struct or enum with the same name
+//! Types are keyed by name inside the interpreter. When two modules declare a struct, enum or trait with the same name
 //! (`a::P` and `b::P`), the declaration outside the program root is keyed by its module path (`b::P`), and every
 //! written type name (`P`, `b::P`, an imported or renamed `P`) resolves to its key through the module scope.
 //! A program with no duplicate names pays one empty-set check; its keys are the plain names, as before.
@@ -76,7 +76,7 @@ fn join(path: &str, name: &str) -> String {
     }
 }
 
-/// Struct and enum names declared in more than one module among `files` (`(module path, items)`), and the key
+/// Struct, enum and trait names declared in more than one module among `files` (`(module path, items)`), and the key
 /// of every declaration of such a name.
 pub(crate) fn duplicate_declarations(files: &[(String, &[Item<'_>])]) -> (HashSet<String>, HashSet<String>) {
     fn walk(path: &str, items: &[Item<'_>], seen: &mut HashMap<String, HashSet<String>>) {
@@ -86,6 +86,9 @@ pub(crate) fn duplicate_declarations(files: &[(String, &[Item<'_>])]) -> (HashSe
                     seen.entry(decl.name.clone()).or_default().insert(path.to_string());
                 }
                 Item::Enum { decl, .. } => {
+                    seen.entry(decl.name.clone()).or_default().insert(path.to_string());
+                }
+                Item::Trait { decl, .. } => {
                     seen.entry(decl.name.clone()).or_default().insert(path.to_string());
                 }
                 Item::Mod { name, items, .. } => walk(&join(path, name), items, seen),
@@ -242,6 +245,13 @@ impl Interpreter {
             }
         }
         name.to_string()
+    }
+
+    /// Is `written` (a trait name as written in a path) a trait of the program? With two traits of one name the
+    /// keys are module paths, so any trait that prints as `written` counts.
+    pub(crate) fn is_trait_name(&self, written: &str) -> bool {
+        self.traits.contains_key(written)
+            || (self.dup_types.contains(written) && self.traits.keys().any(|k| display_type_name(k) == written))
     }
 
     /// Does the type name written in a pattern or path denote type `key`?

@@ -277,7 +277,7 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
                     }
                 } else if let ([.., ty, method], Some((_, receiver))) = (segs.as_slice(), arguments.first()) {
                     // `Trait::method(x, ..)` is `x.method(..)`
-                    if let Some(r) = root(receiver).filter(|_| it.traits.contains_key(*ty) && writes_receiver(it, method)) {
+                    if let Some(r) = root(receiver).filter(|_| it.is_trait_name(ty) && writes_receiver(it, method)) {
                         out.insert(r);
                     }
                 }

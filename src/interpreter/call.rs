@@ -506,7 +506,7 @@ impl Interpreter {
                     if let Some(r) = super::builtins::assoc_numeric(self, name, &args) {
                         return r;
                     }
-                    if !args.is_empty() && (self.traits.contains_key(ty) || self.builtins.has_type(ty)) {
+                    if !args.is_empty() && (self.is_trait_name(ty) || self.builtins.has_type(ty)) {
                         let mut args = args;
                         let recv = args.remove(0);
                         return self.call_method_value(recv, method, args, None);
@@ -536,7 +536,7 @@ impl Interpreter {
     fn call_trait_path(&mut self, segs: &[&str], arguments: &'static [(Option<String>, &'static Expression<'static>)]) -> Option<R> {
         let [.., ty, method] = segs else { return None };
         let ((_, object), rest) = arguments.split_first()?;
-        if !self.traits.contains_key(*ty) || !Self::is_place_expr(object) {
+        if !self.is_trait_name(ty) || !Self::is_place_expr(object) {
             return None;
         }
         let place = match self.resolve_place(object) {

@@ -189,12 +189,9 @@ impl Interpreter {
                     self.enums.insert(key.clone(), EnumDef { variants, rc_name: Rc::from(key.as_str()), rc_variants });
                 }
                 Item::Trait { decl, .. } => {
-                    self.traits.insert(
-                        decl.name.clone(),
-                        TraitDef { supertraits: decl.supertraits.clone() },
-                    );
-                    self.trait_methods
-                        .insert(decl.name.clone(), decl.methods.iter().collect());
+                    let key = self.declared_type_key(module, &decl.name);
+                    self.traits.insert(key.clone(), TraitDef { supertraits: decl.supertraits.clone() });
+                    self.trait_methods.insert(key, decl.methods.iter().collect());
                 }
                 Item::Impl { block, .. } => {
                     let ty = self.type_key(module, &base_type_name(&block.type_name)).to_string();
@@ -225,8 +222,10 @@ impl Interpreter {
                         }
                     }
                     if let Some(tr) = &block.trait_name {
-                        self.trait_impls.push((ty.clone(), base_type_name(tr)));
-                        self.declared_traits.insert((ty.clone(), base_type_name(tr)));
+                        // the trait as written here: two modules may each declare a trait of this name
+                        let tr_key = self.type_key(module, &base_type_name(tr)).to_string();
+                        self.trait_impls.push((ty.clone(), tr_key.clone()));
+                        self.declared_traits.insert((ty.clone(), tr_key));
                     }
                 }
                 Item::Const { name, value, type_, .. } | Item::Static { name, value, type_, .. } => {
