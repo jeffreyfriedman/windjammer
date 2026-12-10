@@ -38,13 +38,11 @@ csv::writer_with_delimiter
 encoding::json_decode
 encoding::json_encode
 encoding::json_encode_pretty
-fs::current_dir
 fs::extension
 fs::file_name
 fs::file_stem
 fs::is_absolute
 fs::is_relative
-fs::join
 fs::parent
 json::json_string
 log::debug_enabled

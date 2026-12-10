@@ -18,7 +18,7 @@ default = ["db", "full", "base"]
 full = ["base", "net", "async", "cli", "crypto", "datetime", "jwt", "regex", "parallel", "yaml", "compress", "csv", "log"]
 server = ["base", "tower", "tower-http"]
 async = ["base", "dep:tokio"]
-net = ["base", "async", "dep:axum", "dep:reqwest"]
+net = ["base", "async", "dep:axum", "dep:reqwest", "dep:hyper"]
 db = ["base", "async", "dep:sqlx"]
 cli = ["base", "dep:clap"]
 crypto = ["base", "dep:argon2", "dep:bcrypt", "dep:sha1", "dep:sha2", "dep:hmac", "dep:subtle"]
@@ -138,6 +138,8 @@ uuid = { version = "1", features = ["v4", "v7", "js"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+# Only for `hyper::Error::is_canceled`: the one typed signal for a canceled request (same single version reqwest uses)
+hyper = { version = "1", default-features = false, optional = true }
 
 # Lints configuration
 [lints.rust]

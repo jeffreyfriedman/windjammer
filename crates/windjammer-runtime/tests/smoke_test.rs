@@ -14,7 +14,7 @@ fn test_all_modules_exist_and_work() {
     let _ = json::parse(r#"{"test": 1}"#);
 
     // std::mime
-    let mime_type = mime::from_filename("test.html");
+    let mime_type = mime::from_path("test.html");
     assert!(!mime_type.is_empty());
 
     // std::cli - TODO: implement cli::app
