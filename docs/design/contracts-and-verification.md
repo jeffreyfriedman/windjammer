@@ -1,57 +1,82 @@
 ---
 status: proposal
-last_verified: fa2277abf
+last_verified: 51953df7c
 ---
 # Contracts and verification: one spelling, four tiers
 
 > **Proposal: not implemented.** This page designs contracts (`@requires`, `@ensures`, `@invariant`, `@decreases`), their run-time, generated-test and compile-time (SMT) tiers, and the check elision that proofs allow. Section 0 states what exists today, with file references; everything else is proposed, and every command, flag, setting, package and diagnostic it names is a plan, not current behavior.
 
-Related: [ADR-0002](../adr/0002-local-mutability.md) (explicit `let mut`), [ADR-0017](../adr/0017-semantic-ir-for-all-backends.md)
-(one semantic layer), [ADR-0021](../adr/0021-effects-and-capabilities.md) (effects as facts), [ADR-0030](../adr/0030-interpreter-rejects-what-rustc-rejects.md)
-(interpreter equals compiled), [ADR-0036](../adr/0036-runtime-errors.md) (run-time reports), [ADR-0037](../adr/0037-agent-cost-levers.md)
-(agent cost, pilots), [ADR-0039](../adr/0039-stdlib-one-way.md) (one correct way), [ADR-0042](../adr/0042-windjammer-owned-diagnostics.md)
+Related: [ADR-0050](../adr/0050-contract-semantics.md) (the language semantics this page relies on, for the owner to
+accept separately), [ADR-0002](../adr/0002-local-mutability.md) (explicit `let mut`),
+[ADR-0021](../adr/0021-effects-and-capabilities.md) (effects as facts), [ADR-0042](../adr/0042-windjammer-owned-diagnostics.md)
 (diagnostics), [optimizer passes](../optimization/PASSES.md) (P10, the first proof-based check removal), the
-[interpreter soundness notes](interp-soundness/README.md).
+[interpreter soundness notes](interp-soundness/README.md). This page also cites ADRs that are still **Proposed**:
+[ADR-0017](../adr/0017-semantic-ir-for-all-backends.md) (one semantic layer),
+[ADR-0030](../adr/0030-interpreter-rejects-what-rustc-rejects.md) (interpreter equals compiled),
+[ADR-0036](../adr/0036-runtime-errors.md) (run-time reports), [ADR-0037](../adr/0037-agent-cost-levers.md) (agent cost,
+pilots) and [ADR-0039](../adr/0039-stdlib-one-way.md) (one correct way). Nothing here waits for them: the contract nodes
+go into the IR that exists today (`src/ir/`), the parity gate is this page's own, and "one way" is the owner's standing
+rule whether or not ADR-0039 is accepted.
 
 The owner's questions, answered in one place:
 
-- **How do agents use it?** Write the contract first, then the body. Every failure, at run time or from the prover,
-  comes back as a concrete failing input in JSON, which an agent can turn straight into a test. The language model
-  proposes loop invariants and the solver accepts or refuses them, so a wrong guess never becomes a wrong program.
-  Contracts are the interface between agents and the compact context an agent reads instead of whole files
-  (section 6).
+- **How do agents use it?** Write the contract first, then the body. Every failure, at run time, from a generated test
+  or from the prover, comes back as a concrete failing input in JSON that replays with one command. The language model
+  proposes loop invariants and the solver accepts or refuses them, so a wrong guess never becomes a wrong program. A
+  contract that an agent weakens to make its body pass is caught by the spec-integrity gate (section 6.8).
 - **Does it help compilation or performance?** Performance, yes: a proven fact removes a run-time check from the
   generated code. Windjammer keeps overflow checks in release builds, so removing them pays off here more than it would
   in Rust, and it is what lets loops with arithmetic vectorize. Compilation gets slower when proving is on, so proving is
-  opt-in, cached per function, parallel, bounded, and off by default (sections 4 and 5).
-- **Compile time or only run time?** Both. Every contract is checked at run time in the interpreter and in debug builds.
-  The decidable part is proven at compile time by an SMT solver, and those checks then disappear. Whatever the prover
-  cannot settle stays a run-time check, and the diagnostic names the tier that applied (section 3).
+  opt-in, cached per function, parallel, and bounded by stated budgets (sections 4 and 5).
+- **Compile time or only run time?** Both. Every contract is checked at run time in the interpreter, in tests and in
+  debug builds. The decidable part is proven at compile time by an SMT solver, and those checks then disappear.
+  Whatever the prover cannot settle stays a run-time check, and the diagnostic names the tier that applied (section 3).
 
 ## 0. What is true today
 
 | Fact | Evidence |
 |---|---|
 | `@requires`, `@ensures` and `@invariant` are compiler decorators, alongside `@pure` and `@uses` | `src/decorator_registry.rs:44`, `src/decorator_registry.rs:48` |
-| Decorators parse on items only (functions, structs, trait members), not on statements | `docs/windjammer.ebnf:21`, `docs/windjammer.ebnf:67`, `src/parser/function_parser.rs:32`, `src/parser/struct_parser.rs:73` |
+| Decorators parse on items (`docs/windjammer.ebnf:21`, `docs/windjammer.ebnf:67`), on return types (`src/parser/function_parser.rs:32`), on parameters (`src/parser/function_parser.rs:88`) and on fields (`src/parser/struct_parser.rs:73`), but never in front of a statement | `src/parser/statement_parser.rs` has no `Token::Decorator` arm |
 | The Rust backend turns `@requires(e)` into a call at function entry, `@ensures(e)` into a check on the captured result, and a function-level `@invariant(e)` into a check after the body | `src/codegen/rust/function_wrapping_generation.rs:373`, `src/codegen/rust/function_wrapping_generation.rs:479` |
-| `@ensures` finds `result` by replacing the text `result` in the generated Rust, so a parameter named `result_floor` becomes `__result_floor`, a name that does not exist, and the generated Rust does not compile | `src/codegen/rust/function_wrapping_generation.rs:500`; reproduced with `wj build --no-cargo` on this commit |
-| The interpreter ignores all three decorators: `@requires(x > 0)` with `abs_pos(0)` prints `0` and exits 0 interpreted, while the generated Rust calls `windjammer_runtime::test::requires(x > 0, ..)` on entry | no reference to `DecoratorKind::Requires` under `src/interpreter/`; `docs/spec/attributes.md:7` (unknown attributes are ignored by the core) |
-| Two run-time copies of the checks exist | `crates/windjammer-runtime/src/test.rs:432` and `crates/windjammer-runtime/src/contracts.rs:71` |
+| `@ensures` finds `result` by replacing the text `result` in the generated Rust, so a parameter named `result_floor` becomes `__result_floor`, a name that does not exist, and the generated Rust does not compile | `src/codegen/rust/function_wrapping_generation.rs:500` |
+| `@ensures` already reads a parameter as its entry snapshot (`__x__for_ensures`), but only where the parameter is a whole space-separated token, never in `p.field`: an implicit `old` with uneven coverage | `src/codegen/rust/function_wrapping_generation.rs:529` |
+| The interpreter ignores all three decorators: `@requires(x > 0)` with `abs_pos(0)` prints `0` and exits 0 interpreted, while the generated Rust checks it on entry | no reference to `DecoratorKind::Requires` under `src/interpreter/` |
+| Two run-time copies of the checks exist, and the runtime also exports a public `old<T: Clone>` | `crates/windjammer-runtime/src/test.rs:432`, `crates/windjammer-runtime/src/contracts.rs:71`, `crates/windjammer-runtime/src/contracts.rs:140` |
+| Codegen emits `@requires`, `@ensures` and `@invariant` in every build, release included | `src/codegen/rust/function_wrapping_generation.rs:373` (no profile test on the path) |
 | A shipped example states a false postcondition: `@ensures(result > 0)` on `abs`, which fails for `0` | `examples/decorator_syntax_examples.wj:105` |
 | `@property_test` draws inputs with `rand::random`, with no link to any contract and no shrinking | `src/codegen/rust/function_wrapping_generation.rs:229`, `src/codegen/rust/function_wrapping_generation.rs:239` |
 | Integer overflow panics in every mode, release builds included; opting out is explicit | `docs/spec/numeric.md:28`, `docs/spec/numeric.md:30`, `src/config.rs:183`, `src/bin/wj_cli_args.rs:42` |
+| Narrowing `as` wraps to the low bits; shifts and bitwise operators apply to integers | `docs/spec/numeric.md:166`, `docs/spec/numeric.md:149` |
 | An out-of-range index panics | `docs/spec/numeric.md:260` |
+| A panic runs no further user code except `defer`red statements of the frames being unwound | `docs/spec/errors.md:90` |
 | Release builds already drop an overflow check when a narrow proof covers it (P10, `while i < B` counters), and mutants guard that proof | `docs/optimization/PASSES.md:138`, `src/optimizer/passes/bounded_counter.rs:1` |
-| LLVM already removes most bounds checks in the measured index kernels, so turning index loops into iterators bought nothing | `docs/optimization/PASSES.md:170` |
+| Turning index loops into iterators was rejected with "no benefit measured (LLVM already removes the checks in the kernels)": a design note on a rejected idea, not a measurement record | `docs/optimization/PASSES.md:170` |
 | The interpreter's JIT removes row bounds checks it proves cannot fire, and refuses whenever it is unsure | `src/interpreter/resolved/jit/bounds_elide.rs:1`, `src/interpreter/resolved/jit/hoist.rs:1` |
-| Effects are inferred per function as facts; `@pure` declares an empty effect set and is checked | `src/ir/effect_facts/mod.rs:1`, `src/ir/effect_facts/analysis.rs:496` |
+| Effects are inferred per function as facts; `@pure` declares an empty effect set and is checked. The effect pass reads ownership facts and never writes them | `src/ir/effect_facts/mod.rs:1`, `src/ir/effect_facts/analysis.rs:496`, `docs/adr/0021-effects-and-capabilities.md:60`, `docs/adr/0021-effects-and-capabilities.md:74` |
+| Parameter ownership is classified as `Owned`, `Borrowed` or `MutBorrowed` | `src/analyzer/mod.rs:293`, `src/analyzer/mod.rs:296` |
 | Solver widths are published as facts on the IR for backends to read | `src/ir/numeric_facts.rs:1` |
-| `unwrap` is being removed; `expect(why)` is the canonical way to say a value must be present | `docs/adr/0039-stdlib-one-way.md:270` |
+| `wj run --verify` already exists: interpreted against compiled parity (ADR-0033), debug only, printing `wj verify: OK` | `src/bin/wj_cli_args.rs:177`, `src/bin/wj_cli_args.rs:182` |
 | Machine-readable diagnostics exist: `wj check --json` (schema v2) and `wj run --error-format json` (the run-time report, with `stack` and `locals`) | `docs/diagnostics-schema.json`, [ADR-0036](../adr/0036-runtime-errors.md) |
 
+### Known defects in today's contracts
+
+Three bugs in `src/codegen/rust/function_wrapping_generation.rs`, each reproduced with the installed
+`wj 0.50.0+691c54ddd` and `wj build --no-cargo` on a three-function file. They are fixed by a **pending fix PR**, not by
+this design; stage 0 of the rollout (section 9) is that PR, and its fixtures stay as stage 1 regression cases.
+
+1. **An early `return` skips `@ensures`.** The body is wrapped in `let __result = { .. };` (line 434), and a statement
+   that is not last keeps its `return` keyword (line 473), so it leaves the function before the check. For
+   `@ensures(result >= 0) fn early(x: int) -> int { if x < 0 { return x } x }`, the generated Rust contains
+   `return x;` inside the block, and `early(-3)` returns `-3` with no check. The `?` operator leaves the same way.
+2. **A range quantifier in `@requires` is miscompiled.** `@requires((1..v.len()).all(|k| v[k - 1] <= v[k]))` becomes
+   `windjammer_runtime::test::requires(true.all(true), "true.all(true)")`.
+3. **A borrowed collection parameter named in `@ensures` is snapshotted with `to_string()`.** A `Vec<int>` parameter
+   becomes `let __v__for_ensures = v.to_string();` (line 425, the `Borrowed | MutBorrowed` arm), and `Vec` has no
+   `to_string`, so the generated Rust does not compile.
+
 So the spelling exists, but its meaning is split. Only one backend checks it, that backend checks it by rewriting
-text, and the interpreter does nothing. Stage 1 below fixes that before adding anything new.
+text, and the interpreter does nothing. Stages 0 and 1 fix that before anything new is added.
 
 ## 1. Goals and non-goals
 
@@ -61,17 +86,20 @@ text, and the interpreter does nothing. Stage 1 below fixes that before adding a
    function. An agent can write it, read it, check it and hand it to another agent.
 2. **Low annotation burden.** Contracts are optional everywhere. A program without them behaves exactly as today. Facts
    the compiler can infer (effects, non-negativity of a counter, `len` bounds after a `push`) are never asked for.
-3. **One spelling** (ADR-0039). Each kind of contract has one form, and the forms that exist today keep their names.
-4. **The same meaning in every engine** (ADR-0030). A contract that fails interpreted fails compiled, with the same report.
-5. **Never unsound.** A check is removed only when it is proven. A timeout, a missing solver or an unsupported construct
-   always falls back to checking at run time. Nothing in the language says "assume".
-6. **Light builds** (see [build speed](build-speed.md)). With proving off, which is the default, the cost is the cost of
-   parsing a few expressions. With proving on, results are cached, run in parallel and bounded.
+3. **One spelling** (the owner's one-way rule). Each kind of contract has one form, each setting has one key, and the
+   forms that exist today keep their names.
+4. **The same meaning in every engine.** A contract that fails interpreted fails compiled, with the same report.
+5. **Never unsound.** A check is removed only when it is proven, and a proof is used only where every assumption it rests
+   on holds in that build (section 4.1). A timeout, a missing solver or an unsupported construct always falls back to
+   checking at run time. Nothing in the language says "assume".
+6. **Light builds** (see [build speed](build-speed.md)). With proving off, which is the default, the added cost is
+   bounded by a measured gate (section 9, stage 1). With proving on, results are cached, run in parallel and bounded by
+   numeric budgets (section 5).
 
 **Non-goals.**
 
 - Full functional verification of arbitrary programs. There are no ghost variables, lemmas or proof blocks in this
-  design. Where a proof needs them, the contract stays a run-time check (open question 7).
+  design (section 11). Where a proof needs them, the contract stays a run-time check.
 - Verifying floating-point math, concurrency or I/O. These stay run-time checks.
 - Requiring a solver. The compiler builds and runs every program without one.
 - Writing contracts in a second language. Specs are Windjammer expressions.
@@ -85,33 +113,68 @@ statements.
 | Contract | Where | Form | Names in scope |
 |---|---|---|---|
 | Precondition | function, method | `@requires(e)` | parameters, `self` |
-| Postcondition | function, method | `@ensures(e)` | parameters, `self`, `result`, `old(e)` |
+| Postcondition | function, method | `@ensures(e)` | parameters and `self` (their values at exit), `result`, `old(e)` |
 | Loop invariant | `while`, `for`, `loop` | `@invariant(e)` before the loop | everything in scope at the loop head, `old(e)` |
 | Type invariant | `struct` | `@invariant(e)` before the struct | `self` and its fields |
-| Termination measure | recursive function, loop | `@decreases(e)` | parameters (function), locals (loop) |
+| Termination measure | recursive function, loop | `@decreases(e)` or `@decreases(e1, e2, ..)` (lexicographic) | parameters (function), locals (loop) |
 
 Rules:
 
 - **`result`** names the return value inside `@ensures` and nowhere else. It is a contextual name, not a keyword, and it
   is resolved on the syntax tree, never by text substitution.
-- **`old(e)`** is the value of `e` at function entry. It is allowed only in `@ensures` and in loop invariants, and `e` may
-  mention only parameters marked `edit` (the parameter marker planned for 0.50.0) or `edit self`. For a parameter the
-  function cannot change, `old(x)` always equals `x`, so it is refused: one spelling means one meaning.
-- **Spec expressions are effect-free and write-free.** Their effect set must be empty (the ADR-0021 facts, the same
-  check `@pure` gets today), they must not write any variable or field, and they may call only functions that meet the
-  same rule. Such functions are found by inference, so `@pure` is optional. A spec that breaks this rule is a compile
+- **A bare parameter in `@ensures` means its value at exit.** Its value at entry is written `old(x)`. This changes the
+  meaning of today's implicit snapshot (section 0); the removal table below has the row and the `wj fix` rewrite.
+- **`old(e)`** is the value of `e` at function entry. It is allowed only in `@ensures` and in loop invariants, and `e`
+  may mention only parameters and `self`. Two rules keep it to one meaning:
+  - **`old` is a deep value snapshot.** `e` must have a value type: no `RefCell`, `Cell` or `Rc` with interior
+    mutability, no arena `Handle` ([ADR-0025](../adr/0025-arenas.md)), no closure, at any depth. Any other type is a
+    compile error that suggests a narrower snapshot (`old(v.len())`, `old(self.balance)`). Because such a type has no
+    interior mutability, a snapshot by sharing (section 4a) has exactly the meaning of a deep copy.
+  - **`old` on a value the body cannot change is a lint, not an error.** Which parameters a body changes comes today from
+    ownership inference (`OwnershipMode::MutBorrowed`, `src/analyzer/mod.rs:296`) and later from the explicit `edit`
+    marker. An inferred fact can flip with an edit to the body, so a build never breaks on it: the lint says
+    `old(x)` equals `x` here, and `wj fix` removes the `old`.
+- **Spec expressions are effect-free and write-free** (section 3a has the full rule). A spec that breaks it is a compile
   error in every tier, because removing its check in a release build would otherwise change what the program does.
 - **Quantifiers are the standard library's sequence methods** over an integer range: `(0..n).all(|i| v[i] >= 0)` and
   `(0..n).any(|i| v[i] == x)`. They run as written at run time. The prover reads `.all` and `.any` over a range as "for
-  all" and "there exists". No separate `forall` syntax is added.
+  all" and "there exists". No separate `forall` syntax is added. A closure inside a spec obeys the same effect-free and
+  write-free rule as the spec and may only read its captures.
 - **Several contracts of the same kind** are joined with "and", in source order. Run-time checks evaluate them in that
   order and report the first one that fails.
-- **Removal row.** A function-level `@invariant` (today a check after the body) means the same thing as `@ensures`, so it
-  is removed: `wj fix` rewrites it to `@ensures`, and the error names the replacement. `@invariant` then has two
-  meanings only by position: on a struct, a type invariant; before a loop, a loop invariant.
-- **One run-time entry.** The duplicate run-time helpers (`crates/windjammer-runtime/src/test.rs:432`,
-  `crates/windjammer-runtime/src/contracts.rs:71`) become one internal module. User code never calls them; the decorators
-  are the only spelling.
+
+**Name clashes with `result` and `old`.** `result` is a common name in user code, so the rules are explicit:
+
+| Situation | Rule |
+|---|---|
+| A parameter named `result` on a function that has an `@ensures` | compile error; `wj fix` renames the parameter to `result_arg` (or the first free variant) at every use in the body |
+| A local `let result = ..` in the body | allowed; specs do not see body locals |
+| A closure inside a spec that binds `\|result\|`, or a `let`/pattern in a spec that binds `result` or `old` | compile error; `wj fix` renames the binding |
+| A field `self.result` or `p.result` | a field access, unaffected: only a bare name is the built-in |
+| A user function or item named `old` or `result` in scope | inside a spec, `old(..)` and `result` always mean the built-ins; a warning names the shadowed item, and a path (`mymod::old(x)`) reaches the user's |
+| Outside specs | `result` and `old` are ordinary names with no special meaning |
+
+**Loop decorators.** Statement decorators are new, so their scope is stated:
+
+- The AST gains a `decorators` field on `Statement::While`, `Statement::For` and `Statement::Loop` (constructed today
+  in `src/parser/ast/builders.rs:400` and its siblings), and every matcher over those variants is updated. Today no
+  statement starts with a decorator token, so the new parser arm takes nothing away.
+- Only `@invariant` and `@decreases` are accepted there. Any other decorator before a statement is a compile error.
+- Decorators come before the label: `@invariant(lo <= hi) 'outer: while lo < hi { .. }`. A label never sits between
+  two decorators.
+- The grammar (`docs/windjammer.ebnf`), the formatter and the tree-sitter grammar change in the same stage.
+
+### Removals and changes
+
+| Today | After | Migration |
+|---|---|---|
+| A function-level `@invariant` (a check after the body) | `@ensures`, which means the same thing | `wj fix` rewrites it; the error names the replacement. `@invariant` keeps two meanings, by position only: on a struct, before a loop |
+| A bare parameter name in `@ensures` reads the entry value (`__x__for_ensures`) | a bare name reads the exit value; the entry value is `old(x)` | `wj fix` rewrites a bare parameter that the body can change to `old(x)`; for any other parameter both meanings agree and nothing changes |
+| `result` found by text substitution | `result` resolved on the AST | none; a parameter named `result` follows the clash table |
+| Two run-time helper sets (`test.rs:432`, `contracts.rs:71`) and a public `contracts::old` (`contracts.rs:140`) | one internal module that user code cannot call | none in user code; the decorators are the only spelling |
+| `@ensures`, `@invariant` and `@decreases` compiled into release builds | the release default checks `@requires` and type invariants at `pub` boundaries only (section 3) | a behavior change for release binaries; `[build] contracts = "all"` keeps today's behavior |
+| `@property_test` with `rand::random` generators | the contract-driven generator of T1 | `@property_test` keeps its name |
+| `examples/decorator_syntax_examples.wj:105`, `@ensures(result > 0)` on `abs` | `@ensures(result >= 0)` | fixed in stage 1, and the false version becomes a must-fail fixture |
 
 ### Worked examples
 
@@ -125,7 +188,8 @@ fn clamp(x: int, lo: int, hi: int) -> int {
 }
 ```
 
-A loop with an invariant and a measure. This is the shape the prover handles completely:
+A loop with an invariant and a measure. This is the shape the prover handles completely. The early `return mid` is a
+return path like any other, and `@ensures` is checked on it:
 
 ```wj
 @requires((1..v.len()).all(|k| v[k - 1] <= v[k]))
@@ -144,7 +208,9 @@ fn binary_search(v: Vec<int>, key: int) -> int {
 }
 ```
 
-An `edit` parameter and `old`:
+A parameter the body changes, and `old`. The parameter is written with the `edit` marker planned for 0.50.0; until that
+lands, the same function is written with today's parameter form, and ownership inference classifies `account` as
+`MutBorrowed`. `old` works the same either way:
 
 ```wj
 @requires(amount > 0)
@@ -171,88 +237,189 @@ Option and Result in specs, using the forms that already exist:
 fn get_at(v: Vec<int>, i: int) -> int? { ... }
 ```
 
+## 2a. Spec and integer semantics
+
+Specs and program code need one stated meaning for every operator, in every tier. This section is that meaning; the
+semantic rules in it are also the content of ADR-0050.
+
+### Integers in specs are mathematical
+
+Arithmetic inside a spec is on unbounded integers: `lo + hi` in a spec never overflows, whatever `lo` and `hi` hold. This
+follows SPARK's `Assertions => Eliminated` overflow mode, which evaluates assertions in arbitrary precision so specs
+never overflow (https://docs.adacore.com/spark2014-docs/html/ug/en/source/overflow_modes.html). It settles the old open
+question 2 for three reasons:
+
+- **One meaning in every tier.** Linear integer arithmetic in the solver is on mathematical integers, so T2 needs no
+  range encoding for spec terms.
+- **No spurious failures.** With machine integers, a correct spec such as `@ensures(result == (lo + hi) / 2)` fails on
+  large inputs that the function itself handles, and an agent's cheapest fix is to delete the spec.
+- **Values are exact.** A program value enters a spec exactly: a `u64` above `i64::MAX` is that number, not a negative
+  one.
+
+T0 keeps this cheap: spec arithmetic runs in checked `i64` and moves to a big integer only when a step overflows, so the
+common case costs what program arithmetic costs. The fallback is an implementation detail; the result is always the
+mathematical one. Division in specs truncates toward zero and `%` takes the sign of the dividend, as in programs
+(`docs/spec/numeric.md:82`). Widths have no meaning in specs: `x as i8` inside a spec is the same narrowing as in a
+program (a function of the value), and its result is again a mathematical integer.
+
+### Well-definedness is its own obligation
+
+A spec must be defined in every state where it is evaluated: every index in range, every divisor non-zero, every
+`expect` on a present value, every shift amount in range, and every `@requires` of a spec function it calls satisfied.
+`&&`, `||` and `if` guard their right-hand sides, as in Dafny, so `i < v.len() && v[i] > 0` is well-defined.
+
+- **T0.** A spec that fails while being evaluated stops the program with a contract report whose `verdict` is
+  `ill-defined` (section 6.7), naming the spec and the failing subterm. It is never reported as a plain index or
+  overflow panic, because the bug is in the contract, not in the function.
+- **T2.** Well-definedness is proven before the spec itself. Unknown means T0 for that spec.
+- **Termination of spec functions.** A function called from a spec must terminate. A non-recursive function with only
+  `for` loops over finite ranges or collections qualifies. A recursive one needs `@decreases`: one measure per strongly
+  connected component of the call graph, so mutually recursive functions share a measure, and the measure may be a
+  lexicographic tuple. A loop of another shape needs `@decreases`. Otherwise the call is a compile error inside a spec.
+  The measure is checked at T0 like any other `@decreases`.
+
+### Program integers in proofs
+
+Program arithmetic keeps its run-time meaning; the prover models it exactly or not at all.
+
+| Construct | Meaning (unchanged) | T2 encoding |
+|---|---|---|
+| `+`, `-`, `*`, unary `-` on `int` (`i64`) and the fixed widths | panics on overflow (`docs/spec/numeric.md:28`) | mathematical result plus an overflow obligation per operation |
+| `/`, `%` | panic on a zero divisor (`docs/spec/numeric.md:99`) and on `MIN / -1` | two obligations per operation: divisor non-zero, and not `MIN / -1`. The generated Rust panics on `MIN / -1` even with overflow checks off (https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow); stage 1 adds a row to the numeric spec so the interpreter is held to it |
+| declared `usize` | an exact type ([ADR-0029](../adr/0029-int-at-the-surface.md)) whose width is the target's pointer width | range `0 ..= 2^W - 1` with `W` from the target; the target is part of the fact key (section 5), so a wasm32 proof is never reused on a 64-bit target |
+| `x as T` | widening exact; narrowing wraps to the low bits; float to integer truncates and saturates (`docs/spec/numeric.md:166`) | widening: identity. Narrowing: the value modulo `2^N`, read as two's complement. From a float: an unconstrained value in `T`'s range |
+| `& \| ^` | bitwise (`docs/spec/numeric.md:149`) | outside linear arithmetic: an unconstrained value in the result type's range. Stage 3b may add a bit-vector encoding when the `byte_hash` kernel shows it is needed |
+| `<<`, `>>` | shift; a shift amount at or above the width panics in the generated Rust with overflow checks on | an obligation that the amount is in `0 .. N`, then an unconstrained value in range, as for the bitwise operators |
+| `wrapping_*`, `checked_*`, `saturating_*`, `overflowing_*` | exactly as `docs/spec/numeric.md:316` says | exactly: wrapping as `a op b - k * 2^N` with a bounded integer `k`, checked as `None` exactly when the mathematical result is out of range, saturating as a clamp. Elision never rewrites these calls; they keep their own meaning |
+| floats | IEEE | unconstrained values; float contracts are T0 and T1 |
+
 ## 3. Semantics by tier
 
-Every contract is in exactly one tier for a given build, and the diagnostic and the `--json` output name that tier.
+Every contract is in exactly one tier for a given build, and the diagnostic and the `--json` output name it. The tier
+vocabulary is closed: `checked`, `tested`, `proven`. A separate `verdict` field says what happened (section 6.7).
 
 | Tier | Name | When | What a failure does |
 |---|---|---|---|
-| T0 | **checked** | interpreter, debug builds, and release builds by policy | the program stops with a contract report (below), exit 101, as for any panic |
-| T1 | **tested** | `wj test` | a generated case fails with its shrunk input, written as a regression case |
-| T2 | **proven** | `wj check` and `wj build` with proving on | proven: no run-time check remains. Refuted: a compile error with a counterexample. Unknown: falls back to T0, with the reason |
-| (T0 in release) | **release policy** | `wj build --release` | see below |
+| T0 | **checked** | interpreter, `wj test`, debug builds, and release builds by policy | the program stops with a contract report (below), exit 101, as for any panic |
+| T1 | **tested** | `wj test`, and `wj run --verify` on changed functions | a generated case fails with its shrunk input, written as a regression case |
+| T2 | **proven** | `wj check` and release builds at `contracts = "proven"` | proven: no run-time check remains. Refuted: a compile error with a counterexample. Unknown: the contract stays at T0, with the reason |
+
+### The one setting: `[build] contracts`
+
+One key in `wj.toml`, one flag with the same name, and one ladder of four levels. Each level checks everything the level
+below it checks:
+
+| Level | Release builds compile in | Prover |
+|---|---|---|
+| `"off"` | no contract checks | never runs; no proof-based elision except the assumption-free proofs that exist today (P10) |
+| `"requires"` (default) | every `@requires`; type invariants at `pub` boundaries | never runs; as above |
+| `"all"` | every contract | never runs; as above |
+| `"proven"` | every contract the prover did not prove | runs, cached; proven checks are removed, and proven facts may remove other checks (section 4) |
+
+- **Scope.** The level governs release builds of the package's own code; each dependency's code keeps its own package's
+  level, as ADR-0021 attributes grants by package. The interpreter, `wj test`, `wj run --verify` and debug builds check
+  every contract whatever the level, because they are the reference for parity. At `"proven"`, `wj check` also runs the
+  prover and reports verdicts.
+- **Override.** `wj build --release --contracts <level>` and `wj check --contracts <level>` override the key for one
+  command. There is no other key or flag for contracts.
+- **The word.** "Verify" stays with `wj run --verify` (parity, ADR-0033). This design adds no `verify` command, key or
+  package name: the proving level is `"proven"`, the prover package is `wj-prove` (section 7), and a counterexample
+  replays through `wj test` (section 6.7).
+- **Per-module levels** are deferred (section 12): a library proves its own code by setting its own package level, which
+  does not force proofs on its users.
+
+**Why the release default is `"requires"`.** A proof inside a function assumes its `@requires`. At `"proven"`, that
+assumption is what lets the compiler remove other checks, so it must hold for every caller, including callers nobody
+proved. Checking at entry makes the assumption true. A function whose every call site is proven to meet the
+precondition (a non-`pub` function in a package at `"proven"`) has its entry check proven too, and it goes away.
+
+**This is a behavior change for release binaries.** Today all three decorators are compiled into release builds (section
+0). Under the default, a release binary whose `@ensures` would fail runs on where a debug build stops. Parity (ADR-0030,
+`wj run --verify`) is defined at the reference level, where every contract is checked: `wj run --verify` compares an
+interpreted run with a debug build and already refuses `--release` (`src/bin/wj_cli_args.rs:182`). A release build at a
+lower level differs from the reference only on a program that violates its own contracts, which is a bug that the
+reference runs report.
 
 ### T0: checked at run time
 
-- **Order.** `@requires` is checked on entry, before the body. `@ensures` is checked on every return path, with the
-  `old(e)` snapshots taken on entry. A loop invariant is checked before the first evaluation of the condition and at the
-  end of every iteration. `@decreases` is checked on every iteration and every recursive call: the measure must be
-  non-negative and must strictly drop. A type invariant is checked after every struct literal of the type and on exit
-  from every function that writes a value of the type through `edit`.
+- **Order.** `@requires` is checked on entry, before the body. `@ensures` is checked on every return path: the final
+  expression, every `return`, and every `?` that returns early (the `?` case checks against the returned `Err`). The
+  `old(e)` snapshots are taken on entry, after `@requires`. A loop invariant is checked before the first evaluation of
+  the condition and at the end of every iteration, including one left by `continue`. `@decreases` is checked on every
+  iteration and every recursive call: the measure must be non-negative and must strictly drop (lexicographically for a
+  tuple). A type invariant is checked at each write path listed in section 4.2.
+- **Panics.** When the body panics, `@ensures` is not checked: the program is already stopping
+  (`docs/spec/errors.md:90`). `defer`red statements still run, and section 4.1 says what a proof may assume inside them.
 - **Blame.** A failed `@requires` points at the caller's call site, because the caller broke the contract. Every other
   contract points at the function that broke it.
 - **The report** follows ADR-0036: the contract kind, the expression as written, the values of the names it mentions
-  (the `locals` of the JSON report), and the tier (`checked`). The interpreter and the compiled build print the same report.
-  Stage 1 gates this as a parity case.
-- **Snapshot cost.** `old(e)` copies `e` on entry only when `e` is a value the body can change. For heap values the copy
-  costs the size of the value; section 3, release policy, says when that copy is skipped.
+  (the `locals` of the JSON report), the tier and the verdict. The interpreter and the compiled build print the same
+  report. Stage 1 gates this as a parity case.
+- **Generic functions.** A spec on a generic function may use only operations its bounds provide. At T0 it runs as
+  written. At T2 the operations of a type parameter are uninterpreted: the prover assumes nothing about `<` on `T: Ord`
+  beyond its being a function, so an obligation that needs the order laws is unknown and stays at T0. Order laws for
+  user `Ord` implementations wait for proven trait contracts (open question 9).
+- **`async` functions and processes.** On an `async` function, `@requires` and the `old` snapshots are taken when the
+  call is made and `@ensures` is checked when the task completes, on its result. A message handler in the process model
+  ([ADR-0019](../adr/0019-process-model.md), Proposed) is a function, with the same rules. A panic in a process ends
+  that process and its state, so no proof outlives it (section 4.1, condition e).
+- **Hot reload** ([ADR-0024](../adr/0024-hot-reload.md)). A swap that changes a function's contracts applies the new
+  contracts to calls that start after the swap. A swap that changes a type invariant is refused like a change to the
+  type's layout, and falls back to a restart (`docs/adr/0024-hot-reload.md:33`). Every swap invalidates the JIT facts of
+  the functions it changes, because a fact's key includes the function's IR hash (section 5).
 
-### Release policy
-
-Proposed default for `wj build --release`: **every `@requires` stays checked, and type invariants are checked at the
-boundary of `pub` functions; `@ensures`, loop invariants and `@decreases` are not compiled in.** A proven contract
-costs nothing in any build. Packages choose differently with a proposed `wj.toml` key, `[build] contracts = "all" |
-"requires" | "off"`. That key works the way `overflow_checks` works today (`src/config.rs:183`).
-
-Why `@requires` stays checked: a proof inside a function assumes its `@requires`. In release builds, that assumption is
-what lets the compiler remove other checks (section 4), so it must hold for every caller, including callers nobody
-verified. Checking at entry is what makes the assumption true. For a function whose every call site is proven to meet
-the precondition (a non-`pub` function in a fully proven package), the entry check is proven too, and it goes away.
-
-### T1: generated tests and fuzz cases
+### T1: generated tests
 
 `wj test` builds a generator for each function that has contracts:
 
-- **Inputs satisfy `@requires`.** For the decidable subset, the solver produces boundary inputs that satisfy the
-  precondition: smallest, largest, equal endpoints, empty and one-element collections, and values next to every literal
-  in the contract. Random inputs fill the rest, and inputs that violate the precondition are filtered out.
+- **Inputs satisfy `@requires` by construction, not by filtering.** Filtering random inputs starves on tight
+  preconditions such as the sorted input of `binary_search`. The generator builds inputs for the recognized shapes:
+  sorted (generate, then sort), bounded (draw inside the bound), length relations, and non-empty. When a solver is
+  installed, it seeds boundary inputs that satisfy the precondition: smallest, largest, equal endpoints, empty and
+  one-element collections, and values next to every literal in the contract. Random filtered inputs fill the rest.
+- **Give-up rule.** When fewer than the requested number of valid inputs (default 100) appear within ten times as many
+  attempts, the run reports "could not generate inputs for `f`" with the precondition named, and counts it as a
+  failure to test, never as a pass.
+- **No `@requires`.** A `@property_test` or a contracted function with no precondition is driven by a type-directed
+  generator: boundary values of each parameter type (`MIN`, `MAX`, `0`, `1`, `-1`, empty, one element), then seeded random
+  values. The seed is printed and the run is reproducible.
 - **The oracle is `@ensures`** together with every T0 check inside the call.
 - **Shrinking.** A failure is reduced to a minimal input and written as an ordinary test case next to the function's
   tests, so it stays as a regression case.
-- **Fuzzing.** The same generator feeds a coverage-guided loop for long runs (a proposed `wj test --fuzz`). The repo's
-  existing `fuzz/` targets cover the compiler itself; this mode is for user programs.
+- **Mutation score.** `wj test` mutates the body of each contracted function (a flipped comparison, an off-by-one, a
+  dropped statement) and reports a contract that kills no mutant as vacuous (section 6.8).
+- **Inside `wj run --verify`.** The parity command agents already run (ADR-0037 L5) also runs T1 on the contracted
+  functions changed since the last run, within a fixed budget (default 2 s of wall clock and 200 cases per function).
+  On a failure it prints the shrunk input as a Windjammer call and stops before the compiled build.
 - `@property_test` keeps its name. Its random generators (`src/codegen/rust/function_wrapping_generation.rs:239`) are
-  replaced by the contract-driven generator, so there remains one way to say "test this property".
+  replaced by these generators, so there remains one way to say "test this property".
+- Coverage-guided fuzzing of user programs is not part of T1. It is a stage of its own after beta (section 9).
 
 ### T2: proven at compile time
 
 The prover verifies each function on its own: the body against its own contracts, with each call replaced by the
 callee's contracts. A function proves `@requires` at each call it makes, and assumes `@ensures` after the call
-returns. Editing a body therefore re-proves only that function (section 5).
+returns, under the dependency rule of section 4.1. Editing a body therefore re-proves only that function (section 5).
 
 **What it proves (the decidable or well-supported subset):**
 
-- linear integer arithmetic on `int` and the fixed widths, with overflow obligations at each operation;
+- linear integer arithmetic with the encoding of section 2a, including the overflow and division obligations;
 - index bounds (`0 <= i < len`), `len` arithmetic, ranges, slices;
 - `Option` and `Result` as algebraic data types: `expect`, `?`, `??` and `match` exhaustiveness on values whose
   variant is known;
 - structs and enums as values, with field reads and writes;
 - `Vec` as a sequence, with `len`, index, `push`, `pop`, `insert` and `remove`; `.all` and `.any` over integer ranges;
-- calls to effect-free functions through their contracts, or, for non-recursive spec functions, through their
-  bodies;
+- calls to effect-free functions through their contracts, or, for non-recursive spec functions, through their bodies;
 - loops with invariants, and termination with `@decreases`.
 
 **What stays a run-time check (hard or unsupported):**
 
-- **Shared mutable state:** shared references, interior mutability and data reached through closures' captures.
-  Windjammer's surface helps here: user code has no `&mut` and marks every write at the call with `edit`, so the
-  common case is value semantics. Verus and Prusti draw the same benefit from ownership.
+- **Shared mutable state,** as section 3a defines it.
 - **Floating point.** SMT floating-point theories exist, but they are slow and their results are brittle.
-  Float contracts are T0 and T1.
 - **Higher-order code.** A closure passed as an argument has no contract of its own in this design.
 - **I/O and other effects:** results of effectful calls are unconstrained values to the prover.
-- **Non-linear integer arithmetic** (`x * y` with both unknown). The solver sometimes succeeds, and when it does not,
-  the result is unknown, never refuted.
+- **Non-linear integer arithmetic** (`x * y` with both unknown), bitwise operators and shifts beyond their range
+  obligations. The solver sometimes succeeds; when it does not, the result is unknown, never refuted.
 - **Loops without an invariant,** beyond what the compiler infers on its own (counter bounds of the P10 shape).
 
 **The fallback rule.** A contract or check that is not proven stays exactly as T0 would check it. The diagnostic gives
@@ -264,51 +431,171 @@ note: @requires at ledger.wj:12 proven (cached)
 error: @ensures at abs.wj:5 refuted: x = 0 gives result = 0, and `result > 0` is false
 ```
 
+## 3a. Framing and aliasing
+
+A proof about a call has to know what the call may change. Effect facts do not say that: ADR-0021's `effects(fn)` is
+the set of capabilities a function uses (fs, net, clock, randomness; `docs/adr/0021-effects-and-capabilities.md:60`),
+and the effect pass reads ownership facts without writing them (`docs/adr/0021-effects-and-capabilities.md:74`). So
+"effect-free" does not imply "write-free", and this section is the rule the prover and the spec checker use.
+
+**The write set of a call.** A call may change exactly:
+
+1. each argument whose parameter the callee may change (`MutBorrowed` today, `edit` once that marker lands), and
+   everything reachable from it **by ownership**: its fields, the elements of its collections, recursively;
+2. nothing reachable through a shared handle inside that argument (`Rc`, `RefCell`, `Cell`, an arena `Handle`); such
+   data is shared mutable state (below), and the prover does not frame it;
+3. no static, no global, and no value captured by a closure, unless the function touches shared mutable state.
+
+The callee's own body is checked against this set: a write outside it is visible in the IR as a store, and the checker
+refuses a function whose contracts are used at T2 when its stores escape the set. Because each parameter is either
+read-only or changed as a whole owned value, two arguments never alias in a way the prover must consider: the owner's
+rule refuses `f(edit a, edit a)`, and a read-only argument passed next to a changed one sees the value before the call.
+
+**Shared mutable state.** A type counts as shared mutable state when it contains, at any depth, `Rc` or `RefCell`
+or `Cell`, an arena `Handle` ([ADR-0025](../adr/0025-arenas.md)), or a closure that captures one of these. A function
+that reads or writes a static, a global, or a value of such a type is in this class. Its contracts are checked at T0 and
+T1. At T2 its obligations are unknown, its callers learn nothing from its `@ensures` about the shared data, and every
+value reachable through a shared handle is unconstrained after any call.
+
+**Specs are write-free.** A spec expression, and every function it calls, must have an empty effect set (the ADR-0021
+facts, the same check `@pure` gets today) and an empty write set by the rule above: no store to any variable, field,
+element, static or shared cell. Spec functions are found by inference, so `@pure` is optional.
+
 ## 4. Performance
 
 A proven fact lets code generation drop a check that would otherwise run every time:
 
-| Check | Today | With a proof |
-|---|---|---|
-| Index bounds | `v[i as usize]`, checked by Rust | unchecked access in the generated Rust, with the proof id in a comment |
-| Integer overflow | checked in every build (`docs/spec/numeric.md:30`) | `wrapping_*`, which gives the same result whenever no overflow occurs, as P10 does |
-| `expect` and `?` on a value whose variant is known | a branch to a panic or a return | the value, with no branch |
-| `assert` and the contracts themselves | evaluated | removed |
-| Division by zero | checked | removed |
+| Check | Today | With a proof (stages 3a to 3b) | Later (stage 5, after measurement) |
+|---|---|---|---|
+| Index bounds | `v[i as usize]`, checked by Rust | one hoisted check before the loop (`hi <= v.len()`), after which LLVM drops the per-iteration checks; never `get_unchecked` | `core::hint::assert_unchecked` or unchecked access, only if the benchmark shows the hoisted form leaves a cost |
+| Integer overflow | checked in every build (`docs/spec/numeric.md:30`) | `wrapping_*`, which gives the same result whenever no overflow occurs, as P10 does; or a versioned loop (section 4.3) | as above |
+| `expect` and `?` on a value whose variant is known | a branch to a panic or a return | the value, with no branch | |
+| `assert` and the contracts themselves | evaluated | removed | |
+| Division by zero and `MIN / -1` | checked | removed | |
 
-**The soundness rule.** A check is removed only when the solver proves that it can never fail. The proof may rest only
-on facts that are themselves proven, or checked at run time earlier in the same build: a `@requires` checked at entry,
-a `@ensures` of a callee that is either proven or compiled in. No user annotation, cached verdict from another machine,
-or timeout ever removes a check. The trusted base is stated plainly: the solver, the VC generator, and the contracts of
-standard-library functions written in Rust. Stage 2 tests those contracts against their implementations, and stage 4
-replaces them with proofs. Each elision rule ships with mutants, as P10 does: a mutant that removes a check without a
-proof must turn a program that must panic into one that does not, and the gate fails if it goes unnoticed.
+Every elision form before stage 5 stays memory-safe if the proof is wrong: a wrong overflow proof gives a wrong number,
+never undefined behavior, and a wrong bounds proof still meets a real check. This bounds the damage a bug in the trusted
+base (section 4.4) can do.
 
-**Effect on optimization.** The direct saving per check is small, since a predicted branch is cheap. The larger effect
-is on what LLVM can do with a loop. A panicking branch inside a loop is a side exit, and side exits block
-vectorization of reductions (`s += v[i]`) and of loop bodies that write memory. Rust release builds turn overflow
-checks off, so they never pay this. Windjammer keeps overflow checks on, so it does pay it in arithmetic-heavy loops,
-and a proof of no overflow is what wins that back. For bounds checks the expected gain is smaller: LLVM already
-removes most of them in the kernels measured (`docs/optimization/PASSES.md:170`). The interpreter gains as well,
-because the same proven facts let its JIT skip guards the way `bounds_elide.rs` does today, from one fact read by both
-engines (section 4a).
+### 4.1 The soundness rule
+
+A check is removed only when the solver proves that it can never fail, and the proof may be used only where its
+assumptions hold in the build that uses it.
+
+**The dependency rule.** Every proof records its assumption set: the caller's `@requires`, each callee `@ensures` it
+used, each type invariant and each loop invariant. A fact derived from the proof is valid in a build only if every
+assumption in its set is either
+
+- **proven in the same build,** its own fact valid by this same rule (recursion through a call cycle is sound for
+  partial correctness, by induction on call depth), or
+- **checked at run time in that build,** under all five of these conditions:
+  - (a) the check dominates the use: it runs on every path to it (an `@ensures` check on every return path, which is
+    what known defect 1 breaks today);
+  - (b) the build's policy keeps the check compiled in;
+  - (c) T0 evaluates the same expression the SMT encoding assumes: both are lowered from one IR contract node, with the
+    semantics of section 2a, and a parity fixture runs every contract in both;
+  - (d) no write through an alias can happen between the check and the use: section 3a rules this out for
+    framed data, and data reached through a shared handle is never assumed;
+  - (e) a panic cannot be recovered in a way that keeps using the state: a panic stops the program
+    (`docs/spec/errors.md:90`) or, in the process model, the process and its state; the one place user code runs after
+    a panic is a `defer` body, so **a proof inside a `defer` body assumes no fact established in the enclosing body**.
+
+**What each level allows.** The ladder of section 3 makes the rule easy to meet:
+
+- At `"proven"`, every contract the prover did not prove is compiled in, so every assumption is proven or checked, and
+  conditions (a) to (e) are what remain to hold.
+- At `"off"`, `"requires"` and `"all"`, the prover does not run, and **no solver-based elision happens**. Only the
+  assumption-free proofs that exist today (P10) apply. In particular, `"off"` drops `@requires`, so no proof that
+  assumes one could be used, and none is.
+- A callee in another package counts as checked only if that package's level compiles its `@ensures` in; otherwise the
+  assumption must be proven locally in this build.
+- No user annotation, cached verdict from another machine, wall-clock timeout or debug-build verdict ever removes a check.
+  The fact key (section 5) carries the level and every assumption's justification, so a fact proven under one policy
+  is never reused under another.
+
+### 4.2 Type invariants: every write path is checked, or nothing is assumed
+
+A type invariant may be assumed at a use only if a check of it dominates the use (condition a). The checks are inserted
+at the IR's constructor and store nodes, one lowering read by every backend and both engines, so a backend cannot miss a
+path. These are the write paths and the check on each:
+
+| Write path | Check |
+|---|---|
+| Struct literal | after the literal |
+| Direct field assignment (`p.used = n`, `p.used += 1`) outside the type's own methods | after the assignment statement |
+| Inside the type's own methods | on exit from the method, on every return path; inside the method the invariant is not assumed for `self` after a write until the exit check |
+| A function that changes a value of the type through a parameter (`MutBorrowed` or `edit`) | on exit, on every return path |
+| Derived `Default` (every all-default struct gets one, `@game` included; `docs/spec/attributes.md:10`) | when `default()` returns |
+| Typed JSON decode ([ADR-0027](../adr/0027-typed-json-derive.md)) | after decode; a violation is a decode error, not a panic |
+| Hot reload (ADR-0024) | a swap that changes the invariant is refused (section 3) |
+| `clone` | none needed: a clone of a valid value is valid |
+| `extern` and FFI returns | after the return |
+
+The release default (`"requires"`) checks type invariants only at `pub` boundaries, and so assumes none: it runs no
+prover. Until stage 3b has a must-fail fixture for every row of this table, T2 does not assume type invariants at all,
+whatever the level.
+
+### 4.3 Overflow checks: coalescing without a change of meaning
+
+Rust's overflow checks cost 3.5% geomean and up to 10.7% at worst, and more than half of that is blocked optimization,
+vectorization above all ("An Integer Overflow Endgame", USENIX Security 2026,
+https://mktrm.github.io/files/int_overflow_usenix26.pdf). Windjammer keeps the checks on, so it pays this. Two ways to
+win it back keep the meaning "the program panics at the operation that overflows", exactly:
+
+- **Loop versioning** (stage 3a). Before a loop, one range test computed from the loop's bounds decides whether any
+  operation in it can overflow. If not, a fast copy with wrapping arithmetic runs; otherwise the checked copy runs. No
+  wrapped value is ever produced, so the panic, its line and its `locals` are those of the checked program. This is
+  HotSpot's loop predication in source form
+  (https://developers.redhat.com/articles/2022/03/16/range-check-elimination-loops-openjdks-hotspot-jvm).
+- **Late checks in the JIT** (stage 3a). In a region with no effects (the ADR-0021 facts) that is restartable from a
+  snapshot of its inputs, the JIT may check overflow once at the end. On a detected overflow it restarts the region on
+  the checked path, which panics at the exact operation with the exact locals. The observable meaning, and ADR-0030
+  parity, do not change.
+
+### 4.4 The trusted base
+
+A check is removed on the word of these components. Each one is listed with what limits the damage of a bug in it:
+
+| Component | Mitigation |
+|---|---|
+| The SMT solver (Z3, cvc5) | pinned versions per toolchain release; in CI, an obligation proven by one solver is re-proven by the other; proof certificates checked locally before stage 5 |
+| The IR export the prover reads | the parity fixture of condition (c): T0 evaluates the same exported nodes |
+| The VC generator in `wj-prove` | every elision rule ships with mutants; refuted contracts are replayed, and a replay that does not fail flags a VC generator bug |
+| The SMT-LIB printer | the same mutants, plus a round-trip fixture: printed queries parse back to the same terms |
+| The model parser | trusted for diagnostics only: only an `unsat` answer removes a check, and a wrong model shows up as a replay that does not fail |
+| The on-disk cache | entries are content-hashed and keyed (section 5); a mismatch is a miss, never a verdict; verdicts from other machines never remove checks |
+| The interpreter that runs `wj-prove`, which ships interpreted-first | the interpreter's own parity suites; `wj-prove` gets a compiled-build parity run in CI |
+| The contracts of standard-library functions written in Rust | tested against their implementations in stage 2; stage 4 replaces them with proofs, under a ratchet that may only shrink |
+| The code generators for elided forms, and the JIT's fact consumers | mutants: a check removed without a proof must turn a must-panic program into one that does not panic, and the gate fails if that goes unnoticed |
+
+### 4.5 Effect on optimization, and the measurement plan
+
+The direct saving per check is small, since a predicted branch is cheap. The larger effect is on what LLVM can do with
+a loop: a panicking branch inside a loop is a side exit, and side exits block vectorization of reductions (`s += v[i]`)
+and of loop bodies that write memory (section 4.3 has the measured cost in Rust). For bounds checks the expected gain is
+smaller: the note in `docs/optimization/PASSES.md:170` says LLVM already removes them in the kernels that work looked
+at, though that is a design note, not a measurement record. The interpreter gains as well, because the same proven facts
+let its JIT skip guards the way `bounds_elide.rs` does today (section 4a).
 
 **Measurement plan (hypothesis until measured).**
 
 - Programs: `benchmarks/rust_parity/wj/` (sieve, histogram, insertion_sort, matmul, byte_hash, collatz, vec_fill, nbody),
   each annotated with the contracts a careful author would write, and `bench/interp/` for the interpreter.
-- Arms: release default, release with proofs and elision, release with `--unchecked-arithmetic` (the upper bound for
+- Arms: release default, release at `"proven"` with elision, release with `--unchecked-arithmetic` (the upper bound for
   overflow), and the hand-written Rust in `benchmarks/rust_parity/rust/`.
-- Metrics: median wall time on a quiet machine, instructions retired, checks remaining in the generated Rust (counted from
-  the emitted source), loops LLVM reports as vectorized, and compile time and peak memory for each arm.
+- Metrics: instructions retired (the decision metric, because load does not move it), median wall time, checks
+  remaining in the generated Rust (counted from the emitted source), loops LLVM reports as vectorized, and compile time
+  and peak memory for each arm.
+- Noise: the rule of section 5.
 - Records: numbers go to `docs/generated/measured.json` from a CI job, with commit and command. None are typed into
   prose.
 - Interpreter hypothesis (section 4a): run `scripts/interp_compare.sh` on the `bench/interp/` kernels with and
-  without proven facts, and separately with the JIT off (`--no-jit`, `src/interpreter/runner.rs:188`). The prediction is a gain near zero in the closure engine and a
-  measurable one with the JIT on. Also record the JIT counters for exits, shadow stores and elisions per kernel. If the
-  closure engine gains as much as the JIT, the hypothesis is wrong and section 4a is revised.
+  without proven facts, and separately with the JIT off (`--no-jit`, `src/interpreter/runner.rs:188`). The prediction is
+  a gain near zero in the closure engine and a measurable one with the JIT on. Also record the JIT counters for exits,
+  shadow stores and elisions per kernel. If the closure engine gains as much as the JIT, the hypothesis is wrong and
+  section 4a is revised.
 - Kill criterion for performance claims: if elision does not beat the release default beyond noise on any program,
-  elision still ships (it costs nothing and removes dead checks), but the documentation makes no speed claim.
+  elision still ships (it removes dead checks and costs nothing at run time), but the documentation makes no speed claim.
 
 ## 4a. The interpreter and its JIT
 
@@ -317,21 +604,20 @@ compiled. It plays four roles here: it checks contracts at run time, its JIT dro
 uses contracts as a parity oracle against compiled code, and it gives agents the fastest loop.
 
 **Checking contracts at run time (T0).** Today the interpreter ignores the contract decorators (section 0). Stage 1
-makes both engines check them, with the same messages as the generated Rust: `@requires` on entry, `@ensures` and type
-invariants on each return, loop invariants at the head of each iteration. `old(e)` needs a snapshot taken on entry, and
-the cost of that snapshot is what decides whether contracts can stay on in interpreted runs. Three rules keep it cheap:
+makes both engines check them, with the same reports as the generated Rust and in the order of section 3. `old(e)` needs
+a snapshot taken on entry, and the cost of that snapshot decides whether contracts can stay on in interpreted runs:
 
-- Snapshot only what the postconditions name. The VC generator already lists the `old(..)` subterms of each `@ensures`;
-  the interpreter evaluates exactly those on entry, not the whole argument.
+- Snapshot only what the postconditions name. The VC generator and the T0 lowering share the list of `old(..)` subterms
+  of each `@ensures`; the interpreter evaluates exactly those on entry, not the whole argument.
 - Snapshot by sharing. A vector is `Value::Vec(Rc<VecBody>)` (`src/interpreter/value.rs:260`) and a struct
   `Value::Struct(Rc<StructVal>)` (`src/interpreter/value.rs:262`); every write goes through `Rc::make_mut`
-  (`src/interpreter/builtins/seq.rs:23`). So `old(v)` is a reference-count increment, and the copy happens only if the
-  body writes `v` while the snapshot is alive, which is exactly the case where the old value is needed. Prefer narrow
-  snapshots such as `old(v.len())` and `old(self.balance)`: a scalar costs nothing to keep.
-- Skip what the release policy skips. With `contracts = "requires"`, no `@ensures` runs, so no snapshot is taken.
-
-In machine code, a snapshot of a scalar is one register held to the return, and a snapshot of a vector length is the
-same. Snapshots of whole collections keep the unit in the closure engine until measured otherwise.
+  (`src/interpreter/builtins/seq.rs:23`). Since `old` accepts only value types (section 2), sharing has the meaning of a
+  deep copy, and the copy happens only if the body writes `v` while the snapshot is alive.
+- **Sharing is not free in the JIT.** `old(v)` raises the reference count. The JIT's read views refuse a shared body
+  (`src/interpreter/resolved/jit/rt.rs:338`, `strong_count != 1`), and so does row building
+  (`src/interpreter/resolved/jit/rows.rs:147`). So a whole-collection `old(v)` silently drops the function out of the
+  fast paths, and the first write pays an O(n) `make_mut` copy. A lint on whole-collection snapshots says so and
+  suggests the narrow form (`old(v.len())`, `old(v[i])`); a scalar snapshot is one register held to the return.
 
 **Proven facts drop guards in the JIT.** The JIT already removes guards it can prove itself, with local, hand-written
 proofs. Each elision rule is a soundness argument written at the top of its file, and each ships with mutants:
@@ -343,47 +629,47 @@ proofs. Each elision rule is a soundness argument written at the top of its file
   invariant that bounds a value generalizes this to any arithmetic the solver can bound.
 - Bounds. `bounds_elide.rs` removes a row access's compare and exit where `j < L` is proved inside a versioned fast copy
   (`src/interpreter/resolved/jit/bounds_elide.rs:1`, with loop versioning in `hoist.rs`). A `@requires(i < v.len())`
-  proven at every call site is that fact, supplied by the author instead of rediscovered.
+  proven at every call site supplies that fact. A JIT bounds elision is a memory-safety question, not a wrong number
+  (`src/interpreter/resolved/jit/bounds_elide.rs:8`), so until stage 5 a contract fact only feeds a hoisted guard at
+  loop entry; it never removes the last check.
 - Option and type speculation. A map lookup in machine code speculates the value's type at entry, and a value of another
   type fails the helper and returns to the closure engine (`src/interpreter/resolved/jit/lower_map.rs:4`). An `expect`
   on a value proven `Some`, or a type fixed by a contract, removes the branch and its exit.
 
-Every guard that goes is also an exit that goes. An exit records every variable in scope (`Exit::spills`,
-`src/interpreter/resolved/jit/lower.rs:55`) so the closure engine can resume from that statement
-(`src/interpreter/resolved/jit/osr.rs:1`). Inside an inlined step call (`WJ_JIT_INLINE_STEP`,
-`src/interpreter/resolved/jit/inline_step.rs:1`) an exit also carries the callee's frame (`CalleeExit`,
-`src/interpreter/resolved/jit/lower.rs:76`). Shadow stores keep each callee variable's latest value in the spill
-buffer, and every store that reaches an exit has to stay (`src/interpreter/resolved/jit/shadow.rs:1`). Debug builds and
-`WJ_JIT_SHADOW_CHECK` verify them at each exit (`src/interpreter/resolved/jit/shadow.rs:19`). The approved resume
-ticket for those exits is still to be built (`docs/design/interp-soundness/inline-exit.md`). So fewer exits means fewer
-spills kept live, shorter live ranges, smaller resume records, fewer shadow stores that survive the dataflow, and fewer
-shadow checks to pass. That matters more to the inlined step loop than the compare itself does.
+Every guard that goes is also an exit that goes. An exit records every variable in scope (`Exit`,
+`src/interpreter/resolved/jit/lower.rs:55`, with `spills` at `:58`) so the closure engine can resume from that statement
+(`src/interpreter/resolved/jit/osr.rs:1`). **The rest of this paragraph applies only once inline-step ships:** inside an
+inlined step call an exit also carries the callee's frame (`CalleeExit`, `src/interpreter/resolved/jit/lower.rs:76`),
+but inlining is behind the debug switch `WJ_JIT_INLINE_STEP`, off by default
+(`src/interpreter/resolved/jit/inline_step.rs:1`). There, shadow stores keep each callee variable's latest value in
+the spill buffer, and every store that reaches an exit has to stay (`src/interpreter/resolved/jit/shadow.rs:1`); debug
+builds and `WJ_JIT_SHADOW_CHECK` verify them at each exit (`src/interpreter/resolved/jit/shadow.rs:19`), and the approved
+resume ticket for those exits is still to be built (`docs/design/interp-soundness/inline-exit.md`). Fewer exits then mean
+fewer spills kept live, shorter live ranges, smaller resume records and fewer surviving shadow stores.
 
-The JIT reads the same facts as code generation, from the IR (section 7), under the same soundness rule (section 4).
-A JIT elision is a memory-safety question, not a wrong number (`src/interpreter/resolved/jit/bounds_elide.rs:8`), so it
-takes only proven facts, never T1 results. Each consumer gets mutants in the style the JIT already uses.
+The JIT reads the same facts as code generation, from the IR (section 7), under the same soundness rule (section 4.1).
+It takes only proven facts, never T1 results. Each consumer gets mutants in the style the JIT already uses.
 
 **Where the payoff lands (hypothesis).** In the closure engine, a check is a few instructions beside the cost of
 dispatching each statement, so removing it should barely register. The resolved engine already does integer arithmetic in
-`i64` and falls back only at an edge (`src/interpreter/resolved/fast.rs:1`), so its checks are cheap. In machine code, dispatch
-is gone and the guard plus its exit is a large share of a tight loop. The hypothesis is that nearly all of the
-interpreter's gain arrives through the JIT. It is a hypothesis until the measurement plan in section 4 records it.
+`i64` and falls back only at an edge (`src/interpreter/resolved/fast.rs:1`), so its checks are cheap. In machine code,
+dispatch is gone and the guard plus its exit is a large share of a tight loop. The hypothesis is that nearly all of the
+interpreter's gain arrives through the JIT. It is a hypothesis until the measurement plan in section 4.5 records it.
 
 **Contracts as a parity oracle.** Today parity between the interpreter and compiled code is judged on output: the
 kernel comparison runs every program on the walker, the resolved engine and the generated Rust, and reports a mismatch
 instead of a time (`scripts/interp_compare.sh:15`). With contracts checked by both engines, a divergence usually trips
-a contract before it reaches the output, so it arrives as a named violation, such as `deposit: @ensures(self.balance
-== old(self.balance) + amount)` with the failing frame's locals (`src/interpreter/failure_locals.rs:1`), at the
-function where the engines first disagree. That beats a diff of the last line printed. The parity suites run with
-`contracts = "all"`, so this costs nothing in release builds.
+a contract before it reaches the output, so it arrives as a named violation, such as `deposit: @ensures(account.balance
+== old(account.balance) + amount)` with the failing frame's locals (`src/interpreter/failure_locals.rs:1`), at the
+function where the engines first disagree. That beats a diff of the last line printed. Parity runs use the reference
+level (every contract checked, a debug build on the compiled side), so release builds are unaffected.
 
 **The agent loop.** Two uses follow from the interpreter starting with no compile step:
 
-- Replay counterexamples. When the solver refutes a contract, its model gives concrete arguments. `wj verify` writes
-  them as a call, and the interpreter runs it straight away with contracts on. The agent gets a concrete trace (the
-  violated clause, the locals, the line) in the same JSON as any run-time error (`wj run --error-format json`,
-  ADR-0036), not just a solver model. A replay that does not fail flags a VC generator bug, which is itself worth a
-  gate.
+- Replay counterexamples. When the solver refutes a contract, its model gives concrete arguments. The prover writes them
+  as a regression test case, and `wj test --interpret --filter <case>` runs it straight away with contracts on. The
+  agent gets a concrete trace (the violated clause, the locals, the line) in the same JSON as any run-time error, not
+  just a solver model. A replay that does not fail flags a VC generator bug, which is itself a gate.
 - Check now, prove in the background. While the agent edits, it runs the program and its tests interpreted with every
   contract checked, and proofs run in the background on the per-function cache (section 5). A refutation arrives as a
   diagnostic on the next check. The agent never waits on the solver to learn whether its edit runs.
@@ -392,49 +678,128 @@ function where the engines first disagree. That beats a diff of the last line pr
 
 Compile time and memory are product features, and weak machines must stay usable.
 
-- **Off by default.** The default level runs no solver. The added cost is parsing and type-checking the contract
-  expressions, plus lowering T0 checks.
-- **Levels.** A proposed `[verify] level = "off" | "check" | "prove"` in `wj.toml` sets the level for a package, and a
-  `[verify.modules]` table overrides it for single modules. `check` is T0 and T1. `prove` adds T2. A library can prove
-  its own modules without forcing proofs on its users.
-- **Per-function cache.** The key is a hash of the function's IR, the contracts (not the bodies) of everything it
-  calls, the type definitions it reads, the encoding version, and the solver's name, version and resource limit. Because
-  the prover works one function at a time against callees' contracts, editing a body invalidates only that function.
-  Editing a contract invalidates its callers.
-- **Deterministic limits.** Each obligation gets a solver resource limit (Z3 `rlimit`, cvc5 `--rlimit`), not a
-  wall-clock limit, so the same program gets the same verdict on a fast machine and a slow one. A wall-clock cap exists
-  only as a safety net. When it fires, the obligation falls back to T0, and the note says the verdict depended on the
-  machine.
-- **Timeouts never accept.** A timeout or an unknown result is T0, every time.
-- **Parallel and bounded.** Obligations run in a pool capped like the test runner's (`WJ_TEST_JOBS`), with a memory cap
-  on each solver process. A machine under memory pressure proves fewer obligations at once. It never proves
-  differently.
-- **Interpreted runs never wait.** `wj run` interprets with T0 checks. Proving happens in `wj check` and `wj build`, or
-  in the background, as `--speculate` does for compiled builds today (ADR-0033).
+- **Off by default.** At the default level no solver runs. The added cost is parsing and type-checking the contract
+  expressions and lowering T0 checks, bounded by the stage 1 build-cost gate (section 9).
+- **The level** is the one setting of section 3.
+- **Per-function cache and fact key.** A verdict and every fact derived from it are keyed by a hash of: the function's
+  IR; the contracts (not the bodies) of everything it calls; each assumption it used, with its justification (the fact
+  id that proved it, or "checked at level L"); the type definitions it reads, with their invariants; the encoding version
+  and the spec-semantics version; the target (for the `usize` width); the package's contracts level; and the solver's
+  name, version and resource limit. Because the prover works one function at a time against callees' contracts, editing
+  a body invalidates only that function. Editing a contract, or a change in a callee's verdict, invalidates its callers.
+  A fact whose key does not match the build is ignored.
+- **Deterministic limits.** Each obligation gets a solver resource limit (Z3's `rlimit` parameter,
+  https://github.com/Z3Prover/z3/blob/master/src/params/context_params.cpp; cvc5's `--rlimit-per`,
+  https://github.com/cvc5/cvc5/blob/main/src/options/base_options.toml), not a wall-clock limit, so the same program gets
+  the same verdict on a fast machine and a slow one.
+- **The wall-clock cap only delays a verdict.** A wall-clock cap exists as a safety net. When it fires, the function
+  gets no elision on this build, the build report lists the function as "verdict delayed by the wall-clock cap", and
+  the build is marked not reproducible, which CI's reproducibility check treats as a failure. The proof finishes in the
+  background under its resource limit, and the next build uses that deterministic verdict.
+- **Timeouts never accept.** A timeout, an exhausted budget or an unknown result is T0, every time.
+- **Interpreted runs never wait.** `wj run` interprets with T0 checks. Proving happens in `wj check` and release builds
+  at `"proven"`, or in the background, as `--speculate` does for compiled builds today (ADR-0033).
 - **No solver installed** means T0 and T1 for everything, with one note per build saying so.
+
+**Budgets.** Initial defaults, sized for an 8 GB machine. Stage 3b calibrates them on its fixtures (the rule: the 95th
+percentile obligation uses at most a quarter of its limit) and records the calibration in `docs/generated/measured.json`.
+
+| Budget | Default | When exhausted |
+|---|---|---|
+| Solver resource limit per obligation | 5,000,000 Z3 `rlimit` units, and the calibrated cvc5 equivalent | that obligation is unknown, reason "resource limit" |
+| Obligations per function | 64 | the remaining obligations of the function are unknown, reason "function budget" |
+| Solver resource total per build | 1,000,000,000 units | the remaining functions stay at T0 this build, reason "build budget"; their proofs continue in the background |
+| Wall-clock safety cap | 10 s per obligation, 120 s of solver time per build | the delay rule above |
+| Memory per solver process | 512 MiB: Z3's `memory_max_size` (https://github.com/Z3Prover/z3/blob/master/src/util/env_params.cpp); for cvc5, which has no such option, the `Solver` implementation polls the child's resident size and stops it above the cap | that obligation is unknown, reason "memory cap" |
+| Concurrent solver processes | the smaller of the job cap (`WJ_TEST_JOBS`, else the core count) and free memory divided by the per-process cap, at least 1 | a machine under memory pressure proves fewer obligations at once; it never proves differently |
+
+Every exhausted budget produces one note per build that counts the obligations left at T0 and names the budget.
+
+**Noise.** Every gate in this page that says "beyond noise" uses this rule:
+
+- **Build time and peak memory.** Alternate the parent binary and the candidate run by run on the same corpus, each run
+  with a fresh cache directory, and take the minimum of at least 5 runs per side. The budget is fixed before the first
+  run. The noise bar is the larger of 2% and three times the spread of an A/A pair (the same binary run against itself).
+- **Run time.** Instructions retired are the decision metric. Wall time is the median of 11 alternating runs on a machine
+  whose CPU idle was checked before the run, reported beside it. A difference counts only if it is larger than the
+  larger of 1% and three times the A/A spread.
+- **Pilots** use the rule in section 6.9.
 
 ## 6. Agents
 
-1. **Spec first.** The agent sheet (the pilot packs in `bench/agent-dx/packs/`) gains one step: write `@requires` and
-   `@ensures` for each function the task describes, then the body. The contract is the task statement written as code.
-   It is shorter than prose and it can be checked.
-2. **Counterexamples as inputs.** A refuted contract (T2) or a failing generated case (T1) carries concrete inputs. The
-   agent's next step is mechanical: run that input, read the values, fix the body or the contract. The JSON form (below)
-   carries the input as Windjammer literals, so it pastes into a test as is.
-3. **The model guesses, the solver checks.** When a loop's obligations are unknown for lack of an invariant, the
-   diagnostic says so and lists the facts the prover already has. The agent proposes an `@invariant`, and the solver
-   either proves it (initiation and preservation) or refutes it with a state that breaks it. A wrong guess costs one
-   round trip and can never make a wrong program pass. This is the sound pairing that work combining language models
-   with Dafny and Verus relies on.
-4. **Contracts as the interface between agents.** One agent writes the signature and the contract, and another writes
-   the body. The body is accepted when its contracts are proven, or tested at T1 when proving is off. The handoff is
-   the contract, not a paragraph.
-5. **Compact context.** An agent working on a caller needs only the callee's signature and contracts. A proposed spec
-   view (signatures plus contracts, without bodies, per module, in the agent index) replaces reading whole files.
-6. **Review shifts to specs.** A reviewer reads the contract diff and the tier report. Bodies whose contracts are proven
-   need less line-by-line reading. Bodies at T0 get the usual review.
-7. **Machine-readable diagnostics.** Each contract diagnostic in `wj check --json` (schema v2, extended) carries a
-   `contract` object:
+### 6.1 Spec first
+
+The agent sheet (the pilot packs in `bench/agent-dx/packs/`) gains one step: write `@requires` and `@ensures` for each
+function the task describes, then the body. The contract is the task statement written as code. It is shorter than
+prose and it can be checked.
+
+### 6.2 Counterexamples as the feedback format
+
+A refuted contract (T2) or a failing generated case (T1) carries concrete inputs. The agent's next step is mechanical:
+run that input, read the values, fix the body or the contract. Localized, concrete feedback is what moves agent success
+rates in published work: placing the missing fact where the verifier error points reached 56.6% of required assertions
+(Laurel, https://arxiv.org/abs/2405.16792), and feeding back the failed implication reached 93.1% on loop invariants
+(LORIS, https://arxiv.org/abs/2605.17914). The JSON in section 6.7 carries the obligation that failed, the place, the
+facts the prover had, and the concrete states, capped in size and versioned with the toolchain, since prompts tuned to
+one verifier release lost accuracy on later ones (ExVerus, https://arxiv.org/abs/2603.25810).
+
+### 6.3 The model guesses, the solver checks
+
+When a loop's obligations are unknown for lack of an invariant, the diagnostic says so and lists the facts the prover
+already has. The agent proposes an `@invariant`, and the solver either proves it (initiation and preservation) or
+refutes it with a state that breaks it. A wrong guess costs one round trip and can never make a wrong program pass. On a
+refutation, the diagnostic's `ask` field always requests a *new* invariant given the counterexample, never a repair of
+the old one: generating an invariant succeeded up to 78% of the time against 16% for repairing one
+(https://arxiv.org/abs/2511.06552). This pairing of a model with a verifier is the one AutoVerus
+(https://arxiv.org/abs/2409.13082) and Laurel rely on.
+
+### 6.4 Contracts as the interface between agents
+
+One agent writes the signature and the contract, and another writes the body. The body is accepted when its contracts
+are proven, or tested at T1 when proving is off, **and the contract it was handed is unchanged** (section 6.8). The
+handoff is the contract, not a paragraph.
+
+### 6.5 Compact context: the outline view
+
+An agent working on a caller needs only the callee's signature and contracts. A proposed `wj outline <path>` prints, per
+module, the signatures, types and contracts without bodies. It replaces reading whole files, and its token cost is
+measured with the ADR-0037 token proxies, as the `sheet` lever (ADR-0037 L7) is. Context from type definitions is what
+helps models fill holes (Hazel and ChatLSP, https://arxiv.org/abs/2409.00921). A hole query, `wj hole file:line` (the
+expected type, the bindings in scope, the callee contracts and the known facts at that point), follows after beta.
+
+### 6.6 Review shifts to specs
+
+A reviewer reads the contract diff, its classification (section 6.8) and the tier report. Bodies whose contracts are
+proven need less line-by-line reading. Bodies at T0 get the usual review.
+
+### 6.7 Machine-readable diagnostics
+
+Each contract diagnostic in `wj check --json`, in `wj test --json`, and in the run-time report of
+`wj run --error-format json` carries a `contract` object. Stage 1 adds it to `docs/diagnostics-schema.json` as a schema
+definition, not an example. Its fields:
+
+| Field | Type | Values |
+|---|---|---|
+| `kind` | enum | `requires`, `ensures`, `loop_invariant`, `type_invariant`, `decreases` |
+| `expr` | string | the contract as written |
+| `tier` | enum | `checked`, `tested`, `proven` |
+| `verdict` | enum | `holds`, `violated` (T0 and T1), `proven`, `refuted`, `unknown` (T2), `ill-defined` (any tier) |
+| `obligation` | enum or null | `well_definedness`, `initiation`, `preservation`, `postcondition`, `precondition_at_call`, `bounds`, `overflow`, `division`, `shift`, `termination` |
+| `reason` | enum or null | for `unknown` only: `outside_subset`, `shared_mutable_state`, `nonlinear`, `float`, `no_invariant`, `resource_limit`, `function_budget`, `build_budget`, `memory_cap`, `wall_clock_delay`, `no_solver`, `type_invariant_not_assumed` |
+| `at` | span | the failing place; for an unknown loop obligation, the loop head, where a missing invariant goes |
+| `call_site` | span or null | for a `requires` blame: the call that broke it |
+| `known_facts` | list of strings | the facts the prover had at `at`, as Windjammer expressions |
+| `counterexample` | object or null | `inputs` (parameter name to value), `old` (snapshot subterm to value), `result`, and for a loop invariant `iteration` with the `state_before` and `state_after` of the failing step: a loop invariant is refuted by a state, not by inputs |
+| `ask` | string or null | for an unknown or refuted loop invariant: "propose a new invariant that excludes this state" |
+| `replay` | string or null | a command that reruns the counterexample, such as `wj test --interpret --filter abs_counterexample_1 src/abs_test.wj` |
+| `solver` | object or null | `name`, `version`, `rlimit_used`, `cached` |
+| `format_version` | integer | bumped with any change to this object, and gated |
+
+**Value literals.** Values are Windjammer literals in strings, so they paste into a test unchanged: integers in decimal
+(`"-3"`), strings quoted (`"\"abc\""`), `Vec` as `"[1, 2, 3]"`, `Option` as `"Some(4)"` or `"None"`, enums as
+`"Color::Red"` or `"Shape::Circle { r: 2 }"`, structs as `"Page { capacity: 4, used: 5 }"`, maps as
+`"{\"a\": 1, \"b\": 2}"`. The whole counterexample is capped at 2,000 characters; a longer value is cut with its length
+stated, and the replay command still reproduces it.
 
 ```json
 {
@@ -444,51 +809,102 @@ Compile time and memory are product features, and weak machines must stay usable
   "contract": {
     "kind": "ensures",
     "expr": "result > 0",
-    "tier": "proven-refuted",
+    "tier": "proven",
+    "verdict": "refuted",
+    "obligation": "postcondition",
     "reason": null,
-    "counterexample": { "inputs": { "x": "0" }, "result": "0", "violated_at": "abs.wj:5" },
-    "solver": { "name": "z3", "rlimit_used": 1200, "cached": false }
+    "at": "abs.wj:5",
+    "call_site": null,
+    "known_facts": [],
+    "counterexample": { "inputs": { "x": "0" }, "old": {}, "result": "0" },
+    "ask": null,
+    "replay": "wj test --interpret --filter abs_counterexample_1 abs_test.wj",
+    "solver": { "name": "z3", "version": "(pinned per release)", "rlimit_used": 1200, "cached": false },
+    "format_version": 1
   }
 }
 ```
 
-**Pilot.** This ties to the Wj-verify-loop arm of pilot 7 (sheet `bench/agent-dx/packs/pilot7/sheet_v3.md`: one
-command, `wj run --verify`). In pilot 7's validation, failures came from hidden edge cases, not from compile errors
+### 6.8 Spec integrity
+
+Section 6.4 accepts a body when its contracts hold, which is exactly the reward that published work shows agents gaming:
+verifier harnesses with cheat checkers still measured up to 39.1% hackability on DafnyBench
+(https://neurips.cc/virtual/2026/171449), models write preconditions of `True` and drop key postcondition constraints
+(Verina, https://arxiv.org/abs/2505.23135), and DafnyBench forbids changing a spec for this reason
+(https://arxiv.org/abs/2406.08467). The gate has four parts:
+
+1. **Classify every contract change.** `wj check --contract-diff <git-ref>` compares each function's contracts with
+   those at `<git-ref>` and reports `weakened`, `strengthened`, `equivalent`, `changed` or `unknown` in `--json`. In
+   stage 1 and 2 the classification is syntactic (`equivalent` only for identical text, `changed` otherwise). From
+   stage 3b the solver decides it: `old_requires ⇒ new_requires` and `new_ensures ⇒ old_ensures` make a change a
+   strengthening; the reverse, a weakening. Review shows the result next to the diff.
+2. **A handed-over contract is frozen.** When one agent hands a contract to another (section 6.4), a change classified
+   as anything but `equivalent` or `strengthened` fails the handoff check, and needs the contract author's or a
+   reviewer's approval.
+3. **Vacuous contracts are reported.** The T1 mutation score (section 3) reports a contract that kills no mutant of its
+   body (the PROBE idea, https://aclanthology.org/2026.findings-acl.683.pdf).
+4. **A lint for trivial contracts.** `@ensures(true)` and any postcondition that holds without the body (it follows from
+   `@requires` and the types alone), and any `@requires` that no generated input satisfies (from stage 3b, that the
+   solver proves unsatisfiable), are warnings with the reason.
+
+The shipped `abs` example (`examples/decorator_syntax_examples.wj:105`) is the first fixture: its false postcondition
+must be reported, and a "fix" that weakens it to `@ensures(true)` must be flagged by parts 1 and 4.
+
+### 6.9 Pilot
+
+This ties to the Wj-verify-loop arm of pilot 7 (sheet `bench/agent-dx/packs/pilot7/sheet_v3.md`: one command,
+`wj run --verify`). In pilot 7's validation, failures came from hidden edge cases, not from compile errors
 (`docs/adr/0037-agent-cost-levers.md:116`), which is the kind of failure contracts are meant to catch.
 
-- Arms: **Wj-verify-loop** (the current sheet) against **Wj-verify-loop with contracts** (the same sheet plus "write
-  `@requires`/`@ensures` first; run `wj test`"). After stage 3, add a third arm with proving on.
-- Tasks: `bench/agent-dx/tasks_set3/`. Each has an independent oracle with hidden vectors.
-- Model: haiku first, the model whose results were valid in pilot 7. Iterate there before spending on larger models.
-- Metrics: hidden-vector pass rate, wrong-but-runs count, tokens (input, output, cache), turns, contracts written,
-  failures caught by a contract before the oracle saw them.
-- Gate to proceed: the contracts arm's pass rate is not lower and its token cost is not higher beyond noise. If
-  contracts cost tokens without moving the pass rate, the sheet keeps them optional and the pilot moves to harder tasks.
+- **When it can run.** After stage 2. Before stage 1 the interpreter ignores contracts, and before stage 2 neither
+  `wj test` nor `wj run --verify` generates anything from them, so an earlier run would measure only the cost of
+  writing contracts that nothing checks.
+- **Arms.** **Wj-verify-loop** (the current sheet) against **Wj-verify-loop with contracts** (the same sheet plus "write
+  `@requires` and `@ensures` first; `wj run --verify` also tests them"). After stage 3b, a third arm adds
+  `--contracts proven`.
+- **Tasks.** The pilot 7 set from `bench/agent-dx/tasks_set3/`: t103, t104, and t302 through t309
+  (`docs/adr/0037-agent-cost-levers.md:113`), each with an independent oracle and hidden vectors. The task files are
+  frozen for the pilot; a clarified task gets a new id.
+- **Trials.** 5 per task per arm, with haiku, the model whose results were valid in pilot 7. Iterate there before
+  spending on larger models.
+- **Budget.** USD 0.10 per trial, the pilot 7 haiku cap (`docs/adr/0037-agent-cost-levers.md:118`), enforced by the
+  runner as a hard stop; USD 12 for the whole pilot, including the free offline validation and one calibration run.
+- **Metrics.** Hidden-vector pass rate, wrong-but-runs count, tokens (input, output, cache), turns, contracts written,
+  contracts weakened (section 6.8), and failures caught by a contract before the oracle saw them. The last is counted
+  by a script from the `contract` objects in each trial's `--error-format json` stream, never by hand.
+- **Noise rule.** Before any paid trial, the analysis script runs on null simulations and its false-pass rate is
+  recorded. The pass-rate difference is a paired bootstrap over tasks (10,000 resamples, fixed seed). A task at floor
+  or ceiling in both arms is reported as giving no power, not as a tie.
+- **Gate to proceed.** The contracts arm passes if the 95% lower bound of its pass-rate difference is at least -0.05,
+  and the 95% upper bound of its median-token ratio is at most 1.15. If contracts cost tokens without moving the pass
+  rate, the sheet keeps them optional and the pilot moves to harder tasks.
 
 ## 7. Architecture
 
 | Part | Where | Notes |
 |---|---|---|
-| Parser | the existing decorator path, plus decorators before loop statements | `@decreases` joins the registry (`src/decorator_registry.rs`); `result` and `old` are resolved on the AST |
-| Checker | the analyzer | each spec is a `bool`; effect-free via the ADR-0021 facts; write-free via ownership facts; `old` only on `edit` places |
-| IR | contract nodes in the semantic layer (ADR-0017) | one lowering, read by the Rust backend, the other backends and the interpreter; the text substitution at `function_wrapping_generation.rs:500` is deleted |
-| VC generator | a Windjammer package, `wj-verify`, in the ecosystem, interpreted-first | reads the compiler's IR export, computes weakest preconditions per function, writes SMT-LIB 2 |
-| Solver interface | a `Solver` trait in `wj-verify`: `check(query, limits) -> Proven \| Refuted(model) \| Unknown(reason)` | the implementations start a `z3` or `cvc5` process and talk SMT-LIB over stdin and stdout; the process runs under an ADR-0021 `process` grant for that program only |
-| Facts | proven obligations published as IR facts, as `src/ir/numeric_facts.rs` does for widths | codegen and the interpreter JIT read facts; neither runs a solver; facts carry the cache key, so stale facts are ignored |
+| Parser | the existing decorator path, plus decorators before loop statements | `@decreases` joins the registry (`src/decorator_registry.rs`); `result` and `old` are resolved on the AST under the clash rules of section 2 |
+| Checker | the analyzer | each spec is a `bool`; effect-free via the ADR-0021 facts; write-free and framed by the rule of section 3a; `old` only on value types; well-definedness and spec-function termination (section 2a) |
+| IR | contract nodes in the existing IR (`src/ir/`), the semantic layer of ADR-0017 if it is accepted | one lowering, read by the Rust backend, the other backends and the interpreter; type-invariant checks inserted at constructor and store nodes (section 4.2); the text substitution at `function_wrapping_generation.rs:500` is deleted |
+| Prover | a Windjammer package, `wj-prove`, in the ecosystem, interpreted-first | reads the compiler's IR export, computes weakest preconditions per function, writes SMT-LIB 2 |
+| Solver interface | a `Solver` trait in `wj-prove`: `check(query, limits) -> Proven \| Refuted(model) \| Unknown(reason)` | the implementations start a `z3` or `cvc5` process and talk SMT-LIB over stdin and stdout, under the budgets of section 5; the process runs under an ADR-0021 `process` grant for that program only |
+| Facts | proven obligations published as IR facts, as `src/ir/numeric_facts.rs` does for widths | codegen and the interpreter JIT read facts; neither runs a solver; each fact carries its key and assumption set (sections 4.1 and 5) |
 | Cache | the compiler's cache directory, keyed as in section 5 | local only for removing checks (open question 5) |
 
 We own every interface. The solver sits behind our trait, speaks a standard text format and runs as a separate
 program, so swapping Z3 for cvc5, or for a solver written in Windjammer later, changes one implementation. No
 verifier's code is vendored or copied. The design draws only on published ideas:
 
-- **Dafny**: `requires`, `ensures`, `invariant` and `decreases`, `old`, and modular verification through an
-  intermediate verification language (Boogie);
+- **Dafny**: `requires`, `ensures`, `invariant` and `decreases`, `old`, well-definedness of specs, and modular
+  verification through an intermediate verification language (Boogie);
 - **Verus**: verifying Rust-like code with SMT, and using ownership to avoid heap reasoning;
 - **F\***: refinement types and SMT discharge;
 - **Prusti**: contracts on Rust functions, and ownership-based framing;
-- **Liquid Haskell**: decidable refinement logic, and inferring refinements instead of asking for them;
-- **SPARK**: proving the absence of run-time errors, removing the checks that are proven, and adoption in levels;
-- **Why3**: weakest-precondition generation, and several provers behind one interface.
+- **Liquid Haskell** and **Flux**: decidable refinement logic, and inferring refinements instead of asking for them;
+- **SPARK**: proving the absence of run-time errors, removing the checks that are proven, mathematical integers in
+  assertions, and adoption in levels;
+- **Why3**: weakest-precondition generation, and several provers behind one interface;
+- **HotSpot and Graal**: loop predication and guard hoisting.
 
 ## 8. First customers
 
@@ -502,44 +918,92 @@ verifier's code is vendored or copied. The design draws only on published ideas:
   against the code in stage 1.
 - **std collections.** `insert(i, x)` requires `i <= len`; `remove(i)` requires `i < len`; `binary_search` requires a
   sorted input; `sort` ensures sorted output. These contracts are what let user code prove its own indexing, so they
-  come first in stage 3 and are proven in stage 4.
+  come first in stage 3b and are proven in stage 4.
 
 ## 9. Rollout ladder
 
+Prerequisites, stated once:
+
+- **The `edit` parameter marker is not a prerequisite.** No stage needs it. `old` and the write set (sections 2 and 3a)
+  read ownership facts (`MutBorrowed`) today and the explicit marker once its own ADR is accepted and it lands; the
+  rules do not change.
+- **ADR-0050** (the contract semantics) is accepted before stage 1 merges.
+- **Stage 0, the pending fix PR**, lands before stage 1.
+
 | Stage | Scope | Gate that can fail |
 |---|---|---|
-| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop and struct positions; `result`/`old` on the AST; spec effect and write checks; removal of function-level `@invariant` with `wj fix`; one run-time module | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; a loop invariant broken on the third iteration; a type invariant broken by an `edit` method; `@decreases` not decreasing; a spec calling an effectful function (compile error); `old` on a parameter without `edit` (compile error). Must-pass: a parameter named `result_floor` in an `@ensures` compiles |
-| 2. Generated tests | contract-driven generators, shrinking, regression-case writing, `@property_test` moved onto them, the fuzz mode | a seeded off-by-one in a contracted `binary_search` that the current `rand::random` generators miss is found and shrunk; std contracts tested against their Rust implementations |
-| 3. Proofs and check elision | `wj-verify`, the `Solver` trait with Z3 and cvc5, the cache, levels, JSON counterexamples, elision of bounds, overflow, `expect` and asserts | the `abs` fixture is refuted with `x = 0` in JSON; a wrong loop invariant is refuted; elision mutants (a check removed without a proof) turn a must-panic program into a passing one and fail the gate; with no solver, the build passes at T0; a cache hit runs no solver; default-level build time is unchanged within noise; the section 4 benchmark is recorded |
-| 4. Verified std core | std collection and string core proven in Windjammer | every std contract is proven or listed with a reason in a ratchet file that may only shrink |
+| 0. Fix today's contracts (pending fix PR) | the three known defects of section 0, in today's codegen | must-fail: an early `return` and a `?` that violate `@ensures` panic; must-pass: a range quantifier in `@requires` and a `Vec` parameter in `@ensures` compile and check |
+| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds. **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
+| 2. Generated tests | constructive and type-directed generators, the give-up rule, shrinking, regression-case writing, `@property_test` moved onto them, T1 in `wj run --verify`, the mutation score, the handoff freeze | a seeded off-by-one in a contracted `binary_search` that the current `rand::random` generators miss is found and shrunk; a precondition that no input meets reports "could not generate", never a pass; a vacuous contract is reported; std contracts are tested against their Rust implementations. Then the pilot of section 6.9 runs |
+| 3a. Inference before SMT | an interval and octagon analysis over the IR that generalizes P10, `ovf_elide` and `bounds_elide`, publishing ranges to `numeric_facts`; inferred `@decreases` and bounds invariants for `while lo < hi` and counter loops, so diagnostics ask only for what is missing; loop versioning and JIT late checks (section 4.3) | mutants for every new elision; a versioned loop's panic line and `locals` equal the checked loop's on a must-panic fixture; the build-cost gate as in stage 1 |
+| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
+| 4. Verified std core | std collection and string core proven in Windjammer | every std contract is proven or listed with a reason in a ratchet file that may only shrink, started on the first day of stage 3b |
+| 5. After measurement | proven facts emitted as `core::hint::assert_unchecked` assumptions (stable since Rust 1.81, https://blog.rust-lang.org/2024/09/05/Rust-1.81.0/) or unchecked access, measured against the per-check rewrites, keeping only the winner; locally checked proof certificates; coverage-guided `wj test --fuzz` for user code; `wj hole` | the section 4.5 benchmark shows the winner beyond noise; mutants as for every elision; certificates checked for every unchecked form |
 
-**Recommendation.** Stages 1 and 2 go in before beta. Stage 1 closes a live divergence between the interpreter and
-the compiled build, and a codegen bug, and it settles the one spelling. Stage 2 is cheap and gives agents a concrete
-failing input on every contract. Stage 3 is the first major feature after beta. Its prototype (`wj-verify` refuting
-the `abs` fixture, with no elision) can start as soon as stage 1's IR nodes land. Stage 4 follows stage 3.
+**Recommendation.** Stages 0, 1 and 2 go in before beta, with the semantics of section 4.3 (decided here, with no
+visible change). Stage 0 and 1 close a live divergence between the interpreter and the compiled build and three codegen
+bugs, and settle the one spelling. Stage 2 is cheap and gives agents a concrete failing input on every contract, inside
+the one command they already run. Stage 3a is the first major feature after beta, because it needs no solver and no
+agent tokens; 3b follows. Its prototype (`wj-prove` refuting the `abs` fixture, with no elision) can start as soon as
+stage 1's IR nodes land. Stage 4 follows 3b, and stage 5 waits on its measurements.
 
 ## 10. Open questions
 
 1. **Decorators or keywords?** Recommended: decorators. They exist today, add no keywords, and agents already write them.
    The only grammar change is decorators before loops.
-2. **Machine or mathematical integers in specs?** Recommended: the program's own `int` semantics, where an overflow while
-   evaluating a spec is a spec failure. One meaning in every tier, and T0 needs no big integers.
-3. **Release default?** Recommended: `@requires` checked, plus type invariants at `pub` boundaries (section 3). This is
-   the minimum that makes elision sound for callers nobody verified.
+2. **Machine or mathematical integers in specs?** Settled: mathematical (section 2a and ADR-0050).
+3. **Release default?** Recommended: `"requires"` (section 3). This is the minimum that makes elision sound for callers
+   nobody verified, at `"proven"`.
 4. **Which solver by default?** Recommended: Z3 first, cvc5 second, chosen by measurement on our fixtures once both are
    behind the trait.
 5. **Shared proof caches?** Recommended: a verdict from another machine may shorten diagnostics, but it never removes a
-   check. Removing checks needs a local proof, until proof certificates (which cvc5 can emit) are checked locally.
-6. **Quantifiers beyond integer ranges?** Recommended: not in stage 3. `.all` and `.any` over collections run at T0, and
+   check. Removing checks needs a local proof, until proof certificates are checked locally (stage 5).
+6. **Quantifiers beyond integer ranges?** Recommended: not in stage 3b. `.all` and `.any` over collections run at T0, and
    over integer ranges they are proven.
-7. **Ghost code and lemmas?** Recommended: not in this design. Revisit with stage 3 data on which unknowns are common.
-   The fallback to T0 keeps programs correct in the meantime.
+7. **Ghost code and lemmas?** Rejected for this design (section 11). Revisit only with stage 3b data on which unknowns
+   are common.
 8. **Must spec functions be marked `@pure`?** Recommended: no. Purity is inferred from effect and write facts, and `@pure`
    stays an optional declaration that is checked.
-9. **Trait method contracts?** Recommended: contracts on a trait method bind every implementation. An implementation
-   may weaken `@requires` and strengthen `@ensures`. Stage 1 checks the trait's contracts in every implementation, and
-   stage 3 proves the refinement.
+9. **Trait method contracts?** Recommended: contracts on a trait method bind every implementation. At T0, stage 1
+   checks the trait's contracts at every call of the method, static or dynamic, in addition to the implementation's
+   own. Proving that an implementation refines the trait's contract (weaker `@requires`, stronger `@ensures`) waits for
+   T2, in stage 3b; until then a refinement is not checked.
 10. **Diagnostic codes?** Recommended: allocated from `src/error_codes.rs` in stage 1, one code per contract kind and
     per verdict, with explain pages (ADR-0042).
-11. **How does `wj-verify` ship?** Recommended: bundled with `wj` as an interpreted package, so proving needs only an
+11. **How does `wj-prove` ship?** Recommended: bundled with `wj` as an interpreted package, so proving needs only an
     external solver, and a missing solver degrades to T0 with a note.
+
+## 11. Ideas considered and rejected
+
+From the research review on this page's PR:
+
+- **Type-constrained decoding** (PLDI 2025, https://arxiv.org/abs/2504.09246): it needs control of sampling, which hosted
+  models do not give. The outline view and the hole query recover part of the benefit.
+- **Refinement types in signatures, Flux or Liquid style:** a second spelling next to `@requires`. Stage 3a's inference
+  gets the payoff without new syntax.
+- **Ghost code, lemmas and proof blocks:** proof writing has the lowest model success (Verina proofs at 3.6% to 4.9%,
+  https://arxiv.org/abs/2505.23135; Lean at 27% against Dafny at 82%, https://arxiv.org/abs/2509.22908).
+- **A user `assume`, or an unchecked build mode** (Swift `-Ounchecked`, GNAT `-gnatp`): both make overflow undefined
+  behavior and break goal 5.
+- **Turning release overflow checks off, as Rust does:** section 4.3 and stages 3a and 5 recover most of the cost
+  without changing the meaning.
+- **A language model as judge of spec quality:** not deterministic, and it costs tokens on every check. Section 6.8 is
+  reproducible instead.
+- **Bounded model checking as a basis for elision:** bounded, so not a proof. It may serve later as a T1 counterexample
+  finder.
+- **Fine-tuning a prover model** (SAFE, https://arxiv.org/abs/2410.15756): revisit once the friction corpus holds enough
+  Windjammer contract traces.
+- **Emitting Rust's experimental contracts now** (tracking issue https://github.com/rust-lang/rust/issues/128044):
+  revisit when they stabilize, so external Rust checkers could read the generated code.
+- **Strict proving by default:** a strict mode switched on wholesale hurts adoption; the opt-in `"proven"` level is the
+  right shape.
+- **Linear types for capabilities:** ADR-0021 grants already give capability control.
+
+## 12. Deferred
+
+- **Per-module contract levels.** Deferred until a package needs to prove part of its own code; the package level covers
+  libraries today, and a second key would be a second spelling.
+- **Bit-vector encoding** of bitwise operators and shifts: deferred to stage 3b, and added only if the `byte_hash`
+  kernel or a first customer needs it.
+- **Order laws for user `Ord` implementations:** deferred with trait-contract refinement proofs (open question 9).
+- **Coverage-guided fuzzing of user programs and the hole query:** stage 5, after beta.
