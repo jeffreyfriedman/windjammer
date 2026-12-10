@@ -172,7 +172,7 @@ Rules:
 | A bare parameter name in `@ensures` reads the entry value (`__x__for_ensures`) | a bare name reads the exit value; the entry value is `old(x)` | `wj fix` rewrites a bare parameter that the body can change to `old(x)`; for any other parameter both meanings agree and nothing changes |
 | `result` found by text substitution | `result` resolved on the AST | none; a parameter named `result` follows the clash table |
 | Two run-time helper sets (`test.rs:432`, `contracts.rs:71`) and a public `contracts::old` (`contracts.rs:140`) | one internal module that user code cannot call | none in user code; the decorators are the only spelling |
-| `@ensures`, `@invariant` and `@decreases` compiled into release builds | the release default checks `@requires` and type invariants at `pub` boundaries only (section 3) | a behavior change for release binaries; `[build] contracts = "all"` keeps today's behavior |
+| `@ensures`, `@invariant` and `@decreases` compiled into release builds | the release default checks `@requires`, and type invariants only by the `pub` boundary check (sections 3 and 4.2) | a behavior change for release binaries; `[build] contracts = "all"` keeps today's behavior |
 | `@property_test` with `rand::random` generators | the contract-driven generator of T1 | `@property_test` keeps its name |
 | `examples/decorator_syntax_examples.wj:105`, `@ensures(result > 0)` on `abs` | `@ensures(result >= 0)` | fixed in stage 1, and the false version becomes a must-fail fixture |
 
@@ -280,7 +280,11 @@ A spec must be defined in every state where it is evaluated: every index in rang
   `for` loops over finite ranges or collections qualifies. A recursive one needs `@decreases`: one measure per strongly
   connected component of the call graph, so mutually recursive functions share a measure, and the measure may be a
   lexicographic tuple. A loop of another shape needs `@decreases`. Otherwise the call is a compile error inside a spec.
-  The measure is checked at T0 like any other `@decreases`.
+  The measure is checked at T0 like any other `@decreases`. At T2 termination is **proven**, not only checked: the
+  measure is non-negative and strictly drops at every recursive call and every loop iteration, and a `for` loop over a
+  finite range or collection terminates by construction. A spec function whose termination is unknown is used neither
+  through its contracts nor by inlining, and the spec that calls it stays at T0. Recursion through a call cycle is
+  therefore never assumed under partial correctness inside a spec (section 4.1).
 - **Bodies of spec functions keep program semantics.** A function called from a spec is ordinary program code: its
   body has the one meaning of the table below in every tier, with machine integers that panic on overflow, whether it
   is called from a spec or from a program. Only the spec's own terms are mathematical. So the spec
@@ -303,8 +307,19 @@ A spec must be defined in every state where it is evaluated: every index in rang
   - **T2** proves well-definedness before the spec. A spec function that it inlines contributes every obligation of its
     body (overflow, division, bounds, shift, the `@requires` of its callees) as well-definedness obligations of the
     calling spec, under the program encoding of the table below. One that it uses through its contracts contributes
-    the obligation that its `@requires` holds, and its own proof covers its body's faults under that `@requires`. A
-    refuted obligation is a compile error with a counterexample; an unknown one leaves the spec at T0.
+    the obligation that its `@requires` holds, and the proof may then assume its `@ensures` only under **total
+    correctness**: three facts of that spec function must be proven in the same build, (1) its `@ensures`, (2) the
+    absence of faults in its body under its `@requires` (every overflow, division, bounds, shift and `expect`
+    obligation, and the `@requires` of each function it calls), and (3) its termination (below). A refuted obligation
+    is a compile error with a counterexample; an unknown one leaves the spec at T0.
+
+  Partial correctness is not enough here, and the reason is specific to specs. A proof of `g`'s `@ensures` alone says
+  nothing about a state where `g` faults or never returns: there the `@ensures` holds vacuously. In program code that
+  gap is covered at run time, because `g` still runs and its fault stops the program. Inside a spec it is not: once the
+  calling spec is proven, its check is removed, and `g` never runs on the spec's behalf again. So the "checked at run
+  time" branch of the dependency rule (section 4.1) can never justify an assumption read from inside a spec; only the
+  "proven in the same build" branch can. If fact (2) or (3) is unknown, the calling spec stays at T0 (reason
+  `spec_function_not_total`), where `g` runs and any fault is reported as `ill-defined`.
 
   A stronger alternative was considered and rejected: evaluating spec-function bodies mathematically when they are
   called from a spec. That would give one function two meanings, depending on its caller, and a proof about
@@ -344,7 +359,7 @@ below it checks:
 | Level | Release builds compile in | Prover |
 |---|---|---|
 | `"off"` | no contract checks | never runs; no proof-based elision except the assumption-free proofs that exist today (P10) |
-| `"requires"` (default) | every `@requires`; type invariants at `pub` boundaries | never runs; as above |
+| `"requires"` (default) | every `@requires`; the `pub` boundary check of type invariants, and no other invariant check (section 4.2) | never runs; as above |
 | `"all"` | every contract | never runs; as above |
 | `"proven"` | every contract the prover did not prove | runs, cached; proven checks are removed, and proven facts may remove other checks (section 4) |
 
@@ -370,8 +385,22 @@ every call site is proven to meet the precondition, in a package at `"proven"`:
   it is exported (`extern`, FFI, a `main` or test entry point, a process message handler); it is named anywhere other
   than as a direct callee (assigned, passed, returned, stored, captured by a closure, or coerced to a `fn` type or a
   callback); it implements a trait method, since a trait-object or generic call reaches it without a call site naming
-  it; or an attribute or derive registers it with the runtime by name (a `@game` system or a decode hook, for
-  example). Call sites of an open function cannot be enumerated, so none of them can discharge its entry check.
+  it; it is a default (provided) method of a trait, which every implementing type inherits and which a `dyn` or
+  generic call reaches without any implementation naming it; or an attribute or derive registers it with the runtime
+  by name (a `@game` system or a decode hook, for example). Call sites of an open function cannot be enumerated, so
+  none of them can discharge its entry check.
+- **Code loaded after the build makes everything open.** A build or run that can load code after it was built (hot
+  reload, [ADR-0024](../adr/0024-hot-reload.md); any later plugin or dynamic-load mechanism) treats every function as
+  open, because a swap can add a call site that no proof saw to a callee whose entry check is already gone. Refusing
+  such a swap instead was considered and rejected: it would make whether a body edit applies depend on proof state,
+  which no one can see from the edit. Today hot reload exists only in the interpreter (`wj run --hot`), which checks
+  every contract anyway, so the rule costs nothing now and binds any future compiled hot reload.
+- **Generics are decided where they are defined.** A private function `p` of package A called from a generic body in
+  A is instantiated in a downstream build B, but B never decides the removal: it is decided on A's generic definition,
+  at A's level, in A's build, and carried with A's facts. The proof of the call site on the generic definition holds
+  for every instantiation, because the operations of a type parameter are uninterpreted (section 3, T0, generic
+  functions), and B cannot add a call site to `p`, which it cannot name. If A's facts are absent, the entry check
+  stays.
 - **Every call site is proven** means a proven `precondition_at_call` obligation at each direct call in the build. The
   removal is recomputed on every build from the call sites' verdicts and is never cached as a fact of its own, so a new
   unproven caller, or a call site whose verdict becomes unknown, puts the check back.
@@ -390,7 +419,7 @@ reference runs report.
   `old(e)` snapshots are taken on entry, after `@requires`. A loop invariant is checked before the first evaluation of
   the condition and at the end of every iteration, including one left by `continue`. `@decreases` is checked on every
   iteration and every recursive call: the measure must be non-negative and must strictly drop (lexicographically for a
-  tuple). A type invariant is checked at each write path listed in section 4.2.
+  tuple). A type invariant is checked at each write path and at the `pub` boundary, as section 4.2 lists.
 - **Panics.** When the body panics, `@ensures` is not checked: the program is already stopping
   (`docs/spec/errors.md:90`). `defer`red statements still run, and section 4.1 says what a proof may assume inside them.
 - **Blame.** A failed `@requires` points at the caller's call site, because the caller broke the contract. Every other
@@ -409,7 +438,8 @@ reference runs report.
 - **Hot reload** ([ADR-0024](../adr/0024-hot-reload.md)). A swap that changes a function's contracts applies the new
   contracts to calls that start after the swap. A swap that changes a type invariant is refused like a change to the
   type's layout, and falls back to a restart (`docs/adr/0024-hot-reload.md:33`). Every swap invalidates the JIT facts of
-  the functions it changes, because a fact's key includes the function's IR hash (section 5).
+  the functions it changes, because a fact's key includes the function's IR hash (section 5), and a run that can swap
+  treats every function as open, so no entry check is ever removed in it (the closed-function rule above).
 
 ### T1: generated tests
 
@@ -443,8 +473,9 @@ reference runs report.
 The prover verifies each function on its own: the body against its own contracts, with each call replaced by the
 callee's contracts. A function proves `@requires` at each call it makes, and assumes `@ensures` after the call
 returns, under the dependency rule of section 4.1. Editing a body therefore re-proves that function, and its callers
-only when the edit changes something their fact key records: the body of a spec function they inlined, or the
-callee's inferred write set or effect set (section 5).
+only when the edit changes something their fact key records: the body of a spec function they inlined, the
+callee's inferred write set or effect set, or the verdict of a fact their proof assumed, such as a spec function's
+absence of faults or its termination (sections 2a and 5).
 
 **What it proves (the decidable or well-supported subset):**
 
@@ -537,8 +568,11 @@ used, each type invariant and each loop invariant. A fact derived from the proof
 assumption in its set is either
 
 - **proven in the same build,** its own fact valid by this same rule (recursion through a call cycle is sound for
-  partial correctness, by induction on call depth), or
-- **checked at run time in that build,** under all five of these conditions:
+  partial correctness, by induction on call depth, in program code; an assumption read from inside a spec needs total
+  correctness, section 2a), or
+- **checked at run time in that build,** which never applies to an assumption read from inside a spec (a spec
+  function's `@ensures`, absence of faults or termination), because removing the spec's check also removes the run
+  that would have checked it; otherwise, under all five of these conditions:
   - (a) the check dominates the use: it runs on every path to it (an `@ensures` check on every return path, which is
     what known defect 1 breaks today);
   - (b) the build's policy keeps the check compiled in;
@@ -572,30 +606,93 @@ path. These are the write paths and the check on each:
 | Write path | Check |
 |---|---|
 | Struct literal | after the literal |
-| Direct field assignment (`p.used = n`, `p.used += 1`) outside the type's own methods | after the assignment statement |
-| Inside the type's own methods | on exit from the method, on every return path; inside the method the invariant is not assumed for `self` after a write until the exit check |
-| A function that changes a value of the type through a parameter (`MutBorrowed` or `edit`) | on exit, on every return path |
-| A field or element of a value with an invariant, passed as a writable argument: `inc(edit p.used)`, a `MutBorrowed` borrow of `p.used` or `v[i]`, or a mutating method on it (`p.items.push(x)`) | at the call site, after the call returns, for every value on the access path whose type has an invariant, innermost first. The callee's parameter type (`int` here) carries no invariant, so the check cannot be on the callee's exit |
+| Direct field assignment (`p.used = n`, `p.used += 1`), outside the type's own methods or to a value other than `self` inside them | after the assignment statement |
+| A call to a method of the type from outside the type: every call except a call on `self` made inside one of the type's own methods | on exit from the method, on every return path (the method's external entry, below) |
+| A call on `self` from inside the type's own methods (`self.recount()`) | none, at entry or at exit: the call neither checks nor assumes the invariant (Eiffel's rule, below) |
+| A function that is not a method of the type and changes a value of the type through a parameter (`MutBorrowed` or `edit`), including `helper(edit self)` called from a method | on exit, on every return path |
+| A field or element of a value with an invariant, passed as a writable argument: `inc(edit p.used)`, a `MutBorrowed` borrow of `p.used` or `v[i]`, a mutating method on it (`p.items.push(x)`), or a `for edit a in accounts` loop | at the call site, after the call returns (for the loop, at the end of each iteration), for every value on the access path whose type has an invariant, innermost first. The callee's parameter type (`int` here) carries no invariant, so the check cannot be on the callee's exit. Inside the type's own methods, a path rooted at `self` is checked instead on exit from the external call that is running |
 | Derived `Default` (every all-default struct gets one, `@game` included; `docs/spec/attributes.md:10`) | when `default()` returns |
 | Typed JSON decode ([ADR-0027](../adr/0027-typed-json-derive.md)) | after decode; a violation is a decode error, not a panic |
 | Hot reload (ADR-0024) | a swap that changes the invariant is refused (section 3) |
 | `clone` | none needed: a clone of a valid value is valid |
 | `extern` and FFI returns | after the return |
 
-**Assumption at entry.** A callee may assume the invariant of each parameter whose type has one (and of every value
-of such a type reachable from it by ownership) at entry: the invariant is an implicit `@requires` of every function
-that takes such a value, read-only or writable, `self` included. Like any `@requires`, it is proven at each call site
-or checked at entry under the rule of section 3 (only a closed function with every call site proven drops the entry
-check), and its justification enters the fact key. This settles the mid-update case. Inside the type's own method,
-after a write to `self` and before the exit check, passing `self` (or a value that owns it) to any function, another
-method of the type included, is a call whose implicit `@requires` must hold there: proven at T2, checked at the call
-at T0, and a violation is blamed on the calling method. A helper that must work on a value while its invariant is
-broken takes the fields it needs (`fix_counts(edit self.used, self.capacity)`), which carry no invariant, instead of
-`self`.
+**One rule: a type invariant is not a precondition.** It is a property of every value of the type outside the bodies
+of the type's own methods, established at the write paths above. There is no implicit `@requires`, so no function gets
+an entry check for an invariant except at the `pub` boundary, and the levels of section 3 read:
 
-The release default (`"requires"`) checks type invariants only at `pub` boundaries, and so assumes none: it runs no
-prover. Until stage 3b has a must-fail fixture for every row of this table, T2 does not assume type invariants at all,
-whatever the level.
+| Where | Invariant checks compiled in |
+|---|---|
+| Interpreter, `wj test`, debug builds, `wj run --verify` (T0, the reference) | every write path above, and the `pub` boundary check |
+| `"off"` | none |
+| `"requires"` (the release default) | the `pub` boundary check only, and nothing is assumed, because no prover runs |
+| `"all"` | as the reference |
+| `"proven"` | as the reference, minus the checks the prover proved |
+
+**The `pub` boundary check** runs at the entry of each `pub` function, for each parameter whose own type has an
+invariant, `self` included, on every call except a call on `self` from inside the type's own methods. It is how a value
+from code this package does not control is checked once, where it comes in.
+
+**Cost: checks are shallow.** A check evaluates the invariant expression of each value on the write's access path,
+innermost first, and the boundary check evaluates it for the parameter itself. Neither walks the values reachable by
+ownership: after `accounts[i].balance = 0`, only `accounts[i]` (and `accounts`' own type, if it has an invariant) is
+checked, not the other elements, and a `pub` function that takes a `Vec<Account>` checks no element at entry, because
+`Vec` has no invariant. Each element was checked at its own write paths. So a write costs the length of its access path
+times the cost of the invariant expressions on it, in debug builds and the interpreter alike, never O(n) in the size of
+a collection. An invariant that itself quantifies over a collection costs what it says at each check, as any
+contract does.
+
+**Assumption at T2.** A proof assumes the invariant of a parameter at a function's entry only when every way into the
+function establishes it:
+
+- each external call is covered by the `pub` boundary check (the function is `pub` and the level compiles it), or the
+  function is closed (section 3) and every call site carries a proven obligation that the argument satisfies the
+  invariant, discharged from the write-path checks that dominate the call;
+- each call on `self` from inside the type's own methods establishes it only by such a proven obligation; such a call
+  is never checked at run time.
+
+The proof records the assumption in its assumption set (section 4.1), per obligation, from the solver's unsat core.
+Whether it holds is recomputed on every build from the call sites' verdicts, as for entry-check removal, and never
+cached as a fact of its own; an obligation whose proof used an unjustified invariant assumption is not used, and its
+check stays. A value reachable by ownership below a parameter (an element of a `Vec<Account>`) is not covered by the
+shallow boundary check, so at an open function it is assumed to satisfy nothing beyond its type. A value returned by a
+function of another package is assumed only if that package's level compiles its write-path checks, as for a callee's
+`@ensures` in section 4.1.
+
+**Calls on `self` (Eiffel's rule).** The invariant is checked and assumed only for calls from outside the type. A call
+on `self` from inside the type's own methods neither checks nor assumes it: no check at its entry or exit, and the
+caller learns nothing about the invariant of `self` when it returns. This is the rule of Eiffel, where only qualified
+calls check the class invariant (Meyer, *Object-Oriented Software Construction*, 2nd ed., chapter 11, "Class
+invariants"). Each method therefore has two entries in the lowering: an external entry, used by every other call, which
+runs the boundary check when the method is `pub` and the invariant check on exit; and an internal entry, the bare body,
+used by calls on `self` from the type's own methods. At T2 the exit obligation belongs to the external entry, so a
+private helper method that is only ever called on `self` has no exit obligation, and one that returns in the middle of
+an update is correct. So the ordinary pattern needs nothing special:
+
+```wj
+@invariant(self.count == self.items.len())
+struct Bag { items: Vec<int>, count: int }
+
+impl Bag {
+    pub fn add(self, x: int) {
+        self.items.push(x)   // self is mid-update: count is one behind
+        self.recount()       // a call on self: no check at entry or exit
+    }                        // the external entry of `add` checks the invariant here
+    fn recount(self) { self.count = self.items.len() }
+}
+```
+
+**Fit with the `edit` decision.** Under the owner's `edit` decision, receivers stay unmarked, so `self.recount()` above
+is written exactly as shown; Eiffel's rule needs no marker on `self`, because it keys on the receiver being `self`
+inside the type's own methods, not on a mode. Field-passing helpers become an option rather than a requirement, and
+they follow the call-site marker like any other place: `inc(edit p.used)` is checked on `p` after the call (the
+field row above), and `fix_counts(edit self.used, self.capacity)` passes two disjoint fields of `self`, so the overlap
+refusal of section 3a, which matches the owner's `f(edit a, edit a)` decision, does not apply. Passing `self` to a
+function that is not a method of the type, as in `helper(edit self)`, is a call from outside the type, and its exit
+check applies.
+
+Until stage 3b has a must-fail fixture for every row of the write-path table, T2 does not assume type invariants at
+all, whatever the level.
 
 ### 4.3 Overflow checks: coalescing without a change of meaning
 
@@ -746,33 +843,43 @@ Compile time and memory are product features, and weak machines must stay usable
 - **Per-function cache and fact key.** The rule: the key covers everything the VC generator read to produce the
   verdict. The VC generator reads program facts only through one query interface that records each read, and the key
   is the hash of the recorded reads, so a fact the key leaves out is a missing read, not a forgotten list entry. For a
-  function `f`, the recorded reads, and so the key, are exactly:
+  function `f`, the recorded reads, and so the key, are exactly the rows below. The table is the specification the
+  stage 3b mutation fixture is written from, so it is never narrower than the rule: a recorded read that no row names
+  fails that fixture.
 
   | Part of the key | Content |
   |---|---|
   | `f` itself | the IR hash of `f`'s body and contracts |
-  | Each direct callee | its signature and the IR of its contracts (`@requires`, `@ensures`, `@decreases`, and the type invariants of its parameters, section 4.2); its inferred write set (the ownership mode of each parameter, `MutBorrowed` today and `edit` later, and whether it touches shared mutable state, section 3a); and its inferred effect set (the ADR-0021 facts) |
+  | Every function whose contracts the proof read, at any depth | its signature and the IR of its contracts (`@requires`, `@ensures`, `@decreases`, and the type invariants of its parameters, section 4.2); its inferred write set (the ownership mode of each parameter, `MutBorrowed` today and `edit` later, and whether it touches shared mutable state, section 3a); and its inferred effect set (the ADR-0021 facts). This covers each direct callee; each spec function that `f`'s own `@requires`, `@ensures`, `@decreases` or loop invariants call through its contracts; each spec function inside a callee's `@ensures` that the proof assumed; and, recursively, each spec function inside any contract read this way |
   | Each spec function whose body the proof inlined, transitively | the IR hash of its body, and the same write set and effect set, which must be empty for the inlining to be legal |
-  | Each assumption the proof used | the assumption and its justification: the key of the fact that proved it, or "checked at level L" |
+  | Each assumption the proof used | the assumption and its justification: the key of the fact that proved it, or "checked at level L". For a spec function used through its contracts, this includes the facts of its absence of faults and its termination (section 2a), which can only be proven, never checked |
   | Each type the proof reads | its definition and its invariant |
-  | Semantics | the encoding version and the spec-semantics version |
+  | Semantics | the encoding version: the content hash of the `wj-prove` build (its sources, its locked dependencies, and the `wj` build that runs it interpreted), never a hand-bumped number, so any change to the VC generator, the encodings of section 2a or the SMT-LIB printer invalidates every fact. The meaning of the IR it reads is covered by the IR hashes above, which the compiler computes over the lowered contract nodes |
   | Build | the target (for the `usize` width), the package's contracts level, and the solver's name, version and resource limit |
 
   A function's inferred write and effect sets are computed from its body and its callees' sets, so an edit to a body
-  invalidates exactly: that function's own facts; the facts of every caller that inlined it as a spec function; and
-  the facts of every caller of a function whose write set or effect set the edit changed. An edit that leaves all
-  three alone (the usual case: a body changes, its contracts and sets do not) re-proves only that function. Editing a
-  contract, or a change in a callee's verdict, invalidates its callers. A fact whose key does not match the build is
-  ignored. Stage 3b gates the rule with a mutation fixture that edits each row's input in turn and fails unless the
-  key changes.
+  invalidates exactly: that function's own facts; the facts of every caller that inlined it as a spec function; the
+  facts of every function whose proof assumed one of its facts (a spec function's absence of faults or termination
+  included); and the facts of every caller of a function whose write set or effect set the edit changed. An edit that
+  leaves all of these alone (the usual case: a body changes, its contracts, sets and proven facts do not) re-proves
+  only that function. Editing a contract invalidates every function whose proof read it, at any depth, and a change in
+  a verdict invalidates every fact that assumed it. A fact whose key does not match the build is ignored. Stage 3b
+  gates the rule with a mutation fixture that edits each row's input in turn, a one-byte change to a `wj-prove` source
+  file included, and fails unless the key changes.
 - **Deterministic limits.** Each obligation gets a solver resource limit (Z3's `rlimit` parameter,
   https://github.com/Z3Prover/z3/blob/master/src/params/context_params.cpp; cvc5's `--rlimit-per`,
   https://github.com/cvc5/cvc5/blob/main/src/options/base_options.toml), not a wall-clock limit, so the same program gets
   the same verdict on a fast machine and a slow one.
-- **The wall-clock cap only delays a verdict.** A wall-clock cap exists as a safety net. When it fires, the function
-  gets no elision on this build, the build report lists the function as "verdict delayed by the wall-clock cap", and
-  the build is marked not reproducible, which CI's reproducibility check treats as a failure. The proof finishes in the
-  background under its resource limit, and the next build uses that deterministic verdict.
+- **Safety nets only delay a verdict.** Two caps exist as safety nets, not as limits: the wall-clock cap and the
+  memory cap. Neither stops at the same point on every run (wall time depends on the machine and its load; cvc5 has no
+  memory option and is stopped by polling its resident size, and Z3's `memory_max_size` counts allocations that are
+  not specified to match across builds and platforms). So a stop by either is never a verdict and is never cached as
+  one: the function gets no elision on this build, the build report lists it as "verdict delayed by the wall-clock
+  cap" or "verdict delayed by the memory cap", and the build is marked not reproducible, which CI's reproducibility
+  check treats as a failure. After a wall-clock stop the proof finishes in the background under its resource limit,
+  and the next build uses that deterministic verdict. A memory-cap stop means the resource limit allowed more memory
+  than the cap, which is a calibration bug: the note says so, and stage 3b's calibration rule lowers the resource
+  limit until the fixtures never reach the cap.
 - **Timeouts never accept.** A timeout, an exhausted budget or an unknown result is T0, every time.
 - **Interpreted runs never wait.** `wj run` interprets with T0 checks. Proving happens in `wj check` and release builds
   at `"proven"`, or in the background, as `--speculate` does for compiled builds today (ADR-0033).
@@ -786,19 +893,35 @@ percentile obligation uses at most a quarter of its limit) and records the calib
 | Solver resource limit per obligation | 5,000,000 Z3 `rlimit` units, and the calibrated cvc5 equivalent | that obligation is unknown, reason "resource limit" |
 | Obligations per function | 64 | the remaining obligations of the function are unknown, reason "function budget" |
 | Solver resource total per build | 1,000,000,000 units | the remaining functions stay at T0, reason "build budget", by the deterministic order below |
-| Wall-clock safety cap | 10 s per obligation, 120 s of solver time per build | the delay rule above |
-| Memory per solver process | 512 MiB: Z3's `memory_max_size` (https://github.com/Z3Prover/z3/blob/master/src/util/env_params.cpp); for cvc5, which has no such option, the `Solver` implementation polls the child's resident size and stops it above the cap | that obligation is unknown, reason "memory cap" |
+| Wall-clock safety cap | 10 s per obligation, 120 s of solver time per build | the safety-net rule above: no verdict, not reproducible |
+| Memory per solver process (safety cap) | 512 MiB: Z3's `memory_max_size` (https://github.com/Z3Prover/z3/blob/master/src/util/env_params.cpp); for cvc5, which has no such option, the `Solver` implementation polls the child's resident size and stops it above the cap | the safety-net rule above: no verdict and never cached, reason "memory cap", build not reproducible |
 | Concurrent solver processes | the smaller of the job cap (`WJ_TEST_JOBS`, else the core count) and free memory divided by the per-process cap, at least 1 | a machine under memory pressure proves fewer obligations at once; it never proves differently |
 
 Every exhausted budget produces one note per build that counts the obligations left at T0 and names the budget.
 
-**The build budget is deterministic, warm or cold.** Functions are proven in one fixed order: callees before callers
-in the call graph, strongly connected components as units, ties broken by module path and then function name. A
-cached verdict is charged against the build budget at the `rlimit_used` recorded with it, exactly as if it had been
-proven again. So the set of functions proven within the budget, and the elisions of the build, depend only on the
-program and its settings, never on what the cache holds; the cache saves time, not budget. Functions past the budget
-are not proven in the background, because their verdicts could never be used without changing the output; the note
-names the budget and counts the functions it left at T0. Only the wall-clock cap delays a verdict, and that build is marked not reproducible (above).
+**The build budget is deterministic, warm or cold.** Functions are proven in one fixed order, a total order:
+
+- callees before callers in the call graph, with each strongly connected component as one unit placed by its
+  smallest member;
+- ties broken by the fully qualified item path from the resolver: the package, the module path, for a method the
+  impl's self type with its generic arguments and, in a trait impl, the trait path with its generic arguments, then
+  the item name. `A::new` and `B::new` in one module, or two impls of one trait method, differ in this path;
+- a final tie-break by the hash of the item's signature. Two items with one path and one signature are already a
+  resolver error (a duplicate definition or overlapping impls); if one ever reaches the prover, the build stops with an
+  internal error rather than pick one;
+- inside a function, obligations in the order of the IR nodes that generate them, which also decides which ones the
+  per-function budget leaves unknown.
+
+Solver processes may run concurrently, but the budget is charged in this order, never in completion order: each
+result is committed when every function before it in the order has been committed, its `rlimit_used` is added to the
+total then, and a result whose turn comes after the budget is exhausted is discarded, never used and never cached. A
+machine with more processes therefore wastes at most the work in flight past the budget and never proves a different
+set. A cached verdict is charged against the build budget at the `rlimit_used` recorded with it, exactly as if it had
+been proven again. So the set of functions proven within the budget, and the elisions of the build, depend only on
+the program and its settings, never on what the cache holds, on the number of processes or on which one finished
+first; the cache saves time, not budget. Functions past the budget are not proven in the background, because their
+verdicts could never be used without changing the output; the note names the budget and counts the functions it left
+at T0. Only the two safety nets delay a verdict, and such a build is marked not reproducible (above).
 
 **Noise.** Every gate in this page that says "beyond noise" uses this rule:
 
@@ -870,7 +993,7 @@ definition, not an example. Its fields:
 | `tier` | enum | `checked`, `tested`, `proven` |
 | `verdict` | enum | `holds`, `violated` (T0 and T1), `proven`, `refuted`, `unknown` (T2), `ill-defined` (any tier) |
 | `obligation` | enum or null | `well_definedness`, `initiation`, `preservation`, `postcondition`, `precondition_at_call`, `bounds`, `overflow`, `division`, `shift`, `termination` |
-| `reason` | enum or null | for `unknown` only: `outside_subset`, `shared_mutable_state`, `nonlinear`, `float`, `no_invariant`, `resource_limit`, `function_budget`, `build_budget`, `memory_cap`, `wall_clock_delay`, `no_solver`, `type_invariant_not_assumed` |
+| `reason` | enum or null | for `unknown` only: `outside_subset`, `shared_mutable_state`, `nonlinear`, `float`, `no_invariant`, `resource_limit`, `function_budget`, `build_budget`, `memory_cap`, `wall_clock_delay`, `no_solver`, `type_invariant_not_assumed`, `spec_function_not_total`. `memory_cap` and `wall_clock_delay` come from the safety nets of section 5: never cached, and the build that reports one is not reproducible. `spec_function_not_total` means a spec function's absence of faults or termination is unknown (section 2a) |
 | `at` | span | the failing place; for an unknown loop obligation, the loop head, where a missing invariant goes |
 | `call_site` | span or null | for a `requires` blame: the call that broke it |
 | `known_facts` | list of strings | the facts the prover had at `at`, as Windjammer expressions |
@@ -1025,10 +1148,10 @@ Prerequisites, stated once:
 | Stage | Scope | Gate that can fail |
 |---|---|---|
 | 0. Fix today's contracts (pending fix PR) | the three known defects of section 0, in today's codegen | must-fail: an early `return` and a `?` that violate `@ensures` panic; must-pass: a range quantifier in `@requires` and a `Vec` parameter in `@ensures` compile and check |
-| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds. **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
+| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture). **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
 | 2. Generated tests | constructive and type-directed generators, the give-up rule, shrinking, regression-case writing, `@property_test` moved onto them, T1 in `wj run --verify`, the mutation score, the handoff freeze | a seeded off-by-one in a contracted `binary_search` that the current `rand::random` generators miss is found and shrunk; a precondition that no input meets reports "could not generate", never a pass; a vacuous contract is reported; std contracts are tested against their Rust implementations. Then the pilot of section 6.9 runs |
 | 3a. Inference before SMT | an interval and octagon analysis over the IR that generalizes P10, `ovf_elide` and `bounds_elide`, publishing ranges to `numeric_facts`; inferred `@decreases` and bounds invariants for `while lo < hi` and counter loops, so diagnostics ask only for what is missing; loop versioning and JIT late checks (section 4.3) | mutants for every new elision; a versioned loop's panic line and `locals` equal the checked loop's on a must-panic fixture; the build-cost gate as in stage 1 |
-| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
+| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
 | 4. Verified std core | std collection and string core proven in Windjammer | every std contract is proven or listed with a reason in a ratchet file that may only shrink, started on the first day of stage 3b |
 | 5. After measurement | proven facts emitted as `core::hint::assert_unchecked` assumptions (stable since Rust 1.81, https://blog.rust-lang.org/2024/09/05/Rust-1.81.0/) or unchecked access, measured against the per-check rewrites, keeping only the winner; locally checked proof certificates; coverage-guided `wj test --fuzz` for user code; `wj hole` | the section 4.5 benchmark shows the winner beyond noise; mutants as for every elision; certificates checked for every unchecked form |
 
