@@ -305,7 +305,7 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
             }
             Res::MethodCandidates(ids) | Res::Ambiguous(ids) => {
                 // candidates bounded by a trait contribute the bound; the rest contribute their own effects
-                direct.extend(bound_uses(ids).into_iter().map(|k| unknown_resource(k)));
+                direct.extend(bound_uses(ids).into_iter().map(unknown_resource));
                 for id in ids.iter().filter(|i| !bound_of.contains_key(i)) {
                     edge(*id, &c.callee, "SPEC-EFF-006");
                     if let Some(ks) = user_effect_of.get(id) {
@@ -363,8 +363,8 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
                     .unwrap_or_default();
                 let Some(f) = facts.fns.get_mut(&owner) else { continue };
                 for eff in cl_effects {
-                    if !f.effects.contains_key(&eff) {
-                        f.effects.insert(eff, Origin { rule: e.rule, site: e.site.clone(), callee: e.name.clone(), via: Some(e.callee) });
+                    if let std::collections::btree_map::Entry::Vacant(slot) = f.effects.entry(eff) {
+                        slot.insert(Origin { rule: e.rule, site: e.site.clone(), callee: e.name.clone(), via: Some(e.callee) });
                         changed = true;
                     }
                 }

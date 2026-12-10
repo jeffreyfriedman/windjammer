@@ -118,7 +118,7 @@ fn parse_rust_return_type(after_params: &str) -> Option<Type> {
     let t = t.strip_prefix("->")?;
     let t = t.trim_start();
     let end = t
-        .find(|c: char| c == '{' || c == ';' || c == '\n')
+        .find(['{', ';', '\n'])
         .unwrap_or(t.len());
     let ty_src = t[..end].trim();
     if ty_src.is_empty() {

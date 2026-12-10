@@ -243,8 +243,8 @@ impl VecBody {
     /// through `Deref` unpacks the whole body, O(n), again after every push that clears the cache).
     pub fn first_is(&self, f: impl Fn(&Value) -> bool) -> bool {
         match self {
-            VecBody::Packed(p, _) => p.get(0).map_or(false, |x| f(&x)),
-            VecBody::Values(v) => v.first().map_or(false, f),
+            VecBody::Packed(p, _) => p.get(0).is_some_and(|x| f(&x)),
+            VecBody::Values(v) => v.first().is_some_and(f),
         }
     }
 
