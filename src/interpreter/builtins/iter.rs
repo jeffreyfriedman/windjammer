@@ -203,7 +203,7 @@ fn register_consumers(r: &mut Registry) {
         let hint = it.type_hint.take();
         let s = it_of(it, v)?;
         // a map/filter chain over integers adds as it produces (scalar_pipe.rs)
-        if hint.as_ref().map_or(true, |h| IntTy::from_type(h).is_some()) {
+        if hint.as_ref().is_none_or(|h| IntTy::from_type(h).is_some()) {
             if let Some(r) = crate::interpreter::scalar_pipe::sum(it, &s, hint.as_ref().and_then(IntTy::from_type)) {
                 return Ok(r);
             }
