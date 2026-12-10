@@ -53,6 +53,7 @@ jobs:
           echo "matrix=$(jq -c . .ci/matrix.json)" >> "$GITHUB_OUTPUT"
           # the ecosystem sibling the shards check out: a full commit sha from .ci/job.toml, or empty for its default branch
           eco=$(sed -n 's/^ecosystem_ref = "\([0-9a-f]\{40\}\)"$/\1/p' .ci/job.toml | head -1)
+          if grep -q '^ecosystem_ref' .ci/job.toml && [ -z "$eco" ]; then echo "malformed ecosystem_ref in .ci/job.toml (want a full 40-hex sha)"; exit 1; fi
           echo "eco_ref=$eco" >> "$GITHUB_OUTPUT"
 
   shard:
