@@ -802,7 +802,31 @@ impl Lo<'_, '_> {
                 }
             }
         }
-        Some(Box::new(CalleeExit { spills, names, path: self.path[inl.path_len.min(self.path.len())..].to_vec(), params: inl.params.clone(), nested }))
+        // the parameter table's own side, found again here from the callee's parameter scope (`scopes[top]`): each cell's
+        // variable and its type now. The table is what resume would rebuild; `shadow::check` compares the two
+        let mut params = inl.params.clone();
+        if let Some(scope) = self.scopes.get(top) {
+            for p in params.iter_mut() {
+                let Some((_, bind)) = scope.iter().rev().find(|(n, _)| *n == p.name) else { continue };
+                match bind {
+                    Bind::Var(id) => {
+                        for k in p.cells.iter_mut() {
+                            k.own = *id;
+                            k.real = self.vars[*id].ty;
+                        }
+                    }
+                    Bind::Struct(sid) => {
+                        let fields = self.struct_spill(*sid).fields;
+                        for (k, (_, b, t)) in p.cells.iter_mut().zip(fields.iter()) {
+                            k.own = *b;
+                            k.real = *t;
+                        }
+                    }
+                    Bind::Handle(..) => {}
+                }
+            }
+        }
+        Some(Box::new(CalleeExit { spills, names, path: self.path[inl.path_len.min(self.path.len())..].to_vec(), params, nested }))
     }
 
     fn new_exit(&mut self, planned: bool) -> usize {

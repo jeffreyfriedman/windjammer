@@ -125,7 +125,9 @@ fn stepinline(err: &str) -> u64 {
 
 /// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line.
 fn counter(err: &str, name: &str) -> u64 {
-    let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).expect("no [fast] line");
+    // an internal error (a failed shadow or table check) is the finding, not the missing counters it causes
+    assert!(!err.contains("shadow store mismatch") && !err.contains("parameter table mismatch"), "{err}");
+    let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).unwrap_or_else(|| panic!("no [fast] line:\n{err}"));
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
         if w == name {
@@ -475,6 +477,8 @@ const SHADOW_MUTANTS: &[MutantRow] = &[
     ("inlwidth", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
     // an f32 parameter rebuilt as an f64
     ("inlf32as64", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // a scalar place parameter's cell is the caller's variable (the table and the callee's scope disagree)
+    ("inlplacecell", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
 ];
 
 #[cfg(debug_assertions)]
@@ -528,14 +532,21 @@ fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
         "step_inline_shadow_passb.wj",
         "step_inline_resume_matrix.wj",
         "step_inline_resume_helper.wj",
+        "jit_fnunit_trap_glue.wj",
+        "jit_fnunit_trap_loop2.wj",
+        "jit_fnunit_trap_oob.wj",
+        "jit_loop_defer_trap.wj",
+        "jit_fnunit_alias.wj",
+        "jit_hoist_scalar_store.wj",
     ] {
         let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
         let exits = counter(&on.err, "calleeexit");
         assert!(exits > 0 && counter(&on.err, "shadowcheck") == exits, "{name}: an exit inside the call went unchecked:\n{}", on.err);
         assert!(!on.err.contains("shadow store mismatch") && !on.err.contains("parameter table mismatch"), "{name}:\n{}", on.err);
-        if name == "step_inline_resume_matrix.wj" {
-            assert!(counter(&on.err, "paramcheck") > 0, "{name}: the parameter table was not compared:\n{}", on.err);
-        }
+        // a callee whose parameters are all handles has no cell to compare (a handle is its own value; C2 checks its kind)
+        let handles_only = name.starts_with("jit_");
+        assert_eq!(counter(&on.err, "paramcheck") > 0, !handles_only, "{name}: cells compared (or not) as the parameters say:\n{}", on.err);
+        assert!(!on.err.contains("internal: callee exit lists"), "{name}:\n{}", on.err);
         if name == "step_inline_shadow_passb.wj" {
             assert!(counter(&on.err, "hoisted") > 0 && on.err.contains("shadow stores (pass B)"), "{name}: not lowered in pass B:\n{}", on.err);
         }

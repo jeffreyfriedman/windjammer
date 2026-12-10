@@ -268,8 +268,9 @@ pub(super) fn prune(func: &mut Function, stores: &[Store], exits: &[(Block, usiz
 /// Debug builds and `WJ_JIT_SHADOW_CHECK`, in `osr::execute` before the poison check: every callee variable of the
 /// exit taken has its shadow store's value (the exit block wrote the variables' values at `plan.shadow + index`;
 /// `Lo::shadow_oracle`), no variable of a nested frame is listed, and the parameter table rebuilds each parameter as
-/// the exit's oracle holds it. `None`: the exit taken has no callee part (it was not checked). `Some(n)`: it was, and
-/// `n` parameters were compared (the `paramcheck` counter counts the exits with `n > 0`).
+/// the exit's oracle holds it: the cell's variable and type are found again from the callee's parameter scope at the exit
+/// (`Lo::callee_exit`), not copied from the table. `None`: the exit taken has no callee part (it was not checked). `Some(n)`: it was, and
+/// `n` table cells were compared (the `paramcheck` counter adds `n`).
 pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
     let base = plan.shadow;
     if base == 0 || buf[2 * base] == 0 {
@@ -290,10 +291,10 @@ pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
     // the parameter table: what it would rebuild (its buffer index and type) against what the exit holds
     for p in &c.params {
         for k in &p.cells {
-            if k.ty != k.real || buf[k.buf] != buf[base + k.own] {
+            if k.buf != k.own || k.ty != k.real || buf[k.buf] != buf[base + k.own] {
                 panic!("internal: parameter table mismatch: {} (cell {}: table {:?}, real {:?}, exit {:#x}, oracle {:#x})", p.name, k.buf, k.ty, k.real, buf[k.buf], buf[base + k.own]);
             }
         }
     }
-    Some(c.params.len())
+    Some(c.params.iter().map(|p| p.cells.len()).sum())
 }
