@@ -259,8 +259,12 @@ question 2 for three reasons:
 T0 keeps this cheap: spec arithmetic runs in checked `i64` and moves to a big integer only when a step overflows, so the
 common case costs what program arithmetic costs. The fallback is an implementation detail; the result is always the
 mathematical one. Division in specs truncates toward zero and `%` takes the sign of the dividend, as in programs
-(`docs/spec/numeric.md:82`). Widths have no meaning in specs: `x as i8` inside a spec is the same narrowing as in a
-program (a function of the value), and its result is again a mathematical integer.
+(`docs/spec/numeric.md:82`). SMT-LIB's `div` and `mod` are Euclidean (the remainder is never negative), so T2 never
+emits them bare: `a / b` is encoded as `(ite (>= a 0) (div a b) (- (div (- a) b)))`, which is the truncated quotient
+for every sign of `b`, and `a % b` as `a - b * (a / b)` with that quotient. The same two definitions encode program
+`/` and `%` (the table below), and a parity fixture checks them against T0 on every sign combination. Widths have no
+meaning in specs: `x as i8` inside a spec is the same narrowing as in a program (a function of the value), and its
+result is again a mathematical integer.
 
 ### Well-definedness is its own obligation
 
@@ -277,6 +281,34 @@ A spec must be defined in every state where it is evaluated: every index in rang
   connected component of the call graph, so mutually recursive functions share a measure, and the measure may be a
   lexicographic tuple. A loop of another shape needs `@decreases`. Otherwise the call is a compile error inside a spec.
   The measure is checked at T0 like any other `@decreases`.
+- **Bodies of spec functions keep program semantics.** A function called from a spec is ordinary program code: its
+  body has the one meaning of the table below in every tier, with machine integers that panic on overflow, whether it
+  is called from a spec or from a program. Only the spec's own terms are mathematical. So the spec
+  `@ensures(result == mid(lo, hi))` with `fn mid(lo: int, hi: int) -> int { (lo + hi) / 2 }` means the same thing in
+  T0, T1 and T2. Two boundaries make that exact:
+  - **Arguments.** A mathematical spec value passed to a spec-function parameter must lie in the parameter type's
+    range; `mid(lo + hi, 0)` with `lo + hi` above `i64::MAX` is ill-defined, never wrapped or truncated. The return
+    value enters the spec exactly.
+  - **Faults inside the body.** Any fault while a spec function runs on behalf of a spec (an overflow, a zero divisor,
+    `MIN / -1`, an out-of-range index or shift, a failed `expect`, an unmet `@requires` of a function it calls, or any
+    other panic) makes the calling spec ill-defined at that state. It is never a contract violation and never a plain
+    panic.
+
+  Each tier reports such a fault the same way, as verdict `ill-defined` with obligation `well_definedness`, naming the
+  spec, the spec-function call, and the faulting operation inside the body:
+  - **T0** stops with the contract report; its `locals` are those of the faulting frame, and the report adds the chain
+    of spec-function calls from the spec to it.
+  - **T1** counts a generated input that triggers the fault as a failure, shrinks it, and writes it as a regression
+    case.
+  - **T2** proves well-definedness before the spec. A spec function that it inlines contributes every obligation of its
+    body (overflow, division, bounds, shift, the `@requires` of its callees) as well-definedness obligations of the
+    calling spec, under the program encoding of the table below. One that it uses through its contracts contributes
+    the obligation that its `@requires` holds, and its own proof covers its body's faults under that `@requires`. A
+    refuted obligation is a compile error with a counterexample; an unknown one leaves the spec at T0.
+
+  A stronger alternative was considered and rejected: evaluating spec-function bodies mathematically when they are
+  called from a spec. That would give one function two meanings, depending on its caller, and a proof about
+  `mid` in a spec would say nothing about `mid` in the program.
 
 ### Program integers in proofs
 
@@ -285,7 +317,7 @@ Program arithmetic keeps its run-time meaning; the prover models it exactly or n
 | Construct | Meaning (unchanged) | T2 encoding |
 |---|---|---|
 | `+`, `-`, `*`, unary `-` on `int` (`i64`) and the fixed widths | panics on overflow (`docs/spec/numeric.md:28`) | mathematical result plus an overflow obligation per operation |
-| `/`, `%` | panic on a zero divisor (`docs/spec/numeric.md:99`) and on `MIN / -1` | two obligations per operation: divisor non-zero, and not `MIN / -1`. The generated Rust panics on `MIN / -1` even with overflow checks off (https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow); stage 1 adds a row to the numeric spec so the interpreter is held to it |
+| `/`, `%` | panic on a zero divisor (`docs/spec/numeric.md:99`) and on `MIN / -1` | two obligations per operation: divisor non-zero, and not `MIN / -1`; the quotient and remainder use the truncating encoding above, never bare SMT-LIB `div` and `mod`. The generated Rust panics on `MIN / -1` even with overflow checks off (https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow); stage 1 adds a row to the numeric spec so the interpreter is held to it |
 | declared `usize` | an exact type ([ADR-0029](../adr/0029-int-at-the-surface.md)) whose width is the target's pointer width | range `0 ..= 2^W - 1` with `W` from the target; the target is part of the fact key (section 5), so a wasm32 proof is never reused on a 64-bit target |
 | `x as T` | widening exact; narrowing wraps to the low bits; float to integer truncates and saturates (`docs/spec/numeric.md:166`) | widening: identity. Narrowing: the value modulo `2^N`, read as two's complement. From a float: an unconstrained value in `T`'s range |
 | `& \| ^` | bitwise (`docs/spec/numeric.md:149`) | outside linear arithmetic: an unconstrained value in the result type's range. Stage 3b may add a bit-vector encoding when the `byte_hash` kernel shows it is needed |
@@ -330,8 +362,19 @@ below it checks:
 
 **Why the release default is `"requires"`.** A proof inside a function assumes its `@requires`. At `"proven"`, that
 assumption is what lets the compiler remove other checks, so it must hold for every caller, including callers nobody
-proved. Checking at entry makes the assumption true. A function whose every call site is proven to meet the
-precondition (a non-`pub` function in a package at `"proven"`) has its entry check proven too, and it goes away.
+proved. Checking at entry makes the assumption true. The entry check goes away only for a **closed** function whose
+every call site is proven to meet the precondition, in a package at `"proven"`:
+
+- **Closed** is decided on the package's IR: every reference to the function is the callee of a direct, statically
+  resolved call. A function is **open**, and keeps its entry check at every level, if any of these holds: it is `pub`;
+  it is exported (`extern`, FFI, a `main` or test entry point, a process message handler); it is named anywhere other
+  than as a direct callee (assigned, passed, returned, stored, captured by a closure, or coerced to a `fn` type or a
+  callback); it implements a trait method, since a trait-object or generic call reaches it without a call site naming
+  it; or an attribute or derive registers it with the runtime by name (a `@game` system or a decode hook, for
+  example). Call sites of an open function cannot be enumerated, so none of them can discharge its entry check.
+- **Every call site is proven** means a proven `precondition_at_call` obligation at each direct call in the build. The
+  removal is recomputed on every build from the call sites' verdicts and is never cached as a fact of its own, so a new
+  unproven caller, or a call site whose verdict becomes unknown, puts the check back.
 
 **This is a behavior change for release binaries.** Today all three decorators are compiled into release builds (section
 0). Under the default, a release binary whose `@ensures` would fail runs on where a debug build stops. Parity (ADR-0030,
@@ -399,7 +442,9 @@ reference runs report.
 
 The prover verifies each function on its own: the body against its own contracts, with each call replaced by the
 callee's contracts. A function proves `@requires` at each call it makes, and assumes `@ensures` after the call
-returns, under the dependency rule of section 4.1. Editing a body therefore re-proves only that function (section 5).
+returns, under the dependency rule of section 4.1. Editing a body therefore re-proves that function, and its callers
+only when the edit changes something their fact key records: the body of a spec function they inlined, or the
+callee's inferred write set or effect set (section 5).
 
 **What it proves (the decidable or well-supported subset):**
 
@@ -448,8 +493,13 @@ and the effect pass reads ownership facts without writing them (`docs/adr/0021-e
 
 The callee's own body is checked against this set: a write outside it is visible in the IR as a store, and the checker
 refuses a function whose contracts are used at T2 when its stores escape the set. Because each parameter is either
-read-only or changed as a whole owned value, two arguments never alias in a way the prover must consider: the owner's
-rule refuses `f(edit a, edit a)`, and a read-only argument passed next to a changed one sees the value before the call.
+read-only or changed as a whole owned value, two arguments never alias in a way the prover must consider, provided no
+call passes overlapping places with at least one writable (`f(edit a, edit a)`, or `g(edit a.x, a)`). Today that is
+enforced only by rustc's borrow checker on the generated Rust (E0499 and E0502), which runs after the prover and not
+at all on interpreted runs. So `wj-prove` does not rely on it: until the `edit` marker lands with its own Windjammer
+diagnostic that refuses such a call, the VC generator treats a call whose writable argument may overlap another
+argument as outside the subset (reason `outside_subset`), and the call's obligations stay at T0. Without overlap, a
+read-only argument passed next to a changed one sees the value before the call.
 
 **Shared mutable state.** A type counts as shared mutable state when it contains, at any depth, `Rc` or `RefCell`
 or `Cell`, an arena `Handle` ([ADR-0025](../adr/0025-arenas.md)), or a closure that captures one of these. A function
@@ -525,11 +575,23 @@ path. These are the write paths and the check on each:
 | Direct field assignment (`p.used = n`, `p.used += 1`) outside the type's own methods | after the assignment statement |
 | Inside the type's own methods | on exit from the method, on every return path; inside the method the invariant is not assumed for `self` after a write until the exit check |
 | A function that changes a value of the type through a parameter (`MutBorrowed` or `edit`) | on exit, on every return path |
+| A field or element of a value with an invariant, passed as a writable argument: `inc(edit p.used)`, a `MutBorrowed` borrow of `p.used` or `v[i]`, or a mutating method on it (`p.items.push(x)`) | at the call site, after the call returns, for every value on the access path whose type has an invariant, innermost first. The callee's parameter type (`int` here) carries no invariant, so the check cannot be on the callee's exit |
 | Derived `Default` (every all-default struct gets one, `@game` included; `docs/spec/attributes.md:10`) | when `default()` returns |
 | Typed JSON decode ([ADR-0027](../adr/0027-typed-json-derive.md)) | after decode; a violation is a decode error, not a panic |
 | Hot reload (ADR-0024) | a swap that changes the invariant is refused (section 3) |
 | `clone` | none needed: a clone of a valid value is valid |
 | `extern` and FFI returns | after the return |
+
+**Assumption at entry.** A callee may assume the invariant of each parameter whose type has one (and of every value
+of such a type reachable from it by ownership) at entry: the invariant is an implicit `@requires` of every function
+that takes such a value, read-only or writable, `self` included. Like any `@requires`, it is proven at each call site
+or checked at entry under the rule of section 3 (only a closed function with every call site proven drops the entry
+check), and its justification enters the fact key. This settles the mid-update case. Inside the type's own method,
+after a write to `self` and before the exit check, passing `self` (or a value that owns it) to any function, another
+method of the type included, is a call whose implicit `@requires` must hold there: proven at T2, checked at the call
+at T0, and a violation is blamed on the calling method. A helper that must work on a value while its invariant is
+broken takes the fields it needs (`fix_counts(edit self.used, self.capacity)`), which carry no invariant, instead of
+`self`.
 
 The release default (`"requires"`) checks type invariants only at `pub` boundaries, and so assumes none: it runs no
 prover. Until stage 3b has a must-fail fixture for every row of this table, T2 does not assume type invariants at all,
@@ -681,13 +743,28 @@ Compile time and memory are product features, and weak machines must stay usable
 - **Off by default.** At the default level no solver runs. The added cost is parsing and type-checking the contract
   expressions and lowering T0 checks, bounded by the stage 1 build-cost gate (section 9).
 - **The level** is the one setting of section 3.
-- **Per-function cache and fact key.** A verdict and every fact derived from it are keyed by a hash of: the function's
-  IR; the contracts (not the bodies) of everything it calls; each assumption it used, with its justification (the fact
-  id that proved it, or "checked at level L"); the type definitions it reads, with their invariants; the encoding version
-  and the spec-semantics version; the target (for the `usize` width); the package's contracts level; and the solver's
-  name, version and resource limit. Because the prover works one function at a time against callees' contracts, editing
-  a body invalidates only that function. Editing a contract, or a change in a callee's verdict, invalidates its callers.
-  A fact whose key does not match the build is ignored.
+- **Per-function cache and fact key.** The rule: the key covers everything the VC generator read to produce the
+  verdict. The VC generator reads program facts only through one query interface that records each read, and the key
+  is the hash of the recorded reads, so a fact the key leaves out is a missing read, not a forgotten list entry. For a
+  function `f`, the recorded reads, and so the key, are exactly:
+
+  | Part of the key | Content |
+  |---|---|
+  | `f` itself | the IR hash of `f`'s body and contracts |
+  | Each direct callee | its signature and the IR of its contracts (`@requires`, `@ensures`, `@decreases`, and the type invariants of its parameters, section 4.2); its inferred write set (the ownership mode of each parameter, `MutBorrowed` today and `edit` later, and whether it touches shared mutable state, section 3a); and its inferred effect set (the ADR-0021 facts) |
+  | Each spec function whose body the proof inlined, transitively | the IR hash of its body, and the same write set and effect set, which must be empty for the inlining to be legal |
+  | Each assumption the proof used | the assumption and its justification: the key of the fact that proved it, or "checked at level L" |
+  | Each type the proof reads | its definition and its invariant |
+  | Semantics | the encoding version and the spec-semantics version |
+  | Build | the target (for the `usize` width), the package's contracts level, and the solver's name, version and resource limit |
+
+  A function's inferred write and effect sets are computed from its body and its callees' sets, so an edit to a body
+  invalidates exactly: that function's own facts; the facts of every caller that inlined it as a spec function; and
+  the facts of every caller of a function whose write set or effect set the edit changed. An edit that leaves all
+  three alone (the usual case: a body changes, its contracts and sets do not) re-proves only that function. Editing a
+  contract, or a change in a callee's verdict, invalidates its callers. A fact whose key does not match the build is
+  ignored. Stage 3b gates the rule with a mutation fixture that edits each row's input in turn and fails unless the
+  key changes.
 - **Deterministic limits.** Each obligation gets a solver resource limit (Z3's `rlimit` parameter,
   https://github.com/Z3Prover/z3/blob/master/src/params/context_params.cpp; cvc5's `--rlimit-per`,
   https://github.com/cvc5/cvc5/blob/main/src/options/base_options.toml), not a wall-clock limit, so the same program gets
@@ -708,12 +785,20 @@ percentile obligation uses at most a quarter of its limit) and records the calib
 |---|---|---|
 | Solver resource limit per obligation | 5,000,000 Z3 `rlimit` units, and the calibrated cvc5 equivalent | that obligation is unknown, reason "resource limit" |
 | Obligations per function | 64 | the remaining obligations of the function are unknown, reason "function budget" |
-| Solver resource total per build | 1,000,000,000 units | the remaining functions stay at T0 this build, reason "build budget"; their proofs continue in the background |
+| Solver resource total per build | 1,000,000,000 units | the remaining functions stay at T0, reason "build budget", by the deterministic order below |
 | Wall-clock safety cap | 10 s per obligation, 120 s of solver time per build | the delay rule above |
 | Memory per solver process | 512 MiB: Z3's `memory_max_size` (https://github.com/Z3Prover/z3/blob/master/src/util/env_params.cpp); for cvc5, which has no such option, the `Solver` implementation polls the child's resident size and stops it above the cap | that obligation is unknown, reason "memory cap" |
 | Concurrent solver processes | the smaller of the job cap (`WJ_TEST_JOBS`, else the core count) and free memory divided by the per-process cap, at least 1 | a machine under memory pressure proves fewer obligations at once; it never proves differently |
 
 Every exhausted budget produces one note per build that counts the obligations left at T0 and names the budget.
+
+**The build budget is deterministic, warm or cold.** Functions are proven in one fixed order: callees before callers
+in the call graph, strongly connected components as units, ties broken by module path and then function name. A
+cached verdict is charged against the build budget at the `rlimit_used` recorded with it, exactly as if it had been
+proven again. So the set of functions proven within the budget, and the elisions of the build, depend only on the
+program and its settings, never on what the cache holds; the cache saves time, not budget. Functions past the budget
+are not proven in the background, because their verdicts could never be used without changing the output; the note
+names the budget and counts the functions it left at T0. Only the wall-clock cap delays a verdict, and that build is marked not reproducible (above).
 
 **Noise.** Every gate in this page that says "beyond noise" uses this rule:
 
@@ -865,10 +950,17 @@ This ties to the Wj-verify-loop arm of pilot 7 (sheet `bench/agent-dx/packs/pilo
 - **Tasks.** The pilot 7 set from `bench/agent-dx/tasks_set3/`: t103, t104, and t302 through t309
   (`docs/adr/0037-agent-cost-levers.md:113`), each with an independent oracle and hidden vectors. The task files are
   frozen for the pilot; a clarified task gets a new id.
-- **Trials.** 5 per task per arm, with haiku, the model whose results were valid in pilot 7. Iterate there before
-  spending on larger models.
+- **Trials.** With haiku, the model whose results were valid in pilot 7. Iterate there before spending on larger
+  models. The number of tasks and of trials per task is not fixed here: the null simulation of the noise rule (below)
+  chooses it. It simulates both arms from pilot 7's per-task haiku pass rates and picks the smallest design whose
+  gate has a false-pass rate of at most 5% under no true difference and at least 80% power at a true pass-rate gain of
+  0.10. Ten tasks at 5 trials (USD 10) is the starting candidate; if the simulation shows it underpowered, the task set
+  grows first, from the other tasks in `bench/agent-dx/tasks_set3/` that have an independent oracle and hidden
+  vectors, since tasks, not repeated trials, carry most of the power of a paired bootstrap over tasks.
 - **Budget.** USD 0.10 per trial, the pilot 7 haiku cap (`docs/adr/0037-agent-cost-levers.md:118`), enforced by the
   runner as a hard stop; USD 12 for the whole pilot, including the free offline validation and one calibration run.
+  If the design the simulation picks costs more than USD 12, the pilot waits for the owner to approve the larger
+  budget; it never runs underpowered to fit the cap.
 - **Metrics.** Hidden-vector pass rate, wrong-but-runs count, tokens (input, output, cache), turns, contracts written,
   contracts weakened (section 6.8), and failures caught by a contract before the oracle saw them. The last is counted
   by a script from the `contract` objects in each trial's `--error-format json` stream, never by hand.
