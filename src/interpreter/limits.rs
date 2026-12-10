@@ -49,6 +49,8 @@ pub struct Limits {
     pub out_bytes: usize,
     pub calls_made: usize,
     exceeded: Option<String>,
+    /// `wj test --interpret --timeout`: set by the watchdog thread; the run stops at the next poll (`test_watchdog.rs`).
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Linear memory of the WebAssembly instance in MiB (the browser playground, ADR-0034).
@@ -103,7 +105,17 @@ fn limit_error(msg: String) -> Ctl {
 impl Interpreter {
     pub fn set_limits(&mut self, spec: LimitSpec) {
         let started = spec.wall.map(|_| Instant::now());
-        self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None }));
+        self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None, stop: None }));
+    }
+
+    /// Stop the run, cooperatively, once `flag` is set (checked with the wall limit, every 1024 steps).
+    pub fn set_stop_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        if self.limits.is_none() {
+            self.set_limits(LimitSpec::default());
+        }
+        if let Some(l) = self.limits.as_mut() {
+            l.stop = Some(flag);
+        }
     }
 
     /// Steps, effect calls and output bytes used so far (for `--result-json`).
@@ -125,6 +137,9 @@ impl Interpreter {
             }
         }
         if l.steps % 1024 == 0 {
+            if l.stop.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err(limit_error("stopped by --timeout".to_string()));
+            }
             if let (Some(w), Some(started)) = (l.spec.wall, l.started) {
                 if started.elapsed() > w {
                     return Err(limit_error(format!("limit exceeded: wall time ({:.1}s); raise it with --limits wall=SECONDS", w.as_secs_f64())));
