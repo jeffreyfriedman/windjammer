@@ -42,10 +42,10 @@ fn compile_with_copy_structs(source: &str, copy_structs: &[&str]) -> String {
     for name in copy_structs {
         analyzer.register_copy_struct(name);
     }
-    let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("Analysis failed");
+    let (analyzed, registry, _) = analyzer.analyze_program(program).expect("Analysis failed");
 
     let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-    codegen.generate_program(&program, &analyzed)
+    codegen.generate_program(program, &analyzed)
 }
 
 #[test]

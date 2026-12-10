@@ -79,7 +79,7 @@ fn scan_rust_file(
 
     registry.register_runtime_file_stem(module_name);
     maybe_register_platform_leaf_alias(registry, module_name);
-    let generics = generic_returns::FileGenerics::new(&content);
+    let generics = generic_returns::FileGenerics::new(content);
     // Track `impl Type { ... }` so methods register as `Type::fn` (free functions
     // keep exclusive claim on `module::fn` — see `register_scanned_runtime_signature`).
     let mut current_impl: Option<String> = None;
@@ -156,7 +156,7 @@ fn scan_rust_file(
                     if pending_struct_derives_copy != Some(true) {
                         registry.register_runtime_non_copy_type(&struct_name);
                     }
-                    if clone_impls::is_non_clone(&content, &struct_name, pending_struct_derives_clone == Some(true)) { registry.register_runtime_non_clone_type(&struct_name); }
+                    if clone_impls::is_non_clone(content, &struct_name, pending_struct_derives_clone == Some(true)) { registry.register_runtime_non_clone_type(&struct_name); }
                     pending_struct_derives_copy = None;
                     pending_struct_derives_clone = None;
                     current_struct = Some(struct_name);
@@ -811,7 +811,7 @@ fn first_param_is_self_receiver(params_str: &str) -> bool {
 fn extract_rust_fn_name_generics_and_params(
     after_fn: &str,
 ) -> Option<(String, String, String, String)> {
-    let name_end = after_fn.find(|c| c == '<' || c == '(')?;
+    let name_end = after_fn.find(['<', '('])?;
     let func_name = after_fn[..name_end].trim().to_string();
     let mut rest = &after_fn[name_end..];
     let mut generics_str = String::new();
@@ -1369,13 +1369,13 @@ mod tests {
         let regex_types =
             crate::analyzer::SignatureRegistry::stdlib().runtime_exported_types_for_module("regex");
         assert!(
-            regex_types.iter().any(|t| *t == "Regex"),
+            regex_types.contains(&"Regex"),
             "regex_mod pub use Regex must be a scanned export, got {regex_types:?}"
         );
         let json_types =
             crate::analyzer::SignatureRegistry::stdlib().runtime_exported_types_for_module("json");
         assert!(
-            json_types.iter().any(|t| *t == "Value"),
+            json_types.contains(&"Value"),
             "json pub use Value must be a scanned export, got {json_types:?}"
         );
         assert!(
@@ -1385,7 +1385,7 @@ mod tests {
         let http_types =
             crate::analyzer::SignatureRegistry::stdlib().runtime_exported_types_for_module("http");
         assert!(
-            http_types.iter().any(|t| *t == "Response"),
+            http_types.contains(&"Response"),
             "http pub struct Response must be a scanned export, got {http_types:?}"
         );
     }
@@ -1742,14 +1742,14 @@ mod tests {
             .expect("strings::starts_with");
         assert!(
             matches!(
-                sig.param_types.get(0),
+                sig.param_types.first(),
                 Some(Type::Reference(inner)) if matches!(**inner, Type::Custom(ref n) if n == "str")
             ),
             "WJ std/strings.wj must not shadow runtime haystack AsRef/&str, got {:?}",
-            sig.param_types.get(0)
+            sig.param_types.first()
         );
         assert_eq!(
-            sig.param_ownership.get(0),
+            sig.param_ownership.first(),
             Some(&OwnershipMode::Borrowed),
             "starts_with haystack must stay Borrowed, got {:?}",
             sig.param_ownership
@@ -2006,9 +2006,7 @@ mod tests {
             );
         }
         assert!(
-            reg.runtime_exported_types_for_module("url")
-                .iter()
-                .any(|t| *t == "Url"),
+            reg.runtime_exported_types_for_module("url").contains(&"Url"),
             "Url must be a scanned runtime export"
         );
     }
@@ -2074,7 +2072,7 @@ mod tests {
             );
             assert!(
                 !crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
-                    &reg, name, Some(sig), 0
+                    reg, name, Some(sig), 0
                 ),
                 "{name} must not inherit json::get / &Value auto-borrow"
             );

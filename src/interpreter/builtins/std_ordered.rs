@@ -181,7 +181,8 @@ pub fn register(r: &mut Registry) {
         Ok(Value::option(i.find(&arg(&a, 0, "get_key_value")?).map(|j| pair(&i.entries[j].0, &i.entries[j].1))))
     });
     r.native("OrderedMap", "contains_key", |_, v, a| Ok(Value::Bool(me(v)?.inner.borrow().find(&arg(&a, 0, "contains_key")?).is_some())));
-    for n in ["remove"] {
+    {
+        let n = "remove";
         r.native("OrderedMap", n, |_, v, a| Ok(Value::option(me(v)?.inner.borrow_mut().shift_remove(&arg(&a, 0, "remove")?).map(|(_, x)| x))));
     }
     r.native("OrderedMap", "swap_remove", |_, v, a| Ok(Value::option(me(v)?.inner.borrow_mut().swap_remove(&arg(&a, 0, "swap_remove")?).map(|(_, x)| x))));
@@ -190,7 +191,8 @@ pub fn register(r: &mut Registry) {
     // ---- set ----
     r.native("OrderedSet", "insert", |_, v, a| Ok(Value::Bool(me(v)?.inner.borrow_mut().insert(arg(&a, 0, "insert")?, Value::Unit).is_none())));
     r.native("OrderedSet", "contains", |_, v, a| Ok(Value::Bool(me(v)?.inner.borrow().find(&arg(&a, 0, "contains")?).is_some())));
-    for n in ["remove"] {
+    {
+        let n = "remove";
         r.native("OrderedSet", n, |_, v, a| Ok(Value::Bool(me(v)?.inner.borrow_mut().shift_remove(&arg(&a, 0, "remove")?).is_some())));
     }
     r.native("OrderedSet", "swap_remove", |_, v, a| Ok(Value::Bool(me(v)?.inner.borrow_mut().swap_remove(&arg(&a, 0, "swap_remove")?).is_some())));

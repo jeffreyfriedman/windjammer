@@ -259,7 +259,7 @@ mod tests {
             }
             let mut it = Interpreter::new_capturing();
             it.load_program_at(&dir.path().join("main.wj")).expect("load");
-            let mut all = |it: &mut Interpreter| {
+            let all = |it: &mut Interpreter| {
                 let f = it.modules[0].funcs.get("all").cloned().expect("function");
                 int(it.call_func(&f, vec![Value::Int(1, crate::interpreter::int::IntTy::I64)], None))
             };
