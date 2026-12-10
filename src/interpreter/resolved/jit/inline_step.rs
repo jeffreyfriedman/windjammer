@@ -131,7 +131,7 @@ impl Lo<'_, '_> {
                     }
                 },
                 // a field or index place of a mutated parameter: the walker passes the place and the callee's writes
-                // reach it (a store to a handle, not modelled here; mutant `inlfieldplace` binds a copy)
+                // reach it (a store to a handle, not modeled here; mutant `inlfieldplace` binds a copy)
                 _ if m && Interpreter::is_place_expr(a) && !self.it.mutant("inlfieldplace") => {
                     return self.not_inlined(s, &format!("argument {} is a field or index place of a parameter the callee mutates", i + 1));
                 }
@@ -150,7 +150,7 @@ impl Lo<'_, '_> {
         if places.iter().enumerate().any(|(k, id)| places[..k].contains(id)) && !self.it.mutant("inlaliasok") {
             return self.not_inlined(s, "one local is passed to two parameters the callee mutates");
         }
-        let list: &'static [S] = &f.body;
+        let list: &'static [S] = f.body;
         if args.len() != f.params.len() || !list.iter().all(|s| callee.code(s).is_some() && crate::interpreter::resolved::osr::loc(s).is_some()) {
             return self.not_inlined(s, "a callee statement the closure engine cannot resume at");
         }

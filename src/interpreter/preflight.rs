@@ -7,7 +7,6 @@
 
 use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::LoadedFile;
-use crate::lexer::Token;
 use crate::resolve::{DefKind, Reason, Res, ResolvedProgram};
 
 /// Prefix of every preflight message; the runner keys the compiled fallback on [`is_preflight`].
@@ -26,6 +25,8 @@ pub(crate) fn err(id: &str, what: String, file: &std::path::Path, line: usize, c
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
+/// `deferred`: when given (`wj test --interpret`), an unserved `extern fn` is recorded there (its first call site) instead of
+/// refusing the program: the call raises the same error when a test reaches it (`call.rs`).
 pub fn check(
     _files: &[LoadedFile],
     resolved: &ResolvedProgram<'static>,
@@ -33,6 +34,7 @@ pub fn check(
     crate_fn: &dyn Fn(&str) -> bool,
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
+    mut deferred: Option<&mut std::collections::HashMap<String, RuntimeError>>,
 ) -> Result<(), RuntimeError> {
     for call in &resolved.calls {
         let loc = call.location.as_ref();
@@ -44,7 +46,13 @@ pub fn check(
             Res::Def(d) if resolved.collected.defs.get(*d).kind == DefKind::ExternFn => {
                 let name = &resolved.collected.defs.get(*d).name;
                 if !bridged(name) {
-                    return Err(at("ffi.extern_fn", format!("call to `extern fn {}` (no host bridge provides it and the C library cannot serve its signature)", name)));
+                    let e = at("ffi.extern_fn", format!("call to `extern fn {}` (no host bridge provides it and the C library cannot serve its signature)", name));
+                    match deferred.as_deref_mut() {
+                        Some(d) => {
+                            d.entry(name.clone()).or_insert(e);
+                        }
+                        None => return Err(e),
+                    }
                 }
             }
             Res::Unresolved(Reason::External(path)) => {

@@ -8,7 +8,7 @@ Part of the [Windjammer language specification](README.md). Rule IDs are checked
 
 | Guarantee | Rule |
 |---|---|
-| stdout + exit status are the observable behaviour | EXEC-001, EXEC-002 |
+| stdout + exit status are the observable behavior | EXEC-001, EXEC-002 |
 | 64-bit checked `int` everywhere | EXEC-004, NUM-001..003 |
 | `HashMap` order unspecified | EXEC-005 |
 | float text | EXEC-007 |
@@ -121,7 +121,7 @@ abc
 **SPEC-EXEC-006** [OPEN Q-023] Programs may recurse at least 10,000 frames deep (plus `main`) on every backend without stack overflow. The interpreter caps the call stack at exactly 10,000 frames including `main`, so this example overflows it.
 
 <!-- example: tests/spec/execution/SPEC-EXEC-006.wj -->
-<!-- ignore: known divergence Q-023; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-023; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn sum_to(n: int) -> int {
     if n == 0 { 0 } else { n + sum_to(n - 1) }

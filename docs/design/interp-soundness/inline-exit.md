@@ -110,7 +110,7 @@ inside the callee. Nothing is run twice, and traps report from the right frame.
 
 ### What changed since the step-3 NO-GO
 
-The step-3 note (af6eeb2dc) judged this 600 to 900 lines with a high-risk "materialise the callee" piece, for a stage
+The step-3 note (af6eeb2dc) judged this 600 to 900 lines with a high-risk "materialize the callee" piece, for a stage
 that moved no kernel. Three things are different now:
 
 1. **It is a correctness blocker, not a speed stage.** The switch cannot become the default while 7 parity programs
@@ -123,7 +123,7 @@ that moved no kernel. Three things are different now:
 3. **The call path is shared and return-as-jump has landed**, so the callee's exits, returns and frame slots are
    already described by `Inl::frames` and the callee registry.
 
-So the "materialiser" no longer has to build a frame by hand. It can let the real call build it.
+So the "materializer" no longer has to build a frame by hand. It can let the real call build it.
 
 ### Design: the resume ticket
 

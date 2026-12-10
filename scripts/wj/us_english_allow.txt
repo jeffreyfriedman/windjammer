@@ -1,0 +1,23 @@
+# American-English gate exceptions (scripts/wj/us_english_gate.wj). One per line: path-or-glob | word-or-* | reason
+# `*` in a path matches any characters. A line needs a reason; a line that matches nothing fails the gate.
+
+# recorded evidence: verbatim agent/tool output of past pilots, replayed and hashed by the harness; rewriting it would falsify the record
+bench/agent-dx/results/** | * | recorded pilot trials: verbatim model output kept as evidence
+bench/agent-dx/friction/** | * | recorded friction events and the status ledger derived from them (`replay.wj --write`, do not edit)
+
+# task t309 (order book): the task spec fixes the literal output word `cancelled`; oracle vectors, reference solutions and recorded trials all print it
+bench/agent-dx/tasks_set3/t309_order_book/** | cancelled | the task's required output token, graded against the oracle vectors
+bench/agent-dx/solutions/*/t309_order_book/** | cancelled | reference solutions print the task's required output token
+
+# a deliberately misspelled shader builtin: the undefined-function diagnostic (WJ code for an unknown helper) must fire on British `normalise`
+src/diagnostics/codes_errors.rs | normalise | diagnostic documentation names the misspelling `normalise` of the builtin `normalize` on purpose
+src/error_codes.rs | normalise | diagnostic documentation names the misspelling `normalise` of the builtin `normalize` on purpose
+agent_index/errors.json | normalise | generated from the diagnostic documentation above
+tests/wjsl_undefined_function_test.rs | normalise | the test feeds the misspelled builtin on purpose and expects the undefined-function error
+tests/promises/tools.toml | normalise | promise case that feeds the misspelled builtin on purpose and expects the undefined-function error
+
+# a classifier that must still recognize a user type spelled `Colour` as a small Copy value type
+src/type_classification.rs | colour | the Copy-type name list matches user type names, including the British spelling `Colour`
+
+# an external API value
+scripts/wj/ci.wj | cancelled | `cancelled` is the literal conclusion value GitHub Actions reports for a stopped run

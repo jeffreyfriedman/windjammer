@@ -56,6 +56,7 @@ pub fn crate_copy_enums(programs: &[Program<'_>], copy: &std::collections::HashS
     }
     let mut known = copy.clone();
     let mut found = std::collections::HashSet::new();
+    let mut newly: Vec<String> = Vec::new();
     loop {
         let before = found.len();
         for decl in &enums {
@@ -69,11 +70,12 @@ pub fn crate_copy_enums(programs: &[Program<'_>], copy: &std::collections::HashS
                     EnumVariantData::Struct(fields) => fields.iter().all(|(_, t)| copy_by_registries(t, &known, non_copy)),
                 })
             };
-            if enums.iter().filter(|e| e.name == decl.name).all(|e| qualifies(e)) {
-                found.insert(decl.name.clone());
+            if enums.iter().filter(|e| e.name == decl.name).all(|e| qualifies(e)) && found.insert(decl.name.clone()) {
+                newly.push(decl.name.clone());
             }
         }
-        known.extend(found.iter().cloned());
+        // a pass judges every enum against the Copy set as it stood when the pass began
+        known.extend(newly.drain(..));
         if found.len() == before {
             return found;
         }
@@ -670,7 +672,6 @@ impl CodeGenerator<'_> {
             .all(|field| self.has_default(&field.field_type))
     }
 
-    #[allow(clippy::only_used_in_recursion)]
     #[allow(clippy::only_used_in_recursion)]
     fn is_partial_eq_type(&self, ty: &Type) -> bool {
         match ty {

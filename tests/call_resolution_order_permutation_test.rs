@@ -13,7 +13,7 @@
 //! receiver's type is not known yet, a bare method name has as candidates every layer's `*::name` (this file, the
 //! project, the std library), so a user method never answers for a std method of the same name and a static fn never
 //! answers for a method. The candidate set is a set over all layers, so the result does not depend on which file was
-//! analysed or generated first.
+//! analyzed or generated first.
 //!
 //! Gate: each project is built under several file-name orderings (the module names are permuted, so a different file
 //! sorts first each time). After the module names are mapped back, every generated file must be byte-identical, and

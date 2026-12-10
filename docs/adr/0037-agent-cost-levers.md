@@ -52,7 +52,7 @@ owner stream; `replay.wj` and the test fail on an unlisted one.
 
 Classes: `compiler-bug` (valid code the toolchain rejects or mishandles), `user-error-good-message` (a real mistake with a
 coded, located diagnostic and help), `unhelpful-message` (no code, location in generated Rust, or no help), `noise`,
-`skipped-loop` (behaviour: an interpreted-first trial whose first run was not interpreted), `program-output` (the task's
+`skipped-loop` (behavior: an interpreted-first trial whose first run was not interpreted), `program-output` (the task's
 own non-zero exit status; not friction). Events without a program keep their recorded class and are `unverifiable`.
 
 ### 2. Levers, ranked by expected tokens saved per unit of effort

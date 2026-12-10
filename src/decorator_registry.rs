@@ -36,7 +36,7 @@ decorator_kinds! {
     PropertyTest => "property_test",
     TestCases => "test_cases",
     Bench => "bench",
-    // function behaviour
+    // function behavior
     Async => "async",
     Durable => "durable",
     Timeout => "timeout",
