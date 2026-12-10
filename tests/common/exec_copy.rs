@@ -12,26 +12,26 @@
 use std::path::Path;
 
 /// Copy the executable `src` to `dest`, keeping its permissions, without holding a write descriptor in this process.
+#[cfg(unix)]
 pub fn copy_executable(src: &Path, dest: &Path) {
-    #[cfg(unix)]
-    {
-        let o = std::process::Command::new("cp")
-            .arg(src)
-            .arg(dest)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap_or_else(|e| panic!("run cp {} {}: {e}", src.display(), dest.display()));
-        assert!(
-            o.status.success(),
-            "cp {} {}: {}",
-            src.display(),
-            dest.display(),
-            String::from_utf8_lossy(&o.stderr)
-        );
-    }
-    // Windows has no ETXTBSY: a child process inherits no handle of ours (Rust opens them non-inheritable).
-    #[cfg(not(unix))]
-    {
-        std::fs::copy(src, dest).unwrap_or_else(|e| panic!("copy {} {}: {e}", src.display(), dest.display()));
-    }
+    let o = std::process::Command::new("cp")
+        .arg(src)
+        .arg(dest)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("run cp {} {}: {e}", src.display(), dest.display()));
+    assert!(
+        o.status.success(),
+        "cp {} {}: {}",
+        src.display(),
+        dest.display(),
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+/// Copy the executable `src` to `dest`. Windows has no ETXTBSY: a child process inherits no handle of ours (Rust opens
+/// them non-inheritable), so a plain `fs::copy` is safe.
+#[cfg(not(unix))]
+pub fn copy_executable(src: &Path, dest: &Path) {
+    std::fs::copy(src, dest).unwrap_or_else(|e| panic!("copy {} {}: {e}", src.display(), dest.display()));
 }
