@@ -626,6 +626,30 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     make_job_commit_eco(cfg, repo, sha, lane, id, job, matrix, extra, "")
 }
 
+// "" when `eco` is acceptable as --ecosystem-ref, else the refusal message
+fn eco_arg_refusal(eco: string) -> string {
+    if eco != "" && !is_sha40(eco) {
+        return "submit: --ecosystem-ref '" + eco + "' must be a full 40-hex commit sha of jeffreyfriedman/windjammer-ecosystem"
+    }
+    ""
+}
+
+// "" when the workflow the run would use carries the eco_ref plumbing, else the refusal message. A base that has its own offload.yml keeps it
+// (make_job_commit_eco overlays only into a base that lacks one), so an older copy would silently drop --ecosystem-ref.
+fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
+    if eco == "" {
+        return ""
+    }
+    let wf = ".github/workflows/offload.yml"
+    if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + wf + " 2>/dev/null").status != 0 {
+        return ""
+    }
+    if run("git -C " + quote(repo) + " show " + sha + ":" + wf + " | grep -q 'steps.m.outputs.eco_ref'").status == 0 {
+        return ""
+    }
+    "submit: --ecosystem-ref would be ignored: " + sha[0..7].to_string() + " carries its own " + wf + " without the eco_ref plumbing and the run uses that copy. Rebase the tested commit onto a base that has the ecosystem-ref change (PR #32), or drop --ecosystem-ref"
+}
+
 // `eco` is "" (the runners check out the ecosystem sibling at its default branch) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
 fn make_job_commit_eco(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, eco: string) -> Gate {
     let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
@@ -941,8 +965,9 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--ecosystem-ref FULL_SHA]")
         return 4
     }
-    if eco != "" && !is_sha40(eco) {
-        say("submit: --ecosystem-ref '" + eco + "' must be a full 40-hex commit sha of jeffreyfriedman/windjammer-ecosystem")
+    let eco_bad = eco_arg_refusal(eco)
+    if eco_bad != "" {
+        say(eco_bad)
         return 4
     }
     if !mac_label_ok(mac) {
@@ -953,6 +978,11 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let sha = strings.trim(rev.out)
     if rev.status != 0 || !is_sha40(sha) {
         say("submit: '" + sha_arg + "' is not a commit of " + repo)
+        return 4
+    }
+    let eco_old = eco_plumbing_refusal(repo, sha, eco)
+    if eco_old != "" {
+        say(eco_old)
         return 4
     }
     let matrix = match matrix_for(job) {
@@ -1604,11 +1634,22 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let b = show("e1", "without --ecosystem-ref the spec has no ecosystem_ref (default branch)", 0, if strings.contains(spec0, "ecosystem_ref") { 1 } else { 0 }, spec0)
         let wf = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.github/workflows/offload.yml")
         let c = show("e1", "the workflow passes the plan job's eco_ref as the ref of the ecosystem checkout", 0, if strings.contains(wf, "repository: jeffreyfriedman/windjammer-ecosystem\n          ref: ") && strings.contains(wf, "needs.plan.outputs.eco_ref }}\n          path: windjammer-ecosystem") { 0 } else { 1 }, "")
-        let d = show("e1", "the plan job reads ecosystem_ref from .ci/job.toml into the eco_ref output", 0, if strings.contains(wf, "eco_ref=$eco") && strings.contains(wf, "ecosystem_ref") { 0 } else { 1 }, "")
+        let d = show("e1", "the plan job reads ecosystem_ref from .ci/job.toml and writes eco_ref to GITHUB_OUTPUT", 0, if strings.contains(wf, "echo \"eco_ref=$eco\" >> \"$GITHUB_OUTPUT\"") && strings.contains(wf, "ecosystem_ref") { 0 } else { 1 }, "")
+        let o = show("e1", "jobs.plan.outputs maps eco_ref from the step output (the chain: outputs mapping, GITHUB_OUTPUT line, shard ref)", 0, if strings.contains(wf, "steps.m.outputs.matrix }}\n      eco_ref: ") && strings.contains(wf, "steps.m.outputs.eco_ref }}\n    steps:") { 0 } else { 1 }, "")
+        let ff = show("e1", "the plan job fails closed on an ecosystem_ref line it cannot parse", 0, if strings.contains(wf, "grep -q '^ecosystem_ref' .ci/job.toml && [ -z \"$eco\" ]") && strings.contains(wf, "exit 1; fi\n          echo \"eco_ref=$eco\"") { 0 } else { 1 }, "")
         let bad = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", "main"])
-        let e = show("e1", "a branch name or short sha is refused (full 40-hex sha only)", 4, bad, "")
+        let e = show("e1", "a branch name or short sha is refused with exit 4 (full 40-hex sha only)", 4, bad, "")
+        let em = show("e1", "the refusal message names --ecosystem-ref", 0, if strings.contains(eco_arg_refusal("main"), "--ecosystem-ref") && eco_arg_refusal(eco) == "" { 0 } else { 1 }, eco_arg_refusal("main"))
+        // a tested commit that carries an older offload.yml (no eco_ref plumbing) would silently drop the pin: submit refuses
+        let old_wf = strings.replace(strings.replace(wf, "eco_ref", "xx_ref"), "ecosystem_ref", "xx_ref")
+        let stale = out_of("set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; git checkout -q -b stale-base " + w.sha + "; mkdir -p .github/workflows; printf '%s\\n' " + quote(old_wf) + " > .github/workflows/offload.yml; git add .github/workflows/offload.yml; git commit -q -m 'old offload.yml'; git rev-parse HEAD")
+        let msg_old = eco_plumbing_refusal(w.src, stale, eco)
+        let old_code = cmd_submit(w.cfg, ["--sha", stale, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", eco])
+        let g = show("e1", "submit refuses --ecosystem-ref (exit 4) when the tested commit's offload.yml lacks the eco_ref plumbing", 4, old_code, msg_old)
+        let gm = show("e1", "that refusal names --ecosystem-ref", 0, if strings.contains(msg_old, "--ecosystem-ref") { 0 } else { 1 }, "")
+        let gn = show("e1", "no refusal without --ecosystem-ref, nor when the base has no offload.yml (the harness copy is overlaid), nor when it has the plumbing", 0, if eco_plumbing_refusal(w.src, stale, "") == "" && eco_plumbing_refusal(w.src, w.sha, eco) == "" && eco_plumbing_refusal(w.src, w.sha, "") == "" { 0 } else { 1 }, "")
         drop_world(w)
-        return a && b && c && d && e
+        return a && b && c && d && o && ff && e && em && g && gm && gn
     }
     if name == "o1" {
         // a base that already carries scripts/ci/shard.wj (and the other tool files) is never overlaid; a base that lacks one gets the harness copy
