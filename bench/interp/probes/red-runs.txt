@@ -248,3 +248,8 @@ sieve	1	1x	time_ns	8693901	0
 FAIL sieve 1x: output differs between switch off and on
 rc=1 (expected 1)
 
+
+== C1 follow-up: the merge's Ir cap check and the gate run's committed-spread check, each turned off (`if false && ...`)
+BAD  merge-ir-cap: rc=1, wanted rc=1 with text OVER CAP nbody 0 1x ir:
+BAD  gate-ir-spread-26667: rc=0, wanted rc=* with text fib30 0 1x ir: spread over cap, re-record
+(the other 25 fixtures are ok in both; with the checks restored all 27 are ok)
