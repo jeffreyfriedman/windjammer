@@ -4,7 +4,6 @@
 use crate::parser::*;
 
 use crate::codegen::rust::CodeGenerator;
-use crate::ir::stdlib_tables::CoreSurface;
 
 impl<'ast> CodeGenerator<'ast> {
     /// A call on an `Option<&T>` whose declared parameter (`std/rust_core.wji`) is the option's payload, given an owned

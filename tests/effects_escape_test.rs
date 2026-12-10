@@ -14,7 +14,6 @@
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
-use std::path::PathBuf;
 use windjammer::interpreter::caps::{CapGate, CapMode};
 use windjammer::interpreter::runner::{exit_code_for, with_big_stack};
 use windjammer::interpreter::Interpreter;
@@ -263,7 +262,7 @@ fn cases() -> Vec<Case> {
 
 fn fixture() -> Scratch {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = Scratch::new("escape");
     let _ = std::fs::remove_dir_all(&root);
     for d in ["data/sub", "data2", "outside", "out", "src"] {
@@ -381,7 +380,7 @@ fn denial_message_names_the_effect_the_grant_and_the_fix() {
 fn warn_mode_lets_the_call_through_and_says_so() {
     // the local-profile phase-in (decision D1): outside the profile runs, with a warning on stderr
     let root = fixture();
-    let program = format!("use std::fs\nfn main() {{\n    let r = fs::exists(\"/etc/hosts\")\n    println(\"DONE ${{r}}\")\n}}\n");
+    let program = "use std::fs\nfn main() {\n    let r = fs::exists(\"/etc/hosts\")\n    println(\"DONE ${r}\")\n}\n".to_string();
     let (code, out) = with_big_stack(move || {
         let mut lexer = windjammer::lexer::Lexer::new(&program);
         let tokens = lexer.tokenize_with_locations();
@@ -390,7 +389,7 @@ fn warn_mode_lets_the_call_through_and_says_so() {
         let prog = Box::leak(Box::new(parser.parse().unwrap()));
         let mut it = Interpreter::new_capturing();
         it.set_caps(Some(CapGate::new(windjammer::ir::effect_facts::Grant::local_profile(&root), CapMode::Warn)));
-        match it.run_checked(&prog) {
+        match it.run_checked(prog) {
             Ok(_) => (0, it.get_output()),
             Err(e) => (exit_code_for(&e), it.get_output()),
         }

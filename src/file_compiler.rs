@@ -234,7 +234,7 @@ impl ModuleCompiler {
 
         // Recursively compile dependencies
         for item in &program.items {
-            if let parser::Item::Use { path, alias: _, .. } = item {
+            if let parser::Item::Use { path, .. } = item {
                 let dep_path = path.join("::");
 
                 // Handle item imports: ./main::Args -> compile ./main, not ./main::Args

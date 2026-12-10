@@ -19,7 +19,7 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
     select_files(&discovery.files, filter)
         .into_iter()
         .flat_map(|f| f.tests.iter())
-        .filter(|t| filter.map_or(true, |p| t.name.contains(p) || t.display_name().contains(p)))
+        .filter(|t| filter.is_none_or(|p| t.name.contains(p) || t.display_name().contains(p)))
         .map(|t| TestSpec {
             file: t.file.clone(),
             name: t.name.clone(),

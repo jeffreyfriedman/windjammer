@@ -652,7 +652,7 @@ pub fn method_float_args_match_receiver(
     let start = if sig.has_self_receiver { 1 } else { 0 };
     sig.param_types
         .get(start..)
-        .is_some_and(|params| params.iter().any(|p| *p == float_ty))
+        .is_some_and(|params| params.contains(&float_ty))
 }
 
 fn sig_is_storage_like(sig: &FunctionSignature) -> bool {
@@ -768,7 +768,7 @@ pub fn method_is_closure_taking_qualified(
         // Collection iterator adapters: `Vec::find` isn't registered; `Iterator::find` is.
         // Homonym `String::find(char)` is resolved above and returns false for fn-ptr args.
         let stdlib = SignatureRegistry::stdlib();
-        if lookup_sig(method, Some("Iterator"), &stdlib).is_some_and(sig_is_closure_taking) {
+        if lookup_sig(method, Some("Iterator"), stdlib).is_some_and(sig_is_closure_taking) {
             return true;
         }
         return lookup_unqualified(method, registry).is_some_and(sig_is_closure_taking);
@@ -870,6 +870,16 @@ pub fn method_is_slice_search_qualified(
             && first_arg_type(s).is_some_and(|ty| is_reference_type(ty) && !is_str_reference(ty))
     })
 }
+
+/// Adapters that exist on `Iterator` but not on the collection types. Called on a collection they
+/// borrow it (codegen inserts `.iter()`), so the receiver is read, never consumed. One table for the
+/// analyzer's ownership rule and for the codegen lowering (`idiom_lowering`).
+pub const ITERATOR_ONLY_ADAPTERS: &[&str] = &[
+    "map", "filter", "filter_map", "flat_map", "flatten", "fold", "any", "all", "find", "find_map",
+    "position", "take", "skip", "take_while", "skip_while", "step_by", "zip", "chain", "rev",
+    "sum", "product", "max_by_key", "min_by_key", "max_by", "min_by", "partition", "cloned",
+    "copied", "peekable", "inspect", "for_each", "count", "last", "unzip", "scan", "cycle",
+];
 
 #[cfg(test)]
 mod tests {
@@ -1123,13 +1133,3 @@ mod tests {
         assert!(!is_known_readonly_qualified("as_float", Some("Val"), &reg));
     }
 }
-
-/// Adapters that exist on `Iterator` but not on the collection types. Called on a collection they
-/// borrow it (codegen inserts `.iter()`), so the receiver is read, never consumed. One table for the
-/// analyzer's ownership rule and for the codegen lowering (`idiom_lowering`).
-pub const ITERATOR_ONLY_ADAPTERS: &[&str] = &[
-    "map", "filter", "filter_map", "flat_map", "flatten", "fold", "any", "all", "find", "find_map",
-    "position", "take", "skip", "take_while", "skip_while", "step_by", "zip", "chain", "rev",
-    "sum", "product", "max_by_key", "min_by_key", "max_by", "min_by", "partition", "cloned",
-    "copied", "peekable", "inspect", "for_each", "count", "last", "unzip", "scan", "cycle",
-];

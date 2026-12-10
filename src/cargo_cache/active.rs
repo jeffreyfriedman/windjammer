@@ -57,7 +57,7 @@ pub fn holder(tree: &Path) -> Option<u32> {
         text.lines().filter_map(|l| l.trim().parse::<u32>().ok()).collect::<Vec<_>>()
     });
     // the holder's pid when a recorded one is still alive; pid 0 means "held, holder not named" (a build by an older wj)
-    Some(named.filter(|p| pid_alive(*p)).last().unwrap_or(0))
+    Some(named.filter(|p| pid_alive(*p)).next_back().unwrap_or(0))
 }
 
 /// Refuse (or, with `wait`, wait) while a build holds any of `trees`: a destructive command must never delete

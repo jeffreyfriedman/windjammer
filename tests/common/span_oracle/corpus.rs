@@ -116,7 +116,7 @@ pub fn generate(rng: &mut Rng, n_frags: usize) -> String {
         let f = *rng.pick(FRAGMENTS);
         s.push_str(f);
         if f.starts_with("//") {
-            s.push_str(*rng.pick(&["\n", "\r\n"]));
+            s.push_str(rng.pick(&["\n", "\r\n"]));
         } else if rng.below(4) != 0 {
             s.push_str(rng.pick(SEPARATORS));
         }

@@ -68,7 +68,7 @@ fn test_string_literal_enum_auto_convert() {
             if flat.exists() { return std::fs::read_to_string(&flat).ok(); }
             for entry in std::fs::read_dir(dir).ok()? {
                 let path = entry.ok()?.path();
-                if path.is_file() && path.file_name().map_or(false, |n| n == name) {
+                if path.is_file() && path.file_name().is_some_and(|n| n == name) {
                     return std::fs::read_to_string(&path).ok();
                 }
                 if path.is_dir() {
