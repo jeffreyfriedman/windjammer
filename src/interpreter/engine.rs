@@ -36,6 +36,9 @@ pub struct FuncDef {
     /// Per-parameter (self excluded): does the body mutate it? Computed lazily.
     pub mutated: OnceCell<Rc<Vec<bool>>>,
     pub self_mutated: OnceCell<bool>,
+    /// A trait's default method instantiated for an implementor: the trait's key. Inside it, `self.m()` for a method `m`
+    /// the trait declares is that trait's `m`, as in Rust (`Self: Trait`), not another trait's `m` of the same name.
+    pub bound_trait: Option<Rc<str>>,
 }
 
 pub struct StructDef {
@@ -111,6 +114,8 @@ pub struct Scope {
     pub defers: Vec<&'static Statement<'static>>,
     /// Generic parameters of the running function and what they were bound to (`None` = not inferable).
     pub tparams: Vec<(Rc<str>, Option<Type>)>,
+    /// `FuncDef::bound_trait` of the running function (a closure keeps its creator's).
+    pub bound_trait: Option<Rc<str>>,
 }
 
 impl Scope {
@@ -123,6 +128,7 @@ impl Scope {
             ret_ty: None,
             defers: Vec::new(),
             tparams: Vec::new(),
+            bound_trait: None,
         }
     }
 }
@@ -152,7 +158,6 @@ pub(crate) struct PendingTraitImpl {
     pub methods: Vec<(String, Rc<FuncDef>)>,
 }
 
-
 pub struct Interpreter {
     // SAFETY note for `retained`: it is declared last, so it is dropped after every field that holds `&'static` AST
     // references (fields drop in declaration order); see `retain_program`.
@@ -168,6 +173,13 @@ pub struct Interpreter {
     /// `impl Trait for T` blocks whose trait path is resolved once the module imports are bound (`settle_trait_impls`).
     pub(crate) pending_trait_impls: Vec<PendingTraitImpl>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
+    /// The module that declares each trait, by trait key (a trait is in scope in its own module).
+    pub(crate) trait_home: HashMap<String, usize>,
+    /// `(type, method)` -> the traits (keys) whose impl or default provides it, and the pairs two traits provide (E0034
+    /// when a call finds both traits in scope). `inherent_methods`: pairs an inherent `impl T` defines (it wins in Rust).
+    pub(crate) method_traits: HashMap<(String, String), Vec<String>>,
+    pub(crate) ambiguous_methods: HashSet<(String, String)>,
+    pub(crate) inherent_methods: HashSet<(String, String)>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct/enum names declared in several modules, and the key (`module::Name`) of each declaration (`type_keys.rs`).
@@ -371,6 +383,10 @@ impl Interpreter {
             declared_traits: HashSet::new(),
             pending_trait_impls: Vec::new(),
             methods: HashMap::new(),
+            trait_home: HashMap::new(),
+            method_traits: HashMap::new(),
+            ambiguous_methods: HashSet::new(),
+            inherent_methods: HashSet::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
             dup_types: Default::default(),

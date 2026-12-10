@@ -200,3 +200,179 @@ fn main() {
     );
     assert!(s.contains("1 2"), "{s}");
 }
+
+fn run_main_result(body: &str) -> (bool, String) {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}{body}"));
+    let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+    (o.status.success(), s)
+}
+
+#[test]
+fn a_default_method_calls_its_own_traits_method_when_a_type_implements_two_same_named_traits() {
+    let s = run_main(
+        r#"use a::Port as APort
+use b::Port as BPort
+struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    println("${APort::describe(t)} ${BPort::describe(t)}")
+}
+"#,
+    );
+    assert!(s.contains("101 202"), "{s}");
+}
+
+#[test]
+fn a_trait_path_call_on_a_type_that_does_not_implement_the_trait_is_an_error() {
+    let (ok, s) = run_main_result(
+        r#"use a::Port as APort
+use b::Port as BPort
+struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    println("${BPort::id(t)}")
+}
+"#,
+    );
+    assert!(!ok && (s.contains("E0277") || s.contains("WJ0017")) && s.contains("Port") && s.contains("T"), "{s}");
+}
+
+#[test]
+fn a_trait_path_call_does_not_fall_back_to_an_inherent_method_of_the_same_name() {
+    let (ok, s) = run_main_result(
+        r#"use a::Port as APort
+use b::Port as BPort
+struct T { n: int }
+impl T {
+    fn id(self) -> int { 7 }
+}
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    println("${BPort::id(t)}")
+}
+"#,
+    );
+    assert!(!ok && (s.contains("E0277") || s.contains("WJ0017")), "{s}");
+}
+
+const AMBIGUOUS: &str = r#"use a::Port as APort
+use b::Port as BPort
+struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+"#;
+
+#[test]
+fn a_method_two_traits_in_scope_provide_is_ambiguous_in_the_interpreter() {
+    let (ok, s) = run_main_result(&format!("{AMBIGUOUS}fn main() {{\n    let t = T {{ n: 0 }}\n    println(\"${{t.id()}}\")\n}}\n"));
+    assert!(!ok && s.contains("E0034"), "{s}");
+}
+
+#[test]
+fn a_method_only_one_trait_in_scope_provides_is_not_ambiguous() {
+    let s = run_main(
+        r#"struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+use a::Port
+fn main() {
+    let t = T { n: 0 }
+    println("${t.id()}")
+}
+"#,
+    );
+    assert!(s.contains('1'), "{s}");
+}
+
+#[test]
+fn a_trait_the_module_never_imported_is_not_a_trait_name_there() {
+    // two traits are named `Port`; main imports neither, so `Port` there is no trait (no display-name guess)
+    let (ok, s) = run_main_result(
+        r#"struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    println("${Port::id(t)}")
+}
+"#,
+    );
+    assert!(!ok, "{s}");
+}
+
+#[test]
+fn wj_check_reports_an_ambiguous_method_call() {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}{AMBIGUOUS}fn main() {{\n    let t = T {{ n: 0 }}\n    println(\"${{t.id()}}\")\n}}\n"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!o.status.success() && s.contains("E0034"), "{s}");
+}
+
+#[test]
+fn wj_check_accepts_a_method_call_one_trait_in_scope_provides() {
+    let d = TempDir::new().unwrap();
+    let body = format!(
+        "{TWO_PORTS}struct T {{ n: int }}\nmod m1 {{\n    use super::T\n    use super::a::Port\n    impl Port for T {{\n        fn id(self) -> int {{ 1 }}\n    }}\n}}\nmod m2 {{\n    use super::T\n    use super::b::Port\n    impl Port for T {{\n        fn id(self) -> int {{ 2 }}\n    }}\n}}\nuse a::Port\nfn main() {{\n    let t = T {{ n: 0 }}\n    println(\"${{t.id()}}\")\n}}\n"
+    );
+    write(d.path(), "main.wj", &body);
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(o.status.success(), "{s}");
+}

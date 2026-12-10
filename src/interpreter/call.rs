@@ -510,7 +510,7 @@ impl Interpreter {
                     if !args.is_empty() && (self.is_trait_name(self.scope.module, &trait_path) || self.builtins.has_type(ty)) {
                         let mut args = args;
                         let recv = deref_value(args.remove(0))?;
-                        if let Some(f) = self.trait_method(&recv, &trait_path, method) {
+                        if let Some(f) = self.trait_method(&recv, &trait_path, method)? {
                             return self.call_user_method(&f, recv, None, args);
                         }
                         return self.call_method_value(recv, method, args, None);
@@ -552,7 +552,10 @@ impl Interpreter {
             Ok(recv) => recv,
             Err(e) => return Some(Err(e)),
         };
-        let f = self.trait_method(&recv, &trait_path, method)?;
+        let f = match self.trait_method(&recv, &trait_path, method) {
+            Ok(f) => f?,
+            Err(e) => return Some(Err(e.into())),
+        };
         Some(self.eval_args(rest, Some(&f), true).and_then(|args| {
             self.prepare_arg_moves(&f, rest, 0);
             self.call_user_method(&f, recv, Some(place), args)
@@ -655,7 +658,7 @@ impl Interpreter {
 
     pub(crate) fn call_callable(&mut self, c: &Rc<Callable>, mut args: Vec<Value>) -> R {
         match &**c {
-            Callable::Closure { params, body, env, module, self_ty, tparams } => {
+            Callable::Closure { params, body, env, module, self_ty, tparams, bound_trait } => {
                 if let Some(r) = self.call_compiled_closure(c, &mut args) {
                     return r;
                 }
@@ -664,6 +667,7 @@ impl Interpreter {
                 scope.vars = env.clone();
                 scope.self_ty = self_ty.clone();
                 scope.tparams = tparams.clone();
+                scope.bound_trait = bound_trait.clone();
                 scope.ret_ty = None;
                 let nenv = scope.vars.len();
                 let saved = std::mem::replace(&mut self.scope, scope);
@@ -876,6 +880,7 @@ impl Interpreter {
         let mut scope = Scope::new(f.module);
         scope.vars = self.vec_pool.pop().unwrap_or_default();
         scope.self_ty = f.self_ty.clone();
+        scope.bound_trait = f.bound_trait.clone();
         scope.ret_ty = f.ret;
         if !f.type_params.is_empty() {
             let exp = match (f.ret, &expected) {
@@ -1049,7 +1054,7 @@ impl Interpreter {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
-        let user = self.find_user_method(&recv, method);
+        let user = self.resolve_method(&recv, method)?;
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
@@ -1124,7 +1129,7 @@ impl Interpreter {
     /// Call a method on an already-evaluated receiver (no place available).
     pub(crate) fn call_method_value(&mut self, recv: Value, method: &str, args: Vec<Value>, place: Option<Place>) -> R {
         let recv = deref_value(recv)?;
-        if let Some(f) = self.find_user_method(&recv, method) {
+        if let Some(f) = self.resolve_method(&recv, method)? {
             return self.call_user_method(&f, recv, place, args);
         }
         self.call_builtin_method(recv, place, method, args)
