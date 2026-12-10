@@ -110,7 +110,7 @@ impl MemReport {
 
     /// Inside a per-file loop: report after file `done` (1-based) of `total` every [`PROGRESS_EVERY`] files.
     pub fn progress(&self, label: &str, done: usize, total: usize) {
-        if self.enabled() && (done == 1 || done == total || done % PROGRESS_EVERY == 0) {
+        if self.enabled() && (done == 1 || done == total || done.is_multiple_of(PROGRESS_EVERY)) {
             self.phase(&format!("{label} {done}/{total}"));
         }
     }

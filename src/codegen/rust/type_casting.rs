@@ -493,8 +493,8 @@ pub fn coerce_arg_str_for_usize_formal(
     // Only rewrite when `strip_embedded_usize_literal_suffixes` actually removes a
     // numeric `N_usize` suffix. Bare locals whose *names* end in `_usize`
     // (`sparse_idx_usize`) must fall through — they are not literal suffixes.
-    if !arg_str.contains(" as usize") && facts.ends_with(BaseType::Usize) {
-        if !matches!(
+    if !arg_str.contains(" as usize") && facts.ends_with(BaseType::Usize)
+        && !matches!(
             arg,
             Expression::Literal {
                 value: Literal::Int(_),
@@ -508,7 +508,6 @@ pub fn coerce_arg_str_for_usize_formal(
                 return;
             }
         }
-    }
     if arg_already_usize {
         return;
     }
@@ -738,7 +737,7 @@ mod tests {
     fn coerce_usize_formal_wraps_mixed_i64_plus_usize_literal() {
         use crate::parser::{Expression, Literal, Type};
         // Approximate Binary `i + j + 1` lowered as `i + j + 1_usize`.
-        let arg = Expression::Literal {
+        let _arg = Expression::Literal {
             value: Literal::Int(1),
             location: Default::default(),
         };
