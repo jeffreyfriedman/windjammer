@@ -47,10 +47,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Expression::FieldAccess { .. } = &**object {
                     return self.should_borrow_for_iteration(object);
                 }
-                if matches!(&**object, Expression::Index { .. }) {
-                    return true;
-                }
-                false
+                matches!(&**object, Expression::Index { .. })
             }
             Expression::Identifier { name, .. } => {
                 // `for_loop_borrow_needed` marks reuse after/in the loop, but demoted
