@@ -1180,6 +1180,7 @@ impl<'ast> CodeGenerator<'ast> {
         {
             let prev_index_ctx = self.in_index_context;
             let prev_index_assign_int = self.assignment_int_target_type.clone();
+            let prev_value_targets = self.take_value_targets_for_index_position();
             self.in_index_context = true;
             // Slice bounds are usize, same as `a[i + 1]`. An ambient i32 slot must
             // not suffix the end literal (`section[i..i + 1_i32]`).
@@ -1199,6 +1200,7 @@ impl<'ast> CodeGenerator<'ast> {
             let mut end_str = self.generate_expression(end);
             self.in_index_context = prev_index_ctx;
             self.assignment_int_target_type = prev_index_assign_int;
+            self.restore_value_targets(prev_value_targets);
             self.maybe_cast_index_to_usize(&mut start_str, start);
             self.maybe_cast_index_to_usize(&mut end_str, end);
             let range_op = if *inclusive { "..=" } else { ".." };
@@ -1215,6 +1217,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         let prev_index_ctx = self.in_index_context;
         let prev_index_assign_int = self.assignment_int_target_type.clone();
+        let prev_value_targets = self.take_value_targets_for_index_position();
         self.in_index_context = true;
         if matches!(
             index,
@@ -1236,6 +1239,7 @@ impl<'ast> CodeGenerator<'ast> {
         let mut idx_str = crate::codegen::rust::solver_widths::bare_index_conversion(index_text);
         self.in_index_context = prev_index_ctx;
         self.assignment_int_target_type = prev_index_assign_int;
+        self.restore_value_targets(prev_value_targets);
 
         // Match/if-let on `.as_ref()` binds `&usize` etc.; array indexing needs owned index.
         if let Some(ty) = self.infer_expression_type(index) {
@@ -1453,5 +1457,17 @@ impl<'ast> CodeGenerator<'ast> {
         } else {
             expr_str
         }
+    }
+
+    /// An index (or slice bound) is a position, never the element's value: the value targets of the
+    /// enclosing expression (`data.push(av[k])` expects an `f64` element) must not type the
+    /// position's operands (`av[(i * cols + j) as usize]` keeps `i`, `cols`, `j` as `i64`).
+    fn take_value_targets_for_index_position(&mut self) -> (Option<Type>, Option<Type>) {
+        (self.assignment_float_target_type.take(), self.call_arg_expected_type.take())
+    }
+
+    fn restore_value_targets(&mut self, saved: (Option<Type>, Option<Type>)) {
+        self.assignment_float_target_type = saved.0;
+        self.call_arg_expected_type = saved.1;
     }
 }
