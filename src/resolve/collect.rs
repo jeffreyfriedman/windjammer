@@ -71,6 +71,10 @@ pub struct Collected<'a> {
     /// The program's own library name (`[lib] name` of its `wj.toml`, else the package name with `-` written `_`):
     /// a path that starts with it names the program root, as in the compiled test crate.
     pub own_name: Option<String>,
+    /// The program is one script (not a crate root file) mounted as the root module: `super::x` from the root names the
+    /// root again, because the script's directory is its module and the files beside it are `super::`'s siblings (a test
+    /// file `src/c/foo_test.wj` with `use super::foo::Foo`). The interpreter's own binder is lenient the same way.
+    pub script_root: bool,
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
 }
@@ -92,6 +96,7 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
         own_name: None,
+        script_root: false,
         explicit_only: std::cell::Cell::new(false),
     };
     for f in files {

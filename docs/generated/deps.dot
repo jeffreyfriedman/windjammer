@@ -362,7 +362,7 @@ digraph deps {
   "interpreter" -> "intrinsics" [label="3",color=red,fontcolor=red];
   "interpreter" -> "ir" [label="49"];
   "interpreter" -> "lexer" [label="3"];
-  "interpreter" -> "module_system" [label="14"];
+  "interpreter" -> "module_system" [label="15"];
   "interpreter" -> "package" [label="4"];
   "interpreter" -> "parser" [label="161"];
   "interpreter" -> "resolve" [label="14"];
