@@ -41,6 +41,16 @@ pub(super) fn entry_gated(it: &mut Interpreter, path: &str, op: crate::ir::effec
     })
 }
 
+/// `fs::sync`: flush a file's or directory's data and metadata to the device (fsync), as the compiled runtime does.
+/// Windows opens no directory as a file, so a directory is a no-op there; a file needs write access to be flushed there.
+fn sync_path(p: &std::path::Path) -> std::io::Result<()> {
+    if cfg!(windows) && p.is_dir() {
+        return Ok(());
+    }
+    let f = if cfg!(windows) { std::fs::OpenOptions::new().write(true).open(p)? } else { std::fs::File::open(p)? };
+    f.sync_all()
+}
+
 fn unit_res(r: std::io::Result<()>) -> R {
     Ok(match r {
         Ok(()) => Value::ok(Value::Unit),
@@ -221,6 +231,13 @@ fn register_fs(r: &mut Registry) {
         let r = write_gated(it, path.as_str(), &data, false)?;
         unit_res(r)
     });
+    r.func("fs::append_bytes", |it, a| {
+        let data = bytes_of(it, arg(&a, 1, "append_bytes")?)?;
+        let path = arg_str(&a, 0, "append_bytes")?;
+        let r = write_gated(it, path.as_str(), &data, true)?;
+        unit_res(r)
+    });
+    r.func("fs::sync", |_, a| unit_res(sync_path(Path::new(arg_str(&a, 0, "sync")?.as_str()))));
     r.func("fs::copy", |it, a| {
         use crate::interpreter::caps::WriteOpen;
         let (from, to) = (arg_str(&a, 0, "copy")?, arg_str(&a, 1, "copy")?);

@@ -7567,6 +7567,17 @@
   {
     "kind": "stdlib",
     "module": "std::fs",
+    "name": "append_bytes",
+    "signature": "fn append_bytes(path: string, contents: Vec<u8>) -> Result<(), string>",
+    "source": "std/fs.wj",
+    "summary": "/ Append bytes to a file, creating it when missing",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
+    "module": "std::fs",
     "name": "canonicalize",
     "signature": "fn canonicalize(path: string) -> Result<string, string>",
     "source": "std/fs.wj",
@@ -7824,6 +7835,17 @@
     "signature": "fn set_current_dir(path: string) -> Result<(), string>",
     "source": "std/fs.wj",
     "summary": "Set current working directory",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
+    "module": "std::fs",
+    "name": "sync",
+    "signature": "fn sync(path: string) -> Result<(), string>",
+    "source": "std/fs.wj",
+    "summary": "/ Flush a file's or directory's contents to the storage device (fsync); a directory is a no-op on Windows",
     "tags": [
       "fn"
     ]
