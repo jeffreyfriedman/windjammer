@@ -59,7 +59,7 @@ impl Lines {
 
     pub fn start(&mut self, s: &'static Statement<'static>) -> Option<Pos> {
         let leaf = head(s).map(leftmost);
-        let Some(loc) = leaf.and_then(expr_loc).or_else(|| stmt_loc(s)) else { return None };
+        let loc = leaf.and_then(expr_loc).or_else(|| stmt_loc(s))?;
         let mut pos = Pos { loc, line: loc.line, column: loc.display_column() };
         if matches!(leaf, Some(Expression::Identifier { .. })) {
             let src = self.source(&loc.file);

@@ -27,7 +27,7 @@ fn lint_source(source: &str) -> Vec<String> {
     let parser = Box::leak(Box::new(Parser::new(tokens)));
     let program = Box::leak(Box::new(parser.parse().unwrap()));
     let mut linter = RustLeakageLinter::new("test.wj");
-    linter.lint_program(&program);
+    linter.lint_program(program);
     linter
         .diagnostics()
         .iter()

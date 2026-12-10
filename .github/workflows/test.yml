@@ -54,6 +54,9 @@ jobs:
             -W clippy::complexity \
             -W clippy::perf
 
+      - name: Clippy ratchet (counts may only go down)
+        run: scripts/ci/clippy-ratchet.sh
+
   orphan-tests:
     name: Orphan Test Files
     runs-on: ubuntu-latest

@@ -8,7 +8,7 @@
 //! - Index operations
 //! - Field access
 
-use crate::parser::{Expression, Literal, Statement, Type};
+use crate::parser::{Expression, Literal, Type};
 
 use super::{ast_utilities, float_type_utilities, string_utilities, CodeGenerator};
 
@@ -950,11 +950,10 @@ impl<'ast> CodeGenerator<'ast> {
                             if let Some(field_type) = field_types.get(field_name) {
                                 let field_is_string = matches!(field_type, Type::String)
                                     || matches!(field_type, Type::Custom(ref n) if n == "string" || n == "String");
-                                if field_is_string && !expr_str.ends_with(".clone()") {
-                                    if !expr_str.ends_with(".to_string()") {
+                                if field_is_string && !expr_str.ends_with(".clone()")
+                                    && !expr_str.ends_with(".to_string()") {
                                         expr_str = format!("{}.clone()", expr_str);
                                     }
-                                }
                                 let field_is_vec = matches!(field_type, Type::Vec(_))
                                     || matches!(
                                         field_type,
@@ -1065,12 +1064,10 @@ impl<'ast> CodeGenerator<'ast> {
                             if needs_reuse_clone
                                 && !expr_str.ends_with(".clone()")
                                 && !expr_str.ends_with(".to_string()")
-                            {
-                                if !field_is_copy && !self.ident_skips_auto_clone_as_copy(id, expr)
+                                && !field_is_copy && !self.ident_skips_auto_clone_as_copy(id, expr)
                                 {
                                     expr_str = format!("{}.clone()", expr_str);
                                 }
-                            }
                         }
                     }
                 }

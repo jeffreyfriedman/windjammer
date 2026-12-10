@@ -178,11 +178,11 @@ impl<'ast> Analyzer<'ast> {
                 )
             }),
             Statement::Match { arms, .. } => arms.iter().all(|arm| {
-                if !Self::expr_is_field_move_from_param(param_name, &arm.body) {
+                if !Self::expr_is_field_move_from_param(param_name, arm.body) {
                     return true;
                 }
                 if self
-                    .infer_projected_field_type(param_name, param_type, &arm.body)
+                    .infer_projected_field_type(param_name, param_type, arm.body)
                     .is_some_and(|ty| {
                         Self::is_windjammer_text_param_type(&ty) || self.is_copy_type(&ty)
                     })

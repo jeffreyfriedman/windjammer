@@ -7,7 +7,7 @@
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::process::Command;
 use std::time::{Duration, Instant};
 

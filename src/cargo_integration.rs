@@ -8,7 +8,7 @@
 
 use anyhow::Result;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::cargo_toml::{find_windjammer_runtime_path_with, path_to_toml_string};
 use crate::{error_mapper, source_map, CompilationTarget};
@@ -143,7 +143,7 @@ pub fn create_cargo_toml_with_deps(
     source_dir: &Path,
     config: &crate::compiler_config::CompilerConfig,
 ) -> Result<()> {
-    use std::env;
+    
     use std::fs;
 
     // THE WINDJAMMER WAY: Copy FFI dependencies from source project's Cargo.toml

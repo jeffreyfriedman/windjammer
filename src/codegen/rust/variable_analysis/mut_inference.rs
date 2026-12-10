@@ -411,7 +411,7 @@ impl<'ast> CodeGenerator<'ast> {
             if mut_borrow_via_ownership || mut_borrow_via_type {
                 // Emitted owned formals take the value by move/clone — caller binding stays immutable.
                 if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                    &sig,
+                    sig,
                     sig_param_idx,
                 ) {
                     continue;

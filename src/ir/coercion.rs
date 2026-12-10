@@ -416,15 +416,14 @@ pub fn enforce_ownership_contract_on_coerced_arg_with_force_owned(
                     *coerced = owned_coercion_for_str_subslice(base, is_string_base(&expected.base));
                 }
             }
-            CoercionKind::Clone => {
+            CoercionKind::Clone
                 if !coerced.ends_with(".clone()")
                     && !coerced.ends_with(".to_string()")
                     && !coerced.ends_with(".to_owned()")
-                {
+                => {
                     let base = strip_rust_ref_expr(coerced);
                     *coerced = owned_coercion_for_str_subslice(base, is_string_base(&expected.base));
                 }
-            }
             _ => {}
         }
     }

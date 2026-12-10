@@ -1073,7 +1073,7 @@ impl FpsCamera {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let update = analyzed
             .iter()
             .find(|f| f.decl.name == "update")
@@ -1205,7 +1205,7 @@ impl Merchant {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let inv = analyzed
             .iter()
             .find(|f| {
@@ -1244,7 +1244,7 @@ impl ItemStack {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let new_fn = analyzed.iter().find(|f| f.decl.name == "new").expect("new");
         let mode = new_fn
             .inferred_ownership
@@ -1286,7 +1286,7 @@ pub fn create_kill(enemy_type: string, count: i32) -> Objective {
         let (_, first_registry, _) = analyzer
             .analyze_program_with_global_signatures(&program, &Default::default())
             .expect("pass1");
-        let mut global = first_registry;
+        let global = first_registry;
         let copy: std::collections::HashSet<String> =
             analyzer.get_copy_structs().into_iter().collect();
         let mut analyzer2 = Analyzer::new_with_copy_structs(copy);

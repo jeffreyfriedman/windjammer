@@ -242,8 +242,8 @@ impl<'e> Lowerer<'e> {
     /// Does an owned use of a place of this type require a defensive copy?
     pub fn needs_copy(&self, ty: &Ty) -> bool {
         match self.resolve(ty) {
-            Ty::Unknown | Ty::Var(_) => return true,
-            ref t => return self.needs_copy_resolved(t),
+            Ty::Unknown | Ty::Var(_) => true,
+            ref t => self.needs_copy_resolved(t),
         }
     }
 

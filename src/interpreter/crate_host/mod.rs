@@ -237,7 +237,7 @@ impl Interpreter {
     fn crate_call_live(&mut self, host: &CrateHost, sig: &CrateFnSig, args: &[Value]) -> R {
         let path = sig.path();
         let mut req = Vec::new();
-        wire::encode(&Value::str(path.clone()), &WireTy::Str, &mut req).map_err(|m| semantic(m))?;
+        wire::encode(&Value::str(path.clone()), &WireTy::Str, &mut req).map_err(semantic)?;
         for (a, (name, _, t)) in args.iter().zip(&sig.params) {
             wire::encode(a, t, &mut req).map_err(|m| semantic(format!("`{path}`: argument `{name}`: {m}")))?;
         }

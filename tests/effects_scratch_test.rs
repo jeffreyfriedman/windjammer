@@ -37,9 +37,7 @@ fn the_scratch_dir_is_private_to_the_run_and_removed_afterwards() {
     let marker = d.path().join("where.txt");
     fs::write(
         &f,
-        format!(
-            "use std::fs\nuse std::env\n#[test]\nfn record() {{\n    fs::write(\"where.txt\", env::temp_dir()).unwrap()\n}}\n"
-        )
+        "use std::fs\nuse std::env\n#[test]\nfn record() {\n    fs::write(\"where.txt\", env::temp_dir()).unwrap()\n}\n".to_string()
         .replace("#[test]", "@test"),
     )
     .unwrap();
