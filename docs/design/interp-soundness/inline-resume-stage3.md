@@ -102,7 +102,7 @@ there would lose the callee's write (inline-exit.md condition 2), so C2 does not
 | C3 | scalar places aliased, copy-in/copy-out removed, the C2 exclusion lifted | `step_inline_place_poison.wj` flips to parity and its expected-error entry in `corpus_parity` is deleted; `inlplacenone`, `inlplacetwice`; retire `inlnocopyout`, `inlparamalias`; the `mutscalar` probe bar |
 | C4 | remove `dirty`, `note_commit`, `poison_if` | retire `inldirty`; update `STEP_MUTANTS` in `tests/interpreter_jit_inline_step_test.rs` (about line 415); rewrite `inline-step.md` sections 2 and 4 |
 
-C1 check, run on `0cebb3a70` against the C0 head `8bbb5f0ab` (release builds of both): the 389 programs of the interpreter corpus, each at default and eager hotness with `WJ_JIT_INLINE_STEP` off and on, 1556 runs, exit code, stdout and stderr equal byte for byte in every one (0 differences).
+C1 check (opt-in, any C-step: `wj run --allow process --allow 'fs.read=**' bench/interp/probes/corpus.wj -- <parent wj> <new wj>` from the repository root; the binaries are arguments, none is in the repo), run on `0cebb3a70` against the C0 head `8bbb5f0ab` (release builds of both): the 389 programs of the interpreter corpus, each at default and eager hotness with `WJ_JIT_INLINE_STEP` off and on, 1556 runs, exit code, stdout and stderr equal byte for byte in every one (0 differences).
 
 ## 3. What must stay bit-exact
 
