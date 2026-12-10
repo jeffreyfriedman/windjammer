@@ -144,7 +144,7 @@ reports extra overhead on synchronous calls from async bookkeeping); we measure 
 |---|---|
 | Native | An in-process adapter implements the `logic` and `frame` worlds on the interpreter directly (no component, no process per call: today's interpreted logic adapter spawns a process per call and is a parity tool only). |
 | Web | The playground wasm ([crates/windjammer-playground](../../crates/windjammer-playground/)) already runs a program from source with no imports and its own fuel and output limits (ADR-0034). It gains exported `logic`/`frame` entry points so the same `.wj` source runs as a script in the page. |
-| Hot reload | The frame boundary is the natural safe point of ADR-0024: between two `step` calls nothing is on the stack. Body-only edits swap in place; a changed type restarts the script from `snapshot()` text. Compiled guests in any language get the same behaviour by reinstantiating and calling `restore(snapshot)`. |
+| Hot reload | The frame boundary is the natural safe point of ADR-0024: between two `step` calls nothing is on the stack. Body-only edits swap in place; a changed type restarts the script from `snapshot()` text. Compiled guests in any language get the same behavior by reinstantiating and calling `restore(snapshot)`. |
 | Same semantics as compiled | The gate is the golden replay: interpreted, compiled-to-component and native static runs produce identical bytes (ADR-0038 parity ladder; the logic contract's own rule). |
 | Why it matters | Edit a gameplay script and see it change in the running game, natively and in the browser, with no build step; ship the compiled component when the script settles. |
 

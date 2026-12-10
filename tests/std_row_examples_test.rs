@@ -38,6 +38,8 @@ struct Case {
 /// diagnostic for these is WJ0195 (stage 7); until then the emitter's refusal, carrying the row's reason, is the check.
 const UNSUPPORTED: &[(&str, &str)] = &[
     ("Char::is_digit", "go"),
+    ("Enumerable::to_f32s", "go"),
+    ("Enumerable::to_f32s", "js"),
     ("Integer::checked_neg", "go"),
     ("Integer::checked_neg", "js"),
     ("Integer::checked_pow", "go"),
@@ -148,7 +150,7 @@ fn build(dir: &Path, target: Option<&str>, out: &Path) -> Result<(), String> {
 }
 
 /// What each backend runs: the rows its lowering supports (the interpreter and Rust run them all).
-fn rows_for<'a>(rows: &'a [Case], target: Option<Target>) -> Vec<&'a Case> {
+fn rows_for(rows: &[Case], target: Option<Target>) -> Vec<&Case> {
     rows.iter().filter(|c| !target.is_some_and(|t| c.unsupported.iter().any(|(u, _)| *u == t))).collect()
 }
 

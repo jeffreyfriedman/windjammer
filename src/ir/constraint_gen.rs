@@ -154,9 +154,9 @@ struct AstConstraintWalker<'a, 'ast> {
     /// The declared type a `match` value has when its arms agree on one (by the scrutinee's node).
     match_static_types: HashMap<usize, Type>,
     core_surface: Option<&'a crate::typing::core_surface::CoreSurface>,
-    /// Negated integer literals and loop bindings whose element type is not modelled.
+    /// Negated integer literals and loop bindings whose element type is not modeled.
     numeric_unmodelled: numeric::Unmodelled,
-    /// Call results whose structure the typed core surface fixed (their element relation is modelled).
+    /// Call results whose structure the typed core surface fixed (their element relation is modeled).
     surface_typed: std::collections::HashSet<ConstraintVar>,
     /// Parameter types a typed std method gives a closure argument, keyed by (closure node, parameter index).
     closure_param_types: HashMap<(usize, usize), Type>,
@@ -1077,7 +1077,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     {
                         self.emit_call_site_constraints_declared(&sig, &arg_vars, arguments, expected_type.as_ref());
                         self.emit_call_result_type_constraints(result, Some(&sig), None, None);
-                    } else if !self.call_is_modelled(&callee_name) {
+                    } else if !self.call_is_modeled(&callee_name) {
                         self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain([result]));
                     }
 
@@ -1579,7 +1579,7 @@ mod tests {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, _, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _, _) = analyzer.analyze_program(program).expect("analyze");
         analyzed
     }
 
@@ -1788,7 +1788,7 @@ pub fn bump(mut c: Counter) {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let bump = analyzed.iter().find(|f| f.decl.name == "bump").unwrap();
         let fc = generate_constraints(bump, Some(&registry));
 
@@ -1900,7 +1900,7 @@ pub fn post_journal_entry(deps: AppDeps, tenant_slug: string, draft: string) -> 
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let post = analyzed
             .iter()
             .find(|f| f.decl.name == "post_journal_entry")
@@ -1951,7 +1951,7 @@ pub fn stamp(deps: AppDeps, line: string) {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let stamp = analyzed.iter().find(|f| f.decl.name == "stamp").unwrap();
         let fc = generate_constraints_with_fields(
             stamp,

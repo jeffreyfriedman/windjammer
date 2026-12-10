@@ -1,6 +1,6 @@
 // Debug Depth Shader - Linear depth visualization
 //
-// Reads GBuffer depth, outputs grayscale (white=near, black=far)
+// Reads GBuffer depth, outputs greyscale (white=near, black=far)
 // Workgroup: 8x8 threads (64 total)
 
 struct GBufferPixel {
@@ -24,8 +24,8 @@ struct DepthParams {
 @group(0) @binding(2) var<uniform> params: DepthParams;
 @group(0) @binding(3) var<uniform> screen_size: vec2<u32>;
 
-// Linear depth -> grayscale (0=near/white, 1=far/black)
-fn depth_to_grayscale(depth: f32, near: f32, far: f32) -> f32 {
+// Linear depth -> greyscale (0=near/white, 1=far/black)
+fn depth_to_greyscale(depth: f32, near: f32, far: f32) -> f32 {
     let t = (depth - near) / (far - near);
     return 1.0 - clamp(t, 0.0, 1.0);
 }
@@ -38,6 +38,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let pixel_idx = id.y * width + id.x;
     let depth = gbuffer[pixel_idx].depth;
-    let gray = depth_to_grayscale(depth, params.near, params.far);
-    color_output[pixel_idx] = vec4<f32>(gray, gray, gray, 1.0);
+    let grey = depth_to_greyscale(depth, params.near, params.far);
+    color_output[pixel_idx] = vec4<f32>(grey, grey, grey, 1.0);
 }

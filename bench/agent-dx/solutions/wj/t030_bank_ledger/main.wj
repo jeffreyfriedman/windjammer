@@ -50,7 +50,7 @@ impl Bank {
         self.balance_of(from.clone())?
         self.balance_of(to.clone())?
         if from == to { return Err(BankError::SameAccount) }
-        // mutate directly: `self.change(..)?` here is not recognised as mutating, so `transfer` would be emitted as `&self`
+        // mutate directly: `self.change(..)?` here is not recognized as mutating, so `transfer` would be emitted as `&self`
         let fb = self.balance_of(from.clone())?
         let tb = self.balance_of(to.clone())?
         if fb < amount { return Err(BankError::Insufficient) }

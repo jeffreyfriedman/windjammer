@@ -9,8 +9,10 @@ use crate::config::{DependencySpec, WjConfig};
 
 use super::options::TestRunOptions;
 
-/// Project root for a test path: the nearest ancestor holding `wj.toml` / `windjammer.toml`,
-/// else the path itself (its parent for a file). Absolute and independent of the cwd.
+/// Project root for a test path: the nearest ancestor holding `wj.toml` / `windjammer.toml`.
+/// Without a manifest, a test directory beside a Windjammer library entry (`src/mod.wj` or
+/// `src/lib.wj`) belongs to that library, so its parent is the root; otherwise the path itself
+/// (its parent for a file). Absolute and independent of the cwd.
 pub fn find_project_root(test_path: &Path) -> std::io::Result<PathBuf> {
     let abs = test_path.canonicalize()?;
     let start = if abs.is_dir() {
@@ -21,7 +23,20 @@ pub fn find_project_root(test_path: &Path) -> std::io::Result<PathBuf> {
     let found = start.ancestors().find(|d| {
         d.join("wj.toml").is_file() || d.join("windjammer.toml").is_file()
     });
-    Ok(found.map(Path::to_path_buf).unwrap_or(start))
+    if let Some(root) = found {
+        return Ok(root.to_path_buf());
+    }
+    // Only the path itself and its parent are candidates: walking further up would adopt an
+    // unrelated directory (a home folder with a `src/`) as the project.
+    let layout_root = [Some(start.as_path()), start.parent()]
+        .into_iter()
+        .flatten()
+        .find(|d| {
+            ["mod.wj", "lib.wj"]
+                .iter()
+                .any(|entry| d.join("src").join(entry).is_file())
+        });
+    Ok(layout_root.map(Path::to_path_buf).unwrap_or(start))
 }
 
 /// Apply dogfood-friendly defaults when the user did not set explicit flags.
@@ -257,6 +272,27 @@ path = "build/lib.rs"
         assert_eq!(find_project_root(&root.join("proj/src")).unwrap(), root.join("proj"));
         fs::create_dir_all(root.join("loose/tests")).unwrap();
         assert_eq!(find_project_root(&root.join("loose/tests")).unwrap(), root.join("loose/tests"));
+    }
+
+    #[test]
+    fn tests_beside_a_windjammer_src_without_a_manifest_use_the_parent_as_root() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("lib/src")).unwrap();
+        fs::create_dir_all(root.join("lib/tests")).unwrap();
+        fs::write(root.join("lib/src/mod.wj"), "pub mod domain\n").unwrap();
+        fs::write(root.join("lib/tests/a_test.wj"), "").unwrap();
+        assert_eq!(find_project_root(&root.join("lib/tests")).unwrap(), root.join("lib"));
+        assert_eq!(find_project_root(&root.join("lib/tests/a_test.wj")).unwrap(), root.join("lib"));
+        // A Rust crate's `src/` (even one carrying a stray `.wj`) does not claim the tests.
+        fs::create_dir_all(root.join("rs/src/prelude")).unwrap();
+        fs::create_dir_all(root.join("rs/tests")).unwrap();
+        fs::write(root.join("rs/src/lib.rs"), "").unwrap();
+        fs::write(root.join("rs/src/prelude/arena.wj"), "").unwrap();
+        assert_eq!(find_project_root(&root.join("rs/tests")).unwrap(), root.join("rs/tests"));
+        // Two levels up is never adopted.
+        fs::create_dir_all(root.join("lib/tests/deep")).unwrap();
+        assert_eq!(find_project_root(&root.join("lib/tests/deep")).unwrap(), root.join("lib/tests/deep"));
     }
 
     #[test]

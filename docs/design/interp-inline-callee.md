@@ -178,7 +178,7 @@ caller spills.
 Every exit in the table is taken **before its statement has any effect**. That is the existing lowering invariant:
 checks precede stores, and a helper that fails has stored nothing. So the callee statement re-runs from its start.
 
-### 2.5 The materialiser (`osr::finish_inlined`, Rust, after `execute` returns)
+### 2.5 The materializer (`osr::finish_inlined`, Rust, after `execute` returns)
 
 These steps run in this order. Each one is the closure engine's own code, or a write the fnunit exit path already
 does.
@@ -228,7 +228,7 @@ with the same arguments (fnunit2's path):
 1. Between entry and an exit, a function unit writes **nothing** into its own frame slots. It holds every local in
    registers, and only exits and closure-run statements write slots. A leaf callee has no closure-run statement. So
    at its exit the eager frame is: the `fill_frame` arguments, the prologue cells, and `Unit` in every other slot.
-   The materialised frame is built the same way (steps 3-5).
+   The materialized frame is built the same way (steps 3-5).
 2. The exit writes the same spills with the same `Reg` kinds and the same `fresh` flags (step 6 = `execute`'s
    write-back with the callee `reg`).
 3. Heap effects up to the exit are the same stores through the same views into the same storage. A callee handle
@@ -305,14 +305,14 @@ closure engine's argument clone would have mattered.
 ## 5. Interactions
 
 - **Function unit (fnunit).** An inlined callee that has loops no longer enters its own function unit on this path.
-  Its other call sites keep it. The materialiser does not enter the callee's unit: `level` runs closure code, and an
+  Its other call sites keep it. The materializer does not enter the callee's unit: `level` runs closure code, and an
   inner loop of the callee may OSR into its own loop unit, as after any fnunit exit.
 - **Hoist (L1).** The analysis pass lowers inlined bodies inline, so `safe` already covers them (hoist.md 1.4:
   "including nested loops and inlined calls"). `defs(L)` must compare `(frame, slot)`, because a callee slot number
   can equal a caller index variable's slot. Without the frame tag the error is conservative (fewer hoists), but
   mutant `inlslotns` checks it both ways. With L1 and L3 together, the step loop and the inlined `advance` loops form
   one view-stable nest, so `rows::fill` runs once per run. That is the v1 measurement.
-- **pushlen.** No helper boundary is added, and every materialisation runs after `execute`'s flush. `pushscan`
+- **pushlen.** No helper boundary is added, and every materialization runs after `execute`'s flush. `pushscan`
   classifies per loop on the AST, and an inlined call statement in a loop body is not a push statement, so the loop
   is conservatively not push-only. A push-only loop *inside* the callee is keyed by the caller slot through the
   aliased handle. The trial lowering must produce the same push eligibility as the real one, which a debug assert
@@ -323,14 +323,14 @@ closure engine's argument clone would have mattered.
   units are ever allowed under `--hot`, the unit entry must check `Rc::ptr_eq(site.f, module's current f)` for every
   inlined site. A debug assert `it.hot.is_none()` in `finish_inlined` pins today's rule.
 - **Tasks and the baton.** A switch happens only inside builtins, which run through closure code. A leaf inlined
-  body has none. The materialiser's `level` may switch, but by then the frame is real and the `Ctx` is gone, as
+  body has none. The materializer's `level` may switch, but by then the frame is real and the `Ctx` is gone, as
   after any exit.
 - **Recursion limits.** The callee's `depth_check` is elided on the normal path (2.7). On the deopt path it runs for
   real in `enter_compiled`, with the same message ("stack overflow: recursion too deep for the interpreter stack",
   call.rs:707). It cannot fire there by the same bound, and a debug assert checks that.
 - **Closure-run statements inside the callee.** v1 refuses the inline (rule 1). S7 may allow them in cold branches
   as an unconditional exit at that statement boundary. That needs the same deopt map and a planned-exit budget.
-- **Typed returns.** In S4 the materialiser needs the tail value. `level` discards statement values
+- **Typed returns.** In S4 the materializer needs the tail value. `level` discards statement values
   (`statements`, jit/osr.rs:577-583), so `level_body` must return the last expression statement's value when the
   outermost level runs it, as `seq` does (compile.rs:491-502). `Body::I` callees also need their `Step::Guard`s
   registered: guards are not `record_stmt`ed (compile.rs:455-456), so `level` cannot resume at one. They also need
@@ -411,7 +411,7 @@ forms block.
 
 The source for the nbody rows is pc-results `findings/interp-nbody-e0-post-l1.md` section 4. The handoff is not
 cheaper to build than L3's first three stages, and it reaches about a quarter of L3's saving. Build it only if S3's
-deopt gates cannot be closed. 2a's frame half is not needed by this design: the materialiser calls
+deopt gates cannot be closed. 2a's frame half is not needed by this design: the materializer calls
 `enter_compiled`/`leave_compiled` directly. Only the step 2.0 `Rc<Site>`/`CallReg` refactor is shared.
 
 ## 8. The staged ladder
@@ -427,15 +427,15 @@ Gates common to every stage:
 
 | Stage | Scope | New programs (`tests/engine_parity/`) | Mutants | Counters | Expected Ir | Stop here if |
 |---|---|---|---|---|---|---|
-| **S0** | step 2.0 refactor (`Rc<Site>`, `CallReg`, `expr_names` descends into call arguments); trial lowering and eligibility verdicts printed by `WJ_JIT_DEBUG`; `frame` field on `Var`/`Spill`; no behaviour change | none (corpus parity unchanged) | none | `inlinecand` (debug) | 0 | E3 shows fewer than a quarter of game-shaped hot calls are eligible |
+| **S0** | step 2.0 refactor (`Rc<Site>`, `CallReg`, `expr_names` descends into call arguments); trial lowering and eligibility verdicts printed by `WJ_JIT_DEBUG`; `frame` field on `Var`/`Spill`; no behavior change | none (corpus parity unchanged) | none | `inlinecand` (debug) | 0 | E3 shows fewer than a quarter of game-shaped hot calls are eligible |
 | **S1** | pure **free** functions inlined anywhere in an expression (`inline_call`'s rule extended from methods to `Site`s: `let`s plus a tail, no parameter mutation); exits restart the caller statement (existing argument, [interp-soundness/p3.md](interp-soundness/p3.md) "what the existing method inline relies on") | `jit_inline_pure_fn.wj` (float/int/struct returns, a trap in the callee with its backtrace, a shadowing local closure of the same name, recursion refused) | `inlpurebarrier` (no loop barrier), `inlshadow` (resolve by name) | `inlinepure` | G1 per E3; nbody 0 | G1 hand-inlined saves under 500 Ir/call |
 | **S2** | mutating callee, statement position, `ret == None`, trial lowering emits **no exit at all** (float-only bodies on `&mut` struct locals and scalars): no deopt map needed | `jit_inline_exitfree.wj` (`&mut` struct local, `&mut` scalar, `f(x, x)`, a callee loop, a `break` inside the callee's own loop) | `inlbreak` (barrier off), `inlalias` (by-value scalar re-read from the caller after the call) | `inlinecall` | G2 per E3; nbody 0 | no G2-shaped call site in the game engine |
 | **S3** | the deopt map and `finish_inlined` (2.3-2.6); callees with checks, loops and handle parameters | `jit_inline_trap_loop.wj` (overflow at iteration k of an inlined loop, the failure locals show k-1 committed stores), `jit_inline_resume_mid.wj` (mixed-width element at k: non-error exit, resume in the callee), `jit_inline_oob.wj`, `jit_inline_byval_alias.wj`, `jit_inline_poison.wj` (a lock guard parameter, a panic in the resumed callee), `jit_inline_two_sites.wj` (one callee, two call sites, different argument classes), the step-2a parity programs with inlining forced | `inlspill`, `inlbt`, `inlmark`, `inlpath` (resume in the caller), `inlrestart` (re-run the caller statement: the P3 hazard), `inlbyval`, `inlslotns`, `inlpoison` (skip step 8, debug-only if no program can observe poisoning), `inlprologue` (spills before the prologue: fnunit2 M5) | `inlinecall`, `inlineexit`, `jitrefused` = 0 on nbody | **nbody 7,531 to 2,020-2,100**; G3 per E3 | nbody above 2,600 after S3 (the model is wrong: re-measure before S4) |
 | **S4** | `let x = f(..)` and `x = f(..)` with `Body::V` callees; tail value from `level_body`; `Cont` | `jit_inline_let.wj` (float/struct result, a trap inside, a fresh boxed `let` captured by a later closure) | `inlcont` (skip the binding), `inlfresh` (non-fresh write of a `let`) | `inlinelet` | G4 per E3 | |
 | **S4b** | `Body::I` callees: register guards as statements, `finish_int` | `jit_inline_typed.wj` | `inlguard` | | | int helpers are already served by M-pure or the int compiler |
 | **S5** | element-place arguments `f(v[i])`, `&mut self` methods on struct locals and elements | `jit_inline_elem.wj`, `jit_inline_method_mut.wj` | `inlelem` (re-resolve the place with the post-callee index) | | G5 per E3 | |
-| **S6** | inline depth 2 (a stack of `InlineExit`s, materialised outermost first) | `jit_inline_depth2.wj` | `inlorder` | | G6 | |
-| **S7** (optional) | closure-run statements in **cold** branches of a callee: an unconditional exit with materialisation | `jit_inline_cold_print.wj` | | `inlineexit` per call under 1% on the corpus | | `inlineexit`/`inlinecall` above 1% on any game kernel |
+| **S6** | inline depth 2 (a stack of `InlineExit`s, materialized outermost first) | `jit_inline_depth2.wj` | `inlorder` | | G6 | |
+| **S7** (optional) | closure-run statements in **cold** branches of a callee: an unconditional exit with materialization | `jit_inline_cold_print.wj` | | `inlineexit` per call under 1% on the corpus | | `inlineexit`/`inlinecall` above 1% on any game kernel |
 
 S1 as built (branch `perf-interp-s1`, behind `--jit-inline-step`): [interp-soundness/inline-step.md](interp-soundness/inline-step.md)
 "Pure helpers (S1)" holds the rules. The parity programs are `jit_inline_pure_{values,trap,shadow,coerce,refused}.wj`
@@ -459,7 +459,7 @@ Use E0's method (pc-results `findings/interp-nbody-e0-post-l1.md`): 1x and 10x, 
 | E1b | fib30 with the recursion hand-unrolled one level (`fib(n-1)` expanded once) | the int compiler's native call overhead per call; prices self-inlining |
 | E2 | closures E0 split (`call_compiled_closure`, `scalar_pipe`, `iter::advance`) | confirms no user call from a unit; what the pipeline still pays per closure call |
 | E3 | game-shaped pairs, each `stock` against `hand-inlined`: G1 `dist2` in a `while i < n` over `Vec<P>`; G2 `nudge(p, dt)` on a struct local; G3 `apply(ents, i, dt)` with `ents[i].vx += ..`; G4 `let e = hit(ents, i, d)`; G5 `ents[i].update(dt)`; plus a `for e in ents` form of G3 | marginal Ir per call of each (K + R + B + V of section 6); mallocs per call; whether the stock loop is refused (`WJ_JIT_DEBUG`); how many forms are outside the unit subset whatever L3 does |
-| E4 | nbody and E3 with `WJ_JIT_DEBUG`: `jitexit` per call | how often a materialisation would run (expected about 0 per call in steady state) |
+| E4 | nbody and E3 with `WJ_JIT_DEBUG`: `jitexit` per call | how often a materialization would run (expected about 0 per call in steady state) |
 | E5 | fixed Ir of `v1-inline` against `v0-base` (already 311.4M against 313.0M on e13594de5) and of each E3 pair | compile-time cost of inlining (trial lowering about doubles a callee's lowering: bound it) |
 | E6 | G1 written all-`int` (int compiler applies today) against all-`f64` (it does not), called from closure code | what M-pure would save per call |
 
@@ -470,7 +470,7 @@ beside them with the same 1x/10x pair convention.
 
 1. **Game payoff is gated outside L3.** Non-range `for`, `let p = v[i]` and struct fields holding a `Vec` keep many
    game loops out of units. E3 sizes this before S3 is built.
-2. **The materialiser is invisible on the happy path.** Mistakes show only in backtraces, locals or committed-state
+2. **The materializer is invisible on the happy path.** Mistakes show only in backtraces, locals or committed-state
    counts. That is why the resolved-against-resolved gate and the release-observable mutants are mandatory at S3.
 3. **Trial lowering must match real lowering** (exit counts, push eligibility, hoist versions). Debug builds compare
    them on every inline.
