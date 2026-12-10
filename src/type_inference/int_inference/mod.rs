@@ -226,7 +226,7 @@ impl IntInference {
             let Item::Use { path, .. } = item else {
                 continue;
             };
-            for path in crate::type_inference::expand_use_group(&path) {
+            for path in crate::type_inference::expand_use_group(path) {
             let mut module_path: Vec<String> = path
                 .iter()
                 .skip_while(|s| {
@@ -768,7 +768,7 @@ impl IntInference {
                 crate::codegen::rust::stdlib_method_traits::method_returns_usize_qualified(
                     method,
                     None,
-                    &crate::analyzer::SignatureRegistry::stdlib(),
+                    crate::analyzer::SignatureRegistry::stdlib(),
                 ) || Self::expr_contains_len_call(object)
             }
             Expression::MethodCall { object, .. } => Self::expr_contains_len_call(object),

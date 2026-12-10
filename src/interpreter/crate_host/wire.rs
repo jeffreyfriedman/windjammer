@@ -146,9 +146,9 @@ fn decode_block(inp: &mut &[u8], want: u8, limit: usize) -> Result<Value, String
     let raw = take(inp, bytes)?;
     let packed = match kind {
         K_U8 => Packed::Bytes(raw.to_vec()),
-        K_F32 => Packed::F32(raw.chunks_exact(4).map(|c| f32::from_bits(u32::from_le_bytes(c.try_into().unwrap()))).collect()),
-        K_U32 => Packed::Int(raw.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()) as i64).collect(), IntTy::U32),
-        _ => Packed::Int(raw.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap()) as i64).collect(), IntTy::I32),
+        K_F32 => Packed::F32(raw.as_chunks::<4>().0.iter().map(|c| f32::from_bits(u32::from_le_bytes(*c))).collect()),
+        K_U32 => Packed::Int(raw.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c) as i64).collect(), IntTy::U32),
+        _ => Packed::Int(raw.as_chunks::<4>().0.iter().map(|c| i32::from_le_bytes(*c) as i64).collect(), IntTy::I32),
     };
     Ok(Value::Vec(Rc::new(VecBody::from_packed(packed))))
 }

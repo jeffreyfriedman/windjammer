@@ -138,7 +138,7 @@ fn clone_traps(r: &mut Xs, id: usize) -> Case {
 fn cast_chains(r: &mut Xs, id: usize) -> Case {
     let k = r.below(70000) as i64 - 35000;
     let n = r.below(1000) as usize;
-    let exp = ((k as i32) as i32) as i64 as u64 + (k as u8) as u32 as u64 + (n as usize) as u64;
+    let exp = (k as i32) as i64 as u64 + (k as u8) as u32 as u64 + n as u64;
     let body = format!(
         "    let k: i64 = {k}_i64;\n    let n: usize = {n}_usize;\n    let a = (k as i32) as i32;\n    let b = (k as u8) as u32;\n    let m = n as usize;\n    (a as i64) as u64 + b as u64 + m as u64"
     );

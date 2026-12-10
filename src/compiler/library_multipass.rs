@@ -566,7 +566,7 @@ pub(crate) fn build_library_multipass(
                 // file_registry contains ALL entries (global + file-specific).
                 // If an entry is identical to the frozen snapshot, it's a passthrough —
                 // merging it would overwrite convergence results from earlier files.
-                let is_passthrough = global_arc.get_signature(name).map_or(false, |arc_sig| {
+                let is_passthrough = global_arc.get_signature(name).is_some_and(|arc_sig| {
                     !SignatureRegistry::ownership_changed(arc_sig, sig)
                 });
                 if is_passthrough {
@@ -1760,20 +1760,6 @@ fn rewrite_bin_crate_imports_to_lib(main_rs: &Path, lib_name: &str) -> Result<()
     Ok(())
 }
 
-#[cfg(test)]
-mod bin_main_tests {
-    use super::bin_main_against_lib;
-
-    #[test]
-    fn bin_main_names_the_lib_for_crate_paths_and_sees_its_modules() {
-        let main = "#![allow(x)]\nuse crate::greet;\nfn main() {\n    crate::util::f();\n    util::g();\n}\n";
-        let out = bin_main_against_lib(main, "app");
-        assert!(out.starts_with("#![allow(x)]\n#[allow(unused_imports)]\nuse app::*;\n"), "{out}");
-        assert!(out.contains("use app::greet;") && out.contains("app::util::f();"), "{out}");
-        assert_eq!(bin_main_against_lib(&out, "app"), out, "idempotent");
-    }
-}
-
 /// Registry keys of the functions `program` itself defines: free functions by name, methods as `Type::method`.
 fn own_definition_keys(program: &crate::parser::Program<'_>) -> std::collections::HashSet<String> {
     use crate::parser::ast::core::Item;
@@ -1946,4 +1932,18 @@ fn restore_converged_file_signatures(file: &Path, cache_root: &Path) -> Option<S
         &mut HashMap::new(),
     );
     merged.then_some(registry)
+}
+
+#[cfg(test)]
+mod bin_main_tests {
+    use super::bin_main_against_lib;
+
+    #[test]
+    fn bin_main_names_the_lib_for_crate_paths_and_sees_its_modules() {
+        let main = "#![allow(x)]\nuse crate::greet;\nfn main() {\n    crate::util::f();\n    util::g();\n}\n";
+        let out = bin_main_against_lib(main, "app");
+        assert!(out.starts_with("#![allow(x)]\n#[allow(unused_imports)]\nuse app::*;\n"), "{out}");
+        assert!(out.contains("use app::greet;") && out.contains("app::util::f();"), "{out}");
+        assert_eq!(bin_main_against_lib(&out, "app"), out, "idempotent");
+    }
 }

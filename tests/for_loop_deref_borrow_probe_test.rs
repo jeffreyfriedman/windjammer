@@ -37,7 +37,7 @@ pub fn process_items(items: Vec<i32>) -> i32 {
     let parser = Box::leak(Box::new(Parser::new(tokens)));
     let program = Box::leak(Box::new(parser.parse().expect("parse")));
     let mut analyzer = Analyzer::new();
-    let (funcs, _, _) = analyzer.analyze_program(&program).expect("analyze");
+    let (funcs, _, _) = analyzer.analyze_program(program).expect("analyze");
     let func = funcs
         .iter()
         .find(|f| f.decl.name == "process_items")
