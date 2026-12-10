@@ -54,6 +54,32 @@ jobs:
             -W clippy::complexity \
             -W clippy::perf
 
+  clippy-ratchet:
+    # Lint counts depend on cfg(target_os) code, so each OS keeps its own baseline (scripts/ci/clippy-baseline-<os>.toml).
+    # The toolchain is pinned to the nightly the baselines were measured with (rustc 1.100.0-nightly, 2026-09-01):
+    # a new clippy release adds lints, which would move every count at once and be mistaken for a regression.
+    name: Clippy ratchet (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-09-01
+          components: clippy
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - name: Clippy ratchet (counts may only go down)
         run: scripts/ci/clippy-ratchet.sh
 
