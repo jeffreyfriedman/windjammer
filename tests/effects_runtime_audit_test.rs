@@ -173,7 +173,7 @@ fn the_addr_verified_connects_use_one_resolution() {
     let at = src.find("\nimpl TcpStream {").expect("impl TcpStream in the native net runtime");
     let body = &src[at..];
     let src = &body[..body[1..].find("\n}\n").map_or(body.len(), |e| e + 3)];
-    let cs = chunks(&src);
+    let cs = chunks(src);
     for path in windjammer::ir::effect_facts::sinks::ADDR_VERIFIED_CONNECTS {
         let name = path.rsplit("::").next().unwrap();
         let c = cs.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("TcpStream::{name} is not in the runtime"));
