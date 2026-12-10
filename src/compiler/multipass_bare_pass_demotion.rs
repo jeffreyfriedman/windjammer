@@ -958,7 +958,7 @@ fn consume(scores: Vec<f64>) {
             sig.param_ownership
         );
         assert!(
-            !matches!(sig.param_types.get(0), Some(Type::Reference(_))),
+            !matches!(sig.param_types.first(), Some(Type::Reference(_))),
             "FFI-forwarding Vec formal type must stay owned Vec, got {:?}",
             sig.param_types
         );
@@ -1298,7 +1298,7 @@ fn on_startup(buf: Vec<u8>) -> int {
             registry.add_function(name.to_string(), borrowed_vec_u8_sig(name, false));
         }
 
-        let refs: Vec<&Program> = programs.iter().copied().collect();
+        let refs: Vec<&Program> = programs.to_vec();
         let start = Instant::now();
         restore_pub_owned_non_copy_api_formals(&mut registry, &refs);
         let elapsed = start.elapsed();
@@ -1349,7 +1349,7 @@ fn caller_{i}(store: Store{i}) -> Store{i} {{
             registry.add_function(name, sig);
         }
 
-        let refs: Vec<&Program> = programs.iter().copied().collect();
+        let refs: Vec<&Program> = programs.to_vec();
         let start = Instant::now();
         restore_pub_owned_non_copy_api_formals(&mut registry, &refs);
         let elapsed = start.elapsed();
@@ -1480,7 +1480,7 @@ fn walk_statements_for_calls<'ast>(
             Statement::Match { value, arms, .. } => {
                 visit_expr_for_calls(value, programs, registry, copy_types, hints);
                 for arm in arms {
-                    visit_expr_for_calls(&arm.body, programs, registry, copy_types, hints);
+                    visit_expr_for_calls(arm.body, programs, registry, copy_types, hints);
                 }
             }
             _ => {}
@@ -1712,7 +1712,7 @@ fn bare_pass_hint_should_skip(
     // `extern fn` formals are the C/FFI boundary — bare-pass must never
     // demote them to Borrowed/`&Vec`. Doing so makes wrappers that forward bare into FFI
     // look like borrow-passthrough delegates and emit `&Vec` + bare into `Vec` (E0308).
-    if sig.is_extern || super::std_stubs::runtime_owns_formals(callee_key, &sig, programs) {
+    if sig.is_extern || super::std_stubs::runtime_owns_formals(callee_key, sig, programs) {
         return true;
     }
     // Path-dep / defining-module codegen already recorded owned emission for this
@@ -1734,13 +1734,13 @@ fn bare_pass_hint_should_skip(
         return true;
     }
     if matches!(mode, OwnershipMode::Borrowed)
-        && callee_owned_text_builder_stores_payload(&sig, param_idx)
+        && callee_owned_text_builder_stores_payload(sig, param_idx)
     {
         return true;
     }
     if matches!(mode, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
         && callee_pub_owned_formal_skip_bare_pass(
-            &sig, programs, registry, callee_key, param_idx, None, cache,
+            sig, programs, registry, callee_key, param_idx, None, cache,
         )
     {
         return true;
@@ -1750,7 +1750,8 @@ fn bare_pass_hint_should_skip(
     else {
         return false;
     };
-    let skip = match mode {
+    
+    match mode {
         // non-Copy Custom bare-pass targets MutBorrowed, but read-only
         // `Some(Emit { table: ast.table })` field projection must stay owned (same
         // skip as Borrowed). Asymmetric skip caused `&mut SqlAst` + E0596.
@@ -1767,8 +1768,7 @@ fn bare_pass_hint_should_skip(
                 || param_for_in_moves_element_fields(body, param_name)
         }
         OwnershipMode::Owned => false,
-    };
-    skip
+    }
 }
 
 // formals used only as `match` scrutinees (equality/discriminant compare)
@@ -1799,7 +1799,7 @@ fn stmt_match_scrutinee_only(stmt: &Statement, param_name: &str, saw: &mut bool)
             }
             for arm in arms {
                 if let ScrutineeScan::OtherUse =
-                    expr_match_scrutinee_only(&arm.body, param_name, saw)
+                    expr_match_scrutinee_only(arm.body, param_name, saw)
                 {
                     return ScrutineeScan::OtherUse;
                 }
@@ -1969,7 +1969,7 @@ fn stmt_forwards_bare_into_owned_callee(
         Statement::Match { value, arms, .. } => {
             expr_forwards_bare_into_owned_callee(value, param_name, registry, programs)
                 || arms.iter().any(|arm| {
-                    expr_forwards_bare_into_owned_callee(&arm.body, param_name, registry, programs)
+                    expr_forwards_bare_into_owned_callee(arm.body, param_name, registry, programs)
                 })
         }
         _ => false,
@@ -2236,7 +2236,7 @@ pub fn param_whole_binding_returned(body: &[&Statement], param_name: &str) -> bo
             }
             Statement::Match { arms, .. } => {
                 for arm in arms {
-                    if expr_returns_whole_binding(param_name, &arm.body) {
+                    if expr_returns_whole_binding(param_name, arm.body) {
                         return true;
                     }
                 }
@@ -2483,7 +2483,7 @@ fn collect_bare_callees_for_binding(
             Statement::Match { value, arms, .. } => {
                 visit_expr_bare_callees_for_binding(value, binding, callees);
                 for arm in arms {
-                    visit_expr_bare_callees_for_binding(&arm.body, binding, callees);
+                    visit_expr_bare_callees_for_binding(arm.body, binding, callees);
                 }
             }
             _ => {}
@@ -2715,7 +2715,7 @@ fn stmt_forwards_bare_into_hard_owned_callee(
             expr_forwards_bare_into_hard_owned_callee(value, param_name, registry, programs, cache)
                 || arms.iter().any(|arm| {
                     expr_forwards_bare_into_hard_owned_callee(
-                        &arm.body, param_name, registry, programs, cache,
+                        arm.body, param_name, registry, programs, cache,
                     )
                 })
         }
@@ -2944,7 +2944,7 @@ fn statement_mentions_param_name(stmt: &Statement, param_name: &str) -> bool {
             expr_mentions_param(value, param_name)
                 || arms
                     .iter()
-                    .any(|arm| expr_mentions_param(&arm.body, param_name))
+                    .any(|arm| expr_mentions_param(arm.body, param_name))
         }
         _ => false,
     }
@@ -3077,7 +3077,7 @@ fn stmt_readonly_borrow_passthrough_usage(
             let mut u = expr_readonly_borrow_passthrough_usage(value, param_name, registry);
             for arm in arms {
                 u = u.merge(expr_readonly_borrow_passthrough_usage(
-                    &arm.body, param_name, registry,
+                    arm.body, param_name, registry,
                 ));
             }
             u
@@ -3271,7 +3271,7 @@ fn statement_mentions_param(stmt: &Statement, param_name: &str) -> bool {
             expr_mentions_param(value, param_name)
                 || arms
                     .iter()
-                    .any(|arm| expr_mentions_param(&arm.body, param_name))
+                    .any(|arm| expr_mentions_param(arm.body, param_name))
         }
         _ => false,
     }
@@ -3497,10 +3497,7 @@ fn stmt_let_field_moves_are_only_copy_or_text(
         }),
         Statement::Match { arms, .. } => arms.iter().all(|arm| {
             // Match arm bodies that are field moves are non-let consumes.
-            if expr_is_field_move_from_param(param_name, &arm.body) {
-                return false;
-            }
-            true
+            !expr_is_field_move_from_param(param_name, arm.body)
         }),
         _ => true,
     }
@@ -3623,7 +3620,7 @@ fn stmt_has_non_let_field_move(stmt: &Statement, param_name: &str) -> bool {
             .any(|s| stmt_has_non_let_field_move(s, param_name)),
         Statement::Match { arms, .. } => arms
             .iter()
-            .any(|arm| expr_is_field_move_from_param(param_name, &arm.body)),
+            .any(|arm| expr_is_field_move_from_param(param_name, arm.body)),
         _ => false,
     }
 }
@@ -3662,7 +3659,7 @@ fn stmt_has_field_move_binding(stmt: &Statement, param_name: &str) -> bool {
             .any(|s| stmt_has_field_move_binding(s, param_name)),
         Statement::Match { arms, .. } => arms
             .iter()
-            .any(|arm| expr_is_field_move_from_param(param_name, &arm.body)),
+            .any(|arm| expr_is_field_move_from_param(param_name, arm.body)),
         _ => false,
     }
 }
@@ -3851,7 +3848,7 @@ fn stmt_param_usage(stmt: &Statement, param_name: &str) -> ParamUsage {
             // scrutinee call; arm bodies often never mention `ast` again.
             let mut usage = expr_param_usage(value, param_name);
             for arm in arms {
-                usage = usage.merge(expr_param_usage(&arm.body, param_name));
+                usage = usage.merge(expr_param_usage(arm.body, param_name));
             }
             usage
         }
@@ -4004,7 +4001,7 @@ fn statement_stores_param_in_struct_literal(stmt: &Statement, param_name: &str) 
             expr_stores_param_in_struct_literal(value, param_name)
                 || arms
                     .iter()
-                    .any(|arm| expr_stores_param_in_struct_literal(&arm.body, param_name))
+                    .any(|arm| expr_stores_param_in_struct_literal(arm.body, param_name))
         }
         _ => false,
     }
