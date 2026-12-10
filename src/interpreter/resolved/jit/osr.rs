@@ -461,7 +461,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     if unit.plan.shadow > 0 {
         if let Some(n) = super::shadow::check(&unit.plan, &buf) {
             it.fast.shadowcheck += 1;
-            it.fast.paramcheck += (n > 0) as u64;
+            it.fast.paramcheck += n as u64;
         }
     }
     // an exit inside an inlined step call (a poisoned one is left from such an exit)

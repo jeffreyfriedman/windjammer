@@ -209,7 +209,9 @@ impl Lo<'_, '_> {
                     let p = self.new_var(super::lower::NO_SLOT, ty, true);
                     self.def(p, v);
                     outs.push((id, p));
-                    table.push(ParamEntry { name, kind: ParamKind::Place, cells: vec![self.param_cell(p, ty)] });
+                    // mutant `inlplacecell`: the table's cell is the caller's variable, not the callee's copy
+                    let cell = if self.it.mutant("inlplacecell") { self.param_cell(id, ty) } else { self.param_cell(p, ty) };
+                    table.push(ParamEntry { name, kind: ParamKind::Place, cells: vec![cell] });
                     Bind::Var(p)
                 }
             };

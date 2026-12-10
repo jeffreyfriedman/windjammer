@@ -555,6 +555,7 @@ fn main() {
     let mut kernels = KERNELS
     let mut sizes = SIZES
     let mut time_only = false
+    let mut spreads_only = false
     let mut i = 1
     while i < args.len() {
         if args[i] == "--kernels" && i + 1 < args.len() {
@@ -562,6 +563,9 @@ fn main() {
             i += 2
         } else if args[i] == "--time-only" {
             time_only = true
+            i += 1
+        } else if args[i] == "--spreads-only" {
+            spreads_only = true
             i += 1
         } else if args[i] == "--merge-spreads" {
             merge_spreads(args, i + 1)
@@ -607,6 +611,40 @@ fn main() {
         die("${base_path} is missing: record the base binary first")
     }
     let committed = if has_base { ir_rows(read(base_path), "kernels-base.tsv") } else { Vec::new() }
+    // the committed Ir spreads of the selected cells are checked before any kernel runs (a cell over the cap cannot be
+    // judged; `--spreads-only` stops here, so the check needs no valgrind)
+    if bins.len() == 2 && !time_only {
+        let mut checked = 0
+        let mut over: Vec<string> = Vec::new()
+        for kernel in strings.split(kernels, ",") {
+            for switch in strings.split("0,1", ",") {
+                for size in strings.split(sizes, ",") {
+                    if size != "100x" {
+                        let known = committed_spread(committed, "${kernel} ${switch} ${size} ir")
+                        if known >= 0 {
+                            checked += 1
+                            if ir_spread_over_cap(known) {
+                                over.push("${kernel} ${switch} ${size} ir: spread over cap, re-record")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for o in over {
+            eprintln("FAIL ${o}")
+        }
+        if over.len() > 0 {
+            die("a committed Ir spread is over the cap; nothing was run")
+        }
+        println("# committed Ir spreads within the cap: ${checked} cells")
+    }
+    if spreads_only {
+        if bins.len() != 2 || time_only {
+            die("--spreads-only needs BASE and NEW and no --time-only")
+        }
+        return
+    }
     println("kernel\tswitch\tsize\tmetric\t" + columns)
 
     let mut failures: Vec<string> = Vec::new()
