@@ -218,16 +218,26 @@ larger of the one in the table below and 1 + 3 x its spread, the spread being th
 measured over three recordings. A time cell has a spread too: the largest distance from 1.0 of the cell's ratio in three
 runs of the base build against itself (`kernels.wj -- <wj> <wj> --time-only`), kept in the `time_ns` rows. A cell of 100 ms
 or more whose spread would need a bar over 1.15 fails the gate and the merge ("spread over cap, re-record"); none of the
-re-recorded cells does. Eleven short cells (1.99 to 87 ms) have a spread that would need a bar over 1.15 (50000 ppm and
-up, `loop5m` off at 100x the largest, 95000 ppm); they are held to the cap of 1.15 and to +5 ms, whichever is the looser.
+re-recorded cells does. Eleven short cells (1.99 to 87 ms) have a spread that would need a bar over 1.15 (over 50000 ppm; the
+smallest is 55000, `loop5m` off at 100x the largest, 95000 ppm); they are held to the cap of 1.15 and to +5 ms, whichever is the looser.
+An Ir cell has a cap too: no Ir bar is over 1.08 (a spread over 26666 ppm), and a cell that would need more fails the
+gate and the merge ("spread over cap, re-record"). The cap admits the worst committed cell, `structs` off at 1x (spread
+23922 ppm, bar 1.0718), which is too wide to see a change of 7% there.
 `kernels-base.tsv` is not edited by hand: its header gives the `--merge-spreads` command, and the raw recordings are in
-`bench/interp/probes/record/`. A spread above the committed one needs `--allow-raise REASON`.
+`bench/interp/probes/record/`. A spread above the committed one needs `--allow-raise-ir REASON` or `--allow-raise-time
+REASON`, by kind; the header lists each raised cell with its kind and reason. This re-record raised 27 Ir spreads and 26
+time spreads. The Ir ones are because the second set of three recordings of the same binary varies more in Ir than the
+first (`sieve` on at 1x: 172.98M, 173.09M and 171.28M, against 171.27M to 171.36M); the cause is not known. The time ones
+are because the A/A runs now use 9 samples for the wide cells and the earlier spreads came from fewer.
+The fixtures are in `bench/interp/probes/fixtures/` with a manifest, run by `fixtures.wj -- <wj>`; `red-runs.txt` holds
+the transcript. Their boundaries are exact: the time cap 1.149 and 1.151, +4.9 ms and +5.1 ms, the Ir cap at 26666 and
+26667 ppm, the time spread cap at 50000 and 50001 ppm.
 
 Wall time: the full gate run (3 Ir runs per binary and cell at 1x and 10x, with the time cells) took 2458 s (41 min) under
 the sampling rule before the 9-sample rule; a time-only run of one binary takes about 316 s and a time-only A/A about
 640 s under it. A full run under the 9-sample rule has not been timed.
-Open items: why the 1x and 10x Ir counts vary is not yet known (callgrind variance, not measured); the `structs` 1x Ir bars
-are about 6% and so too wide to catch a small change there.
+Open items: why the 1x and 10x Ir counts vary is not yet known (callgrind variance, not measured); the `structs` 1x Ir bar
+is 7.2% off (spread 23922 ppm; 0.5% on) and so too wide to catch a small change there.
 
 | kernel | Ir, switch off | time, switch off | Ir, switch on | time, switch on |
 |---|---|---|---|---|
