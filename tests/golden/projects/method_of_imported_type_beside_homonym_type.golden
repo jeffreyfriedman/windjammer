@@ -17,7 +17,7 @@ fn rebuild(src: &Vec<f32>) -> Mesh {
     let mut i: usize = 0_usize;
     while i < src.len() {
         if i + 2_usize < src.len() {
-            let _ = out.add(src[i], src[(i + 1) as usize], src[(i + 2) as usize]);
+            let _ = out.add(src[i], src[i + 1], src[i + 2]);
         } else {
             let _ = out.add(0.0_f32, 0.0_f32, 0.0_f32);
         }
