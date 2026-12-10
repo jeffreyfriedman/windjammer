@@ -174,11 +174,7 @@ fn parse_all(sources: &[(String, String)]) -> Vec<front::Parsed> {
 
 /// `f` with the panic message silenced (a check that panics on a file reports nothing for it).
 fn silent<T>(f: impl FnOnce() -> T) -> T {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let out = f();
-    std::panic::set_hook(previous);
-    out
+    crate::quiet_panics::quietly(f)
 }
 
 /// ADR-0026: errors in calls into Rust crates that have a signature surface (and in the surfaces themselves),
@@ -243,15 +239,15 @@ fn resolver_errors(program: &Program) -> Checked {
 /// `path`, with their `pub use` fixes: the input of `wj fix`.
 pub fn implicit_reexports(path: &Path) -> Result<Checked> {
     let (sources, _, _) = inputs(path, false)?;
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let mut sink = Vec::new();
-    let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
-    let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
-    let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
-    let mut found = Vec::new();
-    project::resolve_phase(path, &refs, &by_file, &mut found);
-    std::panic::set_hook(previous);
+    let found = silent(|| {
+        let mut sink = Vec::new();
+        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
+        let mut found = Vec::new();
+        project::resolve_phase(path, &refs, &by_file, &mut found);
+        found
+    });
     found.retain(|d| d.code == "WJ0194");
     Ok(Checked { report: Report::new("check", finish(found)), scope: Default::default(), sources: sources.into_iter().collect() })
 }
@@ -277,14 +273,13 @@ pub fn local_mutability_sources(sources: &[(String, String)]) -> Vec<Diagnostic>
 
 /// `local_mutability_sources` for the program at `root` (its `wj.toml` names the dependencies whose traits count).
 fn local_mutability_at(sources: &[(String, String)], root: Option<&Path>) -> Vec<Diagnostic> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let mut sink = Vec::new();
-    let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
-    let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
-    let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
-    let found = local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root);
-    std::panic::set_hook(previous);
+    let found = silent(|| {
+        let mut sink = Vec::new();
+        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
+        local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root)
+    });
     finish(found)
 }
 
@@ -296,15 +291,15 @@ fn taint_findings(program: &Program) -> Checked {
 
 /// `taint_findings` over in-memory sources; files that do not parse are left out.
 pub fn taint_findings_sources(root: &Path, sources: &[(String, String)]) -> Vec<Diagnostic> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let mut sink = Vec::new();
-    let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
-    let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
-    let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
-    let mut found = Vec::new();
-    taint::run(root, &refs, &by_file, &mut found);
-    std::panic::set_hook(previous);
+    let found = silent(|| {
+        let mut sink = Vec::new();
+        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
+        let mut found = Vec::new();
+        taint::run(root, &refs, &by_file, &mut found);
+        found
+    });
     finish(found)
 }
 

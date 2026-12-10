@@ -62,6 +62,64 @@ fn freshness_metadata_is_well_formed() {
     assert_eq!(failures(&fs), 0, "\n{}", show(&fs));
 }
 
+/// A generator that probes the lexer with rejected characters must not swallow the panic output of tests running beside
+/// it (public run 48549864240: six failed tests had no `---- name stdout ----` block because `operators()` swapped the
+/// process-wide hook). Runs the child below in a fresh process with `--nocapture`, where every message reaches stderr.
+#[test]
+fn panic_hook_operators_generation_keeps_other_threads_panic_messages() {
+    let exe = std::env::current_exe().unwrap();
+    let o = std::process::Command::new(exe)
+        .args(["panic_hook_probe_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    // libtest prints `test NAME ... ` before the test's own stdout, so the marker is mid-line
+    let sent: usize = out.split("PROBES=").nth(1).and_then(|r| r.lines().next()).and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+    assert!(sent > 0, "the child never ran its probe loop:\n{out}\n{err}");
+    let seen = err.matches("ops-probe-panic").count();
+    assert_eq!(seen, sent, "{sent} probe panics happened while operators() ran on another thread but only {seen} messages reached stderr");
+}
+
+/// Child of the test above (ignored: it only makes sense in its own process). Panics on this thread while another thread
+/// runs the operator generator, and reports how many panics it caused.
+#[test]
+#[ignore]
+fn panic_hook_probe_child() {
+    let worker = std::thread::spawn(docs_truth::gen_lang::operators);
+    let mut sent = 0usize;
+    loop {
+        let _ = std::panic::catch_unwind(|| panic!("ops-probe-panic"));
+        sent += 1;
+        if worker.is_finished() {
+            break;
+        }
+    }
+    worker.join().unwrap();
+    println!("PROBES={sent}");
+}
+
+/// Only `src/quiet_panics.rs` (a delegating hook installed once) and the binaries under `src/bin/` (their own process) may
+/// touch the process-wide panic hook: library code runs inside test binaries, where a swap hides other tests' failures.
+#[test]
+fn panic_hook_is_only_touched_by_the_delegating_helper() {
+    let ctx = real();
+    let mut bad = Vec::new();
+    for dir in ["src", "tools"] {
+        for f in docs_truth::util::walk(&ctx.root.join(dir)) {
+            let rel = format!("{dir}/{f}");
+            if !f.ends_with(".rs") || rel == "src/quiet_panics.rs" || rel.starts_with("src/bin/") {
+                continue;
+            }
+            let text = ctx.read(&rel);
+            if text.lines().any(|l| !l.trim_start().starts_with("//") && (l.contains("set_hook(") || l.contains("take_hook("))) {
+                bad.push(rel);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "these files swap the process-wide panic hook (use windjammer::quiet_panics::quietly): {bad:?}");
+}
+
 /// Every `W####` code emitted anywhere in `src/` (linter, parser, CLI diagnostics) is registered in
 /// `linter::codes` or the error catalog. Only string literals count (comments may mention codes freely).
 #[test]
