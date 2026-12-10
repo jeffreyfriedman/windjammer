@@ -14,18 +14,6 @@ use super::self_analysis;
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
-    fn collect_derive_trait_identifiers(expr: &Expression<'_>, out: &mut Vec<String>) {
-        match expr {
-            Expression::Identifier { name, .. } => out.push(name.clone()),
-            Expression::Tuple { elements, .. } => {
-                for e in elements {
-                    Self::collect_derive_trait_identifiers(e, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// E0053 / E0599: pick the `AnalyzedFunction` for this exact `impl` method AST node.
     ///
     /// `impl Trait for T` and `impl T` can both define `set_lighting` (etc.). Matching only
@@ -156,9 +144,7 @@ impl<'ast> CodeGenerator<'ast> {
             } else if decorator.is(DecoratorKind::Derive) {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
                 let mut traits = Vec::new();
-                for (_key, expr) in &decorator.arguments {
-                    Self::collect_derive_trait_identifiers(expr, &mut traits);
-                }
+                decorator.collect_trait_identifiers(&mut traits);
                 if !traits.is_empty() {
                     let user_requested_copy = traits.iter().any(|t| t == "Copy");
                     let mut inferred = self.infer_derivable_traits(s);
@@ -502,10 +488,8 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // Traits the user listed in `@derive(..)` (`Eq`, `PartialOrd`, `Ord`, `Hash`, ..) are honored too;
         // without them `a < b` on a `@derive(PartialOrd)` enum compiled to E0369 while the interpreter ran it.
-        for t in &e.derives {
-            if t != "Copy" && !traits.contains(t) {
-                traits.push(t.clone());
-            }
+        if !e.derives.is_empty() {
+            traits = CodeGenerator::merge_standard_derive_traits(e.derives.clone(), traits);
         }
         self.drop_hand_implemented_traits(&e.name, &mut traits);
         if !traits.is_empty() {
