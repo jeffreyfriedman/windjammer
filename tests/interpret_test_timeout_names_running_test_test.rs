@@ -32,8 +32,18 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 }
 
 fn wj_test(dir: &TempDir, extra: &[&str]) -> (Option<i32>, String, String, Duration) {
+    wj_test_in(dir, extra, None)
+}
+
+/// `wj test --interpret` with `tmp` as the child's temporary directory (where the per-test scratch directories go).
+fn wj_test_in(dir: &TempDir, extra: &[&str], tmp: Option<&std::path::Path>) -> (Option<i32>, String, String, Duration) {
     let start = Instant::now();
-    let o = Command::new(WJ).arg("test").arg("--interpret").args(extra).arg("t").current_dir(dir.path()).env_remove("WJ_AGENT").output().unwrap();
+    let mut cmd = Command::new(WJ);
+    cmd.arg("test").arg("--interpret").args(extra).arg("t").current_dir(dir.path()).env_remove("WJ_AGENT");
+    if let Some(t) = tmp {
+        cmd.env("TMPDIR", t).env("TMP", t).env("TEMP", t);
+    }
+    let o = cmd.output().unwrap();
     (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), start.elapsed())
 }
 
@@ -67,4 +77,31 @@ fn timeout_rejects_zero_seconds() {
     let (code, out, err, _) = wj_test(&dir, &["--timeout", "0"]);
     assert_eq!(code, Some(2), "clap rejects a zero limit\nstdout:\n{out}\nstderr:\n{err}");
     assert!(err.contains("--timeout"), "{err}");
+}
+
+#[test]
+fn timeout_leaves_no_scratch_directory_behind() {
+    let dir = project(&[("t/spin_test.wj", HANGS)]);
+    let tmp = TempDir::new().unwrap();
+    let (code, out, err, _) = wj_test_in(&dir, &["--timeout", "2"], Some(tmp.path()));
+    assert_eq!(code, Some(124), "stdout:\n{out}\nstderr:\n{err}");
+    let left: Vec<String> = fs::read_dir(tmp.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("wj-scratch-"))
+        .collect();
+    assert!(left.is_empty(), "a timed-out run must remove its wj-scratch-<pid>-* directories, left: {left:?}");
+}
+
+#[test]
+fn timeout_with_json_keeps_stdout_one_json_document() {
+    let dir = project(&[("t/spin_test.wj", HANGS)]);
+    let (code, out, err, _) = wj_test(&dir, &["--json", "--timeout", "2"]);
+    assert_eq!(code, Some(124), "stdout:\n{out}\nstderr:\n{err}");
+    let doc: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("stdout must be one JSON document ({e}):\n{out}"));
+    assert_eq!(doc["success"], false, "{out}");
+    assert_eq!(doc["timed_out"]["name"], "test_spins_forever", "{out}");
+    assert_eq!(doc["timed_out"]["limit_secs"], 2, "{out}");
+    assert!(err.contains("test test_spins_forever ... TIMEOUT") && err.contains("--timeout 2"), "the plain line goes to stderr:\n{err}");
 }
