@@ -113,7 +113,14 @@ pub fn resolve_program_with_crates<'a>(files: &[ParsedFile<'a>], crate_names: &[
 
 /// [`resolve_program_with_crates`] for a program that may name itself by its library name (`own_name`).
 pub fn resolve_program_named<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>) -> ResolvedProgram<'a> {
+    resolve_program_script(files, crate_names, own_name, false)
+}
+
+/// [`resolve_program_named`], with `script_root` set when the program is one script mounted as the root module
+/// (see [`Collected::script_root`]).
+pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>, script_root: bool) -> ResolvedProgram<'a> {
     let mut collected = collect::collect(files);
+    collected.script_root = script_root;
     collected.own_name = own_name.filter(|n| !crate_names.iter().any(|c| c == n)).map(str::to_string);
     for name in crate_names {
         let root = collected.module_for_path(std::slice::from_ref(name));

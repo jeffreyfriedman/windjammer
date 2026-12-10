@@ -21,7 +21,7 @@ mod mem_events;
 mod mem_audit;
 mod service;
 fn main() {
-    let ok: String = match service::write_event(&EventDraft { name: String::from("a"), size: 2_i64 }) {
+    let ok: String = match service::write_event(EventDraft { name: String::from("a"), size: 2_i64 }) {
         Ok(_) => String::from("ok"),
         Err(e) => e,
     };
@@ -137,9 +137,9 @@ pub struct Deps {
 }
 
 #[inline]
-pub fn write_event(event: &EventDraft) -> Result<(), String> {
+pub fn write_event(event: EventDraft) -> Result<(), String> {
     let writer = MemEvents {  };
-    writer.append(event.clone())
+    writer.append(event)
 }
 
 #[inline]
