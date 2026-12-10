@@ -59,6 +59,9 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("path::canonicalize", &[u(FsRead, P0)]),
     ("fs::write_bytes", &[u(FsWrite, P0)]),
     ("fs::append", &[u(FsWrite, P0)]),
+    ("fs::append_bytes", &[u(FsWrite, P0)]),
+    // durability of a file already written: a write to it (the sandbox allows it where it allows writing the file)
+    ("fs::sync", &[u(FsWrite, P0)]),
     ("fs::create_dir", &[u(FsWrite, P0)]),
     ("fs::create_dir_all", &[u(FsWrite, P0)]),
     ("fs::remove_file", &[u(FsWrite, P0)]),
@@ -208,7 +211,7 @@ pub static DYNAMIC_SINKS: &[&str] = &["mcp::call"];
 pub const FD_VERIFIED_READS: &[&str] = &["fs::read_to_string", "fs::read", "fs::read_bytes", "fs::copy"];
 
 /// File writes that decide on the parent directory's descriptor (`Grant::open_write`, `Grant::entry_op`): no check by name runs before them.
-pub const FD_VERIFIED_WRITES: &[&str] = &["fs::write", "fs::append", "fs::write_string", "fs::write_bytes", "fs::create_dir", "fs::remove_file", "fs::remove_dir", "fs::create_dir_all", "fs::remove_dir_all", "fs::rename", "fs::copy"];
+pub const FD_VERIFIED_WRITES: &[&str] = &["fs::write", "fs::append", "fs::append_bytes", "fs::write_string", "fs::write_bytes", "fs::create_dir", "fs::remove_file", "fs::remove_dir", "fs::create_dir_all", "fs::remove_dir_all", "fs::rename", "fs::copy"];
 
 pub fn mcp_effect_name(server: Option<&str>, tool: Option<&str>) -> String {
     match (server, tool) {
