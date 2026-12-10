@@ -100,7 +100,7 @@ fn top_level_pub_fns(lib: &Path) -> Vec<String> {
         .unwrap()
         .lines()
         .filter_map(|l| l.strip_prefix("pub fn "))
-        .map(|l| l.split(|c: char| c == '(' || c == '<').next().unwrap().to_string())
+        .map(|l| l.split(['(', '<']).next().unwrap().to_string())
         .collect()
 }
 

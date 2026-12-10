@@ -237,7 +237,7 @@ fn written_scalar_parameters_take_places_and_values_as_the_walker_does() {
         .iter()
         .enumerate()
         .filter_map(|(i, (name, source, want))| {
-            let p = scratch.join(&format!("case{i}.wj"));
+            let p = scratch.join(format!("case{i}.wj"));
             std::fs::write(&p, source).unwrap();
             mismatch(name, &p, want)
         })
