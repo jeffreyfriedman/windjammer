@@ -219,7 +219,7 @@ impl<'e> Lowerer<'e> {
             return self.err(format!("no `{owner}::{name}` impl for this argument type"));
         };
         let sig = self.env.method(owner, &mangled).cloned().expect("registered impl method");
-        let (mut a, ret) = match first {
+        let (a, ret) = match first {
             None => self.lower_args_sig(&sig, args, want, false)?,
             Some(f) => {
                 let (rest, ret) = self.lower_args_sig(&FnSig { params: sig.params[1..].to_vec(), ..sig.clone() }, &args[1..], want, false)?;
@@ -349,10 +349,10 @@ impl<'e> Lowerer<'e> {
         let builtin_ordering = crate::codegen::portable::ordering::is_ordering(&recv.ty) && !self.env.enums.contains_key(crate::codegen::portable::ordering::NAME);
         if let Some((owner, targs)) = owner_ty.filter(|_| !builtin_ordering) {
             // `Scratch::new_list()` is `Vec::new()` (Go cannot infer a type argument that only the return type mentions).
-            if method == "new_list" && args.is_empty() && super::arena::is_prelude_scratch(&self.env, &owner) {
+            if method == "new_list" && args.is_empty() && super::arena::is_prelude_scratch(self.env, &owner) {
                 return self.path_call("Vec", "new", args, want);
             }
-            if method == "get_mut" && args.len() == 1 && super::arena::is_prelude_arena(&self.env, &owner) {
+            if method == "get_mut" && args.len() == 1 && super::arena::is_prelude_arena(self.env, &owner) {
                 return self.arena_slot(recv, &targs, args);
             }
             if let Some(sig) = self.env.method(&owner, method).cloned() {

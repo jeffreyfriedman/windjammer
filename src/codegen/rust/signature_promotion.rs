@@ -946,13 +946,12 @@ pub(crate) fn merge_registry_codegen_refresh_if_present(
         if sig_simple_name(&reg.name) != into_simple {
             continue;
         }
-        if reg.emitted_rust_ref_params.is_some() {
-            if signature_param_shapes_compatible(into, reg)
-                || signature_is_wj_std_stub_or_runtime_qualified(into)
+        if reg.emitted_rust_ref_params.is_some()
+            && (signature_param_shapes_compatible(into, reg)
+                || signature_is_wj_std_stub_or_runtime_qualified(into))
             {
                 best = Some(pick_stronger_codegen_refresh(best, reg));
             }
-        }
     }
     if let Some(simple) = keys
         .last()
@@ -1644,7 +1643,7 @@ pub(crate) fn defining_text_demotion_beats_owned_string_snapshot(
             || snapshot
                 .param_types
                 .get(idx)
-                .is_some_and(|t| crate::codegen::rust::string_utilities::param_is_rust_str_ref(t));
+                .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref);
         !snapshot_shared
     })
 }
@@ -3227,9 +3226,8 @@ mod prefer_shared_runtime_tests {
         let preferred = Some(wj_owned_join());
         let runtime = runtime_join();
         let merged = prefer_shared_ref_signature(preferred, Some(&runtime), 1).unwrap();
-        assert_eq!(
+        assert!(
             merged.emitted_rust_ref_params.as_ref().unwrap()[1],
-            true,
             "runtime &str delimiter must beat WJ owned emission"
         );
         assert!(matches!(
@@ -3249,20 +3247,20 @@ mod prefer_shared_runtime_tests {
             primary.param_types,
             primary.formal_param_types,
             crate::codegen::rust::string_utilities::call_site_param_expects_owned_string(
-                &primary, 1
+                primary, 1
             )
         );
         assert!(
             !crate::codegen::rust::string_utilities::call_site_param_expects_owned_string(
-                &primary, 1
+                primary, 1
             ),
             "stdlib join delimiter must not expect owned"
         );
         assert!(
-            !crate::codegen::rust::string_utilities::string_literal_needs_to_string(&primary, 1),
+            !crate::codegen::rust::string_utilities::string_literal_needs_to_string(primary, 1),
             "string_literal_needs_to_string must be false for join delimiter"
         );
-        let expected = crate::ir::signature_bridge::safety_type_from_signature_param(&primary, 1);
+        let expected = crate::ir::signature_bridge::safety_type_from_signature_param(primary, 1);
         eprintln!("EXPECTED_OWN={:?}", expected.ownership);
         assert!(
             matches!(
@@ -3294,12 +3292,12 @@ pub fn exercise(parts: Vec<string>) -> string {
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
         codegen.set_global_signature_registry(std::sync::Arc::new(
             crate::analyzer::SignatureRegistry::stdlib().clone(),
         ));
-        let generated = codegen.generate_program(&program, &analyzed);
+        let generated = codegen.generate_program(program, &analyzed);
         assert!(
             !generated.contains("\"-\".to_string()"),
             "join delimiter must stay bare &str (not Vec::join owned). Got:\n{generated}"
@@ -3335,12 +3333,12 @@ fn strip_question(text: string) -> string {
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
         codegen.set_global_signature_registry(std::sync::Arc::new(
             crate::analyzer::SignatureRegistry::stdlib().clone(),
         ));
-        let generated = codegen.generate_program(&program, &analyzed);
+        let generated = codegen.generate_program(program, &analyzed);
         let moves_t = generated.contains("starts_with(t,")
             && !generated.contains("starts_with(&t,")
             && !generated.contains("starts_with(t.as_str()");
@@ -3383,7 +3381,7 @@ fn strip_question(text: string) -> string {
             refreshed
                 .emitted_rust_ref_params
                 .as_ref()
-                .and_then(|f| f.get(0))
+                .and_then(|f| f.first())
                 .copied(),
             Some(true),
             "stdlib runtime AsRef/&str haystack must beat WJ owned stub. Got {:?}",
@@ -3503,12 +3501,12 @@ pub fn join_tail(parts: Vec<string>) -> string {
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
         codegen.set_global_signature_registry(std::sync::Arc::new(
             crate::analyzer::SignatureRegistry::stdlib().clone(),
         ));
-        let generated = codegen.generate_program(&program, &analyzed);
+        let generated = codegen.generate_program(program, &analyzed);
         assert!(
             !generated.contains("parts.clone()"),
             "Vec into strings::join(&[String]) must not clone (runtime module ≠ Type::method). Got:\n{generated}"
@@ -3559,7 +3557,7 @@ pub fn join_tail(parts: Vec<string>) -> string {
         assert!(
             skip_stale_borrow_on_owned_user_free_fn_with_global(
                 &local,
-                Some(&stdlib),
+                Some(stdlib),
                 "join",
                 &std,
                 1,
@@ -3605,7 +3603,7 @@ pub fn resolve() -> string {
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let join_sig = registry.get_signature("join").cloned();
         assert!(
             join_sig.as_ref().is_some_and(|s| {
@@ -3636,7 +3634,7 @@ pub fn resolve() -> string {
             "refresh(join,1) relative must stay Owned, got {:#?}",
             refreshed
         );
-        let generated = codegen.generate_program(&program, &analyzed);
+        let generated = codegen.generate_program(program, &analyzed);
         assert!(
             codegen.imported_runtime_qualified_callee("join").is_none(),
             "local user join must shadow use std::strings → strings::join lookup"
@@ -3657,7 +3655,7 @@ pub fn resolve() -> string {
         use crate::analyzer::{FunctionSignature, OwnershipMode};
         use crate::parser::Type;
 
-        let mut demoted = FunctionSignature {
+        let demoted = FunctionSignature {
             name: "sf1_cli::run_parquet_load".into(),
             param_types: vec![
                 Type::String,
@@ -3843,8 +3841,7 @@ pub fn resolve() -> string {
         .expect("refresh");
         assert!(
             refreshed
-                .param_types
-                .get(0)
+                .param_types.first()
                 .is_some_and(|t| { matches!(t, Type::MutableReference(_)) }),
             "global mut bare-pass demotion must win at import call sites"
         );

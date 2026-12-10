@@ -700,6 +700,8 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
+    // each test is its own program: an `extern fn` nothing serves fails the tests that call it, not every test
+    it.unbridged_externs = Some(Default::default());
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());

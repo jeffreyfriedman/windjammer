@@ -35,13 +35,13 @@ impl CodeGenerator<'_> {
         let kind = crate::codegen::rust::stdlib_method_traits::classify_wj_std_import(module_base);
         match kind {
             crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Skip => {
-                return Some(String::new());
+                Some(String::new())
             }
             crate::codegen::rust::stdlib_method_traits::WjStdImportKind::RustStd => {
                 if let Some(alias_name) = alias {
                     return Some(format!("use std::{} as {};\n", module_name, alias_name));
                 }
-                return Some(format!("use std::{};\n", module_name));
+                Some(format!("use std::{};\n", module_name))
             }
             crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Runtime { rust_stem } => {
                 Some(self.skip_user_shadowed_runtime_type_uses(

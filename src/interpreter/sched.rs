@@ -185,14 +185,14 @@ impl Sched {
         match w {
             Wait::Ready => true,
             Wait::Join(t) => self.tasks[*t].done,
-            Wait::Recv(c, dl) => c.has_message() || !c.senders_alive() || dl.map_or(false, |d| self.clock >= d),
+            Wait::Recv(c, dl) => c.has_message() || !c.senders_alive() || dl.is_some_and(|d| self.clock >= d),
             Wait::Room(c) => c.has_room() || !c.receiver_alive(),
             Wait::Drained(c) => !c.has_message() || !c.receiver_alive(),
             Wait::Lock(st, excl) => st.can_acquire(*excl),
             Wait::Sleep(u) => self.clock >= *u,
-            Wait::Cond(cv, ticket, dl) => cv.woken(*ticket) || dl.map_or(false, |d| self.clock >= d),
+            Wait::Cond(cv, ticket, dl) => cv.woken(*ticket) || dl.is_some_and(|d| self.clock >= d),
             Wait::Barrier(b, gen) => b.generation() > *gen,
-            Wait::Poll(f, dl) => f() || dl.map_or(false, |d| self.clock >= d),
+            Wait::Poll(f, dl) => f() || dl.is_some_and(|d| self.clock >= d),
             Wait::Any(ws) => ws.iter().any(|w| self.ready(w)),
         }
     }
@@ -239,16 +239,14 @@ impl Sched {
                 .filter_map(|(_, t)| Self::deadline(&t.wait))
                 .filter(|d| *d > self.clock)
                 .min();
-            match next {
-                Some(d) => {
-                    if self.real_sleep && !self.deterministic {
-                        let t = std::time::Instant::now();
-                        std::thread::sleep(std::time::Duration::from_nanos(d - self.clock));
-                        self.slept_ns += t.elapsed().as_nanos() as u64;
-                    }
-                    self.clock = d;
+            {
+                let d = next?;
+                if self.real_sleep && !self.deterministic {
+                    let t = std::time::Instant::now();
+                    std::thread::sleep(std::time::Duration::from_nanos(d - self.clock));
+                    self.slept_ns += t.elapsed().as_nanos() as u64;
                 }
-                None => return None,
+                self.clock = d;
             }
         }
     }
@@ -369,7 +367,7 @@ impl Interpreter {
             .into());
         }
         let me = self.sched.current;
-        if self.sched.next_rand() % 2 == 0 {
+        if self.sched.next_rand().is_multiple_of(2) {
             return Ok(());
         }
         let cands = self.sched.runnable(me);

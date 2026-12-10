@@ -171,7 +171,7 @@ fn main() {
 fn owned_field_call_writeback_must_mem_take_not_clone() {
     let result = build_and_check(POLL_POP_READY_SOURCE, "poll_writeback");
     assert!(
-        result.wj_stderr.is_empty() || result.generated.len() > 0,
+        result.wj_stderr.is_empty() || !result.generated.is_empty(),
         "wj build failed:\n{}",
         result.wj_stderr
     );

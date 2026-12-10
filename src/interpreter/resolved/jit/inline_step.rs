@@ -135,7 +135,7 @@ impl Lo<'_, '_> {
         if places.iter().enumerate().any(|(k, id)| places[..k].contains(id)) && !self.it.mutant("inlaliasok") {
             return self.not_inlined(s, "one local is passed to two parameters the callee mutates");
         }
-        let list: &'static [S] = &f.body;
+        let list: &'static [S] = f.body;
         if args.len() != f.params.len() || !list.iter().all(|s| callee.code(s).is_some() && crate::interpreter::resolved::osr::loc(s).is_some()) {
             return self.not_inlined(s, "a callee statement the closure engine cannot resume at");
         }

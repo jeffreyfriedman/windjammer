@@ -1505,7 +1505,7 @@ impl<'ast> Analyzer<'ast> {
                 .any(|s| self.stmt_has_field_or_index_move_binding(param_name, s)),
             Statement::Match { arms, .. } => arms
                 .iter()
-                .any(|arm| Self::expr_is_field_move_from_param(param_name, &arm.body)),
+                .any(|arm| Self::expr_is_field_move_from_param(param_name, arm.body)),
             _ => false,
         }
     }
@@ -1603,7 +1603,7 @@ impl<'ast> Analyzer<'ast> {
                     }
                     self.check_field_only_param_use_expr(
                         param_name,
-                        &arm.body,
+                        arm.body,
                         in_field_chain,
                         any_use,
                         bad_use,

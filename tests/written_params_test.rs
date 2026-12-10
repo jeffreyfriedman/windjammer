@@ -68,12 +68,12 @@ fn every_engine_writes_the_callers_value() {
 fn an_immutable_local_is_refused_by_every_engine() {
     let scratch = Scratch::new("written_params_immut");
     for (i, (body, call)) in [("x += 1", "f(a)"), ("x = x + 1", "f(a)"), ("x += 1\n    return x * 2", "println(\"${f(a)}\")")].iter().enumerate() {
-        let p = scratch.join(&format!("immut{i}.wj"));
+        let p = scratch.join(format!("immut{i}.wj"));
         std::fs::write(&p, format!("fn f(x: int){} {{\n    {body}\n}}\nfn main() {{\n    let a = 1\n    {call}\n    println(\"${{a}}\")\n}}\n", if body.contains("return") { " -> int" } else { "" })).unwrap();
         for (engine, o) in [
             ("walker", interpreted(&p, "walker")),
             ("resolved", interpreted(&p, "resolved")),
-            ("compiled", built(&p, &scratch.join(&format!("out{i}")))),
+            ("compiled", built(&p, &scratch.join(format!("out{i}")))),
         ] {
             let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
             assert!(!o.status.success() && all.contains("WJ0051"), "{engine} case {i}: {all}");

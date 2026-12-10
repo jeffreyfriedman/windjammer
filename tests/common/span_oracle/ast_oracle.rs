@@ -273,7 +273,7 @@ impl<'a> Ctx<'a> {
             _ => {}
         }
         let mut prev: Option<ByteRange> = None;
-        let mut child = |c: &Expression, f: &mut Findings, prev: &mut Option<ByteRange>| {
+        let child = |c: &Expression, f: &mut Findings, prev: &mut Option<ByteRange>| {
             self.expr(c, f, me);
             let r = self.spans.expr(c).map(|s| (s.byte_start, s.byte_end));
             self.order(r, kind, f, prev);

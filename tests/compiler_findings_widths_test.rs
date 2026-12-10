@@ -28,7 +28,7 @@ fn generated_rust_typechecks(name: &str) {
 fn typechecks_at(src: &Path, name: &str) {
     let dir = TempDir::new().unwrap();
     let out = dir.path().join("out");
-    let b = Command::new(WJ).args(["build", "--no-cargo", "--no-lint", "-o"]).arg(&out).arg(&src).output().unwrap();
+    let b = Command::new(WJ).args(["build", "--no-cargo", "--no-lint", "-o"]).arg(&out).arg(src).output().unwrap();
     assert!(b.status.success(), "wj build failed:\n{}", String::from_utf8_lossy(&b.stderr));
     let rs = out.join(format!("{name}.rs"));
     let r = Command::new("rustc")
