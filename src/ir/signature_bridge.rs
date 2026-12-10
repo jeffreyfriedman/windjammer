@@ -11,7 +11,7 @@ use crate::ir::safety_type::{
 };
 use crate::parser::Type;
 
-pub fn bare_wj_formal_type<'a>(sig: &'a FunctionSignature, param_idx: usize) -> Option<&'a Type> {
+pub fn bare_wj_formal_type(sig: &FunctionSignature, param_idx: usize) -> Option<&Type> {
     sig.formal_param_type(param_idx).map(|t| match t {
         Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
         other => other,
@@ -990,7 +990,7 @@ pub fn call_site_wants_shared_text_ref(sig: &FunctionSignature, param_idx: usize
         || sig
             .param_types
             .get(param_idx)
-            .is_some_and(|t| param_is_rust_str_ref(t))
+            .is_some_and(param_is_rust_str_ref)
 }
 
 pub fn ownership_mode_to_owned(mode: OwnershipMode) -> OwnedType {
@@ -1412,7 +1412,7 @@ mod tests {
 
     /// P3.590c: stale engine metadata may record `emitted_rust_ref_params[i]=true`
     /// + Borrowed for a WJ `string` that codegen emits as owned `String` (product
-    /// `BuildFingerprint::validate`). Call sites must still move, not `&source_dir`.
+    ///   `BuildFingerprint::validate`). Call sites must still move, not `&source_dir`.
     #[test]
     fn stale_metadata_emitted_ref_must_not_borrow_owned_string_formal() {
         let sig = FunctionSignature {
