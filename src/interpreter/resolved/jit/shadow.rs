@@ -27,7 +27,7 @@
 //! part resumes before the call or fails loudly), so no program output can differ. Before resuming inside the callee
 //! uses the slots, each must be killed by output (docs/design/interp-soundness/inline-exit.md).
 
-use super::lower::{Exit, Lo, Plan};
+use super::lower::{Exit, Lo, ParamKind, Plan, ScopeKind};
 use cranelift_codegen::entity::EntityRef;
 use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::ir::{types, Block, Function, Inst, InstBuilder, MemFlags, Value as V};
@@ -109,14 +109,14 @@ impl Lo<'_, '_> {
     pub(super) fn shadow_oracle(&mut self, id: usize) {
         let base = self.shadow_base;
         let Some(c) = self.exits[id].callee.as_ref() else { return };
-        let (spills, params) = (c.spills.clone(), c.params.clone());
+        let (spills, params) = (c.spills.clone(), c.scope_params.clone());
         for sp in spills.iter() {
             let x = self.b.use_var(self.vars[sp.buf].var);
             let x = self.to_bits(x, sp.ty);
             self.b.ins().store(MemFlags::trusted(), x, self.buf, ((base + sp.buf) * 8) as i32);
         }
         // the parameter table's values the callee's variables do not cover (a mutated struct's fields are the caller's)
-        let own: Vec<(usize, super::kinds::Ty)> = params.iter().flat_map(|p| p.cells.iter().map(|k| (k.own, k.real))).filter(|(b, _)| !spills.iter().any(|sp| sp.buf == *b)).collect();
+        let own: Vec<(usize, super::kinds::Ty)> = params.iter().flat_map(|p| p.cells.iter().copied()).filter(|(b, _)| !spills.iter().any(|sp| sp.buf == *b)).collect();
         for (b, t) in own {
             let x = self.b.use_var(self.vars[b].var);
             let x = self.to_bits(x, t);
@@ -288,12 +288,36 @@ pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
             panic!("internal: shadow store mismatch: {}", name.replace('\0', ""));
         }
     }
-    // the parameter table: what it would rebuild (its buffer index and type) against what the exit holds
-    for p in &c.params {
-        for k in &p.cells {
-            if k.buf != k.own || k.ty != k.real || buf[k.buf] != buf[base + k.own] {
-                panic!("internal: parameter table mismatch: {} (cell {}: table {:?}, real {:?}, exit {:#x}, oracle {:#x})", p.name, k.buf, k.ty, k.real, buf[k.buf], buf[base + k.own]);
+    // the parameter table against the callee's parameter scope: exactly one entry per declared parameter, of the matching
+    // kind and with the same cells (field by field for a struct); an entry that matches no parameter is an error too
+    for sp in &c.scope_params {
+        let entries: Vec<_> = c.params.iter().filter(|e| e.name == sp.name).collect();
+        let [e] = entries.as_slice() else {
+            if entries.is_empty() {
+                panic!("internal: parameter table has no entry for parameter `{}`", sp.name);
             }
+            panic!("internal: parameter table has {} entries for parameter `{}`", entries.len(), sp.name);
+        };
+        let kind_ok = match sp.kind {
+            ScopeKind::Var => matches!(e.kind, ParamKind::ByValue | ParamKind::Place),
+            ScopeKind::Struct => e.kind == ParamKind::MutStruct,
+            ScopeKind::Handle => matches!(e.kind, ParamKind::MutHandle | ParamKind::ReadHandle),
+        };
+        if !kind_ok {
+            panic!("internal: parameter table mismatch: `{}` is {:?} in the callee's scope but {:?} in the table", sp.name, sp.kind, e.kind);
+        }
+        if e.cells.len() != sp.cells.len() {
+            panic!("internal: parameter table mismatch: `{}` has {} cells in the callee's scope but {} in the table", sp.name, sp.cells.len(), e.cells.len());
+        }
+        for (k, (own, real)) in e.cells.iter().zip(&sp.cells) {
+            if k.buf != *own || k.ty != *real || buf[k.buf] != buf[base + own] {
+                panic!("internal: parameter table mismatch: {} (cell {}: table {:?}, real {:?}, exit {:#x}, oracle {:#x})", sp.name, k.buf, k.ty, real, buf[k.buf], buf[base + own]);
+            }
+        }
+    }
+    for e in &c.params {
+        if !c.scope_params.iter().any(|sp| sp.name == e.name) {
+            panic!("internal: parameter table has an entry `{}` that matches no parameter of the callee", e.name);
         }
     }
     Some(c.params.iter().map(|p| p.cells.len()).sum())

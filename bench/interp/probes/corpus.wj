@@ -28,8 +28,8 @@ fn path_of(s: string) -> string {
 }
 
 // exit code and the hashes of stdout and stderr of one run, in a scratch directory (`file` is an absolute path)
-fn triple(wj: string, hot: string, sw: string, extra: string, file: string) -> string {
-    let cmd = "d=$(mktemp -d); (cd $d && timeout 60 env -u WJ_JIT_INLINE_STEP ${sw} ${hot} ${extra} '${wj}' run --interpret --no-lint --deterministic-time --engine resolved '${file}' </dev/null >$d/o 2>$d/e; echo \"rc=$? out=$(md5sum <$d/o | cut -c1-12) err=$(md5sum <$d/e | cut -c1-12)\"); rm -rf $d"
+fn triple(scratch: string, wj: string, hot: string, sw: string, extra: string, file: string) -> string {
+    let cmd = "d='${scratch}'; rm -rf $d; mkdir -p $d; (cd $d && timeout 60 env -u WJ_JIT_INLINE_STEP ${sw} ${hot} ${extra} '${wj}' run --interpret --no-lint --deterministic-time --engine resolved '${file}' </dev/null >$d/o 2>$d/e; echo \"rc=$? out=$(md5sum <$d/o | cut -c1-12) err=$(md5sum <$d/e | cut -c1-12)\"); rm -rf $d"
     match process::run(cmd) {
         Ok(o) => strings.trim(o),
         Err(e) => "cannot run: ${e}",
@@ -57,11 +57,13 @@ fn main() {
         eprintln("usage: corpus.wj -- <parent wj> <new wj>   or   corpus.wj -- --self-test <wj>")
         process::exit(2)
     }
+    // the runs' scratch directory: under std's temp directory (rooted in TMPDIR on every OS), one per process
+    let scratch = path_of("${env::temp_dir()}/wj-corpus-${process::pid()}")
     // the tools the runs use must exist: say so, loudly
-    match process::run("for t in timeout md5sum mktemp find sort realpath; do command -v $t >/dev/null || echo missing $t; done; d=$(mktemp -d) && rmdir $d || echo mktemp -d fails") {
+    match process::run("for t in timeout md5sum mkdir find sort realpath; do command -v $t >/dev/null || echo missing $t; done; mkdir -p '${scratch}' && rmdir '${scratch}' || echo cannot make ${scratch}") {
         Ok(o) => {
             if strings.trim(o) != "" {
-                eprintln("BAD  a tool the check needs is missing: ${strings.trim(o)} (GNU coreutils: timeout, md5sum, mktemp -d, realpath)")
+                eprintln("BAD  a tool the check needs is missing: ${strings.trim(o)} (GNU coreutils: timeout, md5sum, realpath)")
                 process::exit(2)
             }
         },
@@ -116,8 +118,8 @@ fn main() {
         programs += 1
         for hot in ["", "WJ_JIT_LOOP_HOT=0"] {
             for sw in ["", "WJ_JIT_INLINE_STEP=1"] {
-                let a = triple(parent, hot, sw, "", file)
-                let b = triple(new, hot, sw, extra_new, file)
+                let a = triple(scratch, parent, hot, sw, "", file)
+                let b = triple(scratch, new, hot, sw, extra_new, file)
                 runs += 1
                 if real_run(a) && real_run(b) {
                     real += 1

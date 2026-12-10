@@ -595,7 +595,9 @@ fn main() {
     let root = sh("pwd")
     let scaling = root + "/bench/interp/scaling"
     let toml = read(scaling + "/sizes.toml")
-    let tmp = sh("mktemp -d")
+    // a fresh scratch directory under std's temp directory (rooted in TMPDIR on every OS)
+    let tmp = "${env::temp_dir()}/wj-kernels-${process::pid()}"
+    sh("rm -rf " + quote(tmp) + " && mkdir -p " + quote(tmp))
     // The first run in an empty cache does one-off work (about 90M Ir), so prime it before measuring anything.
     for wj in bins {
         sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")

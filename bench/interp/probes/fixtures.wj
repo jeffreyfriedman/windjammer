@@ -62,8 +62,9 @@ fn main() {
             // in a scratch root whose kernels-base.tsv is the NEW column's file; `--spreads-only` stops before any kernel
             // runs, so no valgrind is needed
             let base = path_of("${dir}/${c[4]}")
+            let scratch = "${env::temp_dir()}/wj-fixtures-${process::pid()}"
             shown = "BASE NEW --kernels fib30 --sizes 1x --spreads-only (kernels-base.tsv = ${c[4]})"
-            cmd = "W=$(realpath '${wj}'); K=$(realpath ${dir}/kernels.wj); R=$(mktemp -d); mkdir -p $R/bench/interp/probes; ln -s $(realpath bench/interp/scaling) $R/bench/interp/scaling; ln -s $(realpath bench/interp/startup) $R/bench/interp/startup; cp ${base} $R/bench/interp/probes/kernels-base.tsv; (cd $R && env WJ_NO_STALE_WARN=1 $W run --allow process --allow 'fs.read=**' $K -- $W $W --kernels fib30 --sizes 1x --spreads-only 2>&1); echo \"rc=$?\"; rm -rf $R"
+            cmd = "W=$(realpath '${wj}'); K=$(realpath ${dir}/kernels.wj); R='${scratch}'; rm -rf $R; mkdir -p $R/bench/interp/probes; ln -s $(realpath bench/interp/scaling) $R/bench/interp/scaling; ln -s $(realpath bench/interp/startup) $R/bench/interp/startup; cp ${base} $R/bench/interp/probes/kernels-base.tsv; (cd $R && env WJ_NO_STALE_WARN=1 $W run --allow process --allow 'fs.read=**' $K -- $W $W --kernels fib30 --sizes 1x --spreads-only 2>&1); echo \"rc=$?\"; rm -rf $R"
         } else {
             let old = path_of("${dir}/${c[3]}")
             let new = path_of("${dir}/${c[4]}")
@@ -81,7 +82,7 @@ fn main() {
         println("== ${c[5]}")
         println("$ wj run ... bench/interp/probes/kernels.wj -- ${shown}")
         for l in lines {
-            if l.contains("FAIL ") || l.contains("OVER CAP") || l.contains("RAISED") || l.contains("spread raised") || l.contains("spread over") || l.contains("\t") && l.starts_with(strings.split(
+            if l.contains("FAIL ") || l.contains("OVER CAP") || l.contains("RAISED") || l.contains("spread raised") || l.contains("spread over") || l.contains("committed Ir spreads within") || l.contains("\t") && l.starts_with(strings.split(
                 c[2],
                 "\t",
             )[0]) {
