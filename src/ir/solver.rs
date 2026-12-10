@@ -831,7 +831,7 @@ mod tests {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
-                if seed % 2 == 0 {
+                if seed.is_multiple_of(2) {
                     picked.push(m.clone());
                 }
             }

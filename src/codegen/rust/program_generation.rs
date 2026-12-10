@@ -4,7 +4,6 @@
 #![allow(clippy::collapsible_match)]
 
 use crate::analyzer::*;
-use crate::codegen::rust::expression_helpers;
 use crate::codegen::rust::generator::CodeGenerator;
 use crate::parser::*;
 use crate::CompilationTarget;
@@ -667,7 +666,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                     body.push_str(&self.generate_expression(expr));
-                    body.push_str("\n");
+                    body.push('\n');
                 }
                 _ => {}
             }
@@ -1419,51 +1418,6 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
     }
 }
 
-#[cfg(test)]
-mod import_fn_alias_map_tests {
-    use super::collect_import_fn_alias_map;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
-
-    fn parse_program(source: &'static str) -> crate::parser::Program<'static> {
-        let mut lexer = Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(Parser::new(tokens)));
-        parser.parse().expect("parse")
-    }
-
-    #[test]
-    fn braced_sibling_fn_import_maps_to_module_qualified_key() {
-        let program = parse_program(
-            r#"
-use http::{json_cors_error, ServerResponse}
-
-pub fn missing_auth() {}
-"#,
-        );
-        let map = collect_import_fn_alias_map(&program);
-        assert_eq!(
-            map.get("json_cors_error").map(String::as_str),
-            Some("http::json_cors_error"),
-            "braced sibling fn import must remap for defining-module ABI, got {map:?}"
-        );
-        assert!(
-            !map.contains_key("ServerResponse"),
-            "type imports must not be treated as fn aliases: {map:?}"
-        );
-    }
-
-    #[test]
-    fn unbraced_sibling_fn_import_still_maps() {
-        let program = parse_program("use http::json_cors_error\npub fn f() {}\n");
-        let map = collect_import_fn_alias_map(&program);
-        assert_eq!(
-            map.get("json_cors_error").map(String::as_str),
-            Some("http::json_cors_error")
-        );
-    }
-}
-
 /// Identity of a function for "is this a method?" checks: (name, body address, extern). Matching on
 /// the bare name silently dropped every free function that shared a name with any method.
 fn fn_identity(name: &str, body: &[&Statement<'_>], is_extern: bool) -> (String, usize, bool) {
@@ -1546,5 +1500,50 @@ impl<'ast> CodeGenerator<'ast> {
                 self.imported_const_names.insert(leaf.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod import_fn_alias_map_tests {
+    use super::collect_import_fn_alias_map;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn parse_program(source: &'static str) -> crate::parser::Program<'static> {
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        parser.parse().expect("parse")
+    }
+
+    #[test]
+    fn braced_sibling_fn_import_maps_to_module_qualified_key() {
+        let program = parse_program(
+            r#"
+use http::{json_cors_error, ServerResponse}
+
+pub fn missing_auth() {}
+"#,
+        );
+        let map = collect_import_fn_alias_map(&program);
+        assert_eq!(
+            map.get("json_cors_error").map(String::as_str),
+            Some("http::json_cors_error"),
+            "braced sibling fn import must remap for defining-module ABI, got {map:?}"
+        );
+        assert!(
+            !map.contains_key("ServerResponse"),
+            "type imports must not be treated as fn aliases: {map:?}"
+        );
+    }
+
+    #[test]
+    fn unbraced_sibling_fn_import_still_maps() {
+        let program = parse_program("use http::json_cors_error\npub fn f() {}\n");
+        let map = collect_import_fn_alias_map(&program);
+        assert_eq!(
+            map.get("json_cors_error").map(String::as_str),
+            Some("http::json_cors_error")
+        );
     }
 }
