@@ -96,6 +96,23 @@ pub fn append<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> Result<()
     f.write_all(contents.as_ref()).map_err(|e| e.to_string())
 }
 
+/// Append bytes to a file, creating it when missing
+pub fn append_bytes<P: AsRef<Path>>(path: P, contents: &[u8]) -> Result<(), String> {
+    append(path, contents)
+}
+
+/// Flush a file's or directory's data and metadata to the storage device (fsync). Windows opens no directory as a
+/// file, so a directory is a no-op there; a file needs write access to be flushed there.
+pub fn sync<P: AsRef<Path>>(path: P) -> Result<(), String> {
+    crate::caps::fs_write(&path);
+    let p = path.as_ref();
+    if cfg!(windows) && p.is_dir() {
+        return Ok(());
+    }
+    let f = if cfg!(windows) { std::fs::OpenOptions::new().write(true).open(p) } else { std::fs::File::open(p) };
+    f.and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+}
+
 /// Write string to file (helper for common case)
 pub fn write_string<P: AsRef<Path>>(path: P, contents: &str) -> Result<(), String> {
     write(path, contents.as_bytes())
