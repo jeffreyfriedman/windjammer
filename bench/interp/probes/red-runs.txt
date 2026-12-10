@@ -136,51 +136,108 @@ FAIL sieve: no work for 10x or 100x in sizes.toml
 FAIL sieve: no work for 10x or 100x in sizes.toml
 rc=1 (expected 1)
 
-== 1x Ir moved 0.3% (vecpass off, spread 198 ppm, bar 0.5%): passes
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-vecpass	0	1x	ir	2722748693	2730916939	1.003
+
+== 1x Ir 0.2% under its bar (max of the usual bar and 1 + 3 x spread; vecpass switch 0, spread 240 ppm, bar 1.005000): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/ir-vecpass-0-1x-under.tsv
 rc=0 (expected 0)
 
-== 1x Ir moved 0.8% (vecpass off, spread 198 ppm, bar 0.5%): must fail
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-vecpass	0	1x	ir	2722748693	2744530682	1.008
-FAIL vecpass 0 1x ir: ratio 1.008 is over the bar 1.005
+== 1x Ir 0.2% over its bar (max of the usual bar and 1 + 3 x spread; vecpass switch 0, spread 240 ppm, bar 1.005000): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/ir-vecpass-0-1x-over.tsv
+FAIL vecpass 0 1x ir: ratio 1.007 is over the bar 1.0050
 rc=1 (expected 1)
 
-== 1x Ir moved 1.5% (closures on, spread 9969 ppm, bar 1 + 3 x spread): passes
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-closures	1	1x	ir	113349596	115049839	1.015
+== 1x Ir 0.2% under its bar (max of the usual bar and 1 + 3 x spread; closures switch 1, spread 3957 ppm, bar 1.011871): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/ir-closures-1-1x-under.tsv
 rc=0 (expected 0)
 
-== 1x Ir moved 4% (closures on, spread 9969 ppm): must fail
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-closures	1	1x	ir	113349596	117883579	1.040
-FAIL closures 1 1x ir: ratio 1.040 is over the bar 1.029907
+== 1x Ir 0.2% over its bar (max of the usual bar and 1 + 3 x spread; closures switch 1, spread 3957 ppm, bar 1.011871): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/ir-closures-1-1x-over.tsv
+FAIL closures 1 1x ir: ratio 1.014 is over the bar 1.0119
 rc=1 (expected 1)
 
-== 10x Ir moved 0.6% (structs off, 10x spread 6842 ppm, bar 1 + 3 x spread): passes (failed against the fixed 0.5% bar)
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-structs	0	10x	ir	267304981	268908810	1.006
+== 10x Ir 0.2% under its bar (max of the usual bar and 1 + 3 x spread; structs switch 0, spread 8062 ppm, bar 1.024186): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/ir-structs-0-10x-under.tsv
 rc=0 (expected 0)
 
-== 10x Ir moved 3 x spread + 0.5% (closures on, 10x spread 2410 ppm, factor 1.01223): must fail
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-closures	1	10x	ir	385579289	390294923	1.012
-FAIL closures 1 10x ir: ratio 1.012 is over the bar 1.00723
+== 10x Ir 0.2% over its bar (max of the usual bar and 1 + 3 x spread; structs switch 0, spread 8062 ppm, bar 1.024186): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/ir-structs-0-10x-over.tsv
+FAIL structs 0 10x ir: ratio 1.026 is over the bar 1.0242
 rc=1 (expected 1)
 
-== time moved bar + 2% (vecpass off 1x, 229 ms, time spread 12000 ppm, bar max(5%, 1 + 3 x spread), factor 1.07): must fail
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-vecpass	0	1x	time_ns	229251301	245298892	1.070
-FAIL vecpass 0 1x time_ns: ratio 1.070 is over the bar 1.05
-rc=1 (expected 1)
-
-== time moved to just under the bar (vecpass off 1x, factor 1.04): passes
-$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv <fixture>
-vecpass	0	1x	time_ns	229251301	238421353	1.040
+== Ir spread cap (structs off 1x, committed base, spread 26666 ppm, 1 + 3 x spread = 1.079998, cap 1.08): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/ir-spread-26666.tsv kernels-base.tsv
 rc=0 (expected 0)
+
+== Ir spread cap (structs off 1x, committed base, spread 26667 ppm, 1 + 3 x spread = 1.080001, cap 1.08): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/ir-spread-26667.tsv kernels-base.tsv
+FAIL structs 0 1x ir: spread over cap, re-record
+rc=1 (expected 1)
+
+== Ir spread cap (structs off 1x, committed base, spread 200000 ppm, 1 + 3 x spread = 1.600000, cap 1.08): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/ir-spread-200000.tsv kernels-base.tsv
+FAIL structs 0 1x ir: spread over cap, re-record
+rc=1 (expected 1)
+
+== time at 1.089 of base (vecpass off 1x, 220 ms, spread 30000 ppm, bar 1.09): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-vecpass-0-1x-1.089.tsv
+rc=0 (expected 0)
+
+== time at 1.091 of base (vecpass off 1x, 220 ms, spread 30000 ppm, bar 1.09): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-vecpass-0-1x-1.091.tsv
+FAIL vecpass 0 1x time_ns: ratio 1.091 is over the bar 1.0900
+rc=1 (expected 1)
+
+== short cell (loop5m off 100x, 87 ms, spread 95000 ppm, bar capped at 1.15, +5 ms is 1.057) at 1.149: passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-loop5m-0-100x-1.149.tsv
+rc=0 (expected 0)
+
+== short cell (loop5m off 100x, 87 ms, spread 95000 ppm, bar capped at 1.15, +5 ms is 1.057) at 1.151: must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-loop5m-0-100x-1.151.tsv
+FAIL loop5m 0 100x time_ns: ratio 1.151 is over the bar base + 5 ms and 1.1500
+rc=1 (expected 1)
+
+== loop5m off 10x at 2x (26.7 ms, spread 29000 ppm): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-loop5m-0-10x-2.tsv
+FAIL loop5m 0 10x time_ns: ratio 2.000 is over the bar base + 5 ms and 1.0870
+rc=1 (expected 1)
+
+== short cell (closures on 1x, 3.0 ms, bar 1.15) at base + 4.9 ms: passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-closures-1-1x-plus4900000.tsv
+rc=0 (expected 0)
+
+== short cell (closures on 1x, 3.0 ms, bar 1.15) at base + 5.1 ms: must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv fixtures/time-closures-1-1x-plus5100000.tsv
+FAIL closures 1 1x time_ns: ratio 2.679 is over the bar base + 5 ms and 1.1500
+rc=1 (expected 1)
+
+== time spread cap (vecpass off 1x, 220 ms, spread 50000 ppm, 1 + 3 x spread = 1.150000, cap 1.15): passes
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/time-spread-50000.tsv kernels-base.tsv
+rc=0 (expected 0)
+
+== time spread cap (vecpass off 1x, 220 ms, spread 50001 ppm, 1 + 3 x spread = 1.150003, cap 1.15): must fail
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/time-spread-50001.tsv kernels-base.tsv
+FAIL vecpass 0 1x time_ns: spread over cap, re-record
+rc=1 (expected 1)
+
+== short cell with spread 95000 ppm (loop5m off 100x, 87 ms), unchanged: passes, as a short cell's spread is not held to the cap
+$ wj run ... bench/interp/probes/kernels.wj -- --compare kernels-base.tsv kernels-base.tsv
+rc=0 (expected 0)
+
+== --compare: a row without its spread column (fib30 on 10x ir): must end the run, not skip the cell
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/unreadable-5-columns.tsv kernels-base.tsv
+rc=1 (expected 1)
+
+== --compare: a spread that is not a number (sieve on 1x ir): must end the run
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/unreadable-spread.tsv kernels-base.tsv
+rc=1 (expected 1)
+
+== --compare: a base that is not a number (sieve on 1x ir): must end the run
+$ wj run ... bench/interp/probes/kernels.wj -- --compare fixtures/unreadable-base.tsv kernels-base.tsv
+rc=1 (expected 1)
 
 == switch off/on output mutant (3 Ir runs per cell)
+mutant_off.wj is kernels.wj with one line changed and is not kept: sed 's/off\.push(outputs\[0\])/off.push(outputs[0] + "x")/' kernels.wj > mutant_off.wj
+(the output saved for switch off gets a suffix, so switch on never equals it)
 $ wj run ... bench/interp/probes/mutant_off.wj -- <bin>/wj-3acf96f1a-stamped --kernels sieve --sizes 1x
 # 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  <bin>/wj-3acf96f1a-stamped
 kernel	switch	size	metric	base	spread_ppm
@@ -190,3 +247,4 @@ sieve	1	1x	ir	171297369	482
 sieve	1	1x	time_ns	8693901	0
 FAIL sieve 1x: output differs between switch off and on
 rc=1 (expected 1)
+
