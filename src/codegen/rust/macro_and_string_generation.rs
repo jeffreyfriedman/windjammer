@@ -245,8 +245,8 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } = args[0]
             {
-                if tmpl == "{}" && arg_strs.len() == 2 {
-                    if self.expression_is_windjammer_text(args[1]) {
+                if tmpl == "{}" && arg_strs.len() == 2
+                    && self.expression_is_windjammer_text(args[1]) {
                         let actual = self.infer_actual_safety_type(args[1], &arg_strs[1]);
                         let expected =
                             safety_type_from_parser_type(&Type::String, Some(OwnershipMode::Owned));
@@ -264,7 +264,6 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                         return apply_coercion(&kind, &arg_strs[1], Target::Rust);
                     }
-                }
             }
         }
 
@@ -303,20 +302,17 @@ impl<'ast> CodeGenerator<'ast> {
                     .map(|(idx, s)| {
                         if let Some(ref exp_ty) = expected_elem {
                             if idx < args.len() {
-                                return self.coerce_vec_macro_element(&args[idx], s, exp_ty);
+                                return self.coerce_vec_macro_element(args[idx], s, exp_ty);
                             }
                         }
                         // Untyped vec!: Windjammer text elements are owned `String`s (a string literal, or a module
                         // `const …: string`, which lowers to `&'static str`), like every other `string` value.
-                        if idx < args.len() {
-                            if matches!(args[idx], Expression::Literal { value: Literal::String(_), .. })
-                                || self.expression_is_static_str_value(args[idx])
-                            {
-                                if !s.ends_with(".to_string()") {
+                        if idx < args.len()
+                            && (matches!(args[idx], Expression::Literal { value: Literal::String(_), .. })
+                                || self.expression_is_static_str_value(args[idx]))
+                                && !s.ends_with(".to_string()") {
                                     return format!("{}.to_string()", s);
                                 }
-                            }
-                        }
                         s.clone()
                     })
                     .collect()

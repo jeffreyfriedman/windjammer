@@ -17,7 +17,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn compile_wj_to_rust(source: &str) -> String {
-    let test_id = std::time::SystemTime::now()
+    let _test_id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
@@ -30,7 +30,7 @@ fn compile_wj_to_rust(source: &str) -> String {
 
     let wj_binary = Path::new(env!("CARGO_BIN_EXE_wj"));
 
-    let _output = Command::new(&wj_binary)
+    let _output = Command::new(wj_binary)
         .arg("build")
         .arg("--no-cargo")
         .arg("test_input.wj")

@@ -17,7 +17,7 @@
 mod scratch;
 use scratch::Scratch;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -453,7 +453,7 @@ fn renders_consistently(p: &Program) -> bool {
     true
 }
 
-fn work_dir(name: &str) -> Scratch {
+fn work_dir(_name: &str) -> Scratch {
     let d = Scratch::new("infer");
     let _ = std::fs::remove_dir_all(&d);
     d

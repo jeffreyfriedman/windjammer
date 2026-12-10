@@ -23,7 +23,7 @@ fn compile_wj_to_rust(source: &str) -> String {
 
     let wj_binary = Path::new(env!("CARGO_BIN_EXE_wj"));
 
-    let output = Command::new(&wj_binary)
+    let output = Command::new(wj_binary)
         .arg("build")
         .arg("--no-cargo")
         .arg("test_input.wj")

@@ -56,7 +56,7 @@ fn stale_meta_sidecar_changes_neither_build_nor_explain() {
     // Produce a sidecar for V1 …
     std::fs::write(stale.path().join("prog.wj"), V1).unwrap();
     build(stale.path(), "prog.wj");
-    let meta = find_meta(stale.path());
+    let _meta = find_meta(stale.path());
     assert!(!stale.path().join("prog.wj.meta").exists(), "sidecar written next to the source");
     // … then edit the source to V2 and keep the (now stale) sidecar.
     std::fs::write(stale.path().join("prog.wj"), V2).unwrap();

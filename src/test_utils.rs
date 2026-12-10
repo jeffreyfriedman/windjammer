@@ -66,46 +66,6 @@ macro_rules! test_pattern {
     };
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::parser::Literal;
-
-    #[test]
-    fn test_alloc_expr_works() {
-        let expr = test_alloc_expr(Expression::Literal {
-            value: Literal::Int(42),
-            location: None,
-        });
-
-        match expr {
-            Expression::Literal {
-                value: Literal::Int(n),
-                ..
-            } => assert_eq!(*n, 42),
-            _ => panic!("Wrong expression type"),
-        }
-    }
-
-    #[test]
-    fn test_macro_works() {
-        let expr = test_expr!(Expression::Literal {
-            value: Literal::String("test".to_string()),
-            location: None,
-        });
-
-        match expr {
-            Expression::Literal {
-                value: Literal::String(s),
-                ..
-            } => {
-                assert_eq!(s, "test");
-            }
-            _ => panic!("Wrong expression type"),
-        }
-    }
-}
-
 static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Which thread holds the lock, and how many guards it has (the lock is re-entrant on one thread).
@@ -155,4 +115,44 @@ pub fn in_dir<T>(dir: &std::path::Path, f: impl FnOnce() -> T) -> T {
     debug_assert!(dir.is_dir(), "in_dir: {} is not a directory", dir.display());
     let _g = hold_cwd();
     f()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::Literal;
+
+    #[test]
+    fn test_alloc_expr_works() {
+        let expr = test_alloc_expr(Expression::Literal {
+            value: Literal::Int(42),
+            location: None,
+        });
+
+        match expr {
+            Expression::Literal {
+                value: Literal::Int(n),
+                ..
+            } => assert_eq!(*n, 42),
+            _ => panic!("Wrong expression type"),
+        }
+    }
+
+    #[test]
+    fn test_macro_works() {
+        let expr = test_expr!(Expression::Literal {
+            value: Literal::String("test".to_string()),
+            location: None,
+        });
+
+        match expr {
+            Expression::Literal {
+                value: Literal::String(s),
+                ..
+            } => {
+                assert_eq!(s, "test");
+            }
+            _ => panic!("Wrong expression type"),
+        }
+    }
 }

@@ -61,7 +61,7 @@ fn wj_test_use_project_cargo_preserves_dep_features() {
     let stub_rel = "stub-ui";
     fs::write(
         root.join("Cargo.toml"),
-        &format!(
+        format!(
             r#"[package]
 name = "feature-lib"
 version = "0.1.0"

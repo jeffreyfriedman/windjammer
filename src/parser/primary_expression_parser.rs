@@ -161,8 +161,8 @@ impl Parser {
             Token::Ident(name) => {
                 // Rust-style explicit `move` before closures (`move || …`, `move |x| …`).
                 // Without this, `move || expr` parses as logical-or on identifier `move`.
-                if name == "move" {
-                    if self.position + 1 < self.tokens.len() {
+                if name == "move"
+                    && self.position + 1 < self.tokens.len() {
                         match &self.tokens[self.position + 1].token {
                             Token::Or => {
                                 self.advance(); // consume `move`
@@ -177,7 +177,6 @@ impl Parser {
                             _ => {}
                         }
                     }
-                }
                 let mut qualified_name = name.clone();
                 self.advance();
 
