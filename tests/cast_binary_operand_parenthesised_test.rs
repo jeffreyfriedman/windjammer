@@ -1,5 +1,5 @@
 // Regression: a binary-expression operand of `as` keeps its parentheses in the generated
-// Rust, in every position (let initialiser, index, nested cast, compound operand), so
+// Rust, in every position (let initializer, index, nested cast, compound operand), so
 // `(i * 3) as usize` is never printed as `i * 3 as usize` (which rustc and WJ0003 reject).
 
 #[path = "common/test_utils.rs"]

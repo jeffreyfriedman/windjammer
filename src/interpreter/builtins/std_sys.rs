@@ -557,7 +557,7 @@ fn uuid7(ms: u64, rnd: &mut [u8; 16]) -> String {
     uuid_text(&b)
 }
 
-/// `RUST_LOG`, read through the program-visible `env::var` builtin (env_logger honours it).
+/// `RUST_LOG`, read through the program-visible `env::var` builtin (env_logger honors it).
 fn rust_log(it: &mut Interpreter) -> R<Option<i32>> {
     let v = it.call_builtin_fn("env::var", vec![Value::str("RUST_LOG")])?;
     Ok(match &v {

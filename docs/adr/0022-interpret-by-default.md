@@ -13,7 +13,7 @@ last_verified: 5809fb56e863
 source in milliseconds but was opt-in (`--interpret`) and could not load multi-module projects
 (`use util::math` then `math::square(7)` failed). The goal is a `go run`-like loop: `wj run` in any directory of
 a project runs the whole app instantly, and `wj build` / `wj run --release` produce the compiled binary with
-identical behaviour.
+identical behavior.
 
 ## Decision
 1. **One module system.** The interpreter loads programs through the compiler's file walker

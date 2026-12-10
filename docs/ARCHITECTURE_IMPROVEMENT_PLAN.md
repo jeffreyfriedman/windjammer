@@ -15,7 +15,7 @@ Goal: a foundation where ownership, clones and numeric widths have **one owner**
 - Registries are keyed by bare strings (`get_signature(&str)` ×469, suffix searches ×~100). A free function
   sharing a name with a method was silently dropped / inherited the method's `&Self` receiver.
 - Hidden state: 7 `thread_local!`, 2 `static AtomicBool`, process-global `OnceLock` registries, ~8
-  behaviour-changing env toggles (tests and production ran different code paths).
+  behavior-changing env toggles (tests and production ran different code paths).
 - Hot spots: 3 functions >2,000 lines, 57 >300 lines, ~20 files >2,000 lines, crate-wide
   `#![allow(dead_code)]`, 3 shader stacks, 2 `stdlib_method_traits`.
 
@@ -48,7 +48,7 @@ Compiler `tests/*.rs` are auto-discovered by `build.rs` (top level only). See §
 | Q1 | Fitness tests (`tests/architecture.rs`): forbidden-import edges, function/file length ratchets, env/thread_local ratchet, dead-code allow ratchet, MODULE.md presence | all ratchets pass at today's numbers and only move down |
 | Q2 | Orphan-test detector + recursive test discovery (§5) | adding a file anywhere under `tests/` runs; CI fails on unreachable test files |
 | Q3 | Seed `MODULE.md` for top-level modules; `docs/MODULE_MAP.toml`; generated dependency graph | files exist; fitness test reads the map |
-| 1 | `CompilerConfig` replaces `IrCutoverConfig::from_env()` and env toggles; defaults == production | 0 behaviour-changing env reads outside the driver; tests use production config |
+| 1 | `CompilerConfig` replaces `IrCutoverConfig::from_env()` and env toggles; defaults == production | 0 behavior-changing env reads outside the driver; tests use production config |
 | 2 | Retire cutover flags; delete legacy analyzer fields/paths superseded by the IR | 0 `ir_cutover` references; corpus unchanged |
 | 3 | Remove global state into `CompilationSession` | no `thread_local!`/`static` flags outside driver; determinism test passes |
 | 4 | Break import cycles (neutral `ir_contract`; move registry helpers out of codegen; no nested `Analyzer::new` in codegen) | forbidden-edge allow-list empty |

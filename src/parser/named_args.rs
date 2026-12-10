@@ -263,7 +263,7 @@ impl Parser {
         }
     }
 
-    /// A labelled argument for a callee whose parameters the parser cannot see (another file, the standard library,
+    /// A labeled argument for a callee whose parameters the parser cannot see (another file, the standard library,
     /// a function value, an ambiguous method): backends would silently drop the label, so it is an error.
     fn reject_unresolved_labels(&self, key: &str, args: &Args) -> Result<(), String> {
         if self.call_table.is_none() {

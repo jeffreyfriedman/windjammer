@@ -318,7 +318,7 @@ impl Interpreter {
         }
         // Fd-verified file calls decide on the descriptor they open (`cap_open_read`, `Grant::open_write`). Under a
         // simulating or replaying port nothing is opened, so they are decided by name here like every other sink.
-        let opens_live = self.port_kind().map_or(true, |k| k == super::effect_port::Kind::Record);
+        let opens_live = self.port_kind().is_none_or(|k| k == super::effect_port::Kind::Record);
         for u in uses {
             let resource: Option<String> = match u.res {
                 // minting a capability value: `cap_mint` checks it (against the minting package's scope)
@@ -388,7 +388,7 @@ impl Interpreter {
                 )
             } else if gate.local_profile {
                 format!(
-                    "capability denied: {}{who}\n  = why: this project has no [capabilities] in wj.toml, so `wj run` allows files inside the project directory (plus time, random and console) and nothing else\n  = to allow just this once: run with `--allow {}`\n  = to allow it for good, put this in wj.toml:\n        [capabilities]\n        fs.read = [\"./**\"]\n        fs.write = [\"./**\"]\n        {}\n  = to keep the old behaviour while you migrate: WJ_CAPS=warn (or WJ_CAPS=off)",
+                    "capability denied: {}{who}\n  = why: this project has no [capabilities] in wj.toml, so `wj run` allows files inside the project directory (plus time, random and console) and nothing else\n  = to allow just this once: run with `--allow {}`\n  = to allow it for good, put this in wj.toml:\n        [capabilities]\n        fs.read = [\"./**\"]\n        fs.write = [\"./**\"]\n        {}\n  = to keep the old behavior while you migrate: WJ_CAPS=warn (or WJ_CAPS=off)",
                     d.subject(),
                     d.flag(),
                     d.entry()
@@ -490,7 +490,7 @@ fn arg_text(v: Option<&Value>) -> String {
     match v {
         Some(Value::Str(s)) => (**s).clone(),
         // anything that is not a plain string (a Path object, a computed value) is checked by its display form
-        Some(other) => format!("{}", other.type_name()),
+        Some(other) => other.type_name().to_string(),
         None => String::new(),
     }
 }

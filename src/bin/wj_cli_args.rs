@@ -204,7 +204,7 @@ pub enum Commands {
         hot: bool,
 
         /// Interpreted runs: thread schedule seed (0 = FIFO run-to-block; N explores another
-        /// reproducible interleaving at every synchronisation point)
+        /// reproducible interleaving at every synchronization point)
         #[arg(long, value_name = "N", default_value = "0")]
         sched_seed: u64,
 

@@ -346,7 +346,7 @@ fn selftest_source_mutants_are_killed_by_the_oracle() {
 // ------------------------------------------------------------ ADR-0014 Phase 1 intrinsics
 // stdout and the exit status are compared exactly by the corpus tests above. The tests below add
 // the second stream: stderr text (panic messages, eprintln, debug) against compiled Rust, with the
-// only legitimately different part (source locations, backtrace footer) normalised away.
+// only legitimately different part (source locations, backtrace footer) normalized away.
 
 /// Keep message content; drop what must differ between a generated `.rs` and the `.wj` source.
 fn normalize_stderr(s: &str) -> String {
@@ -467,7 +467,7 @@ fn selftest_stream_and_message_mutants_are_detected() {
     assert_ne!(good.stdout, wrong_stream.stdout);
     assert_ne!(normalize_stderr(&good.stderr), normalize_stderr(&wrong_stream.stderr));
     assert_ne!(normalize_stderr(&good.stderr), normalize_stderr(&wrong_text.stderr));
-    // normalisation keeps content but drops locations
+    // normalization keeps content but drops locations
     assert_eq!(
         normalize_stderr("thread 'main' panicked at a.wj:1:2:\nmsg\nstack backtrace:\n  0: main"),
         normalize_stderr("thread 'main' (9) panicked at build/t.rs:7:5:\nmsg\nnote: run with `RUST_BACKTRACE=1`")

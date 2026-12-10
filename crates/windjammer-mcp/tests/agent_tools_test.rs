@@ -1,5 +1,5 @@
 //! The agent-loop tool surface: check / run / test / format / explain / docs-search, each with a JSON schema
-//! and behaviour equal to the CLI. `run_code` and `test_code` spawn `wj`; set `WJ_BIN` or build it first
+//! and behavior equal to the CLI. `run_code` and `test_code` spawn `wj`; set `WJ_BIN` or build it first
 //! (`cargo build --bin wj`): the tests fail with instructions when it cannot be found.
 
 use std::path::PathBuf;
