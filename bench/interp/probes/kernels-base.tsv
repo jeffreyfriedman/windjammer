@@ -68,117 +68,140 @@
 # spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): structs 1 10x ir: 293 -> 8797
 # spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): structs 1 10x time_ns: 6000 -> 16000
 # spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): structs 1 100x time_ns: 7000 -> 12000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): nbody 0 1x time_ns: 21000 -> 30000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): nbody 0 10x time_ns: 29000 -> 32000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): nbody 1 1x time_ns: 18000 -> 36000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): nbodyf32 0 10x time_ns: 11000 -> 12000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): nbodyf32 0 100x time_ns: 6000 -> 14000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): ecsf32 0 1x time_ns: 29000 -> 40000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): vecpass 0 10x time_ns: 16000 -> 21000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): vecpass 0 100x time_ns: 6000 -> 16000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): vecpass 1 100x time_ns: 17000 -> 19000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): closures 0 1x time_ns: 27000 -> 96000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): closures 0 10x time_ns: 10000 -> 13000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): closures 0 100x time_ns: 8000 -> 27000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): closures 1 1x time_ns: 55000 -> 157000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): fib30 0 1x time_ns: 41000 -> 75000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): fib30 0 100x time_ns: 10000 -> 16000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): loop5m 0 1x time_ns: 63000 -> 130000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): loop5m 1 1x time_ns: 10000 -> 49000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): loop5m 1 10x time_ns: 12000 -> 145000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): strings 0 10x time_ns: 33000 -> 42000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): strings 0 100x time_ns: 7000 -> 36000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): structs 0 1x time_ns: 25000 -> 75000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): structs 0 100x time_ns: 12000 -> 24000
+# spread raised (time_ns, re-recorded on a quiet machine (2026-12-10 04:43Z-05:30Z, six runs back to back, nothing else on the PC); the earlier A/A runs overlapped other jobs): structs 1 1x time_ns: 82000 -> 117000
 kernel	switch	size	metric	base	spread_ppm
 nbody	0	1x	ir	357783454	1801
-nbody	0	1x	time_ns	19535400	21000
+nbody	0	1x	time_ns	18835400	30000
 nbody	0	10x	ir	1580928188	794
-nbody	0	10x	time_ns	132651300	29000
-nbody	0	100x	time_ns	761685703	41000
+nbody	0	10x	time_ns	130838000	32000
+nbody	0	100x	time_ns	752822210	39000
 nbody	1	1x	ir	227826170	1365
-nbody	1	1x	time_ns	6990600	18000
+nbody	1	1x	time_ns	7048402	36000
 nbody	1	10x	ir	447843167	1213
-nbody	1	10x	time_ns	26639800	66000
-nbody	1	100x	time_ns	132166500	20000
+nbody	1	10x	time_ns	26242506	20000
+nbody	1	100x	time_ns	132221527	6000
 nbodyf32	0	1x	ir	305369142	2734
-nbodyf32	0	1x	time_ns	15711000	35000
+nbodyf32	0	1x	time_ns	15690000	34000
 nbodyf32	0	10x	ir	706427084	1107
-nbodyf32	0	10x	time_ns	62545900	11000
-nbodyf32	0	100x	time_ns	266669201	6000
+nbodyf32	0	10x	time_ns	61585400	12000
+nbodyf32	0	100x	time_ns	263477200	14000
 nbodyf32	1	1x	ir	234453249	1815
-nbodyf32	1	1x	time_ns	9126400	67000
+nbodyf32	1	1x	time_ns	9191600	31000
 nbodyf32	1	10x	ir	363720543	1933
-nbodyf32	1	10x	time_ns	31727200	15000
-nbodyf32	1	100x	time_ns	129867702	9000
+nbodyf32	1	10x	time_ns	31722807	15000
+nbodyf32	1	100x	time_ns	130754901	5000
 ecsf32	0	1x	ir	234276502	863
-ecsf32	0	1x	time_ns	11199500	29000
+ecsf32	0	1x	time_ns	11030600	40000
 ecsf32	0	10x	ir	862213574	629
-ecsf32	0	10x	time_ns	62711499	32000
-ecsf32	0	100x	time_ns	169126500	32000
+ecsf32	0	10x	time_ns	62040000	24000
+ecsf32	0	100x	time_ns	167291601	21000
 ecsf32	1	1x	ir	245331891	2522
-ecsf32	1	1x	time_ns	12653900	30000
+ecsf32	1	1x	time_ns	12355600	29000
 ecsf32	1	10x	ir	840937303	1589
-ecsf32	1	10x	time_ns	61445700	25000
-ecsf32	1	100x	time_ns	166619299	20000
+ecsf32	1	10x	time_ns	59166900	20000
+ecsf32	1	100x	time_ns	164623117	7000
 vecpass	0	1x	ir	2722727808	240
-vecpass	0	1x	time_ns	219822694	30000
+vecpass	0	1x	time_ns	218593001	13000
 vecpass	0	10x	ir	26550443590	25
-vecpass	0	10x	time_ns	2183047604	16000
-vecpass	0	100x	time_ns	21822649572	6000
+vecpass	0	10x	time_ns	2143266286	21000
+vecpass	0	100x	time_ns	21396659717	16000
 vecpass	1	1x	ir	119656693	7145
-vecpass	1	1x	time_ns	3993900	58000
+vecpass	1	1x	time_ns	4159500	20000
 vecpass	1	10x	ir	497625598	1966
-vecpass	1	10x	time_ns	25826300	15000
-vecpass	1	100x	time_ns	246927699	17000
+vecpass	1	10x	time_ns	25754800	8000
+vecpass	1	100x	time_ns	240812797	19000
 closures	0	1x	ir	113578307	4691
-closures	0	1x	time_ns	3127500	27000
+closures	0	1x	time_ns	3176900	96000
 closures	0	10x	ir	385387535	2684
-closures	0	10x	time_ns	23293900	10000
-closures	0	100x	time_ns	232384000	8000
+closures	0	10x	time_ns	22989400	13000
+closures	0	100x	time_ns	223692198	27000
 closures	1	1x	ir	113523441	3957
-closures	1	1x	time_ns	3036700	55000
+closures	1	1x	time_ns	3239800	157000
 closures	1	10x	ir	385464459	2872
-closures	1	10x	time_ns	23035900	15000
-closures	1	100x	time_ns	229436799	17000
+closures	1	10x	time_ns	23245000	13000
+closures	1	100x	time_ns	221176398	10000
 fib30	0	1x	ir	146767454	7169
-fib30	0	1x	time_ns	5577400	41000
+fib30	0	1x	time_ns	5546000	75000
 fib30	0	10x	ir	706330182	74
-fib30	0	10x	time_ns	35518900	30000
-fib30	0	100x	time_ns	241249503	10000
+fib30	0	10x	time_ns	35151800	6000
+fib30	0	100x	time_ns	237187099	16000
 fib30	1	1x	ir	146745678	476
-fib30	1	1x	time_ns	5463200	46000
+fib30	1	1x	time_ns	5615200	31000
 fib30	1	10x	ir	706323796	1724
-fib30	1	10x	time_ns	35538000	22000
-fib30	1	100x	time_ns	240126915	21000
+fib30	1	10x	time_ns	35066400	12000
+fib30	1	100x	time_ns	235621300	19000
 hashmap	0	1x	ir	162615464	8086
-hashmap	0	1x	time_ns	6005200	64000
+hashmap	0	1x	time_ns	6037900	58000
 hashmap	0	10x	ir	835518654	1763
-hashmap	0	10x	time_ns	62259000	35000
-hashmap	0	100x	time_ns	901859399	22000
+hashmap	0	10x	time_ns	61719100	17000
+hashmap	0	100x	time_ns	888565405	18000
 hashmap	1	1x	ir	162695406	8068
-hashmap	1	1x	time_ns	6224901	49000
+hashmap	1	1x	time_ns	5941999	31000
 hashmap	1	10x	ir	835464541	1841
-hashmap	1	10x	time_ns	62662900	15000
-hashmap	1	100x	time_ns	923329000	40000
+hashmap	1	10x	time_ns	62292100	11000
+hashmap	1	100x	time_ns	896263048	24000
 loop5m	0	1x	ir	208948682	246
-loop5m	0	1x	time_ns	9233700	63000
+loop5m	0	1x	time_ns	9217700	130000
 loop5m	0	10x	ir	527548177	2825
-loop5m	0	10x	time_ns	26688900	29000
-loop5m	0	100x	time_ns	87480800	95000
+loop5m	0	10x	time_ns	26605700	13000
+loop5m	0	100x	time_ns	86833199	3000
 loop5m	1	1x	ir	208951053	7239
-loop5m	1	1x	time_ns	9155300	10000
+loop5m	1	1x	time_ns	9333100	49000
 loop5m	1	10x	ir	527519992	122
-loop5m	1	10x	time_ns	26499500	12000
-loop5m	1	100x	time_ns	88754499	10000
+loop5m	1	10x	time_ns	26616099	145000
+loop5m	1	100x	time_ns	86805947	8000
 sieve	0	1x	ir	171285805	10619
-sieve	0	1x	time_ns	8208400	46000
+sieve	0	1x	time_ns	8281695	10000
 sieve	0	10x	ir	462693247	3882
-sieve	0	10x	time_ns	29883701	16000
-sieve	0	100x	time_ns	136188000	15000
+sieve	0	10x	time_ns	29651999	10000
+sieve	0	100x	time_ns	134537517	13000
 sieve	1	1x	ir	172978444	11509
-sieve	1	1x	time_ns	8139800	65000
+sieve	1	1x	time_ns	8192000	52000
 sieve	1	10x	ir	462698288	3518
-sieve	1	10x	time_ns	30151800	22000
-sieve	1	100x	time_ns	135858700	19000
+sieve	1	10x	time_ns	29793882	5000
+sieve	1	100x	time_ns	135986998	11000
 strings	0	1x	ir	257966084	7684
-strings	0	1x	time_ns	15735400	87000
+strings	0	1x	time_ns	15363500	28000
 strings	0	10x	ir	1971115512	2876
-strings	0	10x	time_ns	153842200	33000
-strings	0	100x	time_ns	1578359801	7000
+strings	0	10x	time_ns	152441799	42000
+strings	0	100x	time_ns	1517401325	36000
 strings	1	1x	ir	257667994	6676
-strings	1	1x	time_ns	15974099	81000
+strings	1	1x	time_ns	15205604	40000
 strings	1	10x	ir	1970840200	1786
-strings	1	10x	time_ns	157581299	33000
-strings	1	100x	time_ns	1564403514	22000
+strings	1	10x	time_ns	156348000	22000
+strings	1	100x	time_ns	1520565308	8000
 structs	0	1x	ir	94476115	23922
-structs	0	1x	time_ns	2147100	25000
+structs	0	1x	time_ns	2033800	75000
 structs	0	10x	ir	267283043	8062
-structs	0	10x	time_ns	12762400	6000
-structs	0	100x	time_ns	48636701	12000
+structs	0	10x	time_ns	12671158	5000
+structs	0	100x	time_ns	47587900	24000
 structs	1	1x	ir	94481028	1087
-structs	1	1x	time_ns	1994200	82000
+structs	1	1x	time_ns	2070900	117000
 structs	1	10x	ir	267300586	8797
-structs	1	10x	time_ns	12942700	16000
-structs	1	100x	time_ns	48354400	12000
+structs	1	10x	time_ns	12698800	4000
+structs	1	100x	time_ns	47716000	5000
 hashmap	0	100x	ir	7475042808	0
 hashmap	1	100x	ir	7475349244	0
 sieve	0	100x	ir	1652816299	0

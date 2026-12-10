@@ -248,3 +248,8 @@ sieve	1	1x	time_ns	8693901	0
 FAIL sieve 1x: output differs between switch off and on
 rc=1 (expected 1)
 
+
+Quiet re-record (2026-12-10): the merge refuses an A/A output that carries a `# FAIL` line (the gate run now prints its own failures to stdout as `# FAIL <cell>: <reason>` lines), and it reads the time files it is given.
+- Disabled the refusal (`if false && aa_failed`): merge-aa-failed and merge-aa-failed-cell go BAD (rc=0, wanted rc=1).
+- Made the merge ignore `--time` (`let from_time = false`): merge-reads-time-unchanged and merge-reads-time-changed go BAD (the cell takes the Ir recordings' value instead of the time files' median).
+- Restored; 31 of 31 fixtures pass.
