@@ -1,14 +1,20 @@
 //! Gates: `wj install-dev` installs atomically, keeps a timestamped backup (last five), refuses to downgrade
 //! without --force, and refuses a binary that cannot report `--version`.
-// These tests drive `#!/bin/sh` stand-ins, so the whole file is unix-only (whole items per OS, no cfg inside bodies).
-#![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const DAY: i64 = 86_400;
+
+/// Mark a stand-in script executable (Unix mode bits; Windows has none).
+#[cfg(unix)]
+fn make_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+}
+#[cfg(not(unix))]
+fn make_executable(_: &Path) {}
 const T0: i64 = 1_790_000_000;
 
 fn date(t: i64) -> String {
@@ -24,7 +30,7 @@ fn fake(dir: &Path, name: &str, commit: &str, t: i64, built: i64) -> PathBuf {
         date(built)
     );
     fs::write(&p, format!("#!/bin/sh\necho '{line}'\n")).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    make_executable(&p);
     p
 }
 
@@ -54,6 +60,8 @@ fn err(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).to_string()
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn fresh_install_then_upgrade_keeps_a_timestamped_backup() {
     let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -89,6 +97,8 @@ fn fresh_install_then_upgrade_keeps_a_timestamped_backup() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("previous binary kept at"));
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn downgrade_is_refused_without_force_and_leaves_the_install_untouched() {
     let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -120,6 +130,8 @@ fn downgrade_is_refused_without_force_and_leaves_the_install_untouched() {
     assert_eq!(fs::read(&dest).unwrap(), fs::read(&old).unwrap());
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn a_binary_that_cannot_report_its_version_is_never_installed() {
     let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -129,7 +141,7 @@ fn a_binary_that_cannot_report_its_version_is_never_installed() {
     let before = fs::read(&dest).unwrap();
     let broken = src.path().join("broken");
     fs::write(&broken, "#!/bin/sh\nexit 3\n").unwrap();
-    fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+    make_executable(&broken);
     let o = install(&broken, &dest, T0 + DAY, &["--force"]);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert_eq!(fs::read(&dest).unwrap(), before);
@@ -140,6 +152,8 @@ fn a_binary_that_cannot_report_its_version_is_never_installed() {
     );
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn reinstalling_the_same_build_is_a_no_op_and_dry_run_writes_nothing() {
     let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -156,6 +170,8 @@ fn reinstalling_the_same_build_is_a_no_op_and_dry_run_writes_nothing() {
     assert_eq!(entries(dst.path()), ["wj"]);
 }
 
+// Unix-only: the stand-in `wj` is a `#!/bin/sh` script, which Windows cannot execute.
+#[cfg(unix)]
 #[test]
 fn only_the_five_newest_backups_are_kept() {
     let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

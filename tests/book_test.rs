@@ -40,15 +40,14 @@ fn compiled_cmd(wj: &str) -> std::process::Command {
     c
 }
 
-/// The signal that ended the runner, where the OS has signals.
+/// The signal that killed the runner (Unix only; Windows has no signals).
 #[cfg(unix)]
-fn signal_of(status: &std::process::ExitStatus) -> Option<i32> {
-    std::os::unix::process::ExitStatusExt::signal(status)
+fn exit_signal(s: &std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    s.signal()
 }
-
-/// Windows has no signals.
 #[cfg(not(unix))]
-fn signal_of(_status: &std::process::ExitStatus) -> Option<i32> {
+fn exit_signal(_: &std::process::ExitStatus) -> Option<i32> {
     None
 }
 
@@ -62,7 +61,7 @@ fn report(out: &std::process::Output, what: &str) -> String {
     if text.contains("book samples:") {
         format!("{text}{hint}\n(full output: {})", log.display())
     } else {
-        format!("THE RUNNER DID NOT FINISH (status {:?}, signal {:?}); output so far, full copy in {}:\n{text}", out.status.code(), signal_of(&out.status), log.display())
+        format!("THE RUNNER DID NOT FINISH (status {:?}, signal {:?}); output so far, full copy in {}:\n{text}", out.status.code(), exit_signal(&out.status), log.display())
     }
 }
 

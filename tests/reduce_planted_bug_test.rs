@@ -1,6 +1,6 @@
 //! `wj reduce`: planted-bug fixtures. A ~100-file generated program hides one construct that
 //! trips a (fake) compiler; the reducer must shrink the program to that construct, anonymized.
-// These tests drive `#!/bin/sh` stand-ins, so the whole file is unix-only (whole items per OS, no cfg inside bodies).
+// Every test here runs a `#!/bin/sh` stand-in compiler, which Windows cannot execute.
 #![cfg(unix)]
 
 #[path = "common/reduce_fixtures.rs"]

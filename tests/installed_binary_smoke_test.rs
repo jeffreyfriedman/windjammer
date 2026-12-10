@@ -210,9 +210,11 @@ fn check_case(sb: &Sandbox, case: &Case) -> Vec<String> {
     for (label, cwd) in &sb.cwds[1..] {
         let got = run_case(sb, case, label, cwd);
         if got != base {
+            // Name the files that differ (path and content hash), so a CI failure is actionable without a rerun.
+            let only = |a: &[(String, u64)], b: &[(String, u64)]| a.iter().filter(|e| !b.contains(e)).map(|(p, _)| p.clone()).collect::<Vec<_>>();
             problems.push(format!(
-                "{}: behavior differs in cwd '{label}' vs '{base_label}'\n  code {:?} vs {:?}\n  files equal: {}\n--- baseline ---\n{}\n--- {label} ---\n{}",
-                case.name, base.code, got.code, base.files == got.files, base.output, got.output
+                "{}: behavior differs in cwd '{label}' vs '{base_label}'\n  code {:?} vs {:?}\n  files equal: {} (baseline only: {:?}; {label} only: {:?})\n--- baseline ---\n{}\n--- {label} ---\n{}",
+                case.name, base.code, got.code, base.files == got.files, only(&base.files, &got.files), only(&got.files, &base.files), base.output, got.output
             ));
         }
     }

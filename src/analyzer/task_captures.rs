@@ -13,7 +13,7 @@
 use super::task_structure::children;
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const SHARED_WRITE: &str = "WJ0192";
 pub const NOT_SENDABLE: &str = "WJ0193";
@@ -53,7 +53,7 @@ impl CaptureFinding {
 
 /// Every finding of `program`, in source order.
 pub fn check(program: &Program<'_>) -> Vec<CaptureFinding> {
-    let mut cx = Cx { thread_bound: HashMap::new(), out: Vec::new() };
+    let mut cx = Cx { thread_bound: BTreeMap::new(), out: Vec::new() };
     cx.items(&program.items);
     cx.out
 }
@@ -81,7 +81,7 @@ fn thread_bound_value(e: &Expression<'_>) -> Option<String> {
     }
 }
 
-fn pattern_names(p: &Pattern<'_>, out: &mut HashSet<String>) {
+fn pattern_names(p: &Pattern<'_>, out: &mut BTreeSet<String>) {
     match p {
         Pattern::Identifier(n) | Pattern::MutBinding(n) | Pattern::Ref(n) => {
             out.insert(n.clone());
@@ -100,16 +100,16 @@ fn pattern_names(p: &Pattern<'_>, out: &mut HashSet<String>) {
 /// Names a task operand reads, names it declares, and names it assigns to.
 #[derive(Default)]
 struct Uses {
-    read: HashSet<String>,
-    declared: HashSet<String>,
+    read: BTreeSet<String>,
+    declared: BTreeSet<String>,
     assigned: Vec<String>,
     /// Names called as functions (`f(x)`): functions and intrinsics, unless a local closure has the name.
-    called: HashSet<String>,
+    called: BTreeSet<String>,
 }
 
 /// The names a task operand reads from the code around it (minus what it declares itself), and the names it calls as
 /// functions. The Rust backend clones the first set into the task (a name that is only called is a function).
-pub fn task_free_names(e: &Expression<'_>) -> (Vec<String>, HashSet<String>) {
+pub fn task_free_names(e: &Expression<'_>) -> (Vec<String>, BTreeSet<String>) {
     let mut u = Uses::default();
     uses_expr(e, &mut u);
     let mut read: Vec<String> = u.read.into_iter().filter(|n| !u.declared.contains(n)).collect();
@@ -222,7 +222,7 @@ fn pos(loc: &SourceLocation) -> (usize, usize) {
 
 struct Cx {
     /// Locals of the current function known to be thread-bound, with the reason.
-    thread_bound: HashMap<String, String>,
+    thread_bound: BTreeMap<String, String>,
     out: Vec<CaptureFinding>,
 }
 

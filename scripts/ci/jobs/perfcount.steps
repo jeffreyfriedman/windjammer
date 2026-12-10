@@ -1,0 +1,1 @@
+perfcount|cargo test --release --features perf-counters --test perfcount_alloc
