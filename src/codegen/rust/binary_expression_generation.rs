@@ -212,7 +212,7 @@ impl<'ast> CodeGenerator<'ast> {
                     || self
                         .local_var_types
                         .get(name.as_str())
-                        .is_some_and(|t| crate::codegen::rust::type_casting::type_is_usize(t))
+                        .is_some_and(crate::codegen::rust::type_casting::type_is_usize)
                 {
                     return None;
                 }
@@ -679,14 +679,12 @@ impl<'ast> CodeGenerator<'ast> {
                 && !skip_int_promotion_both_inferred_usize
                 && !skip_int_promotion_both_usize_operands
                 && !skip_int_promotion_index_i64_offset
-            {
-                if self.numeric_inference.is_some()
+                && (self.numeric_inference.is_some()
                     || self.promotion_int_type_from_assignment_context().is_some()
                     || (is_arithmetic
                         && self.function_prefers_i32_coord_locals()
-                        && (left_is_int_literal || right_is_int_literal))
-                {
-                    if is_comparison || is_arithmetic {
+                        && (left_is_int_literal || right_is_int_literal)))
+                    && (is_comparison || is_arithmetic) {
                         use crate::type_inference::int_implicit_casts::{
                             get_cast_suffix, is_safe_implicit_cast, promote_types,
                         };
@@ -921,8 +919,6 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                         }
                     }
-                }
-            }
         }
 
         // Mixed `usize` + `i32` in `+` / `-` (dogfooding: voxel grid coordinates).
@@ -1358,106 +1354,6 @@ impl<'ast> CodeGenerator<'ast> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::analyzer::Analyzer;
-    use crate::codegen::rust::CodeGenerator;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
-    use crate::CompilationTarget;
-
-    #[test]
-    fn signed_sentinel_zero_must_not_emit_usize() {
-        let source = r#"
-pub struct Bone {
-    pub parent: i32,
-}
-
-pub fn remove_bone(parent: i32, n: usize) -> bool {
-    if parent >= 0 {
-        let p = parent as usize
-        let mut ci = 0
-        while ci < n {
-            ci = ci + 1
-        }
-        true
-    } else {
-        false
-    }
-}
-
-pub fn find_index() -> i32 {
-    -1
-}
-
-pub fn set_parent(old_parent: i64) {
-    let ci = find_index()
-    if ci < 0 {
-        return
-    }
-    if old_parent >= 0 {
-        let _ = old_parent as usize
-    }
-    let mut ci = 0
-    while ci < 4 {
-        ci = ci + 1
-    }
-}
-"#;
-        let mut lexer = Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(Parser::new(tokens)));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
-        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-        let generated = codegen.generate_program(&program, &analyzed);
-        assert!(
-            !generated.contains("< 0_usize")
-                && !generated.contains(">= 0_usize")
-                && !generated.contains("0_usize as usize"),
-            "signed sentinel 0 must not be usize:\n{generated}"
-        );
-    }
-
-    #[test]
-    fn timestamp_millis_loop_must_not_cast_now_to_i32() {
-        let source = r#"
-fn timestamp_millis() -> i64 {
-    0
-}
-
-pub fn pause_ms(ms: int) {
-    if ms <= 0 {
-        return
-    }
-    let start = timestamp_millis()
-    let deadline = start + ms
-    let mut now = start
-    while now < deadline {
-        now = timestamp_millis()
-    }
-}
-"#;
-        let mut lexer = Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(Parser::new(tokens)));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
-        let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
-        numeric_inference.infer_program(&program);
-        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-        codegen.set_numeric_inference(numeric_inference);
-        let generated = codegen.generate_program(&program, &analyzed);
-        assert!(
-            !generated.contains("(now as i32) < deadline")
-                && !generated.contains("(now as i32)< deadline"),
-            "timestamp_millis loop must not compare i32 now to i64 deadline:\n{generated}"
-        );
-    }
-}
-
 impl<'ast> CodeGenerator<'ast> {
     /// `n` (or a written `*n`) where `n` is an adapter closure parameter whose declared type is at least two
     /// references deep over a Copy type: dereferenced to the value for a comparison, to one reference for
@@ -1551,5 +1447,105 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         generated.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::analyzer::Analyzer;
+    use crate::codegen::rust::CodeGenerator;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::CompilationTarget;
+
+    #[test]
+    fn signed_sentinel_zero_must_not_emit_usize() {
+        let source = r#"
+pub struct Bone {
+    pub parent: i32,
+}
+
+pub fn remove_bone(parent: i32, n: usize) -> bool {
+    if parent >= 0 {
+        let p = parent as usize
+        let mut ci = 0
+        while ci < n {
+            ci = ci + 1
+        }
+        true
+    } else {
+        false
+    }
+}
+
+pub fn find_index() -> i32 {
+    -1
+}
+
+pub fn set_parent(old_parent: i64) {
+    let ci = find_index()
+    if ci < 0 {
+        return
+    }
+    if old_parent >= 0 {
+        let _ = old_parent as usize
+    }
+    let mut ci = 0
+    while ci < 4 {
+        ci = ci + 1
+    }
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+        let generated = codegen.generate_program(program, &analyzed);
+        assert!(
+            !generated.contains("< 0_usize")
+                && !generated.contains(">= 0_usize")
+                && !generated.contains("0_usize as usize"),
+            "signed sentinel 0 must not be usize:\n{generated}"
+        );
+    }
+
+    #[test]
+    fn timestamp_millis_loop_must_not_cast_now_to_i32() {
+        let source = r#"
+fn timestamp_millis() -> i64 {
+    0
+}
+
+pub fn pause_ms(ms: int) {
+    if ms <= 0 {
+        return
+    }
+    let start = timestamp_millis()
+    let deadline = start + ms
+    let mut now = start
+    while now < deadline {
+        now = timestamp_millis()
+    }
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+        let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
+        numeric_inference.infer_program(program);
+        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+        codegen.set_numeric_inference(numeric_inference);
+        let generated = codegen.generate_program(program, &analyzed);
+        assert!(
+            !generated.contains("(now as i32) < deadline")
+                && !generated.contains("(now as i32)< deadline"),
+            "timestamp_millis loop must not compare i32 now to i64 deadline:\n{generated}"
+        );
     }
 }

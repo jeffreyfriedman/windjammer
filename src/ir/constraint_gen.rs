@@ -1579,7 +1579,7 @@ mod tests {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, _, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _, _) = analyzer.analyze_program(program).expect("analyze");
         analyzed
     }
 
@@ -1788,7 +1788,7 @@ pub fn bump(mut c: Counter) {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let bump = analyzed.iter().find(|f| f.decl.name == "bump").unwrap();
         let fc = generate_constraints(bump, Some(&registry));
 
@@ -1900,7 +1900,7 @@ pub fn post_journal_entry(deps: AppDeps, tenant_slug: string, draft: string) -> 
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let post = analyzed
             .iter()
             .find(|f| f.decl.name == "post_journal_entry")
@@ -1951,7 +1951,7 @@ pub fn stamp(deps: AppDeps, line: string) {
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let stamp = analyzed.iter().find(|f| f.decl.name == "stamp").unwrap();
         let fc = generate_constraints_with_fields(
             stamp,

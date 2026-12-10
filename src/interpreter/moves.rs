@@ -208,7 +208,7 @@ impl Interpreter {
                 _ => None,
             });
         }
-        self.moves.pending = links.iter().any(Option::is_some).then(|| (Rc::as_ptr(f) as usize, links));
+        self.moves.pending = links.iter().any(Option::is_some).then_some((Rc::as_ptr(f) as usize, links));
     }
 
     /// After `f`'s parameters are defined (the last `n` variables of the new scope): link them.
