@@ -1,7 +1,7 @@
 //! Post-codegen Rust optimizer. See `MODULE.md`.
 //!
 //! `run` parses the generated Rust with `syn`, lets each enabled pass report
-//! span edits that are provably behaviour-preserving, applies them, and
+//! span edits that are provably behavior-preserving, applies them, and
 //! re-parses the result (an edit set that yields unparsable Rust is discarded).
 
 pub mod config;

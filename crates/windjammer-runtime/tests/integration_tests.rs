@@ -499,16 +499,16 @@ fn test_math_rounding() {
 
 #[test]
 fn test_process_run() {
-    let result = process::run("echo", &[String::from("hello")]);
+    let result = process::run_with_args("echo", &[String::from("hello")]);
     assert!(result.is_ok(), "Failed to run process: {:?}", result);
 
     let output = result.unwrap();
-    assert!(output.contains("hello"));
+    assert!(output.stdout.contains("hello"));
 }
 
 #[test]
 fn test_process_run_failure() {
-    let result = process::run("nonexistent_command_12345", &[]);
+    let result = process::run_with_args("nonexistent_command_12345", &[]);
     assert!(result.is_err());
 }
 

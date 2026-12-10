@@ -45,7 +45,7 @@ struct Ran {
 }
 
 fn sh(command: string) -> Ran {
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => Ran { status: o.status as int, stdout: o.stdout, stderr: o.stderr },
         Err(e) => Ran { status: 127, stdout: "", stderr: e },
     }

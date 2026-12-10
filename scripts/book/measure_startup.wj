@@ -26,7 +26,7 @@ fn cpu_of(wj: string, args: Vec<string>) -> Timed {
     for a in args {
         all.push(a)
     }
-    match process::run_with_output("/usr/bin/time", all) {
+    match process::run_with_args("/usr/bin/time", all) {
         Ok(o) => {
             let mut user = 0.0
             let mut sys = 0.0
@@ -63,7 +63,7 @@ fn main() {
         runs = args[4].parse::<int>() ?? 7
     }
     let scratch = env::temp_dir() + "/wj-book-startup"
-    process::run("rm -rf " + quote(scratch) + " && mkdir -p " + quote(scratch))
+    shell("rm -rf " + quote(scratch) + " && mkdir -p " + quote(scratch), "")
     let hello = scratch + "/hello.wj"
     fs::write(hello, "fn main() {\n    println(\"hello\")\n}\n").unwrap_or(())
 
@@ -85,7 +85,7 @@ fn main() {
     let mut k: int = 0
     while k < compiled_runs {
         let dir = scratch + "/proj" + "${k}"
-        process::run("mkdir -p " + quote(dir + "/src"))
+        shell("mkdir -p " + quote(dir + "/src"), "")
         fs::write(dir + "/wj.toml", "[package]\nname = \"startup" + "${k}" + "\"\nversion = \"0.1.0\"\n").unwrap_or(())
         fs::write(dir + "/src/main.wj", "fn main() {\n    println(\"hello\")\n}\n").unwrap_or(())
         let t = cpu_of("sh", ["-c", "cd " + quote(dir) + " && " + quote(wj) + " run --compiled"])
@@ -110,8 +110,16 @@ fn main() {
         println("too noisy to record: interpreted runs ranged ${lo} to ${hi} ms of CPU")
         process::exit(1)
     }
-    let machine = process::run("uname -sm").unwrap_or("unknown").trim()
+    let machine = shell("uname -sm", "unknown").trim()
     let json = "{\n  \"book.startup.interpret_cpu_ms\": {\"value\": ${median(interp)}},\n  \"book.startup.compiled_cpu_ms\": {\"value\": ${median(compiled)}},\n  \"book.startup.machine\": {\"value\": \"${machine}\"}\n}\n"
     fs::write(out, json).unwrap_or(())
     println("interpreted ${median(interp)} ms, compiled ${median(compiled)} ms of CPU on ${machine}; wrote ${out}")
+}
+
+/// Run a shell command line (`sh -c`) and return its standard output, or `fallback` when it cannot start or fails.
+fn shell(cmd: string, fallback: string) -> string {
+    match process::run_with_args("sh", ["-c", cmd]) {
+        Ok(o) => if o.status == 0 { o.stdout } else { fallback },
+        Err(_) => fallback,
+    }
 }

@@ -56,7 +56,7 @@ impl JitSwitches {
         let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
-        // mutant `switchplumb` (debug builds): the test path forgets the two behaviour switches (tests/interpreter_test_switches_test.rs)
+        // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
@@ -587,7 +587,7 @@ pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<
     results
 }
 
-/// `run_specs_with` with the literal widths shared through `share` (`None`: every test analyses its own
+/// `run_specs_with` with the literal widths shared through `share` (`None`: every test analyzes its own
 /// programs, as before). The share is the test runner's, passed to each test's interpreter (never a static).
 pub fn run_specs_shared(
     specs: Vec<TestSpec>,
@@ -668,6 +668,9 @@ fn run_one_test(
 ) -> TestResult {
     let spec = spec.clone();
     let mut it = Interpreter::new_capturing();
+    // A test of a nested project (`sub/wj.toml`) run from an outer root: relative paths mean the test's own project, as
+    // when run from `sub/` (the compiled harness does the same, `mark_tests`); its grant is that project's.
+    it.virtual_cwd = project_cwd(&spec.file);
     it.width_share = share.width.clone();
     it.parse_share = share.parse.clone();
     share.switches.apply(&mut it);
@@ -703,6 +706,8 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
+    // each test is its own program: an `extern fn` nothing serves fails the tests that call it, not every test
+    it.unbridged_externs = Some(Default::default());
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
@@ -718,6 +723,19 @@ fn run_one_test(
     TestResult { file: spec.file, name: spec.display_name, passed, message }
 }
 
+/// The project root of `file` when the process's working directory is not inside it (a test of a nested project run
+/// from an outer root). The test's relative paths then resolve against its own project, the root its capability grant
+/// covers; the process keeps its directory (see `virtual_cwd.rs`).
+fn project_cwd(file: &Path) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let root = super::caps::project_root(file);
+    let canon_cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+    if canon_cwd.starts_with(&root) {
+        return None;
+    }
+    std::fs::canonicalize(&root).ok().filter(|r| r.is_dir())
+}
+
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash
 /// order, in-memory file system rooted at `project` (with its `fixtures/`), `tmp` as the temp directory.
 pub fn install_simulation(it: &mut Interpreter, cfg: &super::effect_port::sim::SimConfig, project: &Path, tmp: &Path) {
@@ -728,7 +746,7 @@ pub fn install_simulation(it: &mut Interpreter, cfg: &super::effect_port::sim::S
     it.set_deterministic_time(true);
     it.rng = Some(rand::rngs::StdRng::seed_from_u64(cfg.seed));
     // relative paths resolve where the capability gate resolves them: the process's working directory
-    let cwd = std::fs::canonicalize(std::env::current_dir().unwrap_or_default()).unwrap_or_default();
+    let cwd = std::fs::canonicalize(it.current_dir_io().unwrap_or_default()).unwrap_or_default();
     let mut world = World::new(cfg, &cwd, tmp);
     world.load_fixtures(project);
     let header = log::Header {

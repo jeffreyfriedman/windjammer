@@ -81,7 +81,7 @@ fn a_finding_names_the_source_the_sink_and_the_remedy() {
 
 #[test]
 fn a_trusted_annotation_without_a_reason_is_an_error() {
-    let src = "use std::env\nuse std::process\n\n/// wj-taint: trusted\nfn launch() -> string {\n    process::run(env::get_or(\"J\", \"\")).unwrap_or(\"\")\n}\n\nfn main() {\n    println(\"${launch()}\")\n}\n";
+    let src = "use std::env\nuse std::process\n\n/// wj-taint: trusted\nfn launch() -> string {\n    process::run_with_args(env::get_or(\"J\", \"\"), []).map(|o| o.stdout).unwrap_or(\"\")\n}\n\nfn main() {\n    println(\"${launch()}\")\n}\n";
     let d = taint_findings_sources(Path::new("."), &[("t.wj".into(), src.into())]);
     assert!(d.iter().any(|d| d.code == "WJ0173" && d.message.contains("needs a reason")), "{d:?}");
 }

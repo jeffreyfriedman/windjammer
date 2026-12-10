@@ -8,6 +8,8 @@
 pub struct Url {
     pub scheme: String,
     pub host: String,
+    /// The explicit port (`:8080`); `None` when the text gave none or the scheme's own default
+    pub port: Option<u16>,
     pub path: String,
     pub query: Option<String>,
     pub fragment: Option<String>,
@@ -17,6 +19,7 @@ fn from_parsed(parsed: url::Url) -> Url {
     Url {
         scheme: parsed.scheme().to_string(),
         host: parsed.host_str().unwrap_or("").to_string(),
+        port: parsed.port(),
         path: parsed.path().to_string(),
         query: parsed.query().map(str::to_string),
         fragment: parsed.fragment().map(str::to_string),
@@ -37,6 +40,10 @@ pub fn format(u: &Url) -> String {
         out.push_str("://");
     }
     out.push_str(&u.host);
+    if let Some(port) = u.port {
+        out.push(':');
+        out.push_str(&port.to_string());
+    }
     if u.path.is_empty() && !u.host.is_empty() {
         out.push('/');
     } else {
@@ -72,6 +79,14 @@ mod tests {
         assert_eq!(u.path, "/path");
         assert_eq!(u.query.as_deref(), Some("q=1"));
         assert_eq!(u.fragment.as_deref(), Some("top"));
+    }
+
+    #[test]
+    fn format_keeps_an_explicit_port() {
+        let u = parse("https://example.com:8080/x?q=1").unwrap();
+        assert_eq!(u.port, Some(8080));
+        assert_eq!(format(&u), "https://example.com:8080/x?q=1");
+        assert_eq!(parse("https://example.com:443/x").unwrap().port, None);
     }
 
     #[test]

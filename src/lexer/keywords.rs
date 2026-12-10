@@ -1,6 +1,6 @@
 //! The documented keyword table. `docs/reference/keywords.md` is generated from it.
 //!
-//! The lexer's `match` in `identifier_lexing.rs` is the behaviour; this table is the
+//! The lexer's `match` in `identifier_lexing.rs` is the behavior; this table is the
 //! documentation source. `tests` below pin the two together in both directions (every table word
 //! lexes as claimed; every `"word" =>` arm of the match appears here), so neither can drift.
 

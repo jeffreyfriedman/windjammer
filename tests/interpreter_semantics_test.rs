@@ -10,7 +10,7 @@
     feature = "interpreter_tests",
 ))]
 
-//! Interpreter semantics: every test pins Rust-equivalent behaviour (integer widths and
+//! Interpreter semantics: every test pins Rust-equivalent behavior (integer widths and
 //! overflow panics, formatting, ownership-irrelevant value semantics, error spans).
 //! Expected values are hand-derived from Rust semantics, not from the interpreter's output.
 //! Differential tests against compiled Rust live in `interpreter_differential_test.rs`.

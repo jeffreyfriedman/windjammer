@@ -4,6 +4,8 @@
 pub struct Url {
     pub scheme: string,
     pub host: string,
+    /// The explicit port (`:8080`); `None` when the text gave none or the scheme's own default.
+    pub port: Option<u16>,
     pub path: string,
     pub query: Option<string>,
     pub fragment: Option<string>,
@@ -16,7 +18,30 @@ fn parse(text: string) -> Result<Url, string> {
 
 /// Reconstruct a URL string from parsed parts.
 fn format(u: Url) -> string {
-    "" + ""
+    // scheme://host[:port]path[?query][#fragment]; an empty path after a host is "/"
+    let mut out = ""
+    if u.scheme != "" {
+        out = u.scheme + "://"
+    }
+    out = out + u.host
+    match u.port {
+        Some(p) => out = out + ":${p}",
+        None => {},
+    }
+    if u.path == "" && u.host != "" {
+        out = out + "/"
+    } else {
+        out = out + u.path
+    }
+    match u.query {
+        Some(q) => out = out + "?" + q,
+        None => {},
+    }
+    match u.fragment {
+        Some(f) => out = out + "#" + f,
+        None => {},
+    }
+    out
 }
 
 /// Resolve `rel` against `base`.

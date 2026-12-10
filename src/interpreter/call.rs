@@ -824,6 +824,10 @@ impl Interpreter {
             _ => f,
         };
         if f.is_extern {
+            // `wj test --interpret`: the load-time refusal of an extern nothing serves, raised by the test that calls it
+            if let Some(e) = self.unbridged_externs.as_ref().and_then(|m| m.get(&f.name)) {
+                return Err(e.clone().into());
+            }
             // a package's own `ffi` code, served by the crate host (docs/design/interp-package-rust-half.md)
             if let Some(path) = self.crate_host.as_ref().and_then(|h| h.extern_path(&f.name)) {
                 return self.call_crate_fn(&path, args);
@@ -1153,6 +1157,14 @@ impl Interpreter {
                 return f(self, &recv, args);
             }
         }
+        if let Value::Enum(e) = &recv {
+            // builtin enums (`http::HttpError`) keep their methods in the native table
+            if e.ty.is_builtin() {
+                if let Some(f) = self.builtins.native_method(&e.ty, method) {
+                    return f(self, &recv, args);
+                }
+            }
+        }
         let kind = Kind::of(&recv);
         let imp = self.builtins.method(kind, method);
         self.run_builtin_method(imp, kind, recv, place, method, args)
@@ -1161,7 +1173,9 @@ impl Interpreter {
     /// Does `call_builtin_method` dispatch `recv` by its kind alone (so the implementation found for
     /// a kind can be reused for every receiver of that kind)?
     pub(crate) fn builtin_by_kind(recv: &Value) -> bool {
+        // other enums (`http::HttpError`) may have native methods, found by their type name
         !matches!(recv, Value::Int(_, super::int::IntTy::U128) | Value::Native(_) | Value::Struct(_))
+            && !matches!(recv, Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering"))
     }
 
     /// The second half of `call_builtin_method`: run `imp`, the registry's method `method` for `kind`.

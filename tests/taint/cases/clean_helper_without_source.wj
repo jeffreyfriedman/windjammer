@@ -2,7 +2,7 @@
 use std::process
 
 fn execute(command: string) -> string {
-    process::run(command).unwrap_or("")
+    process::run_with_args(command, []).map(|o| o.stdout).unwrap_or("")
 }
 
 fn main() {

@@ -29,7 +29,7 @@ impl Interpreter {
         let Some(first) = args.first() else { return Ok(String::new()) };
         let fmt = match deref_value(first.clone())? {
             Value::Str(s) => s,
-            other => return Ok(self.display_string(&other)?),
+            other => return self.display_string(&other),
         };
         let mut out = String::new();
         let mut next = 1usize;
@@ -214,6 +214,9 @@ impl Interpreter {
                     }
                 }
                 Ok(out)
+            }
+            Value::Enum(e) if super::builtins::std_http::http_error_display(e).is_some() => {
+                Ok(super::builtins::std_http::http_error_display(e).unwrap_or_default())
             }
             Value::Struct(_) | Value::Enum(_) => {
                 let tn = v.type_name();

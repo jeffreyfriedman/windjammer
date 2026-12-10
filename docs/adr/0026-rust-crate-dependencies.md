@@ -52,7 +52,7 @@ Pros: no hand-written file. Cons: needs a nightly toolchain and a crate download
 slow and network-dependent, and Rust signatures (generics, lifetimes, traits) do not map to Windjammer types
 automatically. Better as a **generator** for A (a proposed `rust-surface` subcommand) than as the source of truth.
 
-### C. Trust the call (today's behaviour, minus `compile_error!`)
+### C. Trust the call (today's behavior, minus `compile_error!`)
 Emit the call verbatim and let rustc judge. Pros: zero work. Cons: errors arrive as rustc text about generated code,
 ownership is guessed (the boundary-signature failure exists precisely to forbid guessing), and the call stays
 outside the capability model.

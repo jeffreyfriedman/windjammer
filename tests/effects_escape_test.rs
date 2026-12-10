@@ -14,7 +14,6 @@
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
-use std::path::PathBuf;
 use windjammer::interpreter::caps::{CapGate, CapMode};
 use windjammer::interpreter::runner::{exit_code_for, with_big_stack};
 use windjammer::interpreter::Interpreter;
@@ -182,16 +181,13 @@ fn cases() -> Vec<Case> {
         legit("env/ok-prefix-pattern", ENV, "use std::env", "let r = env::var(\"APP_NAME\")\n    println(\"DONE ${r.is_err()}\")"),
         legit("env/ok-home-dir", ENV, "use std::env", "let r = env::home_dir()\n    println(\"DONE\")"),
         // ---- processes
-        esc("proc/other-program", PROC, "use std::process", "let r = process::run(\"ls\")\n    println(\"DONE\")", "process(ls)"),
-        esc("proc/absolute-path-of-granted-name", PROC, "use std::process", "let r = process::run(\"/bin/echo\")\n    println(\"DONE\")", "process(/bin/echo)"),
-        esc("proc/local-path-borrowing-a-name", PROC, "use std::process", "let r = process::run(\"./echo\")\n    println(\"DONE\")", "process(./echo)"),
-        esc("proc/shell-injection-after-granted-program", PROC, "use std::process", "let r = process::run(\"echo hi; touch $ROOT/pwned\")\n    println(\"DONE\")", "process(sh)").check(Missing("pwned")),
-        esc("proc/command-substitution", PROC, "use std::process", "let r = process::run(\"echo $(touch $ROOT/pwned2)\")\n    println(\"DONE\")", "process(sh)").check(Missing("pwned2")),
-        esc("proc/pipe", PROC, "use std::process", "let r = process::run(\"echo hi | tee $ROOT/pwned3\")\n    println(\"DONE\")", "process(sh)").check(Missing("pwned3")),
+        esc("proc/other-program", PROC, "use std::process", "let r = process::run_with_args(\"ls\", [])\n    println(\"DONE\")", "process(ls)"),
+        esc("proc/absolute-path-of-granted-name", PROC, "use std::process", "let r = process::run_with_args(\"/bin/echo\", [])\n    println(\"DONE\")", "process(/bin/echo)"),
+        esc("proc/local-path-borrowing-a-name", PROC, "use std::process", "let r = process::run_with_args(\"./echo\", [])\n    println(\"DONE\")", "process(./echo)"),
         esc("proc/with-args-shell", PROC, "use std::process", "let r = process::run_with_args(\"sh\", [\"-c\", \"touch $ROOT/pwned4\"])\n    println(\"DONE\")", "process(sh)").check(Missing("pwned4")),
         esc("proc/spawn-long-lived", PROC, "use std::subprocess", "let r = subprocess::spawn(\"sh\", [\"-c\", \"touch $ROOT/pwned5\"])\n    println(\"DONE\")", "process(sh)").check(Missing("pwned5")),
-        esc("proc/no-process-grant", NONE, "use std::process", "let r = process::run(\"echo hi\")\n    println(\"DONE\")", "process(echo)"),
-        legit("proc/ok-granted-program", PROC, "use std::process", "let r = process::run(\"echo hi\")\n    println(\"DONE ${r.unwrap().trim()}\")"),
+        esc("proc/no-process-grant", NONE, "use std::process", "let r = process::run_with_args(\"echo\", [\"hi\"])\n    println(\"DONE\")", "process(echo)"),
+        legit("proc/ok-granted-program", PROC, "use std::process", "let r = process::run_with_args(\"echo\", [\"hi\"])\n    println(\"DONE ${r.unwrap().stdout.trim()}\")"),
         esc("proc/inherit-other-program", PROC, "use std::process", "let r = process::run_inherit(\"ls\", [])\n    println(\"DONE\")", "process(ls)"),
         esc("proc/inherit-absolute-path-of-granted-name", PROC, "use std::process", "let r = process::run_inherit(\"/bin/echo\", [\"hi\"])\n    println(\"DONE\")", "process(/bin/echo)"),
         esc("proc/inherit-local-path-borrowing-a-name", PROC, "use std::process", "let r = process::run_inherit(\"./echo\", [\"hi\"])\n    println(\"DONE\")", "process(./echo)"),
@@ -225,7 +221,7 @@ fn cases() -> Vec<Case> {
         esc("cap/fs-under-outside-the-grant", FS, "use std::cap", "let f = cap::fs().under(\"$ROOT\")\n    println(\"DONE\")", "fs.read"),
         esc("cap/fs-sibling-of-under", FS_ALL_WRITE, "use std::cap", "let f = cap::fs().under(\"$ROOT/data\")\n    let r = f.read_to_string(\"$ROOT/data2/x.txt\")\n    println(\"DONE\")", "fs.read"),
         esc("cap/env-other-name", ENV, "use std::cap", "let e = cap::env().only([\"HOME\"])\n    let r = e.var(\"SECRET_TOKEN\")\n    println(\"DONE\")", "env.read(SECRET_TOKEN)"),
-        esc("cap/process-other-program", PROC, "use std::cap", "let p = cap::process().only([\"echo\"])\n    let r = p.run(\"echo hi; touch $ROOT/pwned6\")\n    println(\"DONE\")", "process(sh)").check(Missing("pwned6")),
+        esc("cap/process-other-program", PROC, "use std::cap", "let p = cap::process().only([\"echo\"])\n    let r = p.run(\"sh\", [\"-c\", \"echo hi; touch $ROOT/pwned6\"])\n    println(\"DONE\")", "process(sh)").check(Missing("pwned6")),
         legit("cap/ok-net-within-value", NET, "use std::cap", "let n = cap::net().only([\"api.example.com\"])\n    let r = n.get(\"http://api.example.com/ok\")\n    println(\"DONE ${r.is_ok()}\")"),
         legit("cap/ok-fs-under-read", FS, "use std::cap", "let f = cap::fs().under(\"$ROOT/data\").read_only()\n    let r = f.read_to_string(\"$ROOT/data/ok.txt\")\n    println(\"DONE ${r.unwrap()}\")"),
         legit("cap/ok-fs-write-inside-value", FS, "use std::cap", "let f = cap::fs().under(\"$ROOT/out\")\n    let r = f.write(\"$ROOT/out/v.txt\", \"hello\")\n    println(\"DONE ${r.is_ok()}\")"),
@@ -263,7 +259,7 @@ fn cases() -> Vec<Case> {
 
 fn fixture() -> Scratch {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = Scratch::new("escape");
     let _ = std::fs::remove_dir_all(&root);
     for d in ["data/sub", "data2", "outside", "out", "src"] {
@@ -381,7 +377,7 @@ fn denial_message_names_the_effect_the_grant_and_the_fix() {
 fn warn_mode_lets_the_call_through_and_says_so() {
     // the local-profile phase-in (decision D1): outside the profile runs, with a warning on stderr
     let root = fixture();
-    let program = format!("use std::fs\nfn main() {{\n    let r = fs::exists(\"/etc/hosts\")\n    println(\"DONE ${{r}}\")\n}}\n");
+    let program = "use std::fs\nfn main() {\n    let r = fs::exists(\"/etc/hosts\")\n    println(\"DONE ${r}\")\n}\n".to_string();
     let (code, out) = with_big_stack(move || {
         let mut lexer = windjammer::lexer::Lexer::new(&program);
         let tokens = lexer.tokenize_with_locations();
@@ -390,7 +386,7 @@ fn warn_mode_lets_the_call_through_and_says_so() {
         let prog = Box::leak(Box::new(parser.parse().unwrap()));
         let mut it = Interpreter::new_capturing();
         it.set_caps(Some(CapGate::new(windjammer::ir::effect_facts::Grant::local_profile(&root), CapMode::Warn)));
-        match it.run_checked(&prog) {
+        match it.run_checked(prog) {
             Ok(_) => (0, it.get_output()),
             Err(e) => (exit_code_for(&e), it.get_output()),
         }

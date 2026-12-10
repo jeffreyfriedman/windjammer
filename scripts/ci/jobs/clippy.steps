@@ -1,0 +1,2 @@
+# one step per line: [windows:|ubuntu:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+clippy|cargo clippy --all-targets -- -D warnings

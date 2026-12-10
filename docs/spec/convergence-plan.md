@@ -172,7 +172,7 @@ signature resolution, C3/C5). Each needs its owner first; the solver should then
 **Remaining D-CLONE-OUTSIDE-SOLVER findings (2026-11-05, 13).** Fixed in this round: the redundant copy under an
 explicit borrow (`&a.1.clone()` in comparisons, 5) and parameter fields stored in struct literals (`Config { host:
 self.host }`, now IrFunction clone sites, 2). Left, by owner: **needs C5** (local or formal ownership decides whether an
-element/field is borrowed or copied): `let` initialisers of elements (`let node = nodes[i]`: bug_vec_index x2,
+element/field is borrowed or copied): `let` initializers of elements (`let node = nodes[i]`: bug_vec_index x2,
 vector_indexing_ownership, generics_function), an element passed to a closure-typed parameter (prog_event_handlers),
 `self.children.unwrap()` on a borrowed receiver (vec_index_local_var x2), `s.union(&other)` resolved to an owned formal
 (hashset_basics); **needs C4 element types**: `w[0]` from `windows` (vec_slices_windows), `svo[0]` from an external

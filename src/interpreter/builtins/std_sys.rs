@@ -343,14 +343,24 @@ fn register_fs(r: &mut Registry) {
 
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |it, a| run_command(it, arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.type_name("ProcessCommand");
     r.func("process::run_with_args", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 1, "run_with_args")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        let args = string_items(it, arg(&a, 1, "run_with_args")?)?;
+        Ok(run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, None))
+    });
+    r.func("process::command", |it, a| {
+        let program = arg_str(&a, 0, "command")?.to_string();
+        let args = string_items(it, arg(&a, 1, "command")?)?;
+        Ok(Value::Native(Rc::new(ProcessCommandObj { program, args, cwd: None })))
+    });
+    r.native("ProcessCommand", "cwd", |_, v, a| {
+        let c = pcmd(v)?;
+        let dir = arg_str(&a, 0, "cwd")?.to_string();
+        Ok(Value::Native(Rc::new(ProcessCommandObj { program: c.program.clone(), args: c.args.clone(), cwd: Some(dir) })))
+    });
+    r.native("ProcessCommand", "run", |it, v, _| {
+        let c = pcmd(v)?;
+        Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()))
     });
 
     r.func("random::range", |it, a| {
@@ -464,7 +474,7 @@ fn register_uuid_log_strings(r: &mut Registry) {
     macro_rules! log_fn {
         ($($path:literal, $with:literal, $en:literal, $lvl:expr);*) => {$(
             r.func($path, |it, a| {
-                it.log_emit($lvl, &arg_str(&a, 0, $path)?);
+                it.log_emit($lvl, &arg_str(&a, 0, $path)?, None);
                 Ok(Value::Unit)
             });
             r.func($with, |it, a| {
@@ -557,7 +567,7 @@ fn uuid7(ms: u64, rnd: &mut [u8; 16]) -> String {
     uuid_text(&b)
 }
 
-/// `RUST_LOG`, read through the program-visible `env::var` builtin (env_logger honours it).
+/// `RUST_LOG`, read through the program-visible `env::var` builtin (env_logger honors it).
 fn rust_log(it: &mut Interpreter) -> R<Option<i32>> {
     let v = it.call_builtin_fn("env::var", vec![Value::str("RUST_LOG")])?;
     Ok(match &v {
@@ -591,7 +601,7 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     }
     fn chars(p: &[u8], t: &[u8]) -> bool {
         match (p.split_first(), t.split_first()) {
-            (None) => true,
+            (None, None) => true,
             (None, Some(_)) => false,
             (Some((b'*', rest)), _) => chars(rest, t) || t.split_first().is_some_and(|(_, tail)| chars(p, tail)),
             (Some((b'?', rest)), Some((_, tail))) => chars(rest, tail),
@@ -601,35 +611,72 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     }
     fn segs(p: &[&str], t: &[&str]) -> bool {
         match (p.split_first(), t.split_first()) {
-            (None) => true,
+            (None, None) => true,
             (None, Some(_)) => false,
             (Some((&"**", rest)), _) => segs(rest, t) || t.split_first().is_some_and(|(_, tail)| segs(p, tail)),
             (Some((pat, rest)), Some((seg, tail))) => chars(pat.as_bytes(), seg.as_bytes()) && segs(rest, tail),
-            (Some(_)) => false,
+            (Some(_), None) => false,
         }
     }
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(it: &Interpreter, program: &str, args: &[String]) -> R {
-    // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let mut cmd;
-    if args.is_empty() {
-        let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        cmd = std::process::Command::new(prog);
-        cmd.args(argv);
-    } else {
-        cmd = std::process::Command::new(program);
-        cmd.args(args);
+/// A child process under construction: `process::command(program, args)`, then `.cwd(dir)`, then `.run()`.
+struct ProcessCommandObj {
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+}
+impl Native for ProcessCommandObj {
+    fn type_name(&self) -> &'static str {
+        "ProcessCommand"
     }
-    // a `set_current_dir` is virtual in the interpreter: the child starts in the program's directory
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn pcmd(v: &Value) -> R<&ProcessCommandObj> {
+    downcast::<ProcessCommandObj>(v).ok_or_else(|| semantic("expected a ProcessCommand"))
+}
+
+fn string_items(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
+    Ok(it.to_items(v)?.iter().filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None }).collect())
+}
+
+/// Run a child to completion: (status, stdout, stderr). It starts in `cwd` when one is given, else in the program's
+/// working directory (the one `fs::set_current_dir` set: the interpreter keeps that per run, the process's own never
+/// moves). Only a program that cannot start is an `Err`.
+fn exec(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Result<(i32, String, String), String> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
     it.start_in_cwd(&mut cmd);
-    let out = cmd.output();
-    Ok(match out {
-        Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
-        Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
-        Err(e) => Value::err(Value::str(e.to_string())),
-    })
+    if let Some(dir) = cwd {
+        // a relative directory is relative to the program's working directory, as in the compiled runtime
+        match it.current_dir_io() {
+            Ok(base) => cmd.current_dir(base.join(dir)),
+            Err(_) => cmd.current_dir(dir),
+        };
+    }
+    let o = cmd.output().map_err(|e| e.to_string())?;
+    Ok((o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string()))
+}
+
+/// `ProcessOutput` for every finished child, whatever its exit status; `Err` only when the program cannot start.
+fn run_command(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Value {
+    match exec(it, program, args, cwd) {
+        Ok((status, stdout, stderr)) => Value::ok(Value::Struct(Rc::new(StructVal {
+            name: Rc::from("ProcessOutput"),
+            fields: vec![
+                (Rc::from("status"), Value::Int(status as i128, IntTy::I32)),
+                (Rc::from("stdout"), Value::str(stdout)),
+                (Rc::from("stderr"), Value::str(stderr)),
+            ],
+            copy: false,
+            uid: 0,
+        }))),
+        Err(e) => Value::err(Value::str(e)),
+    }
 }
 
 impl Interpreter {

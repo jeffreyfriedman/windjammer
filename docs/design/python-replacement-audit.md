@@ -23,7 +23,7 @@ repository, ranks them, records the ports, and lists what each port taught us.
 
 ## How a port is verified
 
-A port is behaviourally identical when it prints the same bytes, exits with the same status and leaves the same files as the
+A port is behaviorally identical when it prints the same bytes, exits with the same status and leaves the same files as the
 original on the same inputs. `scripts/wj/port_gates.wj` checks exactly that:
 
 * every case lives in `tests/py_ports/<port>/<case>/`: a command line for the port (`cmd`), a command line for the original
@@ -94,7 +94,7 @@ recorded as a Python fallback.
 | Flags after the script path were captured by `wj run` (`wj run tool.wj --release`, `--record` and others belong to the tool) | `wj run argv.wj --name value` | PATH and everything after it is the program's; wj's own flags go before PATH; a leading `--` is still accepted (`tests/interpreter_cli_test.rs`) |
 | A grant could never cover generated sources or manifests: writes to `*.wj`, `wj.toml` and lock files needed an exact path | a generator writing `out/NAME.wj` for many names | a pattern whose last segment spells the file's own suffix (`./out/*.wj`, `./tmp/**/wj.toml`) grants it; `**` alone still never reaches them (unit test in `src/ir/effect_facts/manifest.rs`, documented in `docs/INTERPRETER.md`) |
 | String and char literals had no `\u{...}` escape, and `"\0"` silently became `"0"` | `"caf\u{e9}"` | lexer support, malformed escapes keep their old meaning; spec rule SPEC-LEX-016 with an executable example and `tests/lexer_tests.rs` |
-| No way to run a program on the terminal and get its status: `run_with_output` buffers, and `subprocess::read_line` treats a blank line as end of output | a test runner printing a progress line, a blank line, then results | `std::process::run_inherit(program, args) -> Result<i32, string>` (capability-gated like the other process sinks; `tests/interpreter_std_modules_test.rs`, runtime unit test) |
+| No way to run a program on the terminal and get its status: `run_with_args` buffers, and `subprocess::read_line` treats a blank line as end of output | a test runner printing a progress line, a blank line, then results | `std::process::run_inherit(program, args) -> Result<i32, string>` (capability-gated like the other process sinks; `tests/interpreter_std_modules_test.rs`, runtime unit test) |
 
 ### Answered by ecosystem packages
 
@@ -111,7 +111,7 @@ recorded as a Python fallback.
 * `std::json` object keys come back sorted; fine for data, wrong for files that people diff.
 * `strings.substring` counts characters while `find`, `rfind`, and regex matches report byte offsets; `s[a..b]` is bytes.
   Mixing them corrupts non-ASCII text. The ports slice with `s[a..b]` throughout.
-* `std::regex` has no look-around and `Captures` carries no group offsets; the mutant generator checks neighbouring bytes by
+* `std::regex` has no look-around and `Captures` carries no group offsets; the mutant generator checks neighboring bytes by
   hand and derives group offsets from contiguous groups.
 * `str.split(..)` returns an iterator, so `parts[0]` fails with `indexing Iterator with i64` and no hint to collect;
   `strings.split` returns a `Vec`.
@@ -124,7 +124,7 @@ recorded as a Python fallback.
   neither; `strings.split_lines` keeps a final empty element when compiled and drops it interpreted; `s.substring(0, n as usize)`
   compiled to `s[0..n]` with the cast dropped; in `c + 1` with `c: usize` the literal is typed `i32`. The new packages avoid the
   affected calls and are tested both ways (`wj test --interpret` and `wj test`); each item is a parity-gate candidate.
-* No `isatty`: `check-versions` printed colour only on a terminal; the port prints plain text.
+* No `isatty`: `check-versions` printed color only on a terminal; the port prints plain text.
 * `fs.write` drops file modes, so fixtures that must stay executable are copied with `cp -R`.
 * Per-dependency capability grants cannot name an arbitrary program path (`process = ["/abs/wj"]` has to be spelled out), so
   scripts that drive a user-supplied binary launch it through `env`, which makes `env` and `sh` the broad grants of
@@ -136,7 +136,7 @@ recorded as a Python fallback.
 
 ### Python fallbacks
 
-Python fallback: per-child timeout, no `process` function can stop a program after N seconds (`scripts/interpreter_coverage.py` runs the interpreter on hundreds of files with a 20 s limit each), repro: `process::run_with_output("sh", ["-c", "sleep 100"])` blocks for 100 s.
+Python fallback: per-child timeout, no `process` function can stop a program after N seconds (`scripts/interpreter_coverage.py` runs the interpreter on hundreds of files with a 20 s limit each), repro: `process::run_with_args("sh", ["-c", "sleep 100"])` blocks for 100 s.
 
 Python fallback: owned by the readiness stream, `scripts/interp_readiness.py` and `scripts/readiness/*`; ported last and only if clearly safe.
 
@@ -191,7 +191,7 @@ What helped:
 What hurt:
 
 * The span problem above: an error inside `${...}` points at a made-up column.
-* Silent wrong behaviour in escapes (`"\0"` was `"0"`, `"\u{e9}"` was `u{e9}`), found only by comparing with Python output;
+* Silent wrong behavior in escapes (`"\0"` was `"0"`, `"\u{e9}"` was `u{e9}`), found only by comparing with Python output;
   the gate is what caught it.
 * Keywords as names: `fn string(self)`, `use crate::int` fail to parse with "Expected function name"; the error does not say the
   name is reserved.

@@ -369,6 +369,7 @@ fn register_csv_url_mime(r: &mut Registry) {
                 vec![
                     ("scheme", s(u.scheme())),
                     ("host", s(u.host_str().unwrap_or(""))),
+                    ("port", Value::option(u.port().map(|p| Value::Int(p as i128, IntTy::U16)))),
                     ("path", s(u.path())),
                     ("query", Value::option(u.query().map(s))),
                     ("fragment", Value::option(u.fragment().map(s))),
@@ -387,6 +388,7 @@ fn register_csv_url_mime(r: &mut Registry) {
             Some(v) => v.as_option().and_then(|o| o.cloned()).and_then(|x| if let Value::Str(t) = x { Some((*t).clone()) } else { None }),
             None => None,
         };
+        let opt_value = |n: &str| field(&u, n).and_then(|v| v.as_option().and_then(|o| o.cloned()));
         let (scheme, host, path) = (f("scheme"), f("host"), f("path"));
         let mut out = String::new();
         if !scheme.is_empty() {
@@ -394,6 +396,10 @@ fn register_csv_url_mime(r: &mut Registry) {
             out.push_str("://");
         }
         out.push_str(&host);
+        if let Some(Value::Int(p, _)) = opt_value("port") {
+            out.push(':');
+            out.push_str(&p.to_string());
+        }
         if path.is_empty() && !host.is_empty() {
             out.push('/');
         } else {
@@ -429,7 +435,7 @@ fn register_csv_url_mime(r: &mut Registry) {
                 return Ok(s(m));
             }
         }
-        Ok(s(&mime_guess::from_path(path).first_or_octet_stream().to_string()))
+        Ok(s(MIME_OCTET_STREAM))
     });
     r.func("mime::is_text", |_, a| {
         let m = arg_str(&a, 0, "is_text")?;
@@ -482,6 +488,9 @@ fn csv_write(head: Option<Vec<String>>, rows: &[Vec<String>]) -> R {
         Err(e) => Value::err(s(&e.to_string())),
     })
 }
+
+/// The fallback of `std/mime.wj` for an extension its table does not list.
+const MIME_OCTET_STREAM: &str = "application/octet-stream";
 
 const MIME_CONSTS: &[(&str, &str)] = &[
     ("TEXT_HTML", "text/html; charset=utf-8"),
@@ -556,7 +565,7 @@ fn mime_for_ext(ext: &str) -> String {
     let n = ext.trim().trim_start_matches('.').to_ascii_lowercase();
     match known_mime(&n) {
         Some(m) => m.to_string(),
-        None => mime_guess::from_ext(&n).first_or_octet_stream().to_string(),
+        None => MIME_OCTET_STREAM.to_string(),
     }
 }
 
@@ -632,7 +641,7 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 
 /// Case-insensitive hex to bytes; `None` for odd length or a non-hex digit.
 fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);

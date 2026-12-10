@@ -9,7 +9,7 @@ struct Runner {
 
 impl Runner {
     fn go(self) -> string {
-        process::run(self.program).unwrap_or("")
+        process::run_with_args(self.program, []).map(|o| o.stdout).unwrap_or("")
     }
 }
 

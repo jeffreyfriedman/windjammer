@@ -104,6 +104,15 @@ pub enum Name {
     Shared(Rc<str>),
 }
 
+impl Name {
+    /// True for a name the standard library built (`Name::Static`); a program's own types carry `Name::Shared`.
+    /// Builtin behavior keyed on a type name must check this first, so a program's `enum HttpError` is its own type.
+    #[inline]
+    pub fn is_builtin(&self) -> bool {
+        matches!(self, Name::Static(_))
+    }
+}
+
 impl std::ops::Deref for Name {
     type Target = str;
     #[inline]

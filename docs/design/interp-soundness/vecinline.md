@@ -24,7 +24,7 @@ pointer to the old buffer because all views were cleared before it.
 
 ## Part B: `flags[i]` read through a READ view, inline in machine code
 `Ctx::views` (`View{key, ptr, len}`, by `slot % 4`) already lets machine code STORE into a packed vector without a call;
-`index_set` fills it after `Rc::make_mut` (so the storage is unique). I add a read-only flavour:
+`index_set` fills it after `Rc::make_mut` (so the storage is unique). I add a read-only flavor:
 * Built by `index_get` after a successful direct packed read, only when the body is `Packed` with exactly the wanted
   element type (bool / i64 / float: `view_elem`), AND uniquely owned (`Rc::strong_count == 1 && weak_count == 0`).
   Key = `view_key(slot, type) | READ_VIEW`. A store view of the same slot/type already in the bucket is kept (it is

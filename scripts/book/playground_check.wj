@@ -23,7 +23,7 @@ fn quote(s: string) -> string {
 }
 
 fn sh(command: string) -> int {
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => {
             print(o.stdout)
             eprint(o.stderr)
@@ -38,7 +38,7 @@ fn sh(command: string) -> int {
 
 // stdout of a command, trimmed ("" on failure)
 fn capture(command: string) -> string {
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }
@@ -47,7 +47,7 @@ fn capture(command: string) -> string {
 // Runs one program through the built wasm (run-node.mjs, the page's own code path): exit status 0 and exactly `want` on stdout.
 fn smoke_case(site: string, wasm: string, input: string, want: string, label: string) -> bool {
     let command = "node " + quote(site + "/run-node.mjs") + " " + quote(input) + " --wasm " + quote(wasm) + " 2>&1"
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => {
             if o.status != 0 {
                 println("FAIL smoke ${label}: exit ${o.status}: ${strings.trim(o.stdout + o.stderr)}")

@@ -48,6 +48,40 @@ impl HttpMethod {
 }
 
 //===============================================
+// CLIENT ERRORS
+//===============================================
+
+/// Why a client request produced no response. A response with any status, 4xx and 5xx included, is
+/// `Ok(Response)`: read `status_code()`, or call `error_for_status()` to turn a non-2xx into `Status(code)`.
+/// The interpreter and the compiled runtime produce the same variants.
+pub enum HttpError {
+    /// The request took longer than its timeout
+    Timeout,
+    /// The request was canceled before it finished
+    Canceled,
+    /// The connection could not be made (DNS, refused, unreachable); the text says why
+    Connect(string),
+    /// The server answered with a non-2xx status (from `Response::error_for_status`)
+    Status(u16),
+    /// Anything else (a malformed method, a body that broke off); the text says why
+    Other(string),
+}
+
+impl HttpError {
+    /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or briefly
+    /// away (status 429, 502, 503 or 504, the usual convention). A canceled request was stopped on purpose,
+    /// and other statuses (404, 500, ...) answer the same way again, so they are not retried.
+    pub fn is_retryable(self) -> bool {
+        match self {
+            HttpError::Timeout => true,
+            HttpError::Connect(_) => true,
+            HttpError::Status(code) => code == 429 || code == 502 || code == 503 || code == 504,
+            _ => false,
+        }
+    }
+}
+
+//===============================================
 // CLIENT TYPES
 //===============================================
 
@@ -66,39 +100,39 @@ struct Headers {
 // Simple HTTP Methods
 
 @async
-fn get(url: string) -> Result<Response, string> {
+fn get(url: string) -> Result<Response, HttpError> {
     // Implementation wraps: reqwest::get(url).await
-    Err("HTTP client requires reqwest (auto-added)")
+    Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
 }
 
 @async
-fn post(url: string, body: string) -> Result<Response, string> {
+fn post(url: string, body: string) -> Result<Response, HttpError> {
     // Implementation wraps: reqwest::Client::new().post(url).body(body)
-    Err("HTTP client requires reqwest (auto-added)")
+    Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
 }
 
 @async
-fn put(url: string, body: string) -> Result<Response, string> {
+fn put(url: string, body: string) -> Result<Response, HttpError> {
     // Implementation wraps: reqwest::Client::new().put(url).body(body)
-    Err("HTTP client requires reqwest (auto-added)")
+    Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
 }
 
 @async
-fn patch(url: string, body: string) -> Result<Response, string> {
+fn patch(url: string, body: string) -> Result<Response, HttpError> {
     // Implementation wraps: reqwest::Client::new().patch(url).body(body)
-    Err("HTTP client requires reqwest (auto-added)")
+    Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
 }
 
 @async
-fn delete(url: string) -> Result<Response, string> {
+fn delete(url: string) -> Result<Response, HttpError> {
     // Implementation wraps: reqwest::Client::new().delete(url)
-    Err("HTTP client requires reqwest (auto-added)")
+    Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
 }
 
 @async
-fn head(url: string) -> Result<Response, string> {
+fn head(url: string) -> Result<Response, HttpError> {
     // Implementation wraps: reqwest::Client::new().head(url)
-    Err("HTTP client requires reqwest (auto-added)")
+    Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
 }
 
 // Response Methods
@@ -122,6 +156,11 @@ impl Response {
         Err("Not yet implemented")
     }
     
+    /// `Ok(self)` for a 2xx status, `Err(HttpError::Status(code))` otherwise
+    fn error_for_status(self) -> Result<Response, HttpError> {
+        Ok(self)
+    }
+
     fn status_code(self) -> u16 {
         // Wraps: response.status_code() (HTTP status is 16-bit)
         self.status
@@ -162,8 +201,8 @@ impl ClientRequest {
         self
     }
 
-    fn send(self) -> Result<Response, string> {
-        Err("HTTP client requires reqwest (auto-added)")
+    fn send(self) -> Result<Response, HttpError> {
+        Err(HttpError::Other("HTTP client requires reqwest (auto-added)"))
     }
 }
 
@@ -206,9 +245,9 @@ impl RequestBuilder {
     }
     
     @async
-    fn send(self) -> Result<Response, string> {
+    fn send(self) -> Result<Response, HttpError> {
         // Wraps: builder.send().await
-        Err("Not yet implemented")
+        Err(HttpError::Other("Not yet implemented"))
     }
 }
 

@@ -45,7 +45,7 @@ pub fn stdlib_effect_declarations() -> Vec<EffectConstraint> {
     out
 }
 
-/// Effects for a runtime std callee (`fs::copy`, `std::process::run`, `http::get`).
+/// Effects for a runtime std callee (`fs::copy`, `std::process::run_with_args`, `http::get`).
 pub fn effects_for_runtime_callee(qualified_name: &str) -> Vec<Effect> {
     let registry = SignatureRegistry::stdlib();
     let module = runtime_module_segment(qualified_name);
@@ -463,8 +463,8 @@ mod tests {
             })
         };
         assert!(
-            has("process::run", Effect::ProcessSpawn) || has("run", Effect::ProcessSpawn),
-            "process::run must be ProcessSpawn from scanned runtime, not a spawn/exec name list. decls={decls:?}"
+            has("process::run_with_args", Effect::ProcessSpawn) || has("run_with_args", Effect::ProcessSpawn),
+            "process::run_with_args must be ProcessSpawn from scanned runtime, not a spawn/exec name list. decls={decls:?}"
         );
         assert!(
             has("fs::copy", Effect::FsWrite) || has("copy", Effect::FsWrite),

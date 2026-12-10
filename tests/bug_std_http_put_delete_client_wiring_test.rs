@@ -28,7 +28,7 @@ use std::http
 pub fn put_text(url: string, body: string) -> Result<string, string> {
     match http.put(url, body) {
         Ok(response) => response.text(),
-        Err(e) => Err(e),
+        Err(e) => Err(e.to_string()),
     }
 }
 "#;
@@ -54,7 +54,7 @@ use std::http
 pub fn patch_text(url: string, body: string) -> Result<string, string> {
     match http.patch(url, body) {
         Ok(response) => response.text(),
-        Err(e) => Err(e),
+        Err(e) => Err(e.to_string()),
     }
 }
 "#;
@@ -78,7 +78,7 @@ use std::http
 pub fn delete_url(url: string) -> Result<string, string> {
     match http.delete(url) {
         Ok(response) => response.text(),
-        Err(e) => Err(e),
+        Err(e) => Err(e.to_string()),
     }
 }
 "#;
@@ -97,7 +97,7 @@ use std::http
 pub fn head_url(url: string) -> Result<string, string> {
     match http.head(url) {
         Ok(response) => response.text(),
-        Err(e) => Err(e),
+        Err(e) => Err(e.to_string()),
     }
 }
 "#;

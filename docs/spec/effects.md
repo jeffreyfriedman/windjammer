@@ -3,7 +3,7 @@
 [ADR-0021](../adr/0021-effects-and-capabilities.md) (accepted 2026-10-12; implementation staged E1-E7) decides
 this chapter. **Stages E1 and E2 (interpreter side) are implemented:** effect inference (SPEC-EFF-001..007), grants enforced in the interpreter
 (008..011), `wj check` findings (013..016, 018..020), `std::cap` values (012), per-package grants and the lock file (030), and `wj explain-effects`. Rules marked [PLANNED] carry an `xfail`
-example: the example states the intended behaviour, it is expected to fail today, and the run fails if it starts
+example: the example states the intended behavior, it is expected to fail today, and the run fails if it starts
 passing. They are the acceptance tests of the later stages (E2 compiled-backend guards; E3 replay;
 E4 `durable fn`; E5 code mode). `--deterministic-time` and `--sched-seed` give a virtual clock, a seeded random
 generator and reproducible interleavings (SPEC-EFF-027, SPEC-EFF-028).
@@ -55,7 +55,7 @@ fn load() -> string { fs::read_to_string("cfg.toml").unwrap_or("") }
 fn save(s: string) { let _ = fs::write("out.txt", s) }
 fn fetch() -> bool { http::get("http://api.example.com/").is_ok() }
 fn home() -> bool { env::var("HOME").is_ok() }
-fn list() -> bool { process::run("ls").is_ok() }
+fn list() -> bool { process::run_with_args("ls", []).is_ok() }
 fn stamp() -> int { time::now().timestamp() }
 fn roll() -> int { random::range(1, 7) }
 fn main() {}
@@ -271,7 +271,7 @@ Then the run stops with exit status 126 and a message containing `capability den
 ```windjammer
 use std::process
 fn main() {
-    println("${process::run("ls").is_ok()}")
+    println("${process::run_with_args("ls", []).is_ok()}")
 }
 ```
 Manifest (`wj.toml`):
@@ -631,7 +631,7 @@ fn main() {
 ```windjammer
 use std::process
 fn listing() -> string {
-    "ls says ${process::run("ls").unwrap_or("")}"
+    "ls says ${process::run_with_args("ls", []).unwrap_or("")}"
 }
 fn main() {
     println(listing())

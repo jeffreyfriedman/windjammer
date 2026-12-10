@@ -4,6 +4,6 @@ use std::process
 
 fn main() {
     let seconds: int = fs::read_to_string("wait.txt").unwrap_or("1").parse().unwrap_or(1)
-    let out = process::run("sleep ${seconds}")
+    let out = process::run_with_args("sleep ${seconds}", [])
     println("${out}")
 }

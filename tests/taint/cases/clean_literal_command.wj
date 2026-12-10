@@ -2,6 +2,6 @@
 use std::process
 
 fn main() {
-    let out = process::run("echo hello")
+    let out = process::run_with_args("echo hello", [])
     println("${out}")
 }

@@ -1,7 +1,6 @@
 //! Struct literal → source mapping opportunities (direct mapping, FromRow, etc.).
 
 use crate::parser::*;
-use std::collections::HashMap;
 
 use super::super::{Analyzer, MappingStrategy, StructMappingOptimization};
 

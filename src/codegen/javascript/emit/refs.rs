@@ -1,4 +1,4 @@
-//! `&mut` realisation for JavaScript/TypeScript.
+//! `&mut` realization for JavaScript/TypeScript.
 //!
 //! JS has no pointers. Values whose JS representation is an immutable primitive or a value that is
 //! replaced rather than mutated (numbers, BigInt, strings, booleans, `Option`, `Result`, enum
@@ -18,7 +18,7 @@ use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::Ty;
 
 impl<'m> Js<'m> {
-    /// Is `&mut T` realised as an accessor cell (rather than by sharing the object)?
+    /// Is `&mut T` realized as an accessor cell (rather than by sharing the object)?
     pub fn cell_ty(&self, t: &Ty) -> bool {
         match t {
             Ty::Adt(n, _) => !(self.is_struct(n) || self.m.traits.iter().any(|t| t.name == *n)),

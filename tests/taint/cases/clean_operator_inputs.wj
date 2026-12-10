@@ -7,7 +7,7 @@ use std::process
 fn main() {
     let args = env::args()
     let home = env::get_or("HOME", "")
-    let out = process::run("ls ${home}")
+    let out = process::run_with_args("ls ${home}", [])
     println("${out}")
     let result = fs::write(args[1], "data")
     println("${result}")

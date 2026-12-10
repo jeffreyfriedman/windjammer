@@ -1,0 +1,29 @@
+// Conformance Test: std::url parse, format and join
+//
+// SEMANTIC CONTRACT:
+// - parse returns Err for text that is not an absolute URL
+// - format of a parsed URL reproduces the explicit port, path and query
+// - join resolves a relative reference against a base (RFC 3986)
+//
+// EXPECTED OUTPUT:
+// [url_bad] err=true
+// [url_ok] ok=true
+// [url_format] https://example.com:8080/x?q=1
+// [url_join] https://example.com/a/c
+// [url_all] PASSED
+
+use std::url
+
+fn main() {
+    println("[url_bad] err=${url::parse("not a url").is_err()}")
+    println("[url_ok] ok=${url::parse("https://example.com/a/b").is_ok()}")
+    match url::parse("https://example.com:8080/x?q=1") {
+        Ok(u) => println("[url_format] ${url::format(u)}"),
+        Err(e) => println("[url_format] error ${e}"),
+    }
+    match url::join("https://example.com/a/b", "c") {
+        Ok(s) => println("[url_join] ${s}"),
+        Err(e) => println("[url_join] error ${e}"),
+    }
+    println("[url_all] PASSED")
+}

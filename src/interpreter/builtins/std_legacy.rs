@@ -37,7 +37,8 @@ fn eq_pair(it: &mut Interpreter, a: &[Value], name: &str) -> R<(Value, Value, St
 
 pub fn register(r: &mut Registry) {
     // ----- std::test (runtime `test.rs`) -----
-    for name in ["test::assert"] {
+    {
+        let name = "test::assert";
         r.func(name, |_, a| {
             let ok = matches!(arg(&a, 0, "assert")?, Value::Bool(true));
             assertion(ok, || {
@@ -119,7 +120,7 @@ pub fn register(r: &mut Registry) {
     refuse!(r, "net::post_async", "the engine HTTP client is not interpreted; use `std::http::post`");
     refuse!(r, "net::download", "downloads are not interpreted; use `std::http::get` and `std::fs::write`");
     refuse!(r, "net::upload", "uploads are not interpreted; use `std::http::post`");
-    refuse!(r, "process::execute", "the engine process API is not interpreted; use `std::process::run` or `run_with_args`");
+    refuse!(r, "process::execute", "the engine process API is not interpreted; use `std::process::run_with_args` or `process::command`");
     refuse!(r, "process::spawn", "the engine process API is not interpreted; use `std::subprocess`");
     refuse!(r, "fs::read_file", "the engine file API is not interpreted; use `std::fs::read_to_string`");
     refuse!(r, "fs::write_file", "the engine file API is not interpreted; use `std::fs::write`");

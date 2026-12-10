@@ -166,10 +166,9 @@ pub fn register(r: &mut Registry) {
         Ok(native(narrowed(it, &g.0, EffectKind::Process, patterns)?, ProcCap))
     });
     r.native("CapProcess", "run", |it, v, a| {
-        let cmd = arg_str(&a, 0, "run")?;
+        let prog = arg_str(&a, 0, "run")?;
         let g = &me::<ProcCap>(v, "Process")?.0;
-        let prog = crate::ir::effect_facts::scope_match::parse_command(cmd.as_str()).0;
-        through(it, g, EffectKind::Process, Some(&prog), "process::run", a)
+        through(it, g, EffectKind::Process, Some(prog.as_str()), "process::run_with_args", a)
     });
 
     // ---- Clock, Rng (no resource: the value only carries the right to read time / draw random numbers)
