@@ -5,7 +5,7 @@ fn main() {
     let parts = line.split(" ")
     let f = parts.first()
 //~               ^^^^^ ERROR WJ0035 `first` is a list method
-    println("${f}")
+    println("${f ?? "none"}")
 }
 
 // No report: collected first, consumed once, a list from the start, an iterator only walked.
