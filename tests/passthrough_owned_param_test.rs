@@ -27,10 +27,10 @@ fn compile_with_external_sigs(source: &str, external_sigs: &SignatureRegistry) -
     let program = Box::leak(Box::new(parser.parse().unwrap()));
     let mut analyzer = Analyzer::new();
     let (analyzed_fns, registry, _) = analyzer
-        .analyze_program_with_global_signatures(&program, external_sigs)
+        .analyze_program_with_global_signatures(program, external_sigs)
         .unwrap();
     let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-    codegen.generate_program(&program, &analyzed_fns)
+    codegen.generate_program(program, &analyzed_fns)
 }
 
 #[test]
