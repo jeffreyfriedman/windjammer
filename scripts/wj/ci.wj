@@ -635,7 +635,8 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     cmd = cmd + "b=$(git hash-object -w " + quote(tmp + "/job.toml") + "); git update-index --add --cacheinfo 100644,$b,.ci/job.toml\n"
     for f in tool_files() {
         let mode = if f.ends_with(".sh") { "100755" } else { "100644" }
-        cmd = cmd + "b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "\n"
+        // overlay a tool file only into a base that lacks it: a base that carries its own copy (its shard.wj matches its own wj) is never overwritten
+        cmd = cmd + "if git cat-file -e " + sha + ":" + f + " 2>/dev/null; then echo 'kept from base:  " + f + "' >> " + quote(tmp + "/notes") + "; else b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "; echo 'overlaid:        " + f + "' >> " + quote(tmp + "/notes") + "; fi\n"
     }
     let mut n = 0
     for x in extra {
@@ -648,6 +649,13 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     cmd = cmd + "git update-ref refs/heads/" + lane + " $j " + ZERO_SHA + "\n"
     cmd = cmd + "echo $j\n"
     let o = run(cmd)
+    if !cfg.selftest {
+        for l in strings.split_lines(out_of("cat " + quote(tmp + "/notes") + " 2>/dev/null")) {
+            if l.len() > 0 {
+                say("submit: tool file " + l)
+            }
+        }
+    }
     run("rm -rf " + quote(tmp))
     if o.status != 0 {
         return refuse(4, "cannot create " + lane + " in " + repo + ": " + strings.trim(o.err))
@@ -1570,6 +1578,21 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
     }
+    if name == "o1" {
+        // a base that already carries scripts/ci/shard.wj (and the other tool files) is never overlaid; a base that lacks one gets the harness copy
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w.src
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p scripts/ci && printf 'base-own-shard\\n' > scripts/ci/shard.wj && git add scripts/ci/shard.wj && git commit -q -m own-shard")
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let j = make_job_commit(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new())
+        let kept = out_of("git -C " + quote(s) + " show " + j.msg + ":scripts/ci/shard.wj")
+        let a = show("o1", "a base's own shard.wj is not overwritten by the job commit", 0, if kept == "base-own-shard" { 0 } else { 1 }, kept)
+        let agg = out_of("git -C " + quote(s) + " cat-file -e " + j.msg + ":scripts/ci/aggregate.sh && echo yes")
+        let b = show("o1", "a tool file the base lacks (aggregate.sh) is still overlaid", 0, if agg == "yes" { 0 } else { 1 }, agg)
+        drop_world(w)
+        return a && b
+    }
     if name == "g7" {
         // G1c's range starts at the PUBLIC refs: a trailer on a landed but unpublished ancestor is pushed with the lane yet was never scanned
         let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -1996,7 +2019,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" {
@@ -2232,6 +2255,16 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b && c && d && e && f && g && h
     }
+    if name == "h1" {
+        // ci.sh must refuse a stale wj for selftest, warn for harness subcommands, and fail closed on a missing or failing wj
+        let o = run("sh " + quote(real.root + "/scripts/ci/ci_sh_stale_wj_test.sh") + " 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return a
+    }
     if name == "v1" {
         // a selector that cannot be satisfied must fail the shard even when another selector in it ran tests
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2296,7 +2329,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {

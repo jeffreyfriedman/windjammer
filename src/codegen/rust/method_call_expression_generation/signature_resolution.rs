@@ -92,7 +92,7 @@ impl<'ast> CodeGenerator<'ast> {
         })?;
         fields
             .get(field.as_str())
-            .and_then(|ft| Self::type_to_name(ft))
+            .and_then(Self::type_to_name)
     }
 
     /// Resolve the receiver type for method signature lookup (`self.field` → field type, not owner struct).

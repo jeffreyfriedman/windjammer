@@ -1261,7 +1261,7 @@ mod tests {
             lo += 1;
             hi += 1;
         }
-        assert_eq!(lo + hi, 190 - 190 % 2);
+        assert_eq!(lo + hi, 190);
     }
 
     #[test]

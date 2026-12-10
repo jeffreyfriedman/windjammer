@@ -28,12 +28,18 @@
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
-/// Bug #1: modules that import egui/eframe must emit `#[cfg(feature = "desktop")]`
-/// on their `pub mod` declarations (or equivalent metadata-driven gate).
+/// Bug #1: a desktop-only module declared in `wj.toml` `[module_features]` gets
+/// `#[cfg(feature = "desktop")]` on its `pub mod` and `pub use`; other modules stay ungated.
+/// The gate is declared, never guessed from imports or names (22b7bb078).
 #[test]
 fn desktop_backend_import_should_cfg_gate_module() {
     // Multi-file library layout: entry + desktop-only module.
     let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("wj.toml"),
+        "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n\n[module_features]\ndesktop = [\"desktop_panel\"]\n",
+    )
+    .unwrap();
     let src = dir.path().join("src");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
@@ -47,18 +53,18 @@ pub mod desktop_panel
     std::fs::write(
         src.join("chrome.wj"),
         r#"
-pub fn label() -> string { "ok".to_string() }
+pub fn label() -> string { "ok" }
 "#,
     )
     .unwrap();
     std::fs::write(
         src.join("desktop_panel.wj"),
         r#"
-// Uses desktop backend types — codegen must feature-gate this module.
+// Uses desktop backend types; wj.toml declares it desktop-only.
 use egui::Ui
 
 pub fn paint(ui: Ui) -> string {
-    "panel".to_string()
+    "panel"
 }
 "#,
     )
@@ -88,11 +94,13 @@ pub fn paint(ui: Ui) -> string {
         .or_else(|_| std::fs::read_to_string(out.join("mod.rs")))
         .unwrap_or_default();
 
-    let gated = lib.contains("#[cfg(feature = \"desktop\")]")
-        && (lib.contains("pub mod desktop_panel") || lib.contains("mod desktop_panel"));
+    let gate = "#[cfg(feature = \"desktop\")]\n";
     assert!(
-        gated || output.status.success() && combined.contains("cfg(feature"),
-        "desktop_panel (egui import) must be cfg-gated in generated mod. lib.rs:\n{}\ncompiler:\n{}",
+        output.status.success()
+            && lib.contains(&format!("{gate}pub mod desktop_panel;"))
+            && !lib.contains(&format!("{gate}pub mod chrome;"))
+            && lib.contains("pub mod chrome;"),
+        "desktop_panel (declared desktop-only) must be cfg-gated in generated mod, chrome not. lib.rs:\n{}\ncompiler:\n{}",
         lib,
         combined
     );
