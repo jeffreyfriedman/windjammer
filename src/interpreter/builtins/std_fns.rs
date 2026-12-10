@@ -351,9 +351,9 @@ fn register_std_modules(r: &mut Registry) {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default()
     }
     let _ = now;
-    r.func("time::now_millis", |it, _| Ok(Value::Int((it.wall_ns() / 1_000_000) as i128, IntTy::I64)));
-    r.func("time::now_unix", |it, _| Ok(Value::Int((it.wall_ns() / 1_000_000_000) as i128, IntTy::I64)));
-    r.func("time::now_unix_nano", |it, _| Ok(Value::Int(it.wall_ns() as i128, IntTy::I64)));
+    r.func("time::now_millis", |it, _| Ok(Value::Int(it.wall_ns() / 1_000_000, IntTy::I64)));
+    r.func("time::now_unix", |it, _| Ok(Value::Int(it.wall_ns() / 1_000_000_000, IntTy::I64)));
+    r.func("time::now_unix_nano", |it, _| Ok(Value::Int(it.wall_ns(), IntTy::I64)));
     r.func("time::sleep_millis", |it, a| {
         it.sleep_ns(arg_int(&a, 0, "sleep_millis")?.max(0) as u64 * 1_000_000)?;
         Ok(Value::Unit)

@@ -8,8 +8,8 @@
 //! - the build runs at the lowest priority (`nice -n 19`), detached, with no terminal I/O, and offline
 //!   (`CARGO_NET_OFFLINE`), so it never fetches;
 //! - a project with Rust crate dependencies is not built speculatively (their build scripts would run).
-//! Compiling runs none of the program's code and needs no grant. The verdict surfaces as the footer of the next
-//! interpreted run (`wj: note: the compiled build of this exact program failed ...`).
+//!   Compiling runs none of the program's code and needs no grant. The verdict surfaces as the footer of the next
+//!   interpreted run (`wj: note: the compiled build of this exact program failed ...`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -69,7 +69,7 @@ pub fn start(input: &Path) -> Option<u32> {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
-    let out = root.join("speculative").join(crate::cli::verdict::program_key(input)?.get(..16)?.to_string());
+    let out = root.join("speculative").join(crate::cli::verdict::program_key(input)?.get(..16)?);
     let _ = std::fs::create_dir_all(&out);
     // `wj build` records the verdict (cli::verdict::record_cargo_json); the scratch output is removed afterwards
     let script = "nice -n 19 \"$0\" build \"$1\" --output \"$2\" --no-lint >/dev/null 2>&1; rm -rf \"$2\"";

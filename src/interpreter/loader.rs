@@ -252,7 +252,7 @@ impl Interpreter {
             // Is it a module?
             let child = if item_shadows_module {
                 None
-            } else if cur == 0 && i == start && self.modules[0].children.get(&seg).is_none() {
+            } else if cur == 0 && i == start && !self.modules[0].children.contains_key(&seg) {
                 self.load_child_module(0, &seg)?
             } else {
                 self.load_child_module(cur, &seg)?
