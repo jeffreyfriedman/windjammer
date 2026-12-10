@@ -172,7 +172,7 @@ Rules:
 | A bare parameter name in `@ensures` reads the entry value (`__x__for_ensures`) | a bare name reads the exit value; the entry value is `old(x)` | `wj fix` rewrites a bare parameter that the body can change to `old(x)`; for any other parameter both meanings agree and nothing changes |
 | `result` found by text substitution | `result` resolved on the AST | none; a parameter named `result` follows the clash table |
 | Two run-time helper sets (`test.rs:432`, `contracts.rs:71`) and a public `contracts::old` (`contracts.rs:140`) | one internal module that user code cannot call | none in user code; the decorators are the only spelling |
-| `@ensures`, `@invariant` and `@decreases` compiled into release builds | the release default checks `@requires`, and type invariants only by the `pub` boundary check (sections 3 and 4.2) | a behavior change for release binaries; `[build] contracts = "all"` keeps today's behavior |
+| `@ensures`, `@invariant` and `@decreases` compiled into release builds | the release default checks `@requires`, and type invariants only by the `pub` boundary check: the write-path checks of section 4.2 (clause 2) are compiled in at `"all"` and `"proven"` only (sections 3 and 4.2) | a behavior change for release binaries; `[build] contracts = "all"` keeps today's behavior |
 | `@property_test` with `rand::random` generators | the contract-driven generator of T1 | `@property_test` keeps its name |
 | `examples/decorator_syntax_examples.wj:105`, `@ensures(result > 0)` on `abs` | `@ensures(result >= 0)` | fixed in stage 1, and the false version becomes a must-fail fixture |
 
@@ -381,7 +381,8 @@ proved. Checking at entry makes the assumption true. The entry check goes away o
 every call site is proven to meet the precondition, in a package at `"proven"`:
 
 - **Closed** is decided on the package's IR: every reference to the function is the callee of a direct, statically
-  resolved call. A function is **open**, and keeps its entry check at every level, if any of these holds: it is `pub`;
+  resolved call. A function is **open**, and keeps its entry check at every level that compiles `@requires`, if any of
+  these holds: it is `pub`;
   it is exported (`extern`, FFI, a `main` or test entry point, a process message handler); it is named anywhere other
   than as a direct callee (assigned, passed, returned, stored, captured by a closure, or coerced to a `fn` type or a
   callback); it implements a trait method, since a trait-object or generic call reaches it without a call site naming
@@ -391,10 +392,13 @@ every call site is proven to meet the precondition, in a package at `"proven"`:
   none of them can discharge its entry check.
 - **Code loaded after the build makes everything open.** A build or run that can load code after it was built (hot
   reload, [ADR-0024](../adr/0024-hot-reload.md); any later plugin or dynamic-load mechanism) treats every function as
-  open, because a swap can add a call site that no proof saw to a callee whose entry check is already gone. Refusing
-  such a swap instead was considered and rejected: it would make whether a body edit applies depend on proof state,
-  which no one can see from the edit. Today hot reload exists only in the interpreter (`wj run --hot`), which checks
-  every contract anyway, so the rule costs nothing now and binds any future compiled hot reload.
+  open, because a swap can add a call site that no proof saw to a callee whose entry check is already gone. The same
+  fact, that no entry's ways in are enumerable in such a build, is why it assumes no type invariant at any entry,
+  external or internal (section 4.2, clause 3). Refusing such a swap instead was considered and rejected: it would
+  make whether a body edit applies depend on proof state, which no one can see from the edit. Today hot reload exists
+  only in the interpreter (`wj run --hot`), which checks every contract anyway; its JIT consumes proven facts (section
+  4a), and in such a run it receives none that rests on a removed entry check or an assumed invariant. So the rule
+  removes no check now, costs that run only those facts, and binds any future compiled hot reload.
 - **Generics are decided where they are defined.** A private function `p` of package A called from a generic body in
   A is instantiated in a downstream build B, but B never decides the removal: it is decided on A's generic definition,
   at A's level, in A's build, and carried with A's facts. The proof of the call site on the generic definition holds
@@ -419,7 +423,8 @@ reference runs report.
   `old(e)` snapshots are taken on entry, after `@requires`. A loop invariant is checked before the first evaluation of
   the condition and at the end of every iteration, including one left by `continue`. `@decreases` is checked on every
   iteration and every recursive call: the measure must be non-negative and must strictly drop (lexicographically for a
-  tuple). A type invariant is checked at each write path and at the `pub` boundary, as section 4.2 lists.
+  tuple). A type invariant is checked after each write and at the `pub` boundary, as the contract of section 4.2
+  states (clause 2) and its write-path table derives.
 - **Panics.** When the body panics, `@ensures` is not checked: the program is already stopping
   (`docs/spec/errors.md:90`). `defer`red statements still run, and section 4.1 says what a proof may assume inside them.
 - **Blame.** A failed `@requires` points at the caller's call site, because the caller broke the contract. Every other
@@ -439,7 +444,8 @@ reference runs report.
   contracts to calls that start after the swap. A swap that changes a type invariant is refused like a change to the
   type's layout, and falls back to a restart (`docs/adr/0024-hot-reload.md:33`). Every swap invalidates the JIT facts of
   the functions it changes, because a fact's key includes the function's IR hash (section 5), and a run that can swap
-  treats every function as open, so no entry check is ever removed in it (the closed-function rule above).
+  treats every function as open, so no entry check is ever removed in it (the closed-function rule above) and no type
+  invariant is assumed at any entry in it (section 4.2, clause 3).
 
 ### T1: generated tests
 
@@ -597,41 +603,92 @@ assumption in its set is either
   The fact key (section 5) carries the level and every assumption's justification, so a fact proven under one policy
   is never reused under another.
 
-### 4.2 Type invariants: every write path is checked, or nothing is assumed
+### 4.2 Type invariants: one contract
 
-A type invariant may be assumed at a use only if a check of it dominates the use (condition a). The checks are inserted
-at the IR's constructor and store nodes, one lowering read by every backend and both engines, so a backend cannot miss a
-path. These are the write paths and the check on each:
+A type invariant is a property of values, not of calls. This section states it once, as three clauses, and every table
+below is derived from them: each row names the clause it comes from, and a row that cannot be derived from the clauses
+is a defect in the row, not an extension of the rule. The checks are inserted at the IR's constructor and store nodes,
+one lowering read by every backend and both engines, so a backend cannot miss a path.
 
-| Write path | Check |
-|---|---|
-| Struct literal | after the literal |
-| Direct field assignment (`p.used = n`, `p.used += 1`), outside the type's own methods or to a value other than `self` inside them | after the assignment statement |
-| A call to a method of the type from outside the type: every call except a call on `self` made inside one of the type's own methods | on exit from the method, on every return path (the method's external entry, below) |
-| A call on `self` from inside the type's own methods (`self.recount()`) | none, at entry or at exit: the call neither checks nor assumes the invariant (Eiffel's rule, below) |
-| A function that is not a method of the type and changes a value of the type through a parameter (`MutBorrowed` or `edit`), including `helper(edit self)` called from a method | on exit, on every return path |
-| A field or element of a value with an invariant, passed as a writable argument: `inc(edit p.used)`, a `MutBorrowed` borrow of `p.used` or `v[i]`, a mutating method on it (`p.items.push(x)`), or a `for edit a in accounts` loop | at the call site, after the call returns (for the loop, at the end of each iteration), for every value on the access path whose type has an invariant, innermost first. The callee's parameter type (`int` here) carries no invariant, so the check cannot be on the callee's exit. Inside the type's own methods, a path rooted at `self` is checked instead on exit from the external call that is running |
-| Derived `Default` (every all-default struct gets one, `@game` included; `docs/spec/attributes.md:10`) | when `default()` returns |
-| Typed JSON decode ([ADR-0027](../adr/0027-typed-json-derive.md)) | after decode; a violation is a decode error, not a panic |
-| Hot reload (ADR-0024) | a swap that changes the invariant is refused (section 3) |
-| `clone` | none needed: a clone of a valid value is valid |
-| `extern` and FFI returns | after the return |
+**Terms.**
 
-**One rule: a type invariant is not a precondition.** It is a property of every value of the type outside the bodies
-of the type's own methods, established at the write paths above. There is no implicit `@requires`, so no function gets
-an entry check for an invariant except at the `pub` boundary, and the levels of section 3 read:
+- **The type's own methods** are the methods of every `impl` block for the type in the package that defines it.
+- **A write** creates a value or changes one in place: a constructor (a struct literal, a derived `Default`, a typed
+  JSON decode, an `extern` or FFI return, a `clone`), a store to a place (`p.used = n`, `p.used += 1`), or a call that
+  receives a place as writable (an `edit` or `MutBorrowed` argument, the receiver of a method that changes it, or the
+  element of a `for edit` loop, whose write ends at the end of each iteration).
+- **The access path** of a write is the chain of values from the root of the written place down to the place itself:
+  for `self.inner.items.push(x)` it is `self`, `self.inner`, `self.inner.items`; for `accounts[i].balance = 0` it is
+  `accounts`, `accounts[i]`, `accounts[i].balance`; for a constructor it is the new value.
+- **An entry** is the way a call reaches a function's body. A method has two: the **internal entry**, used only by a
+  call on `self` from inside the type's own methods, and the **external entry**, used by every other call. Any other
+  function has only an external entry.
+- **The ways into an entry** are its call sites, plus every way section 3 lists by which code reaches a function
+  without a call site naming it. They are **enumerable** when the build sees all of them: in a static build, the ways
+  into the external entry of a closed function (section 3) and into the internal entry of every method, whose callers
+  are all inside the type's own methods; in a build that can load code after it was built, none.
+
+**The contract.**
+
+1. **Where it holds.** A type invariant holds for every value of the type outside the bodies of the type's own methods.
+   It is not a precondition, so no function gets an entry check for it except the `pub` boundary check below.
+2. **Checked after every write.** After a write, every value on its access path whose type has an invariant is checked,
+   innermost first, except `self` inside its own type's methods, which is checked on exit from the external entry that
+   is running.
+3. **Assumed only where every way in is covered.** A proof assumes an invariant at an entry only if every way into that
+   entry is enumerable in this build and each is checked at run time or carries a proven obligation, or a check at the
+   entry itself (the `pub` boundary check) covers them all. In a build that can load code after it was built, nothing is
+   enumerable, so nothing is assumed, at any entry, a checked one included: such a build keeps every run-time check and
+   drops only the assumptions, so its soundness never depends on which swaps happen. Below `"proven"` no prover runs,
+   and nothing is assumed either.
+
+**The write paths, derived from clause 2.**
+
+| Write path | Check | From |
+|---|---|---|
+| Struct literal; derived `Default` (every all-default struct gets one, `@game` included; `docs/spec/attributes.md:10`); `extern` and FFI returns | the new value, once it is complete: after the literal, when `default()` returns, after the return | clause 2: a constructor's access path is the new value |
+| Typed JSON decode ([ADR-0027](../adr/0027-typed-json-derive.md)) | after decode; a violation is a decode error, not a panic | clause 2, as a constructor |
+| `clone` | `self.clone()` inside the type's own methods: after the clone. Any other `clone`: none, because its source holds the invariant by clause 1 and a field-wise copy keeps it | clause 2, as a constructor, and clause 1 |
+| A store: `p.used = n`, `p.used += 1`, `self.inner.x = 5`, `accounts[i].balance = 0` | after the statement, each value on the path whose type has an invariant, innermost first: `p`; `self.inner` and not `self`, inside `self`'s own methods; `accounts[i]`, then `accounts` if its type has one | clause 2 |
+| A call with a writable place argument: `inc(edit p.used)`, `inc(edit self.inner.n)`, a `MutBorrowed` borrow of `p.used` or `v[i]`, a mutating method on a field (`p.items.push(x)`, `self.inner.items.push(x)`), `helper(edit p)`, `helper(edit self)` | at the call site, after the call returns, each value on the argument's path whose type has an invariant, innermost first, with the same exception for `self`. The callee's parameter type (`int` in `inc`) carries no invariant, so the check is the caller's | clause 2 |
+| A `for edit a in accounts` loop | at the end of each iteration, the element's path (`accounts[i]`, then `accounts` if its type has one) | clause 2: each iteration's write ends there |
+| A call to a method of the type from outside the type (`p.add(x)`): every call except a call on `self` inside the type's own methods | on exit from the method's external entry, on every return path, for the receiver; a value above the receiver on its path (`accounts` in `accounts[i].add(x)`) is checked at the call site, by the row above | clause 2: the call row's check of the receiver, emitted once in the external entry, which only such calls use |
+| A call on `self` inside the type's own methods (`self.recount()`) | none at the call or in the callee; the external entry that is running checks `self` on exit | clause 2's exception (Eiffel's rule, below) |
+| A write inside a function to its own parameter (`fn helper(edit b: Bag)` writing `b.count`) | at that write, by the store and call rows | clause 2: `b` is not `self` inside a method of `Bag` |
+| Hot reload ([ADR-0024](../adr/0024-hot-reload.md)) | not a write: a swap that changes the invariant is refused like a change to the type's layout (section 3) | clause 1: the invariant is part of the type |
+
+**The entries, derived from clause 3.** At `"off"`, `"requires"` and `"all"` no entry assumes anything. At
+`"proven"`:
+
+| Entry | Static build | Build that can load code |
+|---|---|---|
+| External entry of a `pub` function | assumed: the `pub` boundary check, compiled in at `"proven"`, covers every way in | nothing assumed |
+| External entry of any other open function (section 3) | nothing assumed: its ways in are not enumerable and no check at the entry covers them | nothing assumed |
+| External entry of a closed function | assumed only if every call site carries a proven obligation that the argument satisfies the invariant, discharged from the clause 2 checks that dominate the call | nothing assumed |
+| Internal entry of a method | assumed only if every call on `self` that uses it carries such a proven obligation, because no such call is checked at run time | nothing assumed |
+
+The proof records an assumption in its assumption set (section 4.1), per obligation, from the solver's unsat core.
+Whether it holds is recomputed on every build from the call sites' verdicts, as for entry-check removal, and never
+cached as a fact of its own; an obligation whose proof used an unjustified invariant assumption is not used, and its
+check stays. A value reachable by ownership below a parameter (an element of a `Vec<Account>`) is not covered by the
+shallow boundary check, so at an open function it is assumed to satisfy nothing beyond its type. A value returned by a
+function of another package is assumed only if that package's level compiles its write-path checks, as for a callee's
+`@ensures` in section 4.1.
+
+**The levels** choose which of the clause 2 checks a release build compiles in; clause 3 then says what may be assumed:
 
 | Where | Invariant checks compiled in |
 |---|---|
-| Interpreter, `wj test`, debug builds, `wj run --verify` (T0, the reference) | every write path above, and the `pub` boundary check |
+| Interpreter, `wj test`, debug builds, `wj run --verify` (T0, the reference) | every write-path check above, and the `pub` boundary check |
 | `"off"` | none |
 | `"requires"` (the release default) | the `pub` boundary check only, and nothing is assumed, because no prover runs |
 | `"all"` | as the reference |
 | `"proven"` | as the reference, minus the checks the prover proved |
 
 **The `pub` boundary check** runs at the entry of each `pub` function, for each parameter whose own type has an
-invariant, `self` included, on every call except a call on `self` from inside the type's own methods. It is how a value
-from code this package does not control is checked once, where it comes in.
+invariant, `self` included. It is part of the external entry, so a call on `self` from inside the type's own methods,
+which uses the internal entry, never runs it. It is how a value from code this package does not control is checked
+once, where it comes in.
 
 **Cost: checks are shallow.** A check evaluates the invariant expression of each value on the write's access path,
 innermost first, and the boundary check evaluates it for the parameter itself. Neither walks the values reachable by
@@ -642,32 +699,14 @@ times the cost of the invariant expressions on it, in debug builds and the inter
 a collection. An invariant that itself quantifies over a collection costs what it says at each check, as any
 contract does.
 
-**Assumption at T2.** A proof assumes the invariant of a parameter at a function's entry only when every way into the
-function establishes it:
-
-- each external call is covered by the `pub` boundary check (the function is `pub` and the level compiles it), or the
-  function is closed (section 3) and every call site carries a proven obligation that the argument satisfies the
-  invariant, discharged from the write-path checks that dominate the call;
-- each call on `self` from inside the type's own methods establishes it only by such a proven obligation; such a call
-  is never checked at run time.
-
-The proof records the assumption in its assumption set (section 4.1), per obligation, from the solver's unsat core.
-Whether it holds is recomputed on every build from the call sites' verdicts, as for entry-check removal, and never
-cached as a fact of its own; an obligation whose proof used an unjustified invariant assumption is not used, and its
-check stays. A value reachable by ownership below a parameter (an element of a `Vec<Account>`) is not covered by the
-shallow boundary check, so at an open function it is assumed to satisfy nothing beyond its type. A value returned by a
-function of another package is assumed only if that package's level compiles its write-path checks, as for a callee's
-`@ensures` in section 4.1.
-
-**Calls on `self` (Eiffel's rule).** The invariant is checked and assumed only for calls from outside the type. A call
-on `self` from inside the type's own methods neither checks nor assumes it: no check at its entry or exit, and the
-caller learns nothing about the invariant of `self` when it returns. This is the rule of Eiffel, where only qualified
-calls check the class invariant (Meyer, *Object-Oriented Software Construction*, 2nd ed., chapter 11, "Class
-invariants"). Each method therefore has two entries in the lowering: an external entry, used by every other call, which
-runs the boundary check when the method is `pub` and the invariant check on exit; and an internal entry, the bare body,
-used by calls on `self` from the type's own methods. At T2 the exit obligation belongs to the external entry, so a
-private helper method that is only ever called on `self` has no exit obligation, and one that returns in the middle of
-an update is correct. So the ordinary pattern needs nothing special:
+**Calls on `self` (Eiffel's rule)** are clause 2's exception seen from the call site. A call on `self` from inside the
+type's own methods neither checks nor assumes the invariant of `self`: no check at its entry or exit, and the caller
+learns nothing about it when the call returns. This is the rule of Eiffel, where only qualified calls check the class
+invariant (Meyer, *Object-Oriented Software Construction*, 2nd ed., chapter 11, "Class invariants"). Values below
+`self` are not exempt: `self.inner` is not `self`, so a write through it checks `Inner`'s invariant at once. At T2 the
+exit obligation belongs to the external entry, so a private helper method that is only ever called on `self` has no
+exit obligation, and one that returns in the middle of an update is correct. So the ordinary pattern needs nothing
+special:
 
 ```wj
 @invariant(self.count == self.items.len())
@@ -682,17 +721,27 @@ impl Bag {
 }
 ```
 
+Clause 3 also settles a hot swap of this code. If `add` is swapped to call `self.recount()` at a new point, the swap
+invalidates the facts of `add` only, but no fact of `recount` assumed the invariant at its internal entry in the first
+place, because a run that can swap enumerates no entry's ways in.
+
 **Fit with the `edit` decision.** Under the owner's `edit` decision, receivers stay unmarked, so `self.recount()` above
 is written exactly as shown; Eiffel's rule needs no marker on `self`, because it keys on the receiver being `self`
 inside the type's own methods, not on a mode. Field-passing helpers become an option rather than a requirement, and
-they follow the call-site marker like any other place: `inc(edit p.used)` is checked on `p` after the call (the
-field row above), and `fix_counts(edit self.used, self.capacity)` passes two disjoint fields of `self`, so the overlap
-refusal of section 3a, which matches the owner's `f(edit a, edit a)` decision, does not apply. Passing `self` to a
-function that is not a method of the type, as in `helper(edit self)`, is a call from outside the type, and its exit
-check applies.
+they follow the call-site marker like any other place: `inc(edit p.used)` checks `p` after the call (the call row
+above), and `fix_counts(edit self.used, self.capacity)` passes two disjoint fields of `self`, so the overlap refusal of
+section 3a, which matches the owner's `f(edit a, edit a)` decision, does not apply. Passing `self` to a function that
+is not a method of the type, as in `helper(edit self)`, is a call from outside the type: inside `helper` its parameter
+is not `self` of a `Bag` method, so each write there is checked (the parameter row), and at the call site `self` is
+left to the exit check of the running external entry.
 
-Until stage 3b has a must-fail fixture for every row of the write-path table, T2 does not assume type invariants at
-all, whatever the level.
+**Coverage test.** Stage 3b carries a registry fixture over every cell of (write-path row above) x (external entry,
+internal entry) x (static build, build that can load code). Each cell states its check, from clause 2, and its
+assumption, from clause 3, and runs a program that breaks the invariant by that write path inside a function reached
+by that entry in that kind of build: T0 must report it, and T2 may use an invariant assumption only where the cell
+allows one. The fixture fails for a cell with no stated check or assumption, for a write the IR's constructor and store
+nodes can produce that matches no row, and for a cell whose program disagrees with its classification; deleting any
+one classification turns it red. Until it passes, T2 does not assume type invariants at all, whatever the level.
 
 ### 4.3 Overflow checks: coalescing without a change of meaning
 
@@ -911,6 +960,12 @@ Every exhausted budget produces one note per build that counts the obligations l
   internal error rather than pick one;
 - inside a function, obligations in the order of the IR nodes that generate them, which also decides which ones the
   per-function budget leaves unknown.
+
+Paths compare byte-wise, lexicographically, on their canonical UTF-8 spelling: segments joined by `::`, generic
+arguments printed in the resolver's canonical form, with no locale and no Unicode collation involved, so a shorter path
+that is a prefix of a longer one comes first. Signature hashes compare as unsigned byte strings. "Smallest member" above
+means smallest by this same comparison. A strongly connected component is proven as one unit, but its members are
+committed one at a time, in this same order, so the commit rule below has an order inside a unit too.
 
 Solver processes may run concurrently, but the budget is charged in this order, never in completion order: each
 result is committed when every function before it in the order has been committed, its `rlimit_used` is added to the
@@ -1148,10 +1203,10 @@ Prerequisites, stated once:
 | Stage | Scope | Gate that can fail |
 |---|---|---|
 | 0. Fix today's contracts (pending fix PR) | the three known defects of section 0, in today's codegen | must-fail: an early `return` and a `?` that violate `@ensures` panic; must-pass: a range quantifier in `@requires` and a `Vec` parameter in `@ensures` compile and check |
-| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture). **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
+| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; for `Bag { inner: Inner }` where `Inner` has its own invariant, a write inside a method of `Bag` that breaks `Inner`'s invariant through `self.inner`, once per form (`self.inner.x = 5`, `self.inner.items.push(x)`, `inc(edit self.inner.n)`), reported at that statement and not at the exit of the method; `self.clone()` taken while `self` is mid-update; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture). **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
 | 2. Generated tests | constructive and type-directed generators, the give-up rule, shrinking, regression-case writing, `@property_test` moved onto them, T1 in `wj run --verify`, the mutation score, the handoff freeze | a seeded off-by-one in a contracted `binary_search` that the current `rand::random` generators miss is found and shrunk; a precondition that no input meets reports "could not generate", never a pass; a vacuous contract is reported; std contracts are tested against their Rust implementations. Then the pilot of section 6.9 runs |
 | 3a. Inference before SMT | an interval and octagon analysis over the IR that generalizes P10, `ovf_elide` and `bounds_elide`, publishing ranges to `numeric_facts`; inferred `@decreases` and bounds invariants for `while lo < hi` and counter loops, so diagnostics ask only for what is missing; loop versioning and JIT late checks (section 4.3) | mutants for every new elision; a versioned loop's panic line and `locals` equal the checked loop's on a must-panic fixture; the build-cost gate as in stage 1 |
-| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
+| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; in a `wj run --hot` run, a swap that makes `Bag::add` call `self.recount()` at a new point finds no fact of `recount` that assumed the invariant at its internal entry, and no fact anywhere in that run rests on an invariant assumption; the section 4.2 registry fixture over (write-path row) x (external entry, internal entry) x (static build, build that can load code), shown red when one classification is deleted; the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
 | 4. Verified std core | std collection and string core proven in Windjammer | every std contract is proven or listed with a reason in a ratchet file that may only shrink, started on the first day of stage 3b |
 | 5. After measurement | proven facts emitted as `core::hint::assert_unchecked` assumptions (stable since Rust 1.81, https://blog.rust-lang.org/2024/09/05/Rust-1.81.0/) or unchecked access, measured against the per-check rewrites, keeping only the winner; locally checked proof certificates; coverage-guided `wj test --fuzz` for user code; `wj hole` | the section 4.5 benchmark shows the winner beyond noise; mutants as for every elision; certificates checked for every unchecked form |
 
