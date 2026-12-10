@@ -45,7 +45,7 @@ pub trait Native: Any {
     }
 }
 
-pub fn downcast<'a, T: Native>(v: &'a Value) -> Option<&'a T> {
+pub fn downcast<T: Native>(v: &Value) -> Option<&T> {
     match v {
         Value::Native(n) => n.as_any().downcast_ref::<T>(),
         _ => None,
