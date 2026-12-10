@@ -1292,7 +1292,7 @@ impl<'ast> CodeGenerator<'ast> {
         let mut order = Vec::with_capacity(n);
         while let Some(idx) = queue.pop_front() {
             order.push(idx);
-            let mut next: Vec<usize> = edges[idx].drain(..).collect();
+            let mut next: Vec<usize> = std::mem::take(&mut edges[idx]);
             next.sort_unstable();
             for caller in next {
                 indegree[caller] -= 1;
@@ -1407,7 +1407,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Self::collect_impl_sibling_method_calls_in_expression(value, sibling_methods, out);
                 for arm in arms {
                     Self::collect_impl_sibling_method_calls_in_expression(
-                        &arm.body,
+                        arm.body,
                         sibling_methods,
                         out,
                     );
@@ -1558,7 +1558,7 @@ impl<'ast> CodeGenerator<'ast> {
             .as_deref()
             .filter(|t| crate::type_classification::is_consuming_operator_trait(t))
             .filter(|_| !impl_block.associated_types.iter().any(|a| crate::type_classification::is_operator_output_type(&a.name)))
-            .and_then(|_| match impl_block.functions.as_slice() {
+            .and(match impl_block.functions.as_slice() {
                 [only] => only.return_type.as_ref(),
                 _ => None,
             })

@@ -37,7 +37,8 @@ fn eq_pair(it: &mut Interpreter, a: &[Value], name: &str) -> R<(Value, Value, St
 
 pub fn register(r: &mut Registry) {
     // ----- std::test (runtime `test.rs`) -----
-    for name in ["test::assert"] {
+    {
+        let name = "test::assert";
         r.func(name, |_, a| {
             let ok = matches!(arg(&a, 0, "assert")?, Value::Bool(true));
             assertion(ok, || {

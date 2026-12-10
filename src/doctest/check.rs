@@ -16,7 +16,7 @@ fn parse(src: &str) -> Result<crate::parser::Program<'static>, String> {
         let parsed = parser.parse()?;
         // a coded syntax error the parser recovers from (`mut self`, WJ0011) is still a parse error for the example
         match parser.warnings().iter().find(|w| w.is_error) {
-            Some(w) => Err(w.message.clone().into()),
+            Some(w) => Err(w.message.clone()),
             None => Ok(parsed),
         }
     }))
@@ -50,7 +50,7 @@ fn analyze(prog: &crate::parser::Program<'static>) -> Result<(), String> {
         crate::analyzer::Analyzer::new()
             .analyze_program(prog)
             .map(|_| ())
-            .map_err(|e| format!("{e}"))
+            .map_err(|e| e.to_string())
     }))
     .unwrap_or_else(|_| Err("analyzer panicked".into()))
 }
@@ -104,7 +104,7 @@ fn check_wj_inner(code: &str, want: &[String], a: &Ann) -> Result<(), String> {
                     }
                 }
                 other => match analyze(&prog) {
-                    Err(e) if other.as_ref().map_or(true, |c| e.contains(c.as_str())) => Ok(()),
+                    Err(e) if other.as_ref().is_none_or(|c| e.contains(c.as_str())) => Ok(()),
                     Err(e) => Err(format!(
                         "should_fail={}: error lacks the code: {e}",
                         other.clone().unwrap_or_default()

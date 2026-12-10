@@ -111,7 +111,7 @@ impl<'ast> CodeGenerator<'ast> {
     fn binding_type_base_for_mut_check(&self, binding: &str) -> Option<String> {
         self.local_var_types
             .get(binding)
-            .and_then(|ty| crate::type_classification::type_to_registry_base(ty))
+            .and_then(crate::type_classification::type_to_registry_base)
             .or_else(|| {
                 self.current_function_params
                     .iter()

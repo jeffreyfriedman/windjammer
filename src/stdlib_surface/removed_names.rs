@@ -41,7 +41,7 @@ fn is_ident(b: u8) -> bool {
 fn code_spans(src: &str) -> Vec<(usize, usize)> {
     let b = src.as_bytes();
     let (mut spans, mut start, mut i) = (Vec::new(), 0usize, 0usize);
-    let mut close = |spans: &mut Vec<(usize, usize)>, start: usize, end: usize| {
+    let close = |spans: &mut Vec<(usize, usize)>, start: usize, end: usize| {
         if end > start {
             spans.push((start, end));
         }

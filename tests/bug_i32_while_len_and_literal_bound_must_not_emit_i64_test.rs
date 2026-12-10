@@ -99,7 +99,7 @@ fn i32_while_len_and_literal_bound_must_not_emit_i64() {
     test.add_file("noise.wj", NOISE);
     test.add_file("scan.wj", SCAN);
     let map = test.compile().expect("P3.350 compile");
-    let combined = format!(
+    let _combined = format!(
         "{}\n{}\n{}",
         map.get("csg.rs").expect("csg.rs"),
         map.get("noise.rs").expect("noise.rs"),

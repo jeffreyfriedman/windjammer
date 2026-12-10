@@ -216,9 +216,9 @@ impl<'ast> CodeGenerator<'ast> {
             })
         }
         let body: Vec<&Statement<'_>> = if self.full_function_body_snapshot.is_empty() {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         } else {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         };
         matches!(body.last(), Some(Statement::Expression { expr, .. }) if is_name(expr, name))
             || has_return(&body, name)
@@ -437,10 +437,7 @@ impl<'ast> CodeGenerator<'ast> {
                     // P3.280: `let cx = VIEWER_GRID / 2` — Binary must prefer module-const /
                     // param width (i32) over default WJ `int` from a Literal sibling.
                     Expression::Binary {
-                        left, right, op, ..
-                    } if matches!(
-                        op,
-                        crate::parser::BinaryOp::Add
+                        left, right, op: crate::parser::BinaryOp::Add
                             | crate::parser::BinaryOp::Sub
                             | crate::parser::BinaryOp::Mul
                             | crate::parser::BinaryOp::Div
@@ -449,8 +446,8 @@ impl<'ast> CodeGenerator<'ast> {
                             | crate::parser::BinaryOp::BitOr
                             | crate::parser::BinaryOp::BitXor
                             | crate::parser::BinaryOp::Shl
-                            | crate::parser::BinaryOp::Shr
-                    ) =>
+                            | crate::parser::BinaryOp::Shr, ..
+                    } =>
                     {
                         let l = self.infer_expression_type(left);
                         let r = self.infer_expression_type(right);
@@ -1442,17 +1439,12 @@ impl<'ast> CodeGenerator<'ast> {
                     } else {
                         false
                     };
-                if (is_var || is_field_of_var)
-                    && super::self_analysis::method_is_mutating(
+                (is_var || is_field_of_var) && super::self_analysis::method_is_mutating(
                         method,
                         Some(&self.signature_registry),
                         None,
                         Some(&self.self_receiver_upgrades),
                     )
-                {
-                    return true;
-                }
-                false
             }
             Expression::Block { statements, .. } => statements
                 .iter()

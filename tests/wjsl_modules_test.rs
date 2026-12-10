@@ -446,7 +446,7 @@ fn text_includes_and_module_imports_work_together_in_entry_and_library_files() {
 #[test]
 fn unreached_library_code_is_still_checked_before_it_is_pruned() {
     let lib = "pub fn good() -> f32 {\n    return 1.0;\n}\nfn unused_bad() -> f32 {\n    return missing_function();\n}\n";
-    let e = format!("use crate::lib::good\n@fragment\nfn fs() -> @location(0) vec4<f32> {{\n    return vec4<f32>(good());\n}}\n");
+    let e = "use crate::lib::good\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(good());\n}\n".to_string();
     let d = tree(&[("lib.wjsl", lib), ("e.wjsl", &e)]);
     let err = emit(d.path(), "e.wjsl").unwrap_err();
     assert!(err.contains("missing_function"), "{err}");
