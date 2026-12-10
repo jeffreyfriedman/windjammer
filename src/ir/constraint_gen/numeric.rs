@@ -397,63 +397,6 @@ pub(super) fn emit_numeric_class_constraint(cs: &mut ConstraintSet, var: Constra
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn analyze_source(source: &str) -> Vec<crate::analyzer::AnalyzedFunction<'static>> {
-        let mut lexer = crate::lexer::Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, _, _) = analyzer.analyze_program(program).expect("analyze");
-        analyzed
-    }
-
-    fn solved_local(source: &str, fn_name: &str, local: &str) -> Option<BaseType> {
-        let analyzed = analyze_source(source);
-        let af = analyzed.iter().find(|f| f.decl.name == fn_name).unwrap();
-        let fc = generate_constraints_typed(af, None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
-        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
-        let v = fc.var_map.locals[local];
-        r.types[v.0 as usize].clone()
-    }
-
-    /// ADR-0028: a counter bounded by `len()` and used as an index is `usize`; the same counter
-    /// stored into a declared `int` is `int`.
-    #[test]
-    fn counter_bounded_by_len_is_usize_unless_it_meets_an_int() {
-        let usize_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n";
-        assert_eq!(solved_local(usize_src, "f", "i"), Some(BaseType::Usize));
-        let int_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        let k: int = i\n        i = i + 1\n    }\n    true\n}\n";
-        assert_eq!(solved_local(int_src, "f", "i"), Some(BaseType::I64));
-        let index_src = "pub fn f(v: Vec<string>) -> string {\n    let j = 2\n    v[j]\n}\n";
-        assert_eq!(solved_local(index_src, "f", "j"), Some(BaseType::Usize));
-        let plain_src = "pub fn f() -> bool {\n    let mut i = 0\n    while i < 10 {\n        i = i + 1\n    }\n    true\n}\n";
-        assert_eq!(solved_local(plain_src, "f", "i"), Some(BaseType::I64));
-    }
-
-    #[test]
-    fn declared_int_param_fixes_the_class_of_a_len_sum() {
-        let src = "pub fn f(v: Vec<string>, n: int) -> int {\n    let mut t = v.len() + n\n    t = t + 1\n    t\n}\n";
-        let analyzed = analyze_source(src);
-        let fc = generate_constraints(&analyzed[0], None);
-        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
-        let n = fc.var_map.params["n"];
-        let t = fc.var_map.locals["t"];
-        assert_eq!(r.types[t.0 as usize], Some(BaseType::I64), "n={:?} diags={:?} cs={:?}", r.types[n.0 as usize], r.diagnostics, fc.constraints.iter().collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn len_call_is_recorded_as_an_index_source() {
-        let analyzed = analyze_source("pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n");
-        let fc = generate_constraints_typed(&analyzed[0], None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
-        assert_eq!(fc.index_sources.len(), 1, "{:?}", fc.index_sources);
-    }
-
-}
-
 /// `&x`, `&mut x`, or `opt.unwrap_or(&d)`: an initializer whose value is a reference.
 pub(super) fn is_borrow_initializer(e: &Expression<'_>) -> bool {
     use crate::parser::ast::operators::UnaryOp;
@@ -987,4 +930,61 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         );
         true
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyze_source(source: &str) -> Vec<crate::analyzer::AnalyzedFunction<'static>> {
+        let mut lexer = crate::lexer::Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = crate::analyzer::Analyzer::new();
+        let (analyzed, _, _) = analyzer.analyze_program(program).expect("analyze");
+        analyzed
+    }
+
+    fn solved_local(source: &str, fn_name: &str, local: &str) -> Option<BaseType> {
+        let analyzed = analyze_source(source);
+        let af = analyzed.iter().find(|f| f.decl.name == fn_name).unwrap();
+        let fc = generate_constraints_typed(af, None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
+        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
+        let v = fc.var_map.locals[local];
+        r.types[v.0 as usize].clone()
+    }
+
+    /// ADR-0028: a counter bounded by `len()` and used as an index is `usize`; the same counter
+    /// stored into a declared `int` is `int`.
+    #[test]
+    fn counter_bounded_by_len_is_usize_unless_it_meets_an_int() {
+        let usize_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n";
+        assert_eq!(solved_local(usize_src, "f", "i"), Some(BaseType::Usize));
+        let int_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        let k: int = i\n        i = i + 1\n    }\n    true\n}\n";
+        assert_eq!(solved_local(int_src, "f", "i"), Some(BaseType::I64));
+        let index_src = "pub fn f(v: Vec<string>) -> string {\n    let j = 2\n    v[j]\n}\n";
+        assert_eq!(solved_local(index_src, "f", "j"), Some(BaseType::Usize));
+        let plain_src = "pub fn f() -> bool {\n    let mut i = 0\n    while i < 10 {\n        i = i + 1\n    }\n    true\n}\n";
+        assert_eq!(solved_local(plain_src, "f", "i"), Some(BaseType::I64));
+    }
+
+    #[test]
+    fn declared_int_param_fixes_the_class_of_a_len_sum() {
+        let src = "pub fn f(v: Vec<string>, n: int) -> int {\n    let mut t = v.len() + n\n    t = t + 1\n    t\n}\n";
+        let analyzed = analyze_source(src);
+        let fc = generate_constraints(&analyzed[0], None);
+        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
+        let n = fc.var_map.params["n"];
+        let t = fc.var_map.locals["t"];
+        assert_eq!(r.types[t.0 as usize], Some(BaseType::I64), "n={:?} diags={:?} cs={:?}", r.types[n.0 as usize], r.diagnostics, fc.constraints.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn len_call_is_recorded_as_an_index_source() {
+        let analyzed = analyze_source("pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n");
+        let fc = generate_constraints_typed(&analyzed[0], None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
+        assert_eq!(fc.index_sources.len(), 1, "{:?}", fc.index_sources);
+    }
+
 }

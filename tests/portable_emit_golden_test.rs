@@ -241,7 +241,7 @@ fn rows_emit_what_the_emitters_printed_before_they_were_rows() {
             let got = std::fs::read_to_string(out.join(out_file)).unwrap();
             let want = std::fs::read_to_string(root().join(format!("tests/golden/{probe}.{ext}.txt"))).unwrap();
             if got != want {
-                let line = got.lines().zip(want.lines()).position(|(a, b)| a != b).map_or(got.lines().count().min(want.lines().count()), |i| i);
+                let line = got.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(got.lines().count().min(want.lines().count()));
                 bad.push(format!("{probe} {target}: line {}: emitted `{}`, recorded `{}`", line + 1, got.lines().nth(line).unwrap_or(""), want.lines().nth(line).unwrap_or("")));
             }
         }

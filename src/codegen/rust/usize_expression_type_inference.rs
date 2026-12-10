@@ -694,14 +694,14 @@ impl<'ast> CodeGenerator<'ast> {
         // Text receivers share `String::{len,…}` usize APIs.
         if obj_ty
             .as_ref()
-            .is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(t))
+            .is_some_and(crate::codegen::rust::types::is_windjammer_text_type)
             && returns_usize(Some("String"))
         {
             return true;
         }
         if obj_ty
             .as_ref()
-            .is_some_and(|t| crate::type_classification::type_is_vec_container(t))
+            .is_some_and(crate::type_classification::type_is_vec_container)
             && returns_usize(Some("Vec"))
         {
             return true;
@@ -750,7 +750,7 @@ impl<'ast> CodeGenerator<'ast> {
                         || matches!(ty, Type::Custom(n) if n == "u32" || n == "i32")
                 });
                 let rust_name = self.local_int_rust_type_name_excluding_ambiguous_int(name);
-                let from_name = matches!(rust_name.as_deref(), Some("u32") | Some("i32"));
+                let from_name = matches!(rust_name, Some("u32") | Some("i32"));
                 let from_mixed = matches!(
                     self.int_type_for_mixed_int_codegen(index),
                     crate::type_inference::IntType::U32 | crate::type_inference::IntType::I32
@@ -928,7 +928,6 @@ impl<'ast> CodeGenerator<'ast> {
             if let Expression::Identifier { name, .. } = index {
                 if self
                     .local_int_rust_type_name_excluding_ambiguous_int(name)
-                    .as_deref()
                     == Some("i32")
                 {
                     *idx_str = format!("{} as usize", idx_str);
@@ -1028,7 +1027,7 @@ impl<'ast> CodeGenerator<'ast> {
         if matches!(to, IntType::I32 | IntType::I64) && self.ends_with_printed_int(expr, to) {
             return;
         }
-        let mut from = self.natural_int_emission_type(expr).unwrap_or_else(|| {
+        let mut from = self.natural_int_emission_type(expr).unwrap_or({
             // Unannotated `let mut count = 0` defaults to WJ `int` → Rust `i64`.
             match expr {
                 Expression::Identifier { .. }
@@ -1165,9 +1164,9 @@ pub fn count_data_lines(lines: Vec<string>) -> i32 {
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let mut codegen = CodeGenerator::new(registry, CompilationTarget::Rust);
-        let generated = codegen.generate_program(&program, &analyzed);
+        let generated = codegen.generate_program(program, &analyzed);
         assert!(
             generated.contains("count as i32"),
             "i32 return must cast i64 counter. Got:\n{generated}"
@@ -1209,9 +1208,9 @@ pub fn json_string_field(body: string, key: string) -> string {
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let mut codegen = CodeGenerator::new(registry, CompilationTarget::Rust);
-        let generated = codegen.generate_program(&program, &analyzed);
+        let generated = codegen.generate_program(program, &analyzed);
         eprintln!("GENERATED:\n{generated}");
         // The counters meet only `strings.len` (usize) and `strings.substring`'s usize formals, so the
         // numeric solver gives them one width, usize (ADR-0028): no cast is needed at the compare or the

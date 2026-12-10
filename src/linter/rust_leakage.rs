@@ -445,7 +445,6 @@ impl<'ast> RustLeakageLinter<'ast> {
             Expression::Call {
                 function,
                 arguments,
-                location: _,
                 ..
             } => {
                 // W0004: Explicit borrowing in function call args (&expr)
@@ -457,7 +456,6 @@ impl<'ast> RustLeakageLinter<'ast> {
             Expression::Unary {
                 op: _,
                 operand,
-                location: _,
                 ..
             } => {
                 // W0004: &expr or &mut expr used as standalone (e.g. in assignment)

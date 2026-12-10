@@ -88,7 +88,7 @@ pub fn check_doc(ctx: &Ctx, cfg: &Config, file: &str, text: &str) -> Vec<Finding
     if file.starts_with("docs/adr/") {
         let body = text.lines().find_map(|l| l.strip_prefix("- **Status:**")).map(|s| s.trim().split(|c: char| !c.is_alphabetic()).next().unwrap_or("").to_lowercase());
         if let (Some(b), Some(fm)) = (body, &m.status) {
-            if !b.is_empty() && &b != &fm.to_lowercase() {
+            if !b.is_empty() && b != fm.to_lowercase() {
                 out.push(Finding::fail("freshness", file, 1, format!("front matter status `{fm}` disagrees with the `- **Status:** {b}` line")));
             }
         }

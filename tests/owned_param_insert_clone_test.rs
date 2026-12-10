@@ -52,7 +52,7 @@ use std::process::Command;
 fn compile_wj(source: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let _id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let temp_dir = Scratch::new("owned_param_insert_test");
     let _ = std::fs::remove_dir_all(&temp_dir);
     std::fs::create_dir_all(&temp_dir).unwrap();

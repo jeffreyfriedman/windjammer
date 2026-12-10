@@ -196,7 +196,7 @@ pub fn register(r: &mut Registry) {
         let mut panicked = false;
         for id in ids {
             it.block_on(Wait::Join(id))?;
-            if it.sched.tasks[id].result.as_ref().map_or(false, |r| r.is_err()) {
+            if it.sched.tasks[id].result.as_ref().is_some_and(|r| r.is_err()) {
                 panicked = true;
             }
         }

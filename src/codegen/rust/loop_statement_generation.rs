@@ -104,8 +104,8 @@ impl<'ast> CodeGenerator<'ast> {
             if matches!(
                 op,
                 BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
-            ) {
-                if self.expression_produces_usize(right) {
+            )
+                && self.expression_produces_usize(right) {
                     if let Expression::Identifier { name, .. } = left {
                         let param_is_wj_int = self
                             .current_function_params
@@ -135,7 +135,6 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                 }
-            }
         }
         output.push_str(&condition_str);
         output.push_str(" {\n");

@@ -1,6 +1,6 @@
 //! Minimal Markdown scanning: fences, headings, inline code, links. Line-based, no dependencies.
 
-pub use windjammer::doctest::fence::{fences, Fence};
+pub use windjammer::doctest::fence::fences;
 
 /// Lines of `text` outside fences (1-based line numbers kept).
 pub fn prose_lines(text: &str) -> Vec<(usize, &str)> {

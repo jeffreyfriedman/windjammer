@@ -127,7 +127,7 @@ fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<S
         (None, Some(cmd)) => windjammer::interpreter::mcp_host::list_tools(&cmd).map_err(anyhow::Error::msg)?,
         (None, None) => anyhow::bail!("give the tool list with --tools FILE (or - for stdin), or ask a live server with --stdio COMMAND"),
     };
-    let module = windjammer::cli::mcp_bind::generate_only(&server, &text, &only).map_err(anyhow::Error::msg)?;
+    let module = windjammer::cli::mcp_bind::generate_only(server, &text, only).map_err(anyhow::Error::msg)?;
     match out {
         Some(p) => {
             if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -246,7 +246,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 run_pair_list_and_exit(&list, (hash_seed, sched_seed), no_jit || jit == "off", jit_loop_hot, caps);
             }
             let output = output_of(error_format.as_deref());
-            use windjammer::cli::run_dev::{execute, Mode, RunOptions};
+            use windjammer::cli::run_dev::{execute, RunOptions};
             let (path, args) = split_path_and_args(path_and_args);
             if let Some(code) = run_loop_mode(verify, watch, &target, path.as_deref(), bin.as_deref(), &args, (no_lint, output))? {
                 std::process::exit(code);

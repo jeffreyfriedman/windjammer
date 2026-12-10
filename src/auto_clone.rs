@@ -1987,11 +1987,10 @@ impl AutoCloneAnalysis {
                 }
                 Statement::While { body, .. }
                 | Statement::For { body, .. }
-                | Statement::Loop { body, .. } => {
-                    if Self::find_writeback_in_stmts(body, field_path) {
+                | Statement::Loop { body, .. }
+                    if Self::find_writeback_in_stmts(body, field_path) => {
                         return true;
                     }
-                }
                 _ => {}
             }
         }

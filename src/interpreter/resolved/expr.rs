@@ -277,9 +277,7 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
         Expression::FieldAccess { object, field, location } => {
             // `Enum.Variant` / `Type.assoc` spellings resolve as paths in the walker
             if let Expression::Identifier { name, .. } = object {
-                if cx.local(name).is_none() {
-                    return None;
-                }
+                cx.local(name)?;
             }
             // a struct local is read in place: only the field is cloned
             let local = match object {

@@ -113,7 +113,7 @@ pub fn moves(file: &EmittedFile) -> Vec<Move> {
 /// `var` is a local or an owned parameter of `f` (declared in it), not `self` (a reference parameter is
 /// reborrowed).
 fn owned_local(f: &EmittedFn, var: &str) -> bool {
-    var != "self" && f.decl_depth.contains_key(var) && f.params.iter().find(|p| p.name == var).map_or(true, |p| p.mode == EmittedMode::Owned)
+    var != "self" && f.decl_depth.contains_key(var) && f.params.iter().find(|p| p.name == var).is_none_or(|p| p.mode == EmittedMode::Owned)
 }
 
 /// The type of `var` in `f` when the emitted code spells it (a parameter's, a `let`'s), without generics.

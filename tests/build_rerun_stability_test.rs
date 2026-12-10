@@ -13,7 +13,16 @@ mod stable_build;
 mod test_modules;
 
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, SystemTime};
+
+/// A `git` invocation in `dir` that never takes optional locks (does not rewrite `.git/index`).
+/// Use `diff-index -p HEAD` rather than `git diff HEAD`, which rewrites a stale index even with that flag.
+fn git_command(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("--no-optional-locks").args(args).current_dir(dir);
+    cmd
+}
 
 fn mtime(p: &Path) -> SystemTime {
     std::fs::metadata(p).unwrap().modified().unwrap()
@@ -71,7 +80,7 @@ fn build_script_git_queries_do_not_rewrite_the_index() {
     let (dir, index) = repo_with_stale_index();
     let before = mtime(&index);
     for args in [&["status", "--porcelain", "--untracked-files=no"][..], &["diff-index", "-p", "HEAD"][..]] {
-        let out = stable_build::git_command(dir.path(), args).output().unwrap();
+        let out = git_command(dir.path(), args).output().unwrap();
         assert!(out.status.success());
     }
     assert_eq!(mtime(&index), before, "the build script's git calls rewrote .git/index, which makes every build dirty");
@@ -92,7 +101,7 @@ fn plain_git_status_does_rewrite_a_stale_index() {
 fn plain_git_diff_head_rewrites_a_stale_index_even_without_optional_locks() {
     let (dir, index) = repo_with_stale_index();
     let before = mtime(&index);
-    stable_build::git_command(dir.path(), &["diff", "HEAD"]).output().unwrap();
+    git_command(dir.path(), &["diff", "HEAD"]).output().unwrap();
     assert_ne!(mtime(&index), before, "`git diff HEAD` no longer rewrites the index; build.rs could use it again");
 }
 
@@ -101,7 +110,7 @@ fn build_rs_uses_the_stable_helpers_and_does_not_watch_the_index() {
     let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs")).unwrap();
     assert!(!src.contains("\"index\""), "build.rs must not rerun on .git/index (git status rewrites it)");
     assert!(!src.contains("\"diff\", \"HEAD\""), "`git diff HEAD` rewrites a stale index; use diff-index -p HEAD");
-    assert!(!src.contains("Command::new(\"git\")"), "build.rs must run git through stable_build::git_command");
+    assert!(!src.contains("Command::new(\"git\")"), "build.rs must not run git directly; it does not query git at all");
     for line in src.lines().filter(|l| l.contains("fs::write(")) {
         assert!(line.contains("stamp"), "build.rs writes `{}` unconditionally; use stable_build::write_if_changed", line.trim());
     }
