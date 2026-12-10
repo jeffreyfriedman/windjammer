@@ -5,7 +5,6 @@ use super::error::{semantic, unsupported, R};
 use super::int::IntTy;
 use super::value::*;
 use crate::parser::Type;
-use std::rc::Rc;
 
 impl Interpreter {
     pub(crate) fn resolve_alias<'t>(&'t self, t: &'t Type) -> &'t Type {

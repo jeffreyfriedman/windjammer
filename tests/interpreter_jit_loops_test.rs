@@ -117,7 +117,7 @@ fn stmt(r: &mut Rng, depth: u32, iters: u64, inner: bool) -> String {
         1 => format!("a {}= (i % 7) as i32", r.pick(&["+", "-", "*"])),
         2 => format!("b = {} % 1000003", int_expr(r, 2)),
         3 => format!("b {}= {}", r.pick(&["+", "-", "*"]), int_expr(r, 1)),
-        4 => format!("c = c + (i % 5) as usize"),
+        4 => "c = c + (i % 5) as usize".to_string(),
         5 => format!("c {}= 1", r.pick(&["+", "-"])),
         6 => format!("u = u + {}", r.pick(&["1", "(i % 3) as u8", "2"])),
         7 => format!("x = {}", float_expr(r, 2)),
@@ -138,7 +138,7 @@ fn stmt(r: &mut Rng, depth: u32, iters: u64, inner: bool) -> String {
         // statements outside the machine-code subset run as closure code from inside the loop
         24 => format!("b = h(b) + {}", r.below(5)),
         25 => format!("if i % {} == 0 {{ println(\"p ${{b}} ${{x}}\") }}", 97 + r.below(200)),
-        26 => format!("let w = h(a as int)\nb = (b + w) % 1000003"),
+        26 => "let w = h(a as int)\nb = (b + w) % 1000003".to_string(),
         18 => format!("let t = {}\nb = (b + t) % 1000003", int_expr(r, 2)),
         // a struct local and small methods on it, which machine code inlines
         27 => format!("g = g.add(V2 {{ x: i % {}, y: b % 7 }})", 2 + r.below(12)),
@@ -198,7 +198,7 @@ fn program(seed: u64) -> String {
         body += "if i > 800 {\na = i * 3000000\na = a + 1\n}\n";
     }
     // every third program has one edge of each kind in turn, so each kind is exercised
-    if seed % 3 == 0 {
+    if seed.is_multiple_of(3) {
         body += &planted((seed / 3) % 9, iters - 1 - r.below(iters / 4));
         body.push('\n');
     }

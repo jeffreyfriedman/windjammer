@@ -7,7 +7,6 @@
 
 use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::LoadedFile;
-use crate::lexer::Token;
 use crate::resolve::{DefKind, Reason, Res, ResolvedProgram};
 
 /// Prefix of every preflight message; the runner keys the compiled fallback on [`is_preflight`].

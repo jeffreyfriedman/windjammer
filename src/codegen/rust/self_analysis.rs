@@ -688,12 +688,12 @@ fn statement_consumes_self(stmt: &Statement) -> bool {
             if expression_is_bare_self(value) {
                 // `match self { Variant(x) => ... }` with read-only arms is `&self` in Rust.
                 arms.iter().any(|arm| {
-                    expression_is_bare_self(&arm.body) || expression_consumes_self(&arm.body)
+                    expression_is_bare_self(arm.body) || expression_consumes_self(arm.body)
                 })
             } else {
                 expression_is_bare_self(value)
                     || arms.iter().any(|arm| {
-                        expression_is_bare_self(&arm.body) || expression_consumes_self(&arm.body)
+                        expression_is_bare_self(arm.body) || expression_consumes_self(arm.body)
                     })
             }
         }
@@ -932,7 +932,7 @@ fn self_field_get_binding_is_mutated(
     >,
 ) -> bool {
     let stdlib = SignatureRegistry::stdlib();
-    let reg = registry.unwrap_or(&stdlib);
+    let reg = registry.unwrap_or(stdlib);
     let get_bindings = collect_self_field_get_bindings(func, reg, struct_name, field_types);
     if get_bindings.is_empty() {
         return false;

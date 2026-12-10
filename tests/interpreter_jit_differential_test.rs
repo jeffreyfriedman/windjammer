@@ -34,12 +34,12 @@ impl Rng {
 }
 
 fn expr(r: &mut Rng, vars: &[&str], depth: u32) -> String {
-    if depth == 0 || r.next() % 3 == 0 {
+    if depth == 0 || r.next().is_multiple_of(3) {
         return match r.next() % 7 {
             0 => r.int().to_string(),
             1 => format!("-{}", r.pick(vars)),
             // near the ends of i64: sums and differences overflow
-            2 if r.next() % 8 == 0 => r.pick(&["9223372036854775000", "-9223372036854775000"]).to_string(),
+            2 if r.next().is_multiple_of(8) => r.pick(&["9223372036854775000", "-9223372036854775000"]).to_string(),
             _ => r.pick(vars).to_string(),
         };
     }
@@ -72,7 +72,7 @@ fn program(seed: u64) -> String {
     let mut s = String::new();
     let scale = 5_000_000 + r.next() % 25_000_000;
     let zero_at = 80 + r.next() % 200;
-    let div = if r.next() % 3 == 0 { format!(" + x / (b - {})", scale * zero_at) } else { String::new() };
+    let div = if r.next().is_multiple_of(3) { format!(" + x / (b - {})", scale * zero_at) } else { String::new() };
     s += &format!(
         "fn f2(a: int, b: int) -> int {{\n    let x = {}\n    if {} {{ return x }}\n    x - (b * b) / 7 + {}{div}\n}}\n",
         expr(&mut r, &["a", "b"], 2),
@@ -85,7 +85,7 @@ fn program(seed: u64) -> String {
         expr(&mut r, &["a", "b", "k"], 1),
         cond(&mut r, &["t", "k", "a"])
     );
-    let deep = r.next() % 4 == 0;
+    let deep = r.next().is_multiple_of(4);
     s += &format!(
         "fn f0(n: int, m: int) -> int {{\n    if n <= 0 {{ return {} }}\n    let y = f1(n, m) % 1000003\n    y + f0(n - 1, {})\n}}\n",
         expr(&mut r, &["m"], 1),

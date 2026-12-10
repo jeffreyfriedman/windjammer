@@ -318,11 +318,11 @@ fn type_is_http_request_type(registry: &SignatureRegistry, type_name: &str) -> b
 /// Taint source for a runtime / std callee (signature + effects, not a function-name list).
 pub fn taint_source_for_callee(qualified_name: &str) -> Option<TaintSourceKind> {
     let registry = SignatureRegistry::stdlib();
-    let sig = resolve_runtime_sig(&registry, qualified_name);
+    let sig = resolve_runtime_sig(registry, qualified_name);
 
     if let Some((receiver, method)) = qualified_name.rsplit_once("::") {
-        if type_is_http_request_type(&registry, receiver) {
-            if let Some(kind) = http_request_field_source(&registry, receiver, method) {
+        if type_is_http_request_type(registry, receiver) {
+            if let Some(kind) = http_request_field_source(registry, receiver, method) {
                 return Some(kind);
             }
         }
@@ -339,11 +339,10 @@ pub fn taint_source_for_callee(qualified_name: &str) -> Option<TaintSourceKind> 
     if module == "db" && effects.contains(&Effect::NetEgress) {
         return Some(TaintSourceKind::DatabaseRow);
     }
-    if module == "io" {
-        if sig.is_some_and(|s| !matches!(s.return_type, Some(Type::Bool))) {
+    if module == "io"
+        && sig.is_some_and(|s| !matches!(s.return_type, Some(Type::Bool))) {
             return Some(TaintSourceKind::UserInput);
         }
-    }
     None
 }
 
@@ -369,7 +368,7 @@ pub fn is_sanitizer_callee(qualified_name: &str) -> bool {
     if !registry.is_taint_sanitizer(qualified_name) {
         return false;
     }
-    let Some(sig) = resolve_runtime_sig(&registry, qualified_name) else {
+    let Some(sig) = resolve_runtime_sig(registry, qualified_name) else {
         return false;
     };
     if !is_borrowed_text_param(sig, 0) || !returns_owned_text(sig) {

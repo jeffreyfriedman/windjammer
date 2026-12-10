@@ -52,8 +52,8 @@ pub type Taint = BTreeSet<Origin>;
 /// * a loop is walked until a pass adds nothing (a fixpoint, at most four passes, then TOP for what it assigns); a loop nested more
 ///   than three deep is walked once after every variable it assigns first received TOP (`havoc`), so a flow carried from one
 ///   iteration to the next, however long the chain of assignments, is present.
-/// A sanitizer is a declaration (`std` table, `/// wj-taint: sanitizer`): its result is clean for every input, TOP included, exactly
-/// as for any other value; the bounds never turn a declared sanitizer into a non-sanitizer nor the reverse.
+///   A sanitizer is a declaration (`std` table, `/// wj-taint: sanitizer`): its result is clean for every input, TOP included, exactly
+///   as for any other value; the bounds never turn a declared sanitizer into a non-sanitizer nor the reverse.
 const MAX_WRAP_DEPTH: usize = 3;
 const MAX_PATH: usize = 3;
 const MAX_ORIGINS: usize = 48;
@@ -314,7 +314,7 @@ pub fn analyze_fn(prog: &Program<'_, '_>, summaries: &HashMap<DefId, Summary>, d
     let tail = w.block(&decl.body);
     w.ret.extend(tail);
     let mut summary = Summary { ret: std::mem::take(&mut w.ret), sinks: std::mem::take(&mut w.sinks), sanitizer: pr == Pragma::Sanitizer };
-    if decl.return_type.as_ref().map_or(true, is_scalar) || summary.sanitizer {
+    if decl.return_type.as_ref().is_none_or(is_scalar) || summary.sanitizer {
         summary.ret.clear();
     }
     if matches!(pr, Pragma::Trusted | Pragma::TrustedNoReason) {

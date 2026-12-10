@@ -66,6 +66,6 @@ fn i32_nested_range_eq_mod_literals_must_not_emit_i64() {
     test.add_file("mod.wj", MOD);
     test.add_file("viewer.wj", VIEWER);
     let map = test.compile().expect("P3.343 compile");
-    let rs = map.get("viewer.rs").expect("viewer.rs");
+    let _rs = map.get("viewer.rs").expect("viewer.rs");
     test.cargo_check().expect("P3.343 cargo-check");
 }

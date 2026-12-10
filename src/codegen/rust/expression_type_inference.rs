@@ -84,7 +84,7 @@ impl<'ast> CodeGenerator<'ast> {
         if !crate::codegen::rust::stdlib_method_traits::method_preserves_float_receiver(
             method,
             Some(recv),
-            &SignatureRegistry::stdlib(),
+            SignatureRegistry::stdlib(),
         ) {
             return None;
         }
@@ -726,7 +726,7 @@ impl<'ast> CodeGenerator<'ast> {
                         // P3.342: instantiate return type from call args so
                         // `let tx = send(pair.0, 7)` is `Sender<i64>`, not `Sender<T>`.
                         return sig.return_type.as_ref().map(|ret| {
-                            Self::instantiate_fn_return_from_args(ret, &sig, arguments, |arg| {
+                            Self::instantiate_fn_return_from_args(ret, sig, arguments, |arg| {
                                 self.infer_expression_type(arg)
                             })
                         });
@@ -760,7 +760,6 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::MacroInvocation {
                 name,
                 args,
-                is_repeat: _,
                 ..
             } => {
                 match name.as_str() {

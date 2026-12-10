@@ -1555,7 +1555,7 @@ impl<'ast> Analyzer<'ast> {
             }
             Statement::Match { arms, .. } => arms
                 .iter()
-                .any(|arm| self.expression_consumes_identifier(name, &arm.body)),
+                .any(|arm| self.expression_consumes_identifier(name, arm.body)),
             _ => false,
         }
     }

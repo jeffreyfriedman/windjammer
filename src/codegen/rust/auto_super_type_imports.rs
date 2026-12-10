@@ -262,20 +262,6 @@ fn collect_pascal_case_type_idents(s: &str, out: &mut std::collections::BTreeSet
     }
 }
 
-#[cfg(test)]
-mod extract_annotation_type_tests {
-    use super::extract_custom_types_from_rust_type_annotations;
-
-    #[test]
-    fn extracts_tuple_element_types_inside_vec() {
-        let names = extract_custom_types_from_rust_type_annotations(
-            "let pairs: Vec<(Key, Value)> = to_pairs();",
-        );
-        assert!(names.iter().any(|n| n == "Key"), "got {names:?}");
-        assert!(names.iter().any(|n| n == "Value"), "got {names:?}");
-    }
-}
-
 /// `use std::{module}::*` / `use std::{module}::{Type}` already brings `type_name` into scope.
 fn std_use_covers_unqualified_type(program: &Program<'_>, module: &str, type_name: &str) -> bool {
     program.items.iter().any(|item| {
@@ -294,7 +280,7 @@ fn std_use_covers_unqualified_type(program: &Program<'_>, module: &str, type_nam
             Some(braced)
                 if braced.contains('{')
                     && braced
-                        .split(|c| c == '{' || c == '}' || c == ',')
+                        .split(['{', '}', ','])
                         .any(|p| p.trim() == type_name) =>
             {
                 true
@@ -302,4 +288,18 @@ fn std_use_covers_unqualified_type(program: &Program<'_>, module: &str, type_nam
             _ => false,
         }
     })
+}
+
+#[cfg(test)]
+mod extract_annotation_type_tests {
+    use super::extract_custom_types_from_rust_type_annotations;
+
+    #[test]
+    fn extracts_tuple_element_types_inside_vec() {
+        let names = extract_custom_types_from_rust_type_annotations(
+            "let pairs: Vec<(Key, Value)> = to_pairs();",
+        );
+        assert!(names.iter().any(|n| n == "Key"), "got {names:?}");
+        assert!(names.iter().any(|n| n == "Value"), "got {names:?}");
+    }
 }

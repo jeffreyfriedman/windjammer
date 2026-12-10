@@ -1117,7 +1117,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             let pool: Vec<String> = idx.types.iter().cloned().collect();
             d = match closest(&n, pool.iter()) {
                 Some(best) => d.with_help(format!("a type with a similar name exists: `{best}`")),
-                None => d.with_help(format!("define it, or import it with `use`")),
+                None => d.with_help("define it, or import it with `use`".to_string()),
             };
             self.cx.out.push(d);
         }
