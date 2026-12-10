@@ -87,6 +87,9 @@ pub(crate) struct CalleeExit {
     pub(crate) path: Path,
     /// One entry per parameter, in declaration order: how the callee's frame gets it back (`ParamEntry`).
     pub(crate) params: Vec<ParamEntry>,
+    /// The same parameters as the callee's parameter scope holds them at the exit, found from the callee's declared
+    /// parameter names and not from `params`: the oracle `shadow::check` compares the table with.
+    pub(crate) scope_params: Vec<ScopeParam>,
     /// The variables of frames nested in the callee at the exit (an inlined helper's or method's), by buffer index
     /// and name. Never in `spills`: the shadow check asserts it (mutant `inlpurepath`).
     pub(crate) nested: Vec<(usize, &'static str)>,
@@ -116,17 +119,31 @@ pub(crate) enum ParamKind {
     MutStruct,
 }
 
-/// One value of a parameter: what the table would rebuild it from and as, and what it truly is (the shadow check
-/// compares them; the mutants `inlstructfield`, `inlwidth` and `inlf32as64` change the table's side).
+/// One value of a parameter: the buffer index the table reads and the type it rebuilds it as (the shadow check
+/// compares them with the callee's scope; the mutants `inlstructfield`, `inlwidth` and `inlf32as64` change them).
 #[derive(Clone, Copy)]
 pub(crate) struct ParamCell {
-    /// The buffer index the table reads.
     pub(crate) buf: usize,
-    /// The type the table rebuilds it as.
     pub(crate) ty: Ty,
-    /// The variable that holds it and its type (what the exit's oracle writes).
-    pub(crate) own: usize,
-    pub(crate) real: Ty,
+}
+
+/// What the callee's parameter scope binds a parameter name to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ScopeKind {
+    /// A scalar variable (`ParamKind::ByValue` or `Place`): one cell.
+    Var,
+    /// A struct local held as its fields (`ParamKind::MutStruct`): one cell per field, in declaration order.
+    Struct,
+    /// A handle (`ParamKind::MutHandle` or `ReadHandle`): no cell.
+    Handle,
+}
+
+/// One declared parameter of the inlined callee, as its scope binds it at an exit: the variable and type of each cell.
+#[derive(Clone)]
+pub(crate) struct ScopeParam {
+    pub(crate) name: &'static str,
+    pub(crate) kind: ScopeKind,
+    pub(crate) cells: Vec<(usize, Ty)>,
 }
 
 /// A struct local machine code keeps as one variable per field: written back as a struct value.
@@ -802,31 +819,24 @@ impl Lo<'_, '_> {
                 }
             }
         }
-        // the parameter table's own side, found again here from the callee's parameter scope (`scopes[top]`): each cell's
-        // variable and its type now. The table is what resume would rebuild; `shadow::check` compares the two
-        let mut params = inl.params.clone();
+        // the oracle for the parameter table: each parameter the callee declares (`inl.names`), looked up in the callee's
+        // parameter scope (`scopes[top]`, where the parameters are bound first): its binding's kind, and the variable and
+        // type of each cell now. `shadow::check` requires exactly one table entry per name, of the matching kind and with the
+        // same cells, and an entry for no parameter is an error
+        let mut scope_params = Vec::new();
         if let Some(scope) = self.scopes.get(top) {
-            for p in params.iter_mut() {
-                let Some((_, bind)) = scope.iter().rev().find(|(n, _)| *n == p.name) else { continue };
-                match bind {
-                    Bind::Var(id) => {
-                        for k in p.cells.iter_mut() {
-                            k.own = *id;
-                            k.real = self.vars[*id].ty;
-                        }
-                    }
-                    Bind::Struct(sid) => {
-                        let fields = self.struct_spill(*sid).fields;
-                        for (k, (_, b, t)) in p.cells.iter_mut().zip(fields.iter()) {
-                            k.own = *b;
-                            k.real = *t;
-                        }
-                    }
-                    Bind::Handle(..) => {}
-                }
+            for name in &inl.names {
+                let Some((_, bind)) = scope.iter().find(|(n, _)| n == name) else { continue };
+                let (kind, cells) = match bind {
+                    Bind::Var(id) => (ScopeKind::Var, vec![(*id, self.vars[*id].ty)]),
+                    Bind::Struct(sid) => (ScopeKind::Struct, self.struct_spill(*sid).fields.iter().map(|(_, b, t)| (*b, *t)).collect()),
+                    Bind::Handle(..) => (ScopeKind::Handle, Vec::new()),
+                };
+                scope_params.push(ScopeParam { name, kind, cells });
             }
         }
-        Some(Box::new(CalleeExit { spills, names, path: self.path[inl.path_len.min(self.path.len())..].to_vec(), params, nested }))
+        let params = inl.params.clone();
+        Some(Box::new(CalleeExit { spills, names, path: self.path[inl.path_len.min(self.path.len())..].to_vec(), params, scope_params, nested }))
     }
 
     fn new_exit(&mut self, planned: bool) -> usize {

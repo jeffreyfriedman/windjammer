@@ -67,6 +67,8 @@ pub(super) struct Inl {
     rets: Vec<Vec<Ty>>,
     /// The parameter table: how each parameter is rebuilt in the callee's frame (`CalleeExit::params`).
     pub(super) params: Vec<super::lower::ParamEntry>,
+    /// The callee's declared parameter names, in order: what the oracle for the table is built from.
+    pub(super) names: Vec<&'static str>,
 }
 
 /// How an argument binds its parameter.
@@ -91,7 +93,7 @@ impl Lo<'_, '_> {
             Ty::Flt(crate::interpreter::value::FloatTy::F32) if self.it.mutant("inlf32as64") => Ty::Flt(crate::interpreter::value::FloatTy::F64),
             t => t,
         };
-        ParamCell { buf: id, ty: rebuilt, own: id, real: ty }
+        ParamCell { buf: id, ty: rebuilt }
     }
 
     /// `None`: `s` is not a recorded step call (lowered as before). `Some(None)`: it is one and could not be inlined
@@ -177,11 +179,15 @@ impl Lo<'_, '_> {
                     Bind::Handle(slot, c)
                 }
                 Arg::Struct(sid) => {
-                    let mut cells: Vec<ParamCell> = self.struct_spill(sid).fields.iter().map(|(_, b, t)| ParamCell { buf: *b, ty: *t, own: *b, real: *t }).collect();
+                    let mut cells: Vec<ParamCell> = self.struct_spill(sid).fields.iter().map(|(_, b, t)| ParamCell { buf: *b, ty: *t }).collect();
                     if self.it.mutant("inlstructfield") && cells.len() >= 2 {
                         let (a, b) = (cells[0].buf, cells[1].buf);
                         cells[0].buf = b;
                         cells[1].buf = a;
+                    }
+                    // mutant `inlfieldcell`: the table leaves out the struct's last field
+                    if self.it.mutant("inlfieldcell") {
+                        cells.pop();
                     }
                     table.push(ParamEntry { name, kind: ParamKind::MutStruct, cells });
                     Bind::Struct(sid)
@@ -197,7 +203,10 @@ impl Lo<'_, '_> {
                     };
                     let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
                     self.def(id, x.v);
-                    table.push(ParamEntry { name, kind: ParamKind::ByValue, cells: vec![self.param_cell(id, x.ty)] });
+                    // mutant `inlentry`: the table has no entry for the first scalar passed by value
+                    if !(self.it.mutant("inlentry") && table.iter().all(|e| e.kind != ParamKind::ByValue)) {
+                        table.push(ParamEntry { name, kind: ParamKind::ByValue, cells: vec![self.param_cell(id, x.ty)] });
+                    }
                     Bind::Var(id)
                 }
                 // mutant `inlparamalias`: the parameter is the caller's variable itself (an exit inside the callee
@@ -237,7 +246,7 @@ impl Lo<'_, '_> {
         });
         let saved = self.inl_reg.replace(callee);
         let join = self.b.create_block();
-        self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len(), frames: self.frames.len(), join, rets: Vec::new(), params: table });
+        self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len(), frames: self.frames.len(), join, rets: Vec::new(), params: table, names: f.params.iter().map(|p| p.name.as_str()).collect() });
         let r = if late_ok { self.statements(list) } else { None };
         let rets = self.inl.take().map(|i| i.rets).unwrap_or_default();
         self.inl_reg = saved;
