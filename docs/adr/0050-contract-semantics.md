@@ -29,7 +29,9 @@ proofs and check elision, which are only sound if those meanings are fixed in th
 3. **Integers in specs are mathematical** (unbounded), as in SPARK's eliminated-overflow mode. Specs must be
    well-defined (indexes in range, divisors non-zero, shifts in range, callee preconditions met), with `&&`, `||` and
    `if` guarding their right sides. A spec that fails while evaluated is reported as ill-defined. Functions called
-   from specs are effect-free, write-free and terminating (`@decreases` per recursive component).
+   from specs are effect-free, write-free and terminating (`@decreases` per recursive component). Their bodies keep
+   program semantics (machine integers that panic on overflow) in every tier: a spec value passed to one must fit the
+   parameter type, and any fault inside its body while a spec is evaluated makes that spec ill-defined.
 4. **Program integers keep their meaning.** Overflow, division by zero and `MIN / -1` panic in every build; the
    numeric spec gains a row for `MIN / -1` and for out-of-range shifts.
 5. **Loop decorators.** `while`, `for` and `loop` accept `@invariant` and `@decreases` before the loop (and before its
@@ -40,6 +42,8 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    on `wj build` and `wj check`, governs release builds; the default is `"requires"`. The interpreter, tests, debug
    builds and `wj run --verify` check every contract. Only `"proven"` runs the prover and allows solver-based check
    elision.
+8. **A type invariant is an implicit precondition** of every function that takes a value of the type, `self`
+   included, and is checked after every write path, including a field of the value passed as a writable argument.
 
 ## Consequences
 
