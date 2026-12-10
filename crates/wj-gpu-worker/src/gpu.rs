@@ -23,7 +23,7 @@ const MAX_REASONS: usize = 256;
 
 /// Every adapter this machine has (software ones included), and the index `open` would pick, or why none.
 pub fn adapters() -> (Vec<AdapterInfo>, Result<usize, String>) {
-    let all = wj_gpu::wgpu_backend::list_adapters();
+    let all = wj_gpu::list_adapters();
     let pick = wj_gpu::pick_adapter(&all);
     (all, pick)
 }
@@ -49,9 +49,7 @@ pub struct GpuDevice {
 impl GpuDevice {
     /// Open the best hardware adapter and probe it. `Err`: no hardware adapter (the reason).
     pub fn open() -> Result<GpuDevice, String> {
-        let backend = wj_gpu::wgpu_backend::WgpuBackend::open()?;
-        let rt = wj_gpu::Device::new(Box::new(backend))?;
-        Ok(Self::with_runtime(rt))
+        Ok(Self::with_runtime(wj_gpu::open_hardware()?))
     }
 
     fn with_runtime(rt: wj_gpu::Device) -> GpuDevice {
@@ -72,9 +70,7 @@ impl GpuDevice {
     /// no hardware one. `serve` never calls this.
     #[cfg(feature = "software-adapter-for-tests")]
     pub fn open_allowing_software() -> Result<GpuDevice, String> {
-        let backend = wj_gpu::wgpu_backend::WgpuBackend::open_allowing_software()?;
-        let rt = wj_gpu::Device::new_allowing_software(Box::new(backend))?;
-        Ok(Self::with_runtime(rt))
+        Ok(Self::with_runtime(wj_gpu::open_allowing_software()?))
     }
 
     /// Whether the adapter is a software rasterizer (only reachable through the test-only switch).
@@ -99,11 +95,17 @@ impl GpuDevice {
         &self.fallbacks
     }
 
-    /// Record why a launch took the CPU (the last reason is not repeated; the list is capped, oldest first).
+    /// Record why a launch took the CPU, and say it once on stderr (the last reason is not repeated). The list keeps
+    /// the newest `MAX_REASONS`: when full, the oldest goes, so a new cause is never lost.
     fn note(&mut self, why: String) {
-        if self.fallbacks.last() != Some(&why) && self.fallbacks.len() < MAX_REASONS {
-            self.fallbacks.push(why);
+        if self.fallbacks.last() == Some(&why) {
+            return;
         }
+        eprintln!("wj-gpu-worker: the device cannot run this kernel, the CPU computes it: {why}");
+        if self.fallbacks.len() == MAX_REASONS {
+            self.fallbacks.remove(0);
+        }
+        self.fallbacks.push(why);
     }
 
     /// Why width `w` is not admitted: what its contract probe found, or that the adapter has no native f64.
@@ -159,12 +161,17 @@ impl GpuDevice {
         format!("f32 probe: {}\nf64 probe: {f64}\n", self.f32_probe)
     }
 
-    fn fault(&mut self) -> DeviceError {
+    /// The job error for a runtime call that failed with `err`: the device's own fault when it reported one, else a
+    /// refusal of this kernel (a shader the driver did not compile, say), recorded with its reason.
+    fn fault(&mut self, err: String) -> DeviceError {
         match self.rt.take_fault() {
             Some(Fault::Lost) => DeviceError::Lost,
             Some(Fault::Timeout) => DeviceError::Timeout,
             Some(Fault::OutOfMemory) => DeviceError::OutOfMemory,
-            None => DeviceError::Unsupported,
+            None => {
+                self.note(format!("the device refused the call: {err}"));
+                DeviceError::Unsupported
+            }
         }
     }
 
@@ -178,11 +185,11 @@ impl GpuDevice {
                 let _ = self.rt.release(s);
             }
         }
-        let s = self.rt.create_shader(wgsl).map_err(|_| self.fault())?;
+        let s = self.rt.create_shader(wgsl).map_err(|e| self.fault(e))?;
         let p = match self.rt.create_compute_pipeline(s, "main") {
             Ok(p) => p,
-            Err(_) => {
-                let e = self.fault();
+            Err(err) => {
+                let e = self.fault(err);
                 let _ = self.rt.release(s);
                 return Err(e);
             }
@@ -191,15 +198,17 @@ impl GpuDevice {
         Ok(p)
     }
 
-    /// Validate, lower and check the binding limits of a kernel. `Unsupported` leaves a recorded reason when the cause
-    /// is a limit.
+    /// Validate, lower and check the binding limits of a kernel. Every `Unsupported` leaves a recorded reason.
     fn prepare(&mut self, k: &Kernel) -> Result<lower::Lowered, DeviceError> {
         if k.width == Width::F64 && !self.info.native_f64 {
             self.note(self.not_admitted(Width::F64));
             return Err(DeviceError::Unsupported);
         }
         let unlimited = Caps { max_ops: usize::MAX, max_bufs: usize::MAX, max_unis: usize::MAX, max_lanes: u64::MAX, max_elems: u64::MAX, ..Caps::default() };
-        let tys = kir::validate(k, &unlimited).map_err(|_| DeviceError::Unsupported)?;
+        let tys = kir::validate(k, &unlimited).map_err(|e| {
+            self.note(format!("the kernel failed validation: {}", e.text()));
+            DeviceError::Unsupported
+        })?;
         let l = lower::lower(k, &tys).ok_or(DeviceError::OutOfMemory)?;
         if let Some(why) = self.bind_refusal(&l) {
             self.note(why);
@@ -247,15 +256,15 @@ impl GpuDevice {
         for (j, words) in [&params[..], &l.inp[..], &l.out[..], flags].into_iter().enumerate() {
             let bytes = bytes_of(words);
             let kind = if j == 0 { "uniform" } else { "storage" };
-            let h = self.rt.create_buffer(kind, bytes.len() as u64).map_err(|_| self.fault())?;
+            let h = self.rt.create_buffer(kind, bytes.len() as u64).map_err(|e| self.fault(e))?;
             made.push(h);
-            self.rt.write_buffer(h, 0, &bytes).map_err(|_| self.fault())?;
+            self.rt.write_buffer(h, 0, &bytes).map_err(|e| self.fault(e))?;
             bufs.push(h);
         }
         let binds: Vec<(u32, u32, Handle)> = bufs.iter().enumerate().map(|(j, h)| (0, j as u32, *h)).collect();
-        self.rt.dispatch(p, &binds, [l.groups[0], l.groups[1], 1]).map_err(|_| self.fault())?;
-        let out = self.rt.read_buffer(bufs[2], 0, 4 * l.out.len() as u64).map_err(|_| self.fault())?;
-        let fl = self.rt.read_buffer(bufs[3], 0, 4 * flags.len() as u64).map_err(|_| self.fault())?;
+        self.rt.dispatch(p, &binds, [l.groups[0], l.groups[1], 1]).map_err(|e| self.fault(e))?;
+        let out = self.rt.read_buffer(bufs[2], 0, 4 * l.out.len() as u64).map_err(|e| self.fault(e))?;
+        let fl = self.rt.read_buffer(bufs[3], 0, 4 * flags.len() as u64).map_err(|e| self.fault(e))?;
         Ok((words_of(&out), words_of(&fl)))
     }
 }
@@ -265,7 +274,7 @@ fn bytes_of(w: &[u32]) -> Vec<u8> {
 }
 
 fn words_of(b: &[u8]) -> Vec<u32> {
-    b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
 }
 
 impl Device for GpuDevice {
@@ -366,6 +375,30 @@ mod tests {
             d.note(format!("r{i}"));
         }
         assert_eq!(d.fallback_reasons().len(), MAX_REASONS);
+        // the newest are kept: a new cause after the list filled is not lost
+        assert_eq!(d.fallback_reasons().last().map(String::as_str), Some(format!("r{}", 2 * MAX_REASONS - 1).as_str()));
+        assert_eq!(d.fallback_reasons().first().map(String::as_str), Some(format!("r{MAX_REASONS}").as_str()));
+    }
+
+    /// Every way `prepare` refuses a kernel leaves a reason: here, a kernel `kir::validate` rejects.
+    #[test]
+    fn a_kernel_that_fails_validation_leaves_a_reason() {
+        let mut d = fake_device();
+        let mut k = lower::tests::ten_word_params();
+        k.bufs[0].written = false; // a store into a buffer not declared written
+        let dl = Instant::now() + Duration::from_secs(20);
+        assert_eq!(d.launch(&k, dl).unwrap_err(), DeviceError::Unsupported);
+        let why = d.fallback_reasons().last().expect("a reason");
+        assert!(why.contains("the kernel failed validation"), "{why}");
+    }
+
+    /// A runtime call that fails without a device fault (the driver refused the shader) leaves its error as the reason.
+    #[test]
+    fn a_refused_runtime_call_without_a_fault_leaves_a_reason() {
+        let mut d = fake_device();
+        assert_eq!(d.pipeline("   ").unwrap_err(), DeviceError::Unsupported);
+        let why = d.fallback_reasons().last().expect("a reason");
+        assert!(why.contains("the device refused the call") && why.contains("shader source is empty"), "{why}");
     }
 
     #[test]

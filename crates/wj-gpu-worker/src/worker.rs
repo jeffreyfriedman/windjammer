@@ -149,7 +149,7 @@ fn run_job(bytes: &[u8], dev: &mut dyn Device, caps: &Caps, errors: &mut u32) ->
                 DeviceError::Lost => Code::DeviceLost,
                 DeviceError::Timeout => Code::Timeout,
                 DeviceError::OutOfMemory => Code::OutOfMemory,
-                DeviceError::Unsupported => Code::Unsupported,
+                DeviceError::Unsupported => Code::DeviceUnsupported,
             };
             (Reply::Err(c), k.width)
         }

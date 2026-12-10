@@ -98,6 +98,9 @@ fn run_kernel() -> Option<(String, [u32; 4])> {
 #[test]
 fn metal_math_mode_probe() {
     let Some((label, lanes)) = run_kernel() else {
+        // a run that expects a verdict (the verify script) or demands a device must not pass without one
+        let demanded = std::env::var_os("WJ_PROBE_EXPECT").is_some() || std::env::var("WJ_GPU_REQUIRE_DEVICE").as_deref() == Ok("1");
+        assert!(!demanded, "W1 PROBE: no hardware GPU adapter, but WJ_PROBE_EXPECT or WJ_GPU_REQUIRE_DEVICE=1 asks for a verdict");
         eprintln!("W1 PROBE SKIPPED: no hardware GPU adapter");
         return;
     };

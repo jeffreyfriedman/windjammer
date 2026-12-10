@@ -17,7 +17,7 @@
 //! - float constants travel as bit patterns, never as decimal literals.
 //!
 //! Bindings (group 0): `params` (header, buffer table, uniforms), `inp` (every buffer the kernel does not write, whole),
-//! `outb` (each written buffer's lanes, initialised with its input) and `flags` (one word per lane).
+//! `outb` (each written buffer's lanes, initialized with its input) and `flags` (one word per lane).
 
 use crate::device::Output;
 use crate::kir::{CmpOp, Data, FOp, Kernel, Op, Ty, Uni, Width};

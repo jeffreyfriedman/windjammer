@@ -41,19 +41,24 @@ pub struct JitSwitches {
     /// Interpreted runs: the GPU worker's spool directory (default: the user's cache directory)
     #[arg(long, value_name = "DIR", env = "WJ_GPU_SPOOL", hide = true)]
     pub gpu_spool: Option<PathBuf>,
+
+    /// Interpreted runs (test switch): act as if this user had no default spool root (no home directory, or the
+    /// known-folder lookup failed), so the "no spool root" route is testable without changing the user's account
+    #[arg(long, hide = true)]
+    pub gpu_no_default_root: bool,
 }
 
 /// The switches as a command line without them sets them (the writing-loop lowering is on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None, gpu_no_default_root: false }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool, gpu_no_default_root } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
         // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
@@ -63,6 +68,7 @@ impl JitSwitches {
         it.jit_shadow_check = *jit_shadow_check;
         it.gpu_force = gpu == "force";
         it.gpu_spool = gpu_spool.clone();
+        it.gpu_no_default_root = *gpu_no_default_root;
     }
 }
 

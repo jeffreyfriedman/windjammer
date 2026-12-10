@@ -40,7 +40,7 @@ pub mod spool;
 #[path = "spool_portable.rs"]
 pub mod spool;
 #[cfg(unix)]
-#[allow(dead_code)]
+#[allow(dead_code, unused_imports)]
 mod spool_portable;
 // The worker names `spool::Refused`, so the Windows spool must export it as well: a private import there broke the first
 // native Windows build. Naming it from outside the module type-checks that on every machine.

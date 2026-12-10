@@ -6,12 +6,14 @@
 # The mutants that exist only on Windows (spool_portable.rs share modes, the bell probe, the link-count check on a bell)
 # are the Windows list: `WJ_MUT_WINDOWS=1 sh scripts/verify-gpu-worker-mutations.sh` (Git Bash on the Windows PC; needs
 # perl) runs that list alone, and each of its tests is compiled only on Windows, so on any other OS the list reports
-# NOT RUN and exits 3. SIGHUP, INT and TERM restore the tree and kill cargo's whole process group.
+# NOT RUN and exits 3. SIGHUP, INT and TERM restore the tree and kill cargo's whole process tree (on Windows with
+# taskkill /T, scripts/lib/kill-tree.sh).
 set -u
 # job control: each background cargo gets its own process group (restore kills the group)
 set -m
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
+. "$SCRIPT_DIR/lib/kill-tree.sh"
 TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-worker-mut.XXXXXX") || exit 2
 C=crates/wj-gpu-worker
 survivors=0
@@ -53,7 +55,8 @@ before=$(git diff -- crates/wj-gpu-worker/src 2>/dev/null | cksum)
 cpid=
 start=$(date +%s)
 restore() {
-    [ -n "$cpid" ] && { kill -TERM -- "-$cpid" 2>/dev/null || kill "$cpid" 2>/dev/null; }
+    # the whole tree: on Windows (Git Bash) cargo.exe and the test binaries are native, outside the POSIX group
+    [ -n "$cpid" ] && kill_tree "$cpid" TERM
     rm -f "$TMPF"
     for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
 }
@@ -94,8 +97,19 @@ mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 
 mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
 # the portable spool's name and root checks (their unit tests run on every OS)
 mutate kill $C/src/spool_portable.rs 's/ \|\| dos_device\(name\)//' --lib dos_device_names
-mutate kill $C/src/spool_portable.rs 's/i < tail && short_name\(b\)/short_name(b)/' --lib root_components
-mutate kill $C/src/spool_portable.rs 's/    if canon\.len\(\) != given\.len\(\) \{\r?\n        return false;/    if false {\n        return false;/' --lib root_components
+# the root walk: a link above the tail, or a `..`, is let through (unix symlinks; the Windows list has the junction case)
+mutate kill $C/src/spool_portable.rs 's/if sys::is_reparse\(&std::fs::symlink_metadata\(&at\)\?\) \{/if false \&\& sys::is_reparse(\&std::fs::symlink_metadata(\&at)?) {/' --lib a_link_anywhere_in_the_root
+mutate kill $C/src/spool_portable.rs 's/Component::CurDir \| Component::ParentDir => return Ok\(false\),/Component::CurDir | Component::ParentDir => at.push(c.as_os_str()),/' --lib a_link_anywhere_in_the_root
+# entry names: non-ASCII, or a trailing dot or space (Windows strips it, so `a.` would be `a`)
+mutate kill $C/src/spool_portable.rs 's/ \|\| !name\.is_ascii\(\)//' --lib entry_names_cannot_leave
+mutate kill $C/src/spool_portable.rs 's/ \|\| name\.ends_with\(\[\x27\.\x27, \x27 \x27\]\)//' --lib entry_names_cannot_leave
+# a device refusal reaches the client as "unsupported job kind" again
+mutate kill $C/src/worker.rs 's/DeviceError::Unsupported => Code::DeviceUnsupported,/DeviceError::Unsupported => Code::Unsupported,/' --test worker f1_a_refused_kernel
+# the reason list drops new reasons once full (the oldest are kept)
+mutate kill $C/src/gpu.rs 's/if self\.fallbacks\.len\(\) == MAX_REASONS \{\r?\n            self\.fallbacks\.remove\(0\);\r?\n        \}\r?\n        self\.fallbacks\.push\(why\);/if self.fallbacks.len() < MAX_REASONS {\n            self.fallbacks.push(why);\n        }/' --lib the_reason_list
+# a kernel that fails validation, or a runtime call refused without a fault, leaves no reason
+mutate kill $C/src/gpu.rs 's/            self\.note\(format!\("the kernel failed validation: \{\}", e\.text\(\)\)\);\r?\n//' --lib a_kernel_that_fails_validation
+mutate kill $C/src/gpu.rs 's/                self\.note\(format!\("the device refused the call: \{err\}"\)\);\r?\n//' --lib a_refused_runtime_call
 fi
 if [ "${WJ_MUT_WINDOWS:-}" = 1 ]; then
 # Windows list (Windows-only code: run on the Windows PC or the Windows runner)
@@ -105,7 +119,13 @@ mutate kill $C/src/spool_portable.rs 's/sys::share\(&mut o, sys::SHARE_RW\);\r?\
 mutate kill $C/src/spool_portable.rs 's/(pub fn alive\(dir: &Fd, name: &str\) -> bool \{\r?\n)/$1    return true;\n/' --test worker s3_a_bell_nobody
 mutate kill $C/src/spool_portable.rs 's/(pub fn alive\(dir: &Fd, name: &str\) -> bool \{\r?\n)/$1    return true;\n/' --test worker no_worker_is_reported
 # the root check: text comparison again (mixed separators and 8.3 names refused)
-mutate kill $C/src/spool_portable.rs 's/Ok\(same_root\(&comps\(&canon\), &comps\(root\), cfg!\(windows\)\)\)/Ok(canon.as_path() == root)/' --test worker win_mixed_separator_root_is_served
+mutate kill $C/src/spool_portable.rs 's/(pub fn is_canonical\(root: &Path\) -> io::Result<bool> \{\r?\n)/$1    return Ok(std::fs::canonicalize(root)? == root);\n/' --test worker win_mixed_separator_root_is_served
+# the root walk trusts a name with the 8.3 shape (the old textual allowance): a junction named JUNC~1 is let through
+mutate kill $C/src/spool_portable.rs 's/if sys::is_reparse\(&std::fs::symlink_metadata\(&at\)\?\) \{/if !n.to_string_lossy().contains(\x27~\x27) \&\& sys::is_reparse(\&std::fs::symlink_metadata(\&at)?) {/' --test worker win_a_junction_named_like_a_short_name
+# a sharing violation is not recognized: a second worker on the same spool errors instead of standing down
+mutate kill $C/src/spool_portable.rs 's/        e\.raw_os_error\(\) == Some\(32\)/        e.raw_os_error() == Some(-1)/' --test worker a_second_worker_on_the_same_spool
+# the default root from the environment (%LOCALAPPDATA%) instead of the known-folder API with the process token
+mutate kill $C/src/home.rs 's/(pub fn local_app_data\(\) -> Option<PathBuf> \{\r?\n)/$1    return std::env::var_os("LOCALAPPDATA").map(PathBuf::from);\n/' --test worker win_known_folder_not_env
 # a bell with a second link is written
 mutate kill $C/src/spool_portable.rs 's/    if sys::links\(&f\)\? != 1 \{\r?\n        return Err\(bad\("a bell with more than one link"\)\);\r?\n    \}\r?\n//' --lib a_bell_with_a_second_link
 fi

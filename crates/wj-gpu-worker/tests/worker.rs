@@ -19,6 +19,8 @@ fn link_file(target: &Path, link: &Path) -> bool {
     #[cfg(windows)]
     {
         let made = std::os::windows::fs::symlink_file(target, link).is_ok();
+        // CI runners hold the privilege: there the case must run, never be skipped (`gpu-windows` sets this)
+        assert!(made || std::env::var_os("WJ_REQUIRE_SYMLINK").is_none(), "WJ_REQUIRE_SYMLINK is set but no file symlink could be made");
         if !made {
             eprintln!("NOTE: no file symlink could be made here (the account lacks the symlink privilege): the symlinked-file case was NOT exercised; a CI run with the privilege covers it");
         }
@@ -139,6 +141,19 @@ fn a_status_of_another_version_is_a_bad_status() {
     std::fs::write(root.join("status"), "version=0\n").unwrap();
     assert_eq!(client::connect(&root).err(), Some(Absent::BadStatus));
     assert_eq!(client::peek_status(&root).err(), Some(Absent::BadStatus));
+    drop(w);
+}
+
+/// `connect` reads the status the way `peek_status` does: through the opened spool, a small regular file of this user,
+/// never re-resolved by name. A valid status padded past the 4 KiB cap is refused by both.
+#[test]
+fn connect_reads_the_status_through_the_spool_with_the_same_cap_as_peek() {
+    let root = spool("bigstatus");
+    let w = start(&root, Fault::None, BOTH, Caps::default());
+    let good = std::fs::read_to_string(root.join("status")).unwrap();
+    std::fs::write(root.join("status"), format!("{good}{}\n", "x".repeat(5000))).unwrap();
+    assert_eq!(client::peek_status(&root).err(), Some(Absent::BadStatus));
+    assert_eq!(client::connect(&root).err(), Some(Absent::BadStatus));
     drop(w);
 }
 
@@ -393,6 +408,20 @@ fn f1_device_faults_become_job_errors_and_the_worker_stops_after_three() {
     assert!(matches!(w.stop(), Ok(Stopped::DeviceFailed)), "three device errors stop the worker");
 }
 
+/// A kernel the device cannot run reaches the client as its own code, never as "unsupported job kind", and it is
+/// not a device fault: the worker keeps serving.
+#[test]
+fn f1_a_refused_kernel_is_device_unsupported_not_an_unsupported_job() {
+    let root = spool("refuse");
+    let w = start(&root, Fault::Refuse, BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    for _ in 0..4 {
+        assert_eq!(c.submit(&saxpy(Width::F32, 4)), Ok(Reply::Err(Code::DeviceUnsupported)));
+    }
+    assert_ne!(Code::DeviceUnsupported.text(), Code::Unsupported.text());
+    assert!(matches!(w.stop(), Ok(Stopped::Asked)), "a refused kernel is not a device fault");
+}
+
 #[test]
 fn f1_a_slow_device_times_out_as_a_job_error() {
     let root = spool("slow");
@@ -482,7 +511,14 @@ fn the_software_adapter_switch_is_not_reachable_from_serve() {
     // `GpuDevice::open` (the one `serve` uses) goes through the refusing entry point, never the software one
     let gpu = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu.rs")).unwrap();
     let open = &gpu[gpu.find("pub fn open() ").expect("GpuDevice::open")..gpu.find("fn with_runtime").expect("with_runtime")];
-    assert!(open.contains("WgpuBackend::open()") && open.contains("Device::new(") && !open.contains("software"), "GpuDevice::open must refuse software:\n{open}");
+    assert!(open.contains("wj_gpu::open_hardware()") && !open.contains("software"), "GpuDevice::open must refuse software:\n{open}");
+    // and `wj_gpu::open_hardware` is the refusing pair: `WgpuBackend::open` (hardware only) and `Device::new`
+    let rt = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wj-gpu-runtime/src/lib.rs")).unwrap();
+    let at = rt.find("pub fn open_hardware()").expect("wj_gpu::open_hardware");
+    let body = &rt[at..at + rt[at..].find("\n}").expect("end of open_hardware")];
+    assert!(body.contains("WgpuBackend::open()") && body.contains("Device::new(") && !body.contains("software"), "wj_gpu::open_hardware must refuse software:\n{body}");
+    // the worker names only our interface, never the backend module (a later backend swaps in behind it)
+    assert!(!gpu.contains("wgpu_backend"), "the worker must not name wj_gpu::wgpu_backend");
 }
 
 /// N1: the worker crate reaches no network, no other program and no environment-driven path (T7). The one
@@ -561,23 +597,44 @@ fn win_mixed_separator_root_is_served() {
     assert_eq!(got.len(), reference(&j).len());
 }
 
-/// The temp directory exactly as `GetTempPathW` gives it (on GitHub runners the 8.3 form `RUNNER~1`) is a good root:
-/// the check resolves it through the file system. Where the temp path has no short name the test still runs, as the
-/// plain long-path case; the test says which one it was.
+/// A root given in its 8.3 short form is a good root, and reaches the same spool as its long form. The test makes a
+/// long name with a space so the volume gives it a short alias; on CI (where 8.3 names are on) no alias is a failure.
 #[cfg(windows)]
 #[test]
 fn win_short_name_spool_matches_long_name() {
-    let raw = std::env::temp_dir().join(format!("wjgw-short-{}", std::process::id()));
-    std::fs::create_dir_all(&raw).unwrap();
-    let has_short = raw.to_string_lossy().contains('~');
-    eprintln!("win_short_name_spool: the temp path {} an 8.3 component", if has_short { "has" } else { "has no" });
+    use std::os::windows::process::CommandExt;
+    // a long name with a space has an 8.3 alias wherever the volume makes them; ask cmd for it (`%~sI`)
+    let long_dir = std::env::temp_dir().join(format!("wjgw long name {}", std::process::id()));
+    std::fs::create_dir_all(&long_dir).unwrap();
+    let o = std::process::Command::new("cmd").raw_arg(format!("/C for %I in (\"{}\") do @echo %~sI", long_dir.display())).output().unwrap();
+    let raw = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    let has_short = raw.file_name().is_some_and(|n| n.to_string_lossy().contains('~'));
+    eprintln!("win_short_name_spool: {} -> {} ({} 8.3 alias)", long_dir.display(), raw.display(), if has_short { "an" } else { "no" });
+    // on CI the volume makes 8.3 names: a run without one would pass as a plain long-path case, so it fails
+    assert!(has_short || std::env::var_os("CI").is_none(), "CI: no 8.3 alias was made for {}", long_dir.display());
     let root = raw.join("gpu-worker");
     std::fs::create_dir_all(&root).unwrap();
     let _w = start(&root, Fault::None, BOTH, Caps::default());
     let long = std::fs::canonicalize(&root).unwrap();
     assert!(client::connect(&root).is_ok(), "the short/raw form is not served");
     assert!(client::connect(&long).is_ok(), "the long form does not reach the same spool");
-    let _ = std::fs::remove_dir_all(&raw);
+    drop(_w);
+    let _ = std::fs::remove_dir_all(&long_dir);
+}
+
+/// A junction whose name has the 8.3 shape, above the spool's last two components, is still a link: refused (the old
+/// text compare let `JUNC~1` through). Here, not in `spool_portable.rs`: making the junction runs `cmd`, which the
+/// worker source may not name (N1).
+#[cfg(windows)]
+#[test]
+fn win_a_junction_named_like_a_short_name_is_refused() {
+    let p = spool("junc");
+    let target = p.join("target");
+    std::fs::create_dir_all(target.join("windjammer").join("gpu-worker")).unwrap();
+    let st = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(p.join("JUNC~1")).arg(&target).output().unwrap();
+    assert!(st.status.success(), "mklink /J: {}", String::from_utf8_lossy(&st.stdout));
+    assert!(wj_gpu_worker::spool::is_canonical(&target.join("windjammer").join("gpu-worker")).unwrap());
+    assert!(!wj_gpu_worker::spool::is_canonical(&p.join("JUNC~1").join("windjammer").join("gpu-worker")).unwrap());
 }
 
 /// A junction in the spool's own last two components is still refused, whatever the separators.

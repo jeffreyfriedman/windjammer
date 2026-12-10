@@ -58,6 +58,34 @@ fn only_the_wgpu_backend_file_names_wgpu() {
     assert!(offenders.is_empty(), "GPU library types leaked outside wgpu_backend.rs: {:?}", offenders);
 }
 
+/// The one file that names wgpu keeps it inside: no public item's signature (from `pub` to its `{` or `;`) names a
+/// `wgpu::` type, so nothing outside this package can hold one. `pub(crate)` items are inside and allowed.
+#[test]
+fn the_wgpu_backend_publishes_no_wgpu_type() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/wgpu_backend.rs");
+    let text = fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.lines().map(|l| l.split("//").next().unwrap_or("")).collect();
+    let mut offenders = Vec::new();
+    for (n, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if !t.starts_with("pub ") {
+            continue;
+        }
+        let mut sig = String::new();
+        for l in &lines[n..] {
+            sig.push_str(l);
+            if l.contains('{') || l.contains(';') {
+                break;
+            }
+        }
+        let sig = sig.split('{').next().unwrap_or("");
+        if sig.contains("wgpu::") {
+            offenders.push(format!("{}:{}: {}", path.display(), n + 1, t));
+        }
+    }
+    assert!(offenders.is_empty(), "public items in wgpu_backend.rs name GPU library types: {offenders:?}");
+}
+
 #[test]
 fn public_handles_are_plain_copy_data() {
     fn plain<T: Copy + Send + 'static>() {}

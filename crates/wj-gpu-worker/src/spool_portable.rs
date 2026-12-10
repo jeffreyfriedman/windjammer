@@ -16,7 +16,6 @@
 //! it is type-checked and its tests run on every development machine; there the shims use the closest unix
 //! behavior (`O_NOFOLLOW`, `st_nlink`), but the bell and lock semantics need Windows share modes.
 
-#![allow(dead_code)]
 
 pub use crate::spool_common::Refused;
 pub use crate::spool_common::{valid_client, valid_name};
@@ -25,7 +24,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The platform calls (the only `cfg` in this file).
+/// The platform calls: every `cfg` of this file's code is here, each a whole item per OS with one signature (tests
+/// that need a Windows-only tool, such as `mklink`, are also gated).
 mod sys {
     use std::fs::{File, Metadata, OpenOptions};
     use std::io;
@@ -114,8 +114,15 @@ mod sys {
     }
 
     /// An open that failed because another handle holds the file (ERROR_SHARING_VIOLATION).
+    #[cfg(windows)]
     pub fn sharing_violation(e: &io::Error) -> bool {
-        cfg!(windows) && e.raw_os_error() == Some(32)
+        e.raw_os_error() == Some(32)
+    }
+    /// An open that failed because another handle holds the file: never, without share modes.
+    #[cfg(not(windows))]
+    pub fn sharing_violation(e: &io::Error) -> bool {
+        let _ = e;
+        false
     }
 }
 
@@ -141,59 +148,35 @@ fn dos_device(name: &str) -> bool {
 
 /// A spool entry's path: `name` must be one plain path component, and not a DOS device name.
 fn entry(dir: &Fd, name: &str) -> io::Result<PathBuf> {
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) || dos_device(name) {
+    // Windows strips a trailing dot or space when it resolves a name, so `a.` would be `a`: refused, like non-ASCII
+    // (no case-folding or normalization surprises)
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) || dos_device(name) || !name.is_ascii() || name.ends_with(['.', ' ']) {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     Ok(dir.path.join(name))
 }
 
-/// A path as comparable components: the drive prefix reduced to its letter (so `\\?\C:` and `c:` agree); `Path`
-/// already splits on separators of either kind.
-fn comps(p: &Path) -> Vec<String> {
-    use std::path::{Component, Prefix};
-    p.components()
-        .map(|c| match c {
-            Component::Prefix(x) => match x.kind() {
-                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", (d as char).to_ascii_uppercase()),
-                Prefix::UNC(s, h) | Prefix::VerbatimUNC(s, h) => format!("//{}/{}", s.to_string_lossy(), h.to_string_lossy()).to_ascii_lowercase(),
-                _ => x.as_os_str().to_string_lossy().to_ascii_lowercase(),
-            },
-            other => other.as_os_str().to_string_lossy().into_owned(),
-        })
-        .collect()
-}
-
-/// Is `s` an 8.3 short name (`PROGRA~1`, `RUNNER~1.TXT`)?
-fn short_name(s: &str) -> bool {
-    let base = s.split('.').next().unwrap_or("");
-    match base.split_once('~') {
-        Some((head, tail)) => (1..=6).contains(&head.len()) && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()),
-        None => false,
-    }
-}
-
-/// Do the `given` components name the root that the file system resolved to (`canon`)? Same length; each pair equal
-/// (ASCII case-insensitive on Windows); on Windows a given 8.3 short name stands for its long name, except in the
-/// last two components (the spool's own `windjammer\gpu-worker`, design 2.1), which must match exactly, so a link
-/// there is still refused.
-fn same_root(canon: &[String], given: &[String], windows: bool) -> bool {
-    if canon.len() != given.len() {
-        return false;
-    }
-    let tail = canon.len().saturating_sub(2);
-    canon.iter().zip(given).enumerate().all(|(i, (a, b))| {
-        let eq = if windows { a.eq_ignore_ascii_case(b) } else { a == b };
-        eq || (windows && i < tail && short_name(b))
-    })
-}
-
-/// Is `root` the path the file system resolves it to (no link in it)? `canonicalize` is the handle's final path
-/// (`GetFinalPathNameByHandleW` on Windows, with a `\\?\` prefix). Components are compared, not text, so mixed
-/// separators, the verbatim prefix, letter case and 8.3 short names (design 2.1) do not make a good root look like a
-/// link.
+/// Is `root` free of links: an absolute path with no `.` or `..`, none of whose components is a reparse point (a
+/// symlink, junction or mount point)? Each prefix is looked at itself (`symlink_metadata`, which does not follow the
+/// last component), so a link anywhere in the path is refused, including one whose name looks like an 8.3 short name
+/// (`JUNC~1`), while a real 8.3 name of a plain directory, mixed separators, the verbatim prefix and letter case are
+/// accepted (design 2.1): no text is compared.
 pub fn is_canonical(root: &Path) -> io::Result<bool> {
-    let canon = std::fs::canonicalize(root)?;
-    Ok(same_root(&comps(&canon), &comps(root), cfg!(windows)))
+    use std::path::Component;
+    let mut at = PathBuf::new();
+    for c in root.components() {
+        match c {
+            Component::Prefix(_) | Component::RootDir => at.push(c.as_os_str()),
+            Component::CurDir | Component::ParentDir => return Ok(false),
+            Component::Normal(n) => {
+                at.push(n);
+                if sys::is_reparse(&std::fs::symlink_metadata(&at)?) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Open the directory at `p` and hold it without delete sharing; not a link.
@@ -259,7 +242,7 @@ fn remove_any(path: &Path) {
 /// Read all of an open file whose size is `len`; `None` when it shrank or grew meanwhile.
 fn read_exact_len(f: &File, len: u64) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(len as usize);
-    (&*f).take(len + 1).read_to_end(&mut out).ok()?;
+    f.take(len + 1).read_to_end(&mut out).ok()?;
     (out.len() as u64 == len).then_some(out)
 }
 
@@ -526,7 +509,7 @@ mod tests {
     #[test]
     fn entry_names_cannot_leave_the_directory() {
         let (_p, d) = dir("names");
-        for n in ["../x", "a/b", "a\\b", "..", "", "c:x"] {
+        for n in ["../x", "a/b", "a\\b", "..", "", "c:x", "a.", "a ", "caf\u{e9}-1.job"] {
             assert!(write_file(&d, n, b"").is_err(), "{n}");
         }
     }
@@ -559,7 +542,10 @@ mod tests {
         make_fifo(&d, "victim.bell").unwrap();
         let _l = listen(&d, "victim.bell").unwrap();
         std::fs::hard_link(p.join("victim.bell"), p.join("other")).unwrap();
-        // without Windows share modes `alive` is false here, so also test the link count the ring reads
+        // without Windows share modes `alive` is false here, so also test the link count the ring reads; on Windows
+        // the listener makes it alive, so the guarded check below must run there
+        #[cfg(windows)]
+        assert!(alive(&d, "victim.bell"), "a held bell is alive on Windows");
         let f = open_entry(&p.join("victim.bell")).unwrap();
         assert_eq!(sys::links(&f).unwrap(), 2);
         if alive(&d, "victim.bell") {
@@ -568,25 +554,27 @@ mod tests {
         }
     }
 
+    /// A link at any component, not only the last, makes the root not canonical; `..` too.
+    #[cfg(unix)]
     #[test]
-    fn root_components_compare_across_prefixes_case_and_short_names() {
-        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let canon = v(&["C:", "\\", "Users", "Runner Admin", "AppData", "windjammer", "gpu-worker"]);
-        assert!(same_root(&canon, &canon, true));
-        assert!(same_root(&canon, &v(&["C:", "\\", "users", "Runner Admin", "appdata", "windjammer", "gpu-worker"]), true));
-        assert!(same_root(&canon, &v(&["C:", "\\", "Users", "RUNNER~1", "AppData", "windjammer", "gpu-worker"]), true));
-        assert!(!same_root(&canon, &v(&["C:", "\\", "Users", "RUNNER~1", "AppData", "windjammer", "gpu-worker"]), false));
-        // a short name in the spool's own last two components, a different count, or a different name: refused
-        assert!(!same_root(&canon, &v(&["C:", "\\", "Users", "Runner Admin", "AppData", "WINDJA~1", "gpu-worker"]), true));
-        assert!(!same_root(&canon, &v(&["C:", "\\", "Users", "Runner Admin", "AppData", "windjammer"]), true));
-        assert!(!same_root(&canon, &v(&["C:", "\\", "Users", "Other", "AppData", "windjammer", "gpu-worker"]), true));
-        assert!(!same_root(&canon, &v(&["C:", "\\", "Users", "Runner Admin", "AppData", "windjammer", "other"]), true));
+    fn a_link_anywhere_in_the_root_is_refused() {
+        let (p, _d) = dir("walk");
+        std::fs::create_dir_all(p.join("real").join("windjammer").join("gpu-worker")).unwrap();
+        std::os::unix::fs::symlink(p.join("real"), p.join("alias")).unwrap();
+        assert!(is_canonical(&p.join("real").join("windjammer").join("gpu-worker")).unwrap());
+        assert!(!is_canonical(&p.join("alias").join("windjammer").join("gpu-worker")).unwrap(), "a link above the tail");
+        assert!(!is_canonical(&p.join("alias")).unwrap(), "a link as the tail");
+        assert!(!is_canonical(&p.join("real").join("..").join("real")).unwrap(), "a `..` component");
     }
 
+    /// The verbatim prefix and forward slashes name the same plain directory: accepted.
     #[cfg(windows)]
     #[test]
-    fn components_agree_for_verbatim_and_mixed_separator_forms() {
-        assert_eq!(comps(Path::new(r"\\?\C:\a\b")), comps(Path::new("c:/a\\b")));
+    fn verbatim_and_mixed_separator_forms_of_a_plain_root_are_canonical() {
+        let (p, _d) = dir("forms");
+        let mixed = PathBuf::from(p.to_string_lossy().replace('\\', "/"));
+        assert!(is_canonical(&mixed).unwrap(), "{}", mixed.display());
+        assert!(is_canonical(&std::fs::canonicalize(&p).unwrap()).unwrap());
     }
 
     #[test]

@@ -1,6 +1,5 @@
 //! The user's home directory from the password database (never `$HOME`, §3.2), and on Windows the Local AppData folder
-//! from the known-folder API (never `%USERPROFILE%` or `%LOCALAPPDATA%`), and whether this process runs under
-//! the macOS sandbox (§1.2: a hint that skips a local device probe known to fail; the device open stays the authority).
+//! from the known-folder API (never `%USERPROFILE%` or `%LOCALAPPDATA%`). Every OS-dependent item here is whole per OS.
 
 use std::path::PathBuf;
 
@@ -81,21 +80,3 @@ pub fn home_dir() -> Option<PathBuf> {
     p.is_absolute().then_some(p)
 }
 
-#[cfg(target_os = "macos")]
-extern "C" {
-    /// libSystem: 1 when `pid` runs under a sandbox profile (`operation` NULL, filter type 0: no particular check).
-    fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, filter_type: libc::c_int, ...) -> libc::c_int;
-}
-
-/// Does this process run under the macOS sandbox? (Elsewhere: no.)
-pub fn sandboxed() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        // SAFETY: a query about this process; no out-parameters.
-        unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) == 1 }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
-}

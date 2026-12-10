@@ -23,6 +23,8 @@ pub enum Fault {
     /// Answer correctly for this many launches, then flip every stored lane (a device that goes wrong after the
     /// client stopped comparing in full).
     CorruptAfter(u64),
+    /// Every launch is refused: the device cannot run the kernel (a shader its driver did not compile, say).
+    Refuse,
 }
 
 /// The fake device.
@@ -53,6 +55,7 @@ impl Device for FakeDevice {
         self.launches += 1;
         match self.fault {
             Fault::LoseDevice => return Err(DeviceError::Lost),
+            Fault::Refuse => return Err(DeviceError::Unsupported),
             Fault::Delay(ms) => std::thread::sleep(Duration::from_millis(ms)),
             _ => {}
         }

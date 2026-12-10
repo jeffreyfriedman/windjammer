@@ -1,7 +1,7 @@
 //! The fake backend: CPU memory, no GPU. It emulates what the gates need to see: the 256-byte padded
 //! row readback, handle bookkeeping, validation. Compute passes run built-in programs chosen by entry
 //! point name (it cannot execute WGSL): `iota_u32` and `double_u32`, both over binding (0,0).
-//! Render passes apply their clear values to the colour and depth targets.
+//! Render passes apply their clear values to the color and depth targets.
 
 use crate::backend::*;
 use crate::formats::Format;
@@ -254,7 +254,7 @@ impl Backend for FakeBackend {
                     }
                 }
                 for c in &pass.colors {
-                    let tex = self.textures.get_mut(&c.texture).ok_or("colour target is not live")?;
+                    let tex = self.textures.get_mut(&c.texture).ok_or("color target is not live")?;
                     let texel = encode_clear(tex.desc.format, &c.clear);
                     let m0 = &mut tex.mips[0];
                     for chunk in m0.chunks_mut(texel.len()) {

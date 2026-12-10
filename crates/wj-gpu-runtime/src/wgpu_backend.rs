@@ -40,7 +40,7 @@ fn convert_info(a: &wgpu::Adapter) -> AdapterInfo {
 
 /// The instance descriptor: wgpu's defaults, plus (feature `noncompliant-adapter-for-tests` only) the flag that lists
 /// non-conformant drivers such as Mesa dzn.
-pub fn instance_descriptor() -> wgpu::InstanceDescriptor {
+pub(crate) fn instance_descriptor() -> wgpu::InstanceDescriptor {
     #[allow(unused_mut)]
     let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
     #[cfg(feature = "noncompliant-adapter-for-tests")]
@@ -212,7 +212,7 @@ impl Backend for WgpuBackend {
         self.limits
     }
     /// The workspace carries the precise-math patches (naga: SPIR-V NoContraction, HLSL `precise`; wgpu-hal: Metal
-    /// safe math). Whether a device honours them is the job of each caller's own contract probe.
+    /// safe math). Whether a device honors them is the job of each caller's own contract probe.
     fn supports_precise_math(&self) -> bool {
         true
     }

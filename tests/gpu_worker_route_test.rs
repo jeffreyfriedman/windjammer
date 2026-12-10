@@ -100,6 +100,27 @@ fn a_correct_device_runs_the_loops_and_the_output_is_the_cpus() {
     }
 }
 
+/// A user with no spool root (no home directory; on Windows the Local AppData known-folder lookup failed) gets the
+/// CPU's output and exactly one line saying why, not silence.
+#[test]
+fn no_spool_root_is_one_line_and_the_cpus_output() {
+    let p = program("saxpy_rep_f32.wj");
+    let cpu = run(&p, None, Arm::NONE);
+    assert_eq!(cpu.code, Some(0), "without the route:\n{}", cpu.err);
+    let mut c = Command::new(WJ);
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_JIT_SHADOW_CHECK", "WJ_GPU_DEVICE", "WJ_FOR_MUT_LOWER", "WJ_GPU", "WJ_GPU_SPOOL"] {
+        c.env_remove(v);
+    }
+    c.env("WJ_JIT_DEBUG", "1").env("WJ_JIT_LOOP_HOT", "64").env("WJ_JIT_INLINE_STEP", "1");
+    c.args(["run", "--interpret", "--no-lint", "--deterministic-time", "--engine", "resolved", "--gpu", "force", "--gpu-no-default-root"]);
+    let o = c.arg(&p).stdin(std::process::Stdio::null()).output().unwrap();
+    let r = Run { out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into(), code: o.status.code() };
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    assert!(r.out == cpu.out, "no spool root changed the output");
+    let said = r.err.lines().filter(|l| l.starts_with("[gpu] worker: no spool root for this user")).count();
+    assert_eq!(said, 1, "want exactly one no-root line:\n{}", gpu_lines(&r));
+}
+
 /// Phase P3: the same programs through a hardware adapter (feature `gpu-real`). Without one: `SKIPPED: <reason>`.
 #[cfg(feature = "gpu-real")]
 #[test]

@@ -6,7 +6,8 @@ use crate::kir::{Buf, CmpOp, Data, FOp, Kernel, Op, Uni, Width};
 
 pub const JOB_MAGIC: &[u8; 4] = b"WJGJ";
 pub const RES_MAGIC: &[u8; 4] = b"WJGR";
-pub const VERSION: u16 = 1;
+/// 2: code 11 (`DeviceUnsupported`) added; a peer of another version is refused at connect (its status) and per file.
+pub const VERSION: u16 = 2;
 
 /// What a job asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,10 +38,13 @@ pub enum Code {
     Timeout = 8,
     OutOfMemory = 9,
     Busy = 10,
+    /// The device cannot run this kernel (a binding limit, a width its probe did not pass, a shader the driver
+    /// refused): the worker logs the reason; the client's CPU runs the loop.
+    DeviceUnsupported = 11,
 }
 
 impl Code {
-    const ALL: [Code; 10] = [
+    const ALL: [Code; 11] = [
         Code::Malformed,
         Code::Version,
         Code::Unsupported,
@@ -51,6 +55,7 @@ impl Code {
         Code::Timeout,
         Code::OutOfMemory,
         Code::Busy,
+        Code::DeviceUnsupported,
     ];
     pub fn text(self) -> &'static str {
         match self {
@@ -64,6 +69,7 @@ impl Code {
             Code::Timeout => "deadline passed",
             Code::OutOfMemory => "device out of memory",
             Code::Busy => "too many jobs queued",
+            Code::DeviceUnsupported => "the device cannot run this kernel (the worker logs why)",
         }
     }
     fn from(x: u16) -> Option<Code> {
@@ -505,5 +511,10 @@ mod tests {
             assert_eq!(decode_reply(&encode_reply(&Reply::Err(c), Width::F32), (Width::F32, 3)), Ok(Reply::Err(c)));
             assert!(!c.text().is_empty());
         }
+        // every code's text is its own (a device refusal never reads as "unsupported job kind")
+        let mut texts: Vec<&str> = Code::ALL.iter().map(|c| c.text()).collect();
+        texts.sort();
+        texts.dedup();
+        assert_eq!(texts.len(), Code::ALL.len());
     }
 }

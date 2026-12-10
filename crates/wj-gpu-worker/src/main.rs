@@ -49,7 +49,7 @@ fn dyld_set() -> bool {
 #[cfg(any(unix, windows))]
 fn serve() -> ExitCode {
     let Some(root) = wj_gpu_worker::client::default_root() else {
-        eprintln!("wj-gpu-worker: no home directory for this user");
+        eprintln!("wj-gpu-worker: no spool root for this user (no home directory; on Windows, the Local AppData known-folder lookup failed)");
         return ExitCode::from(5);
     };
     serve_at(&root)

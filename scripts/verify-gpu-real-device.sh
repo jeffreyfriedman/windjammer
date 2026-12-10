@@ -48,6 +48,7 @@ for a in "$@"; do
 done
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$here" || exit 1
+. "$here/scripts/lib/kill-tree.sh"
 JOB_T=${WJ_GPU_JOB_TIMEOUT:-900}
 BUILD_T=${WJ_GPU_BUILD_TIMEOUT:-3600}
 # The mutation job rebuilds and runs the route tests once per mutant: its bound scales with the mutant count (the
@@ -71,24 +72,30 @@ apply_require() {
 }
 
 # bounded SECS LOG CMD...: run CMD with output to LOG, killed after SECS. Returns CMD's status, 124 on timeout.
+# On Windows (Git Bash) never `timeout`: it signals the MSYS process only, and cargo's native children would live on,
+# so the fallback below (which kills the native tree with taskkill /T) is used there.
 bounded() {
     secs=$1; log=$2; shift 2
-    if [ -z "${WJ_GPU_NO_TIMEOUT_CMD:-}" ] && command -v timeout >/dev/null 2>&1; then
-        timeout -k 30 "$secs" "$@" >"$log" 2>&1
-        return $?
+    if [ -z "${WJ_GPU_NO_TIMEOUT_CMD:-}" ] && ! on_windows && command -v timeout >/dev/null 2>&1; then
+        timeout -k "${WJ_GPU_KILL_GRACE:-30}" "$secs" "$@" >"$log" 2>&1
+        rc=$?
+        # 137: the job ignored TERM and `timeout -k` had to KILL it, still a timeout
+        if [ $rc -eq 137 ]; then return 124; fi
+        return $rc
     fi
     # No `timeout`: run the job in its own process group (job control gives a background job its own group, whose id
     # is the job's pid) and kill the whole group, so cargo's children (rustc, the test binary, a hung driver call) die
-    # with it, not only cargo.
+    # with it, not only cargo. The watchdog has its own group too, so stopping it also stops its `sleep` (no orphan).
     set -m
     "$@" >"$log" 2>&1 &
     pid=$!
-    set +m
-    ( sleep "$secs"; kill -TERM -- "-$pid" 2>/dev/null; sleep "${WJ_GPU_KILL_GRACE:-30}"; kill -KILL -- "-$pid" 2>/dev/null ) &
+    ( sleep "$secs"; kill_tree "$pid" TERM; sleep "${WJ_GPU_KILL_GRACE:-30}"; kill_tree "$pid" KILL ) &
     dog=$!
+    set +m
+    bounded_dog=$dog
     wait "$pid"; rc=$?
-    kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
-    kill -KILL -- "-$pid" 2>/dev/null
+    kill -TERM -- "-$dog" 2>/dev/null; wait "$dog" 2>/dev/null
+    kill_tree "$pid" KILL
     if [ $rc -eq 143 ] || [ $rc -eq 137 ]; then return 124; fi
     return $rc
 }
@@ -99,12 +106,42 @@ if [ $selftest = yes ]; then
     export WJ_GPU_NO_TIMEOUT_CMD WJ_GPU_KILL_GRACE
     tlog="${TMPDIR:-/tmp}/wj-selftest-$$.log"; pf="$tlog.pid"
     # the job's grandchild records its pid, then sleeps (kill -0 says whether it survived the timeout)
-    bounded 2 "$tlog" sh -c "sleep 300 & echo \$! > '$pf'; wait"; rc=$?
+    bounded 2 "$tlog" sh -c "sleep 300 & echo \$! > '$pf'; wait"; hung_rc=$?
     sleep 1
     gc=$(cat "$pf" 2>/dev/null)
     alive=no
     if [ -n "$gc" ] && kill -0 "$gc" 2>/dev/null; then alive=yes; kill -KILL "$gc" 2>/dev/null; fi
     rm -f "$tlog" "$pf"
+    # a job that ends on its own (after the watchdog has started its `sleep`): the watchdog and that `sleep` must be
+    # gone with it (its group is empty)
+    bounded 300 "$tlog" sleep 1
+    # (the group's last member, the TERMed `sleep`, may take a moment to exit: up to 2 s)
+    dog_left=yes
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 -- "-$bounded_dog" 2>/dev/null || { dog_left=no; break; }
+        sleep 0.1
+    done
+    [ $dog_left = yes ] && kill -KILL -- "-$bounded_dog" 2>/dev/null
+    rm -f "$tlog"
+    # Windows: a NATIVE grandchild (ping.exe) is in no POSIX group; it must die too (taskkill /T)
+    native=n/a
+    if on_windows; then
+        wf="$tlog.winpid"
+        bounded 2 "$tlog" sh -c "ping -n 300 127.0.0.1 >/dev/null & cat /proc/\$!/winpid > '$wf'; wait"; nrc=$?
+        sleep 1
+        wgc=$(cat "$wf" 2>/dev/null)
+        native=dead
+        if [ -z "$wgc" ]; then native="no pid recorded"
+        elif tasklist //FI "PID eq $wgc" //NH 2>/dev/null | grep -qi ping; then native=alive; taskkill //F //PID "$wgc" >/dev/null 2>&1
+        elif [ $nrc -ne 124 ]; then native="status $nrc"; fi
+        rm -f "$tlog" "$wf"
+    fi
+    # with `timeout` (where it is used): a job that ignores TERM is KILLed after the grace, and that is still 124
+    trc=n/a
+    if ! on_windows && command -v timeout >/dev/null 2>&1; then
+        WJ_GPU_NO_TIMEOUT_CMD= bounded 1 "$tlog" sh -c 'trap "" TERM; while :; do sleep 1; done'; trc=$?
+        rm -f "$tlog"
+    fi
     # the flags: --require-gpu must not demand hardware, --require-hardware must
     flags_ok=yes
     for mode in none gpu hardware; do
@@ -119,8 +156,10 @@ if [ $selftest = yes ]; then
     unset WJ_GPU_REQUIRE_DEVICE
     # the parser itself: --require-gpu and --require-hardware are accepted, a typo is not
     bash "$0" --require-gpu-typo >/dev/null 2>&1; [ $? -eq 64 ] || { echo "self-test: FAIL (an unknown flag was accepted)"; flags_ok=no; }
-    if [ $rc -eq 124 ] && [ -n "$gc" ] && [ $alive = no ] && [ $flags_ok = yes ]; then echo "self-test: PASS (hung job's whole group killed, status 124; --require-gpu does not set WJ_GPU_REQUIRE_DEVICE, --require-hardware does)"; exit 0; fi
-    echo "self-test: FAIL (status $rc, grandchild '$gc' alive: $alive, flags ok: $flags_ok)"; exit 1
+    if [ $hung_rc -eq 124 ] && [ -n "$gc" ] && [ $alive = no ] && [ $dog_left = no ] && [ "$native" != alive ] && [ "$native" != "no pid recorded" ] && [ "${native#status}" = "$native" ] && { [ "$trc" = n/a ] || [ "$trc" = 124 ]; } && [ $flags_ok = yes ]; then
+        echo "self-test: PASS (hung job's whole group killed, status 124; watchdog reaped; native grandchild: $native; timeout -k status: $trc; --require-gpu does not set WJ_GPU_REQUIRE_DEVICE, --require-hardware does)"; exit 0
+    fi
+    echo "self-test: FAIL (status $hung_rc, grandchild '$gc' alive: $alive, watchdog left: $dog_left, native grandchild: $native, timeout -k status: $trc (want 124), flags ok: $flags_ok)"; exit 1
 fi
 
 # job NAME SECS CMD...: run, count test results and SKIPPED lines, record the outcome.

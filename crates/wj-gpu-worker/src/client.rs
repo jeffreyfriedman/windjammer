@@ -111,8 +111,9 @@ pub fn connect(root: &Path) -> Result<Client, Absent> {
     if !spool::alive(&dir, BELL) {
         return Err(Absent::NoWorker);
     }
-    let text = std::fs::read_to_string(root.join(STATUS)).map_err(status_absent)?;
-    let status = parse_status(&text).ok_or(Absent::BadStatus)?;
+    // through the opened spool, like `probe`: never a path re-resolved by name (a link swapped in at the root is not followed)
+    let b = spool::read_small(&dir, STATUS, 4096).map_err(status_absent)?;
+    let status = parse_status(&String::from_utf8_lossy(&b)).ok_or(Absent::BadStatus)?;
     let sub = |n: &str| spool::open_subdir(&dir, n).map_err(|_| Absent::NoSpool);
     let (inq, out, ring) = (sub(IN)?, sub(OUT)?, sub(RING)?);
     let id = client_id();
@@ -181,13 +182,26 @@ impl Drop for Client {
 /// The spool every worker and client of this user shares (§3.2): under the user's cache directory, from the password
 /// database on unix and the known-folder API on Windows (never from the environment). `None`: no such directory.
 pub fn default_root() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let (base, rel): (PathBuf, &[&str]) = (crate::home::local_app_data()?, &["windjammer", "gpu-worker"]);
-    #[cfg(target_os = "macos")]
-    let (base, rel): (PathBuf, &[&str]) = (crate::home::home_dir()?, &["Library", "Caches", "windjammer", "gpu-worker"]);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let (base, rel): (PathBuf, &[&str]) = (crate::home::home_dir()?, &[".cache", "windjammer", "gpu-worker"]);
+    let (base, rel) = spool_base()?;
     Some(join_each(base, rel))
+}
+
+/// The cache directory of this user and the spool's components under it (one whole item per OS).
+#[cfg(windows)]
+fn spool_base() -> Option<(PathBuf, &'static [&'static str])> {
+    Some((crate::home::local_app_data()?, &["windjammer", "gpu-worker"]))
+}
+
+/// The cache directory of this user and the spool's components under it (one whole item per OS).
+#[cfg(target_os = "macos")]
+fn spool_base() -> Option<(PathBuf, &'static [&'static str])> {
+    Some((crate::home::home_dir()?, &["Library", "Caches", "windjammer", "gpu-worker"]))
+}
+
+/// The cache directory of this user and the spool's components under it (one whole item per OS).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn spool_base() -> Option<(PathBuf, &'static [&'static str])> {
+    Some((crate::home::home_dir()?, &[".cache", "windjammer", "gpu-worker"]))
 }
 
 /// `base` with each of `rel` joined as its own component, so no `/` is ever mixed into a Windows path.
@@ -202,12 +216,29 @@ fn join_each(mut base: PathBuf, rel: &[&str]) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn the_default_root_joins_one_component_at_a_time() {
-        let base = if cfg!(windows) { PathBuf::from(r"C:\Users\x\AppData\Local") } else { PathBuf::from("/home/x/.cache") };
-        let root = join_each(base, &["windjammer", "gpu-worker"]).to_string_lossy().into_owned();
-        let foreign = if cfg!(windows) { '/' } else { '\\' };
-        assert!(!root.contains(foreign), "{root}");
-        assert!(root.ends_with(&format!("windjammer{}gpu-worker", std::path::MAIN_SEPARATOR)), "{root}");
+        let root = join_each(PathBuf::from(r"C:\Users\x\AppData\Local"), &["windjammer", "gpu-worker"]);
+        let root = root.to_string_lossy().into_owned();
+        assert!(!root.contains('/'), "{root}");
+        assert!(root.ends_with(r"windjammer\gpu-worker"), "{root}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_default_root_joins_one_component_at_a_time() {
+        let root = join_each(PathBuf::from("/home/x/.cache"), &["windjammer", "gpu-worker"]);
+        let root = root.to_string_lossy().into_owned();
+        assert!(!root.contains('\\'), "{root}");
+        assert!(root.ends_with("windjammer/gpu-worker"), "{root}");
+    }
+
+    #[test]
+    fn the_default_root_ends_in_the_spool_components() {
+        if let Some(r) = default_root() {
+            assert!(r.ends_with(PathBuf::from("windjammer").join("gpu-worker")), "{}", r.display());
+            assert!(r.is_absolute(), "{}", r.display());
+        }
     }
 }

@@ -8,16 +8,17 @@
 # every `cargo test`: with it the real-device route test judges the mutants too, not only the fake-device ones.
 # `verify-gpu-real-device.sh` sets it. WJ_GPU_REQUIRE_DEVICE=1 (set by its `--require-hardware`, not by `--require-gpu`) makes a missing
 # adapter a test failure, so a mutant is never "killed" or "spared" by a skipped device test. Portable: POSIX sh, perl.
-# An unmutated baseline run of the same tests must pass first (a red baseline would "kill" every mutant). The mutant
-# "submit returns None" (the CPU fallback) is only killed where the route test runs on a hardware adapter: on a software
-# adapter that test prints SKIPPED and passes, so the mutant is reported SURVIVED (use `verify-gpu-real-device.sh
-# --require-hardware` on a GPU machine). SIGHUP, INT and TERM stop the run and restore the tree; the cargo child's whole
-# process group is killed.
+# An unmutated baseline run of the same tests must pass first (a red baseline would "kill" every mutant).
+# The mutant "submit returns None" (the CPU fallback) is killed on every machine by the fake-device route test (which
+# demands "committed" launches); the hardware route test judges it too under `verify-gpu-real-device.sh
+# --require-hardware`. SIGHUP, INT and TERM stop the run and restore the tree; the cargo child's whole process tree
+# is killed (process group; on Windows also taskkill /T).
 set -u
 # job control: each background cargo gets its own process group (restore kills the group)
 set -m
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
+. "$SCRIPT_DIR/lib/kill-tree.sh"
 TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-launch-mut.XXXXXX") || exit 2
 F=src/interpreter/resolved/jit/gpu_launch.rs
 survivors=0
@@ -67,7 +68,8 @@ cpid=
 start=$(date +%s)
 restore() {
     # the whole group (job control gives the background cargo its own): cargo's rustc and test children die with it
-    [ -n "$cpid" ] && { kill -TERM -- "-$cpid" 2>/dev/null || kill "$cpid" 2>/dev/null; }
+    # (on Windows, Git Bash, also the native tree: taskkill /T, scripts/lib/kill-tree.sh)
+    [ -n "$cpid" ] && kill_tree "$cpid" TERM
     rm -f "$TMPF"
     for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
 }
@@ -100,7 +102,9 @@ mutate $F 's/\.abs\(\) > 1 << 24 \|\| \(last/.abs() > 1 << 24 || false \&\& (las
 mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 =>/=>/' $ROUTE
 # the CPU fallback: submit gives up before it asks the worker, so the loop runs on the CPU (the output is the same; only
 # the route's own lines and the adapter-executed check can tell)
-mutate $F 's/(        let client = connect\(it\)\?;\r?\n)/$1        if true { return None; }\n/' --test all -- the_route_executes_on_the_hardware_adapter_and_not_the_cpu
+mutate $F 's/(    let client = connect\(it\)\?;\r?\n)/$1    if true { return None; }\n/' --test all -- gpu_worker_route_test::a_correct_device_runs
+# no spool root for this user: the route goes silent (no line says why the CPU runs every loop)
+mutate $F 's/                    eprintln!\("\[gpu\] worker: no spool root for this user: the CPU runs every loop"\);\r?\n//' --test all -- gpu_worker_route_test::no_spool_root
 echo "survivors: $survivors  not run: $notrun; total $(( $(date +%s) - start )) s"
 # the tree must be as it was before the run
 after=$(git diff -- src/interpreter/resolved/jit 2>/dev/null | cksum)

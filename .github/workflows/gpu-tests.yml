@@ -8,22 +8,26 @@ name: GPU tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'next/**' ]
     paths:
       - 'crates/wj-gpu-worker/**'
       - 'crates/wj-gpu-runtime/**'
       - 'third_party/wgpu-hal-*/**'
       - 'tests/gpu_worker_route_test.rs'
       - 'scripts/verify-gpu-real-device.sh'
+      - 'scripts/lib/kill-tree.sh'
+      - 'VERIFY-metal-precise.sh'
       - '.github/workflows/gpu-tests.yml'
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'next/**' ]
     paths:
       - 'crates/wj-gpu-worker/**'
       - 'crates/wj-gpu-runtime/**'
       - 'third_party/wgpu-hal-*/**'
       - 'tests/gpu_worker_route_test.rs'
       - 'scripts/verify-gpu-real-device.sh'
+      - 'scripts/lib/kill-tree.sh'
+      - 'VERIFY-metal-precise.sh'
       - '.github/workflows/gpu-tests.yml'
 
 concurrency:
@@ -44,6 +48,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install lavapipe (software Vulkan)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - name: Self-test the timeout and process-tree kill
+        shell: bash
+        run: bash scripts/verify-gpu-real-device.sh --self-test
       - name: Verify the GPU worker on the software adapter
         shell: bash
         env:
@@ -57,8 +64,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - name: Self-test the timeout and process-tree kill (Git Bash, native grandchild)
+        shell: bash
+        run: bash scripts/verify-gpu-real-device.sh --self-test
       - name: Verify the GPU worker on the software adapter (WARP ships with Windows)
         shell: bash
         env:
           WJ_GPU_LOGS: ${{ runner.temp }}/gpu-logs
+          # the runner account holds the symlink privilege: the symlinked-file S1 case must run, never skip
+          WJ_REQUIRE_SYMLINK: '1'
         run: bash scripts/verify-gpu-real-device.sh --no-mutations --require-gpu
