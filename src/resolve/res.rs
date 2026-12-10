@@ -75,6 +75,16 @@ pub struct CallResolution {
     pub ident_args: Vec<Option<String>>,
 }
 
+/// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).
+#[derive(Debug, Clone)]
+pub struct AmbiguousMethod {
+    pub method: String,
+    pub ty: String,
+    /// The providing traits' paths.
+    pub traits: Vec<String>,
+    pub location: Option<Location>,
+}
+
 /// A function named as a value (`apply(load, 1)`, `let f = load`): a potential call through a
 /// function-typed value. Kept apart from [`CallResolution`] so call statistics are unchanged.
 #[derive(Debug, Clone)]

@@ -481,3 +481,11 @@ files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "pr
 cwd = "proj"
 args = ["check", "--no-ignore"]
 output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a method call two traits in scope both answer (WJ0213)"
+polarity = "negative"
+files = { "m.wj" = "mod a {\n    pub trait Port { fn id(self) -> int }\n}\nmod b {\n    pub trait Port { fn id(self) -> int }\n}\nstruct T { n: int }\nimpl a::Port for T {\n    fn id(self) -> int { 1 }\n}\nimpl b::Port for T {\n    fn id(self) -> int { 2 }\n}\nuse a::Port as APort\nuse b::Port as BPort\n\nfn main() {\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0213\"", "multiple applicable items"]

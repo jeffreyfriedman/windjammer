@@ -18,7 +18,7 @@ pub use lookup::{Found, Ns};
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
 pub use res::{
-    CallKind, CallResolution, Diagnostic, DiagnosticKind, ExprKey, FnRef, Reason, Res, ResolveReport,
+    AmbiguousMethod, CallKind, CallResolution, Diagnostic, DiagnosticKind, ExprKey, FnRef, Reason, Res, ResolveReport,
 };
 
 use crate::parser::ast::core::Program;
@@ -65,6 +65,8 @@ pub struct ResolvedProgram<'a> {
     pub calls: Vec<CallResolution>,
     /// Functions named as values (see [`FnRef`]).
     pub fn_refs: Vec<FnRef>,
+    /// Method calls that two traits in scope both answer (E0034).
+    pub ambiguous_methods: Vec<AmbiguousMethod>,
     pub report: ResolveReport,
 }
 
@@ -128,12 +130,13 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
     }
     collected.link_impls();
     check_imports(&mut collected);
-    let (calls, fn_refs) = walk::resolve_bodies(&collected);
+    let (calls, fn_refs, ambiguous_methods) = walk::resolve_bodies(&collected);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));
     ResolvedProgram {
         collected,
         calls,
         fn_refs,
+        ambiguous_methods,
         report,
     }
 }

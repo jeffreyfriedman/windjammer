@@ -1,16 +1,20 @@
 //! Phase 3: walk every body, track local bindings, and resolve each call expression.
 
 use super::collect::{Body, BodyCode, Collected};
-use super::def::DefKind;
+use super::def::{DefId, DefKind};
+use super::lookup::{Found, Ns};
 use super::paths::Ctx;
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
-use std::collections::HashSet;
+use super::res::AmbiguousMethod;
+use crate::parser::Type;
+use std::collections::{HashMap, HashSet};
 
 /// Resolve every call in every collected body.
-pub fn resolve_bodies(c: &Collected<'_>) -> (Vec<CallResolution>, Vec<FnRef>) {
+pub fn resolve_bodies(c: &Collected<'_>) -> (Vec<CallResolution>, Vec<FnRef>, Vec<AmbiguousMethod>) {
     let mut out = Vec::new();
     let mut refs = Vec::new();
+    let mut ambiguous = Vec::new();
     for body in &c.bodies {
         let generics: Vec<String> = body.generics.clone();
         let ctx = Ctx {
@@ -24,12 +28,14 @@ pub fn resolve_bodies(c: &Collected<'_>) -> (Vec<CallResolution>, Vec<FnRef>) {
             ctx,
             body,
             locals: vec![HashSet::new()],
+            types: vec![HashMap::new()],
             out: &mut out,
             refs: &mut refs,
+            ambiguous: &mut ambiguous,
         };
         w.run();
     }
-    (out, refs)
+    (out, refs, ambiguous)
 }
 
 struct Walker<'w, 'c, 'a> {
@@ -37,8 +43,11 @@ struct Walker<'w, 'c, 'a> {
     ctx: Ctx<'w>,
     body: &'w Body<'a>,
     locals: Vec<HashSet<String>>,
+    /// The declared type of each local that has one (`None`: bound, type unknown), per scope like `locals`.
+    types: Vec<HashMap<String, Option<DefId>>>,
     out: &'w mut Vec<CallResolution>,
     refs: &'w mut Vec<FnRef>,
+    ambiguous: &'w mut Vec<AmbiguousMethod>,
 }
 
 impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
@@ -47,6 +56,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             self.bind(&p.name);
             if let Some(pat) = &p.pattern {
                 self.bind_pattern(pat);
+            }
+            if p.pattern.is_none() && p.name != "self" {
+                let ty = self.type_def(&p.type_);
+                self.set_type(&p.name, ty);
             }
         }
         match &self.body.code {
@@ -59,6 +72,86 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         if let Some(top) = self.locals.last_mut() {
             top.insert(name.to_string());
         }
+        if let Some(top) = self.types.last_mut() {
+            top.insert(name.to_string(), None);
+        }
+    }
+
+    fn set_type(&mut self, name: &str, ty: Option<DefId>) {
+        if let Some(top) = self.types.last_mut() {
+            top.insert(name.to_string(), ty);
+        }
+    }
+
+    /// The struct or enum a written type names (references looked through), by the module's own scope.
+    fn type_def(&self, t: &Type) -> Option<DefId> {
+        let name = match t {
+            Type::Custom(n) => n,
+            Type::Reference(t) | Type::MutableReference(t) => return self.type_def(t),
+            _ => return None,
+        };
+        let segs: Vec<String> = name.split("::").map(str::to_string).collect();
+        match self.c.resolve_type_path(self.ctx.module, &segs).as_slice() {
+            [Found::Def(d)] => {
+                let d = *d;
+                matches!(self.c.defs.get(d).kind, DefKind::Struct | DefKind::Enum).then_some(d)
+            }
+            _ => None,
+        }
+    }
+
+    fn local_type(&self, name: &str) -> Option<DefId> {
+        self.types.iter().rev().find_map(|m| m.get(name)).copied().flatten()
+    }
+
+    /// Is trait `tr` in scope in the current module: declared there, or imported under some name?
+    fn trait_in_scope(&self, tr: DefId) -> bool {
+        let module = self.ctx.module;
+        if self.c.defs.get(tr).module == module {
+            return true;
+        }
+        let Some(scope) = self.c.modules.get(&module) else { return false };
+        scope.uses.iter().any(|u| match &u.binding {
+            super::uses::Binding::Named(n) => self.c.lookup(module, n, Ns::Type).contains(&Found::Def(tr)),
+            super::uses::Binding::Glob => false,
+        })
+    }
+
+    /// `x.m(..)` where `x`'s declared type has no inherent `m` and two traits in scope provide one (E0034).
+    fn check_ambiguous(&mut self, call: &Expression<'_>, object: &Expression<'_>, method: &str) {
+        let Expression::Identifier { name, .. } = object else { return };
+        let Some(ty) = self.local_type(name) else { return };
+        let mut providers: Vec<DefId> = Vec::new();
+        for &i in self.c.impls_of.get(&ty).into_iter().flatten() {
+            let imp = &self.c.impls[i];
+            let defines = imp.fns.iter().any(|f| self.c.defs.get(*f).name == method);
+            match imp.trait_def {
+                None if defines => return, // an inherent method wins
+                None => {}
+                Some(tr) => {
+                    let default = self.c.members.get(&tr).into_iter().flatten().any(|m| {
+                        let d = self.c.defs.get(*m);
+                        d.name == method && matches!(d.kind, DefKind::TraitMethod { .. })
+                    });
+                    if (defines || default) && !providers.contains(&tr) {
+                        providers.push(tr);
+                    }
+                }
+            }
+        }
+        let visible: Vec<DefId> = providers.into_iter().filter(|t| self.trait_in_scope(*t)).collect();
+        if visible.len() > 1 {
+            let location = match call {
+                Expression::MethodCall { location, .. } => location.clone(),
+                _ => None,
+            };
+            self.ambiguous.push(AmbiguousMethod {
+                method: method.to_string(),
+                ty: self.c.defs.get(ty).name.clone(),
+                traits: visible.iter().map(|t| self.c.defs.get(*t).path.clone()).collect(),
+                location,
+            });
+        }
     }
 
     fn is_local(&self, name: &str) -> bool {
@@ -67,7 +160,9 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
 
     fn scoped<F: FnOnce(&mut Self)>(&mut self, f: F) {
         self.locals.push(HashSet::new());
+        self.types.push(HashMap::new());
         f(self);
+        self.types.pop();
         self.locals.pop();
     }
 
@@ -85,6 +180,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 pattern,
                 value,
                 else_block,
+                type_,
                 ..
             } => {
                 self.expr(value);
@@ -92,6 +188,14 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                     self.block(eb);
                 }
                 self.bind_pattern(pattern);
+                if let (Pattern::Identifier(n) | Pattern::MutBinding(n), true) = (pattern, else_block.is_none()) {
+                    let ty = match (type_, value) {
+                        (Some(t), _) => self.type_def(t),
+                        (None, Expression::StructLiteral { name, .. }) => self.type_def(&Type::Custom(name.clone())),
+                        _ => None,
+                    };
+                    self.set_type(n, ty);
+                }
             }
             Statement::Const { name, value, .. } | Statement::Static { name, value, .. } => {
                 self.expr(value);
@@ -218,6 +322,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             } => {
                 if !self.module_dot_call(e, object, method, arguments.len()) {
                     self.expr(object);
+                    self.check_ambiguous(e, object, method);
                     self.method_call(e, method, arguments.len(), location);
                 }
                 arguments.iter().for_each(|(_, a)| self.expr(a));

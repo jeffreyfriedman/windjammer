@@ -55,6 +55,10 @@ fn method_call_generic(
     arguments: &'static [(Option<String>, E)],
     loc: Option<&'static Location>,
 ) -> Option<X> {
+    // a method name two traits provide is resolved (and E0034 checked) by the walker alone
+    if cx.it.ambiguous_methods.iter().any(|(_, m)| m == method) {
+        return None;
+    }
     // `x.parse::<T>()` parser quirk, legacy `Type.f()` / `module.f()` spellings, `&mut` arguments
     if method.is_empty() || arguments.iter().any(|(_, a)| matches!(a, Expression::Unary { op: UnaryOp::MutRef, .. })) {
         return None;

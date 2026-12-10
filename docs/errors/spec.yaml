@@ -86,6 +86,9 @@ codes:
   - code: WJ0212
     title: Function that changes its parameter used as a value
     rust_codes: []
+  - code: WJ0213
+    title: Method call two traits in scope both answer
+    rust_codes: [E0034]
   - code: WJ0195
     title: Undefined shader function
     rust_codes: []

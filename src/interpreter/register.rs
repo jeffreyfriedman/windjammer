@@ -74,6 +74,7 @@ impl Interpreter {
             type_params: impl_params.iter().chain(decl.type_params.iter()).map(|p| p.name.clone()).collect(),
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
+            bound_trait: None,
         })
     }
 
@@ -82,6 +83,7 @@ impl Interpreter {
         m: &'static TraitMethod<'static>,
         module: usize,
         self_ty: &str,
+        trait_key: &str,
     ) -> Option<Rc<FuncDef>> {
         let body = m.body.as_ref()?;
         Some(Rc::new(FuncDef {
@@ -98,6 +100,7 @@ impl Interpreter {
             type_params: Vec::new(),
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
+            bound_trait: Some(Rc::from(trait_key)),
         }))
     }
 
@@ -190,6 +193,7 @@ impl Interpreter {
                 }
                 Item::Trait { decl, .. } => {
                     let key = self.declared_type_key(module, &decl.name);
+                    self.trait_home.insert(key.clone(), module);
                     self.traits.insert(key.clone(), TraitDef { supertraits: decl.supertraits.clone() });
                     self.trait_methods.insert(key, decl.methods.iter().collect());
                 }
@@ -219,6 +223,7 @@ impl Interpreter {
                             pending_methods.push((func.name.clone(), f.clone()));
                             self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
                         } else {
+                            self.inherent_methods.insert((ty.clone(), func.name.clone()));
                             self.methods.insert((ty.clone(), func.name.clone()), f);
                         }
                     }
@@ -299,10 +304,23 @@ impl Interpreter {
         for p in std::mem::take(&mut self.pending_trait_impls) {
             let tr_key = self.type_key(p.module, &p.trait_written).to_string();
             for (name, f) in p.methods {
+                self.note_trait_method(&p.ty, &name, &tr_key);
                 self.methods.insert((p.ty.clone(), format!("{tr_key}::{name}")), f);
             }
             self.trait_impls.push((p.ty.clone(), tr_key.clone()));
             self.declared_traits.insert((p.ty, tr_key));
+        }
+    }
+
+    /// Record that trait `tr` provides method `name` for `ty`; two traits providing one name make a bare `x.name()` ambiguous.
+    fn note_trait_method(&mut self, ty: &str, name: &str, tr: &str) {
+        let key = (ty.to_string(), name.to_string());
+        let providers = self.method_traits.entry(key.clone()).or_default();
+        if !providers.iter().any(|p| p == tr) {
+            providers.push(tr.to_string());
+        }
+        if providers.len() > 1 {
+            self.ambiguous_methods.insert(key);
         }
     }
 
@@ -326,7 +344,8 @@ impl Interpreter {
                         let key = (ty.clone(), m.name.clone());
                         let qualified = (ty.clone(), format!("{}::{}", t, m.name));
                         if !self.methods.contains_key(&key) || !self.methods.contains_key(&qualified) {
-                            if let Some(f) = self.func_from_trait_default(m, 0, &ty) {
+                            if let Some(f) = self.func_from_trait_default(m, 0, &ty, &t) {
+                                self.note_trait_method(&ty, &m.name, &t);
                                 self.methods.entry(key).or_insert_with(|| f.clone());
                                 self.methods.entry(qualified).or_insert(f);
                             }

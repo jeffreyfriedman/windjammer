@@ -4,6 +4,7 @@
 //! A program with no duplicate names pays one empty-set check; its keys are the plain names, as before.
 
 use super::engine::{FuncDef, Import, Interpreter};
+use super::error::{ErrorKind, RuntimeError};
 use super::value::Value;
 use crate::parser::Item;
 use std::cell::{Cell, RefCell};
@@ -248,23 +249,81 @@ impl Interpreter {
         name.to_string()
     }
 
-    /// Is `written` (a trait path as written in `module`) a trait of the program? A name declared in two modules is keyed
-    /// by module path, so it is the module's own scope that picks the trait.
+    /// Is `written` (a trait path as written in `module`) a trait of the program? Decided through the module's own scope
+    /// (`type_key`): a trait that `module` neither declares nor imports is no trait there, as in Rust.
     pub(crate) fn is_trait_name(&self, module: usize, written: &str) -> bool {
-        let last = written.rsplit("::").next().unwrap_or(written);
-        self.traits.contains_key(&*self.type_key(module, written)) || (!self.dup_types.contains(last) && self.traits.contains_key(last))
+        self.traits.contains_key(&*self.type_key(module, written))
+    }
+
+    /// The type key of a user struct or enum value (`None`: a builtin type, which has no user methods).
+    fn user_type_key(recv: &Value) -> Option<String> {
+        match recv {
+            Value::Struct(s) if &*s.name != "__Entry" => Some(s.name.to_string()),
+            Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => Some(e.ty.to_string()),
+            _ => None,
+        }
     }
 
     /// The method `Trait::method(x, ..)` calls on `recv`: the one implemented for the trait `trait_written` names in the
-    /// current module, so a type implementing two same-named traits dispatches by the trait written.
-    pub(crate) fn trait_method(&self, recv: &Value, trait_written: &str, method: &str) -> Option<Rc<FuncDef>> {
-        let tn = match recv {
-            Value::Struct(s) => s.name.to_string(),
-            Value::Enum(e) => e.ty.to_string(),
-            _ => return self.find_user_method(recv, method),
-        };
+    /// current module, so a type implementing two same-named traits dispatches by the trait written. A user type that does
+    /// not implement that trait is an error (Rust's E0277), never another trait's or an inherent method of the same name.
+    pub(crate) fn trait_method(&self, recv: &Value, trait_written: &str, method: &str) -> Result<Option<Rc<FuncDef>>, RuntimeError> {
         let tr_key = self.type_key(self.scope.module, trait_written).to_string();
-        self.methods.get(&(tn, format!("{tr_key}::{method}"))).cloned().or_else(|| self.find_user_method(recv, method))
+        let Some(tn) = Self::user_type_key(recv).filter(|_| self.traits.contains_key(&tr_key)) else {
+            return Ok(self.find_user_method(recv, method));
+        };
+        match self.methods.get(&(tn.clone(), format!("{tr_key}::{method}"))) {
+            Some(f) => Ok(Some(f.clone())),
+            None => Err(RuntimeError::new(
+                ErrorKind::Semantic,
+                format!("the trait bound `{tn}: {}` is not satisfied: `{tn}` does not implement `{}` (E0277)", display_type_name(&tr_key), display_type_name(&tr_key)),
+            )),
+        }
+    }
+
+    /// Is trait `key` in scope in `module` (declared there, or imported under any name, through the `use` fallbacks)?
+    fn trait_in_scope(&self, module: usize, key: &str) -> bool {
+        let mut m = Some(module);
+        while let Some(cur) = m {
+            if self.trait_home.get(key) == Some(&cur) {
+                return true;
+            }
+            if self.modules[cur].imports.keys().any(|n| self.type_key_in(cur, n, 0) == key) {
+                return true;
+            }
+            m = self.modules[cur].fallback;
+        }
+        false
+    }
+
+    /// The method `recv.method(..)` calls. Inside a trait's default method, `self.m()` for a method the trait declares is that
+    /// trait's `m` (`Self: Trait`). Elsewhere a method two traits provide, with both in scope and no inherent method of the
+    /// name, is ambiguous (E0034): call it as `Trait::m(x)`.
+    pub(crate) fn resolve_method(&self, recv: &Value, method: &str) -> Result<Option<Rc<FuncDef>>, RuntimeError> {
+        let Some(tn) = Self::user_type_key(recv) else { return Ok(None) };
+        if let Some(tr) = &self.scope.bound_trait {
+            let own = self.trait_methods.get(&**tr).is_some_and(|ms| ms.iter().any(|m| m.name == method));
+            if own && self.scope.self_ty.as_deref() == Some(tn.as_str()) {
+                if let Some(f) = self.methods.get(&(tn.clone(), format!("{tr}::{method}"))) {
+                    return Ok(Some(f.clone()));
+                }
+            }
+        }
+        let key = (tn, method.to_string());
+        if !self.ambiguous_methods.is_empty() && self.ambiguous_methods.contains(&key) && !self.inherent_methods.contains(&key) {
+            let visible: Vec<&String> = self.method_traits[&key].iter().filter(|t| self.trait_in_scope(self.scope.module, t)).collect();
+            if let [only] = visible.as_slice() {
+                return Ok(self.methods.get(&(key.0.clone(), format!("{only}::{method}"))).cloned());
+            }
+            if visible.len() > 1 {
+                let names: Vec<String> = visible.iter().map(|t| format!("`{t}`")).collect();
+                return Err(RuntimeError::new(
+                    ErrorKind::Semantic,
+                    format!("multiple applicable items in scope: `{}::{method}` is provided by the traits {} (E0034); call it as `Trait::{method}(x)`", key.0, names.join(" and ")),
+                ));
+            }
+        }
+        Ok(self.methods.get(&key).cloned())
     }
 
     /// Does the type name written in a pattern or path denote type `key`?
