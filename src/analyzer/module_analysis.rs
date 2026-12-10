@@ -686,7 +686,7 @@ impl<'ast> Analyzer<'ast> {
         for (module_path, item) in crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items) {
             match item {
                 Item::Function { decl: func, .. } => {
-                    let mut analyzed_func = self.analyze_function(func, &registry)?;
+                    let mut analyzed_func = self.analyze_function(func, registry)?;
                     analyzed_func.const_static_optimizations =
                         self.detect_const_static_opportunities(&analyzed_func);
                     analyzed_func.smallvec_optimizations =
@@ -695,7 +695,7 @@ impl<'ast> Analyzer<'ast> {
                         self.detect_cow_opportunities(func);
                     analyzed_func.cache_locality =
                         self.analyze_cache_locality(program, func);
-                    let signature = self.build_signature(&analyzed_func, &registry);
+                    let signature = self.build_signature(&analyzed_func, registry);
                     // C3: the module-qualified path is the identity (resolver `Def::path`);
                     // the bare key is legacy and last-writer-wins among homonyms.
                     registry.add_function(
@@ -812,7 +812,7 @@ impl<'ast> Analyzer<'ast> {
                         analyzed_func.cache_locality =
                             self.analyze_cache_locality(program, func);
 
-                        let signature = self.build_signature(&analyzed_func, &registry);
+                        let signature = self.build_signature(&analyzed_func, registry);
                         let qualified_name =
                             format!("{}::{}", impl_block.type_name, func.name);
                         if is_trait_impl {

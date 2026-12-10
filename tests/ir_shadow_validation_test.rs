@@ -10,7 +10,7 @@ fn analyze_and_validate(source: &str) -> windjammer::ir::shadow::ShadowValidatio
     let parser = Box::leak(Box::new(windjammer::parser::Parser::new(tokens)));
     let program = Box::leak(Box::new(parser.parse().expect("parse")));
     let mut analyzer = Analyzer::new();
-    let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+    let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
     validate_shadow(&analyzed, &registry)
 }
 
