@@ -38,11 +38,13 @@ fn main() {
         },
     }
     let mut bad = 0
+    let mut ran = 0
     for line in strings.split_lines(text) {
         if line == "" || line.starts_with("#") {
             continue
         }
         let c = strings.split(line, "\t")
+        ran += 1
         let old = path_of("${dir}/${c[3]}")
         let new = path_of("${dir}/${c[4]}")
         let cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --compare ${old} ${new} 2>&1; echo \"rc=$?\""
@@ -72,6 +74,10 @@ fn main() {
         } else {
             eprintln("ok   ${c[0]}")
         }
+    }
+    if ran == 0 {
+        eprintln("BAD  the manifest has no fixture rows")
+        process::exit(1)
     }
     if bad > 0 {
         process::exit(1)
