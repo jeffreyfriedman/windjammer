@@ -1,6 +1,7 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4]
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]
+//        (--macos picks the runner label of the macOS shards; a shard GitHub gave no runner is retried with macos-15-intel; at most 5 macOS shards across open tickets, exit 15)
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
 //        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
 //   ci.sh status ID           queued | in_progress | completed + conclusion + per-shard states
@@ -12,7 +13,7 @@
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
-// coverage hole, 13 run not found, 14 lane busy.
+// coverage hole, 13 run not found, 14 lane busy, 15 macOS cap (5 in flight, GitHub Free).
 //
 // Locations come from the environment, never from the clone path: WJ_CI_ROOT (the checkout holding the workflow and scripts/ci,
 // set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
@@ -529,6 +530,19 @@ fn os_label(os: string) -> string {
     }
 }
 
+// the macOS runner labels a lane may use: the default, and the Intel labels an unassigned shard is retried on (macos-13 is gone)
+fn mac_label_ok(l: string) -> bool {
+    l == "macos-latest" || l == "macos-15-intel" || l == "macos-26-intel"
+}
+
+// GitHub Free allows 5 concurrent macOS jobs across all lanes
+const MAC_CAP: int = 5
+
+// macOS shards in a matrix (an os label starting with macos)
+fn mac_count(matrix: string) -> int {
+    strings.split(matrix, "\"os\":\"macos").len() - 1
+}
+
 fn entries(os: string, kind: string, count: int, timeout: int, names: string) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
     let mut k = 0
@@ -539,7 +553,7 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 2 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one shard
+// the matrix of a job preset (a lane caps at 10 shards and 2 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -556,6 +570,18 @@ fn matrix_for(job: string) -> Result<string, string> {
         e = entries("windows", "suite", 6, 120, "")
     } else if job == "mutants" {
         e = entries("linux", "mutants", 10, 350, "")
+    } else if job.starts_with("tests3os:") {
+        let names = job[9..job.len()].to_string()
+        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
+            return Err("tests3os: needs names without spaces or quotes")
+        }
+        e = entries("linux", "tests", 1, 120, names)
+        for x in entries("windows", "tests", 1, 120, names) {
+            e.push(x)
+        }
+        for x in entries("macos", "tests", 1, 120, names) {
+            e.push(x)
+        }
     } else if job.starts_with("tests:") {
         let names = job[6..job.len()].to_string()
         if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
@@ -573,16 +599,17 @@ fn matrix_for(job: string) -> Result<string, string> {
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
-        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], suite:OS:N)")
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], tests3os:NAME[,NAME], suite:OS:N)")
     }
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
 
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
-    if first == "tests" {
-        let names = strings.split(strings.split(job, ":")[1], ",")[0]
-        "tests-" + names
+    if first == "tests" || first == "tests3os" {
+        let rest = job[first.len() + 1..job.len()].to_string()
+        let names = strings.split(rest, ",")[0]
+        "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
     } else {
         strings.replace(job, ":", "-")
     }
@@ -590,7 +617,7 @@ fn job_slug(job: string) -> string {
 
 // files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
 fn tool_files() -> Vec<string> {
-    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh"]
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps"]
 }
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
@@ -608,7 +635,8 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     cmd = cmd + "b=$(git hash-object -w " + quote(tmp + "/job.toml") + "); git update-index --add --cacheinfo 100644,$b,.ci/job.toml\n"
     for f in tool_files() {
         let mode = if f.ends_with(".sh") { "100755" } else { "100644" }
-        cmd = cmd + "b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "\n"
+        // overlay a tool file only into a base that lacks it: a base that carries its own copy (its shard.wj matches its own wj) is never overwritten
+        cmd = cmd + "if git cat-file -e " + sha + ":" + f + " 2>/dev/null; then echo 'kept from base:  " + f + "' >> " + quote(tmp + "/notes") + "; else b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "; echo 'overlaid:        " + f + "' >> " + quote(tmp + "/notes") + "; fi\n"
     }
     let mut n = 0
     for x in extra {
@@ -621,6 +649,13 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     cmd = cmd + "git update-ref refs/heads/" + lane + " $j " + ZERO_SHA + "\n"
     cmd = cmd + "echo $j\n"
     let o = run(cmd)
+    if !cfg.selftest {
+        for l in strings.split_lines(out_of("cat " + quote(tmp + "/notes") + " 2>/dev/null")) {
+            if l.len() > 0 {
+                say("submit: tool file " + l)
+            }
+        }
+    }
     run("rm -rf " + quote(tmp))
     if o.status != 0 {
         return refuse(4, "cannot create " + lane + " in " + repo + ": " + strings.trim(o.err))
@@ -727,7 +762,7 @@ fn lane_order(job: string, want: int) -> Vec<int> {
     if want > 0 {
         return [want]
     }
-    if job.starts_with("tests:") || job.starts_with("suite:") {
+    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("suite:") {
         return [3, 4, 1, 2]
     }
     [1, 2, 3, 4]
@@ -780,6 +815,28 @@ fn take_lane(cfg: Cfg, order: Vec<int>) -> int {
 
 fn free_lane(cfg: Cfg, n: int) {
     run("rmdir " + quote(cfg.home + "/lanes/" + n.to_string()) + " 2>/dev/null")
+}
+
+// macOS shards held by open tickets (not released, no stored result), not counting ticket `except` (a re-submit replaces it)
+fn mac_open(cfg: Cfg, except: string) -> int {
+    let mut n = 0
+    for f in strings.split_lines(run("ls " + quote(cfg.home + "/tickets") + " 2>/dev/null").out) {
+        if f.ends_with(".json") {
+            let id = f[0..f.len() - 5].to_string()
+            if id == except {
+                continue
+            }
+            match read_ticket(cfg, id) {
+                Ok(t) => {
+                    if !t.released && run("test -f " + quote(cfg.home + "/results/" + id + "/result.json")).status != 0 {
+                        n += mac_count(matrix_for(t.job) ?? "")
+                    }
+                },
+                Err(_) => {},
+            }
+        }
+    }
+    n
 }
 
 // ---- the gates in order, for a lane that exists in the mirror -----------------------------------------------------------------
@@ -870,8 +927,13 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     }
     let sha_arg = flag(args, "--sha", "")
     let want = parse_lane_arg(flag(args, "--lane", ""))
+    let mac = flag(args, "--macos", "macos-latest")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
+        return 4
+    }
+    if !mac_label_ok(mac) {
+        say("submit: --macos '" + mac + "' is not a runner label we use (macos-latest, macos-15-intel, macos-26-intel; macos-13 is gone)")
         return 4
     }
     let rev = git_in(repo, "rev-parse --verify -q " + quote(sha_arg) + "^{commit}")
@@ -881,7 +943,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 4
     }
     let matrix = match matrix_for(job) {
-        Ok(m) => m,
+        Ok(m) => strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""),
         Err(e) => {
             say("submit: " + e)
             return 4
@@ -898,6 +960,12 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
             say("submit: ticket " + id + " exists and is not released (ci.sh list); release it first")
             return 4
         }
+    }
+    // GitHub Free runs 5 macOS jobs at once: the open tickets (no stored result) plus this one may not pass MAC_CAP
+    let mac_now = mac_open(cfg, id)
+    if mac_count(matrix) > 0 && mac_now + mac_count(matrix) > MAC_CAP {
+        say("submit: REFUSED: " + mac_now.to_string() + " macOS shards are in flight on other open tickets and this job adds " + mac_count(matrix).to_string() + " (cap " + MAC_CAP.to_string() + ", the GitHub Free plan limit); fetch and release a ticket first (ci.sh list)")
+        return 15
     }
     // refuse early when the line this submit would print is not the allow-rule line (WJ_CI_SCRATCH changed, ...)
     match push_cmd(cfg, "ci/lane-1") {
@@ -1148,7 +1216,9 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         return 11
     }
     if code == 12 || code == 4 {
-        say(t.id + ": RED (zero tests / coverage hole): " + strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; "))
+        // a shard job that GitHub never gave a runner (cancelled with no steps) is a capacity gap, not a lost record
+        let nrs = no_runner_names(cfg, r.id)
+        say(incomplete_verdict(cfg, t, r.id, nrs, strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; ")))
         return 12
     }
     // green or new failures: store the result with the local sha and the scrub verdict
@@ -1163,6 +1233,24 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
     }
     say(t.id + ": GREEN" + (if t.scrubbed_tree { " (scrubbed_tree: not merge evidence)" } else { "" }))
     0
+}
+
+// the shard jobs of a run that GitHub never gave a runner (cancelled, no steps), "; "-joined; "" when none
+fn no_runner_names(cfg: Cfg, run_id: string) -> string {
+    let nr = run(cfg.gh + " api repos/" + cfg.slug + "/actions/runs/" + run_id + "/jobs --paginate --jq '.jobs[] | select(.conclusion == \"cancelled\" and (.steps | length) == 0) | .name'")
+    strings.replace(strings.trim(nr.out), "\n", "; ")
+}
+
+// the INCOMPLETE line of a fetch: never a verdict on the tests. A macOS shard with no runner is retried on an Intel label.
+fn incomplete_verdict(cfg: Cfg, t: Ticket, run_id: string, nrs: string, problems: string) -> string {
+    if nrs == "" {
+        return t.id + ": INCOMPLETE (missing record, count mismatch, zero tests or coverage hole; not a verdict on the tests): " + problems
+    }
+    let mut msg = t.id + ": INCOMPLETE(no-runner): GitHub never assigned a runner to: " + nrs + " (retry once: gh run rerun " + run_id + " --failed --repo " + cfg.slug + "). Other problems: " + problems
+    if strings.contains(nrs, "macos") {
+        msg = msg + ". macOS retry on Intel: ci.sh release " + t.id + ", then ci.sh submit --sha " + t.local_sha + " --job " + t.job + " --repo " + t.repo + " --macos macos-15-intel"
+    }
+    msg
 }
 
 fn cmd_release(cfg: Cfg, args: Vec<string>) -> int {
@@ -1310,8 +1398,13 @@ fn gates_code(w: World) -> Gated {
 
 // run shard.wj against the fake cargo; returns its exit status and leaves the record at `out`
 fn run_shard(real: Cfg, dir: string, kind: string, k: int, n: int, extra: string, fail: string, mutants: string, out: string, sha: string) -> int {
+    run_shard_env(real, dir, kind, k, n, extra, fail, mutants, out, sha, "")
+}
+
+// envpre is shell text of VAR=value words put before the command (FAKE_BUILD_FAIL=TARGET)
+fn run_shard_env(real: Cfg, dir: string, kind: string, k: int, n: int, extra: string, fail: string, mutants: string, out: string, sha: string, envpre: string) -> int {
     let wj = getenv_or("WJ", "wj")
-    let cmd = "cd " + quote(dir) + " && FAKE_TESTS=" + quote(dir + "/fake/tests.txt") + " FAKE_FAIL=" + quote(fail) + " FAKE_MUTANTS=" + mutants + " "
+    let cmd = "cd " + quote(dir) + " && " + envpre + " FAKE_TESTS=" + quote(dir + "/fake/tests.txt") + " FAKE_FAIL=" + quote(fail) + " FAKE_MUTANTS=" + mutants + " "
         + quote(wj) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj"))
         + " --kind " + kind + " --shard " + k.to_string() + " --of " + n.to_string() + " --os ubuntu-latest --out " + quote(out) + " " + extra
         + " --cargo " + quote("sh " + dir + "/fake/cargo.sh") + " --tested-sha " + sha + " >/dev/null 2>&1"
@@ -1378,7 +1471,7 @@ fn wf_case(real: Cfg, name: string, what: string, from: string, to: string, want
 
 fn known_agg(real: Cfg, dir: string, matrix: string, record: string, sha: string) -> int {
     run("mkdir -p " + quote(dir + "/s/x") + " && printf '%s\\n' " + quote(matrix) + " > " + quote(dir + "/m.json") + " && printf '%s\\n' " + quote(record) + " > " + quote(dir + "/s/x/shard.json"))
-    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " >/dev/null 2>&1").status
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " > " + quote(dir + "/agg.json") + " 2>/dev/null").status
 }
 
 fn edit_shard(w: World, run_id: string, k: int, jq_prog: string) {
@@ -1484,6 +1577,21 @@ fn gap_case(real: Cfg, name: string) -> bool {
         url.push_url = "https://example.invalid/windjammer"
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
+    }
+    if name == "o1" {
+        // a base that already carries scripts/ci/shard.wj (and the other tool files) is never overlaid; a base that lacks one gets the harness copy
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w.src
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p scripts/ci && printf 'base-own-shard\\n' > scripts/ci/shard.wj && git add scripts/ci/shard.wj && git commit -q -m own-shard")
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let j = make_job_commit(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new())
+        let kept = out_of("git -C " + quote(s) + " show " + j.msg + ":scripts/ci/shard.wj")
+        let a = show("o1", "a base's own shard.wj is not overwritten by the job commit", 0, if kept == "base-own-shard" { 0 } else { 1 }, kept)
+        let agg = out_of("git -C " + quote(s) + " cat-file -e " + j.msg + ":scripts/ci/aggregate.sh && echo yes")
+        let b = show("o1", "a tool file the base lacks (aggregate.sh) is still overlaid", 0, if agg == "yes" { 0 } else { 1 }, agg)
+        drop_world(w)
+        return a && b
     }
     if name == "g7" {
         // G1c's range starts at the PUBLIC refs: a trailer on a landed but unpublished ancestor is pushed with the lane yet was never scanned
@@ -1844,9 +1952,74 @@ fn lane_case(real: Cfg, name: string) -> bool {
     g == 0 && a && b
 }
 
+// k1 labels and the --macos refusal, k2 the cap of 5 macOS shards, k3 the no-runner verdict and its Intel retry
+fn mac_case(real: Cfg, name: string) -> bool {
+    let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+    let mut ok = true
+    if name == "k1" {
+        ok = show("k1", "tests:NAMES is one Linux shard (a tests shard ignores --shard: more would repeat the run)", 1, mac_count("") + strings.split(matrix_for("tests:a_test") ?? "", "\"kind\"").len() - 1, "")
+        let unk = match matrix_for("bogus") { Ok(_) => "", Err(e) => e }
+        ok = show("k1", "the unknown-job error lists tests3os:", 0, if strings.contains(unk, "tests3os:NAME") { 0 } else { 1 }, unk) && ok
+        let full = matrix_for("full") ?? ""
+        ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "") && ok
+        let t3 = matrix_for("tests3os:a_test") ?? ""
+        ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
+        ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
+        ok = show("k1", "macos-13 (gone) and a typo are not", 0, if mac_label_ok("macos-13") || mac_label_ok("macos-15") { 1 } else { 0 }, "") && ok
+        let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-13"])
+        ok = show("k1", "submit --macos macos-13 is a usage error", 4, c, "") && ok
+        let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-15-intel"])
+        let blob = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-1:.ci/matrix.json").out
+        ok = show("k1", "submit --macos macos-15-intel puts that label in the lane matrix", 0, if c2 == 0 && strings.contains(blob, "macos-15-intel") && !strings.contains(blob, "macos-latest") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
+    } else if name == "k2" {
+        // two open full tickets hold 4 macOS shards; one more shard fits (5), a second does not (6)
+        for id in ["full-aaaaaaa", "full-bbbbbbb"] {
+            write_ticket(w.cfg, Ticket { id: id, lane: "ci/lane-2", repo: w.src, job: "full", local_sha: w.sha, local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }, now())
+        }
+        ok = show("k2", "open tickets hold 4 macOS shards", 4, mac_open(w.cfg, ""), "")
+        let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:2", "--repo", w.src, "--lane", "1"])
+        ok = show("k2", "2 more macOS shards would be 6: refused with exit 15", 15, c, "") && ok
+        run("mkdir -p " + quote(w.cfg.home + "/results/full-aaaaaaa") + " && echo '{}' > " + quote(w.cfg.home + "/results/full-aaaaaaa/result.json"))
+        ok = show("k2", "a ticket with a stored result no longer counts", 2, mac_open(w.cfg, ""), "") && ok
+        let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:2", "--repo", w.src, "--lane", "1"])
+        ok = show("k2", "the same submit now fits (2 + 2 = 4) and exits 0", 0, c2, "") && ok
+    } else {
+        let t = Ticket { id: "suite-macos-2-abc", lane: "ci/lane-3", repo: w.src, job: "suite:macos:2", local_sha: w.sha, local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        run("printf '%s\\n' 'shard (macos-latest, suite, 1, 2)' > " + quote(w.dir + "/ghstate/jobs.txt"))
+        let nrs = no_runner_names(w.cfg, "777")
+        ok = show("k3", "the fake gh reports the job without a runner", 0, if nrs == "shard (macos-latest, suite, 1, 2)" { 0 } else { 1 }, nrs)
+        let v = incomplete_verdict(w.cfg, t, "777", nrs, "a record is missing")
+        ok = show("k3", "a macOS shard without a runner is INCOMPLETE(no-runner)", 0, if strings.contains(v, "INCOMPLETE(no-runner)") { 0 } else { 1 }, v) && ok
+        ok = show("k3", "and the verdict names the macos-15-intel retry", 0, if strings.contains(v, "--macos macos-15-intel") { 0 } else { 1 }, v) && ok
+        let lin = incomplete_verdict(w.cfg, t, "777", "shard (ubuntu-latest, suite, 0, 2)", "a record is missing")
+        ok = show("k3", "a Linux shard without a runner gets no Intel retry", 0, if strings.contains(lin, "INCOMPLETE(no-runner)") && !strings.contains(lin, "macos-15-intel") { 0 } else { 1 }, lin) && ok
+        let miss = incomplete_verdict(w.cfg, t, "777", "", "a record is missing")
+        ok = show("k3", "no runner gap: plain INCOMPLETE (missing record...)", 0, if strings.contains(miss, "INCOMPLETE (missing record") && !strings.contains(miss, "no-runner") { 0 } else { 1 }, miss) && ok
+    }
+    drop_world(w)
+    ok
+}
+
+// s1: the Windows shell fix. A bare `bash` on a GitHub Windows runner is the WSL launcher; here a `bash` that always fails stands in
+// for it and `sh` is a real bash, so a shard passes only if run_tee picks `sh` when sh is bash.
+fn shell_case(real: Cfg) -> bool {
+    let w = make_world(real, "s1", "", "suite:linux:2", 2, Vec::new())
+    let rb = out_of("command -v bash")
+    run("mkdir -p " + quote(w.dir + "/shim") + " && printf '#!/bin/sh\\necho WSL launcher >&2\\nexit 99\\n' > " + quote(w.dir + "/shim/bash") + " && printf '#!/bin/sh\\nexec " + rb + " \"$@\"\\n' > " + quote(w.dir + "/shim/sh") + " && chmod +x " + quote(w.dir + "/shim/bash") + " " + quote(w.dir + "/shim/sh"))
+    let wj = getenv_or("WJ", "wj")
+    let cmd = "cd " + quote(w.dir) + " && PATH=" + quote(w.dir + "/shim") + ":$PATH FAKE_TESTS=" + quote(w.dir + "/fake/tests.txt") + " FAKE_FAIL='' FAKE_MUTANTS=0 "
+        + quote(wj) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj"))
+        + " --kind tests --shard 0 --of 1 --os ubuntu-latest --out " + quote(w.dir + "/s1.json") + " --names a_test"
+        + " --cargo " + quote("sh " + w.dir + "/fake/cargo.sh") + " --tested-sha abc >/dev/null 2>&1"
+    let code = run(cmd).status
+    let ok = show("s1", "with a WSL-launcher bash on PATH and sh = bash, the shard runs through sh and is green", 0, code, "")
+    drop_world(w)
+    ok
+}
+
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" {
@@ -1947,12 +2120,38 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "w4" {
         return wf_case(real, "w4", "token permission widened to write", "permissions:\n  contents: read", "permissions:\n  contents: write", 10)
     }
-    if name == "m5" || name == "m8" || name == "m8b" || name == "m8c" {
+    if name == "m5" || name == "i1" || name == "n1" || name == "t1" || name == "m8" || name == "m8b" || name == "m8c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let mut ok = true
         if name == "m5" {
             ok = show("m5", "a shard whose filter matches nothing (zz_no_such_module::) is red", 1, run_shard(real, w.dir, "tests", 0, 1, "--names zz_no_such_module", "", "0", w.dir + "/m5.json", "abc"), "")
             ok = show("m5+", "control: a shard with a real module is green", 0, run_shard(real, w.dir, "tests", 0, 1, "--names a_test", "", "0", w.dir + "/m5p.json", "abc"), "") && ok
+        } else if name == "i1" {
+            // a run with a missing record or a count mismatch is INCOMPLETE (never red or green): the verdict on the tests is unknown
+            let two = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":2},{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":1,\"of\":2}]}"
+            let rec0 = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":2,\"listed_total\":2,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":1,\"failed\":0,\"ignored\":0,\"passed_lines\":1},\"failed_names\":[],\"problems\":[]}"
+            known_agg(real, w.dir, two, rec0, "abc")
+            ok = show("i1", "a missing shard record makes the run incomplete (and names it)", 0, run("jq -e '.conclusion == \"incomplete\" and (.problems | map(test(\"missing shard record\")) | any)' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "")
+            let one = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+            let skew = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":1,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":1,\"failed\":0,\"ignored\":0,\"passed_lines\":3},\"failed_names\":[],\"problems\":[]}"
+            known_agg(real, w.dir, one, skew, "abc")
+            ok = show("i1", "passed_lines != ok makes the run incomplete (and names it)", 0, run("jq -e '.conclusion == \"incomplete\" and (.problems | map(test(\"passed_lines 3 != ok 1\")) | any)' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "") && ok
+            let zero = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":1,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":0,\"failed\":0,\"ignored\":0,\"passed_lines\":0},\"failed_names\":[],\"problems\":[]}"
+            known_agg(real, w.dir, one, zero, "abc")
+            ok = show("i1", "a record that ran 0 tests makes the run incomplete (and names it)", 0, run("jq -e '.conclusion == \"incomplete\" and (.problems | map(test(\"ran 0 tests\")) | any)' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "") && ok
+            let bad = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":1,\"expected\":[\"a::x\"],\"executed\":[\"a::x\"],\"ignored_names\":[],\"ran\":{\"ok\":0,\"failed\":1,\"ignored\":0,\"passed_lines\":0},\"failed_names\":[\"a::x\"],\"problems\":[]}"
+            known_agg(real, w.dir, one, bad, "abc")
+            ok = show("i1+", "control: a complete record with a new failure is red, not incomplete", 0, run("jq -e '.conclusion == \"red\"' " + quote(w.dir + "/agg.json") + " >/dev/null").status, "") && ok
+        } else if name == "n1" {
+            // the failure report replays captured output; nested `test X ... ok` / `test result:` lines in it are not this run's results
+            let code = run_shard(real, w.dir, "tests", 0, 1, "--names a_test", "a_test::x", "0", w.dir + "/n1.json", "abc")
+            ok = show("n1", "a failing test with a replayed nested report is still a clean record (shard exits 0; aggregate judges the failure)", 0, code, "")
+            ok = show("n1", "ok equals passed_lines and the nested name is absent", 0, run("jq -e '.ran.ok == .ran.passed_lines and (.executed | index(\"nested::proj_case\") == null) and .ran.failed == 1' " + quote(w.dir + "/n1.json") + " >/dev/null").status, "") && ok
+        } else if name == "t1" {
+            // @target runs a whole cargo test target, ~name is a raw substring filter, a test both reach counts once
+            let code = run_shard(real, w.dir, "tests", 0, 1, "--names @a_test,~b_test,~a_test,%d_test::q", "", "0", w.dir + "/t1.json", "abc")
+            ok = show("t1", "@target plus ~substring runs green", 0, code, run("jq -c .problems " + quote(w.dir + "/t1.json")).out)
+            ok = show("t1", "a_test::x, a_test::y (target and filter, once each), b_test::z and the lib test d_test::q (%); passed_lines equals ok", 0, run("jq -e '(.executed | sort) == [\"a_test::x\",\"a_test::y\",\"b_test::z\",\"d_test::q\"] and .ran.ok == 4 and .ran.passed_lines == 4' " + quote(w.dir + "/t1.json") + " >/dev/null").status, "") && ok
         } else if name == "m8" {
             ok = show("m8", "a mutants shard that tested 0 mutants is red", 1, run_shard(real, w.dir, "mutants", 0, 4, "", "", "0", w.dir + "/m8.json", "abc"), "")
             ok = show("m8+", "control: 5 mutants tested is green", 0, run_shard(real, w.dir, "mutants", 0, 4, "", "", "5", w.dir + "/m8p.json", "abc"), "") && ok
@@ -2056,6 +2255,46 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b && c && d && e && f && g && h
     }
+    if name == "h1" {
+        // ci.sh must refuse a stale wj for selftest, warn for harness subcommands, and fail closed on a missing or failing wj
+        let o = run("sh " + quote(real.root + "/scripts/ci/ci_sh_stale_wj_test.sh") + " 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return a
+    }
+    if name == "v1" {
+        // a selector that cannot be satisfied must fail the shard even when another selector in it ran tests
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        run("mkdir -p " + quote(w.dir + "/scripts/ci/jobs") + " && printf '# only a comment\\n' > " + quote(w.dir + "/scripts/ci/jobs/empty.steps"))
+        let mut ok = true
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@broken", "", "0", w.dir + "/v1a.json", "abc", "FAKE_BUILD_FAIL=broken")
+        ok = show("v1", "a @target that fails to build, beside a selector that ran tests, fails the shard", 1, c1, "") && ok
+        ok = show("v1", "and the record names the cargo exit", 0, run("jq -e '.problems | map(test(\"cargo exited 101\")) | any' " + quote(w.dir + "/v1a.json") + " >/dev/null").status, "") && ok
+        let c2 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,#nosuchsteps", "", "0", w.dir + "/v1b.json", "abc", "")
+        ok = show("v1", "a missing #steps file beside a selector that ran tests fails the shard", 1, c2, "") && ok
+        ok = show("v1", "and the record says the file is missing", 0, run("jq -e '.problems | map(test(\"missing or unreadable\")) | any' " + quote(w.dir + "/v1b.json") + " >/dev/null").status, "") && ok
+        let c3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,#empty", "", "0", w.dir + "/v1c.json", "abc", "")
+        ok = show("v1", "a #steps file with no step fails the shard", 1, c3, "") && ok
+        let c4 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~zz_nomatch", "", "0", w.dir + "/v1d.json", "abc", "")
+        ok = show("v1", "a ~selector that matches nothing, beside one that ran tests, fails the shard", 1, c4, "") && ok
+        ok = show("v1", "and the record names the selector", 0, run("jq -e '.problems | map(test(\"zz_nomatch.*matches no listed test\")) | any' " + quote(w.dir + "/v1d.json") + " >/dev/null").status, "") && ok
+        let c6 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@nosuchtarget", "", "0", w.dir + "/v1f.json", "abc", "")
+        ok = show("v1", "a @target that lists no tests, beside a selector that ran tests, fails the shard", 1, c6, "") && ok
+        ok = show("v1", "and the record says the list was empty", 0, run("jq -e '.problems | map(test(\"found no tests\")) | any' " + quote(w.dir + "/v1f.json") + " >/dev/null").status, "") && ok
+        let c5 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/v1e.json", "abc", "FAKE_BUILD_FAIL=broken")
+        ok = show("v1", "control: satisfiable selectors stay green", 0, c5, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "k1" || name == "k2" || name == "k3" {
+        return mac_case(real, name)
+    }
+    if name == "s1" {
+        return shell_case(real)
+    }
     if name == "q1" {
         // submit --lane N takes exactly lane N; a bad or busy pin is refused
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2090,7 +2329,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
