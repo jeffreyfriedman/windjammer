@@ -233,6 +233,9 @@ impl Listener {
     }
 }
 
+/// Room for the largest UDP payload over IPv4 or IPv6 (without jumbograms), so no datagram is cut by the OS.
+const MAX_DATAGRAM: usize = 65536;
+
 /// A bound UDP socket.
 pub struct Datagrams {
     sock: std::net::UdpSocket,
@@ -251,10 +254,15 @@ impl Datagrams {
     }
 
     /// One datagram of at most `max` bytes (a longer one is truncated) and its sender.
+    ///
+    /// The datagram is always read whole into a buffer that fits any UDP payload, then cut to `max` here. Reading straight
+    /// into a `max`-byte buffer truncates silently on Unix but fails with WSAEMSGSIZE on Windows (and loses the sender),
+    /// so truncation must not be left to the OS.
     pub fn recv_from(&self, max: i64) -> Result<(Vec<u8>, String), String> {
-        let mut b = vec![0u8; size(max)?];
+        let want = size(max)?;
+        let mut b = vec![0u8; want.max(MAX_DATAGRAM)];
         let (n, from) = self.sock.recv_from(&mut b).map_err(err)?;
-        b.truncate(n);
+        b.truncate(n.min(want));
         Ok((b, from.to_string()))
     }
 
@@ -351,5 +359,24 @@ mod tests {
         let l = Listener::bind("127.0.0.1:0").unwrap();
         let mut c = connect_resolved(&resolve_once(&l.local_addr()).unwrap(), None).unwrap();
         assert!(c.read(0).unwrap_err().contains("at least 1"));
+    }
+
+    #[test]
+    fn a_long_datagram_is_truncated_the_same_way_on_every_os() {
+        let a = Datagrams::bind("127.0.0.1:0").unwrap();
+        let b = Datagrams::bind("127.0.0.1:0").unwrap();
+        b.set_read_timeout(2000).unwrap();
+        assert_eq!(a.send_to(b"0123456789abcde", &b.local_addr()).unwrap(), 15);
+        assert_eq!(a.send_to(b"next", &b.local_addr()).unwrap(), 4);
+        let mut waited = 0;
+        while !b.ready() && waited < 200 {
+            std::thread::sleep(Duration::from_millis(5));
+            waited += 1;
+        }
+        assert!(b.ready(), "a waiting datagram longer than the peek buffer is still ready");
+        let (data, from) = b.recv_from(6).unwrap();
+        assert_eq!(data, b"012345", "cut to max, not an error (Windows reports WSAEMSGSIZE)");
+        assert_eq!(from, a.local_addr(), "the sender survives truncation");
+        assert_eq!(b.recv_from(64).unwrap().0, b"next", "the rest of the long datagram is dropped, not read later");
     }
 }
