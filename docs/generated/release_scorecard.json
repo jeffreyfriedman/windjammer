@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "b81734fd39f4",
- "generated_epoch": 1797228948,
+ "commit": "16d988aed5cd",
+ "generated_epoch": 1797255017,
  "max_age_days": 8.0,
- "green": 12,
- "amber": 8,
- "red": 13,
- "stale": 28,
- "missing": 10,
+ "green": 11,
+ "amber": 7,
+ "red": 10,
+ "stale": 9,
+ "missing": 34,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -102,10 +102,10 @@
    "green": 0.0,
    "amber": 0.0,
    "source": "results explain-counts.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/explain-counts.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/explain-counts.json (written by the PC verification flow)"
   },
   {
    "id": "heuristic_surface",
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 39.18 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 39.18 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 39.18 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 39.18 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -284,10 +284,10 @@
    "green": 4.5,
    "amber": 8.0,
    "source": "results build-meter.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/build-meter.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/build-meter.json (written by the PC verification flow)"
   },
   {
    "id": "build_wall_growth",
@@ -298,10 +298,10 @@
    "green": 4.5,
    "amber": 8.0,
    "source": "results build-meter.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/build-meter.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/build-meter.json (written by the PC verification flow)"
   },
   {
    "id": "build_rss_n200_mb",
@@ -312,10 +312,10 @@
    "green": 4096.0,
    "amber": 6144.0,
    "source": "results build-meter.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/build-meter.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/build-meter.json (written by the PC verification flow)"
   },
   {
    "id": "build_wall_n200_s",
@@ -326,10 +326,10 @@
    "green": 120.0,
    "amber": 600.0,
    "source": "results build-meter.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/build-meter.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/build-meter.json (written by the PC verification flow)"
   },
   {
    "id": "engine_rss_mb",
@@ -340,10 +340,10 @@
    "green": 4096.0,
    "amber": 6144.0,
    "source": "results engine-transpile.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/engine-transpile.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/engine-transpile.json (written by the PC verification flow)"
   },
   {
    "id": "engine_wall_s",
@@ -354,10 +354,10 @@
    "green": 300.0,
    "amber": 900.0,
    "source": "results engine-transpile.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/engine-transpile.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/engine-transpile.json (written by the PC verification flow)"
   },
   {
    "id": "agent_cost_ratio",
@@ -368,10 +368,10 @@
    "green": 1.0,
    "amber": 1.5,
    "source": "results pilot7.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/pilot7.json (written by the PC verification flow)"
   },
   {
    "id": "agent_pass_rate",
@@ -382,10 +382,10 @@
    "green": 0.9,
    "amber": 0.7,
    "source": "results pilot7.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/pilot7.json (written by the PC verification flow)"
   },
   {
    "id": "agent_token_ratio",
@@ -424,10 +424,10 @@
    "green": 0.0,
    "amber": 2.0,
    "source": "results pilot7.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/pilot7.json (written by the PC verification flow)"
   },
   {
    "id": "engine_native_errors",
@@ -438,10 +438,10 @@
    "green": 0.0,
    "amber": 50.0,
    "source": "results targets.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/targets.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/targets.json (written by the PC verification flow)"
   },
   {
    "id": "web_stage",
@@ -452,10 +452,10 @@
    "green": 2.0,
    "amber": 1.0,
    "source": "results targets.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/targets.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/targets.json (written by the PC verification flow)"
   },
   {
    "id": "playground_parity_failures",
@@ -466,10 +466,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results targets.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/targets.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/targets.json (written by the PC verification flow)"
   },
   {
    "id": "eco_packages",
@@ -508,10 +508,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results ecosystem.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/ecosystem.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/ecosystem.json (written by the PC verification flow)"
   },
   {
    "id": "orphan_tests",
@@ -522,10 +522,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results docs.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/docs.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/docs.json (written by the PC verification flow)"
   },
   {
    "id": "book_pages",
@@ -564,10 +564,10 @@
    "green": 0.0,
    "amber": 5.0,
    "source": "results docs.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/docs.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/docs.json (written by the PC verification flow)"
   },
   {
    "id": "roadmap_open_gaps",
@@ -592,10 +592,10 @@
    "green": 0.0,
    "amber": 20.0,
    "source": "results fmt.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/fmt.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/fmt.json (written by the PC verification flow)"
   },
   {
    "id": "hygiene_allowlist",
@@ -662,10 +662,10 @@
    "green": 7.0,
    "amber": 14.0,
    "source": "results suite.json",
-   "state": "ok",
-   "value": 9.40056712962963,
-   "status": "AMBER",
-   "note": "full suite at 061924cac843"
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/suite.json (written by the PC verification flow)"
   },
   {
    "id": "suite_commits_behind",
@@ -676,10 +676,10 @@
    "green": 20.0,
    "amber": 100.0,
    "source": "results suite.json",
-   "state": "ok",
-   "value": 163.0,
-   "status": "RED",
-   "note": "061924cac843 .. HEAD"
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/suite.json (written by the PC verification flow)"
   },
   {
    "id": "suite_new_failures",
@@ -690,10 +690,10 @@
    "green": 0.0,
    "amber": 0.0,
    "source": "results suite.json",
-   "state": "ok",
-   "value": 31.0,
-   "status": "RED",
-   "note": "results/suite.json, 9.4 days old"
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/suite.json (written by the PC verification flow)"
   },
   {
    "id": "ib_conformance_failing",
@@ -707,7 +707,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "tests/conformance/backend_results.tsv last committed 20.18 days ago (limit 14)"
+   "note": "tests/conformance/backend_results.tsv last committed 20.48 days ago (limit 14)"
   },
   {
    "id": "ib_correctness_bugs",
@@ -718,10 +718,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "tracker `list --label interp-correctness` in WJ_TASKS",
-   "state": "ok",
-   "value": 4.0,
-   "status": "RED",
-   "note": "live: tracker `list --label interp-correctness` (open items: t-d54053 t-1937ed t-ee9138 t-21adba)"
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "WJ_TASKS is not set (the task-tracker checkout to read)"
   },
   {
    "id": "ib_bug_issues_open",
@@ -732,10 +732,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "gh `issue list --label bug --state open` on WJ_BUG_REPO",
-   "state": "ok",
+   "state": "missing",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "live: gh `issue list --label bug --state open` on jeffreyfriedman/windjammer (none)"
+   "status": "MISSING",
+   "note": "WJ_BUG_REPO is not set (owner/name of the compiler repository)"
   },
   {
    "id": "ib_parity_divergences",
@@ -805,7 +805,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "bench/interp/compare-node.json last committed 18.18 days ago (limit 14)"
+   "note": "bench/interp/compare-node.json last committed 18.48 days ago (limit 14)"
   },
   {
    "id": "ib_cost_vs_rust",
@@ -816,10 +816,10 @@
    "green": 1.0,
    "amber": 1.5,
    "source": "results pilot7.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/pilot7.json (written by the PC verification flow)"
   },
   {
    "id": "ib_pass_rate",
@@ -830,10 +830,10 @@
    "green": 0.9,
    "amber": 0.7,
    "source": "results pilot7.json",
-   "state": "stale",
+   "state": "missing",
    "value": 0.0,
-   "status": "STALE",
-   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+   "status": "MISSING",
+   "note": "missing: results/pilot7.json (written by the PC verification flow)"
   },
   {
    "id": "ib_fix_coverage",
@@ -847,7 +847,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "docs/generated/measured.json last committed 30.7 days ago (limit 14)"
+   "note": "docs/generated/measured.json last committed 31 days ago (limit 14)"
   },
   {
    "id": "ib_friction_open",
@@ -861,7 +861,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "docs/generated/measured.json last committed 30.7 days ago (limit 14)"
+   "note": "docs/generated/measured.json last committed 31 days ago (limit 14)"
   },
   {
    "id": "ib_f32_vs_python3",
@@ -875,7 +875,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "bench/interp/scaling-node.json last committed 18.18 days ago (limit 14)"
+   "note": "bench/interp/scaling-node.json last committed 18.48 days ago (limit 14)"
   },
   {
    "id": "ib_runtime_vs_rust",
