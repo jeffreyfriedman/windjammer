@@ -1,6 +1,6 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME][,OPT]|tests3os:NAME[,NAME][,OPT]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME][,OPT]|tests3os:NAME[,NAME][,OPT]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]
 //        (--macos picks the runner label of the macOS shards; a shard GitHub gave no runner is retried with macos-15-intel; at most 5 macOS shards across open tickets, exit 15)
 //        OPT (tests: and tests3os: only, any order, after the names): repeat=N (1..100) runs the named tests N times (built once; each iteration's
 //        full output is its own artifact file target/shard-logs/iter-NN.log and shard.json "iterations" lists the failed names per iteration);
@@ -550,53 +550,57 @@ fn mac_count(matrix: string) -> int {
     strings.split(matrix, "\"os\":\"macos").len() - 1
 }
 
-// A tests:/tests3os: spec is NAME[,NAME][,repeat=N][,nocapture=1]. Splits it into the names and the matrix fields to add; Err on an
-// unknown option, a bad value, a repeated option or no name at all (fail closed: a typo must not run the default once).
+// A tests:/tests3os: job body is NAME[,NAME][,repeat=N][,nocapture=1] (testsmac: takes names only). The names go through the one name
+// validator below (names_of / name_ok), so every kind shares one rule for a name. An option is `repeat=N` (a whole number 1..100, no leading
+// zero) or `nocapture=0|1`, each at most once. Err on an unknown option, a bad value, a repeated option or no name (fail closed: a typo must
+// not run the default once). `extra` is the matrix fields to add (empty without options).
 struct TestsSpec {
     names: string,
     extra: string,
 }
 
-fn parse_tests_spec(spec: string) -> Result<TestsSpec, string> {
+fn spec_of(job: string, kind: string, opts_ok: bool) -> Result<TestsSpec, string> {
+    let rest = job[kind.len() + 1..job.len()].to_string()
     let mut names: Vec<string> = Vec::new()
     let mut repeat = ""
     let mut nocapture = ""
-    for raw in strings.split(spec, ",") {
-        let t = strings.trim(raw)
-        if t.len() == 0 {
-            continue
-        }
-        if strings.contains(t, "=") {
+    if rest.len() == 0 {
+        return Err(kind + ": needs at least one name")
+    }
+    for t in strings.split(rest, ",") {
+        if opts_ok && strings.contains(t, "=") {
             let kv = strings.split(t, "=")
             let key = kv[0]
             let val = if kv.len() == 2 { kv[1] } else { "" }
             if key == "repeat" {
                 let v = val.parse::<int>().unwrap_or(-1)
                 if kv.len() != 2 || v < 1 || v > 100 || v.to_string() != val {
-                    return Err("repeat=N needs a whole number 1..100 (got '" + t + "')")
+                    return Err(kind + ": repeat=N needs a whole number 1..100 (got '" + t + "')")
                 }
                 if repeat != "" {
-                    return Err("repeat given twice")
+                    return Err(kind + ": repeat given twice")
                 }
                 repeat = val
             } else if key == "nocapture" {
                 if kv.len() != 2 || (val != "0" && val != "1") {
-                    return Err("nocapture=1 (or 0) (got '" + t + "')")
+                    return Err(kind + ": nocapture=1 (or 0) (got '" + t + "')")
                 }
                 if nocapture != "" {
-                    return Err("nocapture given twice")
+                    return Err(kind + ": nocapture given twice")
                 }
                 nocapture = val
             } else {
-                return Err("unknown option '" + key + "' (tests: takes repeat=N and nocapture=1)")
+                return Err(kind + ": unknown option '" + key + "' (takes repeat=N and nocapture=1)")
             }
-        } else {
+        } else if name_ok(t) {
             names.push(t)
+        } else {
+            let tail = if opts_ok { "; options are repeat=N and nocapture=1" } else { "; this job takes no options" }
+            return Err(kind + ": each name is [#@%~]word(::word)* with word = letters, digits, underscore (no empty entry, space, quote, backslash or newline)" + tail)
         }
     }
-    let joined = strings.join(names, ",")
-    if names.len() == 0 || strings.contains(joined, "\"") || strings.contains(joined, " ") {
-        return Err("tests: needs names without spaces or quotes")
+    if names.len() == 0 {
+        return Err(kind + ": needs at least one name")
     }
     let mut extra = ""
     if repeat != "" {
@@ -605,7 +609,7 @@ fn parse_tests_spec(spec: string) -> Result<TestsSpec, string> {
     if nocapture != "" {
         extra = extra + ",\"nocapture\":" + nocapture
     }
-    Ok(TestsSpec { names: joined, extra: extra })
+    Ok(TestsSpec { names: strings.join(names, ","), extra: extra })
 }
 
 // the same entries with the option fields appended (an empty `extra` leaves them byte-identical)
@@ -627,7 +631,39 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 4 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
+// one test-name list for tests:, tests3os: and testsmac:. Each entry is an optional leading marker (# job steps, @ target, % lib, ~ filter) and
+// then `::`-joined segments of [A-Za-z0-9_]; no empty entry, no space, quote, backslash, newline, shell or JSON metacharacter ever reaches the matrix
+fn name_char_ok(c: int) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn name_ok(entry: string) -> bool {
+    let mut body = entry
+    if entry.starts_with("#") || entry.starts_with("@") || entry.starts_with("%") || entry.starts_with("~") {
+        body = entry[1..entry.len()].to_string()
+    }
+    if body.len() == 0 {
+        return false
+    }
+    for seg in strings.split(body, "::") {
+        if seg.len() == 0 {
+            return false
+        }
+        for c in strings.chars(seg) {
+            if !name_char_ok(c as int) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn names_of(job: string, kind: string) -> Result<string, string> {
+    let spec = spec_of(job, kind, false)?
+    Ok(spec.names)
+}
+
+// the matrix of a job preset (a lane caps at 10 shards and 4 macOS); testsmac:NAMES one macOS shard (the half of a macOS suite shard that outgrew the 120-minute cap): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -645,7 +681,7 @@ fn matrix_for(job: string) -> Result<string, string> {
     } else if job == "mutants" {
         e = entries("linux", "mutants", 10, 350, "")
     } else if job.starts_with("tests3os:") {
-        let spec = parse_tests_spec(job[9..job.len()].to_string())?
+        let spec = spec_of(job, "tests3os", true)?
         let names = spec.names
         e = with_extra(entries("linux", "tests", 1, 120, names), spec.extra)
         for x in with_extra(entries("windows", "tests", 1, 120, names), spec.extra) {
@@ -654,8 +690,11 @@ fn matrix_for(job: string) -> Result<string, string> {
         for x in with_extra(entries("macos", "tests", 1, 120, names), spec.extra) {
             e.push(x)
         }
+    } else if job.starts_with("testsmac:") {
+        let names = names_of(job, "testsmac")?
+        e = entries("macos", "tests", 1, 120, names)
     } else if job.starts_with("tests:") {
-        let spec = parse_tests_spec(job[6..job.len()].to_string())?
+        let spec = spec_of(job, "tests", true)?
         e = with_extra(entries("linux", "tests", 1, 120, spec.names), spec.extra)
     } else if job.starts_with("suite:") {
         let p = strings.split(job, ":")
@@ -668,22 +707,22 @@ fn matrix_for(job: string) -> Result<string, string> {
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
-        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME][,repeat=N][,nocapture=1], tests3os:NAME[,NAME][,OPT], suite:OS:N)")
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME][,repeat=N][,nocapture=1], tests3os:NAME[,NAME][,OPT], testsmac:NAME[,NAME], suite:OS:N)")
     }
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
 
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
-    if first == "tests" || first == "tests3os" {
+    if first == "tests" || first == "tests3os" || first == "testsmac" {
         let rest = job[first.len() + 1..job.len()].to_string()
-        let mut names = ""
+        let mut first_name = ""
         for t in strings.split(rest, ",") {
-            if names == "" && !strings.contains(t, "=") {
-                names = t
+            if first_name == "" && !strings.contains(t, "=") {
+                first_name = t
             }
         }
-        "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
+        first + "-" + strings.replace(strings.replace(strings.replace(strings.replace(first_name, "@", ""), "~", ""), "%", ""), "::", "-")
     } else {
         strings.replace(job, ":", "-")
     }
@@ -836,7 +875,7 @@ fn lane_order(job: string, want: int) -> Vec<int> {
     if want > 0 {
         return [want]
     }
-    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("suite:") {
+    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("testsmac:") || job.starts_with("suite:") {
         return [3, 4, 1, 2]
     }
     [1, 2, 3, 4]
@@ -1003,7 +1042,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let want = parse_lane_arg(flag(args, "--lane", ""))
     let mac = flag(args, "--macos", "macos-latest")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
         return 4
     }
     if !mac_label_ok(mac) {
@@ -2042,6 +2081,44 @@ fn mac_case(real: Cfg, name: string) -> bool {
         ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "") && ok
         let t3 = matrix_for("tests3os:a_test") ?? ""
         ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
+        let tm = matrix_for("testsmac:a_test,b_test") ?? ""
+        ok = show("k1", "testsmac holds one macOS shard and nothing else (one half of a macOS suite shard that outgrew the 120-minute cap)", 0, if strings.split(tm, "\"kind\"").len() == 2 && mac_count(tm) == 1 && strings.contains(tm, "a_test,b_test") { 0 } else { 1 }, tm) && ok
+        let kinds = ["tests", "tests3os", "testsmac"]
+        for kd in kinds {
+            let bad = ["a,,b", ",", "a;b", "$(x)", "a|b", "a&b", "a`b`", "a\\b", "a\nb", "a b", "a\"b", "a:b", "a::", "::a", "#", "a,"]
+            let mut accepted = ""
+            for b in bad {
+                let r = match matrix_for(kd + ":" + b) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    accepted = accepted + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses an empty entry and every shell, JSON or path metacharacter in a name", 0, if accepted == "" { 0 } else { 1 }, accepted) && ok
+            let good = matrix_for(kd + ":a_test,#clippy,@t,%lib,~f,m::t_1") ?? ""
+            ok = show("k1", kd + ": accepts words, ::, and the # @ % ~ markers", 0, if strings.contains(good, "a_test,#clippy,@t,%lib,~f,m::t_1") { 0 } else { 1 }, good) && ok
+        }
+        // the options of tests: and tests3os: share the name validator with testsmac: (spec_of / names_of); only testsmac: refuses them
+        for kd in ["tests", "tests3os"] {
+            let badopt = ["repeat=0", "repeat=101", "repeat=x", "repeat=05", "repeat=", "repeat=1=2", "repeat=-1", "repeat=1.5", "nocapture=2", "nocapture=yes", "nocapture=", "frob=1", "repeat=2,repeat=3", "nocapture=1,nocapture=0", "a_test,repeat=2,b;c", "a_test,,repeat=2", "repeat=3"]
+            let mut taken = ""
+            for b in badopt {
+                let jb = if strings.starts_with(b, "a_test") { b } else { "a_test," + b }
+                let r = match matrix_for(kd + ":" + (if b == "repeat=3" { b } else { jb })) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    taken = taken + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses a bad repeat/nocapture value, an unknown or repeated option, a metacharacter name next to an option, and options with no name", 0, if taken == "" { 0 } else { 1 }, taken) && ok
+            let withopt = matrix_for(kd + ":a_test,#clippy,m::t_1,repeat=7,nocapture=1") ?? ""
+            ok = show("k1", kd + ": accepts repeat=7,nocapture=1 beside every name marker, once per shard", 0, if strings.contains(withopt, "\"names\":\"a_test,#clippy,m::t_1\",\"repeat\":7,\"nocapture\":1}") { 0 } else { 1 }, withopt) && ok
+        }
+        let mo = match matrix_for("testsmac:a_test,repeat=2") { Ok(_) => "accepted", Err(_) => "" }
+        ok = show("k1", "testsmac: takes no options (repeat=2 is not a name)", 0, if mo == "" { 0 } else { 1 }, mo) && ok
+        let sl_a = job_slug("tests:x_test")
+        let sl_b = job_slug("tests3os:x_test")
+        let sl_c = job_slug("testsmac:x_test")
+        ok = show("k1", "tests:X, tests3os:X and testsmac:X get three distinct ticket ids", 0, if sl_a != sl_b && sl_a != sl_c && sl_b != sl_c && sl_a == "tests-x_test" && sl_c == "testsmac-x_test" { 0 } else { 1 }, sl_a + " " + sl_b + " " + sl_c) && ok
+        ok = show("k1", "testsmac: takes the tests lane order 3 4 1 2, a full job 1 2 3 4", 0, if lane_order("testsmac:x", 0) == [3, 4, 1, 2] && lane_order("full", 0) == [1, 2, 3, 4] { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-13 (gone) and a typo are not", 0, if mac_label_ok("macos-13") || mac_label_ok("macos-15") { 1 } else { 0 }, "") && ok
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-13"])
