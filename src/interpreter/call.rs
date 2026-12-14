@@ -1109,7 +1109,7 @@ impl Interpreter {
     /// `ports::Port` in `ports::Port::play`, a renamed import), when that is a trait.
     pub(crate) fn trait_of_path(&self, module: usize, segs: &[&str]) -> Option<String> {
         let [prefix @ .., _] = segs else { return None };
-        if prefix.is_empty() {
+        if prefix.is_empty() || self.traits.is_empty() {
             return None;
         }
         let key = self.trait_key(module, &prefix.join("::"));
