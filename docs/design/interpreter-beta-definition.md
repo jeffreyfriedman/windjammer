@@ -6,8 +6,9 @@ last_verified: 8a293ea6195b
 
 "When is the interpreter finished?" has a measured answer: the interpreter is at beta when every row of criterion 10
 ("Interpreter beta") on the [release scorecard](../RELEASE_SCORECARD.md) is GREEN at the same head. Each row is one
-number with a fixed GREEN threshold. No threshold here is looser than the owner's written bar, and where the owner has
-not written one the row says so instead of inventing one.
+number with a fixed GREEN threshold. No threshold here is looser than the owner's written bar. Where the owner has not
+written a number, the row either reuses an existing scorecard rule (and says so) or shows MISSING with "target not set by
+owner".
 
 The rows are produced by `scripts/wj/release_scorecard.wj`, the same tool as the rest of the release scorecard.
 `-- --beta` prints only these rows and exits non-zero unless all of them are GREEN. `-- --selftest` proves that every
@@ -18,26 +19,40 @@ the bar for "interpreted-first development". This page is the stricter bar for c
 
 The rows restate these written requirements as numbers:
 
-* (a) no compiler bugs, (b) convergence, (c) heuristic elimination, (d) the interpreter beats Node across the board,
-  and (e) it is competitive with Rust on cost and correctness;
+* (a) no compiler bugs, (b) convergence, (c) heuristic elimination, (d) the interpreter beats Node and Python across
+  the board, and (e) it is competitive with Rust on cost and correctness;
 * switch-on qualification for `--jit-inline-step` and `--for-mut-lower`. That means the full suite passes with the
-  switch on, the walker matches on the dogfood kernels, and no timing regresses. A qualified switch is on by default;
-* the interpreter roadmap milestones "0 pairs above 0.9x" against Node and "agent cost ratio at most 1.0" against
-  Rust.
+  switch on, the walker matches on the ecosystem, game and tool kernels, and no timing regresses. A qualified switch is
+  on by default;
+* the roadmap milestones: M3 "heuristics at 0", M4 "0 pairs above 0.9x" against Node and 0 f32 rows slower than
+  python3, and M5 "agent cost ratio at most 1.0, fix coverage at least 0.8, 0 open friction events" against Rust.
+
+Heuristic elimination (c) is judged at 0 in two places: `ib_heuristic_surface` below for `src/interpreter`, and the
+whole-repository `heuristic_surface` row of criterion 1, which is GREEN only at 0 sites (M3), so it shows RED until the
+allow-list is empty.
 
 ## Rows
 
-All rows count something bad, so smaller is better and GREEN means the count is at or below the threshold.
+Rows marked "at least" are GREEN at or above the threshold. Every other row counts something bad, so smaller is better
+and GREEN means the count is at or below the threshold.
 
 | Row | Measures | GREEN | Source | Freshness |
 |---|---|---|---|---|
 | `ib_conformance_failing` | interpreter rows of the conformance and spec corpora that do not pass | 0 | `tests/conformance/backend_results.tsv` (written by `scripts/wj/target_tiers.wj`) | committed file, STALE 14 days after its last commit |
 | `ib_correctness_bugs` | open tracker items labeled `interp-correctness` | 0 | the task tracker's own `list --label interp-correctness --json`, run in the `WJ_TASKS` checkout | read live; MISSING without `WJ_TASKS` |
+| `ib_bug_issues_open` | open issues labeled `bug` on the compiler repository, every area | 0 | `gh issue list --label bug --state open` on the repository `WJ_BUG_REPO` names (`WJ_GH` picks the `gh`) | read live; MISSING without `WJ_BUG_REPO` |
 | `ib_parity_divergences` | interpreted vs compiled divergences recorded in the drift ledger | 0 | `tests/drift_corpus/known_divergences.txt` | static, read at the head |
 | `ib_test_linux`, `ib_test_macos`, `ib_test_windows` | failing tests of `wj test --interpret` on the full repository suite, per OS | 0 each | `interp-test-<os>.json` results files | 8 days |
 | `ib_node_rows_lost` | Node bench rows where the interpreter's CPU is above 0.9x Node's: the start-up row plus every kernel at every size (1x, 10x, 100x) | 0 | `bench/interp/compare-node.json` and `scaling-node.json` | committed files, STALE 14 days after the older one's last commit |
 | `ib_cost_vs_rust` | pilot-7 agent cost per task, Windjammer over Rust | at most 1.0 | `pilot7.json` results file (the same keys as `agent_cost_ratio`) | 8 days |
+| `ib_pass_rate` | pilot-7 Windjammer pass rate | at least 0.9 | `pilot7.json` results file (`wj_pass_rate`, the same key as `agent_pass_rate`) | 8 days |
+| `ib_fix_coverage` | share of error codes seen that carry a machine fix | at least 0.8 | `docs/generated/measured.json` (`cost.diag.fix_coverage`) | committed file, STALE 14 days after its last commit |
+| `ib_friction_open` | open agent-friction events | 0 | `docs/generated/measured.json` (`cost.friction.events_open`) | committed file, STALE 14 days after its last commit |
+| `ib_f32_vs_python3` | f32 kernel x size pairs (nbodyf32 and ecsf32 at 1x, 10x, 100x) where the interpreter's steady time is above python3's | 0 | `bench/interp/scaling-node.json` (the rule of `interp_f32_vs_python3`) | committed file, STALE 14 days after its last commit |
+| `ib_runtime_vs_rust` | interpreted run time over compiled Rust on the benchmark suite | not set by the owner yet | `interp-vs-rust.json` results file (`interp_total_s` over `rust_total_s`) | 8 days |
 | `ib_switches_off` | of `--for-mut-lower` and `--jit-inline-step`, how many are not on by default | 0 | the clap declarations in `src/interpreter/runner.rs` (`default_value = "true"`) | static |
+| `ib_switch_parity` | ecosystem, game and tool kernels where the walker and the engine with both switches on disagree | 0 | `interp-switch-qual.json` results file (`parity_ecosystem` + `parity_game` + `parity_tool`) | 8 days |
+| `ib_switch_timing` | kernels slower with the switches on than off | 0 | `interp-switch-qual.json` results file (`timing_regressions`) | 8 days |
 | `ib_heuristic_surface` | heuristic sites in `src/interpreter`, counted by the same scan as the compiler's surface | 0 | `interp-heuristics.json` results file | 8 days |
 | `ib_resume_stages_open` | inline-resume stages C0 to C3 not merged | 0 | the artifact each stage adds, at the head (below) | static |
 | `ib_dogfood_ecosystem`, `ib_dogfood_game`, `ib_dogfood_tool` | failing tests when the ecosystem, the flagship game and the dogfood editor tool run their suites with `wj test --interpret` | 0 each | `interp-dogfood.json` results file | 8 days |
@@ -45,12 +60,31 @@ All rows count something bad, so smaller is better and GREEN means the count is 
 The AMBER bands, which are not part of the bar, are in the generated definition table on the scorecard page. The
 results-file keys are in [results/README.md](../../results/README.md).
 
-### Performance against Rust
+### Competitive with Rust
 
-The only Rust threshold the owner has written is the agent cost ratio, so `ib_cost_vs_rust` uses it. No runtime
-threshold against Rust (interpreted CPU over compiled Rust CPU) is written anywhere, so this page does not invent one.
-Adding such a row needs an owner decision. Until then, "competitive with Rust" on runtime is not part of the measured
-bar.
+The Rust thresholds the owner has written are roadmap M5's: agent cost ratio at most 1.0 (`ib_cost_vs_rust`), fix
+coverage at least 0.8 (`ib_fix_coverage`) and 0 open friction events (`ib_friction_open`). M5 writes no number for the
+pilot pass rate, so `ib_pass_rate` reuses the scorecard's `agent_pass_rate` rule (at least 0.9).
+
+Run time against compiled Rust has a row, `ib_runtime_vs_rust`, and no threshold yet: the owner sets it (decision of
+2026-12-14). Until then the row shows MISSING with "target not set by owner", whatever the measurement says, and the
+interpreter cannot reach beta. The threshold lives in `RUST_RUNTIME_GREEN` and `RUST_RUNTIME_AMBER` in the script.
+`--selftest` checks both sides: with no threshold the row is MISSING on both fixtures, and with a threshold set, a value
+above it is RED and one below it is GREEN.
+
+### Bugs
+
+Open bugs come from two places. `ib_correctness_bugs` counts tracker items labeled `interp-correctness`. The tracker's
+filing rule gives every interpreter-correctness bug that label, and the scorecard reads the count through the tracker's
+own command. A missing label cannot be detected from the outside without guessing from titles, so `ib_bug_issues_open`
+does not depend on labels by area. It counts every open GitHub issue labeled `bug` on the compiler repository. The
+interpreter shares the front end, so any open compiler bug blocks the interpreter beta.
+
+### Switch qualification
+
+The full-suite part is the three `ib_test_<os>` rows. The flow that writes `interp-switch-qual.json` runs the ecosystem,
+game and tool kernels twice, once with the walker and once with both switches on. It records the disagreements per
+kernel set and the kernels whose time regressed. Until that file exists, both rows show MISSING.
 
 ### Resume stages
 
@@ -62,10 +96,16 @@ merged when the artifact it adds is at the head:
 | C0 | the probe baselines `bench/interp/probes/base.tsv` and `bench/interp/probes/stage1-ir.tsv` |
 | C1 | the `paramcheck` counter in `src/interpreter` |
 | C2 | the parity program `step_inline_place_poison.wj` in `tests/engine_parity/` |
-| C3 | the mutant `inlplacenone` in `src/interpreter` or `tests` |
+| C3 | the debug mutant hook `mutant("inlplacenone")` under `src/interpreter/resolved/jit` |
 
-When a stage lands under a different artifact, update this table and the scorecard together. `--selftest` removes each
-artifact from the green fixture in turn and checks that exactly that stage opens.
+Each artifact is looked for only at its own path, never under `tests/`, so the scorecard's fixtures cannot mark a stage
+merged. `--selftest` checks this: a repository holding only the fixtures shows all four stages open. When a stage lands
+under a different artifact, update this table and the scorecard together. `--selftest` removes each artifact from the
+green fixture in turn and checks that exactly that stage opens.
+
+The C0 to C3 rows, `ib_parity_divergences` and `ib_switches_off` are computed from the checkout alone. `--check` fails
+when their value or status at the head differs from the committed page, so a stage landing without regenerating the
+page is caught.
 
 ## Reading a row
 

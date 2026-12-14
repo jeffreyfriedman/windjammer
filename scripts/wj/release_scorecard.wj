@@ -8,6 +8,8 @@
 //   With WJ_ECOSYSTEM set, add --allow "fs.read=$WJ_ECOSYSTEM/**" to any of these (the sibling checkout is read).
 //   With WJ_TASKS naming a task-tracker checkout, the open interpreter-correctness count is read live from the tracker
 //   (`wj run --interpret tools/tasks/tasks.wj -- list --label interp-correctness --json` in that directory; WJ_BIN picks the wj).
+//   With WJ_BUG_REPO naming the compiler repository (owner/name), open GitHub issues labeled bug are counted live with
+//   `gh issue list --label bug --state open` (WJ_GH picks the gh).
 //
 // Options: --root DIR (repository, default .), --results DIR (default <root>/results), --now EPOCH, --max-age DAYS (8).
 // The interpreter beta section (criterion 10) is defined in docs/design/interpreter-beta-definition.md.
@@ -46,10 +48,17 @@ const FIXTURES: string = "tests/fixtures/release_scorecard"
 const COMMITTED_MAX_AGE: f64 = 14.0
 // Section number of the interpreter beta rows.
 const BETA: int = 10
-// Interpreter beta rows computed from the checkout alone; --check fails when their status no longer matches the page.
+// Interpreter beta rows computed from the checkout alone; --check fails when their value or status no longer matches the page.
+// C3 marker: the debug mutant hook of the place-spill mutant, in the inline-step JIT sources (inline-resume plan, C3 row).
+const C3_MARKER: string = "mutant(\"inlplacenone\")"
+const C3_PATH: string = "src/interpreter/resolved/jit"
 const STATIC_BETA: [string; 3] = ["ib_parity_divergences", "ib_switches_off", "ib_resume_stages_open"]
 // The tracker label that marks an open interpreter-correctness bug.
 const INTERP_BUG_LABEL: string = "interp-correctness"
+// ib_runtime_vs_rust thresholds: the owner sets them (decision 2026-12-14). Below zero means not set, and the row shows
+// MISSING "target not set by owner" whatever the measurement says. Never fill these in without the owner's number.
+const RUST_RUNTIME_GREEN: f64 = -1.0
+const RUST_RUNTIME_AMBER: f64 = -1.0
 
 @derive(Clone)
 struct Metric {
@@ -74,6 +83,8 @@ struct Ctx {
     eco: string,
     siblings: Vec<string>,
     tasks: string,
+    gh: string,
+    bug_repo: string,
 }
 
 fn crit_title(c: int) -> string {
@@ -107,7 +118,7 @@ fn specs() -> Vec<Metric> {
     s.push(m("friction_over_ratchet", 1, "Agent-cost measures worse than their ratchet", "measures", "max", 0.0, 0.0, "file bench/agent-dx/friction/ratchet.json"))
     s.push(m("width_owners", 1, "D-WIDTH-OWNERS findings (recorded baseline)", "findings", "max", 0.0, 20.0, "file tests/golden/explain_counts.txt"))
     s.push(m("width_owners_over_ratchet", 1, "D-WIDTH-OWNERS live count above its ratchet", "findings", "max", 0.0, 0.0, "results explain-counts.json"))
-    s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 500.0, 1200.0, "file docs/heuristic-allowlist.toml"))
+    s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 0.0, 0.0, "file docs/heuristic-allowlist.toml"))
     s.push(m("heuristic_published_gap", 1, "Heuristic total published in the burn-down differs from the allow-list", "sites", "max", 0.0, 0.0, "file docs/spec/convergence-burndown.md"))
     s.push(m("ownership_conflicts", 1, "Ownership design-conflict tests ledgered (open)", "tests", "max", 0.0, 10.0, "file docs/spec/convergence-burndown.md"))
     // 2 interpreter
@@ -161,13 +172,21 @@ fn specs() -> Vec<Metric> {
     // 10 interpreter beta (docs/design/interpreter-beta-definition.md): every GREEN threshold is the owner's written bar or stricter
     s.push(m("ib_conformance_failing", BETA, "Interpreter conformance and spec programs not passing", "programs", "max", 0.0, 5.0, "file tests/conformance/backend_results.tsv"))
     s.push(m("ib_correctness_bugs", BETA, "Open interpreter-correctness bugs in the task tracker", "bugs", "max", 0.0, 3.0, "tracker `list --label interp-correctness` in WJ_TASKS"))
+    s.push(m("ib_bug_issues_open", BETA, "Open GitHub issues labeled `bug` on the compiler repository", "issues", "max", 0.0, 3.0, "gh `issue list --label bug --state open` on WJ_BUG_REPO"))
     s.push(m("ib_parity_divergences", BETA, "Interpreted vs compiled divergences on the drift corpus (ledger entries)", "cases", "max", 0.0, 20.0, "file tests/drift_corpus/known_divergences.txt"))
     s.push(m("ib_test_linux", BETA, "`wj test --interpret` failures on the full suite, Linux", "tests", "max", 0.0, 3.0, "results interp-test-linux.json"))
     s.push(m("ib_test_macos", BETA, "`wj test --interpret` failures on the full suite, macOS", "tests", "max", 0.0, 3.0, "results interp-test-macos.json"))
     s.push(m("ib_test_windows", BETA, "`wj test --interpret` failures on the full suite, Windows", "tests", "max", 0.0, 3.0, "results interp-test-windows.json"))
     s.push(m("ib_node_rows_lost", BETA, "Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU", "rows", "max", 0.0, 2.0, "file bench/interp/compare-node.json + scaling-node.json"))
     s.push(m("ib_cost_vs_rust", BETA, "Pilot-7 cost per task, Windjammer over Rust", "x", "max", 1.0, 1.5, "results pilot7.json"))
+    s.push(m("ib_pass_rate", BETA, "Pilot-7 Windjammer pass rate", "ratio", "min", 0.9, 0.7, "results pilot7.json"))
+    s.push(m("ib_fix_coverage", BETA, "Error codes seen with a machine fix", "ratio", "min", 0.8, 0.4, "file docs/generated/measured.json"))
+    s.push(m("ib_friction_open", BETA, "Open agent-friction events", "events", "max", 0.0, 5.0, "file docs/generated/measured.json"))
+    s.push(m("ib_f32_vs_python3", BETA, "f32 kernel x size pairs where the interpreter's steady time is slower than python3", "pairs", "max", 0.0, 1.0, "file bench/interp/scaling-node.json"))
+    s.push(m("ib_runtime_vs_rust", BETA, "Interpreted run time over compiled Rust on the benchmark suite", "x", "max", RUST_RUNTIME_GREEN, RUST_RUNTIME_AMBER, "results interp-vs-rust.json"))
     s.push(m("ib_switches_off", BETA, "Qualified switches (--for-mut-lower, --jit-inline-step) not on by default", "switches", "max", 0.0, 1.0, "file src/interpreter/runner.rs"))
+    s.push(m("ib_switch_parity", BETA, "Switch qualification: ecosystem, game and tool kernels where the walker and the switched-on engine disagree", "kernels", "max", 0.0, 2.0, "results interp-switch-qual.json"))
+    s.push(m("ib_switch_timing", BETA, "Switch qualification: kernels slower with the switches on than off", "kernels", "max", 0.0, 1.0, "results interp-switch-qual.json"))
     s.push(m("ib_heuristic_surface", BETA, "Interpreter heuristic surface (src/interpreter, same scan as the compiler's)", "sites", "max", 0.0, 50.0, "results interp-heuristics.json"))
     s.push(m("ib_resume_stages_open", BETA, "Inline-resume stages C0-C3 not merged", "stages", "max", 0.0, 2.0, "file stage markers (see the definition)"))
     s.push(m("ib_dogfood_ecosystem", BETA, "Ecosystem test suites interpreted: failing tests", "tests", "max", 0.0, 3.0, "results interp-dogfood.json"))
@@ -273,7 +292,15 @@ fn status(x: Metric) -> string {
     "RED"
 }
 
+// A row whose thresholds are below zero has no target yet (only ib_runtime_vs_rust, see RUST_RUNTIME_GREEN).
+fn target_unset(x: Metric) -> bool {
+    x.green < 0.0 || x.amber < 0.0
+}
+
 fn rule(x: Metric) -> string {
+    if target_unset(x) {
+        return "target not set by owner"
+    }
     if x.dir == "max" {
         "green <= ${fmt(x.green)}, amber <= ${fmt(x.amber)}"
     } else {
@@ -639,19 +666,7 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 
     match scal {
         Some(sd) => {
-            let mut slow = 0.0
-            for name in ["nbodyf32", "ecsf32"] {
-                let kv = get(get(sd, "kernels").unwrap_or(object()), name).unwrap_or(object())
-                for z in ["1x", "10x", "100x"] {
-                    let zz = get(kv, z).unwrap_or(object())
-                    let res = num(get(get(zz, "resolved").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
-                    let py = num(get(get(zz, "python3").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
-                    if py > 0.0 && res > py {
-                        slow = slow + 1.0
-                    }
-                }
-            }
-            r = set(r, "interp_f32_vs_python3", slow, "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json")
+            r = set(r, "interp_f32_vs_python3", f32_python_rows(sd), "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json")
         }
         None => r = unavailable(r, "interp_f32_vs_python3", "missing", "bench/interp/scaling-node.json absent"),
     }
@@ -681,6 +696,23 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         None => r = unavailable(r, "roadmap_open_gaps", "missing", "docs/known-gaps.md absent"),
     }
     r
+}
+
+// f32 kernel x size pairs (nbodyf32/ecsf32 x 1x/10x/100x) whose resolved steady time is above python3's.
+fn f32_python_rows(sd: Json) -> f64 {
+    let mut slow = 0.0
+    for name in ["nbodyf32", "ecsf32"] {
+        let kv = get(get(sd, "kernels").unwrap_or(object()), name).unwrap_or(object())
+        for z in ["1x", "10x", "100x"] {
+            let zz = get(kv, z).unwrap_or(object())
+            let res = num(get(get(zz, "resolved").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
+            let py = num(get(get(zz, "python3").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
+            if py > 0.0 && res > py {
+                slow = slow + 1.0
+            }
+        }
+    }
+    slow
 }
 
 // Pair dedup rule: 1x of every compare kernel (startup excluded) comes from compare-node.json;
@@ -921,7 +953,7 @@ fn beta_tracker(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let cmd = quote(wj) + " run --interpret tools/tasks/tasks.wj -- list --label " + INTERP_BUG_LABEL + " --json </dev/null"
     let out = match sh_in(c.tasks, cmd) {
         Ok(o) => o,
-        Err(e) => return unavailable(ms, id, "missing", "tracker list failed to start"),
+        Err(_) => return unavailable(ms, id, "missing", "tracker list failed to start"),
     }
     if out.status != 0 {
         return unavailable(ms, id, "missing", "tracker list exited ${out.status}")
@@ -974,7 +1006,9 @@ fn beta_switches(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     set(ms, id, off as f64, "${path} clap defaults (${shown})")
 }
 
-// Inline-resume stages C0-C3 not merged, each judged by the artifact its stage adds (the definition lists them).
+// Inline-resume stages C0-C3 not merged, each judged by the artifact its stage adds (the definition lists them). Every
+// marker is looked for only at its root-relative path, never under tests/, so the scorecard's own fixtures (which carry
+// the markers under tests/fixtures/release_scorecard/) cannot satisfy a live stage; the selftest checks exactly that.
 fn beta_resume(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut open = 0
     let mut names = ""
@@ -984,7 +1018,7 @@ fn beta_resume(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         Err(_) => false,
     }
     let c2 = fs.is_file(c.root + "/tests/engine_parity/step_inline_place_poison.wj")
-    let c3 = match sh_in(c.root, "git grep -q -w inlplacenone -- src/interpreter tests") {
+    let c3 = match sh_in(c.root, "git grep -q -F " + quote(C3_MARKER) + " -- " + C3_PATH) {
         Ok(o) => o.status == 0,
         Err(_) => false,
     }
@@ -1033,10 +1067,97 @@ fn beta_os_suite(ms: Vec<Metric>, c: Ctx, id: string, name: string) -> Vec<Metri
     }
 }
 
+// Open GitHub issues labeled `bug` on WJ_BUG_REPO, read with `gh` (Ctx.gh; the selftest points it at a stub).
+fn beta_bug_issues(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let id = "ib_bug_issues_open"
+    if c.bug_repo == "" {
+        return unavailable(ms, id, "missing", "WJ_BUG_REPO is not set (owner/name of the compiler repository)")
+    }
+    let cmd = quote(c.gh) + " issue list --repo " + quote(c.bug_repo) + " --label bug --state open --limit 1000 --json number </dev/null"
+    let out = match sh_in(c.root, cmd) {
+        Ok(o) => o,
+        Err(_) => return unavailable(ms, id, "missing", "gh issue list failed to start"),
+    }
+    if out.status != 0 {
+        return unavailable(ms, id, "missing", "gh issue list exited ${out.status}")
+    }
+    match parse(strings.trim(out.stdout)) {
+        Ok(d) => {
+            let mut n = 0
+            let mut nums = ""
+            for t in items(d) {
+                n = n + 1
+                let k = "#" + fmt(num(get(t, "number").unwrap_or(from_int(0))).unwrap_or(0.0))
+                nums = if nums == "" { k } else { nums + " " + k }
+            }
+            let shown = if nums == "" { "none" } else { nums }
+            set(ms, id, n as f64, "live: gh `issue list --label bug --state open` on ${c.bug_repo} (${shown})")
+        }
+        Err(_) => unavailable(ms, id, "missing", "gh issue list did not print a JSON array"),
+    }
+}
+
+// A measured.json key, aged like the other committed measurements.
+fn beta_measured(ms: Vec<Metric>, c: Ctx, id: string, key: string) -> Vec<Metric> {
+    let path = "docs/generated/measured.json"
+    if !fs.is_file(c.root + "/" + path) {
+        return unavailable(ms, id, "missing", "missing file ${path}")
+    }
+    match committed_stale(ms, c, id, path) {
+        Some(r) => return r,
+        None => {},
+    }
+    measured_into(ms, c, id, key)
+}
+
+fn beta_f32(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let id = "ib_f32_vs_python3"
+    let path = "bench/interp/scaling-node.json"
+    match json_file(c, path) {
+        Some(sd) => match committed_stale(ms, c, id, path) {
+            Some(r) => r,
+            None => set(ms, id, f32_python_rows(sd), "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, ${path}, ${fmt(file_age_days(c, path))} days old"),
+        },
+        None => unavailable(ms, id, "missing", "${path} absent"),
+    }
+}
+
+// Interpreted over compiled-Rust run time on the benchmark suite, judged against the thresholds given (the owner's
+// RUST_RUNTIME_GREEN/AMBER in a real run). Unset thresholds make the row MISSING "target not set by owner".
+fn beta_runtime_vs_rust(ms: Vec<Metric>, c: Ctx, green: f64, amber: f64) -> Vec<Metric> {
+    let id = "ib_runtime_vs_rust"
+    let mut r = ratio(ms, id, load_rfile(c, "interp-vs-rust.json", true), "interp_total_s", "rust_total_s")
+    let i = find(r, id) as usize
+    r[i].green = green
+    r[i].amber = amber
+    if target_unset(r[i]) && r[i].state == "ok" {
+        let measured_s = fmt(r[i].value)
+        r = unavailable(r, id, "missing", "target not set by owner (measured ${measured_s}x; ${r[i].note})")
+    }
+    r
+}
+
+// Switch qualification (walker parity on the ecosystem, game and tool kernels, and no timing regression with the
+// switches on): one results file, every key required.
+fn beta_switch_qual(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let name = "interp-switch-qual.json"
+    let f = load_rfile(c, name, true)
+    if f.state != "ok" {
+        return unavailable(unavailable(ms, "ib_switch_parity", f.state, f.note), "ib_switch_timing", f.state, f.note)
+    }
+    let mut r = ms
+    match (rv(f, "parity_ecosystem"), rv(f, "parity_game"), rv(f, "parity_tool")) {
+        (Some(e), Some(g), Some(t)) => r = set(r, "ib_switch_parity", e + g + t, "ecosystem ${fmt(e)}, game ${fmt(g)}, tool ${fmt(t)} at ${f.commit}; ${f.note}"),
+        _ => r = unavailable(r, "ib_switch_parity", "missing", "results keys parity_ecosystem, parity_game, parity_tool absent in results/${name}"),
+    }
+    from_key(r, "ib_switch_timing", f, "timing_regressions")
+}
+
 fn collect_beta(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut r = ms
     r = beta_conformance(r, c)
     r = beta_tracker(r, c)
+    r = beta_bug_issues(r, c)
     r = file_count(r, c, "ib_parity_divergences", "tests/drift_corpus/known_divergences.txt")
     r = beta_os_suite(r, c, "ib_test_linux", "interp-test-linux.json")
     r = beta_os_suite(r, c, "ib_test_macos", "interp-test-macos.json")
@@ -1044,7 +1165,13 @@ fn collect_beta(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     r = beta_node(r, c)
     let p7 = load_rfile(c, "pilot7.json", true)
     r = ratio(r, "ib_cost_vs_rust", p7, "wj_cost_per_task_usd", "rust_cost_per_task_usd")
+    r = from_key(r, "ib_pass_rate", p7, "wj_pass_rate")
+    r = beta_measured(r, c, "ib_fix_coverage", "cost.diag.fix_coverage")
+    r = beta_measured(r, c, "ib_friction_open", "cost.friction.events_open")
+    r = beta_f32(r, c)
+    r = beta_runtime_vs_rust(r, c, RUST_RUNTIME_GREEN, RUST_RUNTIME_AMBER)
     r = beta_switches(r, c)
+    r = beta_switch_qual(r, c)
     let hs = load_rfile(c, "interp-heuristics.json", true)
     r = from_key(r, "ib_heuristic_surface", hs, "sites")
     r = beta_resume(r, c)
@@ -1207,7 +1334,7 @@ fn expect(cond: bool, what: string, fails: Vec<string>) -> Vec<string> {
 }
 
 fn fixture_ctx(dir: string, now: int, eco: string) -> Ctx {
-    Ctx { root: dir, results: dir + "/results", now: now, max_age: 8.0, eco: eco, siblings: Vec::new(), tasks: dir + "/tracker" }
+    Ctx { root: dir, results: dir + "/results", now: now, max_age: 8.0, eco: eco, siblings: Vec::new(), tasks: dir + "/tracker", gh: dir + "/gh-stub.sh", bug_repo: "example/compiler" }
 }
 
 // Copies a fixture to scratch space, makes it a git repository (the RED one gets a trailer commit and a 2 MB file).
@@ -1260,8 +1387,25 @@ fn selftest(base_now: int, scratch: string) -> bool {
     for x in specs() {
         let rx = red[find(red, x.id) as usize]
         let gx = green[find(green, x.id) as usize]
+        if target_unset(x) {
+            // no owner target: MISSING on both fixtures, whatever the measurement
+            for (name, y) in [("RED", rx), ("GREEN", gx)] {
+                fails = expect(status(y) == "MISSING" && strings.contains(y.note, "target not set by owner"), "${x.id}: ${name} fixture without a target gave ${status(y)} (${y.note})", fails)
+            }
+            continue
+        }
         fails = expect(status(rx) == "RED", "${x.id}: RED fixture gave ${status(rx)} (${rx.note})", fails)
         fails = expect(status(gx) == "GREEN", "${x.id}: GREEN fixture gave ${status(gx)} (${gx.note})", fails)
+    }
+    // once the owner sets a target, a value over it is RED and one under it GREEN (1.0 / 1.5 stand in for that number)
+    let rr = beta_runtime_vs_rust(specs(), fixture_ctx(red_dir, t, ""), 1.0, 1.5)
+    let gr = beta_runtime_vs_rust(specs(), fixture_ctx(green_dir, t, ""), 1.0, 1.5)
+    fails = expect(status(rr[find(rr, "ib_runtime_vs_rust") as usize]) == "RED", "ib_runtime_vs_rust over a set target is not RED", fails)
+    fails = expect(status(gr[find(gr, "ib_runtime_vs_rust") as usize]) == "GREEN", "ib_runtime_vs_rust under a set target is not GREEN", fails)
+    // exact RED values: every key of a multi-key results file has its own value, so reading the wrong key is caught
+    for (id, want) in [("ib_dogfood_ecosystem", 4.0), ("ib_dogfood_game", 10.0), ("ib_dogfood_tool", 20.0), ("ib_switch_parity", 7.0), ("ib_switch_timing", 3.0), ("ib_bug_issues_open", 4.0), ("ib_correctness_bugs", 4.0)] {
+        let x = red[find(red, id) as usize]
+        fails = expect(x.state == "ok" && x.value == want, "${id}: RED fixture gave ${fmt(x.value)}, want ${fmt(want)} (${x.note})", fails)
     }
     // MISSING: no results at all; STALE: the green fixture far in the future (files older than the limit)
     let missing = collect(fixture_ctx(green_dir, t, ""))
@@ -1283,7 +1427,7 @@ fn selftest(base_now: int, scratch: string) -> bool {
     }
     fails = expect(results_backed >= 20, "fewer than 20 results-backed criteria", fails)
     // interpreter beta: committed measurements age by their last commit; the tracker row needs WJ_TASKS and a working tracker
-    for id in ["ib_conformance_failing", "ib_node_rows_lost"] {
+    for id in ["ib_conformance_failing", "ib_node_rows_lost", "ib_fix_coverage", "ib_friction_open", "ib_f32_vs_python3"] {
         let l = late[find(late, id) as usize]
         fails = expect(status(l) == "STALE", "${id}: a measurement committed 40 days ago gave ${status(l)}", fails)
     }
@@ -1295,9 +1439,27 @@ fn selftest(base_now: int, scratch: string) -> bool {
     bad_tracker.tasks = red_dir + "/tracker-broken"
     let _ = sh("mkdir -p " + quote(red_dir + "/tracker-broken/tools/tasks") + " && printf 'fn main() {\\n    println(\"not json\")\\n}\\n' > " + quote(red_dir + "/tracker-broken/tools/tasks/tasks.wj"))
     let bt = collect(bad_tracker)
+    // the GitHub bug count needs WJ_BUG_REPO and a gh that prints a JSON array
+    let mut no_repo = fixture_ctx(green_dir, t, "")
+    no_repo.bug_repo = ""
+    let nr = collect(no_repo)
+    fails = expect(status(nr[find(nr, "ib_bug_issues_open") as usize]) == "MISSING", "ib_bug_issues_open without WJ_BUG_REPO is not MISSING", fails)
+    let mut bad_gh = fixture_ctx(green_dir, t, "")
+    bad_gh.gh = red_dir + "/no-such-gh"
+    let bg = collect(bad_gh)
+    fails = expect(status(bg[find(bg, "ib_bug_issues_open") as usize]) == "MISSING", "ib_bug_issues_open with a gh that fails is not MISSING", fails)
+    // fixtures never satisfy a live stage marker: a repository holding only the green fixture, at the path this repository
+    // keeps it, has all four stages open
+    let fx_dir = green_dir + "-fixture-only"
+    let _ = sh("rm -rf " + quote(fx_dir) + " && mkdir -p " + quote(fx_dir + "/" + FIXTURES) + " && cp -R " + quote(FIXTURES + "/green") + " " + quote(fx_dir + "/" + FIXTURES + "/green"))
+    let _ = sh_in(fx_dir, "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m x")
+    let fx = collect(fixture_ctx(fx_dir, t, ""))
+    let fr = fx[find(fx, "ib_resume_stages_open") as usize]
+    fails = expect(fr.state == "ok" && fr.value == 4.0, "ib_resume_stages_open counts fixture files as merged stages: ${fmt(fr.value)} open (${fr.note})", fails)
+    let _ = sh("rm -rf " + quote(fx_dir))
     // each resume-stage artifact counts on its own: removing one from the green fixture opens exactly that stage
     let one_dir = green_dir + "-one"
-    for (stage_name, artifact) in [("C0", "bench/interp/probes/stage1-ir.tsv"), ("C1", "src/interpreter/resume.rs"), ("C2", "tests/engine_parity/step_inline_place_poison.wj"), ("C3", "tests/interp_mutants/mutants.txt")] {
+    for (stage_name, artifact) in [("C0", "bench/interp/probes/stage1-ir.tsv"), ("C1", "src/interpreter/resume.rs"), ("C2", "tests/engine_parity/step_inline_place_poison.wj"), ("C3", "src/interpreter/resolved/jit/inline_step.rs")] {
         let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
         let _ = sh_in(one_dir, "git rm -q " + quote(artifact) + " && git -c user.name=t -c user.email=t@t commit -q -m drop")
         let one = collect(fixture_ctx(one_dir, t, ""))
@@ -1310,6 +1472,12 @@ fn selftest(base_now: int, scratch: string) -> bool {
     let st = collect(fixture_ctx(one_dir, t, ""))
     let sx = st[find(st, "ib_node_rows_lost") as usize]
     fails = expect(sx.state == "ok" && sx.value == 1.0, "ib_node_rows_lost with only a start-up loss gave ${fmt(sx.value)} (${sx.note})", fails)
+    // heuristics at 0 (roadmap M3): one allow-listed site is already RED
+    let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
+    let _ = fs.write(one_dir + "/docs/heuristic-allowlist.toml", "[name_matches]\n\"src/a.rs\" = 1\n")
+    let hs = collect(fixture_ctx(one_dir, t, ""))
+    let hx = hs[find(hs, "heuristic_surface") as usize]
+    fails = expect(status(hx) == "RED", "heuristic_surface with one allow-listed site gave ${status(hx)} (${hx.note})", fails)
     let _ = sh("rm -rf " + quote(one_dir))
     fails = expect(status(bt[find(bt, "ib_correctness_bugs") as usize]) == "MISSING", "ib_correctness_bugs with a tracker that prints no JSON array is not MISSING", fails)
     // results-file schema: every fixture file follows the contract; a malformed one is reported
@@ -1422,7 +1590,7 @@ fn main() {
     }
     let siblings = discover_siblings(root)
     let eco = resolve_ecosystem(root, env.get_or("WJ_ECOSYSTEM", ""))
-    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", "") }
+    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", ""), gh: env.get_or("WJ_GH", "gh"), bug_repo: env.get_or("WJ_BUG_REPO", "") }
     let ms = collect(c)
     let head = head_of(c)
     if has(args, "--check") {
@@ -1435,13 +1603,15 @@ fn main() {
                 Ok(d) => {
                     let stored = from_json(d)
                     let run = region(page, BEGIN_RUN, END_RUN)
-                    let want = "\n" + run_md(stored, Ctx { root: root, results: c.results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: c.max_age, eco: "", siblings: Vec::new(), tasks: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
+                    let want = "\n" + run_md(stored, Ctx { root: root, results: c.results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: c.max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
                     problems = expect(run.is_some() && run.unwrap_or("") == want, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
-                    // rows computed from the checkout alone (no results file, tracker or age) must still have the status the page shows
+                    // rows computed from the checkout alone (no results file, tracker or age) must still have the value and
+                    // status the page shows: 4 -> 3 open stages is a stale page even though both are RED
                     for id in STATIC_BETA {
                         let live = ms[find(ms, id) as usize]
                         let old = stored[find(stored, id) as usize]
-                        problems = expect(status(live) == status(old), "${PAGE} is stale: ${id} is ${status(live)} at this head, the page says ${status(old)} (run --write)", problems)
+                        let same = status(live) == status(old) && live.state == old.state && (live.state != "ok" || live.value == old.value)
+                        problems = expect(same, "${PAGE} is stale: ${id} is ${status(live)} ${fmt(live.value)} at this head, the page says ${status(old)} ${fmt(old.value)} (run --write)", problems)
                     }
                 }
                 Err(_) => problems.push("${JSON_OUT} is not valid JSON"),
