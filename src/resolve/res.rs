@@ -82,7 +82,8 @@ pub struct AmbiguousMethod {
     pub ty: String,
     /// The providing traits' paths.
     pub traits: Vec<String>,
-    pub location: Option<Location>,
+    /// The call node; its true span comes from the parser's span log, not from a legacy AST location.
+    pub key: ExprKey,
 }
 
 /// A function named as a value (`apply(load, 1)`, `let f = load`): a potential call through a

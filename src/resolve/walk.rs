@@ -141,15 +141,11 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
         let visible: Vec<DefId> = providers.into_iter().filter(|t| self.trait_in_scope(*t)).collect();
         if visible.len() > 1 {
-            let location = match call {
-                Expression::MethodCall { location, .. } => location.clone(),
-                _ => None,
-            };
             self.ambiguous.push(AmbiguousMethod {
                 method: method.to_string(),
                 ty: self.c.defs.get(ty).name.clone(),
                 traits: visible.iter().map(|t| self.c.defs.get(*t).path.clone()).collect(),
-                location,
+                key: ExprKey(call as *const Expression<'_> as usize),
             });
         }
     }

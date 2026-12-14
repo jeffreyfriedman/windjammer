@@ -398,8 +398,10 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
     for a in &r.ambiguous_methods {
         let names: Vec<String> = a.traits.iter().map(|t| format!("`{t}`")).collect();
         let mut d = Diagnostic::error("WJ0213", format!("multiple applicable items in scope (E0034): `{}::{}` is provided by the traits {}", a.ty, a.method, names.join(" and ")));
-        if let Some(sp) = span_for(&a.location, &a.method) {
-            d = d.at(sp.with_label("more than one trait provides this method"));
+        let found = parsed.iter().find_map(|p| p.parser.span_snapshot().expr_at(a.key.0).map(|ns| (p, ns)));
+        if let Some((p, ns)) = found {
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            d = d.at(ix.span(ns.byte_start, ns.byte_end).with_label("more than one trait provides this method"));
         }
         out.push(d.with_help(format!("call the trait you mean: `Trait::{}(x)`", a.method)));
     }
