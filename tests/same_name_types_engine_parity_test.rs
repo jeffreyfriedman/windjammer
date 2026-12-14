@@ -109,7 +109,7 @@ const SOCKET_OPEN: &str = "    fn open(self) -> bool {\n        self.opens += 1\
 #[test]
 fn check_reports_a_missing_item_of_the_same_named_trait_the_impl_names() {
     let (out, ok) = checked("traits", Some(("src/ports/port.wj", SOCKET_OPEN, "")));
-    assert!(!ok && out.contains("WJ0018") && out.contains("missing: open"), "want WJ0018 missing: open:\n{out}");
+    assert!(!ok && out.contains("WJ0018") && out.contains("missing: `open`"), "want WJ0018 missing: `open`:\n{out}");
 }
 
 /// The unedited fixture implements both `Port` traits completely: no WJ0018 for either one.
@@ -124,5 +124,5 @@ fn check_accepts_complete_impls_of_two_same_named_traits() {
 #[test]
 fn check_reports_a_missing_item_of_a_trait_implemented_through_a_renamed_import() {
     let (out, ok) = checked("renamed_trait", Some(("src/main.wj", "    fn show(self) -> int {\n        self.x\n    }\n", "")));
-    assert!(!ok && out.contains("WJ0018") && out.contains("missing: show"), "want WJ0018 missing: show:\n{out}");
+    assert!(!ok && out.contains("WJ0018") && out.contains("missing: `show`"), "want WJ0018 missing: `show`:\n{out}");
 }
