@@ -329,6 +329,8 @@ pub struct Interpreter {
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
     pub(crate) project_loading: bool,
+    /// `impl` blocks met while `project_loading`, registered once the program's `use` items are bound.
+    pub(crate) deferred_impls: Vec<(usize, &'static crate::parser::ImplBlock<'static>)>,
     /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
     /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
     pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
@@ -458,6 +460,7 @@ impl Interpreter {
             root_crate: None,
             body_use_modules: HashMap::new(),
             project_loading: false,
+            deferred_impls: Vec::new(),
             unbridged_externs: None,
             host: None,
             crate_host: None,
