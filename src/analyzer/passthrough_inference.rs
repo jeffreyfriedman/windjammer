@@ -25,10 +25,6 @@ impl<'ast> Analyzer<'ast> {
             )
     }
 
-    pub(crate) fn is_text_element_vec_param_type(t: &Type) -> bool {
-        matches!(t, Type::Vec(inner) if Self::is_windjammer_text_param_type(inner))
-    }
-
     /// Resolve struct field map using module-qualified keys (`dialogue::tree::DialogueNodeTree`).
     pub(crate) fn lookup_struct_fields_for_type(
         &self,
@@ -44,14 +40,7 @@ impl<'ast> Analyzer<'ast> {
 
     /// Structural type name used as `SignatureRegistry` keys (`Inventory`, `Merchant`, …).
     pub(crate) fn type_to_struct_base(ty: &Type) -> Option<String> {
-        match ty {
-            Type::Custom(name) => Some(Self::strip_type_generics(name)),
-            Type::Parameterized(base, _) => Some(Self::strip_type_generics(base)),
-            Type::Reference(inner) | Type::MutableReference(inner) => {
-                Self::type_to_struct_base(inner)
-            }
-            _ => None,
-        }
+        crate::type_classification::type_to_registry_base(ty)
     }
 
     /// Resolve the static type backing a method-call receiver (`self`, param, `self.field`, …).
@@ -85,9 +74,15 @@ impl<'ast> Analyzer<'ast> {
                 method,
                 ..
             } => {
-                // clone(), to_owned(), etc. preserve the receiver type.
-                if super::stdlib_method_traits::is_type_preserving(method) {
-                    return self.infer_receiver_type_base(inner, func);
+                // Type-preserving methods (registry return `Self`) keep the receiver type.
+                let recv = self.infer_receiver_type_base(inner, func);
+                let registry = SignatureRegistry::stdlib();
+                if super::stdlib_method_traits::method_is_type_preserving_qualified(
+                    method,
+                    recv.as_deref(),
+                    registry,
+                ) {
+                    return recv.or_else(|| self.infer_receiver_type_base(inner, func));
                 }
                 None
             }
@@ -175,6 +170,17 @@ impl<'ast> Analyzer<'ast> {
                 operand,
                 ..
             } => self.static_value_type_of_self_rooted_expr(_program, impl_type_base, operand),
+            Expression::Index { object, .. } => {
+                let base =
+                    self.static_value_type_of_self_rooted_expr(_program, impl_type_base, object)?;
+                match &base {
+                    Type::Vec(inner) | Type::Array(inner, _) => Some((**inner).clone()),
+                    Type::Parameterized(name, params) if name == "Vec" && !params.is_empty() => {
+                        Some(params[0].clone())
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -193,6 +199,24 @@ impl<'ast> Analyzer<'ast> {
         self.infer_receiver_type_base(object, func)
             .map(|base| format!("{}::{}", base, method))
             .unwrap_or_else(|| method.to_string())
+    }
+
+    /// Registry key for a MethodCall callee: typed receiver → `Type::method`, otherwise
+    /// module/path free call → `strings::len` / `std::strings::len`.
+    pub(crate) fn module_or_type_qualified_callee_key(
+        &self,
+        object: &Expression,
+        method: &str,
+        func: &FunctionDecl<'ast>,
+    ) -> String {
+        if let Some(base) = self.infer_receiver_type_base(object, func) {
+            return format!("{}::{}", base, method);
+        }
+        // Untyped path receiver: `strings.len` / `crate::util.helper` → qualified free fn.
+        if let Some(prefix) = self.extract_function_name(object) {
+            return format!("{}::{}", prefix, method);
+        }
+        method.to_string()
     }
 
     /// MULTI-PASS: Infer ownership from pass-through calls using signature registry
@@ -224,8 +248,11 @@ impl<'ast> Analyzer<'ast> {
         let mut passthrough_calls: Vec<(String, usize, bool, bool)> = Vec::new();
         self.collect_passthrough_calls(param_name, body, func, &mut passthrough_calls);
 
-        if std::env::var("WJ_DEBUG_PASSTHROUGH").is_ok() {
-            eprintln!("[PASSTHROUGH] fn={} param={} calls={:?}", current_func_name, param_name, passthrough_calls);
+        if crate::debug_env::enabled("WJ_DEBUG_PASSTHROUGH") {
+            eprintln!(
+                "[PASSTHROUGH] fn={} param={} calls={:?}",
+                current_func_name, param_name, passthrough_calls
+            );
         }
 
         // Skip recursive calls to the current function to break circular ownership inference.
@@ -241,8 +268,20 @@ impl<'ast> Analyzer<'ast> {
         }
 
         let mut inferred_mode: Option<OwnershipMode> = None;
-
+        let std_collection_param = matches!(
+            Self::param_receiver_type_name(param_type),
+            Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque")
+        );
         for (func_name, arg_position, _is_field, is_bare_fn_call) in &passthrough_calls {
+            // Iterator adapters called on a std collection borrow it (codegen inserts `.iter()`); the
+            // by-value `self` of `Iterator::sum` says nothing about the collection itself.
+            if std_collection_param
+                && !is_bare_fn_call
+                && super::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS
+                    .contains(&func_name.rsplit("::").next().unwrap_or(func_name.as_str()))
+            {
+                continue;
+            }
             // Method names (`get`, `clear`, …) collide across thousands of engine metadata
             // entries — require type-qualified keys (`HashMap::get`) for method passthrough.
             // But bare function calls like `set_if(grid)` use unqualified names that are
@@ -252,20 +291,19 @@ impl<'ast> Analyzer<'ast> {
             if !func_name.contains("::") && !is_bare_fn_call {
                 let suffix_pattern = format!("::{}", func_name);
                 let suffix_matches: Vec<_> = registry
-                    .all_signatures()
-                    .filter(|(k, _)| k.ends_with(&suffix_pattern))
+                    .signatures_matching_suffix(&suffix_pattern)
                     .collect();
                 if suffix_matches.len() != 1 {
                     continue;
                 }
             }
-            // Look up the callee signature with multiple fallback strategies:
+            // Look up the callee signature (a bare call to an imported name: that free function), then:
             // 1. Exact name (e.g., "place_marker" or "StationBuilder::place_marker")
             // 2. Suffix match (e.g., find "Type::method" from "method")
             // 3. Simple name from qualified (e.g., "place_marker" from "station_builder::place_marker")
             //    This handles cross-crate calls where metadata stores the simple name
             //    but the call site uses the module-qualified name.
-            let sig = match registry.lookup_method(func_name) {
+            let sig = match is_bare_fn_call.then(|| self.imported_free_function(registry, func_name)).flatten().or_else(|| registry.lookup_method(func_name)) {
                 Some(s) => s,
                 None => {
                     if let Some(s) = registry.get_signature(func_name) {
@@ -275,15 +313,8 @@ impl<'ast> Analyzer<'ast> {
                             match registry.get_signature(simple) {
                                 Some(s) => s,
                                 None => {
-                                    if std::env::var("WJ_DEBUG_PASSTHROUGH").is_ok() {
-                                        let matching: Vec<_> = registry.all_signatures()
-                                            .filter(|(k, _)| k.contains("clear") || k.contains("place") || k.contains("Cache"))
-                                            .map(|(k, _)| k.clone())
-                                            .collect();
-                                        eprintln!("[PASSTHROUGH] fn={} callee={} NOT FOUND in registry (tried simple={}). Related keys: {:?}", current_func_name, func_name, simple, matching);
-                                    }
                                     continue;
-                                },
+                                }
                             }
                         } else {
                             continue;
@@ -293,9 +324,13 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
             };
-            if std::env::var("WJ_DEBUG_PASSTHROUGH").is_ok() {
-                eprintln!("[PASSTHROUGH] fn={} callee={} found sig ownership={:?} has_self={}", current_func_name, func_name, sig.param_ownership, sig.has_self_receiver);
+            if crate::debug_env::enabled("WJ_DEBUG_PASSTHROUGH") {
+                eprintln!(
+                    "[PASSTHROUGH] fn={} callee={} found sig ownership={:?} has_self={}",
+                    current_func_name, func_name, sig.param_ownership, sig.has_self_receiver
+                );
             }
+            if *is_bare_fn_call && sig.has_self_receiver { continue } // a bare call names a free fn, not a method homonym
             let adjusted_position = if sig.has_self_receiver {
                 *arg_position + 1
             } else {
@@ -316,7 +351,27 @@ impl<'ast> Analyzer<'ast> {
             let ownership = if sig.is_extern && Self::is_windjammer_text_param_type(param_type) {
                 OwnershipMode::Borrowed
             } else if let Some(&own) = sig.param_ownership.get(adjusted_position) {
-                own
+                // WJ `std/*.wj` stubs declare `string` Owned while runtime Rust is AsRef/&str.
+                // Merge can leave registry Owned; call sites already pass `&arg`. Do not
+                // inherit Owned into the caller (wipes Phase-2 `&str` demotion — demoted_str).
+                if matches!(own, OwnershipMode::Owned)
+                    && Self::is_windjammer_text_param_type(param_type)
+                    && crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(
+                        func_name,
+                    )
+                    && sig.param_types.get(adjusted_position).is_some_and(|ty| {
+                        Self::is_windjammer_text_param_type(ty)
+                            || matches!(
+                                ty,
+                                Type::Reference(inner)
+                                    if Self::is_windjammer_text_param_type(inner)
+                            )
+                    })
+                {
+                    OwnershipMode::Borrowed
+                } else {
+                    own
+                }
             } else {
                 continue;
             };
@@ -361,18 +416,17 @@ impl<'ast> Analyzer<'ast> {
         let mut max_mode: Option<OwnershipMode> = None;
 
         for method_name in &method_calls {
+            // Iterator adapters on a std collection borrow it (see `ITERATOR_ONLY_ADAPTERS`).
+            if matches!(type_base.as_deref(), Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque"))
+                && super::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS.contains(&method_name.as_str())
+            {
+                continue;
+            }
             // PRIORITY: Type-qualified lookup (e.g. MannequinCache::clear)
             // prevents collision with Vec::clear, HashMap::clear, etc.
-            let sig = type_base
-                .as_ref()
-                .and_then(|base| registry.get_signature(&format!("{}::{}", base, method_name)))
-                .or_else(|| {
-                    if !registry.has_collision(method_name) {
-                        registry.get_signature(method_name)
-                    } else {
-                        None
-                    }
-                });
+            // A bound-typed parameter's method is the trait's, never a same-named method of another trait.
+            let declared = param_type.and_then(|ty| self.bound_method_signature(ty, method_name, registry));
+            let sig = declared.or_else(|| super::stdlib_method_traits::lookup_callable_signature(method_name, type_base.as_deref(), registry));
             if let Some(sig) = sig {
                 if let Some(&self_ownership) = sig.param_ownership.first() {
                     max_mode = Some(match max_mode {
@@ -475,7 +529,9 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
             }
-            Statement::Loop { body: loop_body, .. } => {
+            Statement::Loop {
+                body: loop_body, ..
+            } => {
                 for stmt in loop_body {
                     self.collect_method_calls_from_stmt(param_name, stmt, results);
                 }
@@ -679,7 +735,12 @@ impl<'ast> Analyzer<'ast> {
                     if matches!(&**inner, Expression::Identifier { name, .. } if name == "self"));
                 for (i, (_, arg)) in arguments.iter().enumerate() {
                     if self.expr_is_identifier(arg, param_name) {
-                        let method_key = self.qualified_method_registry_key(object, method, func);
+                        // `strings.len(x)` / `std::strings.trim(x)` parse as MethodCall on a
+                        // module path, not a typed receiver. Key as `strings::len` (not bare
+                        // `len`) so AsRef runtime formals resolve — bare `len` collided with
+                        // Owned homonyms and forced Owned (demoted_str / parse_body).
+                        let method_key =
+                            self.module_or_type_qualified_callee_key(object, method, func);
                         results.push((method_key, i, is_self_field_call, false));
                     }
                 }
@@ -698,6 +759,9 @@ impl<'ast> Analyzer<'ast> {
             }
             Expression::Unary { operand, .. } => {
                 self.collect_passthrough_from_expr(param_name, operand, func, results);
+            }
+            Expression::Cast { expr, .. } => {
+                self.collect_passthrough_from_expr(param_name, expr, func, results);
             }
             Expression::Binary { left, right, .. } => {
                 self.collect_passthrough_from_expr(param_name, left, func, results);
@@ -757,6 +821,77 @@ impl<'ast> Analyzer<'ast> {
         matches!(expr, Expression::Identifier { name: id, .. } if id == name)
     }
 
+    /// True when `expr` moves `param.field` as a value (return/let/call arg).
+    pub(super) fn expr_is_field_move_from_param(param_name: &str, expr: &Expression) -> bool {
+        Self::expr_has_field_move_from_param(param_name, expr, true)
+    }
+
+    fn expr_has_field_move_from_param(
+        param_name: &str,
+        expr: &Expression,
+        value_position: bool,
+    ) -> bool {
+        match expr {
+            Expression::FieldAccess { object, .. } => {
+                if value_position {
+                    matches!(**object, Expression::Identifier { ref name, .. } if name == param_name)
+                        || Self::expr_has_field_move_from_param(param_name, object, true)
+                } else {
+                    false
+                }
+            }
+            Expression::Index { object, index, .. } => {
+                Self::expr_has_field_move_from_param(param_name, object, false)
+                    || Self::expr_has_field_move_from_param(param_name, index, true)
+            }
+            Expression::Call { arguments, .. } => arguments
+                .iter()
+                .any(|(_, arg)| Self::expr_has_field_move_from_param(param_name, arg, true)),
+            Expression::MethodCall {
+                object, arguments, ..
+            } => {
+                Self::expr_has_field_move_from_param(param_name, object, false)
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| Self::expr_has_field_move_from_param(param_name, arg, true))
+            }
+            Expression::StructLiteral { fields, .. } => fields
+                .iter()
+                .any(|(_, v)| Self::expr_has_field_move_from_param(param_name, v, true)),
+            Expression::Tuple { elements, .. } | Expression::Array { elements, .. } => elements
+                .iter()
+                .any(|e| Self::expr_has_field_move_from_param(param_name, e, true)),
+            Expression::Binary { left, right, .. } => {
+                Self::expr_has_field_move_from_param(param_name, left, false)
+                    || Self::expr_has_field_move_from_param(param_name, right, false)
+            }
+            Expression::Unary { operand, .. } => {
+                Self::expr_has_field_move_from_param(param_name, operand, false)
+            }
+            Expression::TryOp { expr: operand, .. }
+            | Expression::Await { expr: operand, .. }
+            | Expression::Cast { expr: operand, .. }
+            | Expression::AsyncCall { expr: operand, .. }
+            | Expression::SpawnCall { expr: operand, .. }
+            | Expression::Scope { body: operand, .. } => {
+                Self::expr_has_field_move_from_param(param_name, operand, true)
+            }
+            Expression::Select { arms, .. } => arms.iter().any(|a| a.source.is_some_and(|s| Self::expr_has_field_move_from_param(param_name, s, false)) || Self::expr_has_field_move_from_param(param_name, a.body, true)),
+            _ => false,
+        }
+    }
+
+    /// True when `expr` is `param.field`, `param[i]`, or a nested chain rooted at `param`.
+    pub(super) fn expr_is_field_or_index_rooted_at_param(param_name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
+                matches!(**object, Expression::Identifier { ref name, .. } if name == param_name)
+                    || Self::expr_is_field_or_index_rooted_at_param(param_name, object)
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn extract_function_name(&self, expr: &Expression) -> Option<String> {
         match expr {
             Expression::Identifier { name, .. } => Some(name.clone()),
@@ -784,7 +919,7 @@ impl<'ast> Analyzer<'ast> {
             return false;
         }
         let mut other_uses = false;
-        self.collect_non_lookup_param_uses(param_name, body, &mut other_uses);
+        self.collect_non_lookup_param_uses(param_name, body, func, &mut other_uses);
         !other_uses
     }
 
@@ -798,12 +933,581 @@ impl<'ast> Analyzer<'ast> {
         let mut any_use = false;
         let mut bad_use = false;
         for stmt in body {
-            self.check_field_only_param_use_stmt(param_name, stmt, false, &mut any_use, &mut bad_use);
+            self.check_field_only_param_use_stmt(
+                param_name,
+                stmt,
+                false,
+                &mut any_use,
+                &mut bad_use,
+            );
             if bad_use {
                 return false;
             }
         }
         any_use && !bad_use
+    }
+
+    /// True when a `let` binding moves a field/index off `param` (`let bytes = key.bytes`).
+    pub(crate) fn param_has_field_or_index_move_binding(
+        &self,
+        param_name: &str,
+        body: &[&'ast Statement<'ast>],
+    ) -> bool {
+        body.iter()
+            .any(|stmt| self.stmt_has_field_or_index_move_binding(param_name, stmt))
+    }
+
+
+    /// True when a non-Copy `param.field` is passed as a call/method argument
+    // (`return_f64(buf.scores)`). That is a partial move — keep the param Owned.
+    pub(crate) fn param_projects_non_copy_field_into_call_arg(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        body: &[&'ast Statement<'ast>],
+    ) -> bool {
+        body.iter().any(|stmt| {
+            self.stmt_projects_non_copy_field_into_call_arg(param_name, param_type, stmt)
+        })
+    }
+
+    /// P3.570: every `param.field` projection into a call targets a Borrowed/MutBorrowed
+    /// formal (`lookup_note(&notes, id)`), so the parent param need not stay Owned.
+    pub(crate) fn param_field_projections_only_into_borrowed_formals(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        body: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+    ) -> bool {
+        let mut saw_projection = false;
+        let mut all_borrowed = true;
+        self.collect_param_field_projection_formal_modes(
+            param_name,
+            param_type,
+            body,
+            registry,
+            &mut saw_projection,
+            &mut all_borrowed,
+        );
+        saw_projection && all_borrowed
+    }
+
+    fn collect_param_field_projection_formal_modes(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        body: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+        saw_projection: &mut bool,
+        all_borrowed: &mut bool,
+    ) {
+        for stmt in body {
+            self.stmt_collect_param_field_projection_formal_modes(
+                param_name,
+                param_type,
+                stmt,
+                registry,
+                saw_projection,
+                all_borrowed,
+            );
+        }
+    }
+
+    fn stmt_collect_param_field_projection_formal_modes(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        stmt: &Statement,
+        registry: &SignatureRegistry,
+        saw_projection: &mut bool,
+        all_borrowed: &mut bool,
+    ) {
+        match stmt {
+            Statement::Let { value, .. }
+            | Statement::Assignment { value, .. }
+            | Statement::Expression { expr: value, .. }
+            | Statement::Return {
+                value: Some(value), ..
+            } => self.expr_collect_param_field_projection_formal_modes(
+                param_name,
+                param_type,
+                value,
+                registry,
+                saw_projection,
+                all_borrowed,
+            ),
+            Statement::If {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    condition,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+                for s in then_block {
+                    self.stmt_collect_param_field_projection_formal_modes(
+                        param_name,
+                        param_type,
+                        s,
+                        registry,
+                        saw_projection,
+                        all_borrowed,
+                    );
+                }
+                if let Some(b) = else_block {
+                    for s in b {
+                        self.stmt_collect_param_field_projection_formal_modes(
+                            param_name,
+                            param_type,
+                            s,
+                            registry,
+                            saw_projection,
+                            all_borrowed,
+                        );
+                    }
+                }
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    condition,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+                for s in body {
+                    self.stmt_collect_param_field_projection_formal_modes(
+                        param_name,
+                        param_type,
+                        s,
+                        registry,
+                        saw_projection,
+                        all_borrowed,
+                    );
+                }
+            }
+            Statement::For { iterable, body, .. } => {
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    iterable,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+                for s in body {
+                    self.stmt_collect_param_field_projection_formal_modes(
+                        param_name,
+                        param_type,
+                        s,
+                        registry,
+                        saw_projection,
+                        all_borrowed,
+                    );
+                }
+            }
+            Statement::Match { value, arms, .. } => {
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    value,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+                for arm in arms {
+                    if let Some(g) = arm.guard {
+                        self.expr_collect_param_field_projection_formal_modes(
+                            param_name,
+                            param_type,
+                            g,
+                            registry,
+                            saw_projection,
+                            all_borrowed,
+                        );
+                    }
+                    self.expr_collect_param_field_projection_formal_modes(
+                        param_name,
+                        param_type,
+                        arm.body,
+                        registry,
+                        saw_projection,
+                        all_borrowed,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn expr_collect_param_field_projection_formal_modes(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        expr: &Expression,
+        registry: &SignatureRegistry,
+        saw_projection: &mut bool,
+        all_borrowed: &mut bool,
+    ) {
+        match expr {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
+                for (i, (_, arg)) in arguments.iter().enumerate() {
+                    if self
+                        .expr_is_non_copy_field_projection_from_param(param_name, param_type, arg)
+                    {
+                        *saw_projection = true;
+                        if !self.call_expr_formal_borrows(function, i, registry) {
+                            *all_borrowed = false;
+                        }
+                    }
+                    self.expr_collect_param_field_projection_formal_modes(
+                        param_name,
+                        param_type,
+                        arg,
+                        registry,
+                        saw_projection,
+                        all_borrowed,
+                    );
+                }
+            }
+            Expression::MethodCall {
+                method, arguments, ..
+            } => {
+                for (i, (_, arg)) in arguments.iter().enumerate() {
+                    if self
+                        .expr_is_non_copy_field_projection_from_param(param_name, param_type, arg)
+                    {
+                        *saw_projection = true;
+                        let borrowed = registry
+                            .lookup_method(method)
+                            .or_else(|| registry.get_signature(method))
+                            .and_then(|sig| {
+                                let idx = sig.arg_param_index(i);
+                                sig.param_ownership.get(idx).copied()
+                            })
+                            .is_some_and(|m| {
+                                matches!(m, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
+                            });
+                        if !borrowed {
+                            *all_borrowed = false;
+                        }
+                    }
+                    self.expr_collect_param_field_projection_formal_modes(
+                        param_name,
+                        param_type,
+                        arg,
+                        registry,
+                        saw_projection,
+                        all_borrowed,
+                    );
+                }
+            }
+            Expression::FieldAccess { object, .. }
+            | Expression::Index { object, .. }
+            | Expression::Unary {
+                operand: object, ..
+            }
+            | Expression::TryOp { expr: object, .. } => {
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    object,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    left,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+                self.expr_collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    right,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+            }
+            Expression::Block { statements, .. } => {
+                self.collect_param_field_projection_formal_modes(
+                    param_name,
+                    param_type,
+                    statements,
+                    registry,
+                    saw_projection,
+                    all_borrowed,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn call_expr_formal_borrows(
+        &self,
+        function: &Expression,
+        arg_index: usize,
+        registry: &SignatureRegistry,
+    ) -> bool {
+        let name = match function {
+            Expression::Identifier { name, .. } => name.as_str(),
+            Expression::FieldAccess { object, field, .. } => {
+                if let Expression::Identifier { name: obj, .. } = &**object {
+                    let key = format!("{obj}::{field}");
+                    if let Some(sig) = registry
+                        .get_signature(&key)
+                        .or_else(|| registry.lookup_method(field))
+                    {
+                        let idx = sig.arg_param_index(arg_index);
+                        return sig.param_ownership.get(idx).is_some_and(|m| {
+                            matches!(m, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
+                        });
+                    }
+                }
+                field.as_str()
+            }
+            _ => return false,
+        };
+        registry
+            .get_signature(name)
+            .or_else(|| registry.lookup_method(name))
+            .and_then(|sig| {
+                let idx = sig.arg_param_index(arg_index);
+                sig.param_ownership.get(idx).copied()
+            })
+            .is_some_and(|m| matches!(m, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed))
+    }
+
+    fn stmt_projects_non_copy_field_into_call_arg(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        stmt: &Statement,
+    ) -> bool {
+        match stmt {
+            Statement::Let { value, .. }
+            | Statement::Assignment { value, .. }
+            | Statement::Expression { expr: value, .. }
+            | Statement::Return {
+                value: Some(value), ..
+            } => self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, value),
+            Statement::If {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, condition)
+                    || then_block.iter().any(|s| {
+                        self.stmt_projects_non_copy_field_into_call_arg(param_name, param_type, s)
+                    })
+                    || else_block.as_ref().is_some_and(|b| {
+                        b.iter().any(|s| {
+                            self.stmt_projects_non_copy_field_into_call_arg(
+                                param_name, param_type, s,
+                            )
+                        })
+                    })
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, condition)
+                    || body.iter().any(|s| {
+                        self.stmt_projects_non_copy_field_into_call_arg(param_name, param_type, s)
+                    })
+            }
+            Statement::For { iterable, body, .. } => {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, iterable)
+                    || body.iter().any(|s| {
+                        self.stmt_projects_non_copy_field_into_call_arg(param_name, param_type, s)
+                    })
+            }
+            Statement::Match { value, arms, .. } => {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, value)
+                    || arms.iter().any(|arm| {
+                        arm.guard.is_some_and(|g| {
+                            self.expr_projects_non_copy_field_into_call_arg(
+                                param_name, param_type, g,
+                            )
+                        }) || self.expr_projects_non_copy_field_into_call_arg(
+                            param_name, param_type, arm.body,
+                        )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_projects_non_copy_field_into_call_arg(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        expr: &Expression,
+    ) -> bool {
+        match expr {
+            Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => {
+                arguments.iter().any(|(_, arg)| {
+                    self.expr_is_non_copy_field_projection_from_param(param_name, param_type, arg)
+                        || self
+                            .expr_projects_non_copy_field_into_call_arg(param_name, param_type, arg)
+                })
+            }
+            Expression::FieldAccess { object, .. }
+            | Expression::Index { object, .. }
+            | Expression::Unary {
+                operand: object, ..
+            }
+            | Expression::TryOp { expr: object, .. } => {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, object)
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, left)
+                    || self
+                        .expr_projects_non_copy_field_into_call_arg(param_name, param_type, right)
+            }
+            Expression::Tuple { elements, .. } => elements.iter().any(|e| {
+                self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, e)
+            }),
+            Expression::StructLiteral { fields, .. } => fields.iter().any(|(_, v)| {
+                self.expr_is_non_copy_field_projection_from_param(param_name, param_type, v)
+                    || self.expr_projects_non_copy_field_into_call_arg(param_name, param_type, v)
+            }),
+            Expression::Block { statements, .. } => statements.iter().any(|s| {
+                self.stmt_projects_non_copy_field_into_call_arg(param_name, param_type, s)
+            }),
+            _ => false,
+        }
+    }
+
+    fn expr_is_non_copy_field_projection_from_param(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        expr: &Expression,
+    ) -> bool {
+        let Expression::FieldAccess { object, field, .. } = expr else {
+            return false;
+        };
+        if !matches!(&**object, Expression::Identifier { name, .. } if name == param_name) {
+            // Nested `param.a.b` — treat as projection if the root is the param and
+            // the final field type is non-Copy.
+            let Some(root) = Self::root_identifier_name(expr) else {
+                return false;
+            };
+            if root != param_name {
+                return false;
+            }
+            return self
+                .resolve_field_chain_type_from_param(param_type, expr)
+                .is_some_and(|ty| !self.is_copy_type(&ty));
+        }
+        let type_name = match param_type {
+            Type::Custom(n) => n.as_str(),
+            Type::Reference(inner) | Type::MutableReference(inner) => match &**inner {
+                Type::Custom(n) => n.as_str(),
+                _ => return !self.is_copy_type(param_type),
+            },
+            _ => return false,
+        };
+        let Some(fields) = self.lookup_struct_fields_for_type(type_name) else {
+            // Unknown struct layout — be conservative: non-Copy custom params projecting
+            // fields into calls keep Owned (safe; shared formals still auto-ref).
+            return !self.is_copy_type(param_type);
+        };
+        fields
+            .get(field.as_str())
+            .is_some_and(|ft| !self.is_copy_type(ft))
+    }
+
+    fn root_identifier_name(expr: &Expression<'_>) -> Option<String> {
+        match expr {
+            Expression::Identifier { name, .. } => Some(name.clone()),
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
+                Self::root_identifier_name(object)
+            }
+            _ => None,
+        }
+    }
+
+    fn resolve_field_chain_type_from_param(
+        &self,
+        param_type: &Type,
+        expr: &Expression,
+    ) -> Option<Type> {
+        match expr {
+            Expression::Identifier { .. } => Some(param_type.clone()),
+            Expression::FieldAccess { object, field, .. } => {
+                let parent_ty = self.resolve_field_chain_type_from_param(param_type, object)?;
+                let type_name = match parent_ty {
+                    Type::Custom(n) => n,
+                    Type::Reference(inner) | Type::MutableReference(inner) => match *inner {
+                        Type::Custom(n) => n,
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                self.lookup_struct_fields_for_type(&type_name)?
+                    .get(field.as_str())
+                    .cloned()
+            }
+            _ => None,
+        }
+    }
+
+    fn stmt_has_field_or_index_move_binding(&self, param_name: &str, stmt: &Statement) -> bool {
+        match stmt {
+            Statement::Let { value, .. } => Self::expr_is_field_move_from_param(param_name, value),
+            // P3.582/583: bare return/expression field moves + call-arg field moves.
+            Statement::Return {
+                value: Some(expr), ..
+            }
+            | Statement::Expression { expr, .. } => {
+                Self::expr_is_field_move_from_param(param_name, expr)
+            }
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                then_block
+                    .iter()
+                    .any(|s| self.stmt_has_field_or_index_move_binding(param_name, s))
+                    || else_block.as_ref().is_some_and(|b| {
+                        b.iter()
+                            .any(|s| self.stmt_has_field_or_index_move_binding(param_name, s))
+                    })
+            }
+            Statement::While { body, .. }
+            | Statement::For { body, .. }
+            | Statement::Loop { body, .. } => body
+                .iter()
+                .any(|s| self.stmt_has_field_or_index_move_binding(param_name, s)),
+            Statement::Match { arms, .. } => arms
+                .iter()
+                .any(|arm| Self::expr_is_field_move_from_param(param_name, arm.body)),
+            _ => false,
+        }
     }
 
     fn check_field_only_param_use_stmt(
@@ -818,8 +1522,22 @@ impl<'ast> Analyzer<'ast> {
             return;
         }
         match stmt {
+            Statement::Let { value: expr, .. } => {
+                // `let x = param.field` moves the field — not readonly projection.
+                if Self::expr_is_field_move_from_param(param_name, expr) {
+                    *any_use = true;
+                    *bad_use = true;
+                    return;
+                }
+                self.check_field_only_param_use_expr(
+                    param_name,
+                    expr,
+                    in_field_chain,
+                    any_use,
+                    bad_use,
+                );
+            }
             Statement::Expression { expr, .. }
-            | Statement::Let { value: expr, .. }
             | Statement::Return {
                 value: Some(expr), ..
             } => {
@@ -845,11 +1563,23 @@ impl<'ast> Analyzer<'ast> {
                     bad_use,
                 );
                 for s in then_block {
-                    self.check_field_only_param_use_stmt(param_name, s, in_field_chain, any_use, bad_use);
+                    self.check_field_only_param_use_stmt(
+                        param_name,
+                        s,
+                        in_field_chain,
+                        any_use,
+                        bad_use,
+                    );
                 }
                 if let Some(else_block) = else_block {
                     for s in else_block {
-                        self.check_field_only_param_use_stmt(param_name, s, in_field_chain, any_use, bad_use);
+                        self.check_field_only_param_use_stmt(
+                            param_name,
+                            s,
+                            in_field_chain,
+                            any_use,
+                            bad_use,
+                        );
                     }
                 }
             }
@@ -873,7 +1603,7 @@ impl<'ast> Analyzer<'ast> {
                     }
                     self.check_field_only_param_use_expr(
                         param_name,
-                        &arm.body,
+                        arm.body,
                         in_field_chain,
                         any_use,
                         bad_use,
@@ -891,7 +1621,13 @@ impl<'ast> Analyzer<'ast> {
                     bad_use,
                 );
                 for s in body {
-                    self.check_field_only_param_use_stmt(param_name, s, in_field_chain, any_use, bad_use);
+                    self.check_field_only_param_use_stmt(
+                        param_name,
+                        s,
+                        in_field_chain,
+                        any_use,
+                        bad_use,
+                    );
                 }
             }
             Statement::For { iterable, body, .. } => {
@@ -903,7 +1639,13 @@ impl<'ast> Analyzer<'ast> {
                     bad_use,
                 );
                 for s in body {
-                    self.check_field_only_param_use_stmt(param_name, s, in_field_chain, any_use, bad_use);
+                    self.check_field_only_param_use_stmt(
+                        param_name,
+                        s,
+                        in_field_chain,
+                        any_use,
+                        bad_use,
+                    );
                 }
             }
             _ => {}
@@ -962,9 +1704,7 @@ impl<'ast> Analyzer<'ast> {
                 }
             }
             Expression::MethodCall {
-                object,
-                arguments,
-                ..
+                object, arguments, ..
             } => {
                 if self.expr_is_identifier(object, param_name) {
                     *any_use = true;
@@ -1031,24 +1771,16 @@ impl<'ast> Analyzer<'ast> {
                     bad_use,
                 );
             }
-            Expression::Binary { left, right, op, .. } => {
+            Expression::Binary {
+                left, right, op, ..
+            } => {
                 // String concat (`+`) of `param.field` consumes projected non-Copy data
                 // (`deps.tag + ":"` → keep owned AppDeps). Numeric ops on Copy fields
                 // (`a.x - b.x`) stay readonly field-chain usage → borrowed Body.
                 use crate::parser::ast::operators::BinaryOp;
                 if matches!(op, BinaryOp::Add) {
-                    self.check_field_only_binary_operand(
-                        param_name,
-                        left,
-                        any_use,
-                        bad_use,
-                    );
-                    self.check_field_only_binary_operand(
-                        param_name,
-                        right,
-                        any_use,
-                        bad_use,
-                    );
+                    self.check_field_only_binary_operand(param_name, left, any_use, bad_use);
+                    self.check_field_only_binary_operand(param_name, right, any_use, bad_use);
                 } else {
                     self.check_field_only_param_use_expr(
                         param_name,
@@ -1123,7 +1855,9 @@ impl<'ast> Analyzer<'ast> {
             Expression::Identifier { name: n, .. } => n == name,
             Expression::FieldAccess { object, .. }
             | Expression::Index { object, .. }
-            | Expression::Unary { operand: object, .. }
+            | Expression::Unary {
+                operand: object, ..
+            }
             | Expression::TryOp { expr: object, .. }
             | Expression::Await { expr: object, .. }
             | Expression::Cast { expr: object, .. } => {
@@ -1210,12 +1944,10 @@ impl<'ast> Analyzer<'ast> {
         func: &FunctionDecl<'ast>,
         results: &mut Vec<()>,
     ) {
-        if let Some((object, _method, arguments)) =
+        if let Some((object, method, arguments)) =
             super::stdlib_method_traits::decompose_collection_key_lookup(expr)
         {
-            if arguments
-                .first()
-                .is_some_and(|(_, arg)| self.expr_is_identifier(arg, param_name))
+            if self.is_validated_collection_key_lookup(object, method, arguments, param_name, func)
             {
                 results.push(());
             }
@@ -1264,21 +1996,37 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    fn is_hashmap_lookup_method(method: &str) -> bool {
-        super::stdlib_method_traits::is_map_key_method(method)
+    fn is_validated_collection_key_lookup(
+        &self,
+        object: &Expression,
+        method: &str,
+        arguments: &[(Option<String>, &Expression)],
+        param_name: &str,
+        func: &FunctionDecl<'ast>,
+    ) -> bool {
+        arguments
+            .first()
+            .is_some_and(|(_, arg)| self.expr_is_identifier(arg, param_name))
+            && super::stdlib_method_traits::is_collection_key_arg_on_receiver(
+                method,
+                0,
+                self.receiver_type_name_from_expr(object, func).as_deref(),
+                SignatureRegistry::stdlib(),
+            )
     }
 
     fn collect_non_lookup_param_uses(
         &self,
         param_name: &str,
         body: &[&'ast Statement<'ast>],
+        func: &FunctionDecl<'ast>,
         found: &mut bool,
     ) {
         if *found {
             return;
         }
         for stmt in body {
-            self.collect_non_lookup_param_uses_stmt(param_name, stmt, found);
+            self.collect_non_lookup_param_uses_stmt(param_name, stmt, func, found);
         }
     }
 
@@ -1286,6 +2034,7 @@ impl<'ast> Analyzer<'ast> {
         &self,
         param_name: &str,
         stmt: &Statement,
+        func: &FunctionDecl<'ast>,
         found: &mut bool,
     ) {
         if *found {
@@ -1297,7 +2046,7 @@ impl<'ast> Analyzer<'ast> {
             | Statement::Return {
                 value: Some(expr), ..
             } => {
-                self.collect_non_lookup_param_uses_expr(param_name, expr, found);
+                self.collect_non_lookup_param_uses_expr(param_name, expr, func, found);
             }
             Statement::If {
                 condition,
@@ -1305,37 +2054,37 @@ impl<'ast> Analyzer<'ast> {
                 else_block,
                 ..
             } => {
-                self.collect_non_lookup_param_uses_expr(param_name, condition, found);
+                self.collect_non_lookup_param_uses_expr(param_name, condition, func, found);
                 for s in then_block {
-                    self.collect_non_lookup_param_uses_stmt(param_name, s, found);
+                    self.collect_non_lookup_param_uses_stmt(param_name, s, func, found);
                 }
                 if let Some(else_block) = else_block {
                     for s in else_block {
-                        self.collect_non_lookup_param_uses_stmt(param_name, s, found);
+                        self.collect_non_lookup_param_uses_stmt(param_name, s, func, found);
                     }
                 }
             }
             Statement::Match { value, arms, .. } => {
-                self.collect_non_lookup_param_uses_expr(param_name, value, found);
+                self.collect_non_lookup_param_uses_expr(param_name, value, func, found);
                 for arm in arms {
                     if let Some(guard) = arm.guard {
-                        self.collect_non_lookup_param_uses_expr(param_name, guard, found);
+                        self.collect_non_lookup_param_uses_expr(param_name, guard, func, found);
                     }
-                    self.collect_non_lookup_param_uses_expr(param_name, arm.body, found);
+                    self.collect_non_lookup_param_uses_expr(param_name, arm.body, func, found);
                 }
             }
             Statement::While {
                 condition, body, ..
             } => {
-                self.collect_non_lookup_param_uses_expr(param_name, condition, found);
+                self.collect_non_lookup_param_uses_expr(param_name, condition, func, found);
                 for s in body {
-                    self.collect_non_lookup_param_uses_stmt(param_name, s, found);
+                    self.collect_non_lookup_param_uses_stmt(param_name, s, func, found);
                 }
             }
             Statement::For { iterable, body, .. } => {
-                self.collect_non_lookup_param_uses_expr(param_name, iterable, found);
+                self.collect_non_lookup_param_uses_expr(param_name, iterable, func, found);
                 for s in body {
-                    self.collect_non_lookup_param_uses_stmt(param_name, s, found);
+                    self.collect_non_lookup_param_uses_stmt(param_name, s, func, found);
                 }
             }
             _ => {}
@@ -1346,6 +2095,7 @@ impl<'ast> Analyzer<'ast> {
         &self,
         param_name: &str,
         expr: &Expression,
+        func: &FunctionDecl<'ast>,
         found: &mut bool,
     ) {
         if *found {
@@ -1356,20 +2106,19 @@ impl<'ast> Analyzer<'ast> {
                 *found = true;
             }
             _ if super::stdlib_method_traits::decompose_collection_key_lookup(expr)
-                .is_some_and(|(_, _method, args)| {
-                    args.first()
-                        .is_some_and(|(_, arg)| self.expr_is_identifier(arg, param_name))
+                .is_some_and(|(object, method, args)| {
+                    self.is_validated_collection_key_lookup(object, method, args, param_name, func)
                 }) =>
             {
                 if let Some((object, _method, arguments)) =
                     super::stdlib_method_traits::decompose_collection_key_lookup(expr)
                 {
-                    self.collect_non_lookup_param_uses_expr(param_name, object, found);
+                    self.collect_non_lookup_param_uses_expr(param_name, object, func, found);
                     for (i, (_, arg)) in arguments.iter().enumerate() {
                         if i == 0 {
                             continue;
                         }
-                        self.collect_non_lookup_param_uses_expr(param_name, arg, found);
+                        self.collect_non_lookup_param_uses_expr(param_name, arg, func, found);
                     }
                 }
             }
@@ -1379,10 +2128,13 @@ impl<'ast> Analyzer<'ast> {
                 arguments,
                 ..
             } => {
-                let is_lookup = Self::is_hashmap_lookup_method(method)
-                    && arguments
-                        .first()
-                        .is_some_and(|(_, arg)| self.expr_is_identifier(arg, param_name));
+                let is_lookup = self.is_validated_collection_key_lookup(
+                    object,
+                    method,
+                    arguments.as_slice(),
+                    param_name,
+                    func,
+                );
                 if !is_lookup {
                     for (_, arg) in arguments {
                         if self.expr_is_identifier(arg, param_name) {
@@ -1391,14 +2143,14 @@ impl<'ast> Analyzer<'ast> {
                         }
                     }
                 }
-                self.collect_non_lookup_param_uses_expr(param_name, object, found);
+                self.collect_non_lookup_param_uses_expr(param_name, object, func, found);
                 for (i, (_, arg)) in arguments.iter().enumerate() {
-                    // HashMap lookup keys are reads — do not count the key argument as a
-                    // separate non-lookup use (fixes `match map.get(id)` false positive).
+                    // Map/set lookup keys are reads — do not count the key argument as a
+                    // separate non-lookup use (fixes `match map.get(id)` / `set.contains(id)`).
                     if is_lookup && i == 0 {
                         continue;
                     }
-                    self.collect_non_lookup_param_uses_expr(param_name, arg, found);
+                    self.collect_non_lookup_param_uses_expr(param_name, arg, func, found);
                 }
             }
             Expression::Call {
@@ -1412,9 +2164,9 @@ impl<'ast> Analyzer<'ast> {
                         return;
                     }
                 }
-                self.collect_non_lookup_param_uses_expr(param_name, function, found);
+                self.collect_non_lookup_param_uses_expr(param_name, function, func, found);
                 for (_, arg) in arguments {
-                    self.collect_non_lookup_param_uses_expr(param_name, arg, found);
+                    self.collect_non_lookup_param_uses_expr(param_name, arg, func, found);
                 }
             }
             Expression::FieldAccess { object, .. }
@@ -1422,15 +2174,15 @@ impl<'ast> Analyzer<'ast> {
                 operand: object, ..
             }
             | Expression::TryOp { expr: object, .. } => {
-                self.collect_non_lookup_param_uses_expr(param_name, object, found);
+                self.collect_non_lookup_param_uses_expr(param_name, object, func, found);
             }
             Expression::Binary { left, right, .. } => {
-                self.collect_non_lookup_param_uses_expr(param_name, left, found);
-                self.collect_non_lookup_param_uses_expr(param_name, right, found);
+                self.collect_non_lookup_param_uses_expr(param_name, left, func, found);
+                self.collect_non_lookup_param_uses_expr(param_name, right, func, found);
             }
             Expression::Block { statements, .. } => {
                 for stmt in statements {
-                    self.collect_non_lookup_param_uses_stmt(param_name, stmt, found);
+                    self.collect_non_lookup_param_uses_stmt(param_name, stmt, func, found);
                 }
             }
             _ => {}

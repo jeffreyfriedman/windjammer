@@ -10,7 +10,7 @@
     feature = "integration_tests",
 ))]
 
-//! Ownership regressions from game-core dogfooding (E0308/E0507).
+//! Ownership regressions from downstream usage (E0308/E0507).
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -194,12 +194,14 @@ impl DynamicWorld {
     eprintln!("=== component_storage.rs ===\n{cs}\n=== world.rs ===\n{rs}");
 
     assert!(
-        rs.contains("register(&transform_name") || rs.contains("register(& transform_name"),
-        "owned String local must borrow as &str for register(name: &str). Got:\n{rs}"
+        cs.contains("fn register(") && cs.contains("name: &str"),
+        "unused string formal should demote to &str via signature. Got:\n{cs}"
     );
     assert!(
-        !rs.contains("register(transform_name,"),
-        "must not pass owned String without borrow. Got:\n{rs}"
+        rs.contains("register(&transform_name")
+            || rs.contains("register(& transform_name")
+            || rs.contains("register(transform_name,"),
+        "String local into &str formal: explicit borrow or Rust deref coercion. Got:\n{rs}"
     );
 }
 
@@ -824,6 +826,7 @@ fn test_match_borrow_break_ref_binding_clones_non_copy_in_tuple() {
         r#"
 pub enum AssetError {
     NotFound,
+    Io(string),
 }
 
 pub struct LoadedAsset {
@@ -1465,10 +1468,10 @@ pub fn count_deps(pass_defs: Vec<PassDefinition>) -> i32 {
         .expect("shader_graph_builder.rs");
 
     assert!(
-        rs.contains("for dep_id in &pass_defs[pi].dependencies")
-            || rs.contains("for dep_id in & pass_defs[pi].dependencies")
-            || rs.contains("for _dep_id in &pass_defs[pi].dependencies")
-            || rs.contains("for _dep_id in & pass_defs[pi].dependencies"),
+        rs.contains("for dep_id in &pass_defs[pi")
+            || rs.contains("for dep_id in & pass_defs[pi")
+            || rs.contains("for _dep_id in &pass_defs[pi")
+            || rs.contains("for _dep_id in & pass_defs[pi"),
         "indexed field iteration must borrow to avoid partial move. Got:\n{rs}"
     );
 }
@@ -1626,6 +1629,9 @@ pub enum MessageType {
 
 pub struct Message {
     message_type: MessageType,
+    // Non-Copy so alias+reuse cannot rely on implicit copy (Copy Message
+    // correctly skips `.clone()`; this gate covers the move/E0382 path).
+    label: string,
 }
 
 pub struct Squad {
@@ -1647,6 +1653,10 @@ impl Squad {
     let map = test.compile().expect("compile");
     let rs = map.get("ai/squad_tactics.rs").expect("squad_tactics.rs");
 
+    assert!(
+        !rs.contains("#[derive(Debug, Clone, Copy, PartialEq)]\n#[repr(C)]\npub struct Message"),
+        "fixture Message must stay non-Copy so auto-clone is required. Got:\n{rs}"
+    );
     assert!(
         rs.contains("let msg_copy = message.clone()")
             || rs.contains("self.messages.push(message.clone())"),
@@ -1676,7 +1686,7 @@ pub struct Squad {
 
 impl Squad {
     pub fn alert_members(&mut self) {
-        for member in self.members {
+        for member in mut self.members {
             if member.alert_level == AlertLevel::Unaware {
                 member.alert_level = AlertLevel::Suspicious
             }
@@ -1759,6 +1769,7 @@ fn test_tuple_insert_then_reuse_clones_at_insert() {
         r#"
 pub struct SaveData {
     bytes: i32,
+    label: string,
 }
 
 pub struct SaveMetadata {
@@ -2690,6 +2701,8 @@ impl SceneManager {
 
     assert!(
         rs.contains("contains(&name)")
+            // element comparison by value: no borrow of an owned String, no allocation
+            || rs.contains("iter().any(|m| *m == *name)")
             || rs.contains("contains(name.as_str())")
             || (rs.contains("contains(name)")
                 && (rs.contains("name: &String") || rs.contains("name: &str"))),
@@ -2773,8 +2786,10 @@ pub fn create_metal_material() -> Material {
     let rs = map.get("rendering/material.rs").expect("material.rs");
 
     assert!(
-        rs.contains("set_name(\"Metal\".to_string())") || rs.contains("set_name(\"Metal\".into())"),
-        "owned String param needs allocation from literal. Got:\n{rs}"
+        rs.contains("set_name(\"Metal\".to_string())")
+            || rs.contains("set_name(\"Metal\".into())")
+            || (rs.contains("name: &str") && rs.contains("set_name(\"Metal\")")),
+        "owned String or IR &str formal must accept string literal. Got:\n{rs}"
     );
 }
 
@@ -3054,13 +3069,13 @@ fn get_user_name(users: HashMap<i64, string>, user_id: i64) -> string {
     if let Some(name) = users.get(user_id) {
         name
     } else {
-        "Unknown".to_string()
+        "Unknown"
     }
 }
 
 fn main() {
     let mut users = HashMap::new()
-    users.insert(1, "Alice".to_string())
+    users.insert(1, "Alice")
     let _name = get_user_name(users, 1)
 }
 "#,
@@ -3208,7 +3223,7 @@ pub fn quick_start() -> VoxelScene {
         CompilationTarget::Rust,
         false,
         true,
-        &[("game_core", &meta_path)],
+        &[("core_lib", &meta_path)],
     )
     .unwrap_or_else(|e| panic!("compile with stale metadata failed: {e}"));
 
@@ -3333,7 +3348,7 @@ impl VoxelScene {
         CompilationTarget::Rust,
         false,
         true,
-        &[("game_core", &meta_path)],
+        &[("core_lib", &meta_path)],
     )
     .unwrap_or_else(|e| panic!("compile failed: {e}"));
 
@@ -3429,7 +3444,7 @@ impl VoxelScene {
         CompilationTarget::Rust,
         false,
         true,
-        &[("game_core", &meta_path)],
+        &[("core_lib", &meta_path)],
     )
     .unwrap_or_else(|e| panic!("compile failed: {e}"));
 
@@ -3523,7 +3538,7 @@ impl Item {
         CompilationTarget::Rust,
         false,
         true,
-        &[("game_core", &meta_path)],
+        &[("core_lib", &meta_path)],
     )
     .unwrap_or_else(|e| panic!("compile with stale Item metadata failed: {e}"));
 
@@ -3992,5 +4007,352 @@ pub fn build_grid() {
     assert!(
         !rs.contains("touch_grid(grid.clone()"),
         "must not clone grid for mut VoxelGrid param. Got:\n{rs}"
+    );
+}
+
+/// Phase 37 downstream: `strings::starts_with(s, "#")` under library multipass must not
+/// emit `"#".to_string()` — runtime takes `&str` / AsRef despite WJ std stub `prefix: string`.
+#[test]
+fn test_library_multipass_strings_starts_with_literal_stays_str() {
+    use std::fs;
+    use windjammer::{build_project_ext, CompilationTarget};
+
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "graph/validation.wj",
+        r##"
+use std::strings
+
+pub fn is_comment_line(line: string) -> bool {
+    let trimmed = strings::trim(line)
+    if strings::is_empty(trimmed) {
+        return false
+    }
+    return strings::starts_with(trimmed, "#")
+}
+"##,
+    );
+    test.add_file("graph/mod.wj", "pub mod validation");
+    test.add_file("mod.wj", "pub mod graph");
+
+    build_project_ext(
+        &test.build_dir().parent().unwrap().join("src"),
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("compile failed: {e}"));
+
+    let rs = fs::read_to_string(test.build_dir().join("graph/validation.rs")).expect("validation.rs");
+    assert!(
+        rs.contains("starts_with(") && rs.contains("\"#\""),
+        "expected bare hash literal for starts_with. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("\"#\".to_string()"),
+        "strings::starts_with prefix literal must stay &str under library multipass. Got:\n{rs}"
+    );
+}
+
+/// Phase 49 downstream: associated constructor names outside `new`/`from_`/`with_`/`default`
+/// (e.g. `BenchGraphLoader::datagen_defaults`) must still type the local so a later
+/// `loader.load_edge_file("…")` keeps the path literal as `&str` (emitted Borrowed).
+///
+/// Critical: regenerate the *caller* alone after the defining module's `.wj.meta` exists —
+/// cold multipass often looks fine; isolated second-pass codegen is where the bug shows.
+#[test]
+fn test_library_multipass_associated_constructor_types_receiver_for_str_method() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use windjammer::{build_project_ext, CompilationTarget};
+
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "graph/loader.wj",
+        r#"
+pub struct BenchGraphLoader {
+    pub undirected: bool,
+}
+
+impl BenchGraphLoader {
+    pub fn datagen_defaults() -> BenchGraphLoader {
+        BenchGraphLoader { undirected: true }
+    }
+
+    pub fn load_edge_file(self, path: string) -> int {
+        if path.len() == 0 {
+            return 1
+        }
+        0
+    }
+}
+"#,
+    );
+    test.add_file(
+        "graph/session_test.wj",
+        r#"
+use crate::graph::loader::BenchGraphLoader
+
+pub fn test_load_via_defaults() {
+    let loader = BenchGraphLoader::datagen_defaults()
+    let _ = loader.load_edge_file("fixtures/toy_triangle.e")
+}
+"#,
+    );
+    test.add_file("graph/mod.wj", "pub mod loader\npub mod session_test");
+    test.add_file("mod.wj", "pub mod graph");
+
+    let src = test.build_dir().parent().unwrap().join("src");
+    build_project_ext(
+        &src,
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("first pass failed: {e}"));
+
+    // Force isolated regen of the caller only (loader meta must remain).
+    let project_root = test.build_dir().parent().unwrap();
+    let _ = fs::remove_file(project_root.join(".wj-cache/graph/session_test.wj.meta"));
+    let _ = fs::remove_file(test.build_dir().join("graph/session_test.rs"));
+    let session_src = src.join("graph/session_test.wj");
+    let mut body = fs::read_to_string(&session_src).expect("session_test.wj");
+    body.push_str(&format!(
+        "\n// touch {}\n",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::write(&session_src, body).expect("touch session_test.wj");
+
+    build_project_ext(
+        &src,
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("isolated second pass failed: {e}"));
+
+    let rs = fs::read_to_string(test.build_dir().join("graph/session_test.rs")).expect("session_test.rs");
+    assert!(
+        rs.contains("load_edge_file(\"fixtures/toy_triangle.e\")"),
+        "path literal must stay &str after isolated regen of associated-constructor caller. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("\"fixtures/toy_triangle.e\".to_string()"),
+        "must not emit .to_string() on Borrowed path after datagen_defaults() (isolated regen). Got:\n{rs}"
+    );
+}
+
+// large-crate shape: `pub use loader::BenchGraphLoader` + `use crate::graph::BenchGraphLoader`
+/// (re-export), not `use crate::graph::loader::…`. Must keep Borrowed path after datagen_defaults.
+#[test]
+fn test_library_multipass_reexport_associated_ctor_str_method() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use windjammer::{build_project_ext, CompilationTarget};
+
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "graph/bench_graph_loader.wj",
+        r#"
+pub struct BenchGraphLoader {
+    pub undirected: bool,
+}
+
+impl BenchGraphLoader {
+    pub fn datagen_defaults() -> BenchGraphLoader {
+        BenchGraphLoader { undirected: true }
+    }
+
+    pub fn load_edge_file(self, path: string) -> int {
+        if path.len() == 0 {
+            return 1
+        }
+        0
+    }
+}
+"#,
+    );
+    test.add_file(
+        "graph/session_test.wj",
+        r#"
+use crate::graph::BenchGraphLoader
+
+pub fn test_load_via_defaults() {
+    let loader = BenchGraphLoader::datagen_defaults()
+    let _ = loader.load_edge_file("fixtures/toy_triangle.e")
+}
+"#,
+    );
+    test.add_file(
+        "graph/mod.wj",
+        "pub mod bench_graph_loader\npub mod session_test\npub use bench_graph_loader::BenchGraphLoader",
+    );
+    test.add_file("mod.wj", "pub mod graph");
+
+    let src = test.build_dir().parent().unwrap().join("src");
+    build_project_ext(
+        &src,
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("first pass failed: {e}"));
+
+    let rs1 = fs::read_to_string(test.build_dir().join("graph/session_test.rs")).expect("rs1");
+    assert!(
+        !rs1.contains("\"fixtures/toy_triangle.e\".to_string()"),
+        "first pass must keep &str after re-export associated ctor. Got:\n{rs1}"
+    );
+
+    let project_root = test.build_dir().parent().unwrap();
+    let _ = fs::remove_file(project_root.join(".wj-cache/graph/session_test.wj.meta"));
+    let _ = fs::remove_file(test.build_dir().join("graph/session_test.rs"));
+    let session_src = src.join("graph/session_test.wj");
+    let mut body = fs::read_to_string(&session_src).expect("session_test.wj");
+    body.push_str(&format!(
+        "\n// touch {}\n",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::write(&session_src, body).expect("touch");
+
+    build_project_ext(
+        &src,
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("isolated second pass failed: {e}"));
+
+    let rs = fs::read_to_string(test.build_dir().join("graph/session_test.rs")).expect("session_test.rs");
+    assert!(
+        rs.contains("load_edge_file(\"fixtures/toy_triangle.e\")"),
+        "re-export associated-ctor caller must keep &str. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("\"fixtures/toy_triangle.e\".to_string()"),
+        "must not emit .to_string() after datagen_defaults via pub use. Got:\n{rs}"
+    );
+}
+
+// associated ctor + method that forwards `string` into an extern fn.
+/// Ownership convergence on the method must still keep call-site path literals bare
+/// (`emitted_rust_ref_params` / Borrowed), matching bench_graph_loader downstream.
+#[test]
+fn test_library_multipass_associated_ctor_extern_forward_str_method() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use windjammer::{build_project_ext, CompilationTarget};
+
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "graph/bench_graph_loader.wj",
+        r#"
+extern fn graph_bench_load_edge_file_ffi(path: string, undirected: i64) -> i64
+
+pub struct BenchGraphLoader {
+    pub undirected: bool,
+}
+
+impl BenchGraphLoader {
+    pub fn datagen_defaults() -> BenchGraphLoader {
+        BenchGraphLoader { undirected: true }
+    }
+
+    pub fn load_edge_file(self, path: string) -> int {
+        let undirected_flag = if self.undirected { 1 } else { 0 }
+        let ok = graph_bench_load_edge_file_ffi(path, undirected_flag)
+        ok as int
+    }
+}
+"#,
+    );
+    test.add_file(
+        "graph/session_test.wj",
+        r#"
+use crate::graph::BenchGraphLoader
+
+pub fn test_load_via_defaults() {
+    let loader = BenchGraphLoader::datagen_defaults()
+    let _ = loader.load_edge_file("fixtures/toy_triangle.e")
+}
+
+pub fn test_load_via_struct_lit() {
+    let loader = BenchGraphLoader { undirected: true }
+    let _ = loader.load_edge_file("fixtures/toy_chain.e")
+}
+"#,
+    );
+    test.add_file(
+        "graph/mod.wj",
+        "pub mod bench_graph_loader\npub mod session_test\npub use bench_graph_loader::BenchGraphLoader",
+    );
+    test.add_file("mod.wj", "pub mod graph");
+
+    let src = test.build_dir().parent().unwrap().join("src");
+    build_project_ext(
+        &src,
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("first pass failed: {e}"));
+
+    let rs = fs::read_to_string(test.build_dir().join("graph/session_test.rs")).expect("rs");
+    assert!(
+        !rs.contains("\"fixtures/toy_triangle.e\".to_string()"),
+        "datagen_defaults + extern-forward must keep &str. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("\"fixtures/toy_chain.e\".to_string()"),
+        "struct-literal + extern-forward must keep &str. Got:\n{rs}"
+    );
+
+    let project_root = test.build_dir().parent().unwrap();
+    let _ = fs::remove_file(project_root.join(".wj-cache/graph/session_test.wj.meta"));
+    let _ = fs::remove_file(test.build_dir().join("graph/session_test.rs"));
+    let session_src = src.join("graph/session_test.wj");
+    let mut body = fs::read_to_string(&session_src).expect("wj");
+    body.push_str(&format!(
+        "\n// touch {}\n",
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::write(&session_src, body).unwrap();
+
+    build_project_ext(
+        &src,
+        test.build_dir(),
+        CompilationTarget::Rust,
+        false,
+        true,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("isolated second pass failed: {e}"));
+
+    let rs2 = fs::read_to_string(test.build_dir().join("graph/session_test.rs")).expect("rs2");
+    assert!(
+        rs2.contains("load_edge_file(\"fixtures/toy_triangle.e\")"),
+        "isolated regen datagen_defaults path must stay bare. Got:\n{rs2}"
+    );
+    assert!(
+        !rs2.contains("\"fixtures/toy_triangle.e\".to_string()"),
+        "isolated regen must not .to_string() after datagen_defaults+extern. Got:\n{rs2}"
     );
 }

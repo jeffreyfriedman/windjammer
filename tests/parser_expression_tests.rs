@@ -30,7 +30,9 @@ fn parse_expr(input: &str) -> &'static Expression<'static> {
     let tokens = lexer.tokenize_with_locations();
     // Leak parser to keep arena alive for 'static lifetime (acceptable in tests)
     let parser = Box::leak(Box::new(Parser::new(tokens)));
-    let program = parser.parse().expect("Failed to parse program");
+    // The Program owns its arena (AstOwner): leak it so the returned references stay valid.
+    let program: &'static Program<'static> =
+        Box::leak(Box::new(parser.parse().expect("Failed to parse program")));
 
     // Extract the expression from the function body
     if let Some(Item::Function { decl, .. }) = program.items.first() {
@@ -560,6 +562,44 @@ fn test_struct_literal_empty() {
         assert_eq!(name, "Point");
     } else {
         panic!("Expected StructLiteral, got {:?}", expr);
+    }
+}
+
+#[test]
+fn test_empty_struct_literal_before_next_statement() {
+    // Regression: `Type{}` must not become Identifier + empty Block when another
+    // statement follows (`let r = Renderer{}` / `let message = ...`).
+    let source = r#"
+fn main() {
+    let renderer = Renderer{}
+    let message = 1
+}
+"#;
+    let mut lexer = Lexer::new(source);
+    let tokens = lexer.tokenize_with_locations();
+    let mut parser = Parser::new(tokens);
+    let program = parser.parse().expect("parse");
+    let body = program
+        .items
+        .iter()
+        .find_map(|item| {
+            if let Item::Function { decl, .. } = item {
+                Some(&decl.body)
+            } else {
+                None
+            }
+        })
+        .expect("main");
+    assert_eq!(body.len(), 2, "must not inject empty Block from Type{{}}. body={body:?}");
+    match body[0] {
+        Statement::Let {
+            value: Expression::StructLiteral { name, fields, .. },
+            ..
+        } => {
+            assert_eq!(name, "Renderer");
+            assert!(fields.is_empty());
+        }
+        other => panic!("expected StructLiteral let, got {other:?}"),
     }
 }
 

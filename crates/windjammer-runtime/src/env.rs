@@ -4,31 +4,52 @@
 
 /// Get an environment variable
 pub fn var(key: &str) -> Result<String, String> {
+    crate::caps::env_read(key);
     std::env::var(key).map_err(|e| e.to_string())
 }
 
 /// Get an environment variable or return a default
 pub fn get_or(key: &str, default: &str) -> String {
+    crate::caps::env_read(key);
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
 /// Get an environment variable (optional)
 pub fn get(key: &str) -> Option<String> {
+    crate::caps::env_read(key);
     std::env::var(key).ok()
 }
 
 /// Set an environment variable
 pub fn set_var(key: &str, value: &str) {
+    crate::caps::env_write(key);
     std::env::set_var(key, value);
 }
 
 /// Remove an environment variable
 pub fn remove_var(key: &str) {
+    crate::caps::env_write(key);
     std::env::remove_var(key);
+}
+
+/// Set an environment variable (the Windjammer name for `set_var`)
+pub fn set(key: &str, value: &str) {
+    set_var(key, value);
+}
+
+/// Remove an environment variable (the Windjammer name for `remove_var`)
+pub fn remove(key: &str) {
+    remove_var(key);
+}
+
+/// The home directory (`HOME`), when set
+pub fn home_dir() -> Option<String> {
+    get("HOME")
 }
 
 /// Get all environment variables
 pub fn vars() -> Vec<(String, String)> {
+    crate::caps::env_read_all();
     std::env::vars().collect()
 }
 
@@ -54,6 +75,15 @@ pub fn args() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_set_remove_and_home_dir_names() {
+        set("WINDJAMMER_TEST_SET", "x");
+        assert_eq!(get("WINDJAMMER_TEST_SET").as_deref(), Some("x"));
+        remove("WINDJAMMER_TEST_SET");
+        assert_eq!(get("WINDJAMMER_TEST_SET"), None);
+        assert_eq!(home_dir(), get("HOME"));
+    }
 
     #[test]
     fn test_set_get_var() {

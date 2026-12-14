@@ -1,0 +1,32 @@
+// Arguments that are calls (not inlined): the native call evaluates them through the closure compiler's call site,
+// left to right, with their effects in the walker's order.
+fn idx(s: int) -> int {
+    println("idx ${s}")
+    s % 3
+}
+
+fn scale(s: int) -> int {
+    println("scale ${s}")
+    s + 1
+}
+
+fn add_at(v: Vec<int>, at: int, k: int) {
+    let mut i = 0
+    while i < 2 {
+        v[at] += k
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    v.push(0)
+    v.push(0)
+    v.push(0)
+    let mut s = 0
+    while s < 9 {
+        add_at(v, idx(s), scale(s))
+        s += 1
+    }
+    println("${v[0]} ${v[1]} ${v[2]}")
+}

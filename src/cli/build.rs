@@ -6,20 +6,69 @@ use anyhow::Result;
 use colored::*;
 use std::path::Path;
 
+/// `--metadata NAME=PATH` is repeatable; one flag may also list `NAME=PATH,NAME=PATH`.
+/// Malformed entries and paths that do not exist are errors (they used to be dropped silently).
+fn parse_external_metadata_args(metadata: &[String]) -> Result<Vec<(&str, &Path)>> {
+    let mut out = Vec::new();
+    for part in metadata.iter().flat_map(|s| s.split(',')) {
+        let part = part.trim();
+        let Some((name, path_str)) = part.split_once('=') else {
+            anyhow::bail!("invalid --metadata '{part}': expected NAME=PATH (e.g. --metadata mylib=../mylib/build/metadata.json)");
+        };
+        let (name, path_str) = (name.trim(), path_str.trim());
+        if name.is_empty() || path_str.is_empty() {
+            anyhow::bail!("invalid --metadata '{part}': both NAME and PATH must be non-empty (expected NAME=PATH)");
+        }
+        if !Path::new(path_str).exists() {
+            anyhow::bail!("--metadata {name}: path not found: {path_str}");
+        }
+        out.push((name, Path::new(path_str)));
+    }
+    Ok(out)
+}
+
+/// ADR-0010: a build follows `wj.lock` when there is one. Git dependencies stay at the recorded commit, a manifest that
+/// disagrees with the lock stops the build with the command that fixes it, and path dependencies whose files changed since
+/// the lock was written are reported (an error with `wj build --locked`).
+fn follow_lock(path: &Path, strict: bool) -> Result<()> {
+    let Some(root) = crate::module_system::project::find_manifest_dir(path) else { return Ok(()) };
+    match crate::package::lock::enforce(&root, strict) {
+        Ok(warnings) => {
+            for w in warnings {
+                eprintln!("warning: {w}");
+            }
+            Ok(())
+        }
+        Err(e) => anyhow::bail!("{e}\nwj.lock does not match the dependencies: the build stops before generating code"),
+    }
+}
+
+/// The compiler configuration of a build of `path`: `config` plus what the project's effects decide (ADR-0021).
+/// Shared with the in-process generator of the predictions (`cli::widths_gate`), which must build as `wj build` does.
+pub(crate) fn with_project_facts(config: crate::compiler_config::CompilerConfig, path: &Path, library: bool) -> Result<crate::compiler_config::CompilerConfig> {
+    // ADR-0021: capability findings stop the build; the generated main installs the grant only when needed
+    let config = config.with_capability_install(super::build_caps::prepare(path, library)?);
+    // ADR-0021 E4b: the calls of `durable fn`s that are journaled steps
+    let (steps, reads) = crate::check::durable_sites::discover_split(path).map_err(anyhow::Error::msg)?;
+    Ok(config.with_durable_steps(steps).with_durable_read_steps(reads))
+}
+
 /// Build options for JavaScript target
 pub struct BuildOptions {
-    pub minify: bool,
     pub tree_shake: bool,
     pub source_maps: bool,
-    pub polyfills: bool,
-    pub v8_optimize: bool,
+    pub unchecked_arithmetic: bool,
+    /// `--mem-report`: resident memory per build phase on stderr (`crate::mem_report`)
+    pub mem_report: bool,
+    /// `wj build --locked`: wj.lock must exist and match, path dependencies included.
+    pub locked: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     path: &Path,
     output: Option<&Path>,
-    _release: bool,
+    release: bool,
     target_str: &str,
     options: BuildOptions,
     check: bool,
@@ -38,317 +87,254 @@ pub fn execute(
     json_output: bool,
     ir_shadow_validate: bool,
 ) -> Result<()> {
-    crate::ir::shadow::set_shadow_validate_strict(ir_shadow_validate);
-    let output_dir = output.unwrap_or_else(|| Path::new("./build"));
-
-    if json_output {
-        return build_with_json_output(
-            path, output_dir, target_str, check, library, module_file, enable_lint,
-            no_generate_cargo_toml, metadata,
-        );
-    }
-
-    println!(
-        "{} Windjammer project from {:?} (target: {})",
-        "Building".green().bold(),
-        path,
-        target_str
-    );
-    println!("Output: {:?}", output_dir);
-
-    // Parse target string
-    let target = match target_str.to_lowercase().as_str() {
-        "rust" => crate::CompilationTarget::Rust,
-        "javascript" | "js" => {
-            // Use new JavaScript backend
-            use crate::codegen::backend::{CodegenConfig, Target};
-            let config = CodegenConfig {
-                target: Target::JavaScript,
-                output_dir: output_dir.to_path_buf(),
-                minify: options.minify,
-                tree_shake: options.tree_shake,
-                source_maps: options.source_maps,
-                polyfills: options.polyfills,
-                v8_optimize: options.v8_optimize,
-                ..Default::default()
-            };
-            return build_javascript(path, &config);
+    // Driver edge: the one place the environment is turned into explicit configuration.
+    let config = crate::compiler_config::CompilerConfig::from_env()
+        .with_shadow_validate_strict(ir_shadow_validate)
+        .with_skip_cargo_toml_generation(no_generate_cargo_toml)
+        .with_entry_use_paths_name_sibling_modules(path.is_file() && !library)
+        .with_unchecked_arithmetic(options.unchecked_arithmetic)
+        .with_emit_source_maps(options.source_maps || check)
+        .with_mem_report(options.mem_report);
+    let report = crate::mem_report::MemReport::new(config.mem_report);
+    report.phase("build start");
+    let result = (|| -> Result<()> {
+        let output_dir = output.unwrap_or_else(|| Path::new("./build"));
+        if !path.exists() {
+            anyhow::bail!("path not found: {}", path.display());
         }
-        "go" | "golang" => {
-            use crate::codegen::backend::{CodegenConfig, Target};
-            let config = CodegenConfig {
-                target: Target::Go,
-                output_dir: output_dir.to_path_buf(),
-                ..Default::default()
-            };
-            return build_go(path, &config);
+        // ADR-0026: Rust crates without a hand-written surface get a generated one in .wj-cache (one note line each)
+        if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
+            for note in crate::package::rust_surface_gen::cache::ensure(&root, Some(output_dir), crate::toolchain::install::cargo_home().as_deref()) {
+                if !quiet {
+                    eprintln!("note: {note}");
+                }
+            }
         }
-        "wasm" | "webassembly" => crate::CompilationTarget::Wasm,
-        "wgsl" => {
-            // Use WGSL backend for GPU shaders
-            use crate::codegen::backend::{CodegenConfig, Target};
-            let config = CodegenConfig {
-                target: Target::Wgsl,
-                output_dir: output_dir.to_path_buf(),
-                ..Default::default()
-            };
-            return build_wgsl(path, &config);
+        // the error checks of every file of the program, the list `wj test` stops on too
+        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| eprintln!("{text}"))?;
+        follow_lock(path, options.locked)?;
+        let config = with_project_facts(config, path, library)?;
+
+        if target_str.eq_ignore_ascii_case("rust") {
+            if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
+                crate::package::path_deps::build_missing(&root)?;
+            }
         }
-        _ => {
-            anyhow::bail!(
-                "Unknown target: {}. Use 'rust', 'go', 'javascript', 'wasm', or 'wgsl'",
-                target_str
-            );
-        }
-    };
 
-    // Parse --metadata NAME=PATH into (name, path) pairs
-    let external_metadata: Vec<(&str, &Path)> = metadata
-        .iter()
-        .filter_map(|s| {
-            let (name, path_str) = s.split_once('=')?;
-            Some((name, Path::new(path_str)))
-        })
-        .collect();
-
-    crate::cargo_toml::set_skip_cargo_toml_generation(no_generate_cargo_toml);
-    crate::build_project_ext(
-        path,
-        output_dir,
-        target,
-        enable_lint,
-        library,
-        &external_metadata,
-    )?;
-
-    // Generate mod.rs if requested.
-    // For multi-file library builds (directory input + --library), library_multipass
-    // already handles mod.rs generation, so skip it here to avoid duplication.
-    let multipass_handled_mod = path.is_dir() && library;
-    if module_file && !multipass_handled_mod {
-        if let Some((out_root, src_root)) =
-            crate::build_utils::mod_file_layout_for_build(path, output_dir)
-        {
-            crate::build_utils::generate_mod_file_with_layout(
+        if json_output {
+            let external_metadata = parse_external_metadata_args(metadata)?;
+            return super::build_json::run(super::build_json::JsonBuild {
+                path,
                 output_dir,
-                Some((out_root.as_path(), src_root.as_path())),
-            )?;
-        } else {
-            crate::build_utils::generate_mod_file(output_dir)?;
-        }
-    }
-
-    // Strip main() functions if library mode
-    if library {
-        crate::build_utils::strip_main_functions(output_dir)?;
-    }
-
-    println!("\n{} Transpilation complete!", "Success!".green().bold());
-
-    // Run cargo check if requested
-    if check {
-        check_with_cargo(
-            output_dir,
-            raw_errors,
-            fix,
-            verbose,
-            quiet,
-            filter_file,
-            filter_type,
-        )?;
-    }
-
-    // Run cargo build automatically for Rust target (unless disabled)
-    if (target_str == "rust") && run_cargo && !check {
-        println!("\n{} Running cargo build...", "⚙️".bold());
-
-        let cargo_status = std::process::Command::new("cargo")
-            .arg("build")
-            .current_dir(output_dir)
-            .status();
-
-        match cargo_status {
-            Ok(status) if status.success() => {
-                println!("{} Cargo build complete!", "✅".green().bold());
-                println!(
-                    "\n{} Your Windjammer project is ready!",
-                    "Success!".green().bold()
-                );
-                println!("Run your project with:");
-                println!("  cd {:?} && cargo run", output_dir);
-            }
-            Ok(status) => {
-                println!(
-                    "{} Cargo build failed with exit code: {:?}",
-                    "❌".red().bold(),
-                    status.code()
-                );
-                println!("\nYou can:");
-                println!("  • Fix the errors and run: cargo build");
-                println!("  • Or use: wj build --no-run-cargo to skip cargo build");
-                return Err(anyhow::anyhow!("Cargo build failed"));
-            }
-            Err(e) => {
-                println!("{} Failed to run cargo: {}", "❌".red().bold(), e);
-                println!("\nMake sure cargo is installed:");
-                println!("  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh");
-                return Err(anyhow::anyhow!("Failed to execute cargo: {}", e));
-            }
-        }
-    } else if target_str == "javascript" || target_str == "js" {
-        println!(
-            "\n{} Your JavaScript project is ready!",
-            "Success!".green().bold()
-        );
-        println!("Run your project with:");
-        println!("  node {:?}/output.js", output_dir);
-    } else if !run_cargo && target_str == "rust" {
-        println!(
-            "\n{} Transpilation complete (cargo build skipped)!",
-            "Success!".green().bold()
-        );
-        println!("Run cargo build manually:");
-        println!("  cd {:?} && cargo build", output_dir);
-    }
-
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_with_json_output(
-    path: &Path,
-    output_dir: &Path,
-    target_str: &str,
-    _check: bool,
-    library: bool,
-    _module_file: bool,
-    enable_lint: bool,
-    no_generate_cargo_toml: bool,
-    metadata: &[String],
-) -> Result<()> {
-    use crate::cli::json_diagnostics::{JsonCompilationOutput, Severity, JsonDiagnostic};
-
-    let external_metadata: Vec<(&str, &Path)> = metadata
-        .iter()
-        .filter_map(|s| {
-            let (name, path_str) = s.split_once('=')?;
-            Some((name, Path::new(path_str)))
-        })
-        .collect();
-
-    let target = match target_str.to_lowercase().as_str() {
-        "rust" => crate::CompilationTarget::Rust,
-        _ => {
-            let mut output = JsonCompilationOutput::new_failure();
-            output.add_error(format!("JSON output mode only supports Rust target, got: {}", target_str));
-            output.emit_to_stdout();
-            return Ok(());
-        }
-    };
-
-    crate::cargo_toml::set_skip_cargo_toml_generation(no_generate_cargo_toml);
-
-    match crate::build_project_ext(path, output_dir, target, enable_lint, library, &external_metadata) {
-        Ok(()) => {
-            let mut output = JsonCompilationOutput::new_success();
-            if library {
-                output.add_warning("Library mode: main() functions stripped".to_string());
-            }
-            output.emit_to_stdout();
-        }
-        Err(e) => {
-            let mut output = JsonCompilationOutput::new_failure();
-            output.diagnostics.push(JsonDiagnostic {
-                code: None,
-                severity: Severity::Error,
-                message: format!("{}", e),
-                span: None,
-                maturity: None,
-                repair_hint: None,
+                target_str,
+                run_cargo_check: check,
+                library,
+                enable_lint,
+                config: &config,
+                external_metadata: &external_metadata,
             });
-            output.emit_to_stdout();
         }
-    }
 
-    Ok(())
+        println!(
+            "{} Windjammer project from {:?} (target: {})",
+            "Building".green().bold(),
+            path,
+            target_str
+        );
+        println!("Output: {:?}", output_dir);
+
+        // Parse target string
+        let target = match target_str.to_lowercase().as_str() {
+            "rust" => crate::CompilationTarget::Rust,
+            "javascript" | "js" | "typescript" | "ts" | "go" | "golang" => {
+                use crate::codegen::backend::{CodegenConfig, Target};
+                let target: Target = target_str.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+                // ADR-0021: capability findings stop the build; the program installs its grant only when needed
+                let flavor = if target == Target::Go { super::build_caps::Flavor::Go } else { super::build_caps::Flavor::JavaScript };
+                let config = CodegenConfig {
+                    target,
+                    output_dir: output_dir.to_path_buf(),
+                    tree_shake: options.tree_shake,
+                    capability_install: super::build_caps::prepare_for(path, library, flavor)?,
+                    ..Default::default()
+                };
+                return build_portable(path, &config, options.source_maps);
+            }
+            "wasm" | "webassembly" => crate::CompilationTarget::Wasm,
+            "wgsl" => {
+                // Use WGSL backend for GPU shaders
+                use crate::codegen::backend::{CodegenConfig, Target};
+                let config = CodegenConfig {
+                    target: Target::Wgsl,
+                    output_dir: output_dir.to_path_buf(),
+                    ..Default::default()
+                };
+                return build_wgsl(path, &config);
+            }
+            _ => {
+                anyhow::bail!(
+                    "Unknown target: {}. Use 'rust', 'go', 'javascript' (js), 'typescript' (ts), 'wasm', or 'wgsl'",
+                    target_str
+                );
+            }
+        };
+
+        let external_metadata = parse_external_metadata_args(metadata)?;
+
+        crate::build_project_with_config(
+            path,
+            output_dir,
+            target,
+            enable_lint,
+            library,
+            &external_metadata,
+            &config,
+        )?;
+
+        crate::build_utils::apply_library_build_post_steps(path, output_dir, library, module_file)?;
+
+        println!("\n{} Transpilation complete!", "Success!".green().bold());
+
+        // Run cargo check if requested
+        if check {
+            check_with_cargo(
+                output_dir,
+                raw_errors,
+                fix,
+                verbose,
+                quiet,
+                filter_file,
+                filter_type,
+            )?;
+        }
+
+        // Run cargo build automatically for Rust target (unless disabled)
+        if (target_str == "rust") && run_cargo && !check {
+            let profile = if release { "release" } else { "dev" };
+            println!("\n{} Running cargo build ({})...", "⚙️".bold(), profile);
+
+            // Shared target tree + fast dev profile (docs/design/build-speed.md); the binary is still
+            // published at <output>/target/<profile>/ so the documented location holds.
+            let _ = crate::cargo_cache::reclaim();
+            let mut cargo = std::process::Command::new("cargo");
+            cargo.arg("build").arg("--message-format=json-render-diagnostics");
+            if release {
+                cargo.arg("--release");
+            } else {
+                crate::cargo_cache::build_profile::apply_fast_dev_env(&mut cargo);
+            }
+            let _tree = crate::cargo_cache::configure_cargo_command(&mut cargo, crate::cargo_cache::TargetKind::Shared);
+            let published = crate::cargo_cache::build_profile::hold_final_executables();
+            let cargo_status = cargo
+                .current_dir(output_dir)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::inherit())
+                .output()
+                .and_then(|out| {
+                    crate::cli::verdict::record_cargo_json(path, out.status.success(), &String::from_utf8_lossy(&out.stdout), release);
+                    if out.status.success() {
+                        let exes = crate::cargo_cache::build_profile::executables_from_cargo_json(
+                            &String::from_utf8_lossy(&out.stdout),
+                        );
+                        crate::cargo_cache::build_profile::publish_executables(output_dir, release, &exes)?;
+                    }
+                    Ok(out.status)
+                });
+            drop(published);
+            match cargo_status {
+                Ok(status) if status.success() => {
+                    println!("{} Cargo build complete!", "✅".green().bold());
+                    println!(
+                        "\n{} Your Windjammer project is ready!",
+                        "Success!".green().bold()
+                    );
+                    println!("Run your project with:");
+                    if release {
+                        println!("  cd {:?} && cargo run --release", output_dir);
+                    } else {
+                        println!("  cd {:?} && cargo run", output_dir);
+                    }
+                }
+                Ok(status) => {
+                    println!(
+                        "{} Cargo build failed with exit code: {:?}",
+                        "❌".red().bold(),
+                        status.code()
+                    );
+                    println!("\nYou can:");
+                    println!("  • Fix the errors and run: cargo build");
+                    println!("  • Or use: wj build --no-run-cargo to skip cargo build");
+                    return Err(anyhow::anyhow!("Cargo build failed"));
+                }
+                Err(e) => {
+                    println!("{} Failed to run cargo: {}", "❌".red().bold(), e);
+                    println!("\nMake sure cargo is installed:");
+                    println!("  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh");
+                    return Err(anyhow::anyhow!("Failed to execute cargo: {}", e));
+                }
+            }
+        } else if !run_cargo && target_str == "rust" {
+            println!(
+                "\n{} Transpilation complete (cargo build skipped)!",
+                "Success!".green().bold()
+            );
+            println!("Run cargo build manually:");
+            println!("  cd {:?} && cargo build", output_dir);
+        }
+
+        Ok(())
+    })();
+    report.phase("build end");
+    result
 }
 
-fn build_javascript(path: &Path, config: &crate::codegen::backend::CodegenConfig) -> Result<()> {
-    use crate::codegen;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
+/// Resolve the single `.wj` source of a portable-backend build (a file, or a directory with `main.wj`).
+fn portable_source(path: &Path) -> Result<std::path::PathBuf> {
+    if path.is_file() {
+        return Ok(path.to_path_buf());
+    }
+    let main = path.join("main.wj");
+    if main.is_file() {
+        return Ok(main);
+    }
+    anyhow::bail!("expected a .wj file or a directory containing main.wj (multi-file projects are not supported by the Go/JS/TS backends yet): {}", path.display())
+}
+
+/// Build for Go / JavaScript / TypeScript: writes a ready-to-run directory
+/// (`main.go`+`go.mod`+`wj_core.go`, or `main.mjs`/`main.ts`+`wj_core.mjs`+`package.json`).
+fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, source_maps: bool) -> Result<()> {
+    use crate::codegen::backend::Target;
     use std::fs;
 
-    // Read source file
-    let source = fs::read_to_string(path)?;
-
-    // Lex and parse
-    let mut lexer = Lexer::new(&source);
-    let tokens = lexer.tokenize_with_locations();
-    let mut parser = Parser::new(tokens);
-    let program = parser
-        .parse()
-        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
-
-    // Generate JavaScript
-    let output = codegen::generate(&program, config.target, Some(config.clone()))?;
-
-    // Create output directory
-    fs::create_dir_all(&config.output_dir)?;
-
-    // Write main output
-    let output_path = config.output_dir.join("output.js");
-    fs::write(&output_path, &output.source)?;
-    println!("  {} {:?}", "Generated".green(), output_path);
-
-    // Write TypeScript definitions if available
-    if let Some(ref type_defs) = output.type_definitions {
-        let types_path = config.output_dir.join("output.d.ts");
-        fs::write(&types_path, type_defs)?;
-        println!("  {} {:?}", "Generated".green(), types_path);
+    if source_maps {
+        anyhow::bail!("--source-maps is not supported by the Go/JS/TS backends (the previous implementation emitted placeholder maps)");
     }
+    let file = portable_source(path)?;
+    let source = fs::read_to_string(&file)?;
+    let (parser, program) = crate::compiler::parse_wj_source(&file, &source)?;
+    crate::compiler::emit_parser_warnings(&parser)?;
+    let output = crate::codegen::generate(&program, config.target, Some(config.clone()))?;
 
-    // Write additional files (package.json, etc.)
+    fs::create_dir_all(&config.output_dir)?;
+    let entry = match config.target {
+        Target::Go => "main.go",
+        Target::TypeScript => "main.ts",
+        _ => "main.mjs",
+    };
+    let entry_path = config.output_dir.join(entry);
+    fs::write(&entry_path, &output.source)?;
+    println!("  {} {:?}", "Generated".green(), entry_path);
     for (filename, content) in &output.additional_files {
         let file_path = config.output_dir.join(filename);
         fs::write(&file_path, content)?;
         println!("  {} {:?}", "Generated".green(), file_path);
     }
-
-    Ok(())
-}
-
-fn build_go(path: &Path, config: &crate::codegen::backend::CodegenConfig) -> Result<()> {
-    use crate::codegen;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
-    use std::fs;
-
-    let source = fs::read_to_string(path)?;
-
-    let mut lexer = Lexer::new(&source);
-    let tokens = lexer.tokenize_with_locations();
-    let mut parser = Parser::new(tokens);
-    let program = parser
-        .parse()
-        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
-
-    let output = codegen::generate(&program, config.target, Some(config.clone()))?;
-
-    fs::create_dir_all(&config.output_dir)?;
-
-    let output_path = config.output_dir.join("main.go");
-    fs::write(&output_path, &output.source)?;
-    println!("  {} {:?}", "Generated".green(), output_path);
-
-    for (filename, content) in &output.additional_files {
-        let file_path = config.output_dir.join(filename);
-        fs::write(&file_path, content)?;
-        println!("  {} {:?}", "Generated".green(), file_path);
+    println!("\n{} {} project is ready!", "Success!".green().bold(), config.target.as_str());
+    let dir = &config.output_dir;
+    match config.target {
+        Target::Go => println!("Run with:\n  cd {:?} && go run .", dir),
+        _ => println!("Run with:\n  cd {:?} && node {entry}", dir),
     }
-
-    println!("\n{} Go compilation complete!", "Success!".green().bold());
-
     Ok(())
 }
 
@@ -362,7 +348,8 @@ fn build_wgsl(path: &Path, config: &crate::codegen::backend::CodegenConfig) -> R
     // Note: .wjsl uses array<T, N> syntax; main Windjammer parser expects .wj syntax
     let (wgsl_source, additional_files) =
         if path.extension().and_then(|e| e.to_str()) == Some("wjsl") {
-            let wgsl = crate::wjsl::transpile_wjsl(&source)?;
+            // Includes and `use crate::m::item` imports resolve relative to the file's folder.
+            let wgsl = crate::wjsl::transpile_wjsl_file(path)?;
             (wgsl, Vec::new())
         } else {
             // Use Windjammer parser for .wj files
@@ -620,7 +607,16 @@ fn check_with_cargo(
 }
 
 /// Load and merge all source maps from the output directory
-fn load_source_maps(output_dir: &Path) -> Result<crate::source_map::SourceMap> {
+pub(crate) fn load_source_maps(output_dir: &Path) -> Result<crate::source_map::SourceMap> {
+    load_source_maps_with(output_dir, true)
+}
+
+/// Same as [`load_source_maps`] without the progress lines (for callers that print diagnostics).
+pub(crate) fn load_source_maps_quiet(output_dir: &Path) -> Result<crate::source_map::SourceMap> {
+    load_source_maps_with(output_dir, false)
+}
+
+fn load_source_maps_with(output_dir: &Path, verbose: bool) -> Result<crate::source_map::SourceMap> {
     use std::fs;
 
     let mut merged_map = crate::source_map::SourceMap::new();
@@ -665,13 +661,14 @@ fn load_source_maps(output_dir: &Path) -> Result<crate::source_map::SourceMap> {
         }
     }
 
-    if map_count == 0 {
-        println!(
+    if !verbose {
+    } else if map_count == 0 {
+        eprintln!(
             "{} No source maps found. Error locations may be inaccurate.",
             "Warning:".yellow().bold()
         );
     } else {
-        println!(
+        eprintln!(
             "{} Loaded {} source map(s) with {} mapping(s)",
             "Info:".cyan(),
             map_count,

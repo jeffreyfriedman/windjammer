@@ -19,6 +19,10 @@ tests/generated/
 **/build/
 /test_output_*
 .wj-cache/
+# Analysis sidecars are cache output (docs/metadata-data-model.md); only the hand-authored,
+# embedded stdlib_meta/ is tracked.
+*.wj.meta
+!stdlib_meta/*.wj.meta
 .wj-compiler-stamp
 
 # IDE
@@ -50,6 +54,34 @@ std/**/*.rs
 /target-agent*/
 
 # Local agent/debug scratch
-tmp_*
+/tmp_*
 .agent-wip/
 **/*.wip.rs
+/.worktrees/
+
+# Claude plugin runtime state
+.claude/autoharness/
+.claude/autoharness*/
+.claude/skills/*/.ledger.jsonl
+.claude/skills/
+
+# Interpreter-readiness scorecard: resumable result cache and the R7 history (nightly CI restores the latter)
+.wj-readiness-cache/
+.wj-readiness-history.json
+scripts/**/__pycache__/
+/windjammer-ecosystem
+!src/cli/tmp_janitor.rs
+# Old local scratch directories (kept untracked, not tests)
+/tests/tmp_eco_repro/
+/tests/tmp_p335/
+/tests/tmp_p335_manual/
+/tests/tmp_stdlib_dump_test.rs
+
+# Book playground (ADR-0034): the wasm interpreter is a build output (scripts/book/playground_check.wj); test deps
+docs/book/playground/*.wasm
+docs/book/playground/tests/node_modules/
+crates/windjammer-playground/target/
+
+# release scorecard inputs written by the verification flow (contract: results/README.md)
+/results/*.json
+/~/

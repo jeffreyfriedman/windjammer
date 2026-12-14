@@ -148,7 +148,7 @@
     },
     "String::as_bytes": {
       "params": ["Reference(String)"],
-      "return_type": "Reference(Custom(\"u8\"))",
+      "return_type": "Reference(Vec(Custom(\"u8\")))",
       "is_associated": true,
       "parent_type": "String",
       "param_ownership": ["Borrowed"],
@@ -240,6 +240,22 @@
       "is_associated": true,
       "parent_type": "String",
       "param_ownership": ["Borrowed"],
+      "has_self_receiver": true
+    },
+    "String::split_once": {
+      "params": ["Reference(String)", "Reference(Custom(\"str\"))"],
+      "return_type": "Option(Tuple([Reference(Custom(\"str\")), Reference(Custom(\"str\"))]))",
+      "is_associated": true,
+      "parent_type": "String",
+      "param_ownership": ["Borrowed", "Borrowed"],
+      "has_self_receiver": true
+    },
+    "String::rsplit_once": {
+      "params": ["Reference(String)", "Reference(Custom(\"str\"))"],
+      "return_type": "Option(Tuple([Reference(Custom(\"str\")), Reference(Custom(\"str\"))]))",
+      "is_associated": true,
+      "parent_type": "String",
+      "param_ownership": ["Borrowed", "Borrowed"],
       "has_self_receiver": true
     },
     "String::strip_prefix": {
@@ -368,6 +384,30 @@
       "is_associated": true,
       "parent_type": "String",
       "param_ownership": ["Borrowed"],
+      "has_self_receiver": true
+    },
+    "String::trim_end_matches": {
+      "params": ["Reference(String)", "Reference(Custom(\"str\"))"],
+      "return_type": "Reference(Custom(\"str\"))",
+      "is_associated": true,
+      "parent_type": "String",
+      "param_ownership": ["Borrowed", "Borrowed"],
+      "has_self_receiver": true
+    },
+    "String::trim_start_matches": {
+      "params": ["Reference(String)", "Reference(Custom(\"str\"))"],
+      "return_type": "Reference(Custom(\"str\"))",
+      "is_associated": true,
+      "parent_type": "String",
+      "param_ownership": ["Borrowed", "Borrowed"],
+      "has_self_receiver": true
+    },
+    "String::trim_matches": {
+      "params": ["Reference(String)", "Reference(Custom(\"str\"))"],
+      "return_type": "Reference(Custom(\"str\"))",
+      "is_associated": true,
+      "parent_type": "String",
+      "param_ownership": ["Borrowed", "Borrowed"],
       "has_self_receiver": true
     }
   }

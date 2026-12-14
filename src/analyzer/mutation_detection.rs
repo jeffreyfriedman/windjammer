@@ -51,6 +51,41 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
+    /// The name is assigned as a whole (`h = f(h)`) somewhere in `statements`.
+    pub(crate) fn is_rebound(&self, name: &str, statements: &[&'ast Statement<'ast>]) -> bool {
+        statements.iter().any(|s| Self::stmt_rebinds(name, s))
+    }
+
+    fn stmt_rebinds(name: &str, stmt: &Statement<'ast>) -> bool {
+        match stmt {
+            Statement::Assignment { target, .. } => {
+                matches!(target, Expression::Identifier { name: id, .. } if id == name)
+            }
+            Statement::If { then_block, else_block, .. } => {
+                then_block.iter().any(|s| Self::stmt_rebinds(name, s))
+                    || else_block.as_ref().is_some_and(|b| b.iter().any(|s| Self::stmt_rebinds(name, s)))
+            }
+            Statement::While { body, .. } | Statement::Loop { body, .. } | Statement::For { body, .. } => {
+                body.iter().any(|s| Self::stmt_rebinds(name, s))
+            }
+            _ => false,
+        }
+    }
+
+    /// Mutated in place (fields, `&mut self` methods), not merely rebound as a whole.
+    pub(crate) fn is_mutated_in_place(
+        &self,
+        name: &str,
+        statements: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+        param_type_hint: Option<&Type>,
+    ) -> bool {
+        self.rebind_is_mutation.set(false);
+        let r = self.is_mutated(name, statements, registry, param_type_hint);
+        self.rebind_is_mutation.set(true);
+        r
+    }
+
     pub(super) fn is_mutated(
         &self,
         name: &str,
@@ -62,7 +97,7 @@ impl<'ast> Analyzer<'ast> {
             match stmt {
                 Statement::Assignment { target, .. } => {
                     if let Expression::Identifier { name: id, .. } = target {
-                        if id == name {
+                        if id == name && self.rebind_is_mutation.get() {
                             return true;
                         }
                     }
@@ -272,7 +307,13 @@ impl<'ast> Analyzer<'ast> {
         }
         if let Expression::MethodCall { object, method, .. } = expr {
             if self.is_in_receiver_chain(binding, object) {
-                return !super::stdlib_method_traits::is_known_readonly(method);
+                let receiver_base =
+                    self.receiver_type_base_for_param_method_call(binding, object, None);
+                return super::stdlib_method_traits::method_call_mutates_receiver(
+                    method,
+                    receiver_base.as_deref(),
+                    registry,
+                );
             }
         }
         false
@@ -417,8 +458,18 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
+    /// `name` itself, or a field or an element of it: what a callee that writes its parameter writes through.
+    fn is_place_of(name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Identifier { name: id, .. } => id == name,
+            Expression::FieldAccess { object, .. } => Self::is_place_of(name, object),
+            Expression::Index { object, index, .. } => !matches!(index, Expression::Range { .. }) && Self::is_place_of(name, object),
+            _ => false,
+        }
+    }
+
     /// Resolve the type at the end of a field-access chain rooted at `param_name`.
-    fn resolve_field_chain_type_for_param(
+    pub(super) fn resolve_field_chain_type_for_param(
         &self,
         param_name: &str,
         expr: &Expression,
@@ -475,18 +526,43 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    fn is_external_module_call(function: &Expression) -> bool {
-        match function {
-            Expression::FieldAccess { object, .. } => matches!(
-                &**object,
-                Expression::Identifier { name, .. }
-                    if name.chars().next().is_some_and(|c| c.is_lowercase())
-            ),
-            Expression::Identifier { name, .. } => {
-                name.contains("::") && name.chars().next().is_some_and(|c| c.is_lowercase())
+    fn is_lowercase_module_identifier(expr: &Expression) -> bool {
+        matches!(
+            expr,
+            Expression::Identifier { name, .. }
+                if name.chars().next().is_some_and(|c| c.is_lowercase())
+        )
+    }
+
+    /// `station_builder.set_if` / `module::func` style callees from a MethodCall receiver.
+    fn method_call_module_qualified_name(object: &Expression, method: &str) -> Option<String> {
+        if Self::is_lowercase_module_identifier(object) {
+            if let Expression::Identifier { name, .. } = object {
+                return Some(format!("{name}::{method}"));
             }
-            _ => false,
         }
+        Self::call_expr_qualified_name(object).map(|prefix| format!("{prefix}::{method}"))
+    }
+
+    fn arg_passed_to_mut_borrowed_callee(
+        &self,
+        _name: &str,
+        func_name: &str,
+        _function: &Expression,
+        arg_index: usize,
+        registry: &SignatureRegistry,
+        _param_type_hint: Option<&Type>,
+    ) -> bool {
+        // Fail closed: only MutBorrowed when a real signature says so.
+        // Never invent MutBorrowed for unknown lowercase receivers — locals like
+        // `loader.load(path)` parse as MethodCall on a lowercase Identifier and must
+        // not be treated as `module::load` FFI (that forced `path: &mut String`).
+        if let Some(sig) = Self::lookup_call_signature(registry, func_name) {
+            return sig
+                .param_ownership_for_arg(arg_index)
+                .is_some_and(|m| matches!(m, OwnershipMode::MutBorrowed));
+        }
+        false
     }
 
     /// True when `name` is passed to a call whose callee expects `&mut` at that argument index.
@@ -499,7 +575,7 @@ impl<'ast> Analyzer<'ast> {
         param_type_hint: Option<&Type>,
     ) -> bool {
         for (i, (_, arg)) in arguments.iter().enumerate() {
-            if !matches!(arg, Expression::Identifier { name: id, .. } if id == name) {
+            if !Self::is_place_of(name, arg) {
                 continue;
             }
             let func_name = Self::call_expr_qualified_name(function)
@@ -507,24 +583,98 @@ impl<'ast> Analyzer<'ast> {
             let Some(func_name) = func_name else {
                 continue;
             };
-            if let Some(sig) = Self::lookup_call_signature(registry, &func_name) {
-                if sig
-                    .param_ownership_for_arg(i)
-                    .is_some_and(|m| matches!(m, OwnershipMode::MutBorrowed))
-                {
+            // `Trait::method(x, ..)` is `x.method(..)`: argument 0 is the receiver. A bare `f(x)` is a free function.
+            let path = func_name.contains("::").then(|| Self::lookup_call_signature(registry, &func_name)).flatten();
+            let method = path.filter(|sig| sig.has_self_receiver && arguments.len() == sig.param_ownership.len());
+            if let Some(sig) = method {
+                if sig.param_ownership[i] == OwnershipMode::MutBorrowed {
                     return true;
                 }
-            } else if Self::is_external_module_call(function)
-                && i == 0
-                && param_type_hint.is_some_and(|ty| !self.is_copy_type(ty))
-            {
-                // Cross-crate module calls often mutate the first non-Copy argument (e.g.
-                // `station_builder::set_if(grid, ...)`). When engine metadata omits the callee,
-                // infer mutation from the call pattern instead of cloning at every callsite.
+                continue;
+            }
+            if self.arg_passed_to_mut_borrowed_callee(
+                name,
+                &func_name,
+                function,
+                i,
+                registry,
+                param_type_hint,
+            ) {
                 return true;
             }
         }
         false
+    }
+
+    /// Resolve the registry type base for `param_name.method()` or `param_name.field...method()`.
+    fn receiver_type_base_for_param_method_call(
+        &self,
+        param_name: &str,
+        object: &Expression,
+        param_type_hint: Option<&Type>,
+    ) -> Option<String> {
+        if let Expression::Identifier { name: recv, .. } = object {
+            if recv == param_name {
+                if let Some(ty) = param_type_hint {
+                    return type_base_for_registry_lookup(ty);
+                }
+            }
+        }
+        self.resolve_field_chain_type_for_param(param_name, object, param_type_hint)
+            .and_then(|ty| type_base_for_registry_lookup(&ty))
+    }
+
+    /// The receiver's type base decided by declaration: a field chain's declared type, or the declared return type of
+    /// the method call the receiver is (`self.widen(2.0).truncate()`: what `Pair::widen` is declared to return, from
+    /// this impl or the crate registry, whichever module declares it). `None` when no declaration answers.
+    fn receiver_base_by_declaration(
+        &self,
+        param_name: &str,
+        object: &Expression,
+        registry: &SignatureRegistry,
+        param_type_hint: Option<&Type>,
+    ) -> Option<String> {
+        if let Expression::Identifier { name, .. } = object {
+            if name == "self" && param_name == "self" {
+                if let Some(ctx) = self.self_impl_context.as_ref() {
+                    return Some(ctx.impl_type_base.clone());
+                }
+            }
+        }
+        if !matches!(object, Expression::MethodCall { .. }) {
+            if let Some(base) = self.receiver_type_base_for_param_method_call(param_name, object, param_type_hint) {
+                return Some(base);
+            }
+        }
+        match object {
+            Expression::MethodCall { object: inner, method, .. } => {
+                let base = self.receiver_base_by_declaration(param_name, inner, registry, param_type_hint)?;
+                let in_impl = self
+                    .self_impl_context
+                    .as_ref()
+                    .filter(|c| c.impl_type_base == base)
+                    .and(self.current_impl_functions.as_ref())
+                    .and_then(|f| f.get(method.as_str()))
+                    .and_then(|f| f.return_type.clone());
+                let ret = in_impl.or_else(|| registry.signature_declared_at(&format!("{base}::{method}"))?.return_type.clone())?;
+                type_base_for_registry_lookup(&ret)
+            }
+            _ => None,
+        }
+    }
+
+    /// Receiver type for a method call when deciding whether an *argument* is `&mut`.
+    ///
+    /// Only resolves when the receiver expression is rooted at `checked_param`.
+    /// Locals / sibling params without a type map yield `None` — callers must fail
+    /// closed (typed or unique signature), never bare `lookup_method` homonyms.
+    fn method_call_object_type_base(
+        &self,
+        object: &Expression,
+        checked_param: &str,
+        checked_param_type: Option<&Type>,
+    ) -> Option<String> {
+        self.receiver_type_base_for_param_method_call(checked_param, object, checked_param_type)
     }
 
     pub(crate) fn has_mutable_method_call(
@@ -535,182 +685,88 @@ impl<'ast> Analyzer<'ast> {
         param_type_hint: Option<&Type>,
     ) -> bool {
         match expr {
-            Expression::MethodCall { object, method, .. } => {
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                ..
+            } => {
                 if self.is_in_receiver_chain(name, object) {
-                    if super::stdlib_method_traits::method_mutates_receiver(method) {
+                    let bounded = self.resolve_field_chain_type_for_param(name, object, param_type_hint);
+                    if let Some(writes) = bounded.and_then(|ty| self.bound_method_writes(&ty, method, registry)) {
+                        return writes;
+                    }
+                    let receiver_base =
+                        self.receiver_base_by_declaration(name, object, registry, param_type_hint);
+                    if super::stdlib_method_traits::method_call_mutates_receiver(
+                        method,
+                        receiver_base.as_deref(),
+                        registry,
+                    ) {
                         return true;
                     }
-                    // PRIORITY 1: Type-qualified registry lookup when we know the receiver type.
-                    // This prevents cross-type collisions where `set_lighting` from TypeA
-                    // shadows `VoxelGPURenderer::set_lighting` in the bare-name registry.
-                    let mut qualified_attempted = false;
-                    if let Expression::Identifier { name: recv, .. } = &**object {
-                        if recv == name {
-                            if let Some(param_ty) = param_type_hint {
-                                if let Type::Custom(type_name) = param_ty {
-                                    qualified_attempted = true;
-                                    if let Some(sig) = registry
-                                        .get_signature(&format!("{}::{}", type_name, method))
-                                    {
-                                        if sig.has_self_receiver {
-                                            if let Some(mode) = sig.param_ownership.first() {
-                                                return matches!(mode, OwnershipMode::MutBorrowed);
-                                            }
-                                        }
-                                        // Stale metadata may have has_self_receiver=false for
-                                        // methods that do take self. Fall through to heuristics
-                                        // instead of returning false.
-                                        if !sig.has_self_receiver && sig.param_ownership.is_empty()
-                                        {
-                                            if super::stdlib_method_traits::method_mutates_receiver(
-                                                method,
-                                            ) {
-                                                return true;
-                                            }
-                                        } else {
-                                            return false;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if receiver_base.is_some() {
+                        return false;
                     }
-
-                    // PRIORITY 1b: For chained field access (param.field.method()),
-                    // resolve the intermediate field type and use it for qualified lookup.
-                    // Example: game_state.inventory.has_item() → resolve inventory to Inventory,
-                    // then look up Inventory::has_item instead of GameState::has_item.
-                    if let Some(receiver_type) =
-                        self.resolve_field_chain_type_for_param(name, object, param_type_hint)
-                    {
-                        if let Type::Custom(recv_type_name) = &receiver_type {
-                            qualified_attempted = true;
-                            let qname = format!("{}::{}", recv_type_name, method);
-                            if let Some(sig) = registry.get_signature(&qname) {
-                                if sig.has_self_receiver {
-                                    if let Some(mode) = sig.param_ownership.first() {
-                                        return matches!(mode, OwnershipMode::MutBorrowed);
-                                    }
-                                }
-                                if !sig.has_self_receiver && sig.param_ownership.is_empty() {
-                                    if super::stdlib_method_traits::method_mutates_receiver(method)
-                                    {
-                                        return true;
-                                    }
-                                } else {
-                                    return false;
-                                }
-                            }
-                        }
+                    // Receiver type unknown: fail closed (assume mutation) unless the signature
+                    // registry shows every method of this name takes a read-only receiver.
+                    if param_type_hint.is_none() {
+                        return !super::stdlib_method_traits::is_known_readonly_qualified(
+                            method, None, registry,
+                        );
                     }
+                    return false;
+                }
 
-                    // PRIORITY 2: Unqualified lookup (only when no collision).
-                    if !registry.has_collision(method) {
-                        if let Some(sig) = registry.get_signature(method) {
-                            if sig.has_self_receiver {
-                                if let Some(mode) = sig.param_ownership.first() {
-                                    if matches!(mode, OwnershipMode::MutBorrowed) {
-                                        return true;
-                                    }
-                                    return false;
-                                }
-                            }
-                            return false;
-                        }
-                    }
-
-                    // When we attempted a type-qualified lookup for a USER type
-                    // but the method wasn't found, skip the generic heuristic.
-                    // The method may not be analyzed yet; multi-pass convergence
-                    // will resolve it once the method IS registered.
-                    // BUT: For stdlib types (Vec, HashMap, String), the heuristic
-                    // is always correct, so don't skip it.
-                    let is_stdlib_type = param_type_hint.is_some_and(|ty| {
-                        crate::type_classification::is_stdlib_collection_or_wrapper(ty)
-                    });
-                    if !qualified_attempted || is_stdlib_type {
-                        if super::stdlib_method_traits::method_mutates_receiver(method) {
+                // Module-qualified free calls parse as MethodCall (`station_builder.set_if`).
+                if let Some(func_name) = Self::method_call_module_qualified_name(object, method) {
+                    for (i, (_, arg)) in arguments.iter().enumerate() {
+                        if Self::is_place_of(name, arg)
+                            && self.arg_passed_to_mut_borrowed_callee(
+                                name,
+                                &func_name,
+                                object,
+                                i,
+                                registry,
+                                param_type_hint,
+                            )
+                        {
                             return true;
                         }
                     }
-
-                    if super::stdlib_method_traits::is_known_readonly(method) {
-                        return false;
-                    }
-
-                    // Copy field receiver: readonly methods on copy fields do not mutate the root binding.
-                    if let Some(field_ty) =
-                        self.resolve_field_chain_type_for_param(name, object, param_type_hint)
-                    {
-                        if let Some(recv_name) = type_base_for_registry_lookup(&field_ty)
-                        {
-                            if super::stdlib_method_traits::is_known_readonly_qualified(
-                                method,
-                                Some(&recv_name),
-                                registry,
-                            ) {
-                                return false;
-                            }
-                            if !super::stdlib_method_traits::method_mutates_receiver_qualified(
-                                method,
-                                Some(&recv_name),
-                                registry,
-                            ) && self.is_copy_type(&field_ty)
-                            {
-                                return false;
-                            }
-                        } else if self.is_copy_type(&field_ty) {
-                            if super::stdlib_method_traits::method_mutates_receiver(method) {
-                                return true;
-                            }
-                            return false;
-                        }
-                    }
-
-                    // Fallback: unique qualified method lookup (any type with this method).
-                    if let Expression::Identifier { name: recv, .. } = &**object {
-                        if recv == name {
-                            if let Some(sig) = Self::unique_qualified_method_sig(registry, method) {
-                                if sig.has_self_receiver {
-                                    if let Some(mode) = sig.param_ownership.first() {
-                                        return matches!(mode, OwnershipMode::MutBorrowed);
-                                    }
-                                }
-                                return false;
-                            }
-                        }
-                    }
-
-                    // UNKNOWN METHOD: When we attempted a type-qualified lookup
-                    // (had a type hint) but the method wasn't in the registry,
-                    // assume non-mutation and rely on multi-pass convergence.
-                    // Without a type hint, conservatively assume mutation only when
-                    // stdlib heuristics already failed to classify the method.
-                    if param_type_hint.is_none() {
-                        return true;
-                    }
-                    return false;
                 }
 
-                // Check if param is passed as an argument to a method whose
-                // corresponding parameter has MutBorrowed ownership.
-                // Example: obj.apply(state) where apply expects &mut DialogueState
-                // → state must be MutBorrowed.
-                // HashMap/HashSet key args are never mut-borrowed (get_mut key is &Q not &mut Q).
-                if super::stdlib_method_traits::is_collection_key_method(method) {
-                    return false;
-                }
-                if let Expression::MethodCall { arguments, .. } = expr {
-                    for (i, (_, arg)) in arguments.iter().enumerate() {
-                        if matches!(arg, Expression::Identifier { name: id, .. } if id == name) {
-                            if let Some(sig) = registry.lookup_method(method) {
-                                if sig
-                                    .param_ownership_for_arg(i)
-                                    .is_some_and(|m| matches!(m, OwnershipMode::MutBorrowed))
-                                {
-                                    return true;
-                                }
-                            }
+                // HashMap/HashSet key args are Borrowed (`&Q`), never MutBorrowed.
+                // Signature loop below decides MutBorrowed from param_ownership — do not
+                // short-circuit on method-name lists (Vec::remove shares "remove").
+                for (i, (_, arg)) in arguments.iter().enumerate() {
+                    if Self::is_place_of(name, arg) {
+                        // Receiver type for the *object*, not the checked arg name.
+                        // `receiver_type_base_for_param_method_call(arg, …)` is wrong here:
+                        // `loader.load(path)` checks `path` but the receiver is `loader`.
+                        let receiver_type =
+                            self.method_call_object_type_base(object, name, param_type_hint);
+                        // `out.push(item)` stores owned `item` into the receiver — not
+                        // `&mut item` (Vec::push self slot is MutBorrowed, arg is Owned).
+                        if Self::method_call_argument_stores_owned_payload(
+                            method,
+                            receiver_type.as_deref(),
+                            i,
+                            arguments.len(),
+                            registry,
+                        ) {
+                            continue;
+                        }
+                        // Fail closed: typed / unique signature only — never bare
+                        // `lookup_method("load")` (first hit among MutBorrowed homonyms).
+                        if super::stdlib_method_traits::callable_arg_expects_mut_borrow(
+                            method,
+                            receiver_type.as_deref(),
+                            i,
+                            false,
+                            registry,
+                        ) {
+                            return true;
                         }
                     }
                 }
@@ -718,6 +774,9 @@ impl<'ast> Analyzer<'ast> {
             }
             Expression::TryOp { expr, .. } => {
                 self.has_mutable_method_call(name, expr, registry, param_type_hint)
+            }
+            Expression::MacroInvocation { args, .. } => {
+                args.iter().any(|arg| self.has_mutable_method_call(name, arg, registry, param_type_hint))
             }
             Expression::Block { statements, .. } => {
                 for s in statements {
@@ -785,80 +844,169 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    /// Known read-only methods that always take &self (not &mut self).
-    pub(super) fn is_known_readonly_method(method: &str) -> bool {
-        super::stdlib_method_traits::is_known_readonly(method)
-    }
-
     /// Check if the parameter is the receiver of method calls that could potentially mutate.
-    /// Returns true if there are method calls on the parameter that aren't known to be read-only.
-    /// This catches patterns like `loader.load(...)` where .load() could require &mut self.
-    pub(super) fn has_potentially_mutating_method_call(
+    /// Returns true when registry lookup shows mutation or the method is not consensus-read-only.
+    pub(super) fn has_potentially_mutating_method_call_in_tryop(
         &self,
         name: &str,
         statements: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+        param_type: &Type,
     ) -> bool {
         for stmt in statements {
-            if self.stmt_has_potentially_mutating_method_call(name, stmt) {
+            if self.stmt_has_potentially_mutating_method_call_in_tryop(
+                name, stmt, registry, param_type,
+            ) {
                 return true;
             }
         }
         false
     }
 
-    pub(crate) fn stmt_has_potentially_mutating_method_call(
+    fn stmt_has_potentially_mutating_method_call_in_tryop(
         &self,
         name: &str,
         stmt: &Statement<'ast>,
+        registry: &SignatureRegistry,
+        param_type: &Type,
     ) -> bool {
         match stmt {
-            Statement::Expression { expr, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, expr)
-            }
-            Statement::Let { value, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, value)
-            }
-            Statement::Return { value: Some(v), .. } => {
-                self.expr_has_potentially_mutating_method_call(name, v)
-            }
-            Statement::Assignment { value, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, value)
-            }
+            Statement::Expression { expr, .. } => self
+                .expr_has_potentially_mutating_method_call_in_tryop(
+                    name, expr, registry, param_type,
+                ),
+            Statement::Let { value, .. } => self
+                .expr_has_potentially_mutating_method_call_in_tryop(
+                    name, value, registry, param_type,
+                ),
+            Statement::Return { value: Some(v), .. } => self
+                .expr_has_potentially_mutating_method_call_in_tryop(name, v, registry, param_type),
+            Statement::Assignment { value, .. } => self
+                .expr_has_potentially_mutating_method_call_in_tryop(
+                    name, value, registry, param_type,
+                ),
             Statement::If {
                 condition,
                 then_block,
                 else_block,
                 ..
             } => {
-                self.expr_has_potentially_mutating_method_call(name, condition)
-                    || self.has_potentially_mutating_method_call(name, then_block)
-                    || else_block
-                        .as_ref()
-                        .is_some_and(|b| self.has_potentially_mutating_method_call(name, b))
+                self.expr_has_potentially_mutating_method_call_in_tryop(
+                    name, condition, registry, param_type,
+                ) || self.has_potentially_mutating_method_call_in_tryop(
+                    name, then_block, registry, param_type,
+                ) || else_block.as_ref().is_some_and(|b| {
+                    self.has_potentially_mutating_method_call_in_tryop(
+                        name, b, registry, param_type,
+                    )
+                })
             }
             Statement::While {
                 condition, body, ..
             } => {
-                self.expr_has_potentially_mutating_method_call(name, condition)
-                    || self.has_potentially_mutating_method_call(name, body)
+                self.expr_has_potentially_mutating_method_call_in_tryop(
+                    name, condition, registry, param_type,
+                ) || self
+                    .has_potentially_mutating_method_call_in_tryop(name, body, registry, param_type)
             }
             Statement::Loop { body, .. } | Statement::For { body, .. } => {
-                self.has_potentially_mutating_method_call(name, body)
+                self.has_potentially_mutating_method_call_in_tryop(name, body, registry, param_type)
             }
             Statement::Match { value, arms, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, value)
-                    || arms
-                        .iter()
-                        .any(|arm| self.expr_has_potentially_mutating_method_call(name, arm.body))
+                self.expr_has_potentially_mutating_method_call_in_tryop(
+                    name, value, registry, param_type,
+                ) || arms.iter().any(|arm| {
+                    self.expr_has_potentially_mutating_method_call_in_tryop(
+                        name, arm.body, registry, param_type,
+                    )
+                })
             }
             _ => false,
         }
     }
 
-    pub(crate) fn expr_has_potentially_mutating_method_call(
+    /// True when `param.method()` (or `param.field…method()`) under `?` may need `&mut self`.
+    fn param_receiver_method_might_mutate(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        object: &Expression<'ast>,
+        method: &str,
+        registry: &SignatureRegistry,
+    ) -> bool {
+        if !self.is_in_receiver_chain(param_name, object) {
+            return false;
+        }
+        let receiver_base =
+            self.receiver_type_base_for_param_method_call(param_name, object, Some(param_type));
+        if super::stdlib_method_traits::method_call_mutates_receiver(
+            method,
+            receiver_base.as_deref(),
+            registry,
+        ) {
+            return true;
+        }
+        if super::stdlib_method_traits::method_call_consumes_receiver(
+            method,
+            receiver_base.as_deref(),
+            registry,
+        ) {
+            return true;
+        }
+        // Type-qualified readonly wins — do not require unqualified stdlib consensus
+        // (user `AssetLoader::load` must not be poisoned by missing `::{load}` consensus).
+        if super::stdlib_method_traits::is_known_readonly_qualified(
+            method,
+            receiver_base.as_deref(),
+            registry,
+        ) {
+            return false;
+        }
+        false
+    }
+
+    fn expr_has_potentially_mutating_method_call_in_tryop(
         &self,
         name: &str,
         expr: &Expression<'ast>,
+        registry: &SignatureRegistry,
+        param_type: &Type,
+    ) -> bool {
+        match expr {
+            Expression::TryOp { expr: inner, .. } => {
+                self.expr_under_tryop_might_mutate_param(name, inner, registry, param_type)
+            }
+            Expression::Block { statements, .. } => self
+                .has_potentially_mutating_method_call_in_tryop(
+                    name, statements, registry, param_type,
+                ),
+            Expression::Binary { left, right, .. } => {
+                self.expr_has_potentially_mutating_method_call_in_tryop(
+                    name, left, registry, param_type,
+                ) || self.expr_has_potentially_mutating_method_call_in_tryop(
+                    name, right, registry, param_type,
+                )
+            }
+            Expression::Unary { operand, .. } => self
+                .expr_has_potentially_mutating_method_call_in_tryop(
+                    name, operand, registry, param_type,
+                ),
+            Expression::Call { arguments, .. } => arguments.iter().any(|(_, arg)| {
+                self.expr_has_potentially_mutating_method_call_in_tryop(
+                    name, arg, registry, param_type,
+                )
+            }),
+            _ => false,
+        }
+    }
+
+    /// Recurse into the scrutinee of `?` — method calls here may need `&mut self`.
+    fn expr_under_tryop_might_mutate_param(
+        &self,
+        name: &str,
+        expr: &Expression<'ast>,
+        registry: &SignatureRegistry,
+        param_type: &Type,
     ) -> bool {
         match expr {
             Expression::MethodCall {
@@ -867,135 +1015,33 @@ impl<'ast> Analyzer<'ast> {
                 arguments,
                 ..
             } => {
-                if let Expression::Identifier { name: id, .. } = &**object {
-                    if id == name && !Self::is_known_readonly_method(method) {
-                        return true;
-                    }
+                if self
+                    .param_receiver_method_might_mutate(name, param_type, object, method, registry)
+                {
+                    return true;
                 }
-                // Also check if the parameter is the receiver via field chain
-                if let Expression::FieldAccess { object: inner, .. } = &**object {
-                    if let Expression::Identifier { name: id, .. } = &**inner {
-                        if id == name && !Self::is_known_readonly_method(method) {
-                            return true;
-                        }
-                    }
-                }
-                self.expr_has_potentially_mutating_method_call(name, object)
-                    || arguments
-                        .iter()
-                        .any(|(_, arg)| self.expr_has_potentially_mutating_method_call(name, arg))
-            }
-            Expression::Call { arguments, .. } => arguments
-                .iter()
-                .any(|(_, arg)| self.expr_has_potentially_mutating_method_call(name, arg)),
-            Expression::Binary { left, right, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, left)
-                    || self.expr_has_potentially_mutating_method_call(name, right)
-            }
-            Expression::Unary { operand, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, operand)
-            }
-            Expression::Block { statements, .. } => {
-                self.has_potentially_mutating_method_call(name, statements)
-            }
-            Expression::Index { object, index, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, object)
-                    || self.expr_has_potentially_mutating_method_call(name, index)
-            }
-            Expression::FieldAccess { object, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, object)
-            }
-            // TDD FIX: TryOp wraps expressions with `?` (error propagation).
-            Expression::TryOp { expr, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, expr)
-            }
-            _ => false,
-        }
-    }
-
-    /// Like [`Self::has_potentially_mutating_method_call`] but only for calls under `?`.
-    /// Example: `loader.load(...)?` must not leave `loader` as `&T` when `.load()` may need &mut.
-    pub(super) fn has_potentially_mutating_method_call_in_tryop(
-        &self,
-        name: &str,
-        statements: &[&'ast Statement<'ast>],
-    ) -> bool {
-        for stmt in statements {
-            if self.stmt_has_potentially_mutating_method_call_in_tryop(name, stmt) {
-                return true;
-            }
-        }
-        false
-    }
-
-    pub(crate) fn stmt_has_potentially_mutating_method_call_in_tryop(
-        &self,
-        name: &str,
-        stmt: &Statement<'ast>,
-    ) -> bool {
-        match stmt {
-            Statement::Expression { expr, .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, expr)
-            }
-            Statement::Let { value, .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, value)
-            }
-            Statement::Return { value: Some(v), .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, v)
-            }
-            Statement::Assignment { value, .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, value)
-            }
-            Statement::If {
-                condition,
-                then_block,
-                else_block,
-                ..
-            } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, condition)
-                    || self.has_potentially_mutating_method_call_in_tryop(name, then_block)
-                    || else_block.as_ref().is_some_and(|b| {
-                        self.has_potentially_mutating_method_call_in_tryop(name, b)
+                self.expr_under_tryop_might_mutate_param(name, object, registry, param_type)
+                    || arguments.iter().any(|(_, arg)| {
+                        self.expr_under_tryop_might_mutate_param(name, arg, registry, param_type)
                     })
             }
-            Statement::While {
-                condition, body, ..
-            } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, condition)
-                    || self.has_potentially_mutating_method_call_in_tryop(name, body)
+            Expression::TryOp { expr: inner, .. } => {
+                self.expr_under_tryop_might_mutate_param(name, inner, registry, param_type)
             }
-            Statement::Loop { body, .. } | Statement::For { body, .. } => {
-                self.has_potentially_mutating_method_call_in_tryop(name, body)
-            }
-            Statement::Match { value, arms, .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, value)
-                    || arms.iter().any(|arm| {
-                        self.expr_has_potentially_mutating_method_call_in_tryop(name, arm.body)
-                    })
-            }
-            _ => false,
-        }
-    }
-
-    pub(crate) fn expr_has_potentially_mutating_method_call_in_tryop(
-        &self,
-        name: &str,
-        expr: &Expression<'ast>,
-    ) -> bool {
-        match expr {
-            Expression::TryOp { expr, .. } => {
-                self.expr_has_potentially_mutating_method_call(name, expr)
-            }
-            Expression::Block { statements, .. } => {
-                self.has_potentially_mutating_method_call_in_tryop(name, statements)
-            }
+            Expression::Block { statements, .. } => self
+                .has_potentially_mutating_method_call_in_tryop(
+                    name, statements, registry, param_type,
+                ),
             Expression::Binary { left, right, .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, left)
-                    || self.expr_has_potentially_mutating_method_call_in_tryop(name, right)
+                self.expr_under_tryop_might_mutate_param(name, left, registry, param_type)
+                    || self.expr_under_tryop_might_mutate_param(name, right, registry, param_type)
             }
             Expression::Unary { operand, .. } => {
-                self.expr_has_potentially_mutating_method_call_in_tryop(name, operand)
+                self.expr_under_tryop_might_mutate_param(name, operand, registry, param_type)
             }
+            Expression::Call { arguments, .. } => arguments.iter().any(|(_, arg)| {
+                self.expr_under_tryop_might_mutate_param(name, arg, registry, param_type)
+            }),
             _ => false,
         }
     }
@@ -1164,40 +1210,8 @@ impl<'ast> Analyzer<'ast> {
             _ => {}
         }
     }
-
-    /// When exactly one registry entry matches `Type::method`, trust its self ownership.
-    fn unique_qualified_method_sig<'a>(
-        registry: &'a SignatureRegistry,
-        method: &str,
-    ) -> Option<&'a FunctionSignature> {
-        if registry.has_collision(method) {
-            return None;
-        }
-        let pattern = format!("::{}", method);
-        let mut matches = registry
-            .signatures
-            .iter()
-            .filter(|(key, _)| key.ends_with(&pattern));
-        let first = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        Some(first.1)
-    }
 }
 
-fn type_base_for_registry_lookup(ty: &Type) -> Option<String> {
-    match ty {
-        Type::Custom(name) => Some(name.split('<').next().unwrap_or(name).to_string()),
-        Type::Parameterized(base, _) => Some(base.clone()),
-        Type::Reference(inner) | Type::MutableReference(inner) => {
-            type_base_for_registry_lookup(inner)
-        }
-        Type::Float => Some("f32".into()),
-        Type::Int => Some("i32".into()),
-        Type::Uint => Some("usize".into()),
-        Type::Bool => Some("bool".into()),
-        Type::String => Some("string".into()),
-        _ => None,
-    }
+pub(super) fn type_base_for_registry_lookup(ty: &Type) -> Option<String> {
+    crate::type_classification::type_to_registry_base(ty)
 }

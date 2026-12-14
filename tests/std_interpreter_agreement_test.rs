@@ -1,0 +1,261 @@
+//! Gates: the standard library the compiler offers and the interpreter's builtins agree, in the module-qualified
+//! form programs use (`mime.APPLICATION_JSON`, `encoding.url_decode(..)`, `regex.find_all(..)`).
+//!
+//! 1. Every top-level `fn` / `const` declared in `std/<mod>.wj` or `std/<mod>/mod.wj` is registered in the
+//!    interpreter registry as `"<mod>::<name>"` (a function or a constant), or is listed in
+//!    `tests/data/std_interpreter_missing.txt`.
+//! 2. The same for every public free function / constant of `crates/windjammer-runtime/src/<mod>.rs`, which is what
+//!    compiled programs actually call (`std/regex.wj` does not even declare `find_all`), against
+//!    `tests/data/runtime_interpreter_missing.txt`.
+//! 3. Qualified use works end to end: a constant read as `mod.NAME` and `mod::NAME` through the real interpreter,
+//!    for every registered std module constant.
+//!
+//! The lists are ratchets: they may only shrink. A listed name that gains a builtin must be removed; a new
+//! declaration without a builtin fails. (Arity is not checked: builtins take `&[Value]`.)
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use windjammer::interpreter::builtins::Registry;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn is_ident(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Top-level `fn name` / `const NAME` of a source file (column 0, before any `#[cfg(test)]`).
+fn top_level_names(src: &str, require_pub: bool) -> Vec<String> {
+    let src = src.split("#[cfg(test)]").next().unwrap_or(src);
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let l = match line.strip_prefix("pub ") {
+            Some(rest) => rest,
+            None if require_pub => continue,
+            None => line,
+        };
+        let l = l.strip_prefix("async ").unwrap_or(l);
+        for kw in ["fn ", "const "] {
+            if let Some(rest) = l.strip_prefix(kw) {
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if is_ident(&name) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn std_module(stem: &str) -> &str {
+    stem.strip_suffix("_mod").or_else(|| stem.strip_suffix("_runtime")).unwrap_or(stem)
+}
+
+/// `module::name` for everything `std/*.wj` and `std/*/mod.wj` declare.
+fn declared_std() -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    for e in fs::read_dir(root().join("std")).unwrap().flatten() {
+        let p = e.path();
+        let (module, file) = if p.is_dir() {
+            (p.file_name().unwrap().to_string_lossy().to_string(), p.join("mod.wj"))
+        } else if p.extension().is_some_and(|x| x == "wj") {
+            (p.file_stem().unwrap().to_string_lossy().to_string(), p.clone())
+        } else {
+            continue;
+        };
+        if matches!(module.as_str(), "basic_test" | "test_simple") || !file.is_file() {
+            continue;
+        }
+        for name in top_level_names(&fs::read_to_string(&file).unwrap(), false) {
+            set.insert(format!("{module}::{name}"));
+        }
+    }
+    set
+}
+
+/// Runtime modules that are test-framework, FFI-glue or developer-tooling internals rather than the
+/// standard library programs import (the interpreter has its own `assert*` intrinsics and `@test` runner).
+const NOT_PROGRAM_STD: &[&str] =
+    &["bench", "contracts", "doc_test", "ffi", "fixtures", "mock", "mock_function", "mock_interface", "property", "setup_teardown", "test", "test_output", "testing", "timeout"];
+
+/// Runtime functions that exist for compiled programs only: they take Rust closures or generic journal types, so no
+/// interpreter builtin can mirror them. The interpreter implements the same semantics natively (src/interpreter/durable_rt.rs,
+/// gated by tests/effect_durable_test.rs and the compiled-journal differential). `task::*` are the lowering targets of the
+/// ADR-0004 syntax (`spawn`, `async`, `select`, the scheduler's local queue): the interpreter runs the syntax itself
+/// (src/interpreter/sched.rs, tests/conformance/concurrency/), and no program names these functions.
+const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn"];
+
+/// `module::name` for the public free functions / constants of the runtime crate.
+fn declared_runtime() -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    for e in fs::read_dir(root().join("crates/windjammer-runtime/src")).unwrap().flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "rs") {
+            continue;
+        }
+        let stem = p.file_stem().unwrap().to_string_lossy().to_string();
+        if stem == "lib" || NOT_PROGRAM_STD.contains(&std_module(&stem)) {
+            continue;
+        }
+        for name in top_level_names(&fs::read_to_string(&p).unwrap(), true) {
+            if COMPILED_ONLY.contains(&format!("{}::{}", std_module(&stem), name).as_str()) {
+                continue;
+            }
+            set.insert(format!("{}::{}", std_module(&stem), name));
+        }
+    }
+    set
+}
+
+fn read_list(path: &Path) -> BTreeSet<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn missing_from(registry: &Registry, declared: &BTreeSet<String>) -> BTreeSet<String> {
+    declared.iter().filter(|d| !registry.has_function(d) && registry.constant(d).is_none()).cloned().collect()
+}
+
+fn check_ratchet(declared: BTreeSet<String>, list: &str, header: &str, what: &str) {
+    let registry = Registry::standard();
+    let missing = missing_from(&registry, &declared);
+    let list_path = root().join("tests/data").join(list);
+    if std::env::var("WJ_UPDATE_STD_GATE").is_ok() {
+        fs::write(&list_path, format!("{header}{}\n", missing.iter().cloned().collect::<Vec<_>>().join("\n"))).unwrap();
+        return;
+    }
+    let allowed = read_list(&list_path);
+    let new_missing: Vec<_> = missing.difference(&allowed).collect();
+    let now_present: Vec<_> = allowed.difference(&missing).collect();
+    assert!(new_missing.is_empty(), "{what} the interpreter lacks (add builtins, do not grow {list}): {new_missing:?}");
+    assert!(now_present.is_empty(), "now implemented or no longer declared; delete from tests/data/{list}: {now_present:?}");
+}
+
+#[test]
+fn std_declarations_and_interpreter_builtins_agree() {
+    check_ratchet(
+        declared_std(),
+        "std_interpreter_missing.txt",
+        "# std/<mod>.wj and std/<mod>/mod.wj top-level fns and consts with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement\n",
+        "std declares names",
+    );
+}
+
+#[test]
+fn runtime_public_functions_and_interpreter_builtins_agree() {
+    check_ratchet(
+        declared_runtime(),
+        "runtime_interpreter_missing.txt",
+        "# windjammer-runtime public free fns and consts (as `module::name`) with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement\n",
+        "the runtime exports names",
+    );
+}
+
+/// Every standard-library module constant reads the same through `mod.NAME` and `mod::NAME` in a program.
+#[test]
+fn module_constants_are_readable_in_qualified_form() {
+    let registry = Registry::standard();
+    let names: Vec<String> = declared_std()
+        .into_iter()
+        .filter(|d| d.rsplit_once("::").unwrap().1.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+        .filter(|d| registry.constant(d).is_some())
+        .collect();
+    assert!(names.len() > 20, "expected the mime and math constants, found {}", names.len());
+    let modules: BTreeSet<&str> = names.iter().map(|n| n.split_once("::").unwrap().0).collect();
+    let mut src = String::new();
+    for m in &modules {
+        src.push_str(&format!("use std::{m}\n"));
+    }
+    src.push_str("\nfn main() {\n");
+    for n in &names {
+        let (m, c) = n.split_once("::").unwrap();
+        src.push_str(&format!("    assert_eq(\"${{{m}.{c}}}\", \"${{{m}::{c}}}\")\n"));
+    }
+    src.push_str("    println(\"ok\")\n}\n");
+    let dir = tempfile::TempDir::new().unwrap();
+    let f = dir.path().join("prog.wj");
+    fs::write(&f, src).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wj")).args(["run", "--interpret"]).arg(&f).current_dir(dir.path()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "ok\n", "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+// ---- unimplemented std functions stop the program; they never evaluate to nothing -----------------------------
+
+/// Every name on the shrink-only lists, i.e. everything the standard library declares that the interpreter
+/// cannot run.
+fn allowlisted() -> BTreeSet<String> {
+    let mut all = read_list(&root().join("tests/data/std_interpreter_missing.txt"));
+    all.extend(read_list(&root().join("tests/data/runtime_interpreter_missing.txt")));
+    all
+}
+
+/// Run `fn main` calling `call` (after `use std::<module>`) through `wj run --interpret`.
+/// Returns (stdout, stderr, exit code).
+fn run_call(module: &str, call: &str) -> (String, String, i32) {
+    let dir = tempfile::TempDir::new().unwrap();
+    let f = dir.path().join("prog.wj");
+    fs::write(&f, format!("use std::{module}\n\nfn main() {{\n    println(\"before\")\n    let r = {call}\n    println(\"after\")\n}}\n")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", "--interpret"])
+        .arg(&f)
+        .current_dir(dir.path())
+        .env("WJ_NO_STALE_WARN", "1")
+        .output()
+        .unwrap();
+    (String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string(), o.status.code().unwrap_or(-1))
+}
+
+/// Names that collide with a type keyword, so `module::name()` does not parse (the dot form is still checked).
+const NOT_WRITABLE_AS_PATH: &[&str] = &["json::string"];
+
+/// Calling an allowlisted (unimplemented) std function in any spelling stops with exit status 2 and says
+/// "not implemented by the interpreter"; the statement after the call never runs, so the call cannot have
+/// evaluated to a silent `None`/unit (the stale-binary bug this gate exists for).
+#[test]
+fn calling_an_unimplemented_std_function_stops_with_exit_2() {
+    let names: Vec<String> = allowlisted().into_iter().collect();
+    assert!(names.len() > 50, "the allowlists are unexpectedly small: {}", names.len());
+    let failures = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for chunk in names.chunks(names.len().div_ceil(4)) {
+            let failures = &failures;
+            s.spawn(move || {
+                for n in chunk {
+                    let (m, f) = n.split_once("::").unwrap();
+                    for (form, call) in [("path", format!("{m}::{f}()")), ("dot", format!("{m}.{f}()"))] {
+                        if form == "path" && NOT_WRITABLE_AS_PATH.contains(&n.as_str()) {
+                            continue;
+                        }
+                        let (out, err, code) = run_call(m, &call);
+                        // `wj check` may reject a name the runtime exports but std/*.wj never declares (WJ0036): also a stop
+                        // ... and WJ0002 ("cannot find function in std::module", exit 1) is the same stop for a name std/*.wj does not declare
+                        // (`async::sleep` is a runtime-only async fn; std/async.wj offers `sleep_ms`): the call never reaches the interpreter.
+                        let stopped_by_check = code == 1 && err.contains("[WJ0002]") && err.contains("cannot find function");
+                        let ok = ((code == 2 && (err.contains("not implemented by the interpreter") || err.contains("[WJ0036]"))) || stopped_by_check) && !out.contains("after");
+                        if !ok {
+                            failures.lock().unwrap().push(format!("{n} ({form}): exit {code}, stdout {out:?}, stderr {:?}", err.lines().next().unwrap_or("")));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "{} unimplemented std calls did not stop with exit 2:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The oracle for the gate above: an implemented function in the same spelling does run to completion.
+#[test]
+fn an_implemented_std_function_still_runs_in_both_spellings() {
+    for call in ["math::sqrt(4.0)", "math.sqrt(4.0)"] {
+        let (out, err, code) = run_call("math", call);
+        assert_eq!((out.as_str(), code), ("before\nafter\n", 0), "{call}: {err}");
+    }
+}

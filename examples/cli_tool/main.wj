@@ -38,7 +38,7 @@ struct ProcessResult {
 
 fn process_file(path: string, args: &Args) -> Result<ProcessResult, string> {
     if args.verbose {
-        println("Processing: {}", path)
+        println("Processing: ${path}")
     }
     
     // Read the file
@@ -60,10 +60,10 @@ fn process_file(path: string, args: &Args) -> Result<ProcessResult, string> {
     let output_path = match &args.output_dir {
         Some(dir) => {
             let filename = Path::new(&path).file_name().unwrap()
-            format!("{}/{}", dir, filename.to_string_lossy())
+            "${dir}/${filename.to_string_lossy()}"
         }
         None => {
-            format!("{}.processed", path)
+            "${path}.processed"
         }
     }
     
@@ -87,7 +87,7 @@ fn main() -> Result<(), string> {
     }
     
     if args.verbose {
-        println("Processing {} files with {} workers", args.files.len(), args.workers)
+        println("Processing ${args.files.len()} files with ${args.workers} workers")
     }
     
     // Process files concurrently using channels
@@ -96,52 +96,52 @@ fn main() -> Result<(), string> {
     let file_count = args.files.len()
     let files = args.files.clone()
     
-    // Spawn worker threads
-    for file in files {
-        let tx_clone = tx.clone()
-        let args_copy = args.clone()
-        
-        thread {
-            let result = process_file(file, &args_copy)
-            tx_clone.send(result).unwrap()
-        }
-    }
-    
-    // Drop the original sender so the channel closes when done
-    drop(tx)
-    
-    // Collect results
     let mut total_lines = 0
     let mut success_count = 0
     let mut error_count = 0
-    
-    for result in rx {
-        match result {
-            Ok(res) => {
-                success_count += 1
-                total_lines += res.lines_processed
-                
-                if args.verbose {
-                    println("✓ {} -> {} ({} lines)", 
-                        res.input_file, 
-                        res.output_file, 
-                        res.lines_processed)
-                }
-            }
-            Err(e) => {
-                error_count += 1
-                eprintln("✗ Error: {}", e)
+    scope {
+        // Spawn worker tasks; the scope waits for all of them
+        for file in files {
+            let tx_clone = tx.clone()
+            let args_copy = args.clone()
+        
+            spawn {
+                let result = process_file(file, &args_copy)
+                tx_clone.send(result).unwrap()
             }
         }
-    }
     
+        // Drop the original sender so the channel closes when done
+        drop(tx)
+    
+        // Collect results
+    
+        for result in rx {
+            match result {
+                Ok(res) => {
+                    success_count += 1
+                    total_lines += res.lines_processed
+                
+                    if args.verbose {
+                        println("✓ ${res.input_file} -> ${res.output_file} (${res.lines_processed} lines)")
+                    }
+                }
+                Err(e) => {
+                    error_count += 1
+                    eprintln("✗ Error: ${e}")
+                }
+            }
+        }
+    
+    }
+
     // Print summary
     println("\nSummary:")
-    println("  Files processed: {}/{}", success_count, file_count)
-    println("  Total lines: {}", total_lines)
+    println("  Files processed: ${success_count}/${file_count}")
+    println("  Total lines: ${total_lines}")
     
     if error_count > 0 {
-        println("  Errors: {}", error_count)
+        println("  Errors: ${error_count}")
     }
     
     Ok(())

@@ -10,6 +10,41 @@ pub fn format_shader_error(message: &str, source: &str) -> String {
     out
 }
 
+/// WJ0196: fail with the offending line when the source holds a character WJSL cannot tokenize
+/// (a `#` line, a stray `$`, ...), instead of letting it end the token stream silently.
+pub fn reject_unexpected_char(source: &str) -> anyhow::Result<()> {
+    let Some((ch, line, col)) = crate::wjsl::lexer::first_unexpected_char(source) else {
+        return Ok(());
+    };
+    let text = source.lines().nth(line - 1).unwrap_or("").trim_end();
+    let hint = if ch == '#' && text.trim_start().starts_with("#include") {
+        "`#include` needs the include resolver (`wj build` resolves includes; a bare transpile does not); the native form is `use \"path\"`"
+    } else if ch == '#' {
+        "WJSL has no `#` comments or directives; start a comment with `//`"
+    } else {
+        "remove the character, or write it inside a `//` comment"
+    };
+    Err(anyhow::anyhow!(
+        "error[WJ0196]: unexpected character `{ch}` at line {line}, column {col}\n  | {text}\n  hint: {hint}"
+    ))
+}
+
+/// Source-aware diagnostics for the WJSL pipeline: enriches errors from any stage.
+pub struct ShaderDiagnostics<'a> {
+    source: &'a str,
+}
+
+impl<'a> ShaderDiagnostics<'a> {
+    pub fn new(source: &'a str) -> Self {
+        Self { source }
+    }
+
+    /// Wrap an error with WJSL context and fix hints.
+    pub fn enrich(&self, err: anyhow::Error) -> anyhow::Error {
+        enrich_shader_error(err, self.source)
+    }
+}
+
 /// Wrap an anyhow error chain with shader-specific hints.
 pub fn enrich_shader_error(err: anyhow::Error, source: &str) -> anyhow::Error {
     let msg = err.to_string();
@@ -17,9 +52,10 @@ pub fn enrich_shader_error(err: anyhow::Error, source: &str) -> anyhow::Error {
 }
 
 fn hint_for_message(message: &str, source: &str) -> Option<String> {
-    if let Some(name) = message.strip_prefix("Unknown identifier '").and_then(|rest| {
-        rest.strip_suffix('\'')
-    }) {
+    if let Some(name) = message
+        .strip_prefix("Unknown identifier '")
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
         return suggest_unknown_identifier(name, source);
     }
 
@@ -143,10 +179,10 @@ fn storage_binding_name(line: &str) -> Option<&str> {
         .trim_start_matches("read ")
         .trim_start_matches("write ")
         .trim_start_matches("read_write ");
-    rest.split(':').next()?.trim().split_whitespace().next()
+    rest.split(':').next()?.split_whitespace().next()
 }
 
-fn levenshtein(a: &str, b: &str) -> u32 {
+pub(crate) fn levenshtein(a: &str, b: &str) -> u32 {
     if a == b {
         return 0;
     }
@@ -164,9 +200,7 @@ fn levenshtein(a: &str, b: &str) -> u32 {
         curr[0] = (i + 1) as u32;
         for (j, cb) in b.chars().enumerate() {
             let cost = if ca == cb { 0 } else { 1 };
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }

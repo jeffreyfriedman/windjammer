@@ -23,8 +23,6 @@ impl<'ast> CodeGenerator<'ast> {
             "assert",
             "assert_eq",
             "assert_ne",
-            "assert_ok",
-            "assert_err",
             "panic",
             "vec",
             "format",
@@ -63,6 +61,11 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
+        // Rust `assert!` requires a string literal format template; variable messages need `"{}", msg`.
+        if func_name == "assert" {
+            return Some(self.emit_assert_macro(arguments));
+        }
+
         let args: Vec<String> = if func_name == "format" && !arguments.is_empty() {
             let mut out = Vec::with_capacity(arguments.len());
             out.push(self.format_macro_template_arg(arguments[0].1));
@@ -71,10 +74,15 @@ impl<'ast> CodeGenerator<'ast> {
             }
             out
         } else {
+            let deref_operand = matches!(func_name, "assert_eq" | "assert_ne").then(|| self.borrowed_assert_operand(arguments)).flatten();
             arguments
                 .iter()
-                .map(|(_label, arg)| {
+                .enumerate()
+                .map(|(i, (_label, arg))| {
                     let generated = self.generate_expression(arg);
+                    if deref_operand == Some(i) {
+                        return format!("*{generated}");
+                    }
                     // Deref borrowed Copy params in assert_eq!/assert_ne!
                     // to avoid E0277 (&i32 != i32 for PartialEq)
                     if matches!(func_name, "assert_eq" | "assert_ne") {
@@ -94,12 +102,69 @@ impl<'ast> CodeGenerator<'ast> {
                                 }
                             }
                         }
+                        // `assert_eq!` borrows both operands itself, so an element place is passed as
+                        // the place: a borrow added to `make()[0]` would compare `&Vec` with `Vec`.
+                        if matches!(arg, Expression::Index { .. })
+                            && generated.starts_with('&')
+                            && !generated.starts_with("&mut ")
+                        {
+                            return generated[1..].to_string();
+                        }
                     }
                     generated
                 })
                 .collect()
         };
         Some(format!("{}!({})", func_name, args.join(", ")))
+    }
+
+    /// `assert_eq(first, wanted)` with `first: &String` and `wanted: String` (or any `&T` beside an owned `T`):
+    /// Rust has no `&T == T`, so the borrowed operand is compared through its referent. Index of that operand.
+    fn borrowed_assert_operand(&self, arguments: &[(Option<String>, &Expression<'ast>)]) -> Option<usize> {
+        let [(_, left), (_, right)] = arguments else { return None };
+        let (l, r) = (self.infer_expression_type(left)?, self.infer_expression_type(right)?);
+        let borrowed = |t: &crate::parser::Type| matches!(t, crate::parser::Type::Reference(_));
+        let (pl, pr) = (crate::codegen::rust::collection_detection::peel_type_reference(&l), crate::codegen::rust::collection_detection::peel_type_reference(&r));
+        let both_text = crate::codegen::rust::types::is_windjammer_text_type(pl) && crate::codegen::rust::types::is_windjammer_text_type(pr);
+        if pl != pr && !both_text {
+            return None;
+        }
+        match (borrowed(&l), borrowed(&r)) {
+            (true, false) => Some(0),
+            (false, true) => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Lower Windjammer `assert(cond)` / `assert(cond, msg)` to Rust `assert!`.
+    pub(in crate::codegen::rust) fn emit_assert_macro(
+        &mut self,
+        arguments: &[(Option<String>, &Expression<'ast>)],
+    ) -> String {
+        use crate::codegen::rust::call_site_borrow::expression_is_string_literal;
+
+        let cond = self.generate_expression(arguments[0].1);
+        if arguments.len() == 1 {
+            return format!("assert!({})", cond);
+        }
+
+        let msg_expr = arguments[1].1;
+        if expression_is_string_literal(msg_expr) {
+            let msg = self.format_macro_template_arg(msg_expr);
+            let rest: Vec<String> = arguments
+                .iter()
+                .skip(2)
+                .map(|(_, arg)| self.generate_expression(arg))
+                .collect();
+            if rest.is_empty() {
+                format!("assert!({}, {})", cond, msg)
+            } else {
+                format!("assert!({}, {}, {})", cond, msg, rest.join(", "))
+            }
+        } else {
+            let msg = self.generate_expression(msg_expr);
+            format!("assert!({}, \"{{}}\", {})", cond, msg)
+        }
     }
 
     /// Try to qualify test assertion runtime functions
@@ -110,31 +175,19 @@ impl<'ast> CodeGenerator<'ast> {
         arguments: &[(Option<String>, &Expression<'ast>)],
     ) -> Option<String> {
         // Test runtime functions that need windjammer_runtime::test:: qualification
-        let test_functions = [
-            "assert_gt",
-            "assert_lt",
-            "assert_gte",
-            "assert_lte",
-            "assert_approx",
-            "assert_not_empty",
-            "assert_empty",
-            "assert_contains",
-            "assert_is_some",
-            "assert_is_none",
-        ];
-
-        if !test_functions.contains(&func_name) {
+        if !crate::stdlib_surface::test_asserts::is_runtime_function(func_name) {
             return None;
         }
 
+        // The string/collection assertions only look at their first argument: borrow it, so the caller keeps it.
+        let borrows_first = crate::stdlib_surface::test_asserts::borrows_first_argument(func_name);
         let args: Vec<String> = arguments
             .iter()
             .enumerate()
             .map(|(idx, (_label, arg))| {
                 let generated = self.generate_expression(arg);
-                // assert_is_some and assert_is_none expect &Option, so add & for first arg
-                if (func_name == "assert_is_some" || func_name == "assert_is_none") && idx == 0 {
-                    format!("&{}", generated)
+                if borrows_first && idx == 0 && !generated.starts_with('&') {
+                    format!("&{generated}")
                 } else {
                     generated
                 }
@@ -147,10 +200,15 @@ impl<'ast> CodeGenerator<'ast> {
         ))
     }
 
-    /// Use windjammer_runtime::io for print builtins when the compilation unit links
-    /// the runtime (stdlib imports). Standalone `--no-cargo` snippets keep `println!`.
+    /// Use windjammer_runtime::io for print builtins when this unit already links
+    /// the runtime (`use std::http`, `use std::io`, …). Rust-std passthrough imports
+    /// (`use std::collections::HashMap`, `use std::process`) must keep `println!`
+    /// so `--no-cargo` rustc snippets compile without the runtime crate.
     pub(in crate::codegen::rust) fn should_use_runtime_io(&self) -> bool {
-        !self.runtime_std_module_imports.is_empty()
+        self.runtime_std_module_imports.iter().any(|m| {
+            self.try_generate_std_import_use(&format!("std::{m}"), None)
+                .is_some_and(|u| u.contains("windjammer_runtime"))
+        })
     }
 
     /// Map Windjammer print builtins to windjammer_runtime::io (no Rust `println!` leakage).
@@ -190,6 +248,19 @@ impl<'ast> CodeGenerator<'ast> {
         if !matches!(func_name, "print" | "println" | "eprintln" | "eprint") {
             return None;
         }
+        // The arguments of a print are values (`${if c { a } else { b }}`): branch tails produce the
+        // value instead of being statements ending in `;`.
+        let prev_ctx = std::mem::replace(&mut self.in_expression_context, true);
+        let out = self.try_generate_print_macro_inner(func_name, arguments);
+        self.in_expression_context = prev_ctx;
+        out
+    }
+
+    fn try_generate_print_macro_inner(
+        &mut self,
+        func_name: &str,
+        arguments: &[(Option<String>, &Expression<'ast>)],
+    ) -> Option<String> {
 
         if !self.should_use_runtime_io() {
             return self.try_generate_print_rust_macro(func_name, arguments);
@@ -309,11 +380,7 @@ impl<'ast> CodeGenerator<'ast> {
         func_name: &str,
         arguments: &[(Option<String>, &Expression<'ast>)],
     ) -> Option<String> {
-        let target_macro = if func_name == "print" {
-            "println"
-        } else {
-            func_name
-        };
+        let target_macro = func_name;
 
         if let Some((_, first_arg)) = arguments.first() {
             if let Expression::MacroInvocation {

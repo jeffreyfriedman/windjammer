@@ -7,12 +7,7 @@ use crate::parser::Type;
 /// handles legacy metadata from pre-normalization builds.
 #[inline]
 pub fn is_windjammer_text_type(t: &Type) -> bool {
-    matches!(t, Type::String)
-        || matches!(
-            t,
-            Type::Custom(name) if matches!(name.as_str(), "string" | "String" | "str")
-        )
-        || matches!(t, Type::Reference(inner) if is_windjammer_text_type(inner))
+    crate::ir::formal_predicates::is_windjammer_text_type(t)
 }
 
 /// In owned container slots (`Vec<string>`, `Option<string>`, `HashMap` values, etc.),
@@ -25,14 +20,65 @@ fn type_to_rust_mapped_owned_str_slot(type_: &Type, map_custom: &dyn Fn(&str) ->
     }
 }
 
+/// Parse a Windjammer type name from source annotations (closure params, etc.).
+pub fn parse_wj_type_name(s: &str) -> Type {
+    if let Some((base, args)) = parse_wj_angled_type_args(s.trim()) {
+        return Type::Parameterized(base, args);
+    }
+    match s.trim() {
+        "string" | "String" => Type::String,
+        "str" => Type::Custom("str".into()),
+        "int" | "i64" => Type::Int,
+        "i32" => Type::Custom("i32".into()),
+        "uint" | "u64" | "usize" => Type::Uint,
+        "bool" => Type::Bool,
+        "char" => Type::Custom("char".into()),
+        "f32" => Type::Custom("f32".into()),
+        "f64" | "float" => Type::Float,
+        other => Type::Custom(other.to_string()),
+    }
+}
+
+fn parse_wj_angled_type_args(s: &str) -> Option<(String, Vec<Type>)> {
+    let open = s.find('<')?;
+    let close = s.rfind('>')?;
+    if open >= close {
+        return None;
+    }
+    let base = s[..open].trim().to_string();
+    let inner = &s[open + 1..close];
+    let args = split_wj_top_level_commas(inner)
+        .into_iter()
+        .map(|part| parse_wj_type_name(part.trim()))
+        .collect();
+    Some((base, args))
+}
+
+fn split_wj_top_level_commas(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < s.len() {
+        parts.push(&s[start..]);
+    }
+    parts
+}
+
 /// Whether generic args to this container should use [`type_to_rust_mapped_owned_str_slot`] for
 /// `str` (e.g. `HashMap<str, str>` → `HashMap<String, String>`).
 fn parameterized_base_uses_owned_str_slots(base: &str) -> bool {
-    matches!(
-        base,
-        "HashMap" | "BTreeMap" | "BTreeSet" | "HashSet" | "Map" | "OrderedMap" | "SlotMap"
-            | "ConcurrentMap"
-    )
+    crate::type_classification::is_owned_str_slot_container(base)
 }
 
 /// Convert a Windjammer type to its Rust equivalent
@@ -97,12 +143,13 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
             let dotted = format!("{}::{}", base, assoc_name).replace("::", ".");
             map_custom(&dotted).replace('.', "::")
         }
-        Type::TraitObject(trait_name) => {
-            if trait_name == "Fn" {
-                "dyn Fn()".to_string()
-            } else {
-                format!("dyn {}", trait_name)
-            }
+        Type::TraitObject(trait_name) => format!("dyn {}", trait_name),
+        // `dyn Fn(int) -> int` / `impl FnMut(string)`: the parameters follow the function-pointer conventions
+        Type::ClosureTrait { kind, params, return_type, dynamic } => {
+            let as_pointer = Type::FunctionPointer { params: params.clone(), return_type: return_type.clone() };
+            let rendered = type_to_rust_mapped(&as_pointer, map_custom);
+            let signature = rendered.strip_prefix("fn").unwrap_or(&rendered);
+            format!("{} {}{}", if *dynamic { "dyn" } else { "impl" }, kind, signature)
         }
         Type::ImplTrait(trait_name) => {
             // THE WINDJAMMER WAY: `trait TraitName` in type position.
@@ -112,8 +159,11 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
             format!("impl {}", trait_name)
         }
         Type::Parameterized(base, args) => {
+            // ADR-0004 `Task<T>` -> the runtime's task handle
+            if base == crate::parser::task_prefix::TASK_TYPE && args.len() == 1 {
+                format!("windjammer_runtime::task::Task<{}>", type_to_rust_mapped(&args[0], map_custom))
             // Special case: Signal<T> -> windjammer_ui::reactivity::Signal<T>
-            if base == "Signal" {
+            } else if base == "Signal" {
                 let rust_args: Vec<String> = args
                     .iter()
                     .map(|a| type_to_rust_mapped(a, map_custom))
@@ -361,6 +411,32 @@ pub fn type_contains_reference(type_: &Type) -> bool {
     }
 }
 
+/// True when `ty` still mentions an unbound fn type param (`T`, `K`, `T1`, …).
+/// Emitting such a type as a Rust let ascription (`let x: Sender<T> = …`) is invalid
+/// outside a generic fn — leave inference to rustc instead (P3.342).
+pub fn type_contains_unbound_generic_param(type_: &Type) -> bool {
+    match type_ {
+        Type::Generic(_) | Type::Custom(_)
+            if crate::analyzer::Analyzer::is_generic_type_param(type_) =>
+        {
+            true
+        }
+        Type::Option(inner) | Type::Vec(inner) | Type::Array(inner, _) => {
+            type_contains_unbound_generic_param(inner)
+        }
+        Type::Result(ok, err) => {
+            type_contains_unbound_generic_param(ok) || type_contains_unbound_generic_param(err)
+        }
+        Type::Tuple(types) | Type::Parameterized(_, types) => {
+            types.iter().any(type_contains_unbound_generic_param)
+        }
+        Type::Reference(inner) | Type::MutableReference(inner) => {
+            type_contains_unbound_generic_param(inner)
+        }
+        _ => false,
+    }
+}
+
 /// Convert a Windjammer type to Rust, adding lifetime 'a to all references.
 /// Used when the function signature requires explicit lifetime annotations.
 pub fn type_to_rust_with_lifetime(type_: &Type) -> String {
@@ -424,12 +500,18 @@ pub fn type_to_rust_with_lifetime(type_: &Type) -> String {
 /// Whether a function return type is `Vec<&T>` / `Vec<&mut T>` (either AST shape).
 pub(crate) fn return_type_is_vec_of_shared_refs(rt: Option<&Type>) -> bool {
     match rt {
-        Some(Type::Vec(inner)) => {
-            matches!(**inner, Type::Reference(_) | Type::MutableReference(_))
-        }
-        Some(Type::Parameterized(base, args)) if base == "Vec" && args.len() == 1 => {
-            matches!(args[0], Type::Reference(_) | Type::MutableReference(_))
-        }
+        Some(ty) if crate::type_classification::type_is_vec_container(ty) => match ty {
+            Type::Vec(inner) => {
+                matches!(**inner, Type::Reference(_) | Type::MutableReference(_))
+            }
+            Type::Parameterized(_, args) if args.len() == 1 => {
+                matches!(args[0], Type::Reference(_) | Type::MutableReference(_))
+            }
+            Type::Reference(inner) | Type::MutableReference(inner) => {
+                return_type_is_vec_of_shared_refs(Some(inner))
+            }
+            _ => false,
+        },
         _ => false,
     }
 }

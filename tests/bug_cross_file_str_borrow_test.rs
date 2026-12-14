@@ -13,10 +13,11 @@
 // analyzer), and struct B in a different file calls that method, the codegen
 // generates `.clone()` instead of `&` for string field arguments.
 //
-// Root cause: library_multipass.rs loads .wj.meta converged signatures (line 404)
-// but immediately drops them with drop_dependency_signatures_for_local_types (line 405-407).
-// When files are skipped during incremental builds, their converged Borrowed
-// ownership is lost, falling back to declaration stubs with Owned ownership.
+// Root cause: library_multipass previously loaded same-crate `.wj.meta` then
+// immediately dropped bare `Type::method` keys via a second
+// `drop_dependency_signatures_for_local_types` call. Defining-module Borrowed
+// ownership was lost on incremental skips; declaration stubs with Owned won.
+// Fix: merge local `.wj.meta` after dependency filtering — do not drop again.
 
 #[path = "common/test_utils.rs"]
 mod test_utils;
@@ -107,7 +108,7 @@ impl Button {
     );
 
     let clean_has_clone = button_rs.contains("self.click_handler.clone()");
-    let clean_has_borrow = button_rs.contains("&self.click_handler");
+    let _clean_has_borrow = button_rs.contains("&self.click_handler");
     assert!(
         !clean_has_clone,
         "Clean build should NOT generate .clone() for cross-file &str param.\n\
@@ -174,7 +175,7 @@ fn find_generated_button_rs(build_dir: &std::path::Path) -> String {
     if let Ok(entries) = std::fs::read_dir(build_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() && path.file_name().map_or(false, |n| n == "button.rs") {
+            if path.is_file() && path.file_name().is_some_and(|n| n == "button.rs") {
                 return std::fs::read_to_string(&path).unwrap_or_default();
             }
             if path.is_dir() {

@@ -1,20 +1,48 @@
 //! Compiling the project under test, FFI wiring, and generating the Rust test harness crate.
 
 use crate::{build_project, build_project_ext, CompilationTarget};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-use super::test_discovery::TestFunction;
+use super::options::TestRunOptions;
+use super::test_discovery::DiscoveredFile;
+use super::test_harness::{mark_tests, render_harness_lib_rs};
 use super::util::copy_dir_recursive;
+
+/// `(lib crate name, cargo package name, library path, metadata dir)` of the project library.
+type LibraryDependency = (String, String, PathBuf, PathBuf);
 
 /// Windjammer test sources use `use crate::module::...` (same as in-crate unit tests).
 /// When the harness compiles tests into a separate `windjammer-tests` crate, rewrite those
 /// paths to the library under test (e.g. `foobar_api::domain::...`).
-pub fn rewrite_test_crate_imports(rust_code: &str, lib_crate_name: &str) -> String {
+pub fn rewrite_test_crate_imports(rust_code: &str, lib_crate_name: &str, test_modules: &[String]) -> String {
     let mut out = rust_code.to_string();
     // `pub use crate::` must be rewritten before bare `use crate::`.
     out = out.replace("pub use crate::", &format!("pub use {}::", lib_crate_name));
     out = out.replace("use crate::", &format!("use {}::", lib_crate_name));
+    rewrite_crate_qualified_paths(&out, lib_crate_name, test_modules)
+}
+
+/// `crate::module::Type { .. }` and `-> crate::module::Type` in a test body name the library under test, like the
+/// `use` lines do. A path into one of the test crate's own modules (`crate::model_test::helper`) stays.
+fn rewrite_crate_qualified_paths(code: &str, lib_crate_name: &str, test_modules: &[String]) -> String {
+    const PATH: &str = "crate::";
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code;
+    while let Some(at) = rest.find(PATH) {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let standalone = !before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':');
+        let segment: String = tail[PATH.len()..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if standalone && !segment.is_empty() && !test_modules.contains(&segment) {
+            out.push_str(lib_crate_name);
+            out.push_str("::");
+        } else {
+            out.push_str(PATH);
+        }
+        rest = &tail[PATH.len()..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -37,12 +65,249 @@ fn directory_has_wj_sources(dir: &Path) -> bool {
     false
 }
 
+/// Read `[lib] name` from a Cargo.toml file, if present.
+fn read_cargo_lib_name(cargo_toml_path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(cargo_toml_path).ok()?;
+    let lib_start = content.find("[lib]")?;
+    let name_start = content[lib_start..].find("name = \"")? + lib_start + "name = \"".len();
+    let name_end = content[name_start..].find('"')?;
+    Some(content[name_start..name_start + name_end].to_string())
+}
+
+/// Read `[package] name` from a Cargo.toml file, if present.
+fn read_cargo_package_name(cargo_toml_path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(cargo_toml_path).ok()?;
+    let pkg_start = content.find("[package]")?;
+    let name_start = content[pkg_start..].find("name = \"")? + pkg_start + "name = \"".len();
+    let name_end = content[name_start..].find('"')?;
+    Some(content[name_start..name_start + name_end].to_string())
+}
+
+fn resolve_dependency_path(project_root: &Path, path: &str) -> PathBuf {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    project_root
+        .join(p)
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.join(p))
+}
+
+/// Use a pre-built outbound tree (e.g. `build/`) as the library under test.
+/// Detect `[lib] path = "build/lib.rs"` dogfood layout and reuse a pre-built tree.
+///
+/// Returns `(crate_name, package_name, cargo_dep_path, metadata_dir)`.
+/// For dogfood, Cargo depends on the project root while signatures load from `build/`.
+fn resolve_prebuilt_library(
+    build_dir: &Path,
+    project_root: &Path,
+) -> Result<Option<LibraryDependency>> {
+    use colored::*;
+
+    let build_dir = if build_dir.is_absolute() {
+        build_dir.to_path_buf()
+    } else {
+        project_root.join(build_dir)
+    };
+
+    let lib_rs = build_dir.join("lib.rs");
+    if !lib_rs.exists() {
+        anyhow::bail!(
+            "--use-build-dir {} has no lib.rs — run `wj build --library --module-file -o {}` first",
+            build_dir.display(),
+            build_dir.display()
+        );
+    }
+
+    let build_cargo = build_dir.join("Cargo.toml");
+    let project_cargo = project_root.join("Cargo.toml");
+
+    // Dogfood layout: project root Cargo.toml is source of truth for crate identity;
+    // [lib].path often points at `build/lib.rs`.
+    let lib_name = read_cargo_lib_name(&project_cargo)
+        .or_else(|| read_cargo_lib_name(&build_cargo))
+        .or_else(|| {
+            project_root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.replace('-', "_"))
+        })
+        .unwrap_or_else(|| "lib".to_string());
+
+    let package_name = read_cargo_package_name(&project_cargo)
+        .or_else(|| read_cargo_package_name(&build_cargo))
+        .unwrap_or_else(|| lib_name.replace('_', "-"));
+
+    // When the project manifest owns the crate, depend from project root so `path = "build/lib.rs"` works.
+    let cargo_dep_path = if project_cargo.exists() && read_cargo_lib_name(&project_cargo).is_some()
+    {
+        project_root.to_path_buf()
+    } else {
+        build_dir.clone()
+    };
+
+    // Signatures / `emitted_rust_ref_params` live next to generated `lib.rs`.
+    let metadata_dir = build_dir.clone();
+
+    println!(
+        "   {} Using pre-built library at {} (lib: {}, dep path: {}, metadata: {})",
+        "→".bright_blue().bold(),
+        build_dir.display(),
+        lib_name,
+        cargo_dep_path.display(),
+        metadata_dir.display()
+    );
+
+    Ok(Some((lib_name, package_name, cargo_dep_path, metadata_dir)))
+}
+
+/// Merge `[dependencies]` from the project root Cargo.toml into generated library Cargo.toml.
+fn merge_project_cargo_dependencies(project_root: &Path, cargo_toml: &mut String) -> Result<()> {
+    let project_cargo = project_root.join("Cargo.toml");
+    if !project_cargo.exists() {
+        return Ok(());
+    }
+
+    let content = std::fs::read_to_string(&project_cargo)?;
+    let parsed: toml::Value = toml::from_str(&content)?;
+    let Some(deps) = parsed.get("dependencies").and_then(|v| v.as_table()) else {
+        return Ok(());
+    };
+
+    for (dep_name, dep_spec) in deps {
+        if dep_name == "windjammer-runtime" {
+            continue;
+        }
+
+        // Remove any existing line/table for this dependency.
+        remove_dependency_entry(cargo_toml, dep_name);
+
+        let dep_line = format_dependency_line(dep_name, dep_spec, project_root);
+        insert_dependency_line(cargo_toml, &dep_line);
+    }
+
+    Ok(())
+}
+
+fn remove_dependency_entry(cargo_toml: &mut String, dep_name: &str) {
+    let prefix = format!("{} =", dep_name);
+    let mut out = String::new();
+    let mut skip_multiline = false;
+    for line in cargo_toml.lines() {
+        let trimmed = line.trim();
+        if skip_multiline {
+            if trimmed.ends_with('}') {
+                skip_multiline = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with(&prefix) {
+            if trimmed.contains('{') && !trimmed.contains('}') {
+                skip_multiline = true;
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    *cargo_toml = out;
+}
+
+fn format_dependency_line(dep_name: &str, dep_spec: &toml::Value, project_root: &Path) -> String {
+    if let Some(version) = dep_spec.as_str() {
+        return format!("{} = \"{}\"", dep_name, version);
+    }
+    if let Some(table) = dep_spec.as_table() {
+        let mut parts = Vec::new();
+        if let Some(version) = table.get("version").and_then(|v| v.as_str()) {
+            parts.push(format!("version = \"{}\"", version));
+        }
+        if let Some(path) = table.get("path").and_then(|v| v.as_str()) {
+            let abs_path = resolve_dependency_path(project_root, path);
+            parts.push(format!("path = \"{}\"", path_to_toml_string(&abs_path)));
+        }
+        if let Some(git) = table.get("git").and_then(|v| v.as_str()) {
+            parts.push(format!("git = \"{}\"", git));
+        }
+        if let Some(branch) = table.get("branch").and_then(|v| v.as_str()) {
+            parts.push(format!("branch = \"{}\"", branch));
+        }
+        if let Some(default_features) = table.get("default-features") {
+            parts.push(format!("default-features = {}", default_features));
+        }
+        if let Some(features) = table.get("features") {
+            if let Some(arr) = features.as_array() {
+                let feature_list: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| format!("\"{}\"", s))
+                    .collect();
+                if !feature_list.is_empty() {
+                    parts.push(format!("features = [{}]", feature_list.join(", ")));
+                }
+            } else if let Ok(features_str) = toml::to_string(features) {
+                parts.push(format!("features = {}", features_str.trim()));
+            }
+        }
+        if parts.is_empty() {
+            return String::new();
+        }
+        return format!("{} = {{ {} }}", dep_name, parts.join(", "));
+    }
+    String::new()
+}
+
+fn insert_dependency_line(cargo_toml: &mut String, dep_line: &str) {
+    if dep_line.is_empty() {
+        return;
+    }
+    if let Some(deps_pos) = cargo_toml.find("[dependencies]") {
+        let after = deps_pos + "[dependencies]".len();
+        if let Some(next_section) = cargo_toml[after..].find("\n[") {
+            cargo_toml.insert_str(after + next_section, &format!("\n{}", dep_line));
+        } else {
+            cargo_toml.push_str(&format!("\n{}\n", dep_line));
+        }
+    } else if let Some(lib_pos) = cargo_toml.find("[lib]") {
+        cargo_toml.insert_str(lib_pos, &format!("[dependencies]\n{}\n\n", dep_line));
+    }
+}
+
+fn project_cargo_has_dep(dep_name: &str, project_root: &Path) -> bool {
+    let project_cargo = project_root.join("Cargo.toml");
+    let Ok(content) = std::fs::read_to_string(&project_cargo) else {
+        return false;
+    };
+    content.contains(&format!("{} =", dep_name))
+}
+
+/// Read `windjammer-runtime = { path = "..." }` from a generated library `Cargo.toml`.
+fn windjammer_runtime_path_from_cargo_toml(cargo_toml: &Path) -> Option<PathBuf> {
+    let content = std::fs::read_to_string(cargo_toml).ok()?;
+    let key = "windjammer-runtime";
+    let start = content.find(key)?;
+    let after = &content[start + key.len()..];
+    let path_key = "path = \"";
+    let path_start = after.find(path_key)? + path_key.len();
+    let path_end = after[path_start..].find('"')? + path_start;
+    let raw = &after[path_start..path_end];
+    let cargo_dir = cargo_toml.parent()?;
+    let resolved = PathBuf::from(raw);
+    if resolved.is_absolute() {
+        Some(resolved)
+    } else {
+        Some(cargo_dir.join(resolved))
+    }
+}
+
 /// Detect and compile the library being tested (if it exists)
-/// Returns (library_name, library_path) for Cargo dependency, or None
+/// Returns `(crate_name, package_name, cargo_dep_path, metadata_dir)`, or None
 fn detect_and_compile_library(
     project_root: &Path,
     test_output_dir: &Path,
-) -> Result<Option<(String, String, PathBuf)>> {
+    opts: &TestRunOptions,
+) -> Result<Option<(String, String, PathBuf, PathBuf)>> {
     use std::fs;
 
     // Look for wj.toml or windjammer.toml
@@ -62,6 +327,10 @@ fn detect_and_compile_library(
     } else {
         None
     };
+
+    if let Some(ref build_dir) = opts.use_build_dir {
+        return resolve_prebuilt_library(build_dir, project_root);
+    }
 
     // Check if there's a library to compile
     let src_dir = project_root.join("src");
@@ -93,7 +362,17 @@ fn detect_and_compile_library(
         .unwrap_or_else(|| "lib".to_string());
 
     // Create library output directory (clean it first to avoid stale files)
-    let lib_output_dir = test_output_dir.join("lib");
+    let lib_output_dir = opts
+        .output
+        .as_ref()
+        .map(|p| {
+            if p.is_absolute() {
+                p.clone()
+            } else {
+                project_root.join(p)
+            }
+        })
+        .unwrap_or_else(|| test_output_dir.join("lib"));
     if lib_output_dir.exists() {
         fs::remove_dir_all(&lib_output_dir)?;
     }
@@ -108,110 +387,50 @@ fn detect_and_compile_library(
     );
 
     // Prefer mod.wj entry (excludes main.wj binary) when present — matches `wj build src/mod.wj`.
+    // Never point at a missing mod.wj (e.g. `--module-file` on a flat lib.wj package).
     let build_entry = if src_dir.join("mod.wj").exists() {
         src_dir.join("mod.wj")
     } else {
         src_dir.clone()
     };
 
-    eprintln!("DEBUG: About to call build_project_ext for library");
-    match build_project_ext(
+    let build_config = crate::compiler_config::CompilerConfig::from_env()
+        .with_skip_cargo_toml_generation(opts.no_generate_cargo_toml);
+    match crate::build_project_with_config(
         &build_entry,
         &lib_output_dir,
         CompilationTarget::Rust,
         true,
-        true,
+        opts.library,
         &[],
+        &build_config,
     ) {
         Ok(_) => {
-            eprintln!("DEBUG: build_project returned Ok");
-            // Generate lib.rs entry point for the compiled library
-            // build_project generates Rust files but doesn't create lib.rs
-            if let Err(e) = generate_lib_rs_for_library(&lib_output_dir) {
-                eprintln!("WARNING: Failed to generate lib.rs: {}", e);
-                // Continue anyway - the library might still work
-            } else {
-                eprintln!("DEBUG: generate_lib_rs_for_library succeeded");
+            crate::build_utils::apply_library_build_post_steps(
+                &build_entry,
+                &lib_output_dir,
+                opts.library,
+                opts.module_file,
+            )
+            .context("library post-build steps failed")?;
+
+            // Generate lib.rs when module-file layout did not already produce one.
+            if !lib_output_dir.join("lib.rs").exists() {
+                if let Err(e) = generate_lib_rs_for_library(&lib_output_dir) {
+                    eprintln!("WARNING: Failed to generate lib.rs: {}", e);
+                }
             }
 
-            // TDD FIX: Copy FFI files from src/ffi to test library
-            // THE WINDJAMMER WAY: Dynamic, robust FFI integration
-            // This enables tests to work with full FFI functionality
             if let Err(e) = copy_ffi_files_to_test_library(project_root, &lib_output_dir) {
                 eprintln!("WARNING: Failed to copy FFI files: {}", e);
-                // Continue anyway - tests might not need FFI
-            } else {
-                eprintln!("DEBUG: FFI files copied successfully");
             }
 
-            eprintln!("DEBUG: About to fix Cargo.toml");
-
-            // TDD FIX: Use the project's actual lib name, not a _testlib suffix
-            // THE WINDJAMMER WAY: Test library name must match project lib name so imports work
-            // Bug: Tests were failing with E0433: unresolved module game_host_core
-            // Root Cause: Test library was using *_testlib suffix, breaking imports
-            // Fix: Read the actual [lib] name from project's Cargo.toml
-
-            // Read project's Cargo.toml to get the actual lib name
             let project_cargo_toml = project_root.join("Cargo.toml");
-            let actual_lib_name = if project_cargo_toml.exists() {
-                match fs::read_to_string(&project_cargo_toml) {
-                    Ok(content) => {
-                        // Parse [lib] name from Cargo.toml
-                        if let Some(lib_section_start) = content.find("[lib]") {
-                            if let Some(name_start) = content[lib_section_start..].find("name = \"")
-                            {
-                                let abs_start = lib_section_start + name_start + "name = \"".len();
-                                content[abs_start..].find('"').map(|name_end| {
-                                    content[abs_start..abs_start + name_end].to_string()
-                                })
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    }
-                    Err(_) => None,
-                }
-            } else {
-                None
-            };
+            let test_lib_name = read_cargo_lib_name(&project_cargo_toml)
+                .unwrap_or_else(|| lib_name.replace('-', "_"));
+            let test_lib_package_name = read_cargo_package_name(&project_cargo_toml)
+                .unwrap_or_else(|| lib_name.replace('_', "-"));
 
-            // TDD FIX: Use actual library package name from project's Cargo.toml
-            // THE WINDJAMMER WAY: Test dependencies must use real library names
-            // Bug: Tests failing with E0433: unresolved module game_host_core
-            // Root Cause: Test Cargo.toml uses game-host-core-testlib, but tests import game_host_core
-            // Fix: Read actual [package] name from project's Cargo.toml and use that for test dependency
-
-            let actual_package_name = if project_cargo_toml.exists() {
-                match fs::read_to_string(&project_cargo_toml) {
-                    Ok(content) => {
-                        // Parse [package] name from Cargo.toml
-                        content.find("[package]").and_then(|pkg_start| {
-                            content[pkg_start..]
-                                .find("name = \"")
-                                .and_then(|name_start| {
-                                    let abs_start = pkg_start + name_start + "name = \"".len();
-                                    content[abs_start..].find('"').map(|name_end| {
-                                        content[abs_start..abs_start + name_end].to_string()
-                                    })
-                                })
-                        })
-                    }
-                    Err(_) => None,
-                }
-            } else {
-                None
-            };
-
-            // Use actual lib name from Cargo.toml, or infer from package name
-            let test_lib_name = actual_lib_name.unwrap_or_else(|| lib_name.replace('-', "_"));
-            // Use actual package name from Cargo.toml, or infer from directory (NO -testlib suffix!)
-            let test_lib_package_name =
-                actual_package_name.unwrap_or_else(|| lib_name.replace('_', "-"));
-
-            // Fix the generated Cargo.toml to use the correct library name and add user dependencies
             let cargo_toml_path = lib_output_dir.join("Cargo.toml");
 
             println!(
@@ -286,6 +505,7 @@ fn detect_and_compile_library(
                                     path,
                                     git,
                                     branch,
+                                    package,
                                     registry: _,
                                 } => {
                                     deps_section.push_str(&format!("{} = {{ ", dep_name));
@@ -300,8 +520,12 @@ fn detect_and_compile_library(
                                             path_to_toml_string(&abs_path)
                                         ));
                                     }
-                                    // Add desktop feature for windjammer-ui
-                                    if dep_name == "windjammer-ui" && !features.is_some() {
+                                    // Default desktop only when no features and project Cargo does not already specify this dep.
+                                    if dep_name == "windjammer-ui"
+                                        && !features.is_some()
+                                        && !opts.use_project_cargo
+                                        && !project_cargo_has_dep("windjammer-ui", project_root)
+                                    {
                                         deps_section.push_str("features = [\"desktop\"], ");
                                     }
                                     if let Some(g) = git {
@@ -309,6 +533,9 @@ fn detect_and_compile_library(
                                     }
                                     if let Some(b) = branch {
                                         deps_section.push_str(&format!("branch = \"{}\", ", b));
+                                    }
+                                    if let Some(pkg) = package {
+                                        deps_section.push_str(&format!("package = \"{}\", ", pkg));
                                     }
                                     if let Some(f) = features {
                                         deps_section.push_str(&format!("features = {:?}, ", f));
@@ -328,6 +555,10 @@ fn detect_and_compile_library(
                                 cargo_toml.insert_str(lib_pos, &deps_section);
                             }
                         }
+                    }
+
+                    if opts.use_project_cargo {
+                        merge_project_cargo_dependencies(project_root, &mut cargo_toml)?;
                     }
 
                     if let Err(e) = fs::write(&cargo_toml_path, &cargo_toml) {
@@ -356,12 +587,18 @@ fn detect_and_compile_library(
             }
 
             println!("   {} Library compiled successfully", "✓".green().bold());
-            Ok(Some((test_lib_name, test_lib_package_name, lib_output_dir)))
+            Ok(Some((
+                test_lib_name,
+                test_lib_package_name,
+                lib_output_dir.clone(),
+                lib_output_dir,
+            )))
         }
         Err(e) => {
             println!("   {} Library compilation failed: {}", "✗".red().bold(), e);
-            // Don't fail the entire test run - just continue without library dependency
-            Ok(None)
+            // The tests import the library: running them without it only reports unrelated "unresolved import"
+            // errors from rustc and hides this cause, so the run stops here with the library's own diagnostic.
+            Err(anyhow::anyhow!("library compilation failed: {e}"))
         }
     }
 }
@@ -685,216 +922,191 @@ pub fn path_to_toml_string(path: &Path) -> String {
     s.replace('\\', "/")
 }
 
-/// Find windjammer-runtime path using robust search logic
-fn find_windjammer_runtime_path() -> Result<PathBuf> {
-    use std::env;
-
-    // Compiled into the `wj` binary: always valid when built from the windjammer repo.
-    let compiler_runtime =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-    if compiler_runtime.join("Cargo.toml").exists() {
-        return Ok(compiler_runtime);
+/// Compile one discovered file into `output_dir/<module_name>.rs`.
+///
+/// A file whose module name equals its stem compiles in place. A file renamed to avoid a stem
+/// collision compiles into a private scratch directory and its output is moved to the
+/// collision-free name, so two `util_test.wj` files never overwrite each other.
+fn compile_test_module(
+    file: &DiscoveredFile,
+    output_dir: &Path,
+    library_dependency: Option<&LibraryDependency>,
+) -> Result<PathBuf> {
+    let stem = file.path.file_stem().unwrap().to_string_lossy().to_string();
+    let build_dir = if stem == file.module_name {
+        output_dir.to_path_buf()
+    } else {
+        output_dir.join(".wj-scratch").join(&file.module_name)
+    };
+    if let Some((lib_crate_name, _, _, meta_dir)) = library_dependency {
+        let meta = [(lib_crate_name.as_str(), meta_dir.as_path())];
+        build_project_ext(&file.path, &build_dir, CompilationTarget::Rust, false, false, &meta)?;
+    } else {
+        build_project(&file.path, &build_dir, CompilationTarget::Rust, false)?;
     }
-
-    // Installed `wj` binary: walk up from the executable location.
-    if let Ok(exe_path) = env::current_exe() {
-        let mut search = exe_path
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."));
-        for _ in 0..8 {
-            let candidate = search.join("crates/windjammer-runtime");
-            if candidate.join("Cargo.toml").exists() {
-                return Ok(candidate);
-            }
-            if let Some(parent) = search.parent() {
-                search = parent.to_path_buf();
-            } else {
-                break;
-            }
-        }
+    let produced = locate_compiled_test(&build_dir, &stem);
+    let target = output_dir.join(format!("{}.rs", file.module_name));
+    if produced != target {
+        std::fs::rename(&produced, &target)
+            .with_context(|| format!("moving {} to {}", produced.display(), target.display()))?;
     }
-
-    // Runtime env var (e.g. `cargo test` subprocess with CARGO_MANIFEST_DIR set).
-    if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
-        let runtime_path = PathBuf::from(manifest_dir).join("crates/windjammer-runtime");
-        if runtime_path.join("Cargo.toml").exists() {
-            return Ok(runtime_path);
-        }
-    }
-
-    // Start from current directory and search upward
-    let mut current = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-
-    // Try current directory first (if we're in windjammer repo)
-    if current
-        .join("crates/windjammer-runtime/Cargo.toml")
-        .exists()
-    {
-        return Ok(current.join("crates/windjammer-runtime"));
-    }
-
-    // Search up to 10 levels (increased from 5 for deeper project structures)
-    for _ in 0..10 {
-        if let Some(parent) = current.parent() {
-            // Check for windjammer/crates/windjammer-runtime (nested structure)
-            if parent
-                .join("windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return Ok(parent.join("windjammer/crates/windjammer-runtime"));
-            }
-
-            // Check for crates/windjammer-runtime (flat structure)
-            if parent.join("crates/windjammer-runtime/Cargo.toml").exists() {
-                return Ok(parent.join("crates/windjammer-runtime"));
-            }
-
-            // Check current level for windjammer/crates (sibling search)
-            if current
-                .join("../windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return Ok(current.join("../windjammer/crates/windjammer-runtime"));
-            }
-
-            // Check for ../../windjammer/crates (deeper sibling)
-            if current
-                .join("../../windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return Ok(current.join("../../windjammer/crates/windjammer-runtime"));
-            }
-
-            // Check for ../../../windjammer/crates (even deeper)
-            if current
-                .join("../../../windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return Ok(current.join("../../../windjammer/crates/windjammer-runtime"));
-            }
-
-            current = parent.to_path_buf();
-        } else {
-            break;
-        }
-    }
-
-    // Fallback: try relative paths and canonicalize them
-    let candidates = vec![
-        PathBuf::from("../windjammer/crates/windjammer-runtime"),
-        PathBuf::from("../../windjammer/crates/windjammer-runtime"),
-        PathBuf::from("../../../windjammer/crates/windjammer-runtime"),
-        PathBuf::from("./crates/windjammer-runtime"),
-    ];
-
-    for candidate in candidates {
-        if candidate.join("Cargo.toml").exists() {
-            // Canonicalize to get absolute path
-            if let Ok(canonical) = candidate.canonicalize() {
-                return Ok(canonical);
-            }
-            return Ok(candidate);
-        }
-    }
-
-    anyhow::bail!(
-        "could not locate windjammer-runtime (searched compiler manifest, executable path, and cwd ancestors)"
-    )
+    Ok(target)
 }
 
-/// Generate Rust test harness from Windjammer tests
+/// The project modules a test file's build compiled beside it: the module graph the build itself walks
+/// ([`crate::module_system::sources::build_inputs`]), minus the test file. A test built in place shares the harness
+/// directory with them; a renamed test builds in a scratch directory, so its graph is not in the harness.
+fn reached_project_modules(file: &DiscoveredFile, output_dir: &Path) -> Result<Vec<String>> {
+    let stem = file.path.file_stem().unwrap().to_string_lossy().to_string();
+    if stem != file.module_name {
+        return Ok(Vec::new());
+    }
+    let mut modules = Vec::new();
+    for dep in crate::module_system::sources::build_inputs(&file.path)? {
+        if dep == file.path {
+            continue;
+        }
+        let Some(name) = graph_module_name(&dep) else { continue };
+        if output_dir.join(format!("{name}.rs")).is_file() || output_dir.join(&name).join("mod.rs").is_file() {
+            modules.push(name);
+        }
+    }
+    Ok(modules)
+}
+
+/// Rust module name of a source file in the build graph: `a.wj` → `a`, `a/mod.wj` → `a`.
+fn graph_module_name(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    if stem == "mod" {
+        return path.parent()?.file_name()?.to_str().map(str::to_string);
+    }
+    Some(stem.to_string())
+}
+
+/// Where the build wrote `<stem>.rs`: next to the output root for a top-level file, under the file's
+/// relative directory (`sub/<stem>.rs`) for a test in a sub-directory of the source root.
+fn locate_compiled_test(build_dir: &Path, stem: &str) -> PathBuf {
+    let flat = build_dir.join(format!("{stem}.rs"));
+    if flat.exists() {
+        return flat;
+    }
+    let name = format!("{stem}.rs");
+    let mut stack = vec![build_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != ".wj-scratch") {
+                    stack.push(p);
+                }
+            } else if p.file_name().is_some_and(|n| *n == *name) {
+                return p;
+            }
+        }
+    }
+    flat
+}
+
+/// Crates named by the generated test modules (`use serde::..`, `use wj_regex::..`) that the harness `Cargo.toml`
+/// does not declare: `serde` gets the derive feature, other crates are copied from the library's dependencies.
+fn test_crate_import_dependency_lines(
+    output_dir: &Path,
+    module_names: &[String],
+    lib_dir: Option<&Path>,
+    lib_crate: Option<&str>,
+    project_root: Option<&Path>,
+) -> Vec<String> {
+    // `[dev-dependencies]` of the project under test: visible to the tests (this harness crate) and nowhere else.
+    let dev_deps: Vec<(String, crate::config::DependencySpec)> = project_root
+        .and_then(|root| {
+            ["wj.toml", "windjammer.toml"]
+                .iter()
+                .find_map(|n| crate::config::WjConfig::load_from_file(&root.join(n)).ok())
+        })
+        .map(|c| c.dev_dependencies.into_iter().collect())
+        .unwrap_or_default();
+    let mut roots = std::collections::BTreeSet::new();
+    for module in module_names {
+        let Ok(code) = std::fs::read_to_string(output_dir.join(format!("{module}.rs"))) else {
+            continue;
+        };
+        for line in code.lines() {
+            let rest = line.trim().strip_prefix("pub use ").or_else(|| line.trim().strip_prefix("use "));
+            let Some(root) = rest.and_then(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next()) else {
+                continue;
+            };
+            if !root.is_empty() {
+                roots.insert(root.to_string());
+            }
+        }
+    }
+    let builtin = ["std", "core", "alloc", "crate", "self", "super", "windjammer_runtime", "smallvec", "windjammer_tests"];
+    let lib_deps: Option<toml::value::Table> = lib_dir
+        .and_then(|d| std::fs::read_to_string(d.join("Cargo.toml")).ok())
+        .and_then(|c| toml::from_str::<toml::Value>(&c).ok())
+        .and_then(|v| v.get("dependencies").and_then(|d| d.as_table()).cloned());
+    let mut lines = Vec::new();
+    for root in roots {
+        if builtin.contains(&root.as_str()) || lib_crate == Some(root.as_str()) || module_names.contains(&root) {
+            continue;
+        }
+        if root == "serde" {
+            lines.push("serde = { version = \"1\", features = [\"derive\"] }".to_string());
+            continue;
+        }
+        if let Some((name, spec)) = dev_deps.iter().find(|(k, _)| k.replace('-', "_") == root) {
+            lines.push(crate::cargo_toml::dependency_management::dep_spec_to_cargo_line_with_base(name, spec, project_root));
+            continue;
+        }
+        if let (Some(deps), Some(dir)) = (&lib_deps, lib_dir) {
+            if let Some((name, spec)) = deps.iter().find(|(k, _)| k.replace('-', "_") == root) {
+                lines.push(format_dependency_line(name, spec, dir));
+            }
+        }
+    }
+    lines
+}
+
+/// Generate Rust test harness from Windjammer tests (`files` are already filter-selected).
 pub(crate) fn generate_test_harness(
     output_dir: &Path,
-    tests: &[TestFunction],
-    filter: Option<&str>,
+    files: &[&DiscoveredFile],
     project_root: &Path,
+    opts: &TestRunOptions,
 ) -> Result<()> {
-    use std::collections::HashMap;
     use std::fs;
-
-    // Group tests by file
-    let mut tests_by_file: HashMap<PathBuf, Vec<&TestFunction>> = HashMap::new();
-    for test in tests {
-        tests_by_file
-            .entry(test.file.clone())
-            .or_default()
-            .push(test);
-    }
 
     // Compile the library first so test codegen can load `emitted_rust_ref_params`
     // from metadata.json (otherwise format! temps miss `&` for demoted `&str` formals).
-    let library_dependency = detect_and_compile_library(project_root, output_dir)?;
+    let library_dependency = detect_and_compile_library(project_root, output_dir, opts)?;
 
-    // Compile each test file using the existing infrastructure
-    for (file, file_tests) in &tests_by_file {
-        // Skip if filter doesn't match
-        if let Some(filter_str) = filter {
-            if !file_tests.iter().any(|t| t.name.contains(filter_str)) {
-                continue;
+    let mut module_names = Vec::new();
+    for file in files {
+        let output_file = compile_test_module(file, output_dir, library_dependency.as_ref())?;
+        let rust_code = fs::read_to_string(&output_file)?;
+        let cwd = project_root.canonicalize().ok();
+        fs::write(&output_file, mark_tests(rust_code, &file.tests, cwd.as_deref()))?;
+        module_names.push(file.module_name.clone());
+    }
+    // The project modules the tests reach (`use clue_board::..` → `use super::clue_board::..`) are compiled
+    // beside them by the same build; the harness declares them too, or every such import is E0432.
+    let test_modules = module_names.clone();
+    for file in files {
+        for module in reached_project_modules(file, output_dir)? {
+            if !module_names.contains(&module) {
+                module_names.push(module);
             }
         }
-
-        // Compile the file to Rust — pass library metadata when available.
-        if let Some((lib_crate_name, _, lib_output_dir)) = &library_dependency {
-            let meta = [(lib_crate_name.as_str(), lib_output_dir.as_path())];
-            build_project_ext(
-                file,
-                output_dir,
-                CompilationTarget::Rust,
-                false,
-                false,
-                &meta,
-            )?;
-        } else {
-            build_project(file, output_dir, CompilationTarget::Rust, false)?;
-        }
-
-        // Read the generated Rust code
-        let output_file = output_dir.join(format!(
-            "{}.rs",
-            file.file_stem().unwrap().to_string_lossy()
-        ));
-        let mut rust_code = fs::read_to_string(&output_file)?;
-
-        // Add #[test] when codegen did not; skip when auto-test attribute already emitted.
-        for test in file_tests.iter() {
-            let already_marked = [
-                format!("#[test]\npub fn {}()", test.name),
-                format!("#[test]\nfn {}()", test.name),
-                format!("#[test]\n#[inline]\npub fn {}()", test.name),
-                format!("#[test]\n#[inline]\nfn {}()", test.name),
-            ]
-            .iter()
-            .any(|pat| rust_code.contains(pat));
-            if already_marked {
-                continue;
-            }
-            for sig in [
-                format!("pub fn {}()", test.name),
-                format!("fn {}()", test.name),
-            ] {
-                if rust_code.contains(&sig) {
-                    rust_code = rust_code.replace(&sig, &format!("#[test]\n{}", sig));
-                    break;
-                }
-            }
-        }
-
-        // Write back
-        fs::write(&output_file, rust_code)?;
     }
 
     // Tests compiled above still contain `use crate::...`; point them at the library crate.
-    if let Some((lib_crate_name, _, _)) = &library_dependency {
-        for file in tests_by_file.keys() {
-            let output_file = output_dir.join(format!(
-                "{}.rs",
-                file.file_stem().unwrap().to_string_lossy()
-            ));
+    if let Some((lib_crate_name, _, _, _)) = &library_dependency {
+        for module_name in &test_modules {
+            let output_file = output_dir.join(format!("{module_name}.rs"));
             if output_file.exists() {
                 let rust_code = fs::read_to_string(&output_file)?;
-                let rewritten = rewrite_test_crate_imports(&rust_code, lib_crate_name);
+                let rewritten = rewrite_test_crate_imports(&rust_code, lib_crate_name, &module_names);
                 fs::write(&output_file, rewritten)?;
             }
         }
@@ -902,65 +1114,71 @@ pub(crate) fn generate_test_harness(
 
     let _ = crate::rust_integration_tests::sync_rust_integration_tests(project_root);
 
-    // TDD FIX: Copy windjammer-runtime to test directory so tests can find it
-    // THE WINDJAMMER WAY: Self-contained test environments
-    let windjammer_runtime_path = find_windjammer_runtime_path()?;
-    let test_runtime_path = output_dir.join("crates").join("windjammer-runtime");
+    let runtime_path = opts
+        .runtime_path
+        .clone()
+        .unwrap_or_else(crate::cargo_toml::find_windjammer_runtime_path);
 
-    // Create crates directory and copy windjammer-runtime
-    use colored::*;
-    println!(
-        "   {} Copying windjammer-runtime to test directory",
-        "→".bright_blue().bold()
-    );
-    println!(
-        "   {} Source: {}",
-        "→".bright_blue().bold(),
-        windjammer_runtime_path.display()
-    );
-    println!(
-        "   {} Dest: {}",
-        "→".bright_blue().bold(),
-        test_runtime_path.display()
-    );
-    fs::create_dir_all(output_dir.join("crates"))
-        .map_err(|e| anyhow::anyhow!("Failed to create crates directory: {}", e))?;
+    let (runtime_path, no_runtime_copy) = if let Some((_, _, lib_path, _)) = &library_dependency {
+        windjammer_runtime_path_from_cargo_toml(&lib_path.join("Cargo.toml"))
+            .map(|p| (p, true))
+            .unwrap_or((runtime_path, opts.no_runtime_copy))
+    } else {
+        (runtime_path, opts.no_runtime_copy)
+    };
 
-    if !windjammer_runtime_path.exists() {
-        anyhow::bail!(
-            "windjammer-runtime source path does not exist: {}",
-            windjammer_runtime_path.display()
+    let runtime_dep_line = if no_runtime_copy {
+        format!(
+            "windjammer-runtime = {{ path = \"{}\", default-features = false, features = [\"full\"] }}",
+            path_to_toml_string(&runtime_path)
+        )
+    } else {
+        let test_runtime_path = output_dir.join("crates").join("windjammer-runtime");
+
+        use colored::*;
+        println!(
+            "   {} Copying windjammer-runtime to test directory",
+            "→".bright_blue().bold()
         );
-    }
+        fs::create_dir_all(output_dir.join("crates"))
+            .map_err(|e| anyhow::anyhow!("Failed to create crates directory: {}", e))?;
 
-    copy_dir_recursive(&windjammer_runtime_path, &test_runtime_path)
-        .map_err(|e| anyhow::anyhow!("Failed to copy windjammer-runtime: {}", e))?;
+        if !runtime_path.exists() {
+            anyhow::bail!(
+                "windjammer-runtime source path does not exist: {}",
+                runtime_path.display()
+            );
+        }
 
-    // TDD FIX: Patch windjammer-runtime's Cargo.toml to remove workspace inheritance
-    // When copied to a temp directory, there's no workspace root, so all fields must be explicit
-    let runtime_cargo_toml = test_runtime_path.join("Cargo.toml");
-    if runtime_cargo_toml.exists() {
-        let content = fs::read_to_string(&runtime_cargo_toml)?;
-        // Replace all workspace-inherited fields with explicit values
-        let patched = content
-            .replace("version.workspace = true", "version = \"0.1.0\"")
-            .replace("version = { workspace = true }", "version = \"0.1.0\"")
-            .replace("edition.workspace = true", "edition = \"2021\"")
-            .replace("edition = { workspace = true }", "edition = \"2021\"")
-            .replace("authors.workspace = true", "authors = []")
-            .replace("authors = { workspace = true }", "authors = []")
-            .replace("license.workspace = true", "license = \"MIT\"")
-            .replace("license = { workspace = true }", "license = \"MIT\"");
-        fs::write(&runtime_cargo_toml, patched)?;
-    }
+        copy_dir_recursive(&runtime_path, &test_runtime_path)
+            .map_err(|e| anyhow::anyhow!("Failed to copy windjammer-runtime: {}", e))?;
 
-    println!(
-        "   {} windjammer-runtime copied successfully",
-        "✓".green().bold()
-    );
+        let runtime_cargo_toml = test_runtime_path.join("Cargo.toml");
+        if runtime_cargo_toml.exists() {
+            let content = fs::read_to_string(&runtime_cargo_toml)?;
+            let patched = content
+                .replace("version.workspace = true", "version = \"0.1.0\"")
+                .replace("version = { workspace = true }", "version = \"0.1.0\"")
+                .replace("edition.workspace = true", "edition = \"2021\"")
+                .replace("edition = { workspace = true }", "edition = \"2021\"")
+                .replace("authors.workspace = true", "authors = []")
+                .replace("authors = { workspace = true }", "authors = []")
+                .replace("license.workspace = true", "license = \"MIT\"")
+                .replace("license = { workspace = true }", "license = \"MIT\"");
+            fs::write(&runtime_cargo_toml, patched)?;
+        }
+
+        println!(
+            "   {} windjammer-runtime copied successfully",
+            "✓".green().bold()
+        );
+
+        "windjammer-runtime = { path = \"crates/windjammer-runtime\", default-features = false, features = [\"full\"] }"
+            .to_string()
+    };
 
     let library_dep_str =
-        if let Some((lib_crate_name, lib_package_name, lib_path)) = library_dependency {
+        if let Some((lib_crate_name, lib_package_name, lib_path, _)) = library_dependency.clone() {
             format!(
                 "\n{} = {{ path = \"{}\", package = \"{}\" }}",
                 lib_crate_name,
@@ -974,28 +1192,35 @@ pub(crate) fn generate_test_harness(
     let cargo_toml = format!(
         r#"[package]
 name = "windjammer-tests"
-version = "0.1.0"
+version = "{}"
 edition = "2021"
 
 [dependencies]
-windjammer-runtime = {{ path = "crates/windjammer-runtime", default-features = false }}
+{}
 smallvec = "1.13"{}
 
 [lib]
 name = "windjammer_tests"
 path = "lib.rs"
 "#,
-        library_dep_str
+        crate::cargo_cache::crate_version(output_dir), runtime_dep_line, library_dep_str
     );
+
+    let mut cargo_toml = cargo_toml;
+    let lib_dir = library_dependency.as_ref().map(|(_, _, p, _)| p.as_path());
+    let lib_crate = library_dependency.as_ref().map(|(n, _, _, _)| n.as_str());
+    for dep_line in test_crate_import_dependency_lines(output_dir, &module_names, lib_dir, lib_crate, Some(project_root)) {
+        insert_dependency_line(&mut cargo_toml, &dep_line);
+    }
+
     fs::write(output_dir.join("Cargo.toml"), cargo_toml)?;
 
-    // Create lib.rs that includes all test modules
-    let mut lib_rs = String::from("// Auto-generated test harness\n\n");
-    for (file, _) in tests_by_file {
-        let module_name = file.file_stem().unwrap().to_string_lossy();
-        lib_rs.push_str(&format!("pub mod {};\n", module_name));
-    }
-    fs::write(output_dir.join("lib.rs"), lib_rs)?;
+    // Path dependencies built earlier may name another `windjammer-runtime` directory: one runtime per graph.
+    let crate_runtime = if no_runtime_copy { runtime_path.clone() } else { output_dir.join("crates").join("windjammer-runtime") };
+    crate::cargo_toml::runtime_alignment::align_path_dependencies_to_runtime(&output_dir.join("Cargo.toml"), &crate_runtime);
+
+    // Declare exactly the modules compiled above (a module without a .rs file is E0583).
+    fs::write(output_dir.join("lib.rs"), render_harness_lib_rs(&module_names))?;
 
     Ok(())
 }
@@ -1006,24 +1231,88 @@ mod rewrite_import_tests {
 
     #[test]
     fn rewrites_use_crate_paths_to_library_crate() {
-        let input = "use crate::domain::account::Account;\nuse crate::application::reports::build_trial_balance_report;";
-        let out = rewrite_test_crate_imports(input, "foobar_api");
-        assert!(out.contains("use foobar_api::domain::account::Account;"));
-        assert!(out.contains("use foobar_api::application::reports::build_trial_balance_report;"));
+        let input = "use crate::domain::item::Item;\nuse crate::application::reports::build_summary_report;";
+        let out = rewrite_test_crate_imports(input, "foobar_api", &[]);
+        assert!(out.contains("use foobar_api::domain::item::Item;"));
+        assert!(out.contains("use foobar_api::application::reports::build_summary_report;"));
         assert!(!out.contains("use crate::"));
     }
 
     #[test]
     fn rewrites_pub_use_crate_paths() {
         let input = "pub use crate::domain::*;";
-        let out = rewrite_test_crate_imports(input, "test_lib");
+        let out = rewrite_test_crate_imports(input, "test_lib", &[]);
         assert_eq!(out, "pub use test_lib::domain::*;");
+    }
+
+    #[test]
+    fn rewrites_crate_qualified_struct_literals_and_types_in_bodies() {
+        let input = "fn draft(name: String) -> crate::model::Account {\n    let a = crate::model::Account { name: name };\n    a\n}";
+        let out = rewrite_test_crate_imports(input, "tcrepro", &[]);
+        assert!(out.contains("-> tcrepro::model::Account"), "{out}");
+        assert!(out.contains("let a = tcrepro::model::Account {"), "{out}");
+        assert!(!out.contains("crate::"), "{out}");
+    }
+
+    #[test]
+    fn keeps_paths_into_the_test_crates_own_modules() {
+        let input = "let x = crate::model_test::helper(1);\nlet y = my_crate::model::f();";
+        let out = rewrite_test_crate_imports(input, "tcrepro", &["model_test".to_string()]);
+        assert_eq!(out, input);
     }
 
     #[test]
     fn leaves_non_crate_imports_unchanged() {
         let input = "use windjammer_runtime::test;\nuse std::collections::HashMap;";
-        let out = rewrite_test_crate_imports(input, "foobar_api");
+        let out = rewrite_test_crate_imports(input, "foobar_api", &[]);
         assert_eq!(out, input);
+    }
+}
+
+#[cfg(test)]
+mod test_crate_dependency_tests {
+    use super::test_crate_import_dependency_lines;
+
+    #[test]
+    fn serde_import_adds_serde_with_derive() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a_test.rs"), "use serde::{Serialize, Deserialize};\nuse std::fs;\n").unwrap();
+        let lines = test_crate_import_dependency_lines(dir.path(), &["a_test".to_string()], None, None, None);
+        assert_eq!(lines, vec!["serde = { version = \"1\", features = [\"derive\"] }".to_string()]);
+    }
+
+    #[test]
+    fn library_dependency_is_copied_with_absolute_path() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("Cargo.toml"), "[package]\nname=\"app\"\n[dependencies]\nwj_regex = { path = \"../dep\" }\n").unwrap();
+        std::fs::write(dir.path().join("a_test.rs"), "use wj_regex::compile;\nuse app::run;\nuse windjammer_runtime::test;\n").unwrap();
+        let lines = test_crate_import_dependency_lines(dir.path(), &["a_test".to_string()], Some(&lib), Some("app"), None);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("wj_regex = { path = \"") && lines[0].contains("/dep\""), "{lines:?}");
+    }
+
+    #[test]
+    fn dev_dependency_of_the_project_is_declared_for_the_tests() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let project = dir.path().join("app");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("wj.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dev-dependencies]\nwj_prop = { path = \"../wj-prop/build\" }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("a_test.rs"), "use wj_prop::rng::new_rng;\n").unwrap();
+        let lines = test_crate_import_dependency_lines(dir.path(), &["a_test".to_string()], None, None, Some(&project));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("wj_prop = { path = \"") && lines[0].contains("wj-prop/build"), "{lines:?}");
+    }
+
+    #[test]
+    fn std_and_harness_crates_add_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a_test.rs"), "use std::collections::HashMap;\nuse crate::x;\nuse smallvec::SmallVec;\n").unwrap();
+        assert!(test_crate_import_dependency_lines(dir.path(), &["a_test".to_string()], None, None, None).is_empty());
     }
 }

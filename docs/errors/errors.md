@@ -1,8 +1,64 @@
+<!-- GENERATED FILE - DO NOT EDIT. Generator: `error_catalog` (scripts/docs_gen.sh, tools/docs_truth/). Checked by `cargo test --test all docs_truth`. -->
+
 # Windjammer Error Catalog
 
 Version: 0.1.0
 
 ## Type Errors
+
+### E0308 - Type mismatch
+
+The compiler expected one type but found another. Types must match exactly in Windjammer.
+
+**Common Causes:**
+
+- Passing wrong type to function
+- Assigning wrong type to variable
+- Returning wrong type from function
+- String vs integer confusion
+
+**Solutions:**
+
+- Use .parse() to convert string to number: "42".parse()
+- Use .to_string() to convert number to string: 42.to_string()
+- Check function signature for expected types
+- Use type annotations if needed: let x: int = 42
+
+**Examples:**
+
+#### String to int conversion
+
+❌ Wrong:
+
+```windjammer
+let x: int = "42"  // String, not int
+```
+
+✅ Correct:
+
+```windjammer
+let x: int = "42".parse()  // Convert to int
+```
+
+Used .parse() to convert string to integer
+
+#### Int to string conversion
+
+❌ Wrong:
+
+```windjammer
+let s: string = 42  // Int, not string
+```
+
+✅ Correct:
+
+```windjammer
+let s: string = 42.to_string()  // Convert to string
+```
+
+Used .to_string() to convert integer to string
+
+---
 
 ### E0425 - Variable not found
 
@@ -61,60 +117,6 @@ Declared the variable before using it
 
 ---
 
-### E0308 - Type mismatch
-
-The compiler expected one type but found another. Types must match exactly in Windjammer.
-
-**Common Causes:**
-
-- Passing wrong type to function
-- Assigning wrong type to variable
-- Returning wrong type from function
-- String vs integer confusion
-
-**Solutions:**
-
-- Use .parse() to convert string to number: "42".parse()
-- Use .to_string() to convert number to string: 42.to_string()
-- Check function signature for expected types
-- Use type annotations if needed: let x: int = 42
-
-**Examples:**
-
-#### String to int conversion
-
-❌ Wrong:
-
-```windjammer
-let x: int = "42"  // String, not int
-```
-
-✅ Correct:
-
-```windjammer
-let x: int = "42".parse()  // Convert to int
-```
-
-Used .parse() to convert string to integer
-
-#### Int to string conversion
-
-❌ Wrong:
-
-```windjammer
-let s: string = 42  // Int, not string
-```
-
-✅ Correct:
-
-```windjammer
-let s: string = 42.to_string()  // Convert to string
-```
-
-Used .to_string() to convert integer to string
-
----
-
 ## Ownership Errors
 
 ### E0384 - Cannot modify immutable variable
@@ -158,4 +160,3 @@ Added 'mut' keyword to make variable mutable
 ## Module Errors
 
 ## Trait Errors
-

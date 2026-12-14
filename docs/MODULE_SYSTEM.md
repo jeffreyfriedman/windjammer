@@ -15,7 +15,7 @@ use std::json
 fn main() {
     // Use imported modules
     let data = fs::read_to_string("file.txt")
-    println!("{:?}", data)
+    println("${data:?}")
 }
 ```
 
@@ -93,14 +93,14 @@ use std::fs
 fn main() {
     // Read entire file as string
     match fs::read_to_string("config.txt") {
-        Ok(content) => println!("File content: {}", content),
-        Err(e) => println!("Error: {}", e),
+        Ok(content) => println("File content: ${content}"),
+        Err(e) => println("Error: ${e}"),
     }
     
     // Read as bytes
     match fs::read("data.bin") {
-        Ok(bytes) => println!("Read {} bytes", bytes.len()),
-        Err(e) => println!("Error: {}", e),
+        Ok(bytes) => println("Read ${bytes.len()} bytes"),
+        Err(e) => println("Error: ${e}"),
     }
 }
 ```
@@ -113,12 +113,12 @@ use std::fs
 fn main() {
     // Write string to file
     match fs::write("output.txt", "Hello, World!") {
-        Ok(_) => println!("File written successfully"),
-        Err(e) => println!("Error: {}", e),
+        Ok(_) => println("File written successfully"),
+        Err(e) => println("Error: ${e}"),
     }
     
     // Write bytes
-    let data: Vec<u8> = vec![0, 1, 2, 3]
+    let data: Vec<u8> = [0, 1, 2, 3]
     fs::write_bytes("output.bin", &data)
 }
 ```
@@ -131,16 +131,16 @@ use std::fs
 fn main() {
     // Check if path exists
     if fs.exists("/tmp") {
-        println!("Path exists!")
+        println("Path exists!")
     }
     
     // Check if it's a file or directory
     if fs.is_file("data.txt") {
-        println!("It's a file")
+        println("It's a file")
     }
     
     if fs.is_dir("/tmp") {
-        println!("It's a directory")
+        println("It's a directory")
     }
 }
 ```
@@ -184,24 +184,24 @@ fn main() {
         Ok(value) => {
             // Check type
             if json.is_object(&value) {
-                println!("It's an object!")
+                println("It's an object!")
             }
             
             // Get field
             if let Some(name) = json.get(&value, "name") {
                 if let Some(name_str) = json.as_str(name) {
-                    println!("Name: {}", name_str)
+                    println("Name: ${name_str}")
                 }
             }
             
             // Get numeric field
             if let Some(age) = json.get(&value, "age") {
                 if let Some(age_num) = json.as_i64(age) {
-                    println!("Age: {}", age_num)
+                    println("Age: ${age_num}")
                 }
             }
         },
-        Err(e) => println!("Parse error: {}", e),
+        Err(e) => println("Parse error: ${e}"),
     }
 }
 ```
@@ -214,19 +214,19 @@ You can import and use multiple modules together:
 use std::fs
 use std::json
 
-fn load_config(path: &str) -> Option<serde_json.Value> {
+fn load_config(path: string) -> Option<serde_json.Value> {
     match fs::read_to_string(path) {
         Ok(content) => {
             match json::parse(&content) {
                 Ok(value) => Some(value),
                 Err(e) => {
-                    println!("JSON parse error: {}", e)
+                    println("JSON parse error: ${e}")
                     None
                 }
             }
         },
         Err(e) => {
-            println!("File read error: {}", e)
+            println("File read error: ${e}")
             None
         }
     }
@@ -234,7 +234,7 @@ fn load_config(path: &str) -> Option<serde_json.Value> {
 
 fn main() {
     if let Some(config) = load_config("config.json") {
-        println!("Loaded config: {:?}", config)
+        println("Loaded config: ${config:?}")
     }
 }
 ```
@@ -251,11 +251,22 @@ export WINDJAMMER_STDLIB=/path/to/custom/stdlib
 
 ### Import Syntax
 
-- **Standard library**: `use std::module_name`
-- **Submodules** (future): `use std::http.client`
-- **Qualified imports** (future): `use std::fs as filesystem`
+Verified against `src/module_system/`, `src/file_compiler.rs` and the tests in `tests/` (for example `tests/use_crate_path_test.wj`).
 
-Currently, only `std.*` imports are supported. User modules and relative imports will be added in future versions.
+- **Standard library:** `use std::module_name`.
+- **Crate-local modules:** `use crate::path::to::item`. The path is preserved in the generated Rust.
+- **Relative paths:** `use super::...` (including repeated `super::super::`) and `use self::...`.
+- **Declared modules:** `mod name` declares an external file module (`name.wj` or `name/mod.wj`); `mod name { ... }` is an inline module;
+  `pub mod` / `pub use` in a `mod.wj` are honored when it lists explicit modules.
+- **Auto-discovery:** modules are discovered from the directory layout. `wj build --module-file` additionally generates
+  `mod.rs` files with `pub mod` declarations and re-exports; `--library` excludes test `main()` functions.
+- **Source roots:** `[sources] roots = [...]` in `wj.toml` lists extra directories searched for modules.
+- **Path dependencies:** `[dependencies]` entries with `path = "..."` are forwarded to the generated `Cargo.toml`, and
+  `metadata.json` from path dependencies is discovered so ownership signatures cross crate boundaries
+  (`src/compiler/dependency_resolution.rs`). There is no registry; see [ADR-0010](adr/0010-package-source-of-truth.md).
+
+Not supported or not verified: aliases in `use` (`use std::fs as filesystem`) and the dotted submodule form (`use std::http.client`)
+that earlier versions of this document proposed. Check `tests/` before relying on them.
 
 ## Best Practices
 
@@ -278,16 +289,16 @@ use std::http  // Not used
 use std::fs
 
 // Good: Handle errors explicitly
-fn read_config() -> Result<String, std::io::Error> {
+fn read_config() -> Result<string, std::io::Error> {
     fs::read_to_string("config.txt")
 }
 
 // Better: Provide context
-fn read_config_safe() -> String {
+fn read_config_safe() -> string {
     match fs::read_to_string("config.txt") {
         Ok(content) => content,
         Err(_) => {
-            println!("Using default config")
+            println("Using default config")
             "default_config".to_string()
         }
     }
@@ -307,28 +318,63 @@ fn process_data() {
 }
 ```
 
-## Future Enhancements
+## Using a Rust crate
 
-The module system will be expanded in future versions:
+Any crate on crates.io is one `wj.toml` line away. List it under `[dependencies]` exactly as you would in
+`Cargo.toml` and call it:
 
-### v0.6.0
-- User-defined modules (not just stdlib)
-- Relative imports (`use ./my_module`)
-- Module aliases (`use std::fs as filesystem`)
-- Re-exports (`pub use`)
+```toml
+# wj.toml
+[dependencies]
+strsim = "0.11"
+```
 
-### v0.7.0
-- Submodule imports (`use std::http.client`)
-- Selective imports (`use std::fs.{read, write}`)
-- Private vs public module items
-- Cross-module visibility control
+```windjammer
+// src/main.wj
+use strsim
 
-### v0.10.0
-- Module caching for faster compilation
-- Precompiled stdlib binaries
-- Module documentation generation
-- Workspace/package system
-- Production confidence-building before v1.0.0
+fn main() {
+    println("${strsim::levenshtein("kitten", "sitting")}")   // 3
+}
+```
+
+`wj build` reads the crate's source (the version `Cargo.lock` locks) and generates its **signature surface**, the
+crate's functions in Windjammer types, into `.wj-cache/rust-surfaces/strsim/surface.wji`, with a one-line note.
+The cache is git-ignored and regenerated whenever the locked version changes, so nothing lands in your repository.
+`wj rust-surface strsim` does the same on demand and prints the surface; `wj check` points at that command when a
+crate has no surface yet (`W0014`).
+
+Every `strsim::` call is checked against the surface (unknown function `WJ0050`, argument count `WJ0013`, literal
+types `WJ0003`); `string` parameters are passed as `&str`. Functions whose Rust signature Windjammer cannot express
+yet (generic, trait-bound, returning a borrow, crate-defined types) are listed at the end of the surface as
+`// skipped <name>: <reason>`, and calling one says why.
+
+**Pinning and curating.** `wj rust-surface strsim --write` (optionally `--fn levenshtein --fn jaro`) writes an
+editable copy to `rust/strsim.wji`. That file is source: commit it, edit it, add hand-written declarations for
+skipped functions. A `rust/<crate>.wji` always takes precedence over the generated one, and if it carries the
+generator header `wj check` warns when `Cargo.lock` moves to another crate version (`W0015`).
+
+```windjammer
+// rust/strsim.wji: a pinned, curated surface
+@pure
+pub fn levenshtein(a: string, b: string) -> usize
+@pure
+pub fn jaro(a: string, b: string) -> f64
+```
+
+**Effects.** `@pure` and `@uses(..)` state what a function does for the capability model. Generated functions are
+`@pure` only for the small curated list of computation crates the generator ships; every other crate function needs
+`ffi = ["<crate>"]` under `[capabilities]` (effects are never guessed from names). Crate calls run interpreted too:
+the first `wj run` builds a small cached crate host for the crates the program names, and every later run starts
+instantly ([ADR-0031](adr/0031-interpreter-crate-host.md)); a function whose types the host cannot carry yet runs compiled
+automatically. Design and roadmap:
+[ADR-0026](adr/0026-rust-crate-dependencies.md).
+
+## Open design questions
+
+Package sources, lock files and a registry are tracked in [ADR-0010](adr/0010-package-source-of-truth.md); which std modules are
+available on which targets in [ADR-0008](adr/0008-stdlib-portability.md); how Rust crates are named from `.wj` in
+[ADR-0012](adr/0012-rust-interop-boundary.md). The old version-numbered wish list (v0.6 to v0.10) was removed because those versions have passed.
 
 ## Contributing to Stdlib
 
@@ -345,7 +391,7 @@ Example stdlib module structure:
 // std/mymodule.wj - Brief description
 
 // Public function with clear purpose
-fn do_something(input: &str) -> Result<String, Error> {
+fn do_something(input: string) -> Result<string, Error> {
     // Implementation that calls Rust crates
     my_crate::function(input)
 }
@@ -360,7 +406,6 @@ fn do_something_else(data: &[u8]) -> Vec<u8> {
 
 - [Standard Library Reference](../std/README.md) - Complete API documentation
 - [Examples](../examples/) - Working code examples
-- [Rust Interoperability](COMPARISON.md#rust-interoperability) - Calling Rust from Windjammer
 
 ---
 

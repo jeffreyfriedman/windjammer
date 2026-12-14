@@ -1,11 +1,16 @@
 //! Function signature storage and lookup for ownership inference.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::parser::Type;
 
 use super::OwnershipMode;
+
+mod derived;
+mod identity;
+mod snapshot;
+pub use snapshot::{install_layer_store, shared_entry, LayerStore};
 
 /// True when `a` and `b` differ only by shared/mut ref wrapping of the same inner type
 /// (codegen ownership demotion of one function, not a cross-module overload).
@@ -22,7 +27,7 @@ fn param_types_are_ownership_refinement(a: &Type, b: &Type) -> bool {
     peel(a) == peel(b)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionSignature {
     pub name: String,
     pub param_types: Vec<Type>,
@@ -35,6 +40,9 @@ pub struct FunctionSignature {
     pub is_extern: bool,
     /// Codegen refresh: `true` when generated Rust emits `&T` for this param index.
     pub emitted_rust_ref_params: Option<Vec<bool>>,
+    /// Codegen refresh: `true` when the emitted formal is `&String` (`@string_ref`),
+    /// distinct from `&str` (Phase-2 / readonly text).
+    pub string_ref_string_formal_params: Option<Vec<bool>>,
     /// Callee params returned via field extraction only (`key.bytes`); not a full move for callers.
     pub field_extract_params: Option<Vec<bool>>,
     /// WJ-owned formal that only forwards the param to a borrowing callee (`has_key` → `get`).
@@ -53,6 +61,7 @@ impl Default for FunctionSignature {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         }
@@ -108,13 +117,27 @@ impl FunctionSignature {
     pub fn formal_param_type_for_arg(&self, arg_index: usize) -> Option<&Type> {
         self.formal_param_type(self.arg_param_index(arg_index))
     }
+
+    /// True when codegen recorded an `&String` (`@string_ref`) formal for this arg.
+    pub fn string_ref_string_formal_for_arg(&self, arg_index: usize) -> bool {
+        let idx = self.arg_param_index(arg_index);
+        self.string_ref_string_formal_params
+            .as_ref()
+            .and_then(|flags| flags.get(idx).copied())
+            == Some(true)
+    }
 }
 
 static STDLIB_BASELINE: OnceLock<SignatureRegistry> = OnceLock::new();
 
+use super::trait_key_set::TraitKeySet;
+
+mod aliases;
+
 #[derive(Debug, Clone)]
 pub struct SignatureRegistry {
-    pub signatures: HashMap<String, FunctionSignature>,
+    /// Ordered so every iteration (and every "first match" fallback) is deterministic.
+    pub signatures: std::collections::BTreeMap<String, FunctionSignature>,
     /// Param-type mismatches (namespace collisions) — used for int→float cast safety.
     type_collision_keys: HashSet<String>,
     /// Same param types but different ownership — used for auto-borrow safety.
@@ -123,9 +146,41 @@ pub struct SignatureRegistry {
     /// Keys registered from trait definitions (e.g. `AccountReader::list_accounts`).
     /// Used by `apply_trait_owned_string_call_site_contracts` to avoid matching
     /// unrelated impl methods with the same name suffix.
-    trait_method_keys: HashSet<String>,
+    trait_method_keys: TraitKeySet,
+    /// `Type::method` keys from `impl Trait for Type` (not inherent impls).
+    /// Write-back restores trait AST `string` onto these without touching
+    /// inherent homonyms (`DbReportReader::report_lines`).
+    trait_impl_method_keys: HashSet<String>,
+    /// Keys two impls of one type define with different formals (`Mul<f32>` and `Mul<V>`); not in the snapshot.
+    overloads: identity::Overloads,
+    impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
+    /// Types declared by dependencies, with whether their crate derives `Serialize` for them.
+    dependency_type_serde: std::collections::BTreeMap<String, bool>,
+    /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
+    pub(super) inherent_method_keys: HashSet<String>,
+    /// WJ `std::module` names populated by the runtime scanner (`http`, `csv` from
+    /// `csv_mod.rs`, `async` from `async_runtime.rs`) — never a hand-maintained list.
+    runtime_std_modules: HashSet<String>,
+    /// WJ module name → rust file stem (`csv` → `csv_mod`, `http` → `http`).
+    /// Only populated from scanned `windjammer-runtime/src/*.rs` files, not `std/*.wj`.
+    runtime_std_rust_stems: HashMap<String, String>,
+    /// Scanned `impl Type` in a runtime module file → WJ module (`Connection` → `db`).
+    runtime_type_modules: HashMap<String, String>,
+    /// Public types exported by a runtime module (`regex` → `Regex` from `pub use`).
+    runtime_exported_types: HashMap<String, Vec<String>>,
+    /// Scanned `pub struct` fields (`ServerRequest` → `[("query", "HashMap<…>"), …]`).
+    runtime_type_fields: HashMap<String, Vec<(String, String)>>,
+    /// Runtime `pub struct` names without `Copy` in `#[derive(...)]` (`Row`, `Connection`, …).
+    /// Empty WJ std stubs must not be treated as Copy when indexing/moving at call sites.
+    runtime_non_copy_types: HashSet<String>,
+    /// Runtime `pub struct` names without `Clone` in `#[derive(...)]` (`Connection`).
+    /// Auto-clone must not emit `.clone()` for these — rustc E0599; reuse must borrow.
+    runtime_non_clone_types: HashSet<String>,
+    /// Qualified callees marked `wj-taint: sanitizer` in scanned runtime source.
+    taint_sanitizer_callees: HashSet<String>,
     /// Read-only fallback for cross-file lookups without cloning the full crate registry.
     global_fallback: Option<std::sync::Arc<SignatureRegistry>>,
+    derived: derived::DerivedTables,
 }
 
 impl Default for SignatureRegistry {
@@ -134,73 +189,574 @@ impl Default for SignatureRegistry {
     }
 }
 
-impl SignatureRegistry {
-    pub fn new() -> Self {
-        let baseline = STDLIB_BASELINE.get_or_init(|| {
-            let mut registry = SignatureRegistry {
-                signatures: HashMap::new(),
-                type_collision_keys: HashSet::new(),
-                ownership_collision_keys: HashSet::new(),
-                method_index: HashMap::new(),
-                trait_method_keys: HashSet::new(),
-                global_fallback: None,
-            };
-
-            if let Err(e) = crate::stdlib_scanner::populate_runtime_signatures(&mut registry) {
-                eprintln!("Warning: Failed to scan runtime signatures: {}", e);
-                eprintln!("Continuing with empty registry - may generate incorrect borrows");
-            }
-
-            Self::load_stdlib_meta(&mut registry);
-            registry
-        });
-
-        baseline.clone()
+/// Parameter types compared without the receiver slot: `self` is registered as `&Self`,
+/// `Self` or the concrete type depending on the pass, which is never a real collision.
+fn param_types_differ_ignoring_receiver(a: &FunctionSignature, b: &FunctionSignature) -> bool {
+    if a.has_self_receiver
+        && b.has_self_receiver
+        && !a.param_types.is_empty()
+        && !b.param_types.is_empty()
+    {
+        return a.param_types[1..] != b.param_types[1..]
+            || a.param_types.len() != b.param_types.len();
     }
+    a.param_types != b.param_types
+}
+
+impl SignatureRegistry {
+    /// Shared stdlib baseline (loaded once). Prefer this over `new()` when only
+    /// reading stdlib / meta signatures — avoids cloning the full HashMap.
+    pub fn stdlib() -> &'static SignatureRegistry {
+        STDLIB_BASELINE.get_or_init(|| {
+            // Runtime `&str` APIs live in the fallback layer: owned-`string` stubs shadow them in
+            // `signatures` without erasing the borrow contract (`get_fallback_signature`, prefer_shared_ref).
+            crate::debug_env::phase("registry-start");
+            let runtime = snapshot::scanned_runtime_layer();
+            crate::debug_env::phase("registry-runtime-layer");
+            let mut registry = SignatureRegistry::layered(std::sync::Arc::new(runtime));
+            Self::load_stdlib_meta(&mut registry);
+            crate::debug_env::phase("registry-stdlib-meta");
+            super::primitive_float_signatures::register_primitive_float_signatures(&mut registry);
+            super::primitive_int_signatures::register_primitive_int_signatures(&mut registry);
+            // Re-apply the runtime boundary last so `get_signature` is the Rust API
+            // (`strings::contains` needle `&str`, not owned `string`).
+            crate::stdlib_scanner::register_rust_std_boundary_signatures(&mut registry);
+            registry.restore_runtime_borrowed_strings_signatures();
+            crate::debug_env::phase("registry-boundary");
+            registry
+        })
+    }
+
+    pub fn new() -> Self { crate::debug_env::count(crate::debug_env::Stage::RegistryCopy); Self::stdlib().clone() }
 
     /// Lightweight empty registry (no stdlib) for building deltas.
     pub fn empty() -> Self {
         SignatureRegistry {
-            signatures: HashMap::new(),
+            signatures: std::collections::BTreeMap::new(),
             type_collision_keys: HashSet::new(),
             ownership_collision_keys: HashSet::new(),
             method_index: HashMap::new(),
-            trait_method_keys: HashSet::new(),
+            trait_method_keys: TraitKeySet::default(),
+            trait_impl_method_keys: HashSet::new(),
+            impl_method_traits: BTreeMap::new(),
+            overloads: Default::default(),
+            dependency_type_serde: std::collections::BTreeMap::new(),
+            inherent_method_keys: HashSet::new(),
+            runtime_std_modules: HashSet::new(),
+            runtime_std_rust_stems: HashMap::new(),
+            runtime_type_modules: HashMap::new(),
+            runtime_exported_types: HashMap::new(),
+            runtime_type_fields: HashMap::new(),
+            runtime_non_copy_types: HashSet::new(),
+            runtime_non_clone_types: HashSet::new(),
+            taint_sanitizer_callees: HashSet::new(),
             global_fallback: None,
+            derived: Default::default(),
         }
     }
 
     /// Local registry with read-through to a shared global registry (O(1) setup vs full clone).
     pub fn layered(global: std::sync::Arc<SignatureRegistry>) -> Self {
-        SignatureRegistry {
-            signatures: HashMap::new(),
-            type_collision_keys: HashSet::new(),
-            ownership_collision_keys: HashSet::new(),
-            method_index: HashMap::new(),
-            trait_method_keys: HashSet::new(),
-            global_fallback: Some(global),
+        let mut registry = Self::empty();
+        registry.global_fallback = Some(global);
+        registry
+    }
+
+    /// Record a scanned WJ `std::module` name (`csv_mod` also registers `csv`).
+    /// Identity only — does not map import paths to `windjammer_runtime::{stem}`.
+    pub fn register_runtime_std_module(&mut self, rust_stem: &str) {
+        if rust_stem.is_empty() {
+            return;
+        }
+        self.runtime_std_modules.insert(rust_stem.to_string());
+        if let Some(short) = rust_stem.strip_suffix("_mod") {
+            self.runtime_std_modules.insert(short.to_string());
+        }
+        if let Some(short) = rust_stem.strip_suffix("_runtime") {
+            self.runtime_std_modules.insert(short.to_string());
         }
     }
 
-    fn load_stdlib_meta(registry: &mut Self) {
-        use std::path::Path;
+    /// Record a runtime `.rs` file stem used for `use windjammer_runtime::{stem}`.
+    pub fn register_runtime_file_stem(&mut self, rust_stem: &str) {
+        self.register_runtime_std_module(rust_stem);
+        self.insert_runtime_rust_stem(rust_stem, rust_stem);
+        if let Some(short) = rust_stem.strip_suffix("_mod") {
+            self.insert_runtime_rust_stem(short, rust_stem);
+        }
+        if let Some(short) = rust_stem.strip_suffix("_runtime") {
+            self.insert_runtime_rust_stem(short, rust_stem);
+        }
+    }
 
-        let candidates = [
-            Path::new("stdlib_meta").to_path_buf(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib_meta"),
-        ];
-
-        for dir in &candidates {
-            if dir.is_dir() {
-                crate::metadata::merge_wj_meta_signatures_from_dir(dir, registry);
+    fn insert_runtime_rust_stem(&mut self, wj_name: &str, rust_stem: &str) {
+        if let Some(existing) = self.runtime_std_rust_stems.get(wj_name) {
+            let existing_nested = existing.contains("::");
+            let new_nested = rust_stem.contains("::");
+            // Crate-root stems (`process.rs`) win over nested platform paths
+            // (`platform::native::process`). Nested still wins when no crate-root exists (`net`).
+            if !existing_nested && new_nested {
                 return;
             }
+            if existing_nested && !new_nested {
+                // replace with crate-root
+            } else if existing.len() >= rust_stem.len() {
+                return;
+            }
+        }
+        self.runtime_std_rust_stems
+            .insert(wj_name.to_string(), rust_stem.to_string());
+    }
+
+    /// Record `impl Type` from a runtime module file (`Connection` in `db.rs` → `db`).
+    ///
+    /// Crate-root modules (`http`) win over nested platform paths (`platform::native::net`)
+    /// for the global type→module map so `Request`/`HttpMethod` stay on `http` when both
+    /// define the same type name. Nested modules still record exports for import-driven FQ.
+    pub fn register_runtime_type_module(&mut self, type_name: &str, module: &str) {
+        let wj = module
+            .strip_suffix("_mod")
+            .or_else(|| module.strip_suffix("_runtime"))
+            .unwrap_or(module);
+        if type_name.is_empty() || wj.is_empty() {
+            return;
+        }
+        let new_nested = wj.contains("::");
+        let keep_existing = match self.runtime_type_modules.get(type_name) {
+            Some(existing) => {
+                let existing_nested = existing.contains("::");
+                if !existing_nested && new_nested {
+                    true // crate-root already owns the name
+                } else if existing_nested && !new_nested {
+                    false // crate-root replaces nested
+                } else {
+                    true // keep first registration
+                }
+            }
+            None => false,
+        };
+        if !keep_existing {
+            self.runtime_type_modules
+                .insert(type_name.to_string(), wj.to_string());
+        }
+        self.register_runtime_std_module(module);
+        self.register_runtime_exported_type(module, type_name);
+    }
+
+    /// Map a WJ `std::{name}` to a nested runtime stem (`net` → `platform::native::net`).
+    pub fn register_runtime_stem_alias(&mut self, wj_name: &str, rust_stem: &str) {
+        if wj_name.is_empty() || rust_stem.is_empty() {
+            return;
+        }
+        self.register_runtime_std_module(wj_name);
+        self.insert_runtime_rust_stem(wj_name, rust_stem);
+    }
+
+    /// Record a public type (`pub struct` / `pub enum` / `pub use …::T`) on a runtime module.
+    pub fn register_runtime_exported_type(&mut self, module: &str, type_name: &str) {
+        let wj = module
+            .strip_suffix("_mod")
+            .or_else(|| module.strip_suffix("_runtime"))
+            .unwrap_or(module);
+        if type_name.is_empty() || wj.is_empty() {
+            return;
+        }
+        if !type_name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
+        {
+            return;
+        }
+        let keys = [wj.to_string(), module.to_string()];
+        // Nested stems keep exports under the full path (`platform::native::net`).
+        // Do NOT also key under the leaf (`net`/`fs`) — that pollutes crate-root
+        // modules (`fs::FileEntry` from platform::native::fs while rust import is `fs`).
+        for key in keys {
+            let entry = self.runtime_exported_types.entry(key).or_default();
+            if !entry.iter().any(|t| t == type_name) {
+                entry.push(type_name.to_string());
+            }
+        }
+    }
+
+    /// Runtime rust file stem for a WJ `std::module` (`csv` → `csv_mod`).
+    pub fn runtime_rust_stem(&self, wj_name: &str) -> Option<&str> {
+        if let Some(s) = self.runtime_std_rust_stems.get(wj_name) {
+            return Some(s.as_str());
+        }
+        self.global_fallback
+            .as_ref()
+            .and_then(|g| g.runtime_rust_stem(wj_name))
+    }
+
+    /// True when `name` is a scanned WJ runtime std module (not a user module).
+    pub fn has_runtime_std_module(&self, name: &str) -> bool {
+        if self.runtime_std_modules.contains(name) {
+            return true;
+        }
+        self.global_fallback
+            .as_ref()
+            .is_some_and(|g| g.has_runtime_std_module(name))
+    }
+
+    /// Runtime module for a scanned impl type (`Connection` → `db`).
+    pub fn runtime_module_for_type(&self, type_name: &str) -> Option<&str> {
+        let base = type_name.rsplit("::").next().unwrap_or(type_name);
+        if let Some(m) = self.runtime_type_modules.get(base) {
+            return Some(m.as_str());
+        }
+        self.global_fallback
+            .as_ref()
+            .and_then(|g| g.runtime_module_for_type(type_name))
+    }
+
+    /// Resolve WJ std stub name → runtime Rust fn segment, checking local registry,
+    /// optional global multipass registry, then the process-wide stdlib snapshot.
+    pub fn resolve_runtime_emit_method_name_chain(
+        wj_qualified: &str,
+        local: &Self,
+        global: Option<&Self>,
+    ) -> Option<String> {
+        local
+            .resolve_runtime_emit_method_name(wj_qualified)
+            .or_else(|| global.and_then(|g| g.resolve_runtime_emit_method_name(wj_qualified)))
+            .or_else(|| Self::stdlib().resolve_runtime_emit_method_name(wj_qualified))
+    }
+
+    /// Resolve emit alias from method name alone when exactly one stdlib type maps
+    /// unambiguously (e.g. `DirEntry::name` → `file_name`).
+    pub fn resolve_runtime_emit_method_name_unambiguous(
+        wj_method: &str,
+        local: &Self,
+        global: Option<&Self>,
+    ) -> Option<String> {
+        let suffix = format!("::{wj_method}");
+        let mut emit_names = Vec::new();
+        for key in Self::stdlib().signatures.keys() {
+            if key.ends_with(&suffix) && key.contains("::") {
+                if let Some(emit) = Self::resolve_runtime_emit_method_name_chain(key, local, global)
+                {
+                    emit_names.push(emit);
+                }
+            }
+        }
+        emit_names.sort();
+        emit_names.dedup();
+        if emit_names.len() == 1 {
+            emit_names.into_iter().next()
+        } else {
+            None
+        }
+    }
+
+    /// When a WJ std stub (`random::range`) shadows a differently-named runtime fn
+    /// (`random::int_range`), return the runtime Rust method segment for codegen.
+    pub fn resolve_runtime_emit_method_name(&self, wj_qualified: &str) -> Option<String> {
+        if !self.signatures.contains_key(wj_qualified) {
+            return None;
+        }
+        if self
+            .global_fallback
+            .as_ref()
+            .is_some_and(|g| g.get_signature(wj_qualified).is_some())
+        {
+            return None;
+        }
+        let parts: Vec<&str> = wj_qualified.split("::").collect();
+        let (match_module, wj_method) = match parts.as_slice() {
+            [module, ty, method] if self.has_runtime_std_module(module) => (*ty, *method),
+            [head, method] if self.has_runtime_std_module(head) => (*head, *method),
+            [ty, method] if self.runtime_module_for_type(ty).is_some() => (*ty, *method),
+            _ => return None,
+        };
+        let wj_sig = self.get_signature(wj_qualified)?;
+        let fallback = self.global_fallback.as_ref()?;
+        let mut hits: Vec<String> = Vec::new();
+        for (key, sig) in &fallback.signatures {
+            let Some((rt_module, rt_method)) = key.rsplit_once("::") else {
+                continue;
+            };
+            if rt_module != match_module || rt_method == wj_method {
+                continue;
+            }
+            if wj_sig.has_self_receiver {
+                if !sig.has_self_receiver
+                    || wj_sig.param_types.len() != sig.param_types.len()
+                    || !Self::wj_runtime_return_compatible(&wj_sig.return_type, &sig.return_type)
+                {
+                    continue;
+                }
+                let renamed_runtime_method = rt_method != wj_method
+                    && rt_method.ends_with(wj_method)
+                    && rt_method
+                        .as_bytes()
+                        .get(
+                            rt_method
+                                .len()
+                                .wrapping_sub(wj_method.len())
+                                .saturating_sub(1),
+                        )
+                        .is_some_and(|&b| b == b'_');
+                if rt_method != wj_method && !renamed_runtime_method {
+                    continue;
+                }
+                let wj_args = wj_sig.param_types.get(1..).unwrap_or(&[]);
+                let rt_args = sig.param_types.get(1..).unwrap_or(&[]);
+                if Self::wj_runtime_param_lists_compatible(wj_args, rt_args) {
+                    hits.push(rt_method.to_string());
+                }
+                continue;
+            }
+            if sig.has_self_receiver {
+                continue;
+            }
+            if sig.param_types.len() == wj_sig.param_types.len()
+                && rt_method.ends_with(wj_method)
+                && Self::wj_runtime_param_lists_compatible(&wj_sig.param_types, &sig.param_types)
+            {
+                hits.push(rt_method.to_string());
+            }
+        }
+        if hits.len() == 1 {
+            Some(hits.remove(0))
+        } else {
+            None
+        }
+    }
+
+    fn wj_runtime_return_compatible(wj: &Option<Type>, rt: &Option<Type>) -> bool {
+        match (wj.as_ref(), rt.as_ref()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                fn peel(t: &Type) -> Type {
+                    match t {
+                        Type::Reference(inner) | Type::MutableReference(inner) => (**inner).clone(),
+                        other => other.clone(),
+                    }
+                }
+                let a = peel(a);
+                let b = peel(b);
+                a == b
+                    || (matches!(a, Type::String) && matches!(b, Type::String))
+                    || (matches!(a, Type::Custom(n) if n.as_str() == "string" || n == "String")
+                        && matches!(b, Type::Custom(m) if m.as_str() == "string" || m == "String"))
+            }
+            _ => false,
+        }
+    }
+
+    fn wj_runtime_param_lists_compatible(wj: &[Type], rt: &[Type]) -> bool {
+        fn peel(t: &Type) -> Type {
+            match t {
+                Type::Reference(inner) | Type::MutableReference(inner) => (**inner).clone(),
+                other => other.clone(),
+            }
+        }
+        fn is_int_like(t: &Type) -> bool {
+            match peel(t) {
+                Type::Int | Type::Int32 | Type::Uint => true,
+                Type::Custom(name) => {
+                    matches!(name.as_str(), "int" | "i64" | "i32" | "isize" | "usize")
+                }
+                _ => false,
+            }
+        }
+        fn is_float_like(t: &Type) -> bool {
+            match peel(t) {
+                Type::Float => true,
+                Type::Custom(name) => matches!(name.as_str(), "float" | "f64" | "f32"),
+                _ => false,
+            }
+        }
+        wj.len() == rt.len()
+            && wj.iter().zip(rt.iter()).all(|(a, b)| {
+                peel(a) == peel(b)
+                    || (is_int_like(a) && is_int_like(b))
+                    || (is_float_like(a) && is_float_like(b))
+            })
+    }
+
+    /// Fully-qualified Rust path for a scanned runtime type
+    /// (`HttpMethod` → `windjammer_runtime::http::HttpMethod`).
+    pub fn runtime_rust_path_for_type(&self, type_name: &str) -> Option<String> {
+        let module = self.runtime_module_for_type(type_name)?;
+        let stem = self.runtime_rust_stem(module).unwrap_or(module);
+        let base = type_name.rsplit("::").next().unwrap_or(type_name);
+        Some(format!("windjammer_runtime::{stem}::{base}"))
+    }
+
+    /// Public types exported by a scanned runtime module (`regex` → `["Regex"]`).
+    pub fn runtime_exported_types_for_module(&self, wj_name: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        if let Some(types) = self.runtime_exported_types.get(wj_name) {
+            out.extend(types.iter().map(String::as_str));
+        }
+        if let Some(g) = &self.global_fallback {
+            for t in g.runtime_exported_types_for_module(wj_name) {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+        out
+    }
+
+    /// Record scanned struct fields for a runtime type.
+    pub fn register_runtime_type_fields(&mut self, type_name: &str, fields: Vec<(String, String)>) {
+        if type_name.is_empty() || fields.is_empty() {
+            return;
+        }
+        self.runtime_type_fields
+            .insert(type_name.to_string(), fields);
+    }
+
+    /// Scanned fields of a runtime struct (`ServerRequest` → query/headers/body).
+    pub fn runtime_type_fields(&self, type_name: &str) -> &[(String, String)] {
+        let base = type_name.rsplit("::").next().unwrap_or(type_name);
+        if let Some(f) = self.runtime_type_fields.get(base) {
+            return f.as_slice();
+        }
+        self.global_fallback
+            .as_ref()
+            .map(|g| g.runtime_type_fields(type_name))
+            .unwrap_or(&[])
+    }
+
+    /// Record a runtime struct that does not derive `Copy` (scanned from `#[derive(...)]`).
+    pub fn register_runtime_non_copy_type(&mut self, type_name: &str) {
+        if type_name.is_empty() {
+            return;
+        }
+        self.runtime_non_copy_types.insert(type_name.to_string());
+    }
+
+    /// True when a scanned runtime struct is not `Copy` in Rust (`Row`, `Connection`, …).
+    pub fn runtime_type_is_non_copy(&self, type_name: &str) -> bool {
+        let base = type_name.rsplit("::").next().unwrap_or(type_name);
+        if self.runtime_non_copy_types.contains(base) {
+            return true;
+        }
+        self.global_fallback
+            .as_ref()
+            .is_some_and(|g| g.runtime_type_is_non_copy(type_name))
+    }
+
+    /// All runtime struct names registered as non-`Copy`.
+    pub fn runtime_non_copy_types(&self) -> impl Iterator<Item = &str> {
+        self.runtime_non_copy_types.iter().map(String::as_str)
+    }
+
+    /// Record a runtime struct that does not derive `Clone` (scanned from `#[derive(...)]`).
+    pub fn register_runtime_non_clone_type(&mut self, type_name: &str) {
+        if type_name.is_empty() {
+            return;
+        }
+        self.runtime_non_clone_types.insert(type_name.to_string());
+    }
+
+    /// True when a scanned runtime struct has no `Clone` impl (`Connection`).
+    pub fn runtime_type_is_non_clone(&self, type_name: &str) -> bool {
+        let base = type_name.rsplit("::").next().unwrap_or(type_name);
+        if self.runtime_non_clone_types.contains(base) {
+            return true;
+        }
+        self.global_fallback
+            .as_ref()
+            .is_some_and(|g| g.runtime_type_is_non_clone(type_name))
+    }
+
+    /// Mark a scanned callee as a taint sanitizer (`/// wj-taint: sanitizer`).
+    pub fn register_taint_sanitizer(&mut self, qualified_name: &str) {
+        if qualified_name.is_empty() {
+            return;
+        }
+        self.taint_sanitizer_callees
+            .insert(qualified_name.to_string());
+        if !qualified_name.starts_with("std::") {
+            self.taint_sanitizer_callees
+                .insert(format!("std::{qualified_name}"));
+        }
+    }
+
+    /// True when the callee was scanned as a taint sanitizer.
+    pub fn is_taint_sanitizer(&self, qualified_name: &str) -> bool {
+        if self.taint_sanitizer_callees.contains(qualified_name) {
+            return true;
+        }
+        let simple = qualified_name.rsplit("::").next().unwrap_or(qualified_name);
+        let suffix = format!("::{simple}");
+        if self
+            .taint_sanitizer_callees
+            .iter()
+            .any(|k| k == qualified_name || k.ends_with(&suffix))
+        {
+            return true;
+        }
+        self.global_fallback
+            .as_ref()
+            .is_some_and(|g| g.is_taint_sanitizer(qualified_name))
+    }
+
+    fn load_stdlib_meta(registry: &mut Self) {
+        // Only the embedded `stdlib_meta/` files, read from the binary (no directory, no project `.wj-cache/`):
+        // test fixtures like `MyRenderer::render` must not poison unqualified consensus
+        // (`method_mutates_receiver("render")` -> true).
+        for (rel, bytes) in crate::embedded_assets::files(crate::embedded_assets::Asset::StdlibMeta) {
+            if rel.ends_with(".wj.meta") {
+                crate::metadata::merge_wj_meta_bytes(bytes, registry);
+            }
+        }
+        Self::register_wj_runtime_name_aliases(registry);
+    }
+
+    /// WJ std stubs whose exported name differs from the scanned runtime Rust fn.
+    fn register_wj_runtime_name_aliases(registry: &mut SignatureRegistry) {
+        let aliases = [
+            ("random::range", "random::int_range"),
+            ("DirEntry::name", "DirEntry::file_name"),
+        ];
+        let pending: Vec<(&str, &str)> = aliases
+            .iter()
+            .copied()
+            .filter(|(wj_name, _)| !registry.signatures.contains_key(*wj_name))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let Some(fallback) = registry.global_fallback.clone() else {
+            return;
+        };
+        let mut to_add = Vec::new();
+        for (wj_name, rt_name) in pending {
+            let Some(mut alias) = fallback.get_signature(rt_name).cloned() else {
+                continue;
+            };
+            alias.name = wj_name.to_string();
+            to_add.push((wj_name.to_string(), alias));
+        }
+        for (name, sig) in to_add {
+            registry.add_function(name, sig);
         }
     }
 
     pub fn add_function(&mut self, name: String, sig: FunctionSignature) {
         if let Some(existing) = self.signatures.get(&name) {
-            if existing.param_types != sig.param_types {
+            // `http::post` (module path) vs `Router::post` (Type::method): free functions
+            // win under lowercase module keys. Self methods keep `Type::method` only.
+            let module_path_key = name.contains("::")
+                && !crate::codegen::rust::call_signature_resolution::is_type_qualified_associated_call(
+                    &name,
+                );
+            if module_path_key && !existing.has_self_receiver && sig.has_self_receiver {
+                return;
+            }
+            // Bare-name free formals must not be overwritten by inherent methods
+            // (`dispatch` vs `AuthApp::dispatch` MutBorrowed self → P3.532).
+            if !name.contains("::") && !existing.has_self_receiver && sig.has_self_receiver {
+                return;
+            }
+            if param_types_differ_ignoring_receiver(existing, &sig) {
                 // Empty-param runtime/stdlib stubs (e.g. `Config::new()`) are
                 // intentionally shadowed by user-defined constructors — not
                 // ambiguous collisions.
@@ -217,6 +773,7 @@ impl SignatureRegistry {
                         .all(|(a, b)| param_types_are_ownership_refinement(a, b));
                 if !stub_like && !ownership_refinement {
                     self.type_collision_keys.insert(name.clone());
+                    self.overloads.record_collision(&name, existing, &sig);
                 } else if ownership_refinement {
                     // Prior Owned→Reference refresh may have flagged this key; clear it.
                     self.type_collision_keys.remove(&name);
@@ -227,28 +784,50 @@ impl SignatureRegistry {
             // between different modules. Only `merge()` flags cross-registry
             // ownership collisions.
             if name.contains("::") && existing.has_self_receiver && !sig.has_self_receiver {
-                // Declaration stubs may incorrectly include synthetic `self`; direct impl
-                // static methods must be able to replace them for Self:: call-site lowering.
-                let existing_is_declaration_stub = existing
-                    .param_ownership
-                    .iter()
-                    .all(|o| matches!(o, OwnershipMode::Owned))
-                    && !existing
-                        .param_types
+                if module_path_key {
+                    // Free function replaces a Self method wrongly stored under module::.
+                } else {
+                    // Declaration stubs may incorrectly include synthetic `self`; direct impl
+                    // static methods must be able to replace them for Self:: call-site lowering.
+                    let existing_is_declaration_stub = existing
+                        .param_ownership
                         .iter()
-                        .any(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)));
-                if !existing_is_declaration_stub {
-                    return;
+                        .all(|o| matches!(o, OwnershipMode::Owned))
+                        && !existing
+                            .param_types
+                            .iter()
+                            .any(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)));
+                    if !existing_is_declaration_stub {
+                        return;
+                    }
                 }
             }
         }
-        if let Some(suffix) = name.rsplit_once("::").map(|(_, s)| s.to_string()) {
-            self.method_index
-                .entry(suffix)
-                .or_default()
-                .push(name.clone());
-        }
+        self.overloads.note(&name, &sig);
+        self.index_method_key(&name);
         self.signatures.insert(name, sig);
+    }
+
+    /// INTR-009: is `name` a user-defined (non-extern) function that is not also a stdlib one? Such a function
+    /// shadows an intrinsic of the same name.
+    pub fn is_user_fn_shadowing_stdlib(&self, name: &str) -> bool {
+        self.get_signature(name).is_some_and(|sig| !sig.is_extern) && Self::stdlib().get_signature(name).is_none()
+    }
+
+    /// Drop the read-through to the shared global registry, keeping only this layer. A registry kept
+    /// after its global has moved on must not pin the old global alive (one library-wide copy per file).
+    pub fn detach_shared_layers(&mut self) {
+        self.global_fallback = None;
+    }
+
+    /// This registry, then each layer of its fallback chain.
+    fn layers(&self) -> impl Iterator<Item = &SignatureRegistry> {
+        std::iter::successors(Some(self), |reg| reg.global_fallback.as_deref())
+    }
+
+    /// The signature registered under exactly `key` (a declaration key from the registry's own key lists).
+    pub fn signature_declared_at(&self, key: &str) -> Option<&FunctionSignature> {
+        self.layers().find_map(|r| r.signatures.get(key))
     }
 
     pub fn get_signature(&self, name: &str) -> Option<&FunctionSignature> {
@@ -384,12 +963,10 @@ impl SignatureRegistry {
                 .is_some_and(|g| g.has_method_name_collision_for_type(type_name, method));
         };
         let filtered: Vec<&String> = if let Some(tn) = type_name {
+            // Patterns built once, not per key (this bucket holds every type's `method`).
+            let (suffix, exact, segment) = (format!("::{method}"), format!("{tn}::{method}"), format!("::{tn}::"));
             keys.iter()
-                .filter(|k| {
-                    k.ends_with(&format!("::{method}"))
-                        && (k.as_str() == format!("{tn}::{method}")
-                            || k.contains(&format!("::{tn}::")))
-                })
+                .filter(|k| k.ends_with(&suffix) && (k.as_str() == exact || k.contains(&segment)))
                 .collect()
         } else {
             keys.iter().collect()
@@ -417,7 +994,7 @@ impl SignatureRegistry {
 
     /// Returns true if the given key was registered from a trait definition.
     pub fn is_trait_method_key(&self, key: &str) -> bool {
-        if self.trait_method_keys.contains(key) {
+        if self.trait_method_key_matches_local(key) {
             return true;
         }
         self.global_fallback
@@ -425,23 +1002,72 @@ impl SignatureRegistry {
             .is_some_and(|g| g.is_trait_method_key(key))
     }
 
+    fn trait_method_key_matches_local(&self, key: &str) -> bool {
+        if self.trait_method_keys.contains(key) {
+            return true;
+        }
+        // `ports::CredentialAuthenticator::authenticate` matches recorded
+        // `CredentialAuthenticator::authenticate`.
+        if let Some((parent, method)) = key.rsplit_once("::") {
+            if parent.contains("::") {
+                if let Some(trait_name) = parent.rsplit("::").next() {
+                    let short = format!("{trait_name}::{method}");
+                    if self.trait_method_keys.contains(&short) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The trait-definition keys (this layer and the layers under it) that name `method`: the key itself or
+    /// any `…::method`, in key order, deduplicated across layers. Lookups never copy or sort every trait
+    /// key (that per-call copy made codegen quadratic in library size).
+    pub fn trait_method_keys_for_method(&self, method: &str) -> Vec<String> {
+        let suffix = format!("::{method}");
+        let mut found: std::collections::BTreeSet<&String> = std::collections::BTreeSet::new();
+        for reg in self.layers() {
+            if method.contains("::") {
+                found.extend(reg.trait_method_keys.keys_matching(|tk| tk.as_str() == method || tk.ends_with(&suffix)));
+            } else {
+                // A key names `method` exactly when its last path segment is `method`.
+                found.extend(reg.trait_method_keys.named(method));
+            }
+        }
+        found.into_iter().cloned().collect()
+    }
+
+    /// Every local signature in key order (never hash order).
     pub fn all_signatures(&self) -> impl Iterator<Item = (&String, &FunctionSignature)> {
-        self.signatures.iter()
+        let mut all: Vec<_> = self.signatures.iter().collect();
+        all.sort_by(|a, b| a.0.cmp(b.0));
+        all.into_iter()
     }
 
     /// Local signatures plus global fallback entries not shadowed locally.
     /// Used by call resolution step 5c on layered registries so module-qualified
     /// keys like `quick_start::voxel_scene::VoxelScene::new` remain visible.
+    /// Local signatures plus all fallback-chain entries not shadowed locally.
+    /// Nested `layered` registries (file → crate → stdlib) must be fully visible
+    /// so suffix consensus sees `HashMap::remove` / `Vec::push`.
     pub fn all_signatures_for_suffix_search(
         &self,
     ) -> impl Iterator<Item = (&String, &FunctionSignature)> {
-        let local = self.signatures.iter();
-        let global = self.global_fallback.as_ref().into_iter().flat_map(|g| {
-            g.signatures
-                .iter()
-                .filter(|(k, _)| !self.signatures.contains_key(*k))
-        });
-        local.chain(global)
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut current = Some(self);
+        while let Some(reg) = current {
+            for (k, v) in &reg.signatures {
+                if seen.insert(k.as_str()) {
+                    out.push((k, v));
+                }
+            }
+            current = reg.global_fallback.as_deref();
+        }
+        // Deterministic order (method_index is a HashMap).
+        out.sort_by(|a, b| a.0.cmp(b.0));
+        out.into_iter()
     }
 
     /// Look up a method by name, trying exact match first then falling back to
@@ -450,8 +1076,9 @@ impl SignatureRegistry {
     /// This is the canonical lookup most call sites should use instead of
     /// `get_signature(m).or_else(|| find_signature_ending_with(m))`.
     pub fn lookup_method(&self, name: &str) -> Option<&FunctionSignature> {
+        // Homonyms (`a::show` vs `b::show`, `Vec::insert` vs `HashMap::insert`) are ambiguous: no guess.
         self.get_signature(name)
-            .or_else(|| self.find_signature_ending_with(name))
+            .or_else(|| self.find_unique_signature_ending_with(name))
     }
 
     /// Fallback lookup: find a signature whose key ends with `::name`.
@@ -460,49 +1087,191 @@ impl SignatureRegistry {
     /// Prefer [`Self::find_unique_signature_ending_with`] when the result drives
     /// ownership/storage decisions — the first hit among homonyms is unsafe.
     pub fn find_signature_ending_with(&self, suffix: &str) -> Option<&FunctionSignature> {
-        if let Some(keys) = self.method_index.get(suffix) {
-            for key in keys {
-                if let Some(sig) = self.signatures.get(key) {
-                    return Some(sig);
+        // Deterministic among homonyms: the smallest qualified key (never insertion/hash order).
+        let first = self
+            .method_index
+            .get(suffix)
+            .and_then(|keys| keys.iter().filter(|k| self.signatures.contains_key(*k)).min())
+            .and_then(|k| self.signatures.get(k));
+        first.or_else(|| {
+            self.global_fallback
+                .as_ref()
+                .and_then(|g| g.find_signature_ending_with(suffix))
+        })
+    }
+
+    /// All registered qualified keys for a bare method name (e.g. `push` → `Vec::push`, …).
+    pub fn method_keys_for(&self, method: &str) -> Option<&[String]> {
+        self.method_index
+            .get(method)
+            .map(|v| v.as_slice())
+            .or_else(|| {
+                self.global_fallback
+                    .as_ref()
+                    .and_then(|g| g.method_keys_for(method))
+            })
+    }
+
+    /// `(key, sig)` for every signature whose key ends with `::{method}`, walking the
+    /// global-fallback chain and deduplicating like [`Self::all_signatures_for_suffix_search`].
+    ///
+    /// Uses the method index at each registry layer — O(matching keys), not O(registry size).
+    pub fn signatures_for_method_name(
+        &self,
+        method: &str,
+    ) -> impl Iterator<Item = (&str, &FunctionSignature)> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = Some(self);
+        while let Some(reg) = current {
+            if let Some(keys) = reg.method_index.get(method) {
+                for key in keys {
+                    if seen.insert(key.as_str()) {
+                        if let Some(sig) = reg.signatures.get(key) {
+                            out.push((key.as_str(), sig));
+                        }
+                    }
+                }
+            }
+            current = reg.global_fallback.as_deref();
+        }
+        out.into_iter()
+    }
+
+    /// `(key, sig)` for signatures whose qualified key ends with `suffix` (e.g. `::Vec::push`),
+    /// using the method index on the trailing name segment — not a full registry scan.
+    pub fn signatures_matching_suffix(
+        &self,
+        suffix: &str,
+    ) -> impl Iterator<Item = (&str, &FunctionSignature)> {
+        let method = suffix
+            .rsplit("::")
+            .next()
+            .unwrap_or(suffix)
+            .trim_start_matches(':');
+        let mut out = Vec::new();
+        for (key, sig) in self.signatures_for_method_name(method) {
+            if key.ends_with(suffix) {
+                out.push((key, sig));
+            }
+        }
+        out.into_iter()
+    }
+
+    /// Registry keys that may correspond to a call-site callee name (exact, qualified
+    /// suffix, or simple-name homonyms). Uses [`Self::method_keys_for`] /
+    /// [`Self::signatures_matching_suffix`] — O(matching keys), not O(registry size).
+    pub fn callee_lookup_keys(&self, callee_name: &str) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut keys = Vec::new();
+        let mut push = |k: String| {
+            if seen.insert(k.clone()) {
+                keys.push(k);
+            }
+        };
+
+        if self.get_signature(callee_name).is_some() {
+            push(callee_name.to_string());
+        }
+
+        let qualified_suffix = format!("::{callee_name}");
+        for (key, _) in self.signatures_matching_suffix(&qualified_suffix) {
+            push(key.to_string());
+        }
+
+        if callee_name.contains("::") {
+            for (key, _) in self.signatures_matching_suffix(callee_name) {
+                push(key.to_string());
+            }
+        } else if let Some(method_keys) = self.method_keys_for(callee_name) {
+            for key in method_keys {
+                if self.get_signature(key).is_some() {
+                    push(key.clone());
                 }
             }
         }
-        self.global_fallback
-            .as_ref()
-            .and_then(|g| g.find_signature_ending_with(suffix))
+
+        keys.sort();
+        keys
     }
 
-    /// Like [`Self::find_signature_ending_with`], but only when exactly one
-    /// `{Type}::{suffix}` is registered (locally or via global fallback).
-    pub fn find_unique_signature_ending_with(&self, suffix: &str) -> Option<&FunctionSignature> {
-        let local = self
-            .method_index
-            .get(suffix)
-            .map(|keys| {
-                keys.iter()
-                    .filter_map(|k| self.signatures.get(k).map(|sig| (k.as_str(), sig)))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if local.len() == 1 {
-            return Some(local[0].1);
+    /// `(key, sig)` for signatures whose qualified key starts with `receiver::`.
+    ///
+    /// Scans method-index buckets (unique method names), not the full signature map.
+    pub fn signatures_for_receiver_prefix(
+        &self,
+        receiver_prefix: &str,
+    ) -> impl Iterator<Item = (&str, &FunctionSignature)> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = Some(self);
+        while let Some(reg) = current {
+            for keys in reg.method_index.values() {
+                for key in keys {
+                    if !key.starts_with(receiver_prefix) {
+                        continue;
+                    }
+                    if seen.insert(key.as_str()) {
+                        if let Some(sig) = reg.signatures.get(key) {
+                            out.push((key.as_str(), sig));
+                        }
+                    }
+                }
+            }
+            current = reg.global_fallback.as_deref();
         }
-        if !local.is_empty() {
+        out.into_iter()
+    }
+
+    /// The one `{Type}::{suffix}` a bare method name (no receiver type) can name, or `None` when it is ambiguous: the
+    /// nearest layer that registers the name must hold exactly one key, and no layer may hold the method on a builtin
+    /// value type (`Vec`, `String`, maps, `Option`...). A receiver whose type is not inferred yet may be one of those
+    /// (`let mut seen = Vec::new()`), so a user `Column::contains` or `CallStack::push` never answers for
+    /// `Vec::contains` / `Vec::push`, wherever the std homonym sits. Runtime module types (`Timer::reset`) do not veto.
+    pub fn find_unique_signature_ending_with(&self, suffix: &str) -> Option<&FunctionSignature> {
+        let nearest = self.layers().find_map(|reg| reg.method_index.get(suffix).filter(|k| !k.is_empty()).map(|k| (reg, k)));
+        let (reg, keys) = nearest?;
+        let [only] = keys.as_slice() else { return None };
+        let builtin_homonym = self.signatures_for_method_name(suffix).any(|(key, _)| key != only && identity::key_is_builtin_type_method(key));
+        if builtin_homonym {
             return None;
         }
-        self.global_fallback
-            .as_ref()
-            .and_then(|g| g.find_unique_signature_ending_with(suffix))
+        reg.signatures.get(only)
     }
 
     /// Find a signature matching the simple name with a specific argument count.
     /// Uses the method index for fast qualified-name lookup.
+    ///
+    /// When multiple distinct receivers share the same simple name + arg count
+    /// (`Vec::insert` / `HashMap::insert` / `VecDeque::insert`), returns `None`
+    /// so callers must resolve with a receiver type — never an arbitrary homonym.
     pub fn find_signature_by_name_and_arg_count(
         &self,
         name: &str,
         arg_count: usize,
     ) -> Option<&FunctionSignature> {
-        if let Some(sig) = self.get_signature(name) {
+        self.find_signature_by_name_and_arg_count_in(name, arg_count, true)
+    }
+
+    /// Like [`Self::find_signature_by_name_and_arg_count`] over this registry's own entries only: no
+    /// runtime/stdlib fallback layer. A call with no known receiver type must not take its formals from an
+    /// unrelated std type that happens to share the method name (`tx.send(n)` is not `WebSocket::send`).
+    pub fn find_own_signature_by_name_and_arg_count(
+        &self,
+        name: &str,
+        arg_count: usize,
+    ) -> Option<&FunctionSignature> {
+        self.find_signature_by_name_and_arg_count_in(name, arg_count, false)
+    }
+
+    fn find_signature_by_name_and_arg_count_in(
+        &self,
+        name: &str,
+        arg_count: usize,
+        with_fallback: bool,
+    ) -> Option<&FunctionSignature> {
+        let direct = if with_fallback { self.get_signature(name) } else { self.signatures.get(name) };
+        if let Some(sig) = direct {
             let sig_args = if sig.has_self_receiver {
                 sig.param_ownership.len().saturating_sub(1)
             } else {
@@ -513,6 +1282,7 @@ impl SignatureRegistry {
             }
         }
         if let Some(keys) = self.method_index.get(name) {
+            let mut matches: Vec<&FunctionSignature> = Vec::new();
             for key in keys {
                 if let Some(sig) = self.signatures.get(key) {
                     let sig_args = if sig.has_self_receiver {
@@ -521,45 +1291,55 @@ impl SignatureRegistry {
                         sig.param_ownership.len()
                     };
                     if sig_args == arg_count {
-                        return Some(sig);
+                        matches.push(sig);
                     }
                 }
             }
+            if matches.len() == 1 {
+                return Some(matches[0]);
+            }
+            if matches.len() > 1 {
+                return None;
+            }
+        }
+        if !with_fallback {
+            return None;
         }
         self.global_fallback
             .as_ref()
             .and_then(|g| g.find_signature_by_name_and_arg_count(name, arg_count))
     }
 
-    fn sig_user_arg_count(sig: &FunctionSignature) -> usize {
-        crate::codegen::rust::call_signature_resolution::effective_user_arg_count(sig)
-    }
-
-    /// Resolve a delegation wrapper's callee when the body is a single `receiver.method(args…)` call.
-    ///
-    /// Skips the caller's own qualified name (e.g. `TxnManager::get`) and returns another
-    /// `{Type}::{method}` with matching user arg count (e.g. `MemoryEngine::get`).
-    pub fn find_delegation_callee(
+    /// True when multiple `*::{method}` entries share `arg_count` but disagree on the
+    /// first user-arg ownership (`Owned` vs `Borrowed`). Suffix-resolving without a
+    /// receiver type would pick an arbitrary homonym (e.g. `Vec::remove` vs `HashMap::remove`).
+    pub fn suffix_has_conflicting_first_arg_ownership(
         &self,
-        caller_qualified: &str,
         method: &str,
         arg_count: usize,
-    ) -> Option<&FunctionSignature> {
-        if let Some(keys) = self.method_index.get(method) {
-            for key in keys {
-                if key == caller_qualified {
-                    continue;
-                }
-                if let Some(sig) = self.signatures.get(key) {
-                    if Self::sig_user_arg_count(sig) == arg_count {
-                        return Some(sig);
-                    }
+    ) -> bool {
+        let mut seen: Vec<OwnershipMode> = Vec::new();
+        for (_key, sig) in self.signatures_for_method_name(method) {
+            let user_args = if sig.has_self_receiver {
+                sig.param_ownership.len().saturating_sub(1)
+            } else {
+                sig.param_ownership.len()
+            };
+            if user_args != arg_count {
+                continue;
+            }
+            let first_user = if sig.has_self_receiver { 1 } else { 0 };
+            if let Some(&own) = sig.param_ownership.get(first_user) {
+                if !seen.contains(&own) {
+                    seen.push(own);
                 }
             }
         }
-        self.global_fallback.as_ref().and_then(|g| {
-            g.find_delegation_callee(caller_qualified, method, arg_count)
-        })
+        seen.len() > 1
+    }
+
+    fn sig_user_arg_count(sig: &FunctionSignature) -> usize {
+        crate::codegen::rust::call_signature_resolution::effective_user_arg_count(sig)
     }
 
     /// Resolve `TypeName::method` for call-site borrow coercion when homonyms exist.
@@ -573,6 +1353,19 @@ impl SignatureRegistry {
         if let Some(sig) = self.get_signature(&qualified) {
             if Self::sig_user_arg_count(sig) == arg_count {
                 return Some(sig);
+            }
+        }
+        for candidate in
+            crate::codegen::rust::stdlib_method_traits::stdlib_receiver_lookup_candidates(type_name)
+        {
+            if candidate == type_name {
+                continue;
+            }
+            let alt = format!("{candidate}::{method}");
+            if let Some(sig) = self.get_signature(&alt) {
+                if Self::sig_user_arg_count(sig) == arg_count {
+                    return Some(sig);
+                }
             }
         }
         if let Some(keys) = self.method_index.get(method) {
@@ -601,15 +1394,68 @@ impl SignatureRegistry {
         file_stem: &str,
         module_path: &str,
     ) {
-        if file_stem.is_empty() {
+        let flags = source.trait_key_flags_of_own_signatures();
+        self.register_module_aliases_with_trait_flags(source, &flags, file_stem, module_path);
+    }
+
+    /// True when `aliased` is a `strings::*` key whose existing/fallback contract is
+    /// runtime AsRef/`&str` and `incoming` is a weaker WJ owned / `&String` stub.
+    fn runtime_strings_alias_would_clobber(
+        &self,
+        aliased: &str,
+        incoming: &FunctionSignature,
+    ) -> bool {
+        if !(aliased.starts_with("strings::") || aliased.starts_with("std::strings::")) {
+            return false;
+        }
+        let Some(existing) = self.get_signature(aliased) else {
+            return false;
+        };
+        let existing_is_runtime_str = existing
+            .param_types
+            .iter()
+            .any(crate::ir::formal_predicates::param_is_rust_str_ref)
+            || existing
+                .emitted_rust_ref_params
+                .as_ref()
+                .is_some_and(|f| f.iter().any(|&b| b));
+        if !existing_is_runtime_str {
+            return false;
+        }
+        let incoming_weaker = incoming.param_types.iter().any(|t| {
+            crate::ir::formal_predicates::param_is_rust_string_ref(t)
+                || matches!(t, Type::String)
+                || matches!(t, Type::Custom(n) if n == "string" || n == "String")
+        }) || incoming
+            .param_ownership
+            .iter()
+            .any(|o| matches!(o, OwnershipMode::Owned));
+        incoming_weaker
+            && !incoming
+                .param_types
+                .iter()
+                .any(crate::ir::formal_predicates::param_is_rust_str_ref)
+    }
+
+    /// Register `crate_key::fn` aliases for every bare free-function signature.
+    ///
+    /// External crate metadata stores bare keys (`circuit_delta_from_edge_inserts`);
+    /// call sites may use `graph_circuit::circuit_delta_from_edge_inserts`. Aliasing
+    /// keeps IR fail-closed exact-key lookup working without hardcoding API names
+    pub fn register_crate_prefix_aliases(&mut self, crate_key: &str) {
+        if crate_key.is_empty() || crate_key.contains("::") {
             return;
         }
-        for (name, sig) in &source.signatures {
-            if !name.contains("::") {
-                self.add_function(format!("{}::{}", file_stem, name), sig.clone());
-            }
-            if !module_path.is_empty() && !name.starts_with(&format!("{}::", module_path)) {
-                self.add_function(format!("{}::{}", module_path, name), sig.clone());
+        let bare: Vec<(String, FunctionSignature)> = self
+            .signatures
+            .iter()
+            .filter(|(name, _)| !name.contains("::"))
+            .map(|(name, sig)| (name.clone(), sig.clone()))
+            .collect();
+        for (name, sig) in bare {
+            let qualified = format!("{crate_key}::{name}");
+            if !self.signatures.contains_key(&qualified) {
+                self.add_function(qualified, sig);
             }
         }
     }
@@ -670,10 +1516,16 @@ impl SignatureRegistry {
                                 func.name
                             )
                         };
-                        registry.add_function(qualified_name, sig.clone());
-                        if module_prefix.is_empty() {
-                            registry.add_function(func.name.clone(), sig);
+                        if block.trait_name.is_some() {
+                            registry.record_trait_impl_method_key(qualified_name.clone(), block.trait_name.as_deref());
+                        } else {
+                            registry.inherent_method_keys.insert(format!("{base_type_name}::{}", func.name));
                         }
+                        registry.add_function(qualified_name, sig.clone());
+                        // Never register inherent methods under the bare name — that
+                        // overwrites free-function formals (`dispatch` vs `AuthApp::dispatch`
+                        // MutBorrowed self → free `req: &mut ServerRequest`, P3.532).
+                        // Trait impls may still seed a bare key when none exists (below).
                     }
                 }
                 Item::Trait { decl, .. } => {
@@ -703,8 +1555,9 @@ impl SignatureRegistry {
                             has_self_receiver,
                             is_extern: false,
                             emitted_rust_ref_params: None,
-            field_extract_params: None,
-            forwarding_borrow_params: None,
+                            string_ref_string_formal_params: None,
+                            field_extract_params: None,
+                            forwarding_borrow_params: None,
                         };
                         let key = format!("{}::{}", decl.name, method.name);
                         registry.trait_method_keys.insert(key.clone());
@@ -751,6 +1604,7 @@ impl SignatureRegistry {
             has_self_receiver,
             is_extern: func.is_extern,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         }
@@ -760,7 +1614,7 @@ impl SignatureRegistry {
     /// is an Owned→Borrowed or Owned→MutBorrowed refinement on a non-text type
     /// String/`string` ↔ `&str` / `Reference(string)` is a single-function codegen
     /// text-formal refinement (discard-only `path: string` → `path: &str`), not a
-    /// cross-module type collision (DB-049).
+    /// cross-module type collision (regression-049).
     fn is_text_formal_type_refinement(a: &FunctionSignature, b: &FunctionSignature) -> bool {
         if a.param_types.len() != b.param_types.len() {
             return false;
@@ -877,6 +1731,12 @@ impl SignatureRegistry {
     pub fn merge(&mut self, other: &SignatureRegistry) {
         for (name, sig) in &other.signatures {
             if let Some(existing) = self.signatures.get(name) {
+                // A bare (unqualified) key is a free function. A method that happens to share
+                // its name registers a Self-receiver signature under the same bare key in
+                // another module; it must never replace the free function's formals.
+                if !name.contains("::") && !existing.has_self_receiver && sig.has_self_receiver {
+                    continue;
+                }
                 // Caller-file declaration stubs must not clobber defining-module
                 // codegen refresh (`emitted_rust_ref_params`, `&Vec` formals, etc.).
                 if existing.emitted_rust_ref_params.is_some()
@@ -885,12 +1745,13 @@ impl SignatureRegistry {
                     continue;
                 }
                 let codegen_refreshed = sig.emitted_rust_ref_params.is_some();
-                if existing.param_types != sig.param_types {
+                if param_types_differ_ignoring_receiver(existing, sig) {
                     let stub_like = existing.param_types.is_empty() || sig.param_types.is_empty();
                     // String ↔ `&str` / `Reference(string)` is a codegen text-formal
-                    // refinement (DB-049), not a cross-module type collision.
-                    let text_formal_refinement = Self::is_text_formal_type_refinement(existing, sig)
-                        || Self::is_text_formal_type_refinement(sig, existing);
+                    // refinement (regression-049), not a cross-module type collision.
+                    let text_formal_refinement =
+                        Self::is_text_formal_type_refinement(existing, sig)
+                            || Self::is_text_formal_type_refinement(sig, existing);
                     if !stub_like && !text_formal_refinement {
                         self.type_collision_keys.insert(name.clone());
                     }
@@ -916,8 +1777,8 @@ impl SignatureRegistry {
                     }
                 }
                 if !codegen_refreshed {
-                // Keep converged dependency / multi-pass ownership over per-file stubs.
-                if crate::codegen::rust::signature_promotion::signature_is_declaration_stub_like(sig)
+                    // Keep converged dependency / multi-pass ownership over per-file stubs.
+                    if crate::codegen::rust::signature_promotion::signature_is_declaration_stub_like(sig)
                     && !crate::codegen::rust::signature_promotion::signature_is_declaration_stub_like(
                         existing,
                     )
@@ -927,24 +1788,29 @@ impl SignatureRegistry {
                 {
                     continue;
                 }
-                // Cross-file: caller analysis re-registers `Type::method` with declaration
-                // `Owned` metadata after the defining module already converged borrows
-                // (e.g. squad.wj `Squad::new` → &str, then caller.wj merge overwrites).
-                //
-                // Guard: if sig introduces borrows where existing has Owned, sig is a
-                // body-analysis refinement — always insert it (don't skip).
-                let sig_refines_with_borrows =
-                    sig.param_ownership.iter().enumerate().any(|(idx, o)| {
-                        if sig.has_self_receiver && idx == 0 {
-                            return false;
-                        }
-                        matches!(o, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
-                            && existing
-                                .param_ownership
-                                .get(idx)
-                                .is_some_and(|eo| matches!(eo, OwnershipMode::Owned))
-                    });
-                if !sig_refines_with_borrows
+                    // Cross-file: caller analysis re-registers `Type::method` with declaration
+                    // `Owned` metadata after the defining module already converged borrows
+                    // (e.g. squad.wj `Squad::new` → &str, then caller.wj merge overwrites).
+                    //
+                    // Guard: if sig introduces borrows where existing has Owned, sig is a
+                    // body-analysis refinement — always insert it (don't skip).
+                    let sig_refines_with_borrows =
+                        sig.param_ownership.iter().enumerate().any(|(idx, o)| {
+                            if sig.has_self_receiver && idx == 0 {
+                                return false;
+                            }
+                            matches!(o, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
+                                && existing
+                                    .param_ownership
+                                    .get(idx)
+                                    .is_some_and(|eo| matches!(eo, OwnershipMode::Owned))
+                        });
+                    // E0053: trait AST `string` is the call-site contract. Impl-body
+                    // borrow "refinement" must not overwrite `Trait::method`.
+                    if sig_refines_with_borrows && self.is_trait_method_key(name) {
+                        continue;
+                    }
+                    if !sig_refines_with_borrows
                     && (crate::codegen::rust::signature_promotion::prefer_converged_over_stub(
                         sig, existing,
                     ) || crate::codegen::rust::signature_promotion::global_has_borrowed_text_over_local_owned_stub(
@@ -958,53 +1824,151 @@ impl SignatureRegistry {
                 }
                 }
             }
-            if let Some(suffix) = name.rsplit_once("::").map(|(_, s)| s.to_string()) {
-                self.method_index
-                    .entry(suffix)
-                    .or_default()
-                    .push(name.clone());
+            self.index_method_key(name);
+            // Never let a bare-Owned stub replace stdlib/meta `&T` key contracts
+            // (`HashMap::get(key: &K)` poisoned by `std/collections.wj` `key: K`).
+            if let Some(existing) = self.get_signature(name) {
+                if crate::codegen::rust::signature_promotion::existing_has_stronger_shared_ref_contract(
+                    existing, sig,
+                ) {
+                    continue;
+                }
+                // only same-shape mixed incumbents may block an owned refresh.
+                // Arity-bloated mixed bags (`new` with 6× MaterialPalette) must not win.
+                if crate::codegen::rust::signature_promotion::defining_text_demotion_beats_owned_string_snapshot(
+                    existing, sig,
+                ) {
+                    continue;
+                }
+                if crate::codegen::rust::signature_promotion::signature_param_shapes_compatible(
+                    existing, sig,
+                ) && crate::codegen::rust::signature_promotion::defining_mixed_owned_emission_beats(
+                    existing, sig,
+                ) && !crate::codegen::rust::signature_promotion::defining_text_demotion_beats_owned_string_snapshot(
+                    sig, existing,
+                ) {
+                    continue;
+                }
             }
             self.signatures.insert(name.clone(), sig.clone());
         }
-        self.type_collision_keys
-            .extend(other.type_collision_keys.iter().cloned());
-        self.ownership_collision_keys
-            .extend(other.ownership_collision_keys.iter().cloned());
-        self.trait_method_keys
-            .extend(other.trait_method_keys.iter().cloned());
+        self.type_collision_keys.extend(other.type_collision_keys.iter().cloned());
+        self.ownership_collision_keys.extend(other.ownership_collision_keys.iter().cloned());
+        self.trait_method_keys.extend(other.trait_method_keys.iter().cloned());
+        self.trait_impl_method_keys.extend(other.trait_impl_method_keys.iter().cloned());
+        self.impl_method_traits.extend(other.impl_method_traits.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.overloads.extend_from(&other.overloads);
+        self.dependency_type_serde
+            .extend(other.dependency_type_serde.iter().map(|(k, v)| (k.clone(), *v)));
+        self.inherent_method_keys.extend(other.inherent_method_keys.iter().cloned());
+        self.runtime_std_modules
+            .extend(other.runtime_std_modules.iter().cloned());
+        self.runtime_std_rust_stems
+            .extend(other.runtime_std_rust_stems.clone());
+        self.runtime_type_modules
+            .extend(other.runtime_type_modules.clone());
+        for (module, types) in &other.runtime_exported_types {
+            let entry = self
+                .runtime_exported_types
+                .entry(module.clone())
+                .or_default();
+            for t in types {
+                if !entry.contains(t) {
+                    entry.push(t.clone());
+                }
+            }
+        }
+        for (ty, fields) in &other.runtime_type_fields {
+            self.runtime_type_fields
+                .entry(ty.clone())
+                .or_insert_with(|| fields.clone());
+        }
+        self.runtime_non_copy_types
+            .extend(other.runtime_non_copy_types.iter().cloned());
+        self.runtime_non_clone_types
+            .extend(other.runtime_non_clone_types.iter().cloned());
+        self.taint_sanitizer_callees
+            .extend(other.taint_sanitizer_callees.iter().cloned());
     }
 
-    /// Collect only signatures whose ownership differs from `base`.
-    /// Used by multipass Step 3 to avoid deep-cloning the full registry each round.
-    pub fn delta_from_base(
-        base: &SignatureRegistry,
-        updated: &SignatureRegistry,
-    ) -> SignatureDelta {
-        let mut changed = HashMap::new();
-        for (name, sig) in &updated.signatures {
-            let is_new_or_changed = match base.signatures.get(name) {
-                None => true,
-                Some(old) => Self::ownership_changed(old, sig),
+    /// WJ `std/strings.wj` / stdlib_meta stubs last-write owned `string` over scanned
+    /// runtime `AsRef<str>` / `&str` (e.g. `strings::len`). Restore the fallback
+    /// borrow contract for `strings::*` keys so wrapper formals can demote.
+    ///
+    /// Also restores when multipass re-wraps the WJ stub as `Reference(String)` +
+    /// Borrowed (P3.524): ownership no longer looks "weaker", but the haystack is
+    /// still not runtime `Reference(str)` / AsRef — that forced adapter `find_char`
+    /// to emit `text: &String` for `strings.substring(text, …)` in nested modules.
+    pub fn restore_runtime_borrowed_strings_signatures(&mut self) {
+        let Some(fallback) = self.global_fallback.clone() else {
+            return;
+        };
+        let keys: Vec<String> = self
+            .signatures
+            .keys()
+            .filter(|k| k.starts_with("strings::") || k.starts_with("std::strings::"))
+            .cloned()
+            .collect();
+        for key in keys {
+            let Some(fb) = fallback.get_signature(&key) else {
+                continue;
             };
-            if is_new_or_changed {
-                changed.insert(name.clone(), sig.clone());
+            let Some(local) = self.signatures.get(&key) else {
+                continue;
+            };
+            if fb.param_ownership.len() != local.param_ownership.len() {
+                continue;
             }
+            let runtime_ownership_stronger = fb
+                .param_ownership
+                .iter()
+                .zip(&local.param_ownership)
+                .any(|(rt, loc)| {
+                    matches!(rt, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
+                        && matches!(loc, OwnershipMode::Owned)
+                });
+            let runtime_str_ref_beats_string_ref = fb
+                .param_types
+                .iter()
+                .zip(local.param_types.iter())
+                .any(|(rt, loc)| {
+                    crate::ir::formal_predicates::param_is_rust_str_ref(rt)
+                        && (crate::ir::formal_predicates::param_is_rust_string_ref(loc)
+                            || matches!(loc, Type::String)
+                            || matches!(loc, Type::Custom(n) if n == "string" || n == "String"))
+                });
+            let runtime_emit_ref_beats_owned_or_string_ref =
+                fb.emitted_rust_ref_params.as_ref().is_some_and(|flags| {
+                    flags.iter().enumerate().any(|(i, &emits_ref)| {
+                        if !emits_ref {
+                            return false;
+                        }
+                        let loc_ty = local.param_types.get(i);
+                        let loc_owned =
+                            matches!(local.param_ownership.get(i), Some(OwnershipMode::Owned));
+                        loc_owned
+                            || loc_ty.is_some_and(|t| {
+                                crate::ir::formal_predicates::param_is_rust_string_ref(t)
+                                    || matches!(t, Type::String)
+                                    || matches!(
+                                        t,
+                                        Type::Custom(n) if n == "string" || n == "String"
+                                    )
+                            })
+                    })
+                });
+            if !runtime_ownership_stronger
+                && !runtime_str_ref_beats_string_ref
+                && !runtime_emit_ref_beats_owned_or_string_ref
+            {
+                continue;
+            }
+            let mut sig = fb.clone();
+            sig.name = key.clone();
+            self.add_function(key, sig);
         }
-        SignatureDelta { changed }
     }
 
-    /// Merge a delta into this registry (changed keys only).
-    pub fn merge_delta(&mut self, delta: &SignatureDelta) {
-        for (name, sig) in &delta.changed {
-            if let Some(suffix) = name.rsplit_once("::").map(|(_, s)| s.to_string()) {
-                self.method_index
-                    .entry(suffix)
-                    .or_default()
-                    .push(name.clone());
-            }
-            self.signatures.insert(name.clone(), sig.clone());
-        }
-    }
 }
 
 /// Ownership-only changes from one analysis pass (avoids full registry clone).
@@ -1030,6 +1994,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1043,6 +2008,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1067,6 +2033,66 @@ mod tests {
     }
 
     #[test]
+    fn merge_layered_fallback_keeps_mixed_owned_over_importer_stub() {
+        let mixed = FunctionSignature {
+            name: "require_nonempty".into(),
+            param_types: vec![
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+                Type::String,
+            ],
+            formal_param_types: vec![
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+                Type::String,
+            ],
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+            return_type: Some(Type::Result(Box::new(Type::String), Box::new(Type::String))),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![true, false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let stub = FunctionSignature {
+            name: "require_nonempty".into(),
+            param_types: vec![
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+                Type::Reference(Box::new(Type::String)),
+            ],
+            formal_param_types: vec![Type::String, Type::String],
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
+            return_type: Some(Type::Result(Box::new(Type::String), Box::new(Type::String))),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![true, true]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+
+        let mut global = SignatureRegistry::empty();
+        global.signatures.insert("require_nonempty".into(), mixed);
+        let mut local = SignatureRegistry::layered(std::sync::Arc::new(global));
+        local.merge(&{
+            let mut incoming = SignatureRegistry::empty();
+            incoming.signatures.insert("require_nonempty".into(), stub);
+            incoming
+        });
+
+        let stored = local
+            .get_signature("require_nonempty")
+            .expect("require_nonempty");
+        assert_eq!(
+            stored.param_ownership,
+            vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+            "layered merge must not overlay importer [true,true] over fallback mixed formals"
+        );
+        assert!(!local.has_signature_locally("require_nonempty"));
+    }
+
+    #[test]
     fn test_runtime_subprocess_spawn_scanned_as_borrowed() {
         let reg = SignatureRegistry::new();
         let sig = reg
@@ -1078,9 +2104,11 @@ mod tests {
             sig.param_ownership
         );
         assert_eq!(sig.param_ownership[1], OwnershipMode::Borrowed);
-        assert!(crate::codegen::rust::stdlib_method_traits::runtime_wj_owned_rust_borrowed_param(
-            sig, 1
-        ));
+        assert!(
+            crate::codegen::rust::stdlib_method_traits::runtime_wj_owned_rust_borrowed_param(
+                sig, 1
+            )
+        );
     }
 
     #[test]
@@ -1090,21 +2118,92 @@ mod tests {
             .get_signature("json::get")
             .expect("json::get must be in stdlib baseline");
         assert!(
-            sig.param_ownership.len() >= 1,
+            !sig.param_ownership.is_empty(),
             "expected value param, got {:?}",
             sig.param_ownership
         );
         assert_eq!(sig.param_ownership[0], OwnershipMode::Borrowed);
-        assert!(crate::codegen::rust::stdlib_method_traits::runtime_wj_owned_rust_borrowed_param(
-            sig, 0
-        ));
+        assert!(
+            crate::codegen::rust::stdlib_method_traits::runtime_wj_owned_rust_borrowed_param(
+                sig, 0
+            )
+        );
+    }
+
+    #[test]
+    fn test_runtime_json_is_array_and_len_scanned_as_borrowed() {
+        let reg = SignatureRegistry::new();
+        for key in ["json::is_array", "json::len", "json::get_index"] {
+            let sig = reg
+                .get_signature(key)
+                .unwrap_or_else(|| panic!("{key} must be in stdlib baseline"));
+            assert_eq!(
+                sig.param_ownership.first().copied(),
+                Some(OwnershipMode::Borrowed),
+                "{key} value param must be Borrowed, got {:?}",
+                sig.param_ownership
+            );
+            assert!(
+                crate::codegen::rust::stdlib_method_traits::runtime_wj_owned_rust_borrowed_param(
+                    sig, 0
+                ),
+                "{key} must need runtime auto-borrow"
+            );
+        }
+    }
+
+    #[test]
+    fn test_analyzed_json_is_array_keeps_runtime_borrow_despite_wj_owned_stub() {
+        use crate::analyzer::Analyzer;
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
+
+        // WJ `std/json.wj` declares `is_array(value: Value)` owned; runtime takes `&Value`.
+        let source = r#"
+use std::json
+
+pub fn array_len(text: string) -> int {
+    match json.parse(text) {
+        Ok(root) => {
+            if json.is_array(root) {
+                json.len(root)
+            } else {
+                0
+            }
+        },
+        Err(_) => 0,
+    }
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let mut analyzer = Analyzer::new();
+        let (_, registry, _) = analyzer.analyze_program(&program).unwrap();
+        for key in ["json::is_array", "json::len"] {
+            let sig = registry
+                .get_signature(key)
+                .unwrap_or_else(|| panic!("{key}"));
+            assert!(
+                crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
+                    &registry,
+                    key,
+                    Some(sig),
+                    0,
+                ),
+                "{key}: WJ owned stub must not block runtime &Value borrow; ownership={:?} emitted_ref={:?}",
+                sig.param_ownership,
+                sig.emitted_rust_ref_params
+            );
+        }
     }
 
     #[test]
     fn test_analyzed_json_get_keeps_runtime_borrow() {
+        use crate::analyzer::Analyzer;
         use crate::lexer::Lexer;
         use crate::parser::Parser;
-        use crate::analyzer::Analyzer;
 
         let source = r#"
 use std::json
@@ -1127,9 +2226,7 @@ pub fn parse_field(line: string) -> string {
         let program = parser.parse().unwrap();
         let mut analyzer = Analyzer::new();
         let (_, registry, _) = analyzer.analyze_program(&program).unwrap();
-        let sig = registry
-            .get_signature("json::get")
-            .expect("json::get");
+        let sig = registry.get_signature("json::get").expect("json::get");
         assert!(
             crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
                 &registry,
@@ -1153,9 +2250,9 @@ pub fn parse_field(line: string) -> string {
 
     #[test]
     fn test_analyzed_subprocess_use_keeps_runtime_borrow_for_spawn() {
+        use crate::analyzer::Analyzer;
         use crate::lexer::Lexer;
         use crate::parser::Parser;
-        use crate::analyzer::Analyzer;
 
         let source = r#"
     use std::subprocess
@@ -1192,6 +2289,155 @@ pub fn parse_field(line: string) -> string {
                 1,
             ),
             "registry-only lookup must still detect runtime borrow for spawn args",
+        );
+    }
+
+    #[test]
+    fn find_method_on_windjammer_string_receiver_resolves_string_stdlib_meta() {
+        let reg = SignatureRegistry::new();
+        let sig = reg
+            .find_method_on_receiver_type("string", "find", 1)
+            .expect("string receiver must resolve String::find from stdlib_meta");
+        assert!(
+            crate::codegen::rust::stdlib_method_traits::method_arg_expects_rust_str_ref_from_sig(
+                sig, 0,
+            ),
+            "find pattern arg must be &str in registry"
+        );
+    }
+
+    #[test]
+    fn resolve_runtime_emit_method_name_maps_random_range_to_int_range() {
+        let reg = SignatureRegistry::stdlib();
+        assert_eq!(
+            reg.resolve_runtime_emit_method_name("random::range")
+                .as_deref(),
+            Some("int_range"),
+            "WJ random::range stub must codegen to scanned int_range"
+        );
+    }
+
+    #[test]
+    fn resolve_runtime_emit_method_name_maps_dir_entry_name_to_file_name() {
+        let reg = SignatureRegistry::stdlib();
+        assert_eq!(
+            reg.resolve_runtime_emit_method_name("DirEntry::name")
+                .as_deref(),
+            Some("file_name"),
+            "WJ fs DirEntry::name stub must codegen to runtime file_name()"
+        );
+    }
+
+    #[test]
+    fn strings_len_stdlib_signature_is_borrowed() {
+        let reg = SignatureRegistry::stdlib();
+        let sig = reg
+            .get_signature("strings::len")
+            .expect("strings::len must be registered");
+        assert_eq!(
+            sig.param_ownership,
+            vec![OwnershipMode::Borrowed],
+            "runtime AsRef<str> must win over WJ owned stub, got {:?}",
+            sig.param_ownership
+        );
+    }
+
+    #[test]
+    fn restore_runtime_strings_beats_reference_string_haystack() {
+        // P3.524: multipass aliases + analyze wrap WJ stubs as Reference(String)+Borrowed
+        // so Owned→Borrowed restore never fires — still must restore Reference(str).
+        let mut local = SignatureRegistry::layered(std::sync::Arc::new(SignatureRegistry::new()));
+        local.add_function(
+            "strings::substring".into(),
+            FunctionSignature {
+                name: "substring".into(),
+                param_types: vec![
+                    Type::Reference(Box::new(Type::String)),
+                    Type::Custom("usize".into()),
+                    Type::Custom("usize".into()),
+                ],
+                formal_param_types: vec![
+                    Type::String,
+                    Type::Custom("usize".into()),
+                    Type::Custom("usize".into()),
+                ],
+                param_ownership: vec![
+                    OwnershipMode::Borrowed,
+                    OwnershipMode::Owned,
+                    OwnershipMode::Owned,
+                ],
+                return_type: Some(Type::String),
+                return_ownership: OwnershipMode::Owned,
+                has_self_receiver: false,
+                is_extern: false,
+                emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
+                field_extract_params: None,
+                forwarding_borrow_params: None,
+            },
+        );
+        local.restore_runtime_borrowed_strings_signatures();
+        let sig = local
+            .get_signature("strings::substring")
+            .expect("strings::substring");
+        assert!(
+            matches!(
+                sig.param_types.first(),
+                Some(Type::Reference(inner)) if matches!(&**inner, Type::Custom(n) if n == "str")
+            ),
+            "restore must reinstate runtime AsRef/&str haystack, got {:?}",
+            sig.param_types.first()
+        );
+    }
+
+    #[test]
+    fn register_module_aliases_does_not_clobber_runtime_strings_asref() {
+        let mut global = SignatureRegistry::layered(std::sync::Arc::new(SignatureRegistry::new()));
+        let mut stubs = SignatureRegistry::empty();
+        stubs.add_function(
+            "substring".into(),
+            FunctionSignature {
+                name: "substring".into(),
+                param_types: vec![
+                    Type::String,
+                    Type::Custom("usize".into()),
+                    Type::Custom("usize".into()),
+                ],
+                formal_param_types: vec![
+                    Type::String,
+                    Type::Custom("usize".into()),
+                    Type::Custom("usize".into()),
+                ],
+                param_ownership: vec![
+                    OwnershipMode::Owned,
+                    OwnershipMode::Owned,
+                    OwnershipMode::Owned,
+                ],
+                return_type: Some(Type::String),
+                return_ownership: OwnershipMode::Owned,
+                has_self_receiver: false,
+                is_extern: false,
+                emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
+                field_extract_params: None,
+                forwarding_borrow_params: None,
+            },
+        );
+        // Ensure runtime signature is visible before alias merge.
+        let before = global
+            .get_signature("strings::substring")
+            .expect("runtime strings::substring")
+            .param_types
+            .first()
+            .cloned();
+        global.register_module_aliases(&stubs, "strings", "strings");
+        let after = global
+            .get_signature("strings::substring")
+            .expect("strings::substring after alias");
+        assert_eq!(
+            after.param_types.first(),
+            before.as_ref(),
+            "WJ owned stub alias must not clobber runtime AsRef/&str"
         );
     }
 }

@@ -1,5 +1,116 @@
 # Changelog
 
+Entries before 0.50.0 were written during rapid development; test counts and performance figures in old entries are
+historical and were not re-verified. The workspace version in `Cargo.toml` is 0.50.0; entries below "Unreleased" describe
+what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
+
+## [Unreleased]
+
+### Fixed
+- **`wj test --interpret` fails only the tests that call an `extern fn` nothing serves.** A package that declares one host function without a bridge used to fail every test it has at load, including tests that never call it; now each calling test fails with the same `[ffi.extern_fn]` refusal at its call site and the rest run. `wj run` still refuses the program before `main`.
+- **Many `wj` processes starting cold at once no longer lose standard library files.** The first `wj` to unpack the built-in `std`, its metadata and the runtime crate into the shared temp-dir cache could delete a copy another `wj` was reading, which showed up as missing `std` modules or a failed build that passed on rerun. Each writer now stages a whole copy of its own, marks it complete and moves it into place in one step; a complete copy is never deleted, and `wj clean --tmp` never treats the shared cache as stale scratch.
+- **`min`, `max` and the ordering methods exist only where a type declares them**, the same in `wj check`, both interpreters and compiled builds. `lo.min(v)` on a struct without `Ord` used to pass `wj check` and return a whole struct interpreted (a field-by-field compare) while the compiled build refused it; now it is `WJ0015` (``no method `min` found for `V` ``) at the call, in a loop, a closure (typed or untyped) or a direct call. A struct gets the methods from `@derive(Ord)`, an `impl Ord` (whose own `cmp` now decides in the interpreters too, as compiled) or its own `min`; numbers keep theirs. In a generic function `x.min(y)` needs a bound that provides it (``no method `min` found for type parameter `T` ``, the help names `T: Ord`), and a call passing a struct without `Ord` for `T: Ord` is `WJ0017` (``trait bound not satisfied: `V: Ord` ``). The interpreters apply the same rule at run time to `cmp`, `partial_cmp`, `lt`/`le`/`gt`/`ge`, values inside `Option`/`Result`/lists and `Iterator::min`/`max` (floats included, as compiled). `@derive(Ord)` methods are also known to `wj check`, which used to reject a direct `a.min(b)` on a derived-`Ord` struct.
+- **A write through a trait method is the caller's** (SPEC-OWN-004): `fn f(d: impl T) { d.t() }`, and the same with `<D: T>`, `where D: T`, `dyn T` or `T::t(d)`, changes the caller's value in compiled builds too when an implementation of `t` writes a field; it was silently lost for a type the compiler copies. The caller's variable needs `mut` (`WJ0051`, `wj fix` adds it), also when the call passes through a function in another file; a builder (`fn with(self) -> Self`) hands its receiver back and asks nothing of the caller.
+- **A float where an `int` is declared (and the reverse) is `WJ0003`** in `wj check`, `wj build` and `wj run --interpret`, for every non-literal value whose type is known from declarations (annotated and parameter bindings, declared returns and fields, `as` casts, arithmetic over those, `std` functions and methods by their declared signatures): an annotated `let`, a call argument (functions, associated functions, methods, `std` functions), a struct field, a return value, an assignment and a list element. `let marg: int = x * 3.0` used to pass `wj check` and print `7.5`; `half(x)` with `x: float` compiled to `half(x as i64)` and truncated silently, and now the backend never inserts that conversion. The hint spells the explicit conversion (`(x * 3.0) as int`); there is no automatic fix, because `as int` drops the fraction.
+- **Operator impls and numeric generics** (compiler gaps found writing a math package): `impl Add for V` without `type Output` compiles (the output is the operator method's return type); a type with several impls of one operator (`Mul<f32>` and `Mul<V>`) picks the impl by the right operand's declared type in the interpreter and the compiler, and an unsuffixed literal takes the impl's parameter width; `let a: P<f32> = P::new(3.0)` types the literal `f32`; `T: Add<Output = T>` parses and is emitted; operator traits named as supertraits or impl bounds are imported; a generic impl that clones `self` gets `T: Clone`; `PI.to_degrees()` on an imported constant is a method call; literals in shifts and masks take the width of `to_bits()` (`u32` for `f32`). Interpreter: `f32`/`f64` `to_le_bytes`/`to_be_bytes`, `from_le_bytes`/`from_be_bytes` on every integer and float type, and `f32` comparisons round the literal to `f32` (`v == 0.1` agrees with the compiled result). `[dev-dependencies]` path dependencies are visible to `wj test` (interpreted and compiled) and not to the library build.
+
+### Changed
+- **The enumerable methods lower from declaration rows on Go and JavaScript**: `group_by`, `sorted`, `sum_by` and the rest of the family, with `sort_by_key`, `min_by_key`, `max_by_key` and `partition`, are rows of `trait Enumerable` in `std/enumerable.wji` instead of name-matched emitter code. A program's own type with methods of those names keeps its own. On Go, `sort_by_key` / `min_by_key` / `max_by_key` on a set or a map used to emit a call Go rejects, and an enumerable method on a set or map gave a bare unsupported error; both now say to collect into a list first.
+- **`std::test` is the one assertion module** (ADR-0039): the second module `std::testing` is deleted, and so is every duplicate spelling inside `std::test`. The set is `assert`, `assert_eq`, `assert_ne` (intrinsics, with an optional message), `assert_gt`, `assert_lt`, `assert_ge`, `assert_le`, `assert_in_range`, `assert_approx_eq` (`f32` or `f64`, the epsilon has the operands' width, a NaN never passes), `assert_some` / `assert_ok` / `assert_err` (return the payload), `assert_none`, `assert_contains` (a substring or a list element), `assert_starts_with`, `assert_ends_with`, `assert_empty`, `assert_not_empty`, `assert_length`, plus `assert_panics` / `assert_panics_with` and `fail`. A failing assertion panics with the same message interpreted and compiled. Removed: `assert_gte` / `assert_lte`, `assert_approx` / `assert_approx_f32` / `assert_approx_f64`, `assert_is_ok` / `assert_is_err` / `assert_is_some` / `assert_is_none`, `assert_result_ok` / `assert_result_err`, `assert_str_contains`, `assert_deep_eq`, `assert_msg` / `assert_with_message` (use `assert(cond, "why")`). `wj fix` and `wj check --fix` rename them (WJ0002 names the replacement); `(a..b).reversed()` is rewritten to `(a..b).rev()` by both (WJ0015).
+
+### Added
+- **`fs::append_bytes(path, bytes)` and `fs::sync(path)`** in `std::fs`, interpreted, compiled and in the simulated world: append raw bytes (creating the file), and flush a file or directory to the storage device (fsync; a directory is a no-op on Windows). Packages no longer need an `extern fn` for a byte log or a durable write (write to a temporary file, `fs::sync` it, `fs::rename` it, `fs::sync` the directory).
+- **Module re-exports are explicit** (ADR-0040, `WJ0194`): `pub mod child` declares the child and re-exports nothing; `adapters::serve` or `use adapters::serve` where `serve` is declared in `adapters::http` is an error in `wj check`, `wj build` and `wj run` until `adapters/mod.wj` says `pub use http::serve` (or the path names `adapters::http::serve`). `wj fix <path>` adds the missing `pub use` lines (`--check` for CI); a second run changes nothing. A `pub use child::*` glob stays an explicit re-export.
+- **Private items are checked at every use** (WJ0019): a function, constant or static that is not declared `pub` is an error when it is called, imported with `use` or re-exported with `pub use` outside its own module and that module's descendants, the same in `wj check`, `wj build` and `wj run` (one shared check, `resolve::private_uses`). A `pub use mesh::generate;` of a private `fn generate` used to pass `wj check` and fail later in rustc (E0603). The hint names the item and its file: ``declare it `pub fn generate` in src/mesh.wj``.
+- **Structured concurrency** (ADR-0004, stage 1 of `docs/concurrency/PLAN.md`): `spawn f(x)` / `spawn { }` and `async f(x)` / `async { }` start a task and evaluate to a `Task<T>`; `t.wait()` (or `t.await`) returns its value and re-raises its panic; `scope { }` waits for every task started inside it, also by those tasks and also when the block returns early, and re-raises the first panic. Every task is waited on: a task dropped outside a scope is `WJ0190` in `wj check`, `wj build` and `wj run`, with a fix that wraps the rest of the block in `scope { }`. `thread { }`, `ch <- v` and `<-ch` are removed (`WJ0191`); `wj fix` rewrites them to `spawn { }`, `ch.send(v)` and `ch.recv()`. Runs in the interpreter; the Rust backend refuses tasks with a `compile_error!` until stage 2b. Conformance programs in `tests/conformance/concurrency/`. `select { x = rx.recv() => .., v = t.wait() => .., _ = timeout(d) => .., else => .. }` runs the first ready arm (interpreter).
+- **Explicit `let mut` is checked** (ADR-0002): a local binding the program changes without declaring it `mut` is `WJ0051`, reported at the first change with the declaration as a second span, the same in `wj check`, `wj build` and `wj run` (interpreted or compiled). A change is an assignment to the binding, its fields or elements, a call of a method that changes it (`push`, `insert`, `next`, or a method of your own whose receiver the compiler infers as `&mut self`) or passing it where the callee changes it, also inside closures. Parameters and `self` stay inferred. It is a warning while code migrates: `wj fix <path>` (also `--docs` for Markdown fences, `--check` for CI) and `wj check --fix` insert every missing `mut`. `std/rust_core.wji` now declares which core methods take `&mut self`, checked against rustc in both directions.
+- **Typed JSON for structs and enums, the same in both engines** (ADR-0027): `json.to_string(v)`, `json.to_string_pretty(v)` and `json.parse_string::<T>(text)` now produce identical bytes and identical errors interpreted and compiled, checked by one conformance corpus (`tests/json_conformance/`). Enums encode in serde's externally tagged form in compiled builds too (a struct with an enum field used to fail to build). Decode errors name the place that failed: `$.home.zip: invalid type: boolean `true`, expected a string at line 1 column 59`. Fields the struct does not declare are rejected (`$.extra: unknown field `extra`, expected `city` or `zip``); `@json(allow_unknown)` on a struct accepts them, and `@json(rename = "userName")` on a field names it on the wire.
+- **`durable fn` in compiled builds** (ADR-0021 E4b): free functions over numbers, bool, char, string, lists, options, results and tuples of those compile to a journaled `windjammer_runtime::durable::run` with a `durable::step` per effectful call, using the same journal format as the interpreter (one shared `durable_core`, checked by shared vectors; `WJ_JOURNAL_DIR` and `WJ_CRASH_AFTER` configure a compiled program). A journal written by one implementation resumes in the other. Methods and user-defined types are refused at build time with the reason.
+- **Code mode** (ADR-0021 E5): `wj mcp bind SERVER --tools FILE [--tool NAME]` (or `--stdio COMMAND`) writes typed Windjammer bindings for the tools of an MCP server; a call is the effect `mcp.SERVER.TOOL`, granted like any effect. `wj run --interpret --sandbox --bind NAME=mock:FILE|stdio:COMMAND --limits fuel=..,wall=..,output=..,calls=..,mem=.. --result-json FILE` runs an agent's program in the capability scope with resource limits (exit status 124 when one is exceeded). `windjammer-mcp` gains an `execute` tool whose authority comes from the operator's policy, not the request. Compiled builds refuse programs that use `std::mcp`.
+- `wj check` reports more type mistakes before a program runs: a bare literal where an `Option` or `Vec` is declared (also inside `Some(..)`), a struct literal of the wrong struct as an argument, and a `Result`/`Option`-returning call used as a scalar.
+- **Scripts in Windjammer**: repository tooling that used to be Python or shell now runs as `wj run scripts/wj/<script>.wj` (`docs/design/python-replacement-audit.md`), pinned to the originals by recorded differential gates (`tests/py_ports/`). To make that possible: flags after the script path reach the program (`wj run tool.wj --name value`), interpreted `env::args()` is a `Vec` like the compiled runtime's, `std::process::run_inherit(program, args)` runs a program on this process's terminal and returns its exit status, string and char literals accept `\xHH`, `\u{H..}` and (in strings) `\0`, and a capability pattern that spells `*.wj` grants generated sources.
+- **`durable fn`** (ADR-0021 E4, interpreter): a function whose progress survives crashes. Every call in its body that performs an effect is a journaled step; with `wj run --interpret --journal DIR` a crashed run resumes where it stopped (completed steps return their recorded result, `--crash-after N[:mid]` tests recovery). `wj check` rejects what replay could not honor: un-journalable step results and arguments (WJ0045), steps that mutate the body's bindings (WJ0046), channel receives and locks (WJ0047), `HashMap`/`HashSet` iteration (WJ0048). Compiled builds of a program with a `durable fn` stop with an error naming it until the compiled runtimes journal. Also: interpreter builtins for the runtime's `caps::*` checks, and `wj explain` entries registered for WJ0160/WJ0161.
+- **Record and replay of effects** (ADR-0021 E3): `wj run --interpret --record LOG` writes every effect (file, env, process and network results, stdin, real-clock readings) to a JSON Lines log; `--replay LOG` re-runs the program from it, answering every effect from the log and performing none, with the seeds, arguments and time mode taken from the log. A request that differs from the log is `WJ0049` with both requests and the source line. Effects that return a live handle (`subprocess::spawn`, `http::serve`, `db::connect`) are refused by name.
+- **Trait-method effect bounds**: `@uses(..)` and `@pure` on a trait method (the parser now keeps attributes on trait methods) bound every impl. A call through the trait performs the bound; an impl that exceeds it is `WJ0042` (SPEC-EFF-006, 041, 042). The interpreter gate also covers the `path::`, `fs::read_bytes`, `fs::write_string`, `env::set_var`, `process::run_with_output` and `uuid::new_v4` builtin names.
+- **Packages that link through `path = "../pkg/build"`**: the interpreter loads the Windjammer package `../pkg` (and its own
+  dependencies; `crate::` names the package's root), so apps interpret and `wj run` no longer falls back to cargo; `wj build` and
+  `wj test` build such a dependency first, in any directory order. Interpreter: `use` inside function bodies, `use std::m::*`,
+  module re-exports of child items, `std::thread::spawn(..)` paths, `mime.APPLICATION_JSON`-style constants, and the runtime's
+  `encoding`, `regex`, `path`, `sync`, `math` functions; the std/interpreter agreement gate checks the registry, qualified forms
+  and the runtime's public surface. Compiled: imported functions shadow same-named intrinsics (`use std::log::*` then
+  `debug(x)`), runtime-module calls follow the runtime signature (`http.get(req.url)`), owned handles forwarded through generic
+  wrappers stay owned, unused empty collections default to unit element types, `std::process::pid`.
+- **Faster `wj run`** (ADR-0020): the resolved engine is the default interpreter engine (closures over slot-indexed
+  locals, unboxed integers, inline caches; constructs it does not lower run in the tree walker inside the compiled
+  function), and hot integer functions are compiled to machine code by Cranelift. `fib(30)` runs about 37x and a
+  5M-iteration loop about 12x faster than in the tree walker. `--engine walker` selects the reference engine;
+  `--no-jit` / `WJ_JIT=0` keeps the resolved engine without machine code. `scripts/interp_compare.sh` compares the
+  `bench/interp` kernels with the generated Rust, Python and Node.
+- **`wj reduce`**: automatic test-case reducer. `wj reduce PROJECT --oracle <rustc-error E0308[:regex]|panic|miscompile|cmd '...'> -o OUT`
+  shrinks a failing multi-file project (hierarchical delta debugging over files, items, statements, match arms, fields,
+  parameters, generics, attributes; literals for expressions) while `wj check` stays in the original diagnostic class
+  and the oracle holds, then anonymizes identifiers, strings, comments and paths and re-checks the oracle on the
+  output. Parallel (`--jobs`), cached, resumable, deterministic (`--seed`), never prints input source. See
+  `src/reduce/MODULE.md`.
+- **Effects and capabilities, stage E1** (ADR-0021): the compiler infers what each function may do (`fs.read`, `fs.write`,
+  `net.connect`, `net.listen`, `env.read/write`, `process`, `time`, `random`, `console`, `ffi`, user `@effect`s) from one sink table;
+  `wj explain-effects` shows the effects, the call chain to each sink and how it is checked; `wj check` reports WJ0040-WJ0044
+  against `wj.toml [capabilities]` / `[policy]` and `@uses`/`@pure`; the interpreter enforces grants per host, path, variable
+  and program (`--sandbox`, `--allow EFFECT=RESOURCE`; exit status 126, not catchable). Without a `[capabilities]` table
+  `wj run` uses the local profile (files in the project directory + time/random/console) and ENFORCES it: a call outside it
+  stops with exit status 126 and a message with the copy-paste fix (`WJ_CAPS=warn|off` are the explicit opt-outs; `wj new` templates ship
+  a `[capabilities]` table or the commented lines to add). Spec chapter `docs/spec/effects.md`.
+- **Expressiveness Phase 2** (ADR-0018): enumerable collection methods (`group_by`, `count_by`, `tally`, `sum_by`,
+  `unique`, `chunk_by`, `each_slice`, `partition_by`, `intersperse`, `zip_with`, `index_of`, `sorted*`,
+  `sort_by_key_desc`, `to_list`) on every backend; `_` shorthand closures (`xs.map(_ * 2)`); named arguments with
+  parameter defaults; trailing block arguments (`run() { .. }`); `T?` and `x ?? default`; guard-only
+  `match { cond => .. }`; doctests (`wj test`, `wj test --doc`, `--compiled`). Spec chapters COLL, CLOS, ARGS, BLOCK,
+  OPT, MATCH, DOC.
+- **`wj check` is a real front-end check** (no cargo/rustc): `wj check [PATH] [--json] [--watch] [--fix]`.
+- **Diagnostics schema v2** (`docs/diagnostics-schema.json`): stable codes, spans with byte ranges, fixes with
+  applicability, `wj explain` links; shared by `wj check/build/test --json`, the LSP and the MCP `check_code` tool.
+  See `docs/DIAGNOSTICS.md`.
+- Error codes WJ0011-WJ0028, WJ0098, WJ0099 with `wj explain` entries; rustc errors are translated to WJ codes with
+  `.wj` locations, untranslatable ones become WJ0099.
+- Post-codegen, `syn`-based Rust optimizer (`src/optimizer/`) replacing the retired AST-level phases (ADR-0006).
+- `wj fmt` formats `.wj` files; `wj fix` migrates deprecated surface syntax (ADR-0014 phase 1); architecture fitness tests
+  (`tests/architecture.rs`), orphan-test checker, per-module `MODULE.md` files, ADR-0001 to ADR-0015.
+- Interpreter (`wj run --interpret`, `wj test --interpret`, `wj repl`): experimental subset.
+- **`wj test --interpret --timeout SECS`**: a test still running after SECS seconds stops the run with exit status 124, printing `test NAME ... TIMEOUT` and the test's file, so a hanging test is named instead of the run ending in silence.
+
+### Fixed
+- `wj test` inside the compiler checkout no longer treats the hand-written `src/lib.rs` as a pre-built library.
+- `wj new` templates, `std/`, `stdlib_meta/` and the `windjammer-runtime` crate are embedded in the binary; an installed
+  `wj` no longer reads them from the cwd or the checkout it was built from (`src/embedded_assets.rs`). Runtime
+  discovery order: explicit flag/`WINDJAMMER_RUNTIME_PATH`, `wj.toml` path dependency, embedded copy.
+- `.wj-cache/*.wj.meta` is now byte-deterministic (map fields were serialized in random order).
+- `wj new --template web` produced a project that failed `wj check` (forbidden `@derive(Serialize)`); `cli` template
+  now runs under `wj run --interpret`; all templates are `wj fmt`-clean.
+
+- `wj run --interpret` runs the `wj check` front end first and refuses programs it rejects (the interpreter used to run
+  `let x: int = "s"`); `tests/interpreter_check_parity_test.rs` keeps the two in agreement.
+- `wj lint` exits non-zero when an error-level lint (W0001-W0004, W0006, ...) fires; `--strict` still also fails on warnings.
+- `wj fmt -` and `wj fmt FILE` refuse input that does not parse; `wj fmt --rust PATH` formats the crate at PATH.
+- `wj build --defer-drop` accepts only auto/always/never; `--metadata` rejects malformed `NAME=PATH` and missing paths;
+  `wj new` rejects invalid package names (with a suggestion); `wj add --path` rejects a missing path;
+  `wj validate-wjsl` rejects text that is not WJSL; `wj stats --verbose` shows per-code details; `wj docs` explains
+  which search term matched nothing.
+- `wj build --source-maps` writes `<out>/<file>.rs.map` for the Rust target (function and statement lines, aligned
+  from the generated text); `wj build --check` uses it to translate rustc errors.
+- `wj errors [PATH] [--code C] [--severity S]` is a real error browser (summary by code, filterable) instead of a stub.
+- WJ0015 no longer flags methods declared in the standard library (`status_code`, `with_header`, ...).
+
+### Removed
+- `wj build --minify`, `--polyfills` and `--v8-optimize` (they always failed with "were removed").
+- The unused `ratatui`/`crossterm` dependencies and `src/error_tui.rs`.
+- Stale documentation, SDK/docker leftovers, committed binaries, game/UI-era examples and the per-ticket repro queue
+  (2026-10-11 cleanup; history is in git).
+
+### Changed
+- **Explicit `let mut` is required** (ADR-0002, Q-007 resolved): a local changed without `mut` is now the error `WJ0051` in `wj check`, `wj build` and `wj run`, and the Rust backend no longer adds `mut` to locals on its own (parameters, `self` and match-arm bindings stay inferred). `wj fix <dir>` adds every missing `mut` (docs/language-guide/explicit-mut-migration.md).
+- `wj build --json` / `wj check --json` exit non-zero on errors and use diagnostics schema v2 (v1 was the legacy shape).
+- The analysis metadata of files outside any project (no `wj.toml` or `Cargo.toml` above them) moved from `<temp dir>/wj-meta` to `meta` under the shared cache root (`WJ_CARGO_TARGET_ROOT`, else the platform cache directory, as for `wj cache path`), and `wj cache prune` now bounds it (30 days, newest 2048 trees).
+
 ## [0.50.0] - 2026-07-07
 
 ### Added
@@ -186,7 +297,7 @@ This release reinforces the **explicit mutability** philosophy and improves the 
 This release represents a major milestone: **90+ bug fixes** through rigorous TDD + dogfooding methodology, resulting in a **production-ready compiler** that generates idiomatic, Clippy-clean Rust code across all platforms.
 
 ### Major Achievements
-- ✅ **Zero compilation errors** in game-host (303 .wj files)
+- ✅ **Zero compilation errors** in a game engine project (303 .wj files)
 - ✅ **Zero Clippy warnings** in generated code and compiler code
 - ✅ **246 tests passing** (237 library + 9 new integration tests)
 - ✅ **Cross-platform compatibility** (Ubuntu, macOS, Windows)
@@ -239,7 +350,7 @@ This release represents a major milestone: **90+ bug fixes** through rigorous TD
 
 ## [0.42.0] - 2026-02-10 (Development Branch)
 ### Focus: Dogfooding & Game Engine Improvements
-- TDD dogfooding with game-host engine
+- TDD dogfooding with a game engine project engine
 - Compiler fixes discovered through real game development
 
 ---
@@ -379,7 +490,7 @@ This release represents a major milestone: **90+ bug fixes** through rigorous TD
 - Zero regressions introduced
 
 ### Dogfooding
-- **game-host voxel system**: 4/4 files now compile (405 lines)
+- **a game engine project voxel system**: 4/4 files now compile (405 lines)
 - Validated real-world patterns: guard clauses, coordinate conversion, bounds checking
 - Unblocked Phase 2: 3D mesh generation in Windjammer
 
@@ -509,7 +620,7 @@ This release represents a major milestone: **90+ bug fixes** through rigorous TD
 - **String Type Inference**: Auto-detect `&str` vs `String` and insert `.to_string()` when needed
 - **Nested Generics Parser**: Support for `HashMap<K, Vec<V>>` and `>>` token splitting
 - **Doc Comments**: `///` style comments for functions, structs, enums, fields, and variants
-- **Path Dependency Resolution**: Auto-detect local crates (e.g., game-host-core)
+- **Path Dependency Resolution**: Auto-detect local crates (e.g., a game engine project)
 - **LSP Integration (PoC)**: Quick-fixes for missing `mut`, auto-add `&` and `&mut`
 
 ### Fixed
@@ -875,9 +986,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Users who need UI should explicitly add `windjammer-ui` to their `Cargo.toml`
   
 - **Removed Game stdlib** - `std::game` module removed from compiler stdlib
-  - Game functionality should now be provided by the separate `game-host` crate
+  - Game functionality should now be provided by the separate a game engine project crate
   - Clean separation: compiler no longer depends on or references game framework
-  - Users who need game features should explicitly add `game-host` to their `Cargo.toml`
+  - Users who need game features should explicitly add a game engine project to their `Cargo.toml`
 
 ### Fixed
 - Fixed cargo publish issue: added version requirement to `windjammer` dependency in `windjammer-lsp`
@@ -927,7 +1038,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ✅ **Rust Target** - Added `CompilationTarget::Rust` enum variant
 - ✅ **Smart Execution** - WASM apps show build instructions, native apps run directly
 - ✅ **Import Handling** - Fixed braced import parsing for Cargo.toml generation
-- ✅ **Framework Support** - Compiler handles both windjammer-ui and game-host-framework imports
+- ✅ **Framework Support** - Compiler handles both windjammer-ui and game_framework imports
 
 ### Fixed
 - **Critical**: Double reference/borrow bug in code generation (`&&` and `&mut &mut`)
@@ -952,7 +1063,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 v0.34.0 introduces TWO major frameworks: a Svelte-inspired UI framework for building apps, and a complete 2D/3D game engine. Write once, deploy to Web, Desktop, and Mobile - for both UI apps AND games. Same language, idiomatic Windjammer syntax, Rust performance.
 
 **Major Achievements**: 
-- Separated game engine into dedicated `game-host-framework` crate with full ECS, physics, and wgpu rendering backend
+- Separated game engine into dedicated `game_framework` crate with full ECS, physics, and wgpu rendering backend
 - Implemented key language features: `if let` patterns, fixed-size arrays `[T; N]`, closure compound assignments
 - 97/164 examples passing (59%), comprehensive test coverage
 
@@ -997,7 +1108,7 @@ v0.34.0 introduces TWO major frameworks: a Svelte-inspired UI framework for buil
 - `new()` and `with_state()` constructors
 - `#[derive(Props)]` for component props
 
-**game-host-framework (Dedicated Game Engine):**
+**game_framework (Dedicated Game Engine):**
 - Entity-Component System (ECS) with World, Entity, Component
 - 2D/3D math (Vec2, Vec3, Mat4) with SIMD (glam)
 - 2D/3D physics (Rapier2D/3D integration)

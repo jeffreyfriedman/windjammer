@@ -17,36 +17,84 @@ impl<'ast> CodeGenerator<'ast> {
         // e.g., self.lights[i].is_enabled() → no need to clone the whole Light2D
         let prev_field_access = self.in_field_access_object;
         self.in_field_access_object = true;
-        // DOUBLE-CLONE FIX: When the source has explicit .clone(), suppress auto-clone
-        // on the object to prevent .clone().clone(). The explicit clone IS the clone.
         let prev_explicit_clone = self.in_explicit_clone_call;
-        if method == "clone" {
-            self.in_explicit_clone_call = true;
-        }
-        // Suppress .into() coercion on receiver of .to_string() / .to_owned() / .clone()
-        // since those methods already produce an owned value.
         let prev_coerce = self.coerce_string_literals_to_owned;
-        if matches!(method, "clone" | "to_owned" | "to_vec" | "into_iter")
-            || method == "to_string"
-            || method == "string"
-        {
+
+        // Type-preserving methods (registry: return `Self`) already own/copy the
+        // value — suppress nested auto-clone and string-literal `.into()` coercion.
+        let recv_ty_name = self
+            .infer_expression_type(object)
+            .as_ref()
+            .and_then(Self::type_to_name);
+        let registry = self
+            .global_signature_registry()
+            .unwrap_or(&self.signature_registry);
+        let is_type_preserving =
+            crate::codegen::rust::stdlib_method_traits::method_is_type_preserving_qualified(
+                method,
+                recv_ty_name.as_deref(),
+                registry,
+            );
+        // WJ `string` / Rust `to_string` are language-level owned conversions (not registry Self).
+        let is_explicit_owned_convert =
+            crate::type_classification::is_language_level_owned_string_convert(method);
+        if is_type_preserving || is_explicit_owned_convert {
+            self.in_explicit_clone_call = true;
             self.coerce_string_literals_to_owned = false;
         }
-        let mut obj_str = self.generate_expression_with_precedence(object);
+        let mut obj_str = self.mut_scalar_receiver(object);
         self.coerce_string_literals_to_owned = prev_coerce;
         self.in_field_access_object = prev_field_access;
         self.in_explicit_clone_call = prev_explicit_clone;
-        // E0507: `collection[i].method(args)` on non-Copy elements must clone before the call.
-        // Rust cannot move out of a Vec index. Even when the registry says `&self`, library
-        // multipass metadata can disagree with the emitted receiver (`self` vs `&self`), so
-        // always clone indexed non-Copy receivers (extra clone on `&self` methods is correct).
+        // E0507: `collection[i].method(args)` on non-Copy elements must clone before the call
+        // only when the method consumes an owned receiver. Borrowed receivers (`&self`) may
+        // call through the index expression directly (signature-driven, not always-clone).
         if matches!(object, Expression::Index { .. }) && !obj_str.ends_with(".clone()") {
-            let is_copy = self
-                .infer_expression_type(object)
-                .as_ref()
-                .is_some_and(|t| self.is_type_copy(t));
-            if !is_copy {
-                obj_str = format!("{}.clone()", obj_str);
+            if let Some(recv_ty) = self.infer_expression_type(object) {
+                if !self.is_type_copy(&recv_ty) {
+                    let mut needs_clone = false;
+                    if let Some(tn) = Self::type_to_name(&recv_ty) {
+                        let qualified = format!("{tn}::{method}");
+                        let sig_opt = self
+                            .get_signature_with_global(&qualified)
+                            .or_else(|| self.signature_registry.get_signature(&qualified))
+                            .or_else(|| {
+                                let base = tn.split('<').next().unwrap_or(&tn);
+                                self.get_signature_with_global(&format!("{base}::{method}"))
+                            });
+                        needs_clone = sig_opt.is_some_and(|sig| {
+                            if !sig.has_self_receiver {
+                                return false;
+                            }
+                            let base = tn.split('<').next().unwrap_or(tn.as_str());
+                            let ownership_recv =
+                                self.effective_method_self_ownership(&qualified, sig);
+                            let ownership_base = self
+                                .effective_method_self_ownership(&format!("{base}::{method}"), sig);
+                            let ownership = match (ownership_recv, ownership_base) {
+                                (crate::analyzer::OwnershipMode::MutBorrowed, _)
+                                | (_, crate::analyzer::OwnershipMode::MutBorrowed) => {
+                                    crate::analyzer::OwnershipMode::MutBorrowed
+                                }
+                                (crate::analyzer::OwnershipMode::Borrowed, _)
+                                | (_, crate::analyzer::OwnershipMode::Borrowed) => {
+                                    crate::analyzer::OwnershipMode::Borrowed
+                                }
+                                (other, _) => other,
+                            };
+                            !matches!(
+                                ownership,
+                                crate::analyzer::OwnershipMode::Borrowed
+                                    | crate::analyzer::OwnershipMode::MutBorrowed
+                            ) && self.method_requires_consuming_self_receiver(&qualified, sig)
+                        });
+                    }
+                    // An element never moves out of its collection (E0507), whether the collection
+                    // is borrowed, a local, or a field of an owned `self`.
+                    if needs_clone {
+                        obj_str = format!("{}.clone()", obj_str);
+                    }
+                }
             }
         }
 
@@ -54,8 +102,7 @@ impl<'ast> CodeGenerator<'ast> {
         // and the variable is a borrowed iterator variable (from `for x in &collection`).
         // Must clone: `condition.clone().evaluate(state)` instead of `condition.evaluate(state)`.
         if let Expression::Identifier { name, .. } = object {
-            let is_type_preserving =
-                matches!(method, "clone" | "to_owned" | "to_vec" | "into_iter");
+            // Skip consume-clone for type-preserving methods (already computed above).
             let is_borrowed_iter =
                 self.borrowed_iterator_vars.contains(name) && !is_type_preserving;
             let is_mut_borrowed_param =
@@ -71,7 +118,17 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                     .flatten();
                 if let Some(recv_ty) = self.infer_expression_type(object) {
-                    if !self.is_type_copy(&recv_ty) {
+                    // Copy aggregates (Mat4, …) auto-copy from `&self` — never
+                    // `self.clone().owned_method()`. Prefer registry + enclosing struct.
+                    let recv_is_copy = self.is_type_copy(&recv_ty)
+                        || (name == "self"
+                            && self.current_struct_name.as_ref().is_some_and(|sn| {
+                                self.copy_types_registry.contains(sn.as_str())
+                                    || self
+                                        .copy_types_registry
+                                        .contains(sn.split('<').next().unwrap_or(sn))
+                            }));
+                    if !recv_is_copy {
                         let sig_opt = if let Some(ref qualified) = qualified_from_self {
                             self.get_signature_with_global(qualified)
                                 .or_else(|| self.signature_registry.get_signature(qualified))
@@ -96,7 +153,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 })
                                 .or_else(|| {
                                     self.signature_registry
-                                        .find_signature_ending_with(&format!("::{method}"))
+                                        .find_unique_signature_ending_with(&format!("::{method}"))
                                 })
                         } else {
                             None
@@ -115,7 +172,31 @@ impl<'ast> CodeGenerator<'ast> {
                                         .method_requires_consuming_self_receiver(&qualified, sig))
                                 && !obj_str.ends_with(".clone()")
                             {
-                                obj_str = format!("{}.clone()", obj_str);
+                                // From `&mut self` / `&self`, calling another borrowed
+                                // method must reborrow — never `self.clone().method()`
+                                // (`is_mesh_uploaded(&self)` → `find_mesh_index`).
+                                let ownership =
+                                    self.effective_method_self_ownership(&qualified, sig);
+                                let skip_clone = (is_mut_borrowed_param
+                                    || is_shared_borrowed_param)
+                                    && matches!(
+                                        ownership,
+                                        crate::analyzer::OwnershipMode::MutBorrowed
+                                            | crate::analyzer::OwnershipMode::Borrowed
+                                    );
+                                let skip_owned_mut_helper = is_mut_borrowed_param
+                                    && matches!(ownership, crate::analyzer::OwnershipMode::Owned)
+                                    && !matches!(
+                                        sig.return_type.as_ref(),
+                                        Some(crate::parser::Type::Custom(ret))
+                                            if self.current_struct_name.as_ref().is_some_and(|sn| {
+                                                sn == ret
+                                                    || sn.split('<').next().unwrap_or(sn) == ret
+                                            })
+                                    );
+                                if !skip_clone && !skip_owned_mut_helper {
+                                    obj_str = format!("{}.clone()", obj_str);
+                                }
                             }
                         } else if is_borrowed_iter
                             && !is_mut_borrowed_param
@@ -129,48 +210,30 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // DOUBLE-CLONE SAFETY NET: If the object was auto-cloned by the FieldAccess
-        // handler and this IS a .clone() call, strip the redundant auto-clone.
-        // e.g., "stack.item.clone()" from auto-clone + ".clone()" from source
-        //     → should be "stack.item.clone()", not "stack.item.clone().clone()"
-        if method == "clone" && obj_str.ends_with(".clone()") {
-            obj_str = obj_str[..obj_str.len() - 8].to_string();
+        if !is_type_preserving { self.copy_reused_owned_receiver(object, method, &mut obj_str); }
+        // DOUBLE-CLONE SAFETY NET: a FieldAccess auto-clone before a language-level `.clone()` is redundant:
+        // "stack.item.clone()" from auto-clone + ".clone()" from source -> "stack.item.clone()", not twice.
+        crate::codegen::rust::string_utilities::strip_redundant_auto_clone_before_explicit_clone(
+            &mut obj_str,
+            method,
+        );
+
+        // Option methods that take owned `self` (unwrap, …) on a borrowed path need
+        // `.as_ref()` first — driven by Option::{method} ownership in the registry.
+        if crate::codegen::rust::stdlib_method_traits::option_owned_self_method(
+            method,
+            &self.signature_registry,
+        ) && self.expression_traces_to_borrowed_non_list_param(object)
+            && !obj_str.contains(".as_ref()")
+            && !obj_str.contains(".clone()")
+        {
+            obj_str = format!("{}.as_ref()", obj_str);
         }
 
-        // TDD FIX: Option::unwrap() move error prevention
-        // TDD FIX: AUTO-CLONE Option::unwrap() on borrowed fields
-        // When calling .unwrap() on a borrowed Option field, we must clone before unwrap:
-        //   node.children.unwrap() where node is &Node → ERROR: cannot move from &Option
-        //   node.children.clone().unwrap() → ✅ OK
-        // THE WINDJAMMER WAY: Users write .unwrap() naturally, compiler handles ownership
-        if matches!(method, "unwrap" | "first" | "last") {
-            // Check if object is a field access (node.children) that needs clone
-            let needs_clone = if let Expression::FieldAccess {
-                object: field_obj, ..
-            } = object
-            {
-                // Is this accessing a field on a borrowed parameter?
-                if let Expression::Identifier { ref name, .. } = **field_obj {
-                    // Check if the identifier is an inferred borrowed parameter
-                    self.inferred_borrowed_params.contains(name)
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            if needs_clone && !obj_str.contains(".clone()") {
-                obj_str = format!("{}.clone()", obj_str);
-            }
-        }
-
-        // E0507: borrowed `self.field` adapters that Rust implements by-value on `Option`
-        // (`map` / `and_then` / …) lower via `.as_ref()` so `&self` methods stay borrowed.
-        // Driven by Option stdlib_meta Borrowed receivers + method registry — not a bare
-        // method-name list for ownership, but the as_ref desugar for known Option adapters.
-        if self.inferred_borrowed_params.contains("self")
-            && self.codegen_expression_traces_to_self(object)
+        // E0507: borrowed `Option` adapters that Rust implements by-value
+        // (`map` / `and_then` / …) lower via `.as_ref()` so `&T` methods stay borrowed.
+        // Driven by Option stdlib_meta + method registry — not a bare method-name list.
+        if self.expression_traces_to_borrowed_non_list_param(object)
             && !obj_str.contains(".as_ref()")
             && crate::codegen::rust::stdlib_method_traits::option_adapter_needs_as_ref(
                 method,
@@ -187,7 +250,15 @@ impl<'ast> CodeGenerator<'ast> {
             && !obj_str.ends_with(".clone()")
         {
             if let Some(recv_ty) = self.infer_expression_type(object) {
-                if !self.is_type_copy(&recv_ty) {
+                // Copy aggregates auto-copy from `&self` field chains too.
+                let recv_is_copy = self.is_type_copy(&recv_ty)
+                    || self.current_struct_name.as_ref().is_some_and(|sn| {
+                        self.copy_types_registry.contains(sn.as_str())
+                            || self
+                                .copy_types_registry
+                                .contains(sn.split('<').next().unwrap_or(sn))
+                    });
+                if !recv_is_copy {
                     let mut needs_clone = false;
                     if let Some(tn) = Self::type_to_name(&recv_ty) {
                         let qualified = format!("{}::{}", tn, method);
@@ -199,17 +270,48 @@ impl<'ast> CodeGenerator<'ast> {
                                     self.get_signature_with_global(&format!("{base}::{method}"))
                                 });
                         needs_clone = sig_opt.is_some_and(|sig| {
-                            let qualified = self
-                                .current_struct_name
-                                .as_ref()
-                                .map(|sn| format!("{sn}::{method}"))
-                                .unwrap_or_else(|| {
-                                    Self::type_to_name(&recv_ty)
-                                        .map(|tn| format!("{tn}::{method}"))
-                                        .unwrap_or_else(|| method.to_string())
-                                });
-                            sig.has_self_receiver
-                                && self.method_requires_consuming_self_receiver(&qualified, sig)
+                            if !sig.has_self_receiver {
+                                return false;
+                            }
+                            // Look up ownership on the *receiver* type
+                            // (`SimNetwork::poll`), not the enclosing impl
+                            // (`SimHarness::poll`) — otherwise upgrades miss.
+                            let recv_qualified = format!("{tn}::{method}");
+                            let base = tn.split('<').next().unwrap_or(tn.as_str());
+                            let base_qualified = format!("{base}::{method}");
+                            let ownership_recv =
+                                self.effective_method_self_ownership(&recv_qualified, sig);
+                            let ownership_base =
+                                self.effective_method_self_ownership(&base_qualified, sig);
+                            let ownership = match (ownership_recv, ownership_base) {
+                                (crate::analyzer::OwnershipMode::MutBorrowed, _)
+                                | (_, crate::analyzer::OwnershipMode::MutBorrowed) => {
+                                    crate::analyzer::OwnershipMode::MutBorrowed
+                                }
+                                (crate::analyzer::OwnershipMode::Borrowed, _)
+                                | (_, crate::analyzer::OwnershipMode::Borrowed) => {
+                                    crate::analyzer::OwnershipMode::Borrowed
+                                }
+                                (other, _) => other,
+                            };
+                            let enclosing_mut = self.inferred_mut_borrowed_params.contains("self");
+                            match ownership {
+                                crate::analyzer::OwnershipMode::Borrowed
+                                | crate::analyzer::OwnershipMode::MutBorrowed => false,
+                                crate::analyzer::OwnershipMode::Owned if enclosing_mut => {
+                                    // Analyzer may mark mutating methods Owned (field
+                                    // move into a helper). From `&mut self`, prefer
+                                    // reborrowing `self.field` unless the method
+                                    // returns the receiver type (builder / consume).
+                                    let returns_recv_self = matches!(
+                                        sig.return_type.as_ref(),
+                                        Some(crate::parser::Type::Custom(name))
+                                            if name == &tn || name == base
+                                    );
+                                    returns_recv_self
+                                }
+                                crate::analyzer::OwnershipMode::Owned => true,
+                            }
                         });
                     }
                     if needs_clone {
@@ -219,7 +321,25 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        obj_str
+        self.copy_consumed_receiver(object, method, obj_str) // CLONE-USE-AFTER-MOVE: owned receiver read again
+    }
+
+    /// True when `expr` is a bare borrowed param or a field/index chain rooted at one.
+    /// [`Self::expression_traces_to_inferred_borrowed_param`], and the receiver is not a list (an iterator adapter
+    /// over a borrowed list is not an `Option` adapter).
+    fn expression_traces_to_borrowed_non_list_param(&self, expr: &Expression<'ast>) -> bool {
+        self.expression_traces_to_inferred_borrowed_param(expr)
+            && !self.infer_expression_type(expr).is_some_and(|t| Self::extract_iterator_element_type(&t).is_some())
+    }
+
+    fn expression_traces_to_inferred_borrowed_param(&self, expr: &Expression<'ast>) -> bool {
+        match expr {
+            Expression::Identifier { name, .. } => self.inferred_borrowed_params.contains(name),
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
+                self.expression_traces_to_inferred_borrowed_param(object)
+            }
+            _ => false,
+        }
     }
 
     /// Extract the trait name from `Box<dyn Trait>`, `dyn Trait`, or `TraitObject("Trait")`.

@@ -22,7 +22,7 @@
 /// 2. AST traversal to find method calls
 /// 3. Parameter flow analysis (which params are passed where)
 use crate::analyzer::Analyzer;
-use crate::parser::{Expression, FunctionDecl, Statement, Type};
+use crate::parser::{Expression, FunctionDecl, Literal, Statement, Type};
 use std::collections::HashSet;
 
 impl<'ast> Analyzer<'ast> {
@@ -63,19 +63,37 @@ impl<'ast> Analyzer<'ast> {
             }
 
             // Check for explicit decorators
-            let has_str_ref = param.decorators.iter().any(|d| d.name == "str_ref");
-            let has_string_ref = param.decorators.iter().any(|d| d.name == "string_ref");
+            let has_str_ref = param.pins_str_ref();
+            let has_string_ref = param.pins_string_ref();
 
             if has_str_ref {
                 // PHASE 3: Developer explicitly requested &str
                 // Trust the developer - they promise it's safe
                 optimizable.insert(param.name.clone());
-            } else if has_string_ref {
-                // PHASE 3: Developer explicitly requested &String
+            } else if has_string_ref || self.is_mutated(&param.name, &func.body, registry, Some(&param.type_)) {
+                // &String requested (PHASE 3), or the formal is reassigned whole (`s = "x"`): `&mut String`, not `&str`
                 // Don't optimize this parameter
                 continue;
             } else {
-                // No decorator - use automatic analysis
+                // Pub concat APIs keep owned `String` (`a + b` moves). Read-only
+                // comparison helpers (`pattern == path`) demote to `&str` so loop
+                // reuse can borrow (bug_loop_reuse_readonly_string_param / wj-glob).
+                // Stored/Into builders are blocked later via is_stored / consumed checks.
+                // Unused formals stay Owned — no body evidence for `&str`.
+                if func.parent_type.is_none() && func.is_pub {
+                    if self
+                        .param_used_in_consuming_string_concat_expression(&param.name, &func.body)
+                    {
+                        continue;
+                    }
+                }
+                if !func
+                    .body
+                    .iter()
+                    .any(|stmt| self.statement_uses_identifier(&param.name, stmt))
+                {
+                    continue;
+                }
 
                 let needs_string_ref =
                     self.param_needs_string_ref(&param.name, &func.body, registry);
@@ -96,10 +114,14 @@ impl<'ast> Analyzer<'ast> {
 
                 // Runtime AsRef<&str> modules (`db.connect`, `env::var`, …): keep owned
                 // WJ `string` + borrow at the call site — do not demote to `&str`.
+                // Impl/trait methods (`load(path)` → `strings::len`) still demote so
+                // multipass callers with `&str` formals can pass by borrow.
                 if !needs_string_ref
+                    && func.parent_type.is_none()
                     && self.param_only_forwarded_to_asref_str_runtime_modules(
                         &param.name,
                         &func.body,
+                        func,
                     )
                 {
                     continue;
@@ -114,16 +136,25 @@ impl<'ast> Analyzer<'ast> {
                     continue;
                 }
 
+                if self.string_param_consumed_owned(&param.name, &func.body, registry) {
+                    continue;
+                }
+
                 if self.is_stored(&param.name, &func.body, registry) {
                     continue;
                 }
 
+                // `let v = if c { CONST } else { param }`: the param becomes a branch value that
+                // can reach an owned position; `&str` demotion would mix `&str` and `String`.
                 // LHS of string `+` consumes the param (owned String), not &str.
                 if self.param_is_string_concat_lhs(&param.name, &func.body) {
                     continue;
                 }
 
                 if !needs_string_ref {
+                    if self.string_param_consumed_owned(&param.name, &func.body, registry) {
+                        continue;
+                    }
                     optimizable.insert(param.name.clone());
                 }
             }
@@ -132,27 +163,68 @@ impl<'ast> Analyzer<'ast> {
         optimizable
     }
 
+    /// `let v = <if/match/block>` where `param_name` is a bare tail value of a branch.
+    pub(crate) fn param_is_branch_value_of_let(param_name: &str, body: &[&Statement]) -> bool {
+        fn stmt_tail(name: &str, stmts: &[&Statement]) -> bool {
+            match stmts.last() {
+                Some(Statement::Expression { expr, .. }) => expr_tail(name, expr),
+                Some(Statement::If { then_block, else_block, .. }) => {
+                    stmt_tail(name, then_block)
+                        || else_block.as_ref().is_some_and(|b| stmt_tail(name, b))
+                }
+                Some(Statement::Match { arms, .. }) => arms.iter().any(|a| expr_tail(name, a.body)),
+                _ => false,
+            }
+        }
+        fn expr_tail(name: &str, e: &Expression) -> bool {
+            match e {
+                Expression::Identifier { name: n, .. } => n == name,
+                Expression::Block { statements, .. } => stmt_tail(name, statements),
+                _ => false,
+            }
+        }
+        fn in_stmts(name: &str, stmts: &[&Statement]) -> bool {
+            stmts.iter().any(|s| match s {
+                Statement::Let { value, .. } => {
+                    matches!(value, Expression::Block { .. }) && expr_tail(name, value)
+                }
+                Statement::If { then_block, else_block, .. } => {
+                    in_stmts(name, then_block)
+                        || else_block.as_ref().is_some_and(|b| in_stmts(name, b))
+                }
+                _ => false,
+            })
+        }
+        in_stmts(param_name, body)
+    }
+
     /// True when `param_name` appears as the LHS of a `+` binary expression
     /// (string concatenation consumes the LHS — needs owned String, not &str).
-    pub(crate) fn param_is_string_concat_lhs(
-        &self,
-        param_name: &str,
-        body: &[&Statement],
-    ) -> bool {
-        body.iter().any(|stmt| self.stmt_has_param_as_concat_lhs(param_name, stmt))
+    pub(crate) fn param_is_string_concat_lhs(&self, param_name: &str, body: &[&Statement]) -> bool {
+        body.iter()
+            .any(|stmt| self.stmt_has_param_as_concat_lhs(param_name, stmt))
     }
 
     fn stmt_has_param_as_concat_lhs(&self, param_name: &str, stmt: &Statement) -> bool {
         match stmt {
-            Statement::Expression { expr, .. } | Statement::Return { value: Some(expr), .. } => {
-                self.expr_has_param_as_concat_lhs(param_name, expr)
-            }
+            Statement::Expression { expr, .. }
+            | Statement::Return {
+                value: Some(expr), ..
+            } => self.expr_has_param_as_concat_lhs(param_name, expr),
             Statement::Let { value, .. } => self.expr_has_param_as_concat_lhs(param_name, value),
-            Statement::If { condition, then_block, else_block, .. } => {
+            Statement::If {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
                 self.expr_has_param_as_concat_lhs(param_name, condition)
-                    || then_block.iter().any(|s| self.stmt_has_param_as_concat_lhs(param_name, s))
+                    || then_block
+                        .iter()
+                        .any(|s| self.stmt_has_param_as_concat_lhs(param_name, s))
                     || else_block.as_ref().is_some_and(|b| {
-                        b.iter().any(|s| self.stmt_has_param_as_concat_lhs(param_name, s))
+                        b.iter()
+                            .any(|s| self.stmt_has_param_as_concat_lhs(param_name, s))
                     })
             }
             _ => false,
@@ -161,10 +233,12 @@ impl<'ast> Analyzer<'ast> {
 
     fn expr_has_param_as_concat_lhs(&self, param_name: &str, expr: &Expression) -> bool {
         match expr {
-            Expression::Binary { left, right, op, .. } => {
+            Expression::Binary {
+                left, right, op, ..
+            } => {
                 if matches!(op, crate::parser::BinaryOp::Add) {
                     if let Expression::Identifier { name, .. } = &**left {
-                        if name == param_name {
+                        if name == param_name && !Self::expr_is_empty_string_literal(right) {
                             return true;
                         }
                     }
@@ -172,6 +246,340 @@ impl<'ast> Analyzer<'ast> {
                 self.expr_has_param_as_concat_lhs(param_name, left)
                     || self.expr_has_param_as_concat_lhs(param_name, right)
             }
+            _ => false,
+        }
+    }
+
+    /// Param appears in a string `+` expression (either operand).
+    pub(crate) fn param_used_in_string_concat_expression(
+        &self,
+        param_name: &str,
+        body: &[&Statement],
+    ) -> bool {
+        body.iter()
+            .any(|stmt| self.stmt_uses_param_in_string_concat(param_name, stmt))
+    }
+
+    /// Param used as a bare identifier in string `+` (consumed), not only via `&param`.
+    pub(crate) fn param_used_bare_in_string_concat_expression(
+        &self,
+        param_name: &str,
+        body: &[&Statement],
+    ) -> bool {
+        body.iter()
+            .any(|stmt| self.stmt_uses_param_bare_in_string_concat(param_name, stmt))
+    }
+
+    /// `param + ""` / empty-append concat — codegen borrows for `format!`, does not consume.
+    pub(crate) fn param_used_in_consuming_string_concat_expression(
+        &self,
+        param_name: &str,
+        body: &[&Statement],
+    ) -> bool {
+        body.iter()
+            .any(|stmt| self.stmt_uses_param_in_consuming_string_concat(param_name, stmt))
+    }
+
+    fn expr_is_empty_string_literal(expr: &Expression) -> bool {
+        matches!(
+            expr,
+            Expression::Literal {
+                value: Literal::String(s),
+                ..
+            } if s.is_empty()
+        ) || matches!(
+            expr,
+            Expression::Binary {
+                left,
+                right,
+                op,
+                ..
+            } if matches!(op, crate::parser::BinaryOp::Add)
+                && (Self::expr_is_empty_string_literal(left)
+                    || Self::expr_is_empty_string_literal(right))
+        )
+    }
+
+    fn stmt_uses_param_in_consuming_string_concat(
+        &self,
+        param_name: &str,
+        stmt: &Statement,
+    ) -> bool {
+        match stmt {
+            Statement::Return {
+                value: Some(expr), ..
+            }
+            | Statement::Expression { expr, .. }
+            | Statement::Let { value: expr, .. } => {
+                self.expr_uses_param_in_consuming_string_concat(param_name, expr)
+            }
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                then_block
+                    .iter()
+                    .any(|s| self.stmt_uses_param_in_consuming_string_concat(param_name, s))
+                    || else_block.as_ref().is_some_and(|b| {
+                        b.iter()
+                            .any(|s| self.stmt_uses_param_in_consuming_string_concat(param_name, s))
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_uses_param_in_consuming_string_concat(
+        &self,
+        param_name: &str,
+        expr: &Expression,
+    ) -> bool {
+        match expr {
+            Expression::Binary {
+                left, right, op: crate::parser::BinaryOp::Add, ..
+            } => {
+                let readonly_append = (self.expr_is_bare_param(param_name, left)
+                    && Self::expr_is_empty_string_literal(right))
+                    || (self.expr_is_bare_param(param_name, right)
+                        && Self::expr_is_empty_string_literal(left));
+                if readonly_append {
+                    false
+                } else {
+                    self.expr_is_bare_param(param_name, left)
+                        || self.expr_is_bare_param(param_name, right)
+                }
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_uses_param_in_consuming_string_concat(param_name, left)
+                    || self.expr_uses_param_in_consuming_string_concat(param_name, right)
+            }
+            Expression::Call { arguments, .. } => arguments
+                .iter()
+                .any(|(_, arg)| self.expr_uses_param_in_consuming_string_concat(param_name, arg)),
+            Expression::MethodCall {
+                object, arguments, ..
+            } => {
+                self.expr_uses_param_in_consuming_string_concat(param_name, object)
+                    || arguments.iter().any(|(_, arg)| {
+                        self.expr_uses_param_in_consuming_string_concat(param_name, arg)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn stmt_uses_param_bare_in_string_concat(&self, param_name: &str, stmt: &Statement) -> bool {
+        match stmt {
+            Statement::Return {
+                value: Some(expr), ..
+            }
+            | Statement::Expression { expr, .. }
+            | Statement::Let { value: expr, .. } => {
+                self.expr_uses_param_bare_in_string_concat(param_name, expr)
+            }
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                then_block
+                    .iter()
+                    .any(|s| self.stmt_uses_param_bare_in_string_concat(param_name, s))
+                    || else_block.as_ref().is_some_and(|b| {
+                        b.iter()
+                            .any(|s| self.stmt_uses_param_bare_in_string_concat(param_name, s))
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_uses_param_bare_in_string_concat(&self, param_name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Binary {
+                left, right, op: crate::parser::BinaryOp::Add, ..
+            } => {
+                self.expr_is_bare_param(param_name, left)
+                    || self.expr_is_bare_param(param_name, right)
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_uses_param_bare_in_string_concat(param_name, left)
+                    || self.expr_uses_param_bare_in_string_concat(param_name, right)
+            }
+            _ => false,
+        }
+    }
+
+    fn stmt_uses_param_in_string_concat(&self, param_name: &str, stmt: &Statement) -> bool {
+        match stmt {
+            Statement::Return {
+                value: Some(expr), ..
+            }
+            | Statement::Expression { expr, .. }
+            | Statement::Let { value: expr, .. } => {
+                self.expr_uses_param_in_string_concat(param_name, expr)
+            }
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                then_block
+                    .iter()
+                    .any(|s| self.stmt_uses_param_in_string_concat(param_name, s))
+                    || else_block.as_ref().is_some_and(|b| {
+                        b.iter()
+                            .any(|s| self.stmt_uses_param_in_string_concat(param_name, s))
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_uses_param_in_string_concat(&self, param_name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Binary {
+                left, right, op: crate::parser::BinaryOp::Add, ..
+            } => {
+                self.expr_contains_bare_param(param_name, left)
+                    || self.expr_contains_bare_param(param_name, right)
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_uses_param_in_string_concat(param_name, left)
+                    || self.expr_uses_param_in_string_concat(param_name, right)
+            }
+            _ => false,
+        }
+    }
+
+    fn stmt_param_uses_only_in_call_args(
+        &self,
+        param_name: &str,
+        stmt: &Statement,
+        saw_use: &mut bool,
+    ) -> bool {
+        match stmt {
+            Statement::Return {
+                value: Some(expr), ..
+            }
+            | Statement::Expression { expr, .. }
+            | Statement::Let { value: expr, .. } => {
+                self.expr_param_uses_only_in_call_args(param_name, expr, saw_use)
+            }
+            Statement::Assignment { value, .. } => {
+                self.expr_param_uses_only_in_call_args(param_name, value, saw_use)
+            }
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                then_block
+                    .iter()
+                    .all(|s| self.stmt_param_uses_only_in_call_args(param_name, s, saw_use))
+                    && else_block.as_ref().is_none_or(|b| {
+                        b.iter()
+                            .all(|s| self.stmt_param_uses_only_in_call_args(param_name, s, saw_use))
+                    })
+            }
+            Statement::While { body, .. }
+            | Statement::For { body, .. }
+            | Statement::Loop { body, .. } => body
+                .iter()
+                .all(|s| self.stmt_param_uses_only_in_call_args(param_name, s, saw_use)),
+            _ => true,
+        }
+    }
+
+    fn expr_param_uses_only_in_call_args(
+        &self,
+        param_name: &str,
+        expr: &Expression,
+        saw_use: &mut bool,
+    ) -> bool {
+        match expr {
+            Expression::Identifier { name, .. } if name == param_name => {
+                *saw_use = true;
+                false
+            }
+            Expression::Call { arguments, .. } => arguments.iter().all(|(_, arg)| {
+                if self.expr_is_bare_param(param_name, arg) {
+                    *saw_use = true;
+                    true
+                } else {
+                    !self.expr_contains_bare_param(param_name, arg)
+                }
+            }),
+            Expression::MethodCall {
+                arguments, object, ..
+            } => {
+                let object_ok = if self.expr_is_bare_param(param_name, object) {
+                    *saw_use = true;
+                    false
+                } else {
+                    !self.expr_contains_bare_param(param_name, object)
+                };
+                object_ok
+                    && arguments.iter().all(|(_, arg)| {
+                        if self.expr_is_bare_param(param_name, arg) {
+                            *saw_use = true;
+                            true
+                        } else {
+                            !self.expr_contains_bare_param(param_name, arg)
+                        }
+                    })
+            }
+            Expression::Unary { operand, .. } => {
+                !self.expr_contains_bare_param(param_name, operand)
+            }
+            Expression::Binary { left, right, .. } => {
+                !self.expr_contains_bare_param(param_name, left)
+                    && !self.expr_contains_bare_param(param_name, right)
+            }
+            Expression::Block { statements, .. } => statements
+                .iter()
+                .all(|s| self.stmt_param_uses_only_in_call_args(param_name, s, saw_use)),
+            _ => !self.expr_contains_bare_param(param_name, expr),
+        }
+    }
+
+    fn expr_is_bare_param(&self, param_name: &str, expr: &Expression) -> bool {
+        matches!(expr, Expression::Identifier { name, .. } if name == param_name)
+    }
+
+    fn expr_contains_bare_param(&self, param_name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Identifier { name, .. } => name == param_name,
+            Expression::Call {
+                arguments,
+                function,
+                ..
+            } => {
+                self.expr_contains_bare_param(param_name, function)
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| self.expr_contains_bare_param(param_name, arg))
+            }
+            Expression::MethodCall {
+                arguments, object, ..
+            } => {
+                self.expr_contains_bare_param(param_name, object)
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| self.expr_contains_bare_param(param_name, arg))
+            }
+            Expression::Unary { operand, .. } => self.expr_contains_bare_param(param_name, operand),
+            Expression::Binary { left, right, .. } => {
+                self.expr_contains_bare_param(param_name, left)
+                    || self.expr_contains_bare_param(param_name, right)
+            }
+            Expression::Block { statements, .. } => statements.iter().any(|s| match s {
+                Statement::Expression { expr, .. } => {
+                    self.expr_contains_bare_param(param_name, expr)
+                }
+                _ => false,
+            }),
             _ => false,
         }
     }
@@ -184,6 +592,11 @@ impl<'ast> Analyzer<'ast> {
         body: &[&Statement],
         registry: &super::SignatureRegistry,
     ) -> bool {
+        // Moved into a composite or returned as owned `String`. `&String` / `&str`
+        // lowering would fight the store/return.
+        if self.string_param_consumed_owned(param_name, body, registry) {
+            return false;
+        }
         for stmt in body {
             if self.statement_uses_param_in_string_ref_context(param_name, stmt, registry) {
                 return true;
@@ -317,26 +730,19 @@ impl<'ast> Analyzer<'ast> {
                         let _ = is_self_method;
 
                         if super::stdlib_method_traits::method_is_slice_search_qualified(
-                            method,
-                            None,
-                            registry,
+                            method, None, registry,
                         ) && idx == 0
                         {
                             return true;
                         }
 
-                        if super::stdlib_method_traits::is_storage_method(method) && idx == 0 {
-                            return true;
-                        }
-
-                        if super::stdlib_method_traits::is_storage_method(method)
-                            && registry.lookup_method(method).is_some_and(|sig| {
-                                sig.param_type_for_arg(idx).is_some_and(|t| {
-                                    self.is_windjammer_string_param_type(t)
-                                        || self.type_is_owned_string(t)
-                                })
-                            })
-                        {
+                        if crate::analyzer::Analyzer::method_call_argument_stores_owned_payload(
+                            method,
+                            None,
+                            idx,
+                            arguments.len(),
+                            registry,
+                        ) {
                             return true;
                         }
 
@@ -347,16 +753,43 @@ impl<'ast> Analyzer<'ast> {
                         // Check if this method expects &String or String (owned) for this parameter position.
                         // Static/type calls (`Quest::new`) must use qualified keys — bare `new`
                         // hits unrelated constructors in the registry.
+                        // Module MethodCalls (`strings.substring(text, …)` after `use std::strings`)
+                        // must use `{module}::{method}` — bare `substring` collides with WJ stubs
+                        // that wrap `Reference(String)` and falsely force `&String` formals (P3.524).
                         let method_sig = if let Expression::Identifier { name, .. } = &**object {
                             if name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                                registry.get_signature(&format!("{}::{}", name, method))
+                                super::stdlib_method_traits::lookup_method_signature(
+                                    method,
+                                    Some(name.as_str()),
+                                    registry,
+                                )
+                            } else if registry.has_runtime_std_module(name)
+                                || registry
+                                    .get_signature(&format!("{name}::{method}"))
+                                    .is_some()
+                            {
+                                registry.get_signature(&format!("{name}::{method}"))
                             } else {
                                 None
                             }
                         } else {
                             None
                         }
-                        .or_else(|| registry.lookup_method(method));
+                        .or_else(|| {
+                            // Only fall back to bare/suffix lookup when the receiver is not an
+                            // imported runtime module path (those are free-fn keys).
+                            match &**object {
+                                Expression::Identifier { name, .. }
+                                    if registry.has_runtime_std_module(name)
+                                        || crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(
+                                            name,
+                                        ) =>
+                                {
+                                    None
+                                }
+                                _ => registry.lookup_method(method),
+                            }
+                        });
 
                         if let Some(sig) = method_sig {
                             if let Some(param_type) = sig.param_type_for_arg(idx) {
@@ -444,11 +877,10 @@ impl<'ast> Analyzer<'ast> {
                     // their arguments. Detect enum variants vs module-qualified fn
                     // calls: enum variants have an uppercase final component.
                     let is_enum_variant =
-                        matches!(fn_name.as_str(), "Some" | "None" | "Ok" | "Err")
-                            || (fn_name.contains("::") && {
-                                let last = fn_name.rsplit("::").next().unwrap_or("");
-                                last.starts_with(|c: char| c.is_uppercase())
-                            });
+                        crate::type_classification::is_option_result_constructor(fn_name)
+                            || crate::type_classification::is_enum_variant_constructor_path(
+                                fn_name,
+                            );
 
                     if is_enum_variant {
                         for arg in arguments.iter() {
@@ -679,14 +1111,19 @@ impl<'ast> Analyzer<'ast> {
 
     /// `db.connect(url)` / `conn.query(sql, …)` — runtime AsRef<&str> APIs. Keep owned
     /// WJ `string` formals so call sites emit `&url` (std_db_call_site_borrow_test).
-    fn param_only_forwarded_to_asref_str_runtime_modules(
+    ///
+    /// Also used by free-function ownership inference: AsRef-only forwards must keep
+    /// owned `String` at the API boundary so callers pass by value (`parse_vertex_line(line)`),
+    /// while the callee body borrows into runtime AsRef APIs.
+    pub(crate) fn param_only_forwarded_to_asref_str_runtime_modules(
         &self,
         param_name: &str,
         body: &[&Statement],
+        func: &FunctionDecl,
     ) -> bool {
         let mut saw = false;
         for stmt in body {
-            if !self.statement_asref_runtime_forward(param_name, stmt, &mut saw) {
+            if !self.statement_asref_runtime_forward(param_name, stmt, &mut saw, func) {
                 return false;
             }
         }
@@ -698,17 +1135,20 @@ impl<'ast> Analyzer<'ast> {
         param_name: &str,
         stmt: &Statement,
         saw: &mut bool,
+        func: &FunctionDecl,
     ) -> bool {
         match stmt {
             Statement::Expression { expr, .. }
             | Statement::Return {
                 value: Some(expr), ..
-            } => self.expr_asref_runtime_forward(param_name, expr, saw),
-            Statement::Let { value, else_block, .. } => {
-                self.expr_asref_runtime_forward(param_name, value, saw)
-                    && else_block.as_ref().map_or(true, |b| {
+            } => self.expr_asref_runtime_forward(param_name, expr, saw, func),
+            Statement::Let {
+                value, else_block, ..
+            } => {
+                self.expr_asref_runtime_forward(param_name, value, saw, func)
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter()
-                            .all(|s| self.statement_asref_runtime_forward(param_name, s, saw))
+                            .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
                     })
             }
             Statement::If {
@@ -717,30 +1157,32 @@ impl<'ast> Analyzer<'ast> {
                 else_block,
                 ..
             } => {
-                self.expr_asref_runtime_forward(param_name, condition, saw)
+                self.expr_asref_runtime_forward(param_name, condition, saw, func)
                     && then_block
                         .iter()
-                        .all(|s| self.statement_asref_runtime_forward(param_name, s, saw))
-                    && else_block.as_ref().map_or(true, |b| {
+                        .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
+                    && else_block.as_ref().is_none_or(|b| {
                         b.iter()
-                            .all(|s| self.statement_asref_runtime_forward(param_name, s, saw))
+                            .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
                     })
             }
             Statement::Match { value, arms, .. } => {
-                self.expr_asref_runtime_forward(param_name, value, saw)
-                    && arms
-                        .iter()
-                        .all(|arm| self.expr_asref_runtime_forward(param_name, &arm.body, saw))
+                self.expr_asref_runtime_forward(param_name, value, saw, func)
+                    && arms.iter().all(|arm| {
+                        self.expr_asref_runtime_forward(param_name, arm.body, saw, func)
+                    })
             }
-            Statement::While { body, condition, .. } => {
-                self.expr_asref_runtime_forward(param_name, condition, saw)
+            Statement::While {
+                body, condition, ..
+            } => {
+                self.expr_asref_runtime_forward(param_name, condition, saw, func)
                     && body
                         .iter()
-                        .all(|s| self.statement_asref_runtime_forward(param_name, s, saw))
+                        .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func))
             }
             Statement::For { body, .. } | Statement::Loop { body, .. } => body
                 .iter()
-                .all(|s| self.statement_asref_runtime_forward(param_name, s, saw)),
+                .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func)),
             _ => true,
         }
     }
@@ -750,13 +1192,18 @@ impl<'ast> Analyzer<'ast> {
         param_name: &str,
         expr: &Expression,
         saw: &mut bool,
+        func: &FunctionDecl,
     ) -> bool {
-        let is_asref_module = |name: &str| {
-            matches!(
-                name,
-                "db" | "env" | "strings" | "json" | "jwt" | "regex" | "csv" | "mime" | "http"
-            ) || name.ends_with("::db")
-                || name.contains("db::")
+        // Scanned runtime modules (`strings`, `std::db::connect`) or typed receivers
+        // (`client: Connection`) — never a variable-name list (`conn`) or `db::` substring.
+        let receiver_ok = |name: &str| {
+            crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(name)
+                || func.parameters.iter().any(|p| {
+                    p.name == name
+                        && crate::codegen::rust::stdlib_method_traits::type_is_runtime_asref_receiver(
+                            &p.type_,
+                        )
+                })
         };
         let arg_is_param = |arg: &Expression| {
             matches!(arg, Expression::Identifier { name, .. } if name == param_name)
@@ -771,30 +1218,23 @@ impl<'ast> Analyzer<'ast> {
         };
         match expr {
             Expression::MethodCall {
-                object,
-                arguments,
-                ..
+                object, arguments, ..
             } => {
                 for (_, arg) in arguments {
                     if arg_is_param(arg) {
                         *saw = true;
                         let recv_ok = match &**object {
-                            Expression::Identifier { name, .. } => {
-                                is_asref_module(name) || name == "conn"
-                            }
-                            _ => {
-                                // `conn.query(sql, …)` — Connection methods take &str.
-                                true
-                            }
+                            Expression::Identifier { name, .. } => receiver_ok(name),
+                            _ => true,
                         };
                         if !recv_ok {
                             return false;
                         }
-                    } else if !self.expr_asref_runtime_forward(param_name, arg, saw) {
+                    } else if !self.expr_asref_runtime_forward(param_name, arg, saw, func) {
                         return false;
                     }
                 }
-                self.expr_asref_runtime_forward(param_name, object, saw)
+                self.expr_asref_runtime_forward(param_name, object, saw, func)
             }
             Expression::Call {
                 function,
@@ -807,38 +1247,37 @@ impl<'ast> Analyzer<'ast> {
                         let ok = match &**function {
                             Expression::FieldAccess { object, .. } => matches!(
                                 &**object,
-                                Expression::Identifier { name, .. }
-                                    if is_asref_module(name) || name == "conn"
+                                Expression::Identifier { name, .. } if receiver_ok(name)
                             ),
-                            Expression::Identifier { name, .. } => {
-                                is_asref_module(name) || name.contains("db::")
-                            }
+                            Expression::Identifier { name, .. } => receiver_ok(name),
                             _ => false,
                         };
                         if !ok {
                             return false;
                         }
-                    } else if !self.expr_asref_runtime_forward(param_name, arg, saw) {
+                    } else if !self.expr_asref_runtime_forward(param_name, arg, saw, func) {
                         return false;
                     }
                 }
-                self.expr_asref_runtime_forward(param_name, function, saw)
+                self.expr_asref_runtime_forward(param_name, function, saw, func)
             }
             Expression::Identifier { name, .. } if name == param_name => false,
             Expression::Binary { left, right, .. } => {
-                self.expr_asref_runtime_forward(param_name, left, saw)
-                    && self.expr_asref_runtime_forward(param_name, right, saw)
+                self.expr_asref_runtime_forward(param_name, left, saw, func)
+                    && self.expr_asref_runtime_forward(param_name, right, saw, func)
             }
             Expression::Unary { operand, .. }
-            | Expression::FieldAccess { object: operand, .. }
+            | Expression::FieldAccess {
+                object: operand, ..
+            }
             | Expression::TryOp { expr: operand, .. }
             | Expression::Await { expr: operand, .. }
             | Expression::Cast { expr: operand, .. } => {
-                self.expr_asref_runtime_forward(param_name, operand, saw)
+                self.expr_asref_runtime_forward(param_name, operand, saw, func)
             }
             Expression::Block { statements, .. } => statements
                 .iter()
-                .all(|s| self.statement_asref_runtime_forward(param_name, s, saw)),
+                .all(|s| self.statement_asref_runtime_forward(param_name, s, saw, func)),
             Expression::StructLiteral { fields, .. } => {
                 // Constructing owned values from the param is not an AsRef forward.
                 !fields
@@ -847,9 +1286,7 @@ impl<'ast> Analyzer<'ast> {
             }
             Expression::MacroInvocation { args, .. } => {
                 // `vec![tenant]` needs owned String — not an AsRef-only forward.
-                !args
-                    .iter()
-                    .any(|a| self.expr_mentions_param(param_name, a))
+                !args.iter().any(|a| self.expr_mentions_param(param_name, a))
             }
             _ => true,
         }
@@ -859,7 +1296,9 @@ impl<'ast> Analyzer<'ast> {
         match expr {
             Expression::Identifier { name, .. } => name == param_name,
             Expression::Unary { operand, .. }
-            | Expression::FieldAccess { object: operand, .. }
+            | Expression::FieldAccess {
+                object: operand, ..
+            }
             | Expression::TryOp { expr: operand, .. }
             | Expression::Await { expr: operand, .. }
             | Expression::Cast { expr: operand, .. } => {
@@ -869,7 +1308,11 @@ impl<'ast> Analyzer<'ast> {
                 self.expr_mentions_param(param_name, left)
                     || self.expr_mentions_param(param_name, right)
             }
-            Expression::Call { function, arguments, .. } => {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
                 self.expr_mentions_param(param_name, function)
                     || arguments
                         .iter()
@@ -883,9 +1326,9 @@ impl<'ast> Analyzer<'ast> {
                         .iter()
                         .any(|(_, a)| self.expr_mentions_param(param_name, a))
             }
-            Expression::MacroInvocation { args, .. } => args
-                .iter()
-                .any(|a| self.expr_mentions_param(param_name, a)),
+            Expression::MacroInvocation { args, .. } => {
+                args.iter().any(|a| self.expr_mentions_param(param_name, a))
+            }
             Expression::StructLiteral { fields, .. } => fields
                 .iter()
                 .any(|(_, e)| self.expr_mentions_param(param_name, e)),
@@ -909,9 +1352,8 @@ impl<'ast> Analyzer<'ast> {
             } => {
                 // Identity return (`return message`) or owned forward (`return error_json(message)`).
                 self.expr_is_param_or_ref_to_param(param_name, expr)
-                    || self.expr_forwards_param_as_owned_pass_through(
-                        param_name, expr, registry, func,
-                    )
+                    || self
+                        .expr_forwards_param_as_owned_pass_through(param_name, expr, registry, func)
             }
             Statement::Expression { expr, .. } => {
                 self.expr_forwards_param_as_owned_pass_through(param_name, expr, registry, func)
@@ -937,9 +1379,7 @@ impl<'ast> Analyzer<'ast> {
                 })
             }
             Statement::Match { arms, .. } => arms.iter().any(|arm| {
-                self.expr_forwards_param_as_owned_pass_through(
-                    param_name, arm.body, registry, func,
-                )
+                self.expr_forwards_param_as_owned_pass_through(param_name, arm.body, registry, func)
             }),
             _ => false,
         }
@@ -963,8 +1403,7 @@ impl<'ast> Analyzer<'ast> {
                     if !self.expr_is_param_or_ref_to_param(param_name, arg) {
                         continue;
                     }
-                    let method_key =
-                        self.qualified_method_registry_key(object, method, func);
+                    let method_key = self.qualified_method_registry_key(object, method, func);
                     let sig = registry
                         .lookup_method(&method_key)
                         .or_else(|| registry.get_signature(&method_key));
@@ -978,9 +1417,13 @@ impl<'ast> Analyzer<'ast> {
                         }
                     }
                 }
-                false
+                self.expr_forwards_param_as_owned_pass_through(param_name, object, registry, func) // `f(slug).len()`
             }
-            Expression::Call { function, arguments, .. } => arguments.iter().any(|(_, arg)| {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => arguments.iter().any(|(_, arg)| {
                 if !self.expr_is_param_or_ref_to_param(param_name, arg) {
                     return self.expr_forwards_param_as_owned_pass_through(
                         param_name, arg, registry, func,
@@ -993,7 +1436,7 @@ impl<'ast> Analyzer<'ast> {
                     if matches!(name.as_str(), "println" | "print" | "eprintln" | "eprint") {
                         return false;
                     }
-                    if let Some(sig) = registry.get_signature(name) {
+                    if let Some(sig) = self.imported_free_function(registry, name).or_else(|| registry.get_signature(name)) {
                         let pidx = arguments
                             .iter()
                             .position(|(_, a)| self.expr_is_param_or_ref_to_param(param_name, a))
@@ -1020,10 +1463,14 @@ impl<'ast> Analyzer<'ast> {
             }
             Expression::Binary { left, right, .. } => {
                 self.expr_forwards_param_as_owned_pass_through(param_name, left, registry, func)
-                    || self.expr_forwards_param_as_owned_pass_through(param_name, right, registry, func)
+                    || self.expr_forwards_param_as_owned_pass_through(
+                        param_name, right, registry, func,
+                    )
             }
             Expression::Unary { operand, .. }
-            | Expression::FieldAccess { object: operand, .. }
+            | Expression::FieldAccess {
+                object: operand, ..
+            }
             | Expression::TryOp { expr: operand, .. }
             | Expression::Await { expr: operand, .. }
             | Expression::Cast { expr: operand, .. } => {
@@ -1119,7 +1566,11 @@ impl<'ast> Analyzer<'ast> {
         expr: &Expression,
     ) -> bool {
         match expr {
-            Expression::Call { function, arguments, .. } => {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
                 let is_strings = self.call_expr_is_string_runtime(function);
                 for (_, arg) in arguments {
                     if self.expr_is_param_or_ref_to_param(param_name, arg) && is_strings {
@@ -1137,14 +1588,20 @@ impl<'ast> Analyzer<'ast> {
                 arguments,
                 ..
             } => {
+                let reg = super::SignatureRegistry::stdlib();
                 if self.expr_is_param_or_ref_to_param(param_name, object)
-                    && self.method_name_is_string_runtime(method)
+                    && Self::method_is_string_runtime(method, Some("String"), reg)
                 {
                     return true;
                 }
                 for (_, arg) in arguments {
                     if self.expr_is_param_or_ref_to_param(param_name, arg)
-                        && self.method_name_is_string_runtime(method)
+                        && (crate::analyzer::stdlib_method_traits::method_is_string_search_qualified(
+                            method,
+                            Some("String"),
+                            reg,
+                        )
+                            || Self::method_is_string_runtime(method, Some("String"), reg))
                     {
                         return true;
                     }
@@ -1161,8 +1618,9 @@ impl<'ast> Analyzer<'ast> {
             Expression::Unary { operand, .. } => {
                 self.expr_uses_param_in_string_runtime_module(param_name, operand)
             }
-            Expression::Block { statements, .. } => self
-                .block_uses_param_in_string_runtime_module(param_name, statements),
+            Expression::Block { statements, .. } => {
+                self.block_uses_param_in_string_runtime_module(param_name, statements)
+            }
             _ => false,
         }
     }
@@ -1181,19 +1639,15 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    fn method_name_is_string_runtime(&self, method: &str) -> bool {
-        matches!(
+    fn method_is_string_runtime(
+        method: &str,
+        receiver_type: Option<&str>,
+        registry: &super::SignatureRegistry,
+    ) -> bool {
+        crate::analyzer::stdlib_method_traits::method_is_string_runtime_qualified(
             method,
-            "starts_with"
-                | "ends_with"
-                | "contains"
-                | "substring"
-                | "len"
-                | "trim"
-                | "to_lowercase"
-                | "to_uppercase"
-                | "split"
-                | "replace"
+            receiver_type,
+            registry,
         )
     }
 
@@ -1217,9 +1671,13 @@ impl<'ast> Analyzer<'ast> {
         sig: &super::FunctionSignature,
         arg_idx: usize,
         param_type: &Type,
-        method: &str,
+        _method: &str,
     ) -> bool {
-        if super::stdlib_method_traits::is_storage_method(method) {
+        // Owned formals are never `&String` — signature ownership is authoritative.
+        if matches!(
+            sig.param_ownership_for_arg(arg_idx),
+            Some(super::OwnershipMode::Owned)
+        ) {
             return false;
         }
         self.is_windjammer_string_param_type(param_type)
@@ -1272,7 +1730,7 @@ impl<'ast> Analyzer<'ast> {
         key_uses > 0 && other_uses == 0
     }
 
-    /// FMP/db route helpers: owned `String` keys for qualified `std::collections::HashMap` lookups.
+    /// dogfood route helpers: owned `String` keys for qualified `std::collections::HashMap` lookups.
     fn param_only_used_as_qualified_map_get_key(
         &self,
         param_name: &str,
@@ -1281,7 +1739,13 @@ impl<'ast> Analyzer<'ast> {
     ) -> bool {
         let mut key_uses = 0usize;
         let mut other_uses = 0usize;
-        self.collect_qualified_map_get_key_uses(body, param_name, func, &mut key_uses, &mut other_uses);
+        self.collect_qualified_map_get_key_uses(
+            body,
+            param_name,
+            func,
+            &mut key_uses,
+            &mut other_uses,
+        );
         key_uses > 0 && other_uses == 0
     }
 
@@ -1314,15 +1778,21 @@ impl<'ast> Analyzer<'ast> {
                     expr, param_name, func, key_uses, other_uses,
                 );
             }
-            Statement::Let { value, else_block, .. } => {
+            Statement::Let {
+                value, else_block, ..
+            } => {
                 self.expression_collect_qualified_map_get_key_uses(
                     value, param_name, func, key_uses, other_uses,
                 );
                 if let Some(b) = else_block {
-                    self.collect_qualified_map_get_key_uses(b, param_name, func, key_uses, other_uses);
+                    self.collect_qualified_map_get_key_uses(
+                        b, param_name, func, key_uses, other_uses,
+                    );
                 }
             }
-            Statement::Return { value: Some(expr), .. } => {
+            Statement::Return {
+                value: Some(expr), ..
+            } => {
                 self.expression_collect_qualified_map_get_key_uses(
                     expr, param_name, func, key_uses, other_uses,
                 );
@@ -1336,9 +1806,13 @@ impl<'ast> Analyzer<'ast> {
                 self.expression_collect_qualified_map_get_key_uses(
                     condition, param_name, func, key_uses, other_uses,
                 );
-                self.collect_qualified_map_get_key_uses(then_block, param_name, func, key_uses, other_uses);
+                self.collect_qualified_map_get_key_uses(
+                    then_block, param_name, func, key_uses, other_uses,
+                );
                 if let Some(b) = else_block {
-                    self.collect_qualified_map_get_key_uses(b, param_name, func, key_uses, other_uses);
+                    self.collect_qualified_map_get_key_uses(
+                        b, param_name, func, key_uses, other_uses,
+                    );
                 }
             }
             Statement::Match { value, arms, .. } => {
@@ -1347,21 +1821,27 @@ impl<'ast> Analyzer<'ast> {
                 );
                 for arm in arms {
                     self.expression_collect_qualified_map_get_key_uses(
-                        &arm.body, param_name, func, key_uses, other_uses,
+                        arm.body, param_name, func, key_uses, other_uses,
                     );
                 }
             }
-            Statement::While { body, condition, .. } => {
+            Statement::While {
+                body, condition, ..
+            } => {
                 self.expression_collect_qualified_map_get_key_uses(
                     condition, param_name, func, key_uses, other_uses,
                 );
-                self.collect_qualified_map_get_key_uses(body, param_name, func, key_uses, other_uses);
+                self.collect_qualified_map_get_key_uses(
+                    body, param_name, func, key_uses, other_uses,
+                );
             }
             Statement::For { body, iterable, .. } => {
                 self.expression_collect_qualified_map_get_key_uses(
                     iterable, param_name, func, key_uses, other_uses,
                 );
-                self.collect_qualified_map_get_key_uses(body, param_name, func, key_uses, other_uses);
+                self.collect_qualified_map_get_key_uses(
+                    body, param_name, func, key_uses, other_uses,
+                );
             }
             _ => {}
         }
@@ -1375,15 +1855,24 @@ impl<'ast> Analyzer<'ast> {
         key_uses: &mut usize,
         other_uses: &mut usize,
     ) {
-        if let Some((object, _method, arguments)) =
+        if let Some((object, method, arguments)) =
             super::stdlib_method_traits::decompose_collection_key_lookup(expr)
         {
-            let qualified_receiver = self
-                .receiver_param_type_from_expr(object, func)
-                .is_some_and(super::stdlib_method_traits::is_qualified_map_type);
+            let receiver_ty = self.receiver_param_type_from_expr(object, func);
+            let qualified_receiver =
+                receiver_ty.is_some_and(super::stdlib_method_traits::is_qualified_collection_type);
+            let receiver_base =
+                receiver_ty.and_then(crate::type_classification::type_to_registry_base);
             for (i, (_, arg)) in arguments.iter().enumerate() {
-                if self.expr_is_identifier(*arg, param_name) {
-                    if i == 0 && qualified_receiver {
+                if self.expr_is_identifier(arg, param_name) {
+                    if qualified_receiver
+                        && super::stdlib_method_traits::is_collection_key_arg_on_receiver(
+                            method,
+                            i,
+                            receiver_base.as_deref(),
+                            super::SignatureRegistry::stdlib(),
+                        )
+                    {
                         *key_uses += 1;
                     } else {
                         *other_uses += 1;
@@ -1394,7 +1883,9 @@ impl<'ast> Analyzer<'ast> {
                 object, param_name, func, key_uses, other_uses,
             );
             for (_, arg) in arguments {
-                self.expression_collect_qualified_map_get_key_uses(*arg, param_name, func, key_uses, other_uses);
+                self.expression_collect_qualified_map_get_key_uses(
+                    arg, param_name, func, key_uses, other_uses,
+                );
             }
             return;
         }
@@ -1407,12 +1898,19 @@ impl<'ast> Analyzer<'ast> {
             } => {
                 let qualified_receiver = self
                     .receiver_param_type_from_expr(object, func)
-                    .is_some_and(super::stdlib_method_traits::is_qualified_map_type);
+                    .is_some_and(super::stdlib_method_traits::is_qualified_collection_type);
                 for (i, (_, arg)) in arguments.iter().enumerate() {
-                    if self.expr_is_identifier(*arg, param_name) {
-                        if super::stdlib_method_traits::is_map_key_method(method)
-                            && i == 0
-                            && qualified_receiver
+                    if self.expr_is_identifier(arg, param_name) {
+                        let receiver = self
+                            .receiver_param_type_from_expr(object, func)
+                            .and_then(crate::type_classification::type_to_registry_base);
+                        if qualified_receiver
+                            && super::stdlib_method_traits::is_collection_key_arg_on_receiver(
+                                method,
+                                i,
+                                receiver.as_deref(),
+                                super::SignatureRegistry::stdlib(),
+                            )
                         {
                             *key_uses += 1;
                         } else {
@@ -1424,15 +1922,23 @@ impl<'ast> Analyzer<'ast> {
                     object, param_name, func, key_uses, other_uses,
                 );
                 for (_, arg) in arguments {
-                    self.expression_collect_qualified_map_get_key_uses(*arg, param_name, func, key_uses, other_uses);
+                    self.expression_collect_qualified_map_get_key_uses(
+                        arg, param_name, func, key_uses, other_uses,
+                    );
                 }
             }
-            Expression::Call { function, arguments, .. } => {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
                 self.expression_collect_qualified_map_get_key_uses(
                     function, param_name, func, key_uses, other_uses,
                 );
                 for (_, arg) in arguments {
-                    self.expression_collect_qualified_map_get_key_uses(*arg, param_name, func, key_uses, other_uses);
+                    self.expression_collect_qualified_map_get_key_uses(
+                        arg, param_name, func, key_uses, other_uses,
+                    );
                 }
             }
             Expression::Binary { left, right, .. } => {
@@ -1462,19 +1968,24 @@ impl<'ast> Analyzer<'ast> {
                 );
             }
             Expression::Block { statements, .. } => {
-                self.collect_qualified_map_get_key_uses(statements, param_name, func, key_uses, other_uses);
+                self.collect_qualified_map_get_key_uses(
+                    statements, param_name, func, key_uses, other_uses,
+                );
             }
             _ => {}
         }
     }
 
-    fn receiver_param_type_from_expr<'a>(
+    pub(crate) fn receiver_param_type_from_expr<'a>(
         &self,
         object: &'a Expression,
         func: &'a FunctionDecl,
     ) -> Option<&'a Type> {
         if let Expression::Identifier { name, .. } = object {
-            func.parameters.iter().find(|p| p.name == *name).map(|p| &p.type_)
+            func.parameters
+                .iter()
+                .find(|p| p.name == *name)
+                .map(|p| &p.type_)
         } else {
             None
         }
@@ -1489,9 +2000,7 @@ impl<'ast> Analyzer<'ast> {
         other_uses: &mut usize,
     ) {
         for stmt in body {
-            self.statement_collect_map_get_key_uses(
-                stmt, param_name, func, key_uses, other_uses,
-            );
+            self.statement_collect_map_get_key_uses(stmt, param_name, func, key_uses, other_uses);
         }
     }
 
@@ -1509,7 +2018,9 @@ impl<'ast> Analyzer<'ast> {
                     expr, param_name, func, key_uses, other_uses,
                 );
             }
-            Statement::Let { value, else_block, .. } => {
+            Statement::Let {
+                value, else_block, ..
+            } => {
                 self.expression_collect_map_get_key_uses(
                     value, param_name, func, key_uses, other_uses,
                 );
@@ -1517,7 +2028,9 @@ impl<'ast> Analyzer<'ast> {
                     self.collect_map_get_key_uses(b, param_name, func, key_uses, other_uses);
                 }
             }
-            Statement::Return { value: Some(expr), .. } => {
+            Statement::Return {
+                value: Some(expr), ..
+            } => {
                 self.expression_collect_map_get_key_uses(
                     expr, param_name, func, key_uses, other_uses,
                 );
@@ -1542,11 +2055,13 @@ impl<'ast> Analyzer<'ast> {
                 );
                 for arm in arms {
                     self.expression_collect_map_get_key_uses(
-                        &arm.body, param_name, func, key_uses, other_uses,
+                        arm.body, param_name, func, key_uses, other_uses,
                     );
                 }
             }
-            Statement::While { body, condition, .. } => {
+            Statement::While {
+                body, condition, ..
+            } => {
                 self.expression_collect_map_get_key_uses(
                     condition, param_name, func, key_uses, other_uses,
                 );
@@ -1570,15 +2085,18 @@ impl<'ast> Analyzer<'ast> {
         key_uses: &mut usize,
         other_uses: &mut usize,
     ) {
-        if let Some((object, _method, arguments)) =
+        if let Some((object, method, arguments)) =
             super::stdlib_method_traits::decompose_collection_key_lookup(expr)
         {
             for (i, (_, arg)) in arguments.iter().enumerate() {
-                if self.expr_is_identifier(*arg, param_name) {
+                if self.expr_is_identifier(arg, param_name) {
                     let receiver = self.receiver_type_name_from_expr(object, func);
-                    if i == 0
-                        && super::stdlib_method_traits::is_map_receiver(receiver.as_deref())
-                    {
+                    if super::stdlib_method_traits::is_collection_key_arg_on_receiver(
+                        method,
+                        i,
+                        receiver.as_deref(),
+                        super::SignatureRegistry::stdlib(),
+                    ) {
                         *key_uses += 1;
                     } else {
                         *other_uses += 1;
@@ -1589,7 +2107,9 @@ impl<'ast> Analyzer<'ast> {
                 object, param_name, func, key_uses, other_uses,
             );
             for (_, arg) in arguments {
-                self.expression_collect_map_get_key_uses(*arg, param_name, func, key_uses, other_uses);
+                self.expression_collect_map_get_key_uses(
+                    arg, param_name, func, key_uses, other_uses,
+                );
             }
             return;
         }
@@ -1601,12 +2121,14 @@ impl<'ast> Analyzer<'ast> {
                 ..
             } => {
                 for (i, (_, arg)) in arguments.iter().enumerate() {
-                    if self.expr_is_identifier(*arg, param_name) {
+                    if self.expr_is_identifier(arg, param_name) {
                         let receiver = self.receiver_type_name_from_expr(object, func);
-                        if super::stdlib_method_traits::is_map_key_method(method)
-                            && i == 0
-                            && super::stdlib_method_traits::is_map_receiver(receiver.as_deref())
-                        {
+                        if super::stdlib_method_traits::is_collection_key_arg_on_receiver(
+                            method,
+                            i,
+                            receiver.as_deref(),
+                            super::SignatureRegistry::stdlib(),
+                        ) {
                             *key_uses += 1;
                         } else {
                             *other_uses += 1;
@@ -1622,7 +2144,11 @@ impl<'ast> Analyzer<'ast> {
                     );
                 }
             }
-            Expression::Call { function, arguments, .. } => {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
                 self.expression_collect_map_get_key_uses(
                     function, param_name, func, key_uses, other_uses,
                 );
@@ -1665,28 +2191,11 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    fn receiver_type_name_from_expr(
+    pub(crate) fn receiver_type_name_from_expr(
         &self,
         object: &Expression,
         func: &FunctionDecl,
     ) -> Option<String> {
-        if let Expression::Identifier { name, .. } = object {
-            func.parameters.iter().find(|p| p.name == *name).and_then(|p| {
-                match &p.type_ {
-                    Type::Custom(n) => Some(n.clone()),
-                    Type::Parameterized(base, _) => Some(base.clone()),
-                    Type::Reference(inner) | Type::MutableReference(inner) => {
-                        match inner.as_ref() {
-                            Type::Custom(n) => Some(n.clone()),
-                            Type::Parameterized(base, _) => Some(base.clone()),
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                }
-            })
-        } else {
-            None
-        }
+        self.infer_receiver_type_base(object, func)
     }
 }

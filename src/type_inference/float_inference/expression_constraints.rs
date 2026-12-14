@@ -11,7 +11,7 @@ impl FloatInference {
                 let var_type = self
                     .var_types
                     .get(name)
-                    .or_else(|| self.const_types.get(name));
+                    .or_else(|| self.const_types.get(&self.current_file_name, name));
                 if let Some(var_type) = var_type {
                     if let Some(float_ty) = self.extract_float_type(var_type) {
                         let id = self.get_expr_id(expr);
@@ -172,8 +172,8 @@ impl FloatInference {
             Expression::Cast {
                 expr: inner, type_, ..
             } => {
-                // Cast expression provides explicit type constraint
-                self.collect_expression_constraints(inner, return_type);
+                // The cast target constrains the cast result only; the operand is typed on its own (no context flows in).
+                self.collect_expression_constraints(inner, None);
 
                 if let Some(float_ty) = self.extract_float_type(type_) {
                     let cast_id = self.get_expr_id(expr);
@@ -198,7 +198,7 @@ impl FloatInference {
                         }
                         FloatType::Unknown => return,
                     };
-                    self.constraints.push(constraint);
+                    if Self::is_float_literal(inner) { self.constraints.push(constraint); }
                 }
             }
             Expression::Block { statements, .. } => {
@@ -381,10 +381,30 @@ impl FloatInference {
                     }
                 }
             }
+            // A collection literal shares one float class with its elements: a constraint on the
+            // collection (`takes(vec![0.5])` with `v: Vec<f32>`) reaches every literal inside it.
+            Expression::Array { elements, .. } => {
+                let array_id = self.get_expr_id(expr);
+                for el in elements {
+                    self.collect_expression_constraints(el, return_type);
+                    let el_id = self.get_expr_id(el);
+                    self.constraints.push(Constraint::MustMatch(array_id, el_id, "array element shares the collection's float class".to_string()));
+                }
+            }
+            Expression::MacroInvocation { name, args, is_repeat, .. } if name == "vec" => {
+                let vec_id = self.get_expr_id(expr);
+                for (i, arg) in args.iter().enumerate() {
+                    self.collect_expression_constraints(arg, return_type);
+                    if !*is_repeat || i == 0 {
+                        let el_id = self.get_expr_id(arg);
+                        self.constraints.push(Constraint::MustMatch(vec_id, el_id, "vec! element shares the collection's float class".to_string()));
+                    }
+                }
+            }
             Expression::MacroInvocation { name, args, .. } => {
                 // TDD FIX: assert_eq!/assert_ne! - both args must have same type
                 // assert_eq!(transform.x, 15.0) → 15.0 should infer f32 from transform.x
-                if (name == "assert_eq" || name == "assert_ne") && args.len() >= 2 {
+                if crate::intrinsics::Intrinsic::is_equality_assertion(name) && args.len() >= 2 {
                     // Recurse into args first (FieldAccess adds MustBeF32 for transform.x)
                     for arg in args {
                         self.collect_expression_constraints(arg, return_type);

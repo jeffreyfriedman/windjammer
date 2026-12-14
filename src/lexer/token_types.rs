@@ -55,6 +55,7 @@ pub enum Token {
     // Literals
     IntLiteral(i64),                 // No suffix: 42
     IntLiteralSuffixed(i64, String), // With suffix: 42u32, 0usize
+    IntLiteralWide(u128),            // Above u64::MAX: its type (u128/i128) comes from context
     FloatLiteral(f64),
     StringLiteral(String),
     InterpolatedString(Vec<StringPart>), // For strings with ${expr}
@@ -123,9 +124,11 @@ pub enum Token {
     ColonColon, // :: (for turbofish and paths)
     Semicolon,
     Question,
+    QuestionQuestion, // ?? (option default, ADR-0018: `x ?? d`)
     Ampersand,  // &
     Pipe,       // |
     PipeOp,     // |> (pipe operator)
+    PipeTry,    // |>? (short-circuiting pipe: `x |>? f` is `f(x?)`)
     Underscore, // _
     Bang,       // ! (for macro invocations)
 
@@ -135,6 +138,11 @@ pub enum Token {
 
     // Documentation
     DocComment(String), // /// doc comment content
+
+    /// Lexical error (unexpected character, malformed literal). The lexer never panics: it emits
+    /// this token (carrying the diagnostic text) and keeps going; the parser reports every one
+    /// with line and column before parsing (`Parser::lexical_errors`).
+    Invalid(String),
 }
 
 impl fmt::Display for Token {
@@ -143,7 +151,9 @@ impl fmt::Display for Token {
             Token::Ident(s) => write!(f, "Ident({})", s),
             Token::IntLiteral(n) => write!(f, "Int({})", n),
             Token::IntLiteralSuffixed(n, ref s) => write!(f, "Int({}{})", n, s),
+            Token::IntLiteralWide(n) => write!(f, "Int({})", n),
             Token::StringLiteral(s) => write!(f, "String(\"{}\")", s),
+            Token::Invalid(m) => write!(f, "invalid token ({})", m),
             _ => write!(f, "{:?}", self),
         }
     }
@@ -158,6 +168,7 @@ impl std::hash::Hash for Token {
         std::mem::discriminant(self).hash(state);
         match self {
             Token::IntLiteral(n) => n.hash(state),
+            Token::IntLiteralWide(n) => n.hash(state),
             Token::IntLiteralSuffixed(n, ref s) => {
                 n.hash(state);
                 s.hash(state);
@@ -170,6 +181,7 @@ impl std::hash::Hash for Token {
             Token::BoolLiteral(b) => b.hash(state),
             Token::Ident(s) => s.hash(state),
             Token::DocComment(s) => s.hash(state),
+            Token::Invalid(s) => s.hash(state),
             Token::Decorator(s) => s.hash(state),
             _ => {} // Keywords and operators have no data
         }
@@ -180,6 +192,24 @@ impl std::hash::Hash for Token {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TokenWithLocation {
     pub token: Token,
+    /// 1-based line of the first character of the token.
     pub line: usize,
+    /// 1-based column (in chars) of the first character of the token.
     pub column: usize,
+    /// The true source position of the token start. Equals `line`/`column` for lexer output; the
+    /// parser rebases `line`/`column` of string-interpolation bodies onto synthetic identity keys
+    /// (numeric inference), so diagnostics and spans read these two fields instead.
+    pub src_line: usize,
+    pub src_column: usize,
+    /// 0-based byte offset of the token start.
+    pub byte_start: usize,
+    /// 0-based byte offset one past the token end (half-open).
+    pub byte_end: usize,
+    /// 1-based line of the position one past the last character (exclusive end).
+    pub end_line: usize,
+    /// 1-based column of the position one past the last character (exclusive end).
+    pub end_column: usize,
+    /// For `InterpolatedString`: where each `${expr}` body starts, as `(line, column, byte)` in
+    /// the original text (one entry per `StringPart::Expression`, in order). Empty otherwise.
+    pub interpolation_starts: Vec<(usize, usize, usize)>,
 }

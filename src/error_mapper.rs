@@ -103,6 +103,11 @@ pub struct WindjammerDiagnostic {
     pub help: Vec<String>,
     /// Notes
     pub notes: Vec<String>,
+    /// A mechanical fix for the expression `primary_text` (see `diagnostics::hints`).
+    pub fix: Option<crate::diagnostics::hints::FixHint>,
+    /// The Rust source text rustc highlighted for the primary span (one line), used to locate the
+    /// same expression in the `.wj` source.
+    pub primary_text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,18 +231,15 @@ impl ErrorMapper {
             }
         }
 
-        // Add "did you mean?" for field typos when we have "no field X" and notes list fields
-        if message.contains("No field `") && !notes.is_empty() {
-            if let Some(field_name) = self.extract_between(&message, "No field `", "`") {
-                for note in &notes {
-                    if note.contains("has fields") {
-                        let fields = Self::parse_struct_fields_from_note(note);
-                        if let Some(suggestion) = Self::fuzzy_match_field(&field_name, &fields) {
-                            help.push(format!("did you mean `{}`?", suggestion));
-                            break;
-                        }
-                    }
-                }
+        // Add "did you mean?" for field typos when rustc says "no field X" and its note lists the fields
+        // (the note itself is kept below: it is the struct's field list, not Rust-specific advice).
+        let field_note = notes.iter().find(|n| n.contains("has fields")).cloned();
+        if let (Some(note), Some(field_name)) =
+            (&field_note, self.extract_between(&rustc_diag.message.replace("no field", "No field"), "No field `", "`"))
+        {
+            let fields = Self::parse_struct_fields_from_note(note);
+            if let Some(suggestion) = Self::fuzzy_match_field(&field_name, &fields) {
+                help.push(format!("did you mean `{}`?", suggestion));
             }
         }
 
@@ -257,6 +259,37 @@ impl ErrorMapper {
             }
         }
 
+        // Errors are rewritten into Windjammer terms with a stable WJ code; anything the
+        // translator does not know becomes WJ0099 (an internal coverage gap), never raw rustc.
+        let mut fix = None;
+        let (message, wj_code, help) = if rustc_diag.level == "error" {
+            let tr = crate::diagnostics::rustc_text::translate(
+                rustc_diag.code.as_ref().map(|c| c.code.as_str()),
+                &rustc_diag.message,
+                primary_span.label.as_deref(),
+            );
+            // rustc's own help/notes are phrased in Rust terms; only the translated help is kept.
+            let did_you_mean: Vec<String> = help.iter().filter(|h| h.starts_with("did you mean")).cloned().collect();
+            let mut help: Vec<String> = did_you_mean;
+            notes.retain(|n| n.contains("has fields"));
+            if tr.code == "WJ0099" {
+                notes.push(format!(
+                    "untranslated rustc code: {}",
+                    rustc_diag.code.as_ref().map_or("none", |c| c.code.as_str())
+                ));
+            }
+            if let Some(h) = tr.help {
+                help.insert(0, h);
+            }
+            if tr.code == "WJ0003" && tr.message.contains("`int`") && tr.message.contains("`float`") {
+                help.push("convert with `x as int` / `x as float`".to_string());
+            }
+            fix = tr.fix;
+            (tr.message, Some(tr.code.to_string()), help)
+        } else {
+            (message, wj_code, help)
+        };
+
         Some(WindjammerDiagnostic {
             message,
             level: match rustc_diag.level.as_str() {
@@ -271,6 +304,17 @@ impl ErrorMapper {
             code: wj_code.or_else(|| rustc_diag.code.as_ref().map(|c| c.code.clone())),
             help,
             notes,
+            fix,
+            primary_text: primary_span
+                .text
+                .as_ref()
+                .filter(|t| t.len() == 1)
+                .and_then(|t| {
+                    let line = t.first()?;
+                    let chars: Vec<char> = line.text.chars().collect();
+                    let (s, e) = (line.highlight_start.checked_sub(1)?, line.highlight_end.checked_sub(1)?);
+                    (s < e && e <= chars.len()).then(|| chars[s..e].iter().collect())
+                }),
         })
     }
 
@@ -538,7 +582,7 @@ impl WindjammerDiagnostic {
     /// Check if this error is automatically fixable
     pub fn is_fixable(&self) -> bool {
         if let Some(code) = &self.code {
-            matches!(code.as_str(), "E0384" | "E0308" | "E0425" | "E0596")
+            matches!(code.as_str(), "WJ0004" | "WJ0003" | "WJ0001" | "WJ0008")
         } else {
             false
         }
@@ -553,7 +597,7 @@ impl WindjammerDiagnostic {
         }
 
         match self.code.as_ref()?.as_str() {
-            "E0384" | "E0596" => {
+            "WJ0004" | "WJ0008" => {
                 // Immutability error - suggest adding mut
                 extract_variable_from_message(&self.message).map(|var_name| FixType::AddMut {
                     file: self.location.file.clone(),
@@ -561,7 +605,7 @@ impl WindjammerDiagnostic {
                     variable_name: var_name,
                 })
             }
-            "E0308" => {
+            "WJ0003" => {
                 // Type mismatch - suggest conversion
                 if self.message.contains("expected int") && self.message.contains("found string") {
                     Some(FixType::AddParse {
@@ -810,6 +854,16 @@ fn extract_variable_from_message(msg: &str) -> Option<String> {
     None
 }
 
+/// A parser warning that is a coded syntax diagnostic with a fix (`WJ0011`, `mut self`), rendered as `wj check` reports it
+/// (excerpt, span, help); `None` for any other warning or when the file cannot be read.
+pub fn render_syntax_warning(file: &str, message: &str, line: usize, column: usize) -> Option<String> {
+    let rest = message.strip_prefix("WJ0011: ")?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let ix = crate::diagnostics::SourceIndex::new(file.to_string(), &text);
+    let d = crate::diagnostics::convert::mut_self_diagnostic(&ix, rest, line, column);
+    Some(crate::diagnostics::render::render(&d, &|f| std::fs::read_to_string(f).ok()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -842,6 +896,8 @@ mod tests {
             code: Some("E0308".to_string()),
             help: vec!["Try using .parse()".to_string()],
             notes: vec![],
+            fix: None,
+            primary_text: None,
         };
 
         let formatted = diag.format();
@@ -936,6 +992,8 @@ mod tests {
             code: None,
             help: vec![],
             notes: vec![],
+            fix: None,
+            primary_text: None,
         };
 
         let help = diag.get_contextual_help();
@@ -957,6 +1015,8 @@ mod tests {
             code: None,
             help: vec![],
             notes: vec![],
+            fix: None,
+            primary_text: None,
         };
 
         let help = diag.get_contextual_help();

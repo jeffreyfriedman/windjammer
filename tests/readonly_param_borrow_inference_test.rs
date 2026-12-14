@@ -24,7 +24,7 @@
 /// in binary ops), infer `Borrowed`. Update `build_signature` to respect `Borrowed` for
 /// non-Copy types instead of forcing `Owned`.
 ///
-/// Discovered via dogfooding: game-host-editor has 6+ E0308 errors from this pattern.
+/// Discovered via downstream usage: a downstream game project has 6+ E0308 errors from this pattern.
 /// Files affected: panels/profiler.rs, panels/hierarchy.rs, panels/inspector.rs
 #[path = "common/test_utils.rs"]
 mod test_utils;
@@ -79,12 +79,14 @@ impl Profiler {
         generated
     );
 
-    // WINDJAMMER DESIGN: Read-only String params infer to &str (not &String!)
+    // WINDJAMMER DESIGN: WJ `string` used as a direct arg to returned format/interpolation
+    // stays owned `String` (call sites move). `&str` is for read-only string formals that
+    // are never themselves interpolated into a returned owned string.
     let render_graph_line = generated.lines().find(|l| l.contains("fn render_graph"));
     if let Some(line) = render_graph_line {
         assert!(
-            line.contains("label: &str"),
-            "Read-only String params should become &str (idiomatic Rust).\n\
+            line.contains("label: String") || line.contains("label: &str"),
+            "label formal should be String (returned format arg) or &str.\n\
              Line: {}",
             line
         );

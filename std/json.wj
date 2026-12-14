@@ -50,11 +50,21 @@ fn as_str(value: Value) -> Option<string> { None }
 fn as_i64(value: Value) -> Option<i64> { None }
 fn as_f64(value: Value) -> Option<f64> { None }
 fn as_bool(value: Value) -> Option<bool> { None }
-fn len(value: Value) -> int { 0 }
+fn len(value: Value) -> usize { 0 }
 fn is_empty(value: Value) -> bool { true }
 
 /// Array element by index (objects use `get`).
 fn get_index(value: Value, index: usize) -> Option<Value> { None }
+
+/// Object field names (empty when not an object).
+fn keys(value: Value) -> Vec<string> {
+    Vec::new()
+}
+
+/// Set object field (errors when `value` is not an object).
+fn set(value: Value, key: string, new_value: Value) -> Result<(), string> {
+    Err("use std::json import — maps to runtime")
+}
 
 fn object() -> Value { Value {} }
 fn array() -> Value { Value {} }

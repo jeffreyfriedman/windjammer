@@ -23,49 +23,41 @@ impl<'ast> Analyzer<'ast> {
     }
 
     /// Language-level payload stores: `Some`/`Ok`/`Err` and PascalCase enum variant constructors.
-    fn is_language_level_call_payload_store(function: &Expression) -> bool {
+    pub(crate) fn is_language_level_call_payload_store(function: &Expression) -> bool {
         match function {
             Expression::Identifier { name, .. } => {
-                matches!(name.as_str(), "Some" | "Ok" | "Err")
-                    || Self::looks_like_enum_variant_constructor(name)
+                crate::type_classification::is_language_level_payload_call_name(name)
             }
-            Expression::FieldAccess { field, .. } => {
-                matches!(field.as_str(), "Some" | "Ok" | "Err")
-                    || field
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_uppercase())
+            Expression::FieldAccess { object, field, .. } => {
+                crate::type_classification::is_language_level_payload_method(field)
+                    || Self::is_ownership_wrapper_constructor(object, field)
             }
             _ => false,
         }
     }
 
+    /// `Mutex::new(x)`, `Arc::new(x)`, `Box::new(x)` ...: the std wrappers own their payload, so the
+    /// argument is moved in (OWN-STORED), exactly like a struct field or a `Some(..)` payload.
+    fn is_ownership_wrapper_constructor(object: &Expression, field: &str) -> bool {
+        field == "new"
+            && matches!(object, Expression::Identifier { name, .. }
+                if matches!(name.as_str(), "Mutex" | "RwLock" | "Arc" | "Rc" | "RefCell" | "Cell" | "Box" | "OnceCell"))
+    }
+
     /// `Type::Variant(...)` lowers as MethodCall with a PascalCase method name.
-    fn is_language_level_method_payload_store(method: &str) -> bool {
-        matches!(method, "Some" | "Ok" | "Err")
-            || method
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_uppercase())
+    pub(crate) fn is_language_level_method_payload_store(method: &str) -> bool {
+        crate::type_classification::is_language_level_payload_method(method)
     }
 
     fn resolve_callee_signature<'a>(
         name: &str,
         arg_count: usize,
-        has_receiver: bool,
         registry: &'a SignatureRegistry,
     ) -> Option<&'a FunctionSignature> {
         registry
             .get_signature(name)
             .or_else(|| registry.lookup_method(name))
             .or_else(|| registry.find_signature_by_name_and_arg_count(name, arg_count))
-            .or_else(|| {
-                if has_receiver {
-                    registry.find_signature_ending_with(name)
-                } else {
-                    None
-                }
-            })
     }
 
     /// True when a return type denotes a composite that stores owned arguments (struct/enum).
@@ -73,8 +65,20 @@ impl<'ast> Analyzer<'ast> {
         match ret {
             Type::Custom(name) => !matches!(
                 name.as_str(),
-                "string" | "str" | "String" | "bool" | "i32" | "i64" | "u32" | "u64" | "f32"
-                    | "f64" | "usize" | "isize" | "char" | "()"
+                "string"
+                    | "str"
+                    | "String"
+                    | "bool"
+                    | "i32"
+                    | "i64"
+                    | "u32"
+                    | "u64"
+                    | "f32"
+                    | "f64"
+                    | "usize"
+                    | "isize"
+                    | "char"
+                    | "()"
             ),
             Type::Parameterized(base, _) => Self::return_type_stores_owned_payload_base(base),
             Type::Option(inner) | Type::Result(inner, _) => {
@@ -85,17 +89,16 @@ impl<'ast> Analyzer<'ast> {
     }
 
     fn return_type_stores_owned_payload_base(base: &str) -> bool {
-        !matches!(
-            base,
-            "Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "Option" | "Result"
-        )
+        !crate::type_classification::is_stdlib_wrapper_type_base(base)
     }
 
     fn same_payload_type(a: &Type, b: &Type) -> bool {
         match (a, b) {
             (Type::Custom(na), Type::Custom(nb)) => na == nb,
             (Type::String, Type::String) => true,
-            (Type::Int, Type::Int) | (Type::Int32, Type::Int32) | (Type::Float, Type::Float)
+            (Type::Int, Type::Int)
+            | (Type::Int32, Type::Int32)
+            | (Type::Float, Type::Float)
             | (Type::Bool, Type::Bool) => true,
             (Type::Vec(i_a), Type::Vec(i_b)) | (Type::Option(i_a), Type::Option(i_b)) => {
                 Self::same_payload_type(i_a, i_b)
@@ -112,10 +115,7 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    fn formal_stores_into_composite_return(
-        sig: &FunctionSignature,
-        arg_index: usize,
-    ) -> bool {
+    fn formal_stores_into_composite_return(sig: &FunctionSignature, arg_index: usize) -> bool {
         let Some(formal_ty) = sig.formal_param_type_for_arg(arg_index) else {
             return false;
         };
@@ -138,14 +138,73 @@ impl<'ast> Analyzer<'ast> {
         if Self::is_language_level_call_payload_store(function) {
             return true;
         }
+        // Bare free-function calls (`tick_node(tree)`) must not treat Owned formals +
+        // an unrelated composite/enum return (`-> Status`) as payload stores. That false
+        // positive pinned recursive read-only walks as Owned and forced `tree.clone()`
+        // Associated constructors (`ItemStack::new(item)`) still use the
+        // Owned + composite-return heuristic below; real free-fn stores are caught by
+        // body walks (struct-literal fields / enum payloads).
+        if matches!(function, Expression::Identifier { .. }) {
+            return false;
+        }
         let Some(name) = Self::extract_call_target_name(function) else {
             return false;
         };
-        let Some(sig) = Self::resolve_callee_signature(&name, arg_count, false, registry) else {
+        let Some(sig) = Self::resolve_callee_signature(&name, arg_count, registry) else {
             return false;
         };
-        matches!(sig.param_ownership_for_arg(arg_index), Some(OwnershipMode::Owned))
-            && Self::formal_stores_into_composite_return(sig, arg_index)
+        matches!(
+            sig.param_ownership_for_arg(arg_index),
+            Some(OwnershipMode::Owned)
+        ) && Self::formal_stores_into_composite_return(sig, arg_index)
+    }
+
+    /// Owned argument is stored into the callee's return composite.
+    fn signature_arg_stores_owned_payload(sig: &FunctionSignature, arg_index: usize) -> bool {
+        matches!(
+            sig.param_ownership_for_arg(arg_index),
+            Some(OwnershipMode::Owned)
+        ) && Self::formal_stores_into_composite_return(sig, arg_index)
+    }
+
+    /// `Vec`/`HashMap`/… `&mut self` methods that take owned values store into the receiver.
+    /// User methods like `Squad::send_message` must not match — only collection receivers.
+    fn signature_stores_into_collection_receiver(
+        sig: &FunctionSignature,
+        arg_index: usize,
+        receiver_type: Option<&str>,
+        qualified_key: Option<&str>,
+    ) -> bool {
+        if !matches!(
+            sig.param_ownership_for_arg(arg_index),
+            Some(OwnershipMode::Owned)
+        ) {
+            return false;
+        }
+        if !(sig.has_self_receiver
+            && matches!(
+                sig.param_ownership.first(),
+                Some(OwnershipMode::MutBorrowed)
+            ))
+        {
+            return false;
+        }
+        let type_name = receiver_type
+            .map(|ty| {
+                let base = ty.split('<').next().unwrap_or(ty);
+                base.rsplit("::").next().unwrap_or(base)
+            })
+            .or_else(|| {
+                qualified_key.and_then(|k| {
+                    k.rsplit_once("::")
+                        .map(|(ty, _)| ty.rsplit("::").next().unwrap_or(ty))
+                })
+            });
+        type_name.is_some_and(Self::is_collection_receiver_type)
+    }
+
+    fn is_collection_receiver_type(name: &str) -> bool {
+        crate::type_classification::is_collection_storage_receiver(name)
     }
 
     /// True when method-call argument `arg_index` is stored into an owned formal (signature-driven).
@@ -159,20 +218,25 @@ impl<'ast> Analyzer<'ast> {
         if Self::is_language_level_method_payload_store(method) {
             return true;
         }
-        // Require a receiver-qualified (or unambiguous) signature. Bare
-        // `lookup_method("remove")` can return `Vec::remove` while the call is
-        // `HashMap::remove`, falsely treating borrowed keys as owned stores.
-        let sig = Self::resolve_method_signature_for_storage(
-            method,
-            receiver_type,
-            arg_count,
-            registry,
-        );
-        let Some(sig) = sig else {
-            return false;
-        };
-        matches!(sig.param_ownership_for_arg(arg_index), Some(OwnershipMode::Owned))
-            && Self::formal_stores_into_composite_return(sig, arg_index)
+        if let Some(sig) =
+            Self::resolve_method_signature_for_storage(method, receiver_type, arg_count, registry)
+        {
+            let key = receiver_type.map(|ty| {
+                let base = ty.split('<').next().unwrap_or(ty);
+                let short = base.rsplit("::").next().unwrap_or(base);
+                format!("{short}::{method}")
+            });
+            return Self::signature_arg_stores_owned_payload(sig, arg_index)
+                || Self::signature_stores_into_collection_receiver(
+                    sig,
+                    arg_index,
+                    receiver_type,
+                    key.as_deref(),
+                );
+        }
+        // Multiple receivers share the method name: only accept when every
+        // candidate agrees the arg is an owned store into a collection / return.
+        Self::consensus_collection_owned_store(method, arg_count, arg_index, registry)
     }
 
     fn resolve_method_signature_for_storage<'a>(
@@ -182,26 +246,84 @@ impl<'ast> Analyzer<'ast> {
         registry: &'a SignatureRegistry,
     ) -> Option<&'a FunctionSignature> {
         if let Some(ty) = receiver_type {
-            let base = ty.split('<').next().unwrap_or(ty);
-            let short = base.rsplit("::").next().unwrap_or(base);
-            for candidate in [base, short] {
-                if let Some(sig) = registry.get_signature(&format!("{candidate}::{method}")) {
-                    return Some(sig);
-                }
+            if let Some(sig) = crate::analyzer::stdlib_method_traits::lookup_method_signature(
+                method,
+                Some(ty),
+                registry,
+            ) {
+                return Some(sig);
             }
         }
         let _ = arg_count;
-        // Never use first-homonym fallbacks (`lookup_method` /
-        // `find_signature_by_name_and_arg_count`) — `remove`/`contains`/`get`
-        // mean different ownership on Vec vs HashMap vs Option.
-        registry
-            .get_signature(method)
-            .or_else(|| registry.find_unique_signature_ending_with(method))
+        if !registry.has_collision(method) {
+            if let Some(sig) = registry.get_signature(method) {
+                return Some(sig);
+            }
+        }
+        registry.find_unique_signature_ending_with(method)
+    }
+
+    fn consensus_collection_owned_store(
+        method: &str,
+        arg_count: usize,
+        arg_index: usize,
+        registry: &SignatureRegistry,
+    ) -> bool {
+        let Some(keys) = registry.method_keys_for(method) else {
+            return false;
+        };
+        let mut any_collection_store = false;
+        let mut any_borrowed_arg = false;
+        let mut saw = false;
+        for key in keys {
+            let Some(sig) = registry.get_signature(key) else {
+                continue;
+            };
+            let sig_args = if sig.has_self_receiver {
+                sig.param_ownership.len().saturating_sub(1)
+            } else {
+                sig.param_ownership.len()
+            };
+            if arg_count > 0 && sig_args != arg_count {
+                continue;
+            }
+            saw = true;
+            if matches!(
+                sig.param_ownership_for_arg(arg_index),
+                Some(OwnershipMode::Borrowed)
+            ) {
+                any_borrowed_arg = true;
+            }
+            if Self::signature_arg_stores_owned_payload(sig, arg_index)
+                || Self::signature_stores_into_collection_receiver(
+                    sig,
+                    arg_index,
+                    None,
+                    Some(key.as_str()),
+                )
+            {
+                any_collection_store = true;
+            }
+        }
+        // Homonyms like Vec::push / String::push both store owned; reject only when
+        // some candidate treats the same slot as a borrowed lookup (e.g. remove).
+        saw && any_collection_store && !any_borrowed_arg
+    }
+
+    /// `self.registry.push(x)` inside an impl: the declared type of the `self` field chain (`Vec<string>` -> `Vec`), so
+    /// the call resolves by its receiver's type, never by the bare method name (a user `CallStack::push` homonym).
+    fn self_field_receiver_base(&self, object: &Expression) -> Option<String> {
+        let ctx = self.self_impl_context.as_ref()?;
+        let self_ty = Type::Custom(ctx.impl_type_base.clone());
+        let ty = self.resolve_field_chain_type_for_param("self", object, Some(&self_ty))?;
+        crate::analyzer::mutation_detection::type_base_for_registry_lookup(&ty)
     }
 
     fn receiver_type_name_for_storage(object: &Expression) -> Option<String> {
         match object {
-            Expression::Identifier { name, .. } if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) => {
+            Expression::Identifier { name, .. }
+                if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) =>
+            {
                 Some(name.clone())
             }
             Expression::FieldAccess { object, .. } => Self::receiver_type_name_for_storage(object),
@@ -249,7 +371,7 @@ impl<'ast> Analyzer<'ast> {
                 object,
                 ..
             } => {
-                let receiver_type = Self::receiver_type_name_for_storage(object);
+                let receiver_type = Self::receiver_type_name_for_storage(object).or_else(|| self.self_field_receiver_base(object));
                 arguments.iter().enumerate().any(|(i, (_label, arg))| {
                     let arg_in_payload = Self::method_call_argument_stores_owned_payload(
                         method,
@@ -299,83 +421,18 @@ impl<'ast> Analyzer<'ast> {
                     if self.expression_stores_identifier(name, expr, registry) {
                         return true;
                     }
-                    if let Expression::MethodCall {
-                        object,
-                        method,
-                        arguments,
-                        ..
-                    } = expr
-                    {
-                    let is_storage_method =
-                        super::super::stdlib_method_traits::is_storage_method(method);
-
-                    if is_storage_method {
-                        // Check for storage method calls on ANY object:
-                        // - self.field.push(param)
-                        // - self.field.push((param, other))  ← tuple wrapping
-                        // - self.field.push(Enum::Variant(param))  ← enum wrapping
-                        // - local_var.push(param)
-                        let is_on_field_or_var =
-                            matches!(&**object, Expression::FieldAccess { .. })
-                                || matches!(&**object, Expression::Identifier { .. });
-
-                        if is_on_field_or_var {
-                            for (_label, arg) in arguments {
-                                if self.expression_stores_identifier(name, arg, registry) {
-                                    return true;
-                                }
-                            }
-                        }
-
-                        // TDD FIX: Also check for method calls on LOCAL struct fields: local_var.field.push(param)
-                        // e.g., choice.conditions.push(condition) where choice is a local variable
-                        if let Expression::FieldAccess {
-                            object: field_obj, ..
-                        } = &**object
-                        {
-                            // Check if it's a local variable (not self)
-                            if matches!(&**field_obj, Expression::Identifier { name: id, .. } if id != "self")
-                            {
-                                for (_label, arg) in arguments {
-                                    if matches!(arg, Expression::Identifier { name: id, .. } if id == name)
-                                    {
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Also check for method calls on local variables: props.push(Property { name, ... })
-                    // The parameter might be used in a struct literal passed as an argument
-                    for (_label, arg) in arguments {
-                        if let Expression::StructLiteral { fields, .. } = arg {
-                            for (_field_name, field_expr) in fields {
-                                if self.expression_uses_identifier(name, field_expr) {
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-
-                    // Check for push/insert with a constructor call: vec.push(Node::new(param, ...))
-                    // The parameter is being stored if passed to a constructor that stores it
-                    if is_storage_method {
+                    // Struct literals in method args may bind the param by field without
+                    // going through a composite-return factory signature.
+                    if let Expression::MethodCall { arguments, .. } = expr {
                         for (_label, arg) in arguments {
-                            if let Expression::Call {
-                                arguments: call_args,
-                                ..
-                            } = arg
-                            {
-                                for (_call_label, call_arg) in call_args {
-                                    if matches!(call_arg, Expression::Identifier { name: id, .. } if id == name)
-                                    {
+                            if let Expression::StructLiteral { fields, .. } = arg {
+                                for (_field_name, field_expr) in fields {
+                                    if self.expression_uses_identifier(name, field_expr) {
                                         return true;
                                     }
                                 }
                             }
                         }
-                    }
                     }
                 }
                 Statement::Assignment {
@@ -387,8 +444,10 @@ impl<'ast> Analyzer<'ast> {
                         if self.expression_stores_identifier(name, value, registry) {
                             return true;
                         }
-                        if matches!(value, Expression::Identifier { name: id, .. } if id == name)
-                        {
+                        if matches!(value, Expression::Identifier { name: id, .. } if id == name) {
+                            return true;
+                        }
+                        if self.expression_moves_identifier_via_method_receiver(name, value) {
                             return true;
                         }
                     }
@@ -402,6 +461,9 @@ impl<'ast> Analyzer<'ast> {
                         return true;
                     }
                     if matches!(value, Expression::Identifier { name: id, .. } if id == name) {
+                        return true;
+                    }
+                    if self.expression_moves_identifier_via_method_receiver(name, value) {
                         return true;
                     }
                 }
@@ -480,6 +542,42 @@ impl<'ast> Analyzer<'ast> {
             return false;
         }
         true
+    }
+
+    /// String formals moved into a composite, returned, or consumed as string-concat LHS
+    /// must stay owned `String` (not demoted to `&str`).
+    pub(crate) fn string_param_consumed_owned(
+        &self,
+        name: &str,
+        statements: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+    ) -> bool {
+        self.is_stored(name, statements, registry)
+            || self.is_returned(name, statements)
+            || self.param_is_consumed_into_return(name, statements)
+            // `status + ""` / string `+` consumes the LHS as owned (codegen may lower to
+            // `format!`, which accepts `&str` — demotion must still be blocked).
+            || self.param_is_string_concat_lhs(name, statements)
+            || self.param_used_in_consuming_string_concat_expression(name, statements)
+            || self.param_appears_in_return_struct_literal_field(name, statements)
+    }
+
+    fn param_appears_in_return_struct_literal_field(
+        &self,
+        name: &str,
+        statements: &[&'ast Statement<'ast>],
+    ) -> bool {
+        statements.iter().any(|stmt| {
+            matches!(
+                stmt,
+                Statement::Return {
+                    value: Some(Expression::StructLiteral { fields, .. }),
+                    ..
+                } if fields.iter().any(|(_, field_expr)| {
+                    self.expression_uses_identifier(name, field_expr)
+                })
+            )
+        })
     }
 
     fn is_only_stored_via_bare_struct_literal_field(
@@ -568,7 +666,9 @@ impl<'ast> Analyzer<'ast> {
             Statement::Expression { expr, .. } => {
                 self.expression_stores_identifier(name, expr, registry)
             }
-            Statement::Let { value, .. } => self.expression_stores_identifier(name, value, registry),
+            Statement::Let { value, .. } => {
+                self.expression_stores_identifier(name, value, registry)
+            }
             Statement::Assignment { value, .. } => {
                 self.expression_stores_identifier(name, value, registry)
             }
@@ -606,7 +706,7 @@ impl<'ast> Analyzer<'ast> {
                 self.expr_has_enum_variant_consuming(name, value)
             }
             // `match Value::Text(label) { ... }` — variant construction in the scrutinee
-            // consumes the param (db-embedded `owned_string`).
+            // consumes the param (embedded-crate `owned_string`).
             Statement::Match { value, arms, .. } => {
                 if self.expr_has_enum_variant_consuming(name, value) {
                     return true;
@@ -653,10 +753,9 @@ impl<'ast> Analyzer<'ast> {
                     Expression::Identifier { name: fn_name, .. } => {
                         Self::looks_like_enum_variant_constructor(fn_name)
                     }
-                    Expression::FieldAccess { field, .. } => field
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_uppercase()),
+                    Expression::FieldAccess { field, .. } => {
+                        field.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                    }
                     _ => false,
                 };
 
@@ -727,15 +826,7 @@ impl<'ast> Analyzer<'ast> {
     /// (e.g., Option::Some, Color::Custom), while methods use snake_case
     /// (e.g., FpsCamera::collides_aabb, Vec3::new).
     pub(crate) fn looks_like_enum_variant_constructor(qualified_name: &str) -> bool {
-        if let Some(pos) = qualified_name.rfind("::") {
-            let after_colons = &qualified_name[pos + 2..];
-            after_colons
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_uppercase())
-        } else {
-            false
-        }
+        crate::type_classification::is_enum_variant_constructor_path(qualified_name)
     }
 
     pub(crate) fn struct_field_is_text_type(&self, struct_name: &str, field_name: &str) -> bool {
@@ -755,6 +846,21 @@ impl<'ast> Analyzer<'ast> {
         match expr {
             Expression::Identifier { .. } => true,
             Expression::FieldAccess { object, .. } => Self::is_rooted_field_access(object),
+            _ => false,
+        }
+    }
+
+    /// `self.field = param.into()` (and similar) moves/converts the param into stored state.
+    fn expression_moves_identifier_via_method_receiver(
+        &self,
+        name: &str,
+        expr: &Expression,
+    ) -> bool {
+        match expr {
+            Expression::MethodCall { method, object, .. } => {
+                method == "into"
+                    && matches!(&**object, Expression::Identifier { name: id, .. } if id == name)
+            }
             _ => false,
         }
     }
@@ -967,7 +1073,7 @@ impl FpsCamera {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let update = analyzed
             .iter()
             .find(|f| f.decl.name == "update")
@@ -1099,10 +1205,12 @@ impl Merchant {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, _registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let inv = analyzed
             .iter()
-            .find(|f| f.decl.name == "add_item" && f.decl.parent_type.as_deref() == Some("Inventory"))
+            .find(|f| {
+                f.decl.name == "add_item" && f.decl.parent_type.as_deref() == Some("Inventory")
+            })
             .expect("Inventory::add_item");
         let mode = inv
             .inferred_ownership
@@ -1136,11 +1244,8 @@ impl ItemStack {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
-        let new_fn = analyzed
-            .iter()
-            .find(|f| f.decl.name == "new")
-            .expect("new");
+        let (analyzed, _registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let new_fn = analyzed.iter().find(|f| f.decl.name == "new").expect("new");
         let mode = new_fn
             .inferred_ownership
             .get("item")
@@ -1181,7 +1286,7 @@ pub fn create_kill(enemy_type: string, count: i32) -> Objective {
         let (_, first_registry, _) = analyzer
             .analyze_program_with_global_signatures(&program, &Default::default())
             .expect("pass1");
-        let mut global = first_registry;
+        let global = first_registry;
         let copy: std::collections::HashSet<String> =
             analyzer.get_copy_structs().into_iter().collect();
         let mut analyzer2 = Analyzer::new_with_copy_structs(copy);
@@ -1399,6 +1504,115 @@ impl Inventory {
         assert!(
             analyzer.is_stored("item", add_item.decl.body.as_slice(), &registry),
             "index assign Some(ItemStack::new(item)) must store item"
+        );
+    }
+
+    #[test]
+    fn self_field_assignment_stores_string_param() {
+        let src = r#"
+pub struct Builder { pub value: string }
+impl Builder {
+    pub fn with_value(self, val: string) -> Builder {
+        self.value = val
+        return self
+    }
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let with_value = analyzed
+            .iter()
+            .find(|f| f.decl.name == "with_value")
+            .expect("with_value");
+        assert!(
+            analyzer.is_stored("val", with_value.decl.body.as_slice(), &registry),
+            "self.value = val must store val"
+        );
+        assert!(
+            analyzer.string_param_consumed_owned("val", with_value.decl.body.as_slice(), &registry),
+            "stored string param must be consumed-owned"
+        );
+        assert!(
+            !with_value.str_ref_optimizable_params.contains("val"),
+            "stored val must not be str_ref optimizable: {:?}",
+            with_value.str_ref_optimizable_params
+        );
+    }
+
+    #[test]
+    fn error_json_concat_formal_stays_owned_string() {
+        let src = r#"
+pub fn error_json(message: string) -> string {
+    "{\"error\":\"" + message + "\"}"
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let f = analyzed
+            .iter()
+            .find(|f| f.decl.name == "error_json")
+            .expect("error_json");
+        assert!(
+            analyzer.param_used_in_string_concat_expression("message", &f.decl.body),
+            "message must be detected in string concat"
+        );
+        assert!(
+            analyzer.string_param_consumed_owned("message", &f.decl.body, &registry),
+            "concat-consuming message must be consumed-owned"
+        );
+        assert!(
+            !f.str_ref_optimizable_params.contains("message"),
+            "error_json message must not demote to &str: {:?}",
+            f.str_ref_optimizable_params
+        );
+        assert_eq!(
+            f.inferred_ownership.get("message"),
+            Some(&OwnershipMode::Owned),
+            "error_json message ownership"
+        );
+    }
+
+    #[test]
+    fn parse_body_readonly_helper_demotes_json_to_borrow() {
+        let src = r#"
+use std::strings
+
+pub fn parse_body(json: string) -> string {
+    if strings.len(json) == 0 {
+        return ""
+    }
+    let s = "${json.trim()}"
+    s
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let parse_body = analyzed
+            .iter()
+            .find(|f| f.decl.name == "parse_body")
+            .expect("parse_body");
+        assert!(
+            parse_body.str_ref_optimizable_params.contains("json")
+                || matches!(
+                    parse_body.inferred_ownership.get("json"),
+                    Some(OwnershipMode::Borrowed)
+                ),
+            "readonly parse_body json must demote: optimizable={:?} ownership={:?} consumed_owned={} needs_string_ref={}",
+            parse_body.str_ref_optimizable_params,
+            parse_body.inferred_ownership.get("json"),
+            analyzer.string_param_consumed_owned(
+                "json",
+                parse_body.decl.body.as_slice(),
+                &registry
+            ),
+            analyzer.param_needs_string_ref(
+                "json",
+                parse_body.decl.body.as_slice(),
+                &registry
+            )
         );
     }
 }

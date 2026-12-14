@@ -26,35 +26,21 @@ pub fn hash_output(output: &str) -> u64 {
     hash_source(output)
 }
 
-/// Unique identity for this compiler build (version + binary hash).
-/// Used in stamps and `.wj.meta` fingerprints so rebuilds invalidate stale caches.
+/// Identity of this compiler build for stamps and `.wj.meta` fingerprints: [`crate::compiler_config::compiler_key`]
+/// (content of all build inputs, baked in at build time). A copy of the binary is the same compiler; a rebuild from
+/// different inputs is not.
 pub fn compiler_build_identity() -> String {
-    let mut hasher = DefaultHasher::new();
-    env!("CARGO_PKG_VERSION").hash(&mut hasher);
-    if let Ok(exe) = std::env::current_exe() {
-        if let Ok(meta) = std::fs::metadata(&exe) {
-            if let Ok(mtime) = meta.modified() {
-                mtime.hash(&mut hasher);
-            }
-            meta.len().hash(&mut hasher);
-        }
-        if let Ok(mut file) = std::fs::File::open(&exe) {
-            use std::io::Read;
-            let mut buf = [0u8; 65536];
-            loop {
-                match file.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => buf[..n].hash(&mut hasher),
-                    Err(_) => break,
-                }
-            }
-        }
-    }
-    format!("{}:{:016x}", env!("CARGO_PKG_VERSION"), hasher.finish())
+    crate::compiler_config::compiler_key().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
 /// Check whether `.wj-compiler-stamp` in `output` matches this compiler binary.
 pub fn is_compiler_stamp_fresh(output: &Path) -> bool {
+    is_compiler_stamp_fresh_for(output, lints_warn_only())
+}
+
+/// [`is_compiler_stamp_fresh`] for a build whose lint mode is stated by the caller (`wj run` builds dependencies
+/// with lint errors as warnings in a child process; the check runs in the parent).
+pub fn is_compiler_stamp_fresh_for(output: &Path, warn_build: bool) -> bool {
     const COMPILER_STAMP_FILE: &str = ".wj-compiler-stamp";
     let stamp_path = output.join(COMPILER_STAMP_FILE);
     let stamp_mtime = match std::fs::metadata(&stamp_path).and_then(|m| m.modified()) {
@@ -71,14 +57,35 @@ pub fn is_compiler_stamp_fresh(output: &Path) -> bool {
         }
     }
     match std::fs::read_to_string(&stamp_path) {
-        Ok(content) => content.trim() == compiler_build_identity(),
+        Ok(content) => stamp_admits(content.trim(), &compiler_build_identity(), warn_build),
         Err(_) => false,
     }
 }
 
+/// Marker the stamp carries when the output was generated with error-level lints downgraded to warnings
+/// (`wj run`'s dependency builds, `RUN_LINTS_WARN`).
+const LINTS_WARN_MARK: &str = " lints=warn";
+
+fn lints_warn_only() -> bool {
+    crate::compiler_config::env_flag(crate::linter::rust_leakage::RUN_LINTS_WARN)
+}
+
+/// Does a stamp's text admit the output for a build in the given lint mode? The lint mode is an input of the
+/// output: a strict build passed every lint, so it serves both modes; a warn build may hold lint errors and serves
+/// only warn builds.
+fn stamp_admits(stamp: &str, identity: &str, warn_build: bool) -> bool {
+    stamp == identity || (warn_build && stamp == format!("{identity}{LINTS_WARN_MARK}"))
+}
+
+/// Forget the stamp: the output is not a finished build (deferred lint errors), so the next build starts over.
+pub fn remove_compiler_stamp(output: &Path) {
+    let _ = std::fs::remove_file(output.join(".wj-compiler-stamp"));
+}
+
 pub fn write_compiler_stamp(output: &Path) -> std::io::Result<()> {
     let stamp_path = output.join(".wj-compiler-stamp");
-    std::fs::write(&stamp_path, format!("{}\n", compiler_build_identity()))
+    let mark = if lints_warn_only() { LINTS_WARN_MARK } else { "" };
+    std::fs::write(&stamp_path, format!("{}{mark}\n", compiler_build_identity()))
 }
 
 pub fn dep_metadata_epoch(dep_roots: &[std::path::PathBuf]) -> u64 {
@@ -144,27 +151,31 @@ pub fn compute_fingerprint_with_dep_epoch_and_output(
     }
 }
 
+/// `cache_root`: the shared cache root (manifest-less trees keep their `.wj.meta` entries under it).
 pub fn fingerprint_matches_cached(
     source: &str,
     source_path: &Path,
+    cache_root: &Path,
     dep_roots: &[std::path::PathBuf],
 ) -> bool {
-    fingerprint_matches(source_path, &compute_fingerprint(source, dep_roots))
+    fingerprint_matches(source_path, cache_root, &compute_fingerprint(source, dep_roots))
 }
 
 pub fn fingerprint_matches_cached_with_dep_epoch(
     source: &str,
     source_path: &Path,
+    cache_root: &Path,
     dep_epoch: u64,
 ) -> bool {
     fingerprint_matches(
         source_path,
+        cache_root,
         &compute_fingerprint_with_dep_epoch(source, dep_epoch),
     )
 }
 
-fn fingerprint_matches(source_path: &Path, current: &SourceFingerprint) -> bool {
-    let meta_path = crate::metadata::meta_cache_path(source_path);
+fn fingerprint_matches(source_path: &Path, cache_root: &Path, current: &SourceFingerprint) -> bool {
+    let meta_path = crate::metadata::meta_cache_path(source_path, cache_root);
     let Ok(content) = std::fs::read_to_string(&meta_path) else {
         return false;
     };
@@ -188,8 +199,8 @@ fn output_hash_matches(output_path: &Path, cached_output_hash: u64) -> bool {
     hash_output(&content) == cached_output_hash
 }
 
-fn cached_output_hash(source_path: &Path) -> Option<u64> {
-    let meta_path = crate::metadata::meta_cache_path(source_path);
+fn cached_output_hash(source_path: &Path, cache_root: &Path) -> Option<u64> {
+    let meta_path = crate::metadata::meta_cache_path(source_path, cache_root);
     let content = std::fs::read_to_string(&meta_path).ok()?;
     let meta = serde_json::from_str::<crate::metadata::ModuleMetadata>(&content).ok()?;
     meta.analysis_fingerprint.map(|fp| fp.output_hash)
@@ -212,15 +223,16 @@ pub fn is_codegen_cache_valid(
     source: &str,
     source_path: &Path,
     output_path: &Path,
+    cache_root: &Path,
     dep_roots: &[std::path::PathBuf],
 ) -> bool {
     if !output_path.exists() {
         return false;
     }
-    if !fingerprint_matches_cached(source, source_path, dep_roots) {
+    if !fingerprint_matches_cached(source, source_path, cache_root, dep_roots) {
         return false;
     }
-    match cached_output_hash(source_path) {
+    match cached_output_hash(source_path, cache_root) {
         Some(h) if h != 0 => output_hash_matches(output_path, h),
         _ => is_output_mtime_fresh(source_path, output_path),
     }
@@ -231,15 +243,16 @@ pub fn is_codegen_cache_valid_with_dep_epoch(
     source: &str,
     source_path: &Path,
     output_path: &Path,
+    cache_root: &Path,
     dep_epoch: u64,
 ) -> bool {
     if !output_path.exists() {
         return false;
     }
-    if !fingerprint_matches_cached_with_dep_epoch(source, source_path, dep_epoch) {
+    if !fingerprint_matches_cached_with_dep_epoch(source, source_path, cache_root, dep_epoch) {
         return false;
     }
-    match cached_output_hash(source_path) {
+    match cached_output_hash(source_path, cache_root) {
         Some(h) if h != 0 => output_hash_matches(output_path, h),
         _ => is_output_mtime_fresh(source_path, output_path),
     }

@@ -3,7 +3,7 @@
 use crate::lexer::Lexer;
 use crate::parser::{Expression, Item, Parser};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Copy-shape check for library PASS 0.
 /// Delegates to the canonical implementation in `type_classification`.
@@ -610,4 +610,155 @@ pub(crate) fn collect_global_enum_variant_types_for_library(
     }
 
     map
+}
+
+/// Modules imported via `use std::…` in source text.
+pub(crate) fn stdlib_modules_from_source(source: &str) -> HashSet<String> {
+    let mut stdlib_modules = HashSet::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("use std::") {
+            if let Some(module) = rest.split("::").next() {
+                let module = module
+                    .split([';', ' ', '{'])
+                    .next()
+                    .unwrap_or(module);
+                if !module.is_empty() {
+                    stdlib_modules.insert(module.to_string());
+                }
+            }
+        }
+    }
+    stdlib_modules
+}
+
+pub(crate) fn find_stdlib_dir_for_api_types(override_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(pb) = override_dir {
+        if pb.is_dir() {
+            return Some(pb.to_path_buf());
+        }
+    }
+    // Embedded stdlib (never the cwd, the build checkout, or exe-relative dirs).
+    crate::embedded_assets::materialize_or_warn(crate::embedded_assets::Asset::StdWj)
+}
+
+/// Rust module path for a Windjammer `std::{module}` that maps to `windjammer_runtime`.
+fn stdlib_module_rust_path(module: &str) -> Option<String> {
+    match crate::codegen::rust::stdlib_method_traits::classify_wj_std_import(module) {
+        crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Runtime { rust_stem } => {
+            Some(format!("windjammer_runtime::{rust_stem}"))
+        }
+        _ => None,
+    }
+}
+
+/// Parse imported `std/{module}.wj` files and return struct field types + unit/tuple
+/// enum variant payloads so single-file builds can coerce string literals into enum
+/// fields (`method: "GET"` → `HttpMethod::GET`) without hardcoding names.
+///
+/// Also returns type-name → fully-qualified Rust path for FQ emit when the WJ
+/// source only imports a sibling type (`ServerRequest` without `HttpMethod`).
+pub(crate) fn collect_stdlib_api_types_for_modules(
+    modules: &HashSet<String>,
+    stdlib_override: Option<&Path>,
+) -> (
+    HashMap<String, HashMap<String, crate::parser::Type>>,
+    HashMap<String, Vec<crate::parser::Type>>,
+    HashMap<String, String>,
+) {
+    use crate::parser::{EnumVariantData, Item};
+
+    let mut struct_fields: HashMap<String, HashMap<String, crate::parser::Type>> = HashMap::new();
+    let mut enum_variants: HashMap<String, Vec<crate::parser::Type>> = HashMap::new();
+    let mut type_rust_paths: HashMap<String, String> = HashMap::new();
+    let Some(stdlib_dir) = find_stdlib_dir_for_api_types(stdlib_override) else {
+        return (struct_fields, enum_variants, type_rust_paths);
+    };
+
+    fn walk_items(
+        items: &[Item<'_>],
+        rust_mod: Option<&str>,
+        struct_fields: &mut HashMap<String, HashMap<String, crate::parser::Type>>,
+        enum_variants: &mut HashMap<String, Vec<crate::parser::Type>>,
+        type_rust_paths: &mut HashMap<String, String>,
+    ) {
+        for item in items {
+            match item {
+                Item::Struct { decl, .. } => {
+                    // A std struct whose name the core surface declares (`Duration`) is the surface's type, not this
+                    // placeholder: registering it made `Duration::from_millis(10)` read as a program struct's call (10_i32).
+                    if crate::ir::stdlib_tables::surface_type_name(&crate::parser::Type::Parameterized(decl.name.clone(), Vec::new())).is_some() {
+                        continue;
+                    }
+                    let mut fields = HashMap::new();
+                    for field in &decl.fields {
+                        fields.insert(field.name.clone(), field.field_type.clone());
+                    }
+                    struct_fields.insert(decl.name.clone(), fields);
+                    if let Some(rm) = rust_mod {
+                        type_rust_paths.insert(decl.name.clone(), format!("{rm}::{}", decl.name));
+                    }
+                }
+                Item::Enum { decl, .. } => {
+                    if let Some(rm) = rust_mod {
+                        type_rust_paths.insert(decl.name.clone(), format!("{rm}::{}", decl.name));
+                    }
+                    for variant in &decl.variants {
+                        let key = format!("{}::{}", decl.name, variant.name);
+                        let types = match &variant.data {
+                            EnumVariantData::Unit => Vec::new(),
+                            EnumVariantData::Tuple(ts) => ts.clone(),
+                            EnumVariantData::Struct(fs) => {
+                                fs.iter().map(|(_, t)| t.clone()).collect()
+                            }
+                        };
+                        enum_variants.insert(key, types);
+                    }
+                }
+                Item::Mod { items: inner, .. } => {
+                    walk_items(
+                        inner,
+                        rust_mod,
+                        struct_fields,
+                        enum_variants,
+                        type_rust_paths,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for module in modules {
+        // Skip pure Rust-passthrough modules that have no Windjammer API surface here.
+        if matches!(module.as_str(), "collections" | "cmp" | "ops" | "process") {
+            continue;
+        }
+        let candidates = [
+            stdlib_dir.join(format!("{module}.wj")),
+            stdlib_dir.join(module).join("mod.wj"),
+        ];
+        let Some(source) = candidates
+            .iter()
+            .find_map(|path| std::fs::read_to_string(path).ok())
+        else {
+            continue;
+        };
+        let mut lexer = Lexer::new(&source);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new(tokens);
+        let Ok(program) = parser.parse() else {
+            continue;
+        };
+        let rust_mod = stdlib_module_rust_path(module);
+        walk_items(
+            &program.items,
+            rust_mod.as_deref(),
+            &mut struct_fields,
+            &mut enum_variants,
+            &mut type_rust_paths,
+        );
+    }
+
+    (struct_fields, enum_variants, type_rust_paths)
 }

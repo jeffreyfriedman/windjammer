@@ -8,9 +8,9 @@ fn analyze_and_validate(source: &str) -> windjammer::ir::shadow::ShadowValidatio
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize_with_locations();
     let parser = Box::leak(Box::new(windjammer::parser::Parser::new(tokens)));
-    let program = parser.parse().expect("parse");
+    let program = Box::leak(Box::new(parser.parse().expect("parse")));
     let mut analyzer = Analyzer::new();
-    let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+    let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
     validate_shadow(&analyzed, &registry)
 }
 
@@ -72,9 +72,7 @@ fn shadow_validation_strict_mode_passes_when_clean() {
         }
     "#,
     );
-    windjammer::ir::shadow::set_shadow_validate_strict(true);
-    let finish = finish_shadow_validation(&result);
-    windjammer::ir::shadow::set_shadow_validate_strict(false);
+    let finish = finish_shadow_validation(&result, true);
     assert!(finish.is_ok(), "clean result should pass strict mode");
 }
 

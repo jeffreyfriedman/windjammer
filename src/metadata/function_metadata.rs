@@ -50,6 +50,16 @@ pub struct FunctionSignature {
     #[serde(default)]
     pub emitted_rust_ref_params: Option<Vec<bool>>,
 
+    /// Per-param flags: `true` when codegen emitted `&String` (`@string_ref`).
+    #[serde(default)]
+    pub string_ref_string_formal_params: Option<Vec<bool>>,
+
+    /// WJ-owned formals that only forward into borrowing callees (`append_put` → `WalRecord::put`).
+    /// Cross-crate importers borrow vec literals / helper returns at call sites even when
+    /// `emitted_rust_ref_params` stayed false on owned `Vec` Rust formals.
+    #[serde(default)]
+    pub forwarding_borrow_params: Option<Vec<bool>>,
+
     /// True when the signature includes a `self` receiver (matches analyzer `has_self_receiver`)
     #[serde(default)]
     pub has_self_receiver: bool,
@@ -57,6 +67,12 @@ pub struct FunctionSignature {
     /// True when this is an `extern fn` (FFI). Used by codegen to wrap calls in `unsafe`.
     #[serde(default)]
     pub is_extern: bool,
+
+    /// True when this key was registered from a `trait` item (`Trait::method`).
+    /// Restored into `SignatureRegistry::trait_method_keys` on metadata load so
+    /// multipass call sites can apply the trait owned-`string` contract (E0053).
+    #[serde(default)]
+    pub is_trait_method: bool,
 }
 
 /// Build metadata JSON signature from an analyzer registry entry (post-inference).
@@ -89,8 +105,22 @@ pub fn metadata_function_sig_from_analyzer(
             .map(|o| format!("{:?}", o))
             .collect(),
         emitted_rust_ref_params: sig.emitted_rust_ref_params.clone(),
+        string_ref_string_formal_params: sig.string_ref_string_formal_params.clone(),
+        forwarding_borrow_params: sig.forwarding_borrow_params.clone(),
         has_self_receiver: sig.has_self_receiver,
         is_extern: sig.is_extern,
+        is_trait_method: false,
+    }
+}
+
+/// Stamp `is_trait_method` from the in-memory registry (trait item keys).
+pub fn stamp_trait_method_flag(
+    registry: &crate::analyzer::SignatureRegistry,
+    name: &str,
+    meta: &mut FunctionSignature,
+) {
+    if registry.is_trait_method_key(name) {
+        meta.is_trait_method = true;
     }
 }
 
@@ -153,6 +183,43 @@ pub fn try_analyzer_signature_from_metadata(
         .as_ref()
         .and_then(|s| ModuleMetadata::deserialize_type(s));
 
+    let mut emitted_rust_ref_params = meta_sig.emitted_rust_ref_params.clone();
+    if emitted_rust_ref_params.is_none() {
+        let mut flags = vec![false; formal_param_types.len()];
+        for (i, mode) in param_ownership.iter().enumerate() {
+            if !matches!(mode, OwnershipMode::Borrowed) {
+                continue;
+            }
+            let Some(formal) = formal_param_types.get(i) else {
+                continue;
+            };
+            let bare = match formal {
+                Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                other => other,
+            };
+            if crate::codegen::rust::types::is_windjammer_text_type(bare) {
+                flags[i] = true;
+                continue;
+            }
+            if matches!(bare, Type::Custom(_)) {
+                let is_copy_aggregate =
+                    (crate::codegen::rust::type_analysis_pure::is_copy_type(bare)
+                        || matches!(
+                            bare,
+                            Type::Custom(name)
+                                if crate::type_classification::is_known_copy_aggregate(name)
+                        ))
+                        && !crate::type_classification::is_copy_pass_by_value_formal(bare);
+                if !is_copy_aggregate {
+                    flags[i] = true;
+                }
+            }
+        }
+        if flags.iter().any(|&b| b) {
+            emitted_rust_ref_params = Some(flags);
+        }
+    }
+
     Some(AnalyzerFunctionSignature {
         name: name.to_string(),
         param_types,
@@ -162,9 +229,10 @@ pub fn try_analyzer_signature_from_metadata(
         return_ownership: OwnershipMode::Owned,
         has_self_receiver: meta_sig.has_self_receiver,
         is_extern: meta_sig.is_extern,
-        emitted_rust_ref_params: meta_sig.emitted_rust_ref_params.clone(),
+        emitted_rust_ref_params,
+        string_ref_string_formal_params: meta_sig.string_ref_string_formal_params.clone(),
         field_extract_params: None,
-            forwarding_borrow_params: None,
+        forwarding_borrow_params: meta_sig.forwarding_borrow_params.clone(),
     })
 }
 
@@ -174,8 +242,15 @@ pub(in crate::metadata) fn merge_module_metadata_signatures(
 ) {
     for (name, sig) in &meta.functions {
         if let Some(a_sig) = try_analyzer_signature_from_metadata(name, sig) {
+            if sig.is_trait_method {
+                registry.record_trait_method_key(name.clone());
+            }
             registry.add_function(name.clone(), a_sig.clone());
-            if !meta.module_path.is_empty() && !name.contains("::") {
+            // Always install `module_path::…` aliases. Keys are often already
+            // `Type::method` (contain `::`); still need `mod::Type::method` so
+            // suffix search / refresh survive bare-key filtering.
+            if !meta.module_path.is_empty() && !name.starts_with(&format!("{}::", meta.module_path))
+            {
                 let qualified = format!("{}::{}", meta.module_path, name);
                 registry.add_function(qualified, a_sig);
             }

@@ -40,6 +40,10 @@ impl<'ast> CodeGenerator<'ast> {
         if af.decl.name != func.name {
             return false;
         }
+        if !func.body.is_empty() {
+            // Identity, not name (C3): `a::Counter::new` vs `b::Counter::new`.
+            return af.is_analysis_of(func) && af.decl.impl_trait == *impl_trait;
+        }
         if af.decl.parent_type != func.parent_type {
             return false;
         }
@@ -58,6 +62,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     pub(super) fn generate_struct(&mut self, s: &StructDecl) -> String {
         let mut output = String::new();
+        let mut derives_deserialize = false;
 
         // Track which fields have type usize (for auto-casting in comparisons)
         let mut usize_fields = std::collections::HashSet::new();
@@ -69,12 +74,24 @@ impl<'ast> CodeGenerator<'ast> {
         self.usize_struct_fields
             .insert(s.name.clone(), usize_fields);
 
-        // STRUCT FIELD TYPE TRACKING: Record all field types for type inference
+        // STRUCT FIELD TYPE TRACKING: Record all field types for type inference.
+        // Preserve / re-apply Box on recursive SCCs so emit stays finite-size.
         let mut field_types = std::collections::HashMap::new();
         for field in &s.fields {
-            field_types.insert(field.name.clone(), field.field_type.clone());
+            let ty = self
+                .struct_field_types
+                .get(&s.name)
+                .and_then(|m| m.get(&field.name))
+                .filter(|t| crate::codegen::rust::recursive_struct_layout::type_is_box(t))
+                .cloned()
+                .unwrap_or_else(|| field.field_type.clone());
+            field_types.insert(field.name.clone(), ty);
         }
         self.struct_field_types.insert(s.name.clone(), field_types);
+        self.note_declared_struct(&s.name, !s.type_params.is_empty());
+        crate::codegen::rust::recursive_struct_layout::apply_recursive_struct_boxing(
+            &mut self.struct_field_types,
+        );
 
         // Convert decorators to Rust attributes
         let decorator_reg = crate::decorator_registry::DecoratorRegistry::new();
@@ -82,8 +99,12 @@ impl<'ast> CodeGenerator<'ast> {
             if decorator_reg.should_skip_for_backend(&decorator.name, self.target) {
                 continue;
             }
+            // `@json(...)` is Windjammer's surface; its Rust form is chosen below (ADR-0027).
+            if decorator.is(DecoratorKind::Json) {
+                continue;
+            }
 
-            if decorator.name == "command" {
+            if decorator.is(DecoratorKind::Command) {
                 // Special handling for @command decorator - generates clap attributes
                 // @command(name: "app", about: "Description") -> #[derive(Parser)] + #[command(...)]
                 output.push_str("#[derive(Parser)]\n");
@@ -101,7 +122,7 @@ impl<'ast> CodeGenerator<'ast> {
                     output.push_str(")]\n");
                 }
                 continue;
-            } else if decorator.name == "auto" {
+            } else if decorator.is(DecoratorKind::Auto) {
                 // Special handling for @auto decorator
                 let traits = if decorator.arguments.is_empty() {
                     // Smart inference: no arguments, so infer traits based on field types
@@ -125,13 +146,14 @@ impl<'ast> CodeGenerator<'ast> {
 
                 if !traits.is_empty() {
                     output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
+                    derives_deserialize |= traits.iter().any(|t| t == "Deserialize");
 
                     // Track if this struct has PartialEq for enum derive inference
                     if traits.iter().any(|t| t == "PartialEq") {
                         // Note: partial_eq_types is already populated in pre-pass, no need to insert here
                     }
                 }
-            } else if decorator.name == "derive" {
+            } else if decorator.is(DecoratorKind::Derive) {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
                 let mut traits = Vec::new();
                 for (_key, expr) in &decorator.arguments {
@@ -145,6 +167,7 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                     let merged = CodeGenerator::merge_standard_derive_traits(traits, inferred);
                     output.push_str(&format!("#[derive({})]\n", merged.join(", ")));
+                    derives_deserialize |= merged.iter().any(|t| t == "Deserialize");
 
                     if merged.contains(&"Copy".to_string()) {
                         self.copy_types_registry.insert(s.name.clone());
@@ -179,11 +202,12 @@ impl<'ast> CodeGenerator<'ast> {
         let has_derive_decorator = s
             .decorators
             .iter()
-            .any(|d| d.name == "auto" || d.name == "derive");
+            .any(|d| d.is(DecoratorKind::Auto) || d.is(DecoratorKind::Derive));
         if !has_derive_decorator {
             let inferred_traits = self.infer_derivable_traits(s);
             if !inferred_traits.is_empty() {
                 output.push_str(&format!("#[derive({})]\n", inferred_traits.join(", ")));
+                derives_deserialize |= inferred_traits.iter().any(|t| t == "Deserialize");
 
                 // TDD FIX: Register this struct as Copy if it was inferred
                 // This allows other structs to know this type is Copy when checking their fields
@@ -197,6 +221,10 @@ impl<'ast> CodeGenerator<'ast> {
         // field ordering matches declaration order. Without this, Rust may
         // reorder fields for optimization, corrupting GPU uniform buffers
         // and any code that depends on memory layout (to_bytes, FFI, etc.).
+        // ADR-0027: decoding JSON (and TOML/YAML) rejects fields the struct does not declare.
+        if derives_deserialize && s.tuple_fields.is_none() && !s.fields.is_empty() && !json_allows_unknown(&s.decorators) {
+            output.push_str("#[serde(deny_unknown_fields)]\n");
+        }
         output.push_str("#[repr(C)]\n");
 
         // Add struct declaration with type parameters
@@ -237,13 +265,20 @@ impl<'ast> CodeGenerator<'ast> {
         for field in &s.fields {
             // Emit doc comment for field if present
             if let Some(doc) = &field.doc_comment {
-                output.push_str(&format!("    /// {}\n", doc));
+                for line in doc.lines() {
+                    output.push_str(&format!("    /// {}\n", line.trim()));
+                }
             }
 
             // Generate decorators for the field (convert to Rust attributes)
-            for decorator in &field.decorators {
+            if derives_deserialize {
+                if let Some(wire) = json_rename(&field.decorators) {
+                    output.push_str(&format!("    #[serde(rename = {:?})]\n", wire));
+                }
+            }
+            for decorator in field.decorators.iter().filter(|d| !d.is(DecoratorKind::Json)) {
                 // Handle @arg decorator specially - it's a clap field attribute
-                if decorator.name == "arg" {
+                if decorator.is(DecoratorKind::Arg) {
                     output.push_str("    #[arg(");
                     let args: Vec<String> = decorator
                         .arguments
@@ -292,11 +327,16 @@ impl<'ast> CodeGenerator<'ast> {
             // have Rust-style per-field privacy.  If the user explicitly marked the
             // struct pub, every field is accessible from sibling modules.
             let pub_keyword = if field.is_pub || s.is_pub { "pub " } else { "" };
+            let effective_ty = self
+                .struct_field_types
+                .get(&s.name)
+                .and_then(|m| m.get(&field.name))
+                .unwrap_or(&field.field_type);
             output.push_str(&format!(
                 "    {}{}: {},\n",
                 pub_keyword,
                 field.name,
-                self.type_to_rust(&field.field_type)
+                self.type_to_rust(&crate::codegen::rust::stored_callables::stored_field_type(effective_ty))
             ));
         }
 
@@ -306,10 +346,12 @@ impl<'ast> CodeGenerator<'ast> {
         // GPU-serializable fields (f32, u32, i32, bool, fixed-size arrays of those).
         // This eliminates manual byte management for GPU uniform uploads and ensures
         // correct bit patterns for all types. The compiler does the hard work.
+        // A user-defined `to_bytes` wins: generating ours too would be a duplicate definition (E0592).
         if !s.fields.is_empty()
             && s.fields
                 .iter()
                 .all(|f| Self::is_gpu_serializable_type(&f.field_type))
+            && !self.method_exists_on_type_name(&s.name, "to_bytes")
         {
             output.push_str(&Self::generate_to_bytes_impl(s));
         }
@@ -414,8 +456,24 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// `impl Trait for int` names a Windjammer primitive alias; Rust needs the concrete type.
+    fn rust_impl_target_name(type_name: &str) -> String {
+        match type_name {
+            "int" => "i64",
+            "uint" => "u64",
+            "float" => "f64",
+            "string" => "String",
+            other => other,
+        }
+        .to_string()
+    }
+
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
         let mut output = String::new();
+
+        // register variant payload shapes before Copy/unit-enum decisions at
+        // call sites that may emit later in the same program pass.
+        self.collect_enum_variant_types(e);
 
         // WINDJAMMER PHILOSOPHY: Auto-derive common traits for enums
         // All enums get Clone, Debug by default
@@ -438,7 +496,14 @@ impl<'ast> CodeGenerator<'ast> {
             traits.push("Copy".to_string());
             self.copy_types_registry.insert(e.name.clone());
         }
-        output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
+        if self.enum_is_serde_derivable(e) {
+            traits.push("Serialize".to_string());
+            traits.push("Deserialize".to_string());
+        }
+        self.drop_hand_implemented_traits(&e.name, &mut traits);
+        if !traits.is_empty() {
+            output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
+        }
 
         let pub_prefix = if e.is_pub { "pub " } else { "" };
         output.push_str(&format!("{}enum {}", pub_prefix, e.name));
@@ -455,7 +520,9 @@ impl<'ast> CodeGenerator<'ast> {
         for variant in &e.variants {
             // Emit doc comment for variant if present
             if let Some(doc) = &variant.doc_comment {
-                output.push_str(&format!("    /// {}\n", doc));
+                for line in doc.lines() {
+                    output.push_str(&format!("    /// {}\n", line.trim()));
+                }
             }
 
             use crate::parser::EnumVariantData;
@@ -575,8 +642,8 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push_str("async ");
             }
 
-            output.push_str("fn ");
-            output.push_str(&method.name);
+            let generics = self.angle_type_params(&method.type_params);
+            output.push_str(&format!("fn {}{}", method.name, generics));
             output.push('(');
 
             // TDD FIX: Trait Method Ownership Inference
@@ -618,26 +685,8 @@ impl<'ast> CodeGenerator<'ast> {
 
                 // Associated function: `fn create() -> Self` has no receiver — do not emit &mut self.
                 if !(self_ownership.is_none() && returns_bare_self) {
-                    let trait_only_self = analyzed
-                        .iter()
-                        .find(|f| f.decl.name == method.name)
-                        .and_then(|a| a.inferred_ownership.get("self").copied());
-                    let impl_upgraded_mut = matches!(
-                        (trait_only_self, self_ownership),
-                        (Some(OwnershipMode::Borrowed), Some(OwnershipMode::MutBorrowed))
-                    );
-                    let default_body_readonly = analyzed
-                        .iter()
-                        .find(|f| f.decl.name == method.name)
-                        .map(|a| !self.function_modifies_self(&a.decl))
-                        .unwrap_or(method.body.is_none());
                     let self_param = match self_ownership {
                         Some(OwnershipMode::Borrowed) => "&self",
-                        Some(OwnershipMode::MutBorrowed)
-                            if default_body_readonly && !impl_upgraded_mut =>
-                        {
-                            "&self"
-                        }
                         Some(OwnershipMode::MutBorrowed) | None => "&mut self",
                         Some(OwnershipMode::Owned) => "self",
                     };
@@ -652,8 +701,8 @@ impl<'ast> CodeGenerator<'ast> {
                 .parameters
                 .iter()
                 .map(|param| {
-                    // THE WINDJAMMER WAY:
-                    // Use the analyzed ownership from the analyzer, which has inferred
+                    if let Some(r) = super::function_self_helpers::declared_receiver(param) { return r.to_string(); }
+                    // THE WINDJAMMER WAY: use the analyzer's ownership, which has inferred
                     // the most permissive signature needed based on ALL implementations!
                     let ownership = if let Some(analyzed) = analyzed_method {
                         // Has default implementation OR global cross-file analysis - use analyzer's inferred ownership
@@ -771,7 +820,7 @@ impl<'ast> CodeGenerator<'ast> {
                         // (it's the implicit return value of the default implementation)
                         if let Statement::Expression { expr, .. } = stmt {
                             output.push_str(&self.indent());
-                            output.push_str(&self.generate_expression(expr));
+                            output.push_str(&self.trait_default_tail(expr, &method.return_type));
                             output.push('\n');
                         }
                     } else {
@@ -807,28 +856,12 @@ impl<'ast> CodeGenerator<'ast> {
         let has_wasm_export = impl_block
             .decorators
             .iter()
-            .any(|d| d.name == "export" || d.name == "wasm_bindgen");
+            .any(|d| d.is(DecoratorKind::Export) || d.is(DecoratorKind::WasmBindgen));
 
-        // Generate decorators (map Windjammer decorators to Rust attributes)
-        for decorator in &impl_block.decorators {
-            let rust_attr = self.map_decorator(&decorator.name);
-            if decorator.arguments.is_empty() {
-                output.push_str(&format!("#[{}]\n", rust_attr));
-            } else {
-                output.push_str(&format!("#[{}(", rust_attr));
-                let args: Vec<String> = decorator
-                    .arguments
-                    .iter()
-                    .map(|(key, expr)| {
-                        format!("{} = {}", key, self.generate_expression_immut(expr))
-                    })
-                    .collect();
-                output.push_str(&args.join(", "));
-                output.push_str(")]\n");
-            }
-        }
+        output.push_str(&self.impl_decorator_attributes(impl_block));
 
         // Generate impl with type parameters
+        let header_start = output.len();
         output.push_str("impl");
         if !impl_block.type_params.is_empty() {
             output.push('<');
@@ -859,10 +892,10 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push('>');
             }
 
-            output.push_str(&format!(" for {}", impl_block.type_name));
+            output.push_str(&format!(" for {}", Self::rust_impl_target_name(&impl_block.type_name)));
         } else {
             // Inherent implementation: impl<T> Type<T>
-            output.push_str(&impl_block.type_name);
+            output.push_str(&Self::rust_impl_target_name(&impl_block.type_name));
         }
 
         // Generic impl header type params (for per-method where clauses).
@@ -884,7 +917,12 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        if !impl_block.associated_types.is_empty() {
+        let inferred_output = Self::inferred_operator_output(impl_block).map(|ret| format!("type Output = {};\n", self.type_to_rust(ret)));
+        if let Some(decl) = &inferred_output {
+            output.push_str(&self.indent());
+            output.push_str(decl);
+        }
+        if !impl_block.associated_types.is_empty() || inferred_output.is_some() {
             output.push('\n');
         }
 
@@ -914,6 +952,11 @@ impl<'ast> CodeGenerator<'ast> {
                     &func.parameters,
                     &self.current_struct_fields,
                     &local_bindings,
+                )
+                .with_field_type_lookup(
+                    self.current_struct_name.as_deref(),
+                    Some(&self.struct_field_types),
+                    Some(&self.signature_registry),
                 );
                 self_analysis::function_accesses_fields(&ctx, func)
                     || self_analysis::function_mutates_fields(&ctx, func)
@@ -944,10 +987,18 @@ impl<'ast> CodeGenerator<'ast> {
                 || super::self_analysis::function_return_moves_self_fields(func)
                 || super::self_analysis::function_matches_on_self(func)
                 || super::self_analysis::function_flows_self_through_local(func)
-                || super::self_analysis::function_iterates_self_field_consuming(func)
+                || super::self_analysis::function_iterates_self_field_consuming(
+                    func,
+                    Some(&self.signature_registry),
+                )
             {
-                consuming_methods.insert(func.name.clone());
-                continue;
+                // P3.520/P3.522: same-field writeback is `&mut self`, not a consuming
+                // move. Keep it out of this set so the pre-pass can upgrade callers
+                // that appear above the callee in source order (no `self.clone()`).
+                if !super::self_analysis::function_writeback_replaces_moved_self_fields(func) {
+                    consuming_methods.insert(func.name.clone());
+                    continue;
+                }
             }
             if let Some(analyzed_func) = analyzed
                 .iter()
@@ -995,10 +1046,23 @@ impl<'ast> CodeGenerator<'ast> {
             for _ in 0..max_iters {
                 let mut new_upgrades = Vec::new();
                 for func in &impl_block.functions {
+                    // Consuming methods stay owned *unless* they call a sibling that
+                    // this pre-pass already recorded as `&mut self` (P3.522:
+                    // `handle_http` → `handle_method` → `check_rate`). 
+                    // field-ctor moves do not call a MutBorrowed sibling.
                     if self
                         .current_impl_consuming_self_methods
                         .contains(&func.name)
+                        && !self.function_calls_self_with_recorded_receiver(
+                            func,
+                            OwnershipMode::MutBorrowed,
+                        )
                     {
+                        continue;
+                    }
+                    // P3.584: move field A into a ctor then assign field B
+                    // needs owned `mut self` — do not pre-upgrade to `&mut self`.
+                    if self.self_field_partial_move_needs_owned_receiver(func) {
                         continue;
                     }
                     let qualified = format!("{}::{}", struct_name, func.name);
@@ -1134,6 +1198,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_function_body.clear();
         self.full_function_body_snapshot.clear();
         self.local_var_types.clear();
+        self.explicit_ref_let_bindings.clear();
         self.local_variable_scopes.clear();
 
         // Emit/formal-register every sibling method before any body so forward refs
@@ -1168,6 +1233,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.indent_level -= 1;
         output.push('}');
+        self.add_clone_bound_for_self_clones(&mut output, impl_block, header_start);
         output
     }
 
@@ -1185,36 +1251,6 @@ impl<'ast> CodeGenerator<'ast> {
         output
     }
 
-    /// Generate automatic trait implementation for @game decorator
-    pub(super) fn generate_game_impl(&mut self, s: &StructDecl) -> String {
-        let mut output = String::new();
-
-        // Generate Default implementation
-        // All fields are initialized to their default values (0, 0.0, false, etc.)
-        output.push_str(&format!("impl Default for {} {{\n", s.name));
-        output.push_str("    fn default() -> Self {\n");
-        output.push_str(&format!("        {} {{\n", s.name));
-
-        for field in &s.fields {
-            let default_value = match &field.field_type {
-                Type::Int | Type::Int32 | Type::Uint => "0",
-                Type::Float => "0.0",
-                Type::Bool => "false",
-                Type::String => "String::new()",
-                Type::Vec(_) => "Vec::new()",
-                Type::Custom(name) if name == "String" => "String::new()",
-                _ => "Default::default()",
-            };
-            output.push_str(&format!("            {}: {},\n", field.name, default_value));
-        }
-
-        output.push_str("        }\n");
-        output.push_str("    }\n");
-        output.push('}');
-
-        output
-    }
-
     /// Emit impl methods that are `self`-called from siblings before their callers so
     /// `refresh_method_registry_from_emitted_formals` converges (`apply_patch_put` → `&Value`
     /// before `put_value` body emits `apply_patch_put(key, &value)`).
@@ -1228,13 +1264,14 @@ impl<'ast> CodeGenerator<'ast> {
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
 
         for (caller_idx, func) in functions.iter().enumerate() {
-            let mut callees = HashSet::new();
-            Self::collect_self_method_calls_in_body(&func.body, &mut callees);
+            let mut callees = std::collections::BTreeSet::new();
+            Self::collect_impl_sibling_method_calls_in_body(&func.body, &name_set, &mut callees);
             for callee in callees {
                 if !name_set.contains(callee.as_str()) {
                     continue;
                 }
-                let Some(callee_idx) = names.iter().position(|name| *name == callee.as_str()) else {
+                let Some(callee_idx) = names.iter().position(|name| *name == callee.as_str())
+                else {
                     continue;
                 };
                 if callee_idx == caller_idx {
@@ -1255,7 +1292,7 @@ impl<'ast> CodeGenerator<'ast> {
         let mut order = Vec::with_capacity(n);
         while let Some(idx) = queue.pop_front() {
             order.push(idx);
-            let mut next: Vec<usize> = edges[idx].drain(..).collect();
+            let mut next: Vec<usize> = std::mem::take(&mut edges[idx]);
             next.sort_unstable();
             for caller in next {
                 indegree[caller] -= 1;
@@ -1271,29 +1308,43 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn collect_self_method_calls_in_body(
+    fn collect_impl_sibling_method_calls_in_body(
         body: &[&'ast Statement<'ast>],
-        out: &mut HashSet<String>,
+        sibling_methods: &HashSet<&str>,
+        out: &mut std::collections::BTreeSet<String>,
     ) {
         for stmt in body {
-            Self::collect_self_method_calls_in_statement(stmt, out);
+            Self::collect_impl_sibling_method_calls_in_statement(stmt, sibling_methods, out);
         }
     }
 
-    fn collect_self_method_calls_in_statement(stmt: &Statement<'ast>, out: &mut HashSet<String>) {
+    fn collect_impl_sibling_method_calls_in_statement(
+        stmt: &Statement<'ast>,
+        sibling_methods: &HashSet<&str>,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
         match stmt {
-            Statement::Expression { expr, .. } | Statement::Return { value: Some(expr), .. } => {
-                Self::collect_self_method_calls_in_expression(expr, out);
+            Statement::Expression { expr, .. }
+            | Statement::Return {
+                value: Some(expr), ..
+            } => {
+                Self::collect_impl_sibling_method_calls_in_expression(expr, sibling_methods, out);
             }
             Statement::Return { .. } => {}
-            Statement::Let { value, else_block, .. } => {
-                Self::collect_self_method_calls_in_expression(value, out);
+            Statement::Let {
+                value, else_block, ..
+            } => {
+                Self::collect_impl_sibling_method_calls_in_expression(value, sibling_methods, out);
                 if let Some(block) = else_block {
-                    Self::collect_self_method_calls_in_body(block.as_slice(), out);
+                    Self::collect_impl_sibling_method_calls_in_body(
+                        block.as_slice(),
+                        sibling_methods,
+                        out,
+                    );
                 }
             }
             Statement::Assignment { value, .. } => {
-                Self::collect_self_method_calls_in_expression(value, out);
+                Self::collect_impl_sibling_method_calls_in_expression(value, sibling_methods, out);
             }
             Statement::If {
                 condition,
@@ -1301,72 +1352,233 @@ impl<'ast> CodeGenerator<'ast> {
                 else_block,
                 ..
             } => {
-                Self::collect_self_method_calls_in_expression(condition, out);
-                Self::collect_self_method_calls_in_body(then_block.as_slice(), out);
+                Self::collect_impl_sibling_method_calls_in_expression(
+                    condition,
+                    sibling_methods,
+                    out,
+                );
+                Self::collect_impl_sibling_method_calls_in_body(
+                    then_block.as_slice(),
+                    sibling_methods,
+                    out,
+                );
                 if let Some(block) = else_block {
-                    Self::collect_self_method_calls_in_body(block.as_slice(), out);
+                    Self::collect_impl_sibling_method_calls_in_body(
+                        block.as_slice(),
+                        sibling_methods,
+                        out,
+                    );
                 }
             }
-            Statement::While { body, condition, .. } => {
-                Self::collect_self_method_calls_in_expression(condition, out);
-                Self::collect_self_method_calls_in_body(body.as_slice(), out);
+            Statement::While {
+                body, condition, ..
+            } => {
+                Self::collect_impl_sibling_method_calls_in_expression(
+                    condition,
+                    sibling_methods,
+                    out,
+                );
+                Self::collect_impl_sibling_method_calls_in_body(
+                    body.as_slice(),
+                    sibling_methods,
+                    out,
+                );
             }
             Statement::For { body, iterable, .. } => {
-                Self::collect_self_method_calls_in_expression(iterable, out);
-                Self::collect_self_method_calls_in_body(body.as_slice(), out);
+                Self::collect_impl_sibling_method_calls_in_expression(
+                    iterable,
+                    sibling_methods,
+                    out,
+                );
+                Self::collect_impl_sibling_method_calls_in_body(
+                    body.as_slice(),
+                    sibling_methods,
+                    out,
+                );
             }
-            Statement::Loop { body, .. }
-            | Statement::Thread { body, .. }
-            | Statement::Async { body, .. } => {
-                Self::collect_self_method_calls_in_body(body.as_slice(), out);
+            Statement::Loop { body, .. } => {
+                Self::collect_impl_sibling_method_calls_in_body(
+                    body.as_slice(),
+                    sibling_methods,
+                    out,
+                );
             }
             Statement::Match { value, arms, .. } => {
-                Self::collect_self_method_calls_in_expression(value, out);
+                Self::collect_impl_sibling_method_calls_in_expression(value, sibling_methods, out);
                 for arm in arms {
-                    Self::collect_self_method_calls_in_expression(&arm.body, out);
+                    Self::collect_impl_sibling_method_calls_in_expression(
+                        arm.body,
+                        sibling_methods,
+                        out,
+                    );
                 }
             }
             Statement::Defer { statement, .. } => {
-                Self::collect_self_method_calls_in_statement(statement, out);
+                Self::collect_impl_sibling_method_calls_in_statement(
+                    statement,
+                    sibling_methods,
+                    out,
+                );
             }
             _ => {}
         }
     }
 
-    fn collect_self_method_calls_in_expression(expr: &Expression<'ast>, out: &mut HashSet<String>) {
+    fn collect_impl_sibling_method_calls_in_expression(
+        expr: &Expression<'ast>,
+        sibling_methods: &HashSet<&str>,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
         match expr {
             Expression::MethodCall { object, method, .. } => {
-                if crate::codegen::rust::expression_helpers::method_receiver_is_self_or_field(
-                    object,
-                ) {
+                if sibling_methods.contains(method.as_str())
+                    || crate::codegen::rust::expression_helpers::method_receiver_is_self_or_field(
+                        object,
+                    )
+                    || matches!(&**object, Expression::Identifier { name, .. } if name == "Self")
+                {
                     out.insert(method.clone());
                 }
-                Self::collect_self_method_calls_in_expression(object, out);
+                Self::collect_impl_sibling_method_calls_in_expression(object, sibling_methods, out);
             }
-            Expression::Call { function, arguments, .. } => {
-                Self::collect_self_method_calls_in_expression(function, out);
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
+                if let Expression::FieldAccess { object, field, .. } = &**function {
+                    if matches!(&**object, Expression::Identifier { name, .. } if name == "Self")
+                        && sibling_methods.contains(field.as_str())
+                    {
+                        out.insert(field.clone());
+                    }
+                } else if let Expression::Identifier { name, .. } = &**function {
+                    if let Some((_, method)) = name.rsplit_once("::") {
+                        if name.starts_with("Self::") && sibling_methods.contains(method) {
+                            out.insert(method.to_string());
+                        }
+                    }
+                }
+                Self::collect_impl_sibling_method_calls_in_expression(
+                    function,
+                    sibling_methods,
+                    out,
+                );
                 for (_, arg) in arguments {
-                    Self::collect_self_method_calls_in_expression(arg, out);
+                    Self::collect_impl_sibling_method_calls_in_expression(
+                        arg,
+                        sibling_methods,
+                        out,
+                    );
                 }
             }
             Expression::Binary { left, right, .. } => {
-                Self::collect_self_method_calls_in_expression(left, out);
-                Self::collect_self_method_calls_in_expression(right, out);
+                Self::collect_impl_sibling_method_calls_in_expression(left, sibling_methods, out);
+                Self::collect_impl_sibling_method_calls_in_expression(right, sibling_methods, out);
             }
             Expression::Unary { operand, .. } => {
-                Self::collect_self_method_calls_in_expression(operand, out);
+                Self::collect_impl_sibling_method_calls_in_expression(
+                    operand,
+                    sibling_methods,
+                    out,
+                );
             }
             Expression::FieldAccess { object, .. } => {
-                Self::collect_self_method_calls_in_expression(object, out);
+                Self::collect_impl_sibling_method_calls_in_expression(object, sibling_methods, out);
             }
             Expression::Index { object, index, .. } => {
-                Self::collect_self_method_calls_in_expression(object, out);
-                Self::collect_self_method_calls_in_expression(index, out);
+                Self::collect_impl_sibling_method_calls_in_expression(object, sibling_methods, out);
+                Self::collect_impl_sibling_method_calls_in_expression(index, sibling_methods, out);
             }
             Expression::Block { statements, .. } => {
-                Self::collect_self_method_calls_in_body(statements.as_slice(), out);
+                Self::collect_impl_sibling_method_calls_in_body(
+                    statements.as_slice(),
+                    sibling_methods,
+                    out,
+                );
             }
             _ => {}
+        }
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// The tail of a trait method's default body: a text literal is an owned `String` when the method returns `string`.
+    fn trait_default_tail(&mut self, expr: &Expression<'ast>, return_type: &Option<Type>) -> String {
+        let owned = super::string_utilities::return_type_expects_owned_string(return_type);
+        let previous = self.coerce_string_literals_to_owned;
+        self.coerce_string_literals_to_owned = owned || previous;
+        let out = self.generate_expression(expr);
+        self.coerce_string_literals_to_owned = previous;
+        out
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// A struct this file declares (so a homonym import never shadows it); `generic` marks one with type parameters,
+    /// whose literals are not typed as the bare name.
+    pub(in crate::codegen::rust) fn note_declared_struct(&mut self, name: &str, generic: bool) {
+        self.user_declared_struct_names.insert(name.to_string());
+        if generic {
+            self.generic_user_struct_names.insert(name.to_string());
+        }
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// `#[..]` attributes for an impl block's decorators (Windjammer decorators mapped to Rust attributes).
+    fn impl_decorator_attributes(&mut self, impl_block: &ImplBlock<'ast>) -> String {
+        let mut output = String::new();
+        for decorator in &impl_block.decorators {
+            let rust_attr = self.map_decorator(&decorator.name);
+            if decorator.arguments.is_empty() {
+                output.push_str(&format!("#[{}]\n", rust_attr));
+            } else {
+                output.push_str(&format!("#[{}(", rust_attr));
+                let args: Vec<String> = decorator
+                    .arguments
+                    .iter()
+                    .map(|(key, expr)| {
+                        format!("{} = {}", key, self.generate_expression_immut(expr))
+                    })
+                    .collect();
+                output.push_str(&args.join(", "));
+                output.push_str(")]\n");
+            }
+        }
+
+        output
+    }
+
+    /// An operator impl (`impl Add for V`) that omits `type Output` takes the declared return type of its one
+    /// operator method: the trait declares `Output` as that method's result, so the signature is the declaration.
+    fn inferred_operator_output<'a>(impl_block: &'a ImplBlock<'ast>) -> Option<&'a Type> {
+        impl_block
+            .trait_name
+            .as_deref()
+            .filter(|t| crate::type_classification::is_consuming_operator_trait(t))
+            .filter(|_| !impl_block.associated_types.iter().any(|a| crate::type_classification::is_operator_output_type(&a.name)))
+            .and(match impl_block.functions.as_slice() {
+                [only] => only.return_type.as_ref(),
+                _ => None,
+            })
+    }
+
+    /// `self.clone()` (written, or inserted where `self` is reused) clones `Self<T>`, whose derived `Clone` needs
+    /// `T: Clone`: an impl whose parameters do not state it gets it, so the Rust output type-checks.
+    fn add_clone_bound_for_self_clones(&self, output: &mut String, impl_block: &ImplBlock<'ast>, header_start: usize) {
+        if !impl_block.type_params.is_empty() && output.contains("self.clone()") {
+            let missing = |p: &crate::parser::TypeParam| !p.bounds.iter().any(|b| crate::type_classification::is_clone_bound(b));
+            if impl_block.type_params.iter().any(missing) {
+                let mut with_clone = impl_block.type_params.clone();
+                for p in with_clone.iter_mut().filter(|p| missing(p)) {
+                    p.bounds.push("Clone".to_string());
+                }
+                let (old_tp, new_tp) = (self.format_type_params(&impl_block.type_params), self.format_type_params(&with_clone));
+                let header_end = output[header_start..].find(" {\n").map_or(header_start, |i| header_start + i);
+                let header = output[header_start..header_end].replacen(&old_tp, &new_tp, 1);
+                output.replace_range(header_start..header_end, &header);
+            }
         }
     }
 }

@@ -17,6 +17,88 @@ use std::net::SocketAddr;
 use tokio::runtime::Runtime;
 
 // ============================================================================
+// HTTP METHOD
+// ============================================================================
+
+/// HTTP request method (GET, POST, …).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HttpMethod {
+    GET,
+    POST,
+    PUT,
+    DELETE,
+    PATCH,
+    HEAD,
+    OPTIONS,
+}
+
+impl HttpMethod {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HttpMethod::GET => "GET",
+            HttpMethod::POST => "POST",
+            HttpMethod::PUT => "PUT",
+            HttpMethod::DELETE => "DELETE",
+            HttpMethod::PATCH => "PATCH",
+            HttpMethod::HEAD => "HEAD",
+            HttpMethod::OPTIONS => "OPTIONS",
+        }
+    }
+
+    pub fn from_str_name(s: &str) -> Option<Self> {
+        match s.to_ascii_uppercase().as_str() {
+            "GET" => Some(HttpMethod::GET),
+            "POST" => Some(HttpMethod::POST),
+            "PUT" => Some(HttpMethod::PUT),
+            "DELETE" => Some(HttpMethod::DELETE),
+            "PATCH" => Some(HttpMethod::PATCH),
+            "HEAD" => Some(HttpMethod::HEAD),
+            "OPTIONS" => Some(HttpMethod::OPTIONS),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for HttpMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<str> for HttpMethod {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str().eq_ignore_ascii_case(other)
+    }
+}
+
+impl PartialEq<&str> for HttpMethod {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str().eq_ignore_ascii_case(other)
+    }
+}
+
+impl From<&axum::http::Method> for HttpMethod {
+    fn from(method: &axum::http::Method) -> Self {
+        HttpMethod::from(method.clone())
+    }
+}
+
+impl From<axum::http::Method> for HttpMethod {
+    fn from(method: axum::http::Method) -> Self {
+        match method {
+            axum::http::Method::GET => HttpMethod::GET,
+            axum::http::Method::POST => HttpMethod::POST,
+            axum::http::Method::PUT => HttpMethod::PUT,
+            axum::http::Method::DELETE => HttpMethod::DELETE,
+            axum::http::Method::PATCH => HttpMethod::PATCH,
+            axum::http::Method::HEAD => HttpMethod::HEAD,
+            axum::http::Method::OPTIONS => HttpMethod::OPTIONS,
+            _ => HttpMethod::GET, // fallback for extension methods
+        }
+    }
+}
+
+// ============================================================================
 // CLIENT TYPES
 // ============================================================================
 
@@ -66,6 +148,7 @@ impl Response {
 
 /// Perform a GET request
 pub fn get(url: &str) -> Result<Response, String> {
+    crate::caps::net_connect(url);
     let rt = Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let response = reqwest::get(url).await.map_err(|e| e.to_string())?;
@@ -87,6 +170,7 @@ pub fn get(url: &str) -> Result<Response, String> {
 
 /// Perform a POST request with JSON body
 pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, String> {
+    crate::caps::net_connect(url);
     let rt = Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let client = reqwest::Client::new();
@@ -115,15 +199,47 @@ pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, S
 
 /// Perform a POST request with string body
 pub fn post(url: &str, body: &str) -> Result<Response, String> {
+    crate::caps::net_connect(url);
+    client_send_with_body(reqwest::Method::POST, url, Some(body))
+}
+
+/// Perform a PUT request with string body
+pub fn put(url: &str, body: &str) -> Result<Response, String> {
+    crate::caps::net_connect(url);
+    client_send_with_body(reqwest::Method::PUT, url, Some(body))
+}
+
+/// Perform a PATCH request with string body
+pub fn patch(url: &str, body: &str) -> Result<Response, String> {
+    crate::caps::net_connect(url);
+    client_send_with_body(reqwest::Method::PATCH, url, Some(body))
+}
+
+/// Perform a DELETE request
+pub fn delete(url: &str) -> Result<Response, String> {
+    crate::caps::net_connect(url);
+    client_send_with_body(reqwest::Method::DELETE, url, None)
+}
+
+/// Perform a HEAD request
+pub fn head(url: &str) -> Result<Response, String> {
+    crate::caps::net_connect(url);
+    client_send_with_body(reqwest::Method::HEAD, url, None)
+}
+
+fn client_send_with_body(
+    method: reqwest::Method,
+    url: &str,
+    body: Option<&str>,
+) -> Result<Response, String> {
     let rt = Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let client = reqwest::Client::new();
-        let response = client
-            .post(url)
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let mut builder = client.request(method, url);
+        if let Some(body) = body {
+            builder = builder.body(body.to_string());
+        }
+        let response = builder.send().await.map_err(|e| e.to_string())?;
 
         let status = response.status().as_u16();
         let headers = response
@@ -141,6 +257,86 @@ pub fn post(url: &str, body: &str) -> Result<Response, String> {
     })
 }
 
+/// A client request under construction: `http::request(method, url)`, then `header` / `body` /
+/// `timeout_secs`, then `send`.
+#[derive(Debug, Clone)]
+pub struct ClientRequest {
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    timeout_secs: Option<u64>,
+}
+
+/// Start a request. The capability check runs here (the url is what the program is allowed to
+/// reach) and again at `send`.
+pub fn request(method: impl AsRef<str>, url: impl AsRef<str>) -> ClientRequest {
+    crate::caps::net_connect(url.as_ref());
+    ClientRequest {
+        method: method.as_ref().to_ascii_uppercase(),
+        url: url.as_ref().to_string(),
+        headers: Vec::new(),
+        body: None,
+        timeout_secs: None,
+    }
+}
+
+impl ClientRequest {
+    /// Add a request header.
+    pub fn header(mut self, key: impl AsRef<str>, value: impl AsRef<str>) -> Self {
+        self.headers.push((key.as_ref().to_string(), value.as_ref().to_string()));
+        self
+    }
+
+    /// Set the request body.
+    pub fn body(mut self, body: impl AsRef<str>) -> Self {
+        self.body = Some(body.as_ref().to_string());
+        self
+    }
+
+    /// Give up after this many seconds (connect and response together).
+    pub fn timeout_secs(mut self, secs: i64) -> Self {
+        self.timeout_secs = Some(secs.max(0) as u64);
+        self
+    }
+
+    /// Send the request.
+    pub fn send(self) -> Result<Response, String> {
+        crate::caps::net_connect(&self.url);
+        let method = reqwest::Method::from_bytes(self.method.as_bytes()).map_err(|e| e.to_string())?;
+        let rt = Runtime::new().map_err(|e| e.to_string())?;
+        rt.block_on(async {
+            let mut client = reqwest::Client::builder();
+            if let Some(t) = self.timeout_secs {
+                client = client.timeout(std::time::Duration::from_secs(t));
+            }
+            let client = client.build().map_err(|e| e.to_string())?;
+            let mut builder = client.request(method, &self.url);
+            for (k, v) in &self.headers {
+                builder = builder.header(k.as_str(), v.as_str());
+            }
+            if let Some(body) = &self.body {
+                builder = builder.body(body.clone());
+            }
+            let response = builder.send().await.map_err(|e| {
+                if e.is_timeout() {
+                    "timed out".to_string()
+                } else {
+                    e.to_string()
+                }
+            })?;
+            let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+                .collect();
+            let body = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+            Ok(Response { status, body, headers })
+        })
+    }
+}
+
 // ============================================================================
 // SERVER TYPES
 // ============================================================================
@@ -148,7 +344,7 @@ pub fn post(url: &str, body: &str) -> Result<Response, String> {
 /// HTTP Request received by server
 #[derive(Debug, Clone)]
 pub struct Request {
-    pub method: String,
+    pub method: HttpMethod,
     pub path: String,
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
@@ -157,8 +353,8 @@ pub struct Request {
 
 impl Request {
     /// Get request method
-    pub fn method(&self) -> &str {
-        &self.method
+    pub fn method(&self) -> HttpMethod {
+        self.method
     }
 
     /// Get request path
@@ -390,6 +586,32 @@ pub struct Router {
     inner: AxumRouter,
 }
 
+/// Run a user handler on the blocking pool. Handlers are synchronous Windjammer code and may call
+/// `std::db` (which drives its own runtime with `block_on`), so they must not run on a tokio worker
+/// thread. A panicking handler becomes a 500 response.
+async fn run_handler_blocking<F>(f: F) -> ServerResponse
+where
+    F: FnOnce() -> ServerResponse + Send + 'static,
+{
+    match tokio::task::spawn_blocking(f).await {
+        Ok(response) => response,
+        Err(_) => ServerResponse::internal_error("handler panicked".to_string()),
+    }
+}
+
+/// A route as axum 0.8 spells it: the `:name` and `*name` segments Windjammer programs write (the interpreter's
+/// router reads them too) become `{name}` and `{*name}`; axum 0.8 panics on the old spelling.
+fn axum_path(path: &str) -> String {
+    path.split('/')
+        .map(|seg| match (seg.strip_prefix(':'), seg.strip_prefix('*')) {
+            (Some(n), _) => format!("{{{n}}}"),
+            (_, Some(n)) => format!("{{*{n}}}"),
+            _ => seg.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 impl Router {
     /// Create a new router
     pub fn new() -> Self {
@@ -403,7 +625,7 @@ impl Router {
     where
         F: Fn(Request) -> ServerResponse + Clone + Send + Sync + 'static,
     {
-        let path = path.to_string();
+        let path = axum_path(path);
         Self {
             inner: self.inner.route(
                 &path,
@@ -411,7 +633,7 @@ impl Router {
                     let handler = handler.clone();
                     async move {
                         let request = extract_request(req).await;
-                        handler(request)
+                        run_handler_blocking(move || handler(request)).await
                     }
                 }),
             ),
@@ -423,7 +645,7 @@ impl Router {
     where
         F: Fn(Request) -> ServerResponse + Clone + Send + Sync + 'static,
     {
-        let path = path.to_string();
+        let path = axum_path(path);
         Self {
             inner: self.inner.route(
                 &path,
@@ -431,7 +653,7 @@ impl Router {
                     let handler = handler.clone();
                     async move {
                         let request = extract_request(req).await;
-                        handler(request)
+                        run_handler_blocking(move || handler(request)).await
                     }
                 }),
             ),
@@ -443,7 +665,7 @@ impl Router {
     where
         F: Fn(Request) -> ServerResponse + Clone + Send + Sync + 'static,
     {
-        let path = path.to_string();
+        let path = axum_path(path);
         Self {
             inner: self.inner.route(
                 &path,
@@ -451,7 +673,7 @@ impl Router {
                     let handler = handler.clone();
                     async move {
                         let request = extract_request(req).await;
-                        handler(request)
+                        run_handler_blocking(move || handler(request)).await
                     }
                 }),
             ),
@@ -463,7 +685,7 @@ impl Router {
     where
         F: Fn(Request) -> ServerResponse + Clone + Send + Sync + 'static,
     {
-        let path = path.to_string();
+        let path = axum_path(path);
         Self {
             inner: self.inner.route(
                 &path,
@@ -471,7 +693,7 @@ impl Router {
                     let handler = handler.clone();
                     async move {
                         let request = extract_request(req).await;
-                        handler(request)
+                        run_handler_blocking(move || handler(request)).await
                     }
                 }),
             ),
@@ -483,7 +705,7 @@ impl Router {
     where
         F: Fn(Request) -> ServerResponse + Clone + Send + Sync + 'static,
     {
-        let path = path.to_string();
+        let path = axum_path(path);
         Self {
             inner: self.inner.route(
                 &path,
@@ -491,7 +713,7 @@ impl Router {
                     let handler = handler.clone();
                     async move {
                         let request = extract_request(req).await;
-                        handler(request)
+                        run_handler_blocking(move || handler(request)).await
                     }
                 }),
             ),
@@ -518,7 +740,7 @@ pub fn parse_query_string(query: Option<&str>) -> HashMap<String, String> {
 
 /// Extract our Request type from Axum's request
 async fn extract_request(req: AxumRequest) -> Request {
-    let method = req.method().to_string();
+    let method = HttpMethod::from(req.method().clone());
     let path = req.uri().path().to_string();
 
     // Extract query parameters
@@ -548,6 +770,7 @@ async fn extract_request(req: AxumRequest) -> Request {
 
 /// Start an HTTP server
 pub fn serve(addr: &str, router: Router) -> Result<(), String> {
+    crate::caps::net_listen(addr);
     let rt = Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let addr: SocketAddr = addr
@@ -568,7 +791,11 @@ pub fn serve_fn<F>(addr: &str, handler: F) -> Result<(), String>
 where
     F: Fn(&Request) -> ServerResponse + Clone + Send + Sync + 'static,
 {
-    let router = Router::new().get("/*path", move |req: Request| handler(&req));
+    crate::caps::net_listen(addr);
+    // axum 0.8 spells a catch-all `{*path}` (it panics on `/*path`), and the catch-all needs a non-empty tail: `/` is
+    // its own route, so the handler sees every path (a file server's index)
+    let root = handler.clone();
+    let router = Router::new().get("/", move |req: Request| root(&req)).get("/{*path}", move |req: Request| handler(&req));
     serve(addr, router)
 }
 
@@ -579,7 +806,7 @@ where
 /// HTTP Server Request (received by simple server handlers)
 #[derive(Debug, Clone)]
 pub struct ServerRequest {
-    pub method: String,
+    pub method: HttpMethod,
     pub path: String,
     pub query: HashMap<String, String>,
     pub headers: Vec<(String, String)>,
@@ -634,6 +861,7 @@ pub fn server_serve<F>(address: String, port: i64, handler: F) -> Result<(), Str
 where
     F: Fn(ServerRequest) -> ServerResponse + Send + Sync + 'static,
 {
+    crate::caps::net_listen(&format!("{address}:{port}"));
     use std::sync::Arc;
 
     let handler = Arc::new(handler);
@@ -643,7 +871,7 @@ where
         let app = AxumRouter::new().fallback(move |req: AxumRequest| {
             let handler = handler.clone();
             async move {
-                let method = req.method().to_string();
+                let method = HttpMethod::from(req.method().clone());
                 let path = req.uri().path().to_string();
                 let query = parse_query_string(req.uri().query());
                 let headers: Vec<(String, String)> = req
@@ -662,7 +890,7 @@ where
                     headers,
                     body,
                 };
-                let response = handler(wj_req);
+                let response = run_handler_blocking(move || handler(wj_req)).await;
                 response.into_response()
             }
         });
@@ -681,6 +909,25 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_method_from_str_is_case_insensitive() {
+        assert_eq!(HttpMethod::from_str_name("get"), Some(HttpMethod::GET));
+        assert_eq!(HttpMethod::from_str_name("Post"), Some(HttpMethod::POST));
+        assert_eq!(HttpMethod::from_str_name("UNKNOWN"), None);
+    }
+
+    #[test]
+    fn http_method_partial_eq_str() {
+        assert_eq!(HttpMethod::GET, "get");
+        assert_eq!(HttpMethod::POST, "POST");
+        assert_ne!(HttpMethod::DELETE, "GET");
+    }
+
+    #[test]
+    fn http_method_display() {
+        assert_eq!(HttpMethod::PATCH.to_string(), "PATCH");
+    }
 
     #[test]
     fn test_response_constructors() {
@@ -715,7 +962,7 @@ mod tests {
         let mut query = HashMap::new();
         query.insert("as_of".to_string(), "2026-06-15".to_string());
         let req = ServerRequest {
-            method: "GET".to_string(),
+            method: HttpMethod::GET,
             path: "/api/v1/reports/trial-balance".to_string(),
             query,
             headers: vec![],
@@ -728,7 +975,7 @@ mod tests {
     #[test]
     fn server_request_header_lookup_is_case_insensitive() {
         let req = ServerRequest {
-            method: "GET".to_string(),
+            method: HttpMethod::GET,
             path: "/api/v1/accounts".to_string(),
             query: HashMap::new(),
             headers: vec![("x-tenant-slug".to_string(), "demo".to_string())],

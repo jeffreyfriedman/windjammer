@@ -14,8 +14,8 @@
 //!
 //! TDD tests for automatic mutability inference. Current codegen may use `if let Some(x) = &v[i]`
 //! (or `Some(ref mut x)`) when mutating through indexed `Option`s; this suite accepts equivalent
-//! patterns that `rustc` can accept. Reassignment in branches without `let mut` is a known gap: see
-//! `test_let_mut_for_reassigned_var`.
+//! patterns that `rustc` can accept. Local bindings declare their own `mut` (ADR-0002); the `let mut` tests check it
+//! is kept, and `test_let_no_mut_when_read_only` that none is added.
 
 #[path = "common/test_utils.rs"]
 mod test_utils;
@@ -52,16 +52,16 @@ impl ItemStack {
 }
 pub fn merge(slots: Vec<Option<ItemStack>>, to_slot: usize, from_quantity: i32) {
     if let Some(to_stack) = slots[to_slot] {
-        to_stack.add(from_quantity)
+        to_stack.quantity = to_stack.quantity + from_quantity
     }
 }
 "#;
     let result = test_utils::compile_single(src);
     let ok = result.contains("Some(ref mut to_stack)")
-        || (result.contains("if let Some(to_stack) = &slots") && result.contains("to_stack.add"));
+        || (result.contains("if let Some(to_stack) = &slots") && result.contains("to_stack.quantity"));
     assert!(
         ok,
-        "Should generate ref-mut or &slots[…] if-let for to_stack.add(). Got:\n{}",
+        "Should generate ref-mut or &slots[…] if-let for to_stack.quantity mutation. Got:\n{}",
         result
     );
 }
@@ -90,7 +90,7 @@ pub fn read_quantity(slots: Vec<Option<Slot>>, i: usize) -> i32 {
 fn test_let_mut_for_reassigned_var() {
     let src = r#"
 pub fn check(condition: bool) -> bool {
-    let dirty = false
+    let mut dirty = false
     if condition {
         dirty = true
     }
@@ -110,7 +110,7 @@ fn test_let_mut_for_field_mutation() {
     let src = r#"
 pub struct Point { pub x: f32, pub y: f32 }
 pub fn update_point() {
-    let p = Point { x: 0.0, y: 0.0 }
+    let mut p = Point { x: 0.0, y: 0.0 }
     p.x = 1.0
 }
 "#;
@@ -126,7 +126,7 @@ pub fn update_point() {
 fn test_let_mut_for_compound_assignment() {
     let src = r#"
 pub fn counter() -> i32 {
-    let count = 0
+    let mut count = 0
     count += 1
     count += 1
     count
@@ -162,7 +162,7 @@ fn test_if_let_some_ref_mut_nested_from_assignment() {
 pub struct Slot { pub quantity: i32 }
 pub fn transfer_partial(slots: Vec<Option<Slot>>, from_slot: usize, to_slot: usize, can_add: i32) {
     if let Some(to_stack) = slots[to_slot] {
-        to_stack.add(can_add)
+        to_stack.quantity = to_stack.quantity + can_add
         if let Some(from) = slots[from_slot] {
             from.quantity = from.quantity - can_add
         }
@@ -171,10 +171,10 @@ pub fn transfer_partial(slots: Vec<Option<Slot>>, from_slot: usize, to_slot: usi
 "#;
     let result = test_utils::compile_single(src);
     let to_ok = result.contains("Some(ref mut to_stack)")
-        || (result.contains("if let Some(to_stack) = &slots") && result.contains("to_stack.add"));
+        || (result.contains("if let Some(to_stack) = &slots") && result.contains("to_stack.quantity"));
     assert!(
         to_ok,
-        "Should generate ref-mut or &slots if-let for to_stack. Got:\n{}",
+        "Should generate ref-mut or &slots if-let for to_stack.quantity. Got:\n{}",
         result
     );
     let from_ok = result.contains("Some(ref mut from)")
@@ -195,7 +195,7 @@ pub struct Entity { pub transform: Transform, pub velocity: Option<Velocity> }
 pub struct World { pub entities: Vec<Entity> }
 impl World {
     pub fn apply_velocities(self, dt: f32) {
-        for entity in self.entities {
+        for entity in mut self.entities {
             if let Some(vel) = entity.velocity {
                 entity.transform.x = entity.transform.x + vel.dx * dt
                 entity.transform.y = entity.transform.y + vel.dy * dt
@@ -222,16 +222,16 @@ impl ItemStack {
 }
 pub fn add_to_stack(slots: Vec<Option<ItemStack>>, slot: usize, amount: i32) {
     if let Some(stack) = slots[slot] {
-        stack.add(amount)
+        stack.quantity = stack.quantity + amount
     }
 }
 "#;
     let result = test_utils::compile_single(src);
     let ok = result.contains("Some(ref mut stack)")
-        || (result.contains("if let Some(stack) = &slots") && result.contains("stack.add"));
+        || (result.contains("if let Some(stack) = &slots") && result.contains("stack.quantity"));
     assert!(
         ok,
-        "Should generate ref-mut or &slots[…] if-let for stack.add(). Got:\n{}",
+        "Should generate ref-mut or &slots[…] if-let for stack.quantity mutation. Got:\n{}",
         result
     );
 }

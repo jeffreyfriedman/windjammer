@@ -108,6 +108,7 @@ impl<'ast> Analyzer<'ast> {
         program: &Program<'ast>,
         global_signatures: &SignatureRegistry,
     ) -> Result<ProgramAnalysisResult<'ast>, String> {
+        crate::debug_env::count(crate::debug_env::Stage::RegistryCopy);
         let global_arc = std::sync::Arc::new(global_signatures.clone());
         self.analyze_program_with_global_arc(program, &global_arc)
     }
@@ -119,6 +120,7 @@ impl<'ast> Analyzer<'ast> {
         program: &Program<'ast>,
         global_signatures: &std::sync::Arc<SignatureRegistry>,
     ) -> Result<ProgramAnalysisResult<'ast>, String> {
+        crate::debug_env::count(crate::debug_env::Stage::AnalyzerPass);
         // THE PROPER SOLUTION: Multi-pass ownership analysis
         // Iterate until convergence - no workarounds, no heuristics, just correctness
 
@@ -127,6 +129,7 @@ impl<'ast> Analyzer<'ast> {
         // Users shouldn't need to know about Rust's &str vs String distinction.
         self.check_forbidden_rust_patterns(program)?;
 
+        self.imported_paths = std::sync::Arc::new(crate::parser::use_imports::imported_paths(&program.items));
         // PHASE 0: Collect all enum, struct, and trait definitions
         // This must happen before any function analysis
         for item in &program.items {
@@ -141,11 +144,34 @@ impl<'ast> Analyzer<'ast> {
                     if is_copy {
                         self.copy_enums.insert(decl.name.clone());
                     }
+                    self.enum_variant_payloads.insert(decl.name.clone(), decl.variants.iter().map(|v| (v.name.clone(), v.data.clone())).collect());
                 }
                 Item::Trait { decl, .. } => {
                     // Store trait definition for later lookup
                     self.trait_definitions
                         .insert(decl.name.clone(), decl.clone());
+                }
+                Item::Const { name, type_, .. } | Item::Static { name, type_, .. } => {
+                    // The map is usually the library-wide one shared by every file; copy it only when this
+                    // file changes an entry (a copy per file is kept by every analyzed function, Q-MEM-1).
+                    if self.module_const_types.get(name) != Some(type_) {
+                        std::sync::Arc::make_mut(&mut self.module_const_types).insert(name.clone(), type_.clone());
+                    }
+                }
+                Item::Use { path, alias: None, .. } if path.len() >= 2 && path[0] != "std" => {
+                    // `use crate::small::LIMIT`: the bare name is the constant of that module, even where another
+                    // module declares a `LIMIT` of its own (the library map left the bare name out).
+                    let qualified = path[path.len() - 2..].join("::");
+                    if let Some(type_) = self.module_const_types.get(&qualified).cloned() {
+                        let name = &path[path.len() - 1];
+                        if self.module_const_types.get(name) != Some(&type_) {
+                            std::sync::Arc::make_mut(&mut self.module_const_types).insert(name.clone(), type_);
+                        }
+                    }
+                }
+                Item::TypeAlias { name, type_params, target, .. } => {
+                    let params = type_params.iter().map(|p| p.name.clone()).collect();
+                    std::sync::Arc::make_mut(&mut self.type_aliases).insert(name.clone(), (params, target.clone()));
                 }
                 _ => {}
             }
@@ -159,7 +185,7 @@ impl<'ast> Analyzer<'ast> {
         for item in &program.items {
             if let Item::Struct { decl, .. } = item {
                 let has_copy_derive = decl.decorators.iter().any(|decorator| {
-                    decorator.name == "derive"
+                    decorator.is(DecoratorKind::Derive)
                         && decorator.arguments.iter().any(|(_, arg)| {
                             if let crate::parser::ast::Expression::Identifier { name, .. } = arg {
                                 name == "Copy"
@@ -169,7 +195,7 @@ impl<'ast> Analyzer<'ast> {
                         })
                 });
                 let has_drop_derive = decl.decorators.iter().any(|decorator| {
-                    decorator.name == "derive"
+                    decorator.is(DecoratorKind::Derive)
                         && decorator.arguments.iter().any(|(_, arg)| {
                             if let crate::parser::ast::Expression::Identifier { name, .. } = arg {
                                 name == "Drop"
@@ -237,6 +263,7 @@ impl<'ast> Analyzer<'ast> {
         let mut pass_number = 1;
 
         if self.ownership_preconverged {
+            self.raise_trait_params_mutated_by_impls(program, &registry);
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
             self.infer_trait_signatures_from_impls(program, &new_registry)?;
             return Ok((
@@ -249,8 +276,10 @@ impl<'ast> Analyzer<'ast> {
         loop {
             let (new_analyzed, new_registry) = self.analyze_program_pass(program, &registry)?;
 
-            // Check for convergence: did any signatures change?
-            let converged = self.signatures_converged(&registry, &new_registry);
+            // Check for convergence: did any signatures change? (a trait formal an impl raised is a change)
+            let raised = self.raise_trait_receivers_written_by_impls(program, &new_registry)
+                | self.raise_trait_params_mutated_by_impls(program, &new_registry);
+            let converged = !raised && self.signatures_converged(&registry, &new_registry);
 
             if converged {
                 self.infer_trait_signatures_from_impls(program, &new_registry)?;
@@ -497,13 +526,17 @@ impl<'ast> Analyzer<'ast> {
                             // Callers like `obj.method()` resolve to the direct impl in Rust,
                             // so the registry's Type::method entry must reflect the direct impl's
                             // signature (parameter types and ownership).
+                            registry.record_trait_impl_method_key(qualified_name.clone(), impl_block.trait_name.as_deref());
                             if registry.get_signature(&qualified_name).is_none() {
                                 registry.add_function(qualified_name.clone(), signature.clone());
                             }
-                            // Also register under Trait::method for trait-based lookups.
+                            // Trait definition keys stay the AST contract (E0053). Do not
+                            // overwrite `Trait::method` with impl-body borrow convergence.
                             if let Some(trait_name) = &impl_block.trait_name {
                                 let trait_qualified = format!("{}::{}", trait_name, func.name);
-                                registry.add_function(trait_qualified, signature.clone());
+                                if registry.get_signature(&trait_qualified).is_none() {
+                                    registry.add_function(trait_qualified, signature.clone());
+                                }
                             }
                         } else {
                             // Direct impl methods always take priority in the registry.
@@ -584,7 +617,7 @@ impl<'ast> Analyzer<'ast> {
 
                         // Merge: if the impl body infers a stronger ownership
                         // than the abstract trait stub, upgrade the trait entry.
-                        if let Some(existing) = trait_methods.get(&func.name) {
+                        if let Some(existing) = trait_methods.get(&func.name).inspect(|e| Self::keep_trait_params_raised_by_impls(e, &mut analyzed_func)) {
                             let existing_self = existing.inferred_ownership.get("self").copied();
                             let new_self = analyzed_func.inferred_ownership.get("self").copied();
                             let should_upgrade = matches!(
@@ -623,165 +656,201 @@ impl<'ast> Analyzer<'ast> {
                         // Store in a global optimization list (TODO: add to Program-level analysis)
                     }
                 }
-                Item::Mod { items, .. } => {
+                Item::Mod { name: mod_name, items, .. } => {
                     // Recursively analyze items inside inline modules
                     // NOTE: We analyze them for signature registry, but don't add them
                     // to the top-level analyzed list since they'll be generated inside their modules
-                    for item in items {
-                        match item {
-                            Item::Function { decl: func, .. } => {
-                                let mut analyzed_func = self.analyze_function(func, &registry)?;
-                                analyzed_func.const_static_optimizations =
-                                    self.detect_const_static_opportunities(&analyzed_func);
-                                analyzed_func.smallvec_optimizations =
-                                    self.detect_smallvec_opportunities(func);
-                                analyzed_func.cow_optimizations =
-                                    self.detect_cow_opportunities(func);
-                                analyzed_func.cache_locality =
-                                    self.analyze_cache_locality(program, func);
-                                let signature = self.build_signature(&analyzed_func, &registry);
-                                registry.add_function(func.name.clone(), signature);
-                                // Add to analyzed list for codegen to access (but marked as in-module)
-                                analyzed.push(analyzed_func);
-                            }
-                            Item::Impl {
-                                block: impl_block, ..
-                            } => {
-                                // TDD FIX: Multi-pass fixed-point iteration (same as top-level impl blocks)
-                                let mut analyzed_funcs: std::collections::HashMap<
-                                    String,
-                                    AnalyzedFunction<'ast>,
-                                > = std::collections::HashMap::new();
-                                let mut local_registry = registry.clone();
-
-                                // Pass 1: Initial analysis
-                                for func in &impl_block.functions {
-                                    let analyzed_func =
-                                        if let Some(trait_name) = &impl_block.trait_name {
-                                            self.analyze_trait_impl_function(
-                                                func,
-                                                trait_name,
-                                                impl_block,
-                                                program,
-                                                &local_registry,
-                                            )?
-                                        } else {
-                                            self.analyze_function_in_impl(
-                                                func,
-                                                impl_block,
-                                                program,
-                                                &local_registry,
-                                            )?
-                                        };
-                                    analyzed_funcs.insert(func.name.clone(), analyzed_func);
-                                }
-
-                                // Pass 2-N: Fixed-point iteration
-                                let mut changed = true;
-                                let mut iteration = 0;
-                                const MAX_ITERATIONS: usize = 10;
-
-                                while changed && iteration < MAX_ITERATIONS {
-                                    changed = false;
-                                    iteration += 1;
-
-                                    // Update registry
-                                    for (name, analyzed_func) in &analyzed_funcs {
-                                        let signature =
-                                            self.build_signature(analyzed_func, &local_registry);
-                                        local_registry.add_function(name.clone(), signature);
-                                    }
-
-                                    // Re-analyze
-                                    for func in &impl_block.functions {
-                                        let new_analyzed =
-                                            if let Some(trait_name) = &impl_block.trait_name {
-                                                self.analyze_trait_impl_function(
-                                                    func,
-                                                    trait_name,
-                                                    impl_block,
-                                                    program,
-                                                    &local_registry,
-                                                )?
-                                            } else {
-                                                self.analyze_function_in_impl(
-                                                    func,
-                                                    impl_block,
-                                                    program,
-                                                    &local_registry,
-                                                )?
-                                            };
-
-                                        // Check if ownership changed
-                                        let old_analyzed = &analyzed_funcs[&func.name];
-                                        let old_self = old_analyzed
-                                            .inferred_ownership
-                                            .get("self")
-                                            .copied()
-                                            .unwrap_or(OwnershipMode::Owned);
-                                        let new_self = new_analyzed
-                                            .inferred_ownership
-                                            .get("self")
-                                            .copied()
-                                            .unwrap_or(OwnershipMode::Owned);
-
-                                        if old_self != new_self {
-                                            analyzed_funcs.insert(func.name.clone(), new_analyzed);
-                                            changed = true;
-                                        }
-                                    }
-                                }
-
-                                // Process converged results
-                                let is_trait_impl = impl_block.trait_name.is_some();
-                                for func in &impl_block.functions {
-                                    let mut analyzed_func = analyzed_funcs
-                                        .remove(&func.name)
-                                        .expect("Function should exist");
-
-                                    analyzed_func.const_static_optimizations =
-                                        self.detect_const_static_opportunities(&analyzed_func);
-                                    analyzed_func.smallvec_optimizations =
-                                        self.detect_smallvec_opportunities(func);
-                                    analyzed_func.cow_optimizations =
-                                        self.detect_cow_opportunities(func);
-
-                                    analyzed_func.cache_locality =
-                                        self.analyze_cache_locality(program, func);
-
-                                    let signature = self.build_signature(&analyzed_func, &registry);
-                                    let qualified_name =
-                                        format!("{}::{}", impl_block.type_name, func.name);
-                                    if is_trait_impl {
-                                        if registry.get_signature(&qualified_name).is_none() {
-                                            registry
-                                                .add_function(qualified_name, signature.clone());
-                                        }
-                                        if let Some(trait_name) = &impl_block.trait_name {
-                                            let trait_qualified =
-                                                format!("{}::{}", trait_name, func.name);
-                                            registry
-                                                .add_function(trait_qualified, signature.clone());
-                                        }
-                                    } else {
-                                        registry.add_function(qualified_name, signature.clone());
-                                    }
-                                    if is_trait_impl && registry.get_signature(&func.name).is_none()
-                                    {
-                                        registry.add_function(func.name.clone(), signature);
-                                    }
-                                    analyzed.push(analyzed_func);
-                                }
-                            }
-                            // Could recursively handle nested modules here
-                            _ => {}
-                        }
-                    }
+                    self.analyze_inline_module_items(mod_name, items, program, &mut registry, &mut analyzed)?;
                 }
                 _ => {}
             }
         }
 
+        // WJ `std/strings.wj` stubs register owned `string` under `strings::len`
+        // (and aliases). Re-apply the runtime AsRef/&str boundary so multipass
+        // merge cannot last-write Owned over the scanned Rust API.
+        registry.restore_runtime_borrowed_strings_signatures();
         Ok((analyzed, registry))
+    }
+
+    /// Items of an inline module (and its nested modules): analyzed and registered under the bare name
+    /// (legacy, last writer wins among homonyms) and the module-qualified path, their identity (C3).
+    fn analyze_inline_module_items(
+        &mut self,
+        mod_name: &str,
+        items: &[Item<'ast>],
+        program: &Program<'ast>,
+        registry: &mut SignatureRegistry,
+        analyzed: &mut Vec<AnalyzedFunction<'ast>>,
+    ) -> Result<(), String> {
+        for (module_path, item) in crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items) {
+            match item {
+                Item::Function { decl: func, .. } => {
+                    let mut analyzed_func = self.analyze_function(func, registry)?;
+                    analyzed_func.const_static_optimizations =
+                        self.detect_const_static_opportunities(&analyzed_func);
+                    analyzed_func.smallvec_optimizations =
+                        self.detect_smallvec_opportunities(func);
+                    analyzed_func.cow_optimizations =
+                        self.detect_cow_opportunities(func);
+                    analyzed_func.cache_locality =
+                        self.analyze_cache_locality(program, func);
+                    let signature = self.build_signature(&analyzed_func, registry);
+                    // C3: the module-qualified path is the identity (resolver `Def::path`);
+                    // the bare key is legacy and last-writer-wins among homonyms.
+                    registry.add_function(
+                        format!("{}::{}", module_path.join("::"), func.name),
+                        signature.clone(),
+                    );
+                    registry.add_function(func.name.clone(), signature);
+                    analyzed_func.module_path = module_path.clone();
+                    // Add to analyzed list for codegen to access (but marked as in-module)
+                    analyzed.push(analyzed_func);
+                }
+                Item::Impl {
+                    block: impl_block, ..
+                } => {
+                    // TDD FIX: Multi-pass fixed-point iteration (same as top-level impl blocks)
+                    let mut analyzed_funcs: std::collections::HashMap<
+                        String,
+                        AnalyzedFunction<'ast>,
+                    > = std::collections::HashMap::new();
+                    let mut local_registry = registry.clone();
+
+                    // Pass 1: Initial analysis
+                    for func in &impl_block.functions {
+                        let analyzed_func =
+                            if let Some(trait_name) = &impl_block.trait_name {
+                                self.analyze_trait_impl_function(
+                                    func,
+                                    trait_name,
+                                    impl_block,
+                                    program,
+                                    &local_registry,
+                                )?
+                            } else {
+                                self.analyze_function_in_impl(
+                                    func,
+                                    impl_block,
+                                    program,
+                                    &local_registry,
+                                )?
+                            };
+                        analyzed_funcs.insert(func.name.clone(), analyzed_func);
+                    }
+
+                    // Pass 2-N: Fixed-point iteration
+                    let mut changed = true;
+                    let mut iteration = 0;
+                    const MAX_ITERATIONS: usize = 10;
+
+                    while changed && iteration < MAX_ITERATIONS {
+                        changed = false;
+                        iteration += 1;
+
+                        // Update registry
+                        for (name, analyzed_func) in &analyzed_funcs {
+                            let signature =
+                                self.build_signature(analyzed_func, &local_registry);
+                            local_registry.add_function(name.clone(), signature);
+                        }
+
+                        // Re-analyze
+                        for func in &impl_block.functions {
+                            let new_analyzed =
+                                if let Some(trait_name) = &impl_block.trait_name {
+                                    self.analyze_trait_impl_function(
+                                        func,
+                                        trait_name,
+                                        impl_block,
+                                        program,
+                                        &local_registry,
+                                    )?
+                                } else {
+                                    self.analyze_function_in_impl(
+                                        func,
+                                        impl_block,
+                                        program,
+                                        &local_registry,
+                                    )?
+                                };
+
+                            // Check if ownership changed
+                            let old_analyzed = &analyzed_funcs[&func.name];
+                            let old_self = old_analyzed
+                                .inferred_ownership
+                                .get("self")
+                                .copied()
+                                .unwrap_or(OwnershipMode::Owned);
+                            let new_self = new_analyzed
+                                .inferred_ownership
+                                .get("self")
+                                .copied()
+                                .unwrap_or(OwnershipMode::Owned);
+
+                            if old_self != new_self {
+                                analyzed_funcs.insert(func.name.clone(), new_analyzed);
+                                changed = true;
+                            }
+                        }
+                    }
+
+                    // Process converged results
+                    let is_trait_impl = impl_block.trait_name.is_some();
+                    for func in &impl_block.functions {
+                        let mut analyzed_func = analyzed_funcs
+                            .remove(&func.name)
+                            .expect("Function should exist");
+
+                        analyzed_func.const_static_optimizations =
+                            self.detect_const_static_opportunities(&analyzed_func);
+                        analyzed_func.smallvec_optimizations =
+                            self.detect_smallvec_opportunities(func);
+                        analyzed_func.cow_optimizations =
+                            self.detect_cow_opportunities(func);
+
+                        analyzed_func.cache_locality =
+                            self.analyze_cache_locality(program, func);
+
+                        let signature = self.build_signature(&analyzed_func, registry);
+                        let qualified_name =
+                            format!("{}::{}", impl_block.type_name, func.name);
+                        if is_trait_impl {
+                            registry
+                                .record_trait_impl_method_key(qualified_name.clone(), impl_block.trait_name.as_deref());
+                            if registry.get_signature(&qualified_name).is_none() {
+                                registry
+                                    .add_function(qualified_name, signature.clone());
+                            }
+                            if let Some(trait_name) = &impl_block.trait_name {
+                                let trait_qualified =
+                                    format!("{}::{}", trait_name, func.name);
+                                if registry.get_signature(&trait_qualified).is_none() {
+                                    registry.add_function(
+                                        trait_qualified,
+                                        signature.clone(),
+                                    );
+                                }
+                            }
+                        } else {
+                            registry.add_function(
+                                format!("{}::{qualified_name}", module_path.join("::")),
+                                signature.clone(),
+                            );
+                            registry.add_function(qualified_name, signature.clone());
+                        }
+                        if is_trait_impl && registry.get_signature(&func.name).is_none()
+                        {
+                            registry.add_function(func.name.clone(), signature);
+                        }
+                        analyzed_func.module_path = module_path.clone();
+                        analyzed.push(analyzed_func);
+                    }
+                }
+                // Could recursively handle nested modules here
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }

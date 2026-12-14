@@ -1,5 +1,10 @@
 //! Multi-target safety encodings.
 //!
+//! NOTE (backends audit): only the Rust arms are used by emitters. The Go/JS/TS/WASM arms are descriptive:
+//! the Go and JS/TS backends take parameter modes (`ParamMode`) from the analyzer registry in
+//! `codegen::portable::env` and insert value-semantics copies in `codegen::portable::lower`, so the old
+//! `encode_go_call_argument`/`encode_js_call_argument` wrappers (never called) were removed.
+//!
 //! Defines how the Safety-Typed IR maps to idiomatic safety constructs in
 //! each target language. The IR guarantees safety; each backend encodes it.
 //!
@@ -204,19 +209,61 @@ pub fn encode_ownership(ownership: &OwnedType, target: Target) -> OwnershipEncod
     }
 }
 
+/// FnOnce / closure texts must stay by-value (`move || …`). Shared-borrow
+/// encoding used to emit `&(move || …)`; last-writer then peeled `&` and left
+/// `spawn((move || …))` (P3.457). Identity here matches `apply_shared_borrow_prefix`.
+fn rust_closure_identity(expr: &str) -> Option<String> {
+    let mut t = expr.trim();
+    while t.starts_with('&') && !t.starts_with("&mut ") {
+        t = t[1..].trim();
+    }
+    let inner = if crate::ir::coercion::parens_wrap_whole(t) {
+        t[1..t.len() - 1].trim()
+    } else {
+        t
+    };
+    if inner.starts_with("move ||")
+        || inner.starts_with("||")
+        || (inner.starts_with('|') && inner.contains('|'))
+    {
+        Some(inner.to_string())
+    } else {
+        None
+    }
+}
+
 /// Wrap `expr` in a shared borrow, parenthesizing when needed for precedence.
 pub(crate) fn rust_shared_borrow(expr: &str) -> String {
-    if expr.starts_with('&') && !expr.starts_with("&mut ") {
-        return expr.to_string();
+    if let Some(closure) = rust_closure_identity(expr) {
+        return closure;
     }
     // Rust string literals are already `&str`; `&"…"` is `&&str`.
     if crate::codegen::rust::expression_utilities::is_rust_string_literal_text(expr) {
         return expr.to_string();
     }
-    if needs_borrow_parentheses(expr) {
-        format!("&({expr})")
+    // P3.402: char is Copy + Pattern by value; `&'.'` is not a valid Pattern.
+    if crate::codegen::rust::expression_utilities::is_rust_char_literal_text(expr) {
+        return expr.to_string();
+    }
+    // Keep `&mut place` — this encoder is shared-ref only.
+    if expr.starts_with("&mut ") {
+        return expr.to_string();
+    }
+    // Stale auto-/user-clone before Borrow: `&x.clone()` is never needed for a shared
+    // formal — peel to the binding then borrow (Connection reuse / demoted `&str`).
+    // Must run even when `expr` already starts with `&` (early-return used to keep `&x.clone()`).
+    // Do **not** peel `.to_string()` / `.to_owned()`: those convert Display/non-text
+    // (`i32.to_string()` into `push_str`) as well as text no-ops. `&self.rows.to_string()`
+    // is required; `&name.to_string()` is still a valid `&str` source.
+    let mut base = crate::codegen::rust::expression_utilities::borrow_base_expr(expr).to_string();
+    crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut base);
+    if base.starts_with('&') && !base.starts_with("&mut ") {
+        return base;
+    }
+    if needs_borrow_parentheses(&base) {
+        format!("&({base})")
     } else {
-        format!("&{expr}")
+        format!("&{base}")
     }
 }
 
@@ -233,17 +280,59 @@ fn rust_mut_borrow(expr: &str) -> String {
     }
 }
 
+/// Rust `as` binds tighter than `*`, `+`, and shifts. Cast the whole expression.
+pub fn rust_numeric_cast(expr: &str, cast: &str) -> String {
+    let t = expr.trim();
+    if needs_cast_operand_parens(t) {
+        format!("({t}) as {cast}")
+    } else {
+        format!("{t} as {cast}")
+    }
+}
+
+fn needs_cast_operand_parens(expr: &str) -> bool {
+    if is_parenthesized_group(expr) {
+        return false;
+    }
+    needs_borrow_parentheses(expr)
+}
+
+fn is_parenthesized_group(expr: &str) -> bool {
+    let bytes = expr.trim().as_bytes();
+    if bytes.first() != Some(&b'(') || bytes.last() != Some(&b')') {
+        return false;
+    }
+    let mut depth = 0i32;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1 == bytes.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn needs_borrow_parentheses(expr: &str) -> bool {
-    expr.contains(" as ")
-        || expr.contains(" + ")
-        || expr.contains(" - ")
-        || expr.contains(" * ")
-        || expr.contains(" / ")
-        || expr.contains(" % ")
-        || expr.contains(" << ")
-        || expr.contains(" >> ")
-        || expr.contains(" && ")
-        || expr.contains(" || ")
+    let t = expr.trim();
+    if t.starts_with("move ||") || t.starts_with("||") || (t.starts_with('|') && t.contains('|')) {
+        return true;
+    }
+    t.contains(" as ")
+        || t.contains(" + ")
+        || t.contains(" - ")
+        || t.contains(" * ")
+        || t.contains(" / ")
+        || t.contains(" % ")
+        || t.contains(" << ")
+        || t.contains(" >> ")
+        || t.contains(" && ")
+        || (!t.starts_with("move ||") && !t.starts_with("||") && t.contains(" || "))
 }
 
 /// Apply a target-agnostic coercion to a generated expression string.
@@ -253,50 +342,39 @@ pub fn apply_coercion(kind: &CoercionKind, expr: &str, target: Target) -> String
         (Target::Rust, CoercionKind::Borrow) => rust_shared_borrow(expr),
         (Target::Rust, CoercionKind::MutBorrow) => rust_mut_borrow(expr),
         (Target::Rust, CoercionKind::Clone) => {
-            if expr.ends_with(".clone()")
-                || expr.ends_with(".to_string()")
-                || expr.ends_with(".to_owned()")
-            {
-                expr.to_string()
+            let core = if let Some(rest) = expr.strip_prefix("&mut ") {
+                rest
+            } else if let Some(rest) = expr.strip_prefix('&') {
+                rest
             } else {
-                let core = if let Some(rest) = expr.strip_prefix("&mut ") {
-                    rest
-                } else if let Some(rest) = expr.strip_prefix('&') {
-                    rest
-                } else {
-                    expr
-                };
-                let core = core
-                    .strip_prefix('(')
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or(core);
-                format!("{core}.clone()")
-            }
+                expr
+            };
+            crate::codegen::rust::expression_utilities::append_rust_clone(core)
         }
         (Target::Rust, CoercionKind::Deref) => {
+            // Never `*x.clone()`: Deref is only for Copy pointees.
+            let peel = |s: &str| {
+                let t = s.trim();
+                let mut core = if crate::ir::coercion::parens_wrap_whole(t) { t[1..t.len() - 1].trim() } else { s.trim() }.to_string();
+                crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut core);
+                core
+            };
             if expr.starts_with('*') {
-                expr.to_string()
+                let inner = peel(expr.trim().trim_start_matches('*'));
+                format!("*{inner}")
             } else if expr.trim().starts_with('&')
                 || (expr.trim().starts_with('(') && expr.contains('&'))
             {
                 // `&x` / `(&x)` → owned Copy: strip borrow (auto-copy), do not `*x`.
-                let core = expr
-                    .trim()
-                    .strip_prefix('(')
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or(expr)
-                    .trim()
+                let core = peel(expr);
+                let core = core
                     .trim_start_matches("&mut ")
-                    .trim_start_matches('&');
-                core.to_string()
+                    .trim_start_matches('&')
+                    .to_string();
+                core
             } else {
-                // Bare `&T` binding name → `*name`.
-                let core = expr
-                    .trim()
-                    .strip_prefix('(')
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or(expr)
-                    .trim();
+                // Bare `&T` binding name → `*name` (strip stale auto-clone first).
+                let core = peel(expr);
                 format!("*{core}")
             }
         }
@@ -311,7 +389,8 @@ pub fn apply_coercion(kind: &CoercionKind, expr: &str, target: Target) -> String
             if core.ends_with(".to_string()") || core.ends_with(".to_owned()") {
                 expr.to_string()
             } else {
-                format!("{}.to_string()", core)
+                // a copy of borrowed text is made once: `t.clone()` of a `&str` is still `&str`
+                format!("{}.to_string()", core.strip_suffix(".clone()").unwrap_or(core))
             }
         }
         (Target::Rust, CoercionKind::StripBorrow) => {
@@ -320,7 +399,7 @@ pub fn apply_coercion(kind: &CoercionKind, expr: &str, target: Target) -> String
                 rest.to_string()
             } else if let Some(rest) = trimmed.strip_prefix('&') {
                 rest.to_string()
-            } else if trimmed.starts_with('(') && trimmed.ends_with(')') {
+            } else if crate::ir::coercion::parens_wrap_whole(trimmed) {
                 let inner = trimmed[1..trimmed.len() - 1].trim();
                 if let Some(rest) = inner.strip_prefix("&mut ") {
                     rest.to_string()
@@ -334,7 +413,7 @@ pub fn apply_coercion(kind: &CoercionKind, expr: &str, target: Target) -> String
             }
         }
         (Target::Rust, CoercionKind::NumericCast(base)) => {
-            format!("{} as {}", expr, base_type_rust_cast(base))
+            rust_numeric_cast(expr, base_type_rust_cast(base))
         }
         // Go/JS/WASM: pass-through for now; IR encodings expand in phase 3.
         (_, CoercionKind::Borrow | CoercionKind::MutBorrow | CoercionKind::StripBorrow) => {
@@ -374,6 +453,8 @@ fn base_type_rust_cast(base: &BaseType) -> &'static str {
         BaseType::U32 => "u32",
         BaseType::U64 => "u64",
         BaseType::U128 => "u128",
+        BaseType::Usize => "usize",
+        BaseType::Isize => "isize",
         _ => "/* unknown cast */",
     }
 }
@@ -470,6 +551,19 @@ pub fn standard_equivalence_tests() -> Vec<SemanticEquivalenceTest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_cast_parenthesizes_product() {
+        assert_eq!(
+            rust_numeric_cast("max_triangles * 48_i32", "u32"),
+            "(max_triangles * 48_i32) as u32"
+        );
+        assert_eq!(rust_numeric_cast("n", "u32"), "n as u32");
+        assert_eq!(
+            rust_numeric_cast("(max_triangles * 48_i32)", "u32"),
+            "(max_triangles * 48_i32) as u32"
+        );
+    }
 
     #[test]
     fn test_rust_owned_encoding() {
@@ -581,11 +675,53 @@ mod tests {
     fn test_rust_shared_borrow_skips_string_literals() {
         assert_eq!(rust_shared_borrow(r#""</div>""#), r#""</div>""#);
         assert_eq!(rust_shared_borrow("key"), "&key");
+        assert_eq!(
+            rust_shared_borrow("dated_label.clone()"),
+            "&dated_label",
+            "Borrow must peel stale .clone() before &"
+        );
+        assert_eq!(
+            rust_shared_borrow("&conn.clone()"),
+            "&conn",
+            "Borrow must peel stale &x.clone() (non-Clone Connection reuse)"
+        );
+        assert_eq!(rust_shared_borrow("&conn"), "&conn");
+        assert_eq!(
+            rust_shared_borrow("self.rows.to_string()"),
+            "&self.rows.to_string()",
+            "Borrow must keep Display→String conversion (push_str(&i32) is invalid)"
+        );
+        assert_eq!(
+            rust_shared_borrow("self.max_length.to_string()"),
+            "&self.max_length.to_string()"
+        );
+        assert_eq!(
+            apply_coercion(&CoercionKind::ToOwnedString, "self.rows", Target::Rust),
+            "self.rows.to_string()",
+            "genuine Display convert must encode ToOwnedString, not Identity/Borrow"
+        );
         // Owned String → &str still borrows non-literals.
         let actual = SafetyType::owned(BaseType::String);
         let expected = SafetyType::borrowed(BaseType::String, Region::fresh(0));
         let encoded = encode_call_argument(&actual, &expected, Target::Rust, r#""</div>""#);
         assert_eq!(encoded, r#""</div>""#);
+    }
+
+    #[test]
+    fn test_rust_shared_borrow_skips_char_literals() {
+        // P3.402: `path.split('.')` must not emit `path.split(&'.')`.
+        assert_eq!(rust_shared_borrow("'.'"), "'.'");
+        assert_eq!(rust_shared_borrow("'/'"), "'/'");
+        assert_eq!(rust_shared_borrow("key"), "&key");
+    }
+
+    #[test]
+    fn rust_shared_borrow_keeps_move_closure_by_value() {
+        let body = "move || match cell.lock() { Ok(_) => {} Err(_) => {} }";
+        assert_eq!(rust_shared_borrow(body), body);
+        assert_eq!(rust_shared_borrow(&format!("&({body})")), body);
+        assert_eq!(rust_shared_borrow(&format!("({body})")), body);
+        assert_eq!(rust_shared_borrow("|| x"), "|| x");
     }
 
     #[test]

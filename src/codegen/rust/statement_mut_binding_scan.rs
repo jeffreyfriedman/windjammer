@@ -70,7 +70,9 @@ impl<'ast> CodeGenerator<'ast> {
                 .any(|s| self.statement_binding_mut_method_scan(s, binding)),
             Expression::MethodCall { object, method, .. } => {
                 if let Expression::Identifier { name, .. } = &**object {
-                    if name == binding && self.codegen_method_likely_mutates_receiver(method) {
+                    if name == binding
+                        && self.codegen_method_likely_mutates_receiver(method, binding)
+                    {
                         return true;
                     }
                 }
@@ -90,7 +92,9 @@ impl<'ast> CodeGenerator<'ast> {
             } => {
                 if let Expression::FieldAccess { object, field, .. } = &**function {
                     if let Expression::Identifier { name, .. } = &**object {
-                        if name == binding && self.codegen_method_likely_mutates_receiver(field) {
+                        if name == binding
+                            && self.codegen_method_likely_mutates_receiver(field, binding)
+                        {
                             return true;
                         }
                     }
@@ -104,8 +108,28 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn codegen_method_likely_mutates_receiver(&self, method: &str) -> bool {
-        super::stdlib_method_traits::method_mutates_receiver(method)
+    fn binding_type_base_for_mut_check(&self, binding: &str) -> Option<String> {
+        self.local_var_types
+            .get(binding)
+            .and_then(crate::type_classification::type_to_registry_base)
+            .or_else(|| {
+                self.current_function_params
+                    .iter()
+                    .find(|p| p.name == binding)
+                    .and_then(|p| crate::type_classification::type_to_registry_base(&p.type_))
+            })
+    }
+
+    fn codegen_method_likely_mutates_receiver(&self, method: &str, binding: &str) -> bool {
+        let Some(receiver_base) = self.binding_type_base_for_mut_check(binding) else {
+            // Unknown binding type: defer to type-aware path; never unqualified consensus.
+            return false;
+        };
+        crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+            method,
+            Some(receiver_base.as_str()),
+            &self.signature_registry,
+        )
     }
 
     /// Like `expr_binding_receives_mutating_method_call` but also consults
@@ -154,6 +178,14 @@ impl<'ast> CodeGenerator<'ast> {
                             return true;
                         }
                     }
+                }
+                // P3.511: free `note_get_reply(note)` with a demoted `&mut Note` formal
+                // must upgrade `Some(note)` → `Some(mut note)` (same oracle as MethodCall).
+                if arguments.iter().enumerate().any(|(i, (_, a))| {
+                    matches!(a, Expression::Identifier { name, .. } if name == binding)
+                        && self.free_call_argument_expects_mut_borrow(function, i)
+                }) {
+                    return true;
                 }
                 self.binding_receives_mutating_call_with_sig_check(function, binding, binding_type)
                     || arguments.iter().any(|(_, a)| {
@@ -222,6 +254,37 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// Free `callee(binding, …)` — same mut-slot oracle as method args.
+    fn free_call_argument_expects_mut_borrow(
+        &self,
+        function: &Expression<'ast>,
+        arg_idx: usize,
+    ) -> bool {
+        let callee = match function {
+            Expression::Identifier { name, .. } => name.as_str(),
+            Expression::FieldAccess { field, object, .. } => {
+                if let Expression::Identifier { name: module, .. } = &**object {
+                    let qualified = format!("{module}::{field}");
+                    if self.callee_slot_emits_mut_borrow(&qualified, arg_idx)
+                        || self.callee_slot_emits_mut_borrow(field, arg_idx)
+                    {
+                        return true;
+                    }
+                }
+                return self.callee_slot_emits_mut_borrow(field, arg_idx);
+            }
+            _ => return false,
+        };
+        self.callee_slot_emits_mut_borrow(callee, arg_idx)
+            || self.ir_callee_arg_expects_mut_borrow(
+                &self.signature_registry,
+                callee,
+                arg_idx,
+                Some(arg_idx + 1),
+                self.signature_registry.get_signature(callee),
+            )
+    }
+
     /// Whether argument `arg_idx` of `receiver.method(...)` expects `&mut` (e.g. `is_available(world, …)`).
     fn method_call_argument_expects_mut_borrow(
         &self,
@@ -266,20 +329,22 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Check if a method on the given type is known to mutate its receiver,
-    /// using both the stdlib method registry and the signature registry.
+    /// preferring signature registry (type-qualified) over unqualified consensus.
     fn method_mutates_via_registry_or_sig(&self, method: &str, receiver_type: &Type) -> bool {
-        if super::stdlib_method_traits::method_mutates_receiver(method) {
-            return true;
-        }
         let type_name = match receiver_type {
-            Type::Custom(name) => name.as_str(),
-            _ => return false,
-        };
-        let qualified = format!("{}::{}", type_name, method);
-        if let Some(sig) = self.get_signature_with_global(&qualified) {
-            if sig.has_self_receiver && !sig.param_ownership.is_empty() {
-                return sig.param_ownership[0] == crate::analyzer::OwnershipMode::MutBorrowed;
+            Type::Custom(name) => Some(name.as_str()),
+            Type::Parameterized(base, _) => Some(base.as_str()),
+            Type::Reference(inner) | Type::MutableReference(inner) => {
+                return self.method_mutates_via_registry_or_sig(method, inner);
             }
+            _ => None,
+        };
+        if let Some(tn) = type_name {
+            return crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+                method,
+                Some(tn),
+                &self.signature_registry,
+            );
         }
         false
     }

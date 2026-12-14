@@ -28,54 +28,95 @@ impl<'ast> CodeGenerator<'ast> {
             return body;
         }
 
-        let mut new_body = String::new();
+        let insert_before = Self::function_level_tail_line_index(&lines);
 
-        // Find the last non-empty, non-comment line (likely the return expression or last statement)
-        let mut last_line_idx = lines.len() - 1;
-        while last_line_idx > 0 {
-            let trimmed = lines[last_line_idx].trim();
-            if !trimmed.is_empty() && !trimmed.starts_with("//") {
-                break;
-            }
-            last_line_idx -= 1;
-        }
-
-        // Copy all lines except the last one
-        for (i, line) in lines.iter().enumerate() {
-            if i < last_line_idx {
-                new_body.push_str(line);
-                new_body.push('\n');
-            }
-        }
-
-        // Insert defer drop statements before the final return/expression
+        let mut defer_lines = String::new();
         for opt in optimizations {
-            // Defensive: never move a binding that still appears in the return line.
-            if lines[last_line_idx].contains(&opt.variable) {
+            if lines[insert_before..]
+                .iter()
+                .any(|line| line.contains(&opt.variable))
+            {
                 continue;
             }
-            // Generate the defer drop code
-            new_body.push_str(&self.indent());
-            new_body.push_str(&format!(
+            // Owned map/collection helpers that tail-match / `matches!` on `.get`
+            // borrow the param — defer-drop must not splice (wj-notes-api
+            // int_from_map; P3.676 Some(_)→matches! + spawn).
+            let get_borrow = body.contains(&format!("{}.get(", opt.variable))
+                || body.contains(&format!("{}.get(&", opt.variable));
+            if get_borrow
+                && (body.contains("match ")
+                    || body.contains("matches!(")
+                    || body.contains("!matches!("))
+            {
+                continue;
+            }
+            defer_lines.push_str(&self.indent());
+            defer_lines.push_str(&format!(
                 "// DEFER DROP: Deallocate {} ({:?}) in background thread for faster return\n",
                 opt.variable, opt.estimated_size
             ));
-            new_body.push_str(&self.indent());
-            new_body.push_str(&format!(
+            defer_lines.push_str(&self.indent());
+            defer_lines.push_str(&format!(
                 "std::thread::spawn(move || drop({}));\n",
                 opt.variable
             ));
         }
 
-        // Add the final line (return expression or last statement)
-        new_body.push_str(lines[last_line_idx]);
+        // All opts skipped (e.g. single-line `matches!(map.get…)`): keep the
+        // original body so we do not strip the trailing newline before `}`.
+        if defer_lines.is_empty() {
+            return body;
+        }
 
-        // Add any trailing lines (closing braces, etc.)
-        for line in &lines[last_line_idx + 1..] {
-            new_body.push('\n');
+        let mut new_body = String::new();
+        for (i, line) in lines.iter().enumerate() {
+            if i < insert_before {
+                new_body.push_str(line);
+                new_body.push('\n');
+            }
+        }
+        new_body.push_str(&defer_lines);
+        for line in &lines[insert_before..] {
             new_body.push_str(line);
+            if *line != lines[lines.len() - 1] {
+                new_body.push('\n');
+            }
         }
 
         new_body
+    }
+
+    /// Insertion point for defer-drop lines inside a generated function body.
+    ///
+    /// `body` is the inner block (no surrounding `fn { … }`). Treat depth as starting
+    /// inside the function so a tail `match { … }` is not mistaken for the function
+    /// tail (wj-notes-api `int_from_map` mid-match spawn).
+    fn function_level_tail_line_index(lines: &[&str]) -> usize {
+        let mut depth = 1i32;
+        let mut insert = lines.len();
+        for (i, line) in lines.iter().enumerate() {
+            let before = depth;
+            for ch in line.chars() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ => {}
+                }
+            }
+            if before == 1 && depth == 0 {
+                insert = i;
+                break;
+            }
+        }
+        // Single-line expression bodies (`matches!(map.get(…), …)`) have no
+        // braces — treat the sole line as the return expression so the
+        // variable-in-tail check can skip defer-drop (P3.676).
+        if insert == lines.len() && !lines.is_empty() {
+            let last = lines.last().map(|s| s.trim()).unwrap_or("");
+            if !last.is_empty() && !last.starts_with('}') && !last.ends_with('{') {
+                insert = lines.len().saturating_sub(1);
+            }
+        }
+        insert
     }
 }

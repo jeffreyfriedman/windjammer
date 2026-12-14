@@ -89,13 +89,19 @@ fn expr_scan_field_enum_match_scrutinee(
         Expression::FieldAccess { object, .. } => {
             expr_scan_field_enum_match_scrutinee(name, object, saw_scrutinee, other_use);
         }
-        Expression::MethodCall { object, arguments, .. } => {
+        Expression::MethodCall {
+            object, arguments, ..
+        } => {
             expr_scan_field_enum_match_scrutinee(name, object, saw_scrutinee, other_use);
             for (_, arg) in arguments {
                 expr_scan_field_enum_match_scrutinee(name, arg, saw_scrutinee, other_use);
             }
         }
-        Expression::Call { function, arguments, .. } => {
+        Expression::Call {
+            function,
+            arguments,
+            ..
+        } => {
             expr_scan_field_enum_match_scrutinee(name, function, saw_scrutinee, other_use);
             for (_, arg) in arguments {
                 expr_scan_field_enum_match_scrutinee(name, arg, saw_scrutinee, other_use);
@@ -152,12 +158,16 @@ fn expr_scan_field_enum_match_scrutinee(
                 expr_scan_field_enum_match_scrutinee(name, arg, saw_scrutinee, other_use);
             }
         }
-        Expression::ChannelSend { channel, value, .. } => {
-            expr_scan_field_enum_match_scrutinee(name, channel, saw_scrutinee, other_use);
-            expr_scan_field_enum_match_scrutinee(name, value, saw_scrutinee, other_use);
+        Expression::Scope { body, .. } => {
+            expr_scan_field_enum_match_scrutinee(name, body, saw_scrutinee, other_use);
         }
-        Expression::ChannelRecv { channel, .. } => {
-            expr_scan_field_enum_match_scrutinee(name, channel, saw_scrutinee, other_use);
+        Expression::Select { arms, .. } => {
+            for a in arms {
+                if let Some(s) = a.source {
+                    expr_scan_field_enum_match_scrutinee(name, s, saw_scrutinee, other_use);
+                }
+                expr_scan_field_enum_match_scrutinee(name, a.body, saw_scrutinee, other_use);
+            }
         }
         _ => {}
     }
@@ -174,4 +184,125 @@ pub(crate) fn param_only_used_as_field_enum_match_scrutinee<'ast>(
         stmt_scan_field_enum_match_scrutinee(name, stmt, &mut saw_scrutinee, &mut other_use);
     }
     saw_scrutinee && !other_use
+}
+
+/// True when `name` is a bare argument to an enum variant constructor (`Shape::Named(name)`).
+///
+/// Used to keep concrete `String` formals (not `impl Into<String>`) when the value is
+/// moved into a variant payload that is typed as owned `String`.
+pub(crate) fn param_consumed_by_enum_variant_ctor<'ast>(
+    name: &str,
+    statements: &[&'ast Statement<'ast>],
+) -> bool {
+    statements
+        .iter()
+        .any(|stmt| stmt_has_enum_variant_consuming(name, stmt))
+}
+
+fn looks_like_enum_variant_constructor(fn_name: &str) -> bool {
+    fn_name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase())
+}
+
+fn stmt_has_enum_variant_consuming(name: &str, stmt: &Statement<'_>) -> bool {
+    match stmt {
+        Statement::Let { value, .. } | Statement::Expression { expr: value, .. } => {
+            expr_has_enum_variant_consuming(name, value)
+        }
+        Statement::Return {
+            value: Some(expr), ..
+        }
+        | Statement::Assignment { value: expr, .. } => expr_has_enum_variant_consuming(name, expr),
+        Statement::Match { value, arms, .. } => {
+            expr_has_enum_variant_consuming(name, value)
+                || arms
+                    .iter()
+                    .any(|arm| expr_has_enum_variant_consuming(name, arm.body))
+        }
+        Statement::If {
+            condition,
+            then_block,
+            else_block,
+            ..
+        } => {
+            expr_has_enum_variant_consuming(name, condition)
+                || then_block
+                    .iter()
+                    .any(|s| stmt_has_enum_variant_consuming(name, s))
+                || else_block
+                    .as_ref()
+                    .is_some_and(|b| b.iter().any(|s| stmt_has_enum_variant_consuming(name, s)))
+        }
+        Statement::For { body, .. }
+        | Statement::While { body, .. }
+        | Statement::Loop { body, .. } => body
+            .iter()
+            .any(|s| stmt_has_enum_variant_consuming(name, s)),
+        _ => false,
+    }
+}
+
+fn expr_has_enum_variant_consuming(name: &str, expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::Call {
+            function,
+            arguments,
+            ..
+        } => {
+            let is_enum_variant = match &**function {
+                Expression::Identifier { name: fn_name, .. } => {
+                    looks_like_enum_variant_constructor(fn_name)
+                }
+                Expression::FieldAccess { field, .. } => {
+                    field.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                }
+                _ => false,
+            };
+            if is_enum_variant
+                && arguments.iter().any(|(_label, arg)| {
+                    matches!(arg, Expression::Identifier { name: id, .. } if id == name)
+                })
+            {
+                return true;
+            }
+            arguments
+                .iter()
+                .any(|(_label, arg)| expr_has_enum_variant_consuming(name, arg))
+                || expr_has_enum_variant_consuming(name, function)
+        }
+        Expression::MethodCall {
+            method,
+            arguments,
+            object,
+            ..
+        } => {
+            if method
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase())
+                && arguments.iter().any(|(_label, arg)| {
+                    matches!(arg, Expression::Identifier { name: id, .. } if id == name)
+                })
+            {
+                return true;
+            }
+            arguments
+                .iter()
+                .any(|(_label, arg)| expr_has_enum_variant_consuming(name, arg))
+                || expr_has_enum_variant_consuming(name, object)
+        }
+        Expression::Unary { operand, .. } => expr_has_enum_variant_consuming(name, operand),
+        Expression::Block { statements, .. } => statements
+            .iter()
+            .any(|s| stmt_has_enum_variant_consuming(name, s)),
+        Expression::Tuple { elements, .. } => elements
+            .iter()
+            .any(|el| expr_has_enum_variant_consuming(name, el)),
+        Expression::StructLiteral { fields, .. } => fields
+            .iter()
+            .any(|(_, v)| expr_has_enum_variant_consuming(name, v)),
+        _ => false,
+    }
 }

@@ -78,8 +78,10 @@ impl Parser {
         &mut self,
     ) -> Result<Vec<Parameter<'static>>, String> {
         let mut params = Vec::new();
+        let mut param_ranges: Vec<(usize, usize)> = Vec::new();
 
         while self.current_token() != &Token::RParen {
+            let param_start = self.position;
             // Parse parameter decorators (@builtin, etc.)
             let mut decorators = Vec::new();
             while let Token::Decorator(_) = self.current_token() {
@@ -125,18 +127,26 @@ impl Parser {
                 });
             } else if self.current_token() == &Token::Mut && self.peek(1) == Some(&Token::Self_) {
                 // WINDJAMMER PHILOSOPHY: Reject `mut self` - ownership is inferred automatically
-                let (file, line, col) = self
-                    .current_location()
-                    .map(|loc| (format!("{}", loc.file.display()), loc.line, loc.column))
-                    .unwrap_or(("unknown".to_string(), 0, 0));
-                return Err(format!(
-                    "error: `mut` is not needed for method parameters\n \
-                     --> {}:{}:{}\n  |\n \
-                     {} | fn ...(mut self) {{\n  |           ^^^ help: remove `mut`, ownership is inferred automatically\n  |\n \
-                     = note: Windjammer infers `&self`, `&mut self`, or owned based on usage\n \
-                     = note: Use `let mut x` for local variable mutability",
-                    file, line, col, line
-                ));
+                // Every line of a parser error carries its position (tests/lexer_parser_never_panic_test.rs).
+                // Recoverable: one coded, located diagnostic with a machine-applicable fix (`wj check --fix` deletes
+                // `mut`), the same in `wj check`, `wj run` and `wj build`; the receiver parses as plain `self`.
+                let (line, col) = self.current_src_position().unwrap_or((1, 1));
+                self.emit_error_diagnostic(
+                    "WJ0011: `mut self` is not Windjammer: the receiver is always `self` and its ownership is inferred".to_string(),
+                    Some(self.filename.clone()),
+                    Some(line),
+                    Some(col),
+                );
+                self.advance();
+                self.expect(Token::Self_)?;
+                params.push(Parameter {
+                    name: "self".to_string(),
+                    pattern: None,
+                    type_: Type::Custom("Self".to_string()),
+                    ownership: OwnershipHint::Inferred,
+                    is_mutable: false,
+                    decorators: decorators.clone(),
+                });
             } else {
                 // Regular parameter - could be a simple name or a pattern
                 // Check if this is a pattern parameter (starts with '(')
@@ -182,13 +192,16 @@ impl Parser {
                         name
                     } else {
                         return Err(format!(
-                            "Expected parameter name (at token position {})",
-                            self.position
+                            "Expected parameter name (at {})",
+                            self.pos_desc()
                         ));
                     };
 
                     self.expect(Token::Colon)?;
                     let type_ = self.parse_type()?;
+                    // ADR-0018: `name: Type = default` (parser/named_args.rs)
+                    let mut decorators = decorators.clone();
+                    self.parse_parameter_default(&params, &mut decorators)?;
 
                     // CRITICAL FIX: Determine ownership from the type annotation
                     // If the type is explicitly &T or &mut T, use that.
@@ -211,6 +224,7 @@ impl Parser {
                 }
             }
 
+            param_ranges.push((param_start, self.position));
             if self.current_token() == &Token::Comma {
                 self.advance();
             } else {
@@ -218,6 +232,8 @@ impl Parser {
             }
         }
 
+        self.check_default_order(&params)?;
+        self.record_param_spans(&params, &param_ranges);
         Ok(params)
     }
 }

@@ -23,6 +23,16 @@ pub struct AnalysisContext<'a, 'ast> {
     pub current_struct_fields: &'a HashSet<String>,
     /// Locals bound in this function (let / for / match) — shadow struct field names
     pub local_variables: Option<&'a HashSet<String>>,
+    /// Impl type for `self.field` type resolution (codegen match-arm scans).
+    pub struct_name: Option<&'a str>,
+    /// Struct field types from metadata / multipass (type-qualified method lookup).
+    pub struct_field_types: Option<
+        &'a std::collections::HashMap<
+            String,
+            std::collections::HashMap<String, crate::parser::Type>,
+        >,
+    >,
+    pub signature_registry: Option<&'a SignatureRegistry>,
 }
 
 impl<'a, 'ast> AnalysisContext<'a, 'ast> {
@@ -31,7 +41,27 @@ impl<'a, 'ast> AnalysisContext<'a, 'ast> {
             current_function_params: params,
             current_struct_fields: fields,
             local_variables: None,
+            struct_name: None,
+            struct_field_types: None,
+            signature_registry: None,
         }
+    }
+
+    pub fn with_field_type_lookup(
+        mut self,
+        struct_name: Option<&'a str>,
+        struct_field_types: Option<
+            &'a std::collections::HashMap<
+                String,
+                std::collections::HashMap<String, crate::parser::Type>,
+            >,
+        >,
+        signature_registry: Option<&'a SignatureRegistry>,
+    ) -> Self {
+        self.struct_name = struct_name;
+        self.struct_field_types = struct_field_types;
+        self.signature_registry = signature_registry;
+        self
     }
 
     pub fn with_locals(
@@ -43,6 +73,9 @@ impl<'a, 'ast> AnalysisContext<'a, 'ast> {
             current_function_params: params,
             current_struct_fields: fields,
             local_variables: Some(locals),
+            struct_name: None,
+            struct_field_types: None,
+            signature_registry: None,
         }
     }
 
@@ -98,9 +131,7 @@ fn collect_locals_from_statement(stmt: &Statement, locals: &mut HashSet<String>)
             }
         }
         Statement::While { body, .. }
-        | Statement::Loop { body, .. }
-        | Statement::Thread { body, .. }
-        | Statement::Async { body, .. } => {
+        | Statement::Loop { body, .. } => {
             for s in body {
                 collect_locals_from_statement(s, locals);
             }
@@ -147,7 +178,7 @@ fn collect_locals_from_pattern(pattern: &crate::parser::Pattern, locals: &mut Ha
                 }
             }
         },
-        Pattern::Wildcard | Pattern::Literal(_) => {}
+        Pattern::Wildcard | Pattern::Literal(_) | Pattern::Range { .. } => {}
     }
 }
 
@@ -247,16 +278,6 @@ fn expression_contains_match_on_self(expr: &Expression) -> bool {
     }
 }
 
-/// True when the body calls `self.method(...)` where the callee requires owned `self`.
-pub fn function_calls_owned_self_method(
-    func: &FunctionDecl,
-    registry: &SignatureRegistry,
-    struct_name: Option<&str>,
-) -> bool {
-    func.body
-        .iter()
-        .any(|stmt| statement_calls_owned_self_method(stmt, registry, struct_name))
-}
 
 fn statement_calls_owned_self_method(
     stmt: &Statement,
@@ -350,6 +371,149 @@ fn method_takes_owned_self(
     false
 }
 
+/// True when every `self.field` moved into a call is later assigned back
+/// (`self.buckets = put(take(self.buckets))`). Same-field replace is `&mut self`
+// (P3.520). Distinct-field ctor moves stay owned.
+pub fn function_writeback_replaces_moved_self_fields(func: &FunctionDecl) -> bool {
+    let mut moved = std::collections::HashSet::new();
+    let mut assigned = std::collections::HashSet::new();
+    for stmt in &func.body {
+        collect_moved_self_fields_in_stmt(stmt, &mut moved, &|_| true);
+        collect_assigned_self_fields_in_stmt(stmt, &mut assigned);
+    }
+    !moved.is_empty() && moved.iter().all(|field| assigned.contains(field))
+}
+
+// `Vox::new(self.scene)` then `self.grid = 1` — move one field, assign a
+/// *different* field without writeback of the moved set. Needs owned `self`.
+/// Contrasts with notes-api `dispatch` (field moves into Owned formals + mutate via
+/// field methods) which is `&mut self` + Clone (P3.584 / P3.570).
+pub fn function_partial_moves_self_field_then_assigns_other(func: &FunctionDecl) -> bool {
+    function_partial_moves_self_field_then_assigns_other_if(func, |_| true)
+}
+
+/// Same as [`function_partial_moves_self_field_then_assigns_other`], but Copy
+/// fields (`self.pos_x: f32` passed into `Vec3::new`) are not moves. Unknown
+// fields stay moves so non-Copy ctor moves still take owned `mut self`.
+pub fn function_partial_moves_self_field_then_assigns_other_if(
+    func: &FunctionDecl,
+    field_is_moved: impl Fn(&str) -> bool,
+) -> bool {
+    let mut moved = std::collections::HashSet::new();
+    let mut assigned = std::collections::HashSet::new();
+    for stmt in &func.body {
+        collect_moved_self_fields_in_stmt(stmt, &mut moved, &field_is_moved);
+        collect_assigned_self_fields_in_stmt(stmt, &mut assigned);
+    }
+    !moved.is_empty()
+        && !assigned.is_empty()
+        && !moved.iter().all(|field| assigned.contains(field))
+        && assigned.iter().any(|field| !moved.contains(field))
+}
+
+fn collect_moved_self_fields_in_stmt(
+    stmt: &Statement,
+    out: &mut std::collections::HashSet<String>,
+    field_is_moved: &impl Fn(&str) -> bool,
+) {
+    match stmt {
+        Statement::Let { value, .. }
+        | Statement::Expression { expr: value, .. }
+        | Statement::Return {
+            value: Some(value), ..
+        } => collect_moved_self_fields_in_expr(value, out, field_is_moved),
+        Statement::Assignment { value, .. } => {
+            collect_moved_self_fields_in_expr(value, out, field_is_moved)
+        }
+        Statement::If {
+            condition,
+            then_block,
+            else_block,
+            ..
+        } => {
+            collect_moved_self_fields_in_expr(condition, out, field_is_moved);
+            for s in then_block {
+                collect_moved_self_fields_in_stmt(s, out, field_is_moved);
+            }
+            if let Some(eb) = else_block {
+                for s in eb {
+                    collect_moved_self_fields_in_stmt(s, out, field_is_moved);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_moved_self_fields_in_expr(
+    expr: &Expression,
+    out: &mut std::collections::HashSet<String>,
+    field_is_moved: &impl Fn(&str) -> bool,
+) {
+    match expr {
+        Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => {
+            for (_, arg) in arguments {
+                if let Some(field) = self_field_name(arg) {
+                    if field_is_moved(&field) {
+                        out.insert(field);
+                    }
+                } else {
+                    collect_moved_self_fields_in_expr(arg, out, field_is_moved);
+                }
+            }
+        }
+        Expression::Binary { left, right, .. } => {
+            collect_moved_self_fields_in_expr(left, out, field_is_moved);
+            collect_moved_self_fields_in_expr(right, out, field_is_moved);
+        }
+        Expression::Unary { operand, .. } | Expression::TryOp { expr: operand, .. } => {
+            collect_moved_self_fields_in_expr(operand, out, field_is_moved);
+        }
+        _ => {}
+    }
+}
+
+fn collect_assigned_self_fields_in_stmt(
+    stmt: &Statement,
+    out: &mut std::collections::HashSet<String>,
+) {
+    match stmt {
+        Statement::Assignment { target, .. } => {
+            if let Some(field) = self_field_name(target) {
+                out.insert(field);
+            }
+        }
+        Statement::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            for s in then_block {
+                collect_assigned_self_fields_in_stmt(s, out);
+            }
+            if let Some(eb) = else_block {
+                for s in eb {
+                    collect_assigned_self_fields_in_stmt(s, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn self_field_name(expr: &Expression) -> Option<String> {
+    match expr {
+        Expression::FieldAccess { object, field, .. } => {
+            if matches!(&**object, Expression::Identifier { name, .. } if name == "self") {
+                Some(field.clone())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Check if the body consumes `self` by value — i.e., uses bare `self` (not `self.field`)
 /// as a struct literal field, function argument, or other value position.
 pub fn function_consumes_self(func: &FunctionDecl) -> bool {
@@ -362,15 +526,22 @@ pub fn function_consumes_self(func: &FunctionDecl) -> bool {
 }
 
 /// Check if the function iterates over a `self.field` (consuming the field)
-/// without just calling `.clone()` on elements. This pattern requires owned `self`.
+/// without just calling type-preserving / snapshot-safe methods on elements.
+/// This pattern requires owned `self`.
 /// e.g. `for cond in self.conditions { if !cond.check() { ... } }`
-pub fn function_iterates_self_field_consuming(func: &FunctionDecl) -> bool {
+pub fn function_iterates_self_field_consuming(
+    func: &FunctionDecl,
+    registry: Option<&crate::analyzer::SignatureRegistry>,
+) -> bool {
     func.body
         .iter()
-        .any(|stmt| statement_iterates_self_field(stmt))
+        .any(|stmt| statement_iterates_self_field(stmt, registry))
 }
 
-fn statement_iterates_self_field(stmt: &Statement) -> bool {
+fn statement_iterates_self_field(
+    stmt: &Statement,
+    registry: Option<&crate::analyzer::SignatureRegistry>,
+) -> bool {
     match stmt {
         Statement::For { iterable, body, .. } => {
             let is_self_field = matches!(
@@ -379,12 +550,13 @@ fn statement_iterates_self_field(stmt: &Statement) -> bool {
                     if matches!(&**object, Expression::Identifier { name, .. } if name == "self")
             );
             if is_self_field {
-                // Only count as consuming if the body doesn't just clone elements
-                // (snapshot pattern uses for+clone → should be &self)
-                !body.iter().all(|s| statement_only_clones_element(s))
+                // Only count as consuming if the body doesn't just clone/snapshot elements
+                !body
+                    .iter()
+                    .all(|s| statement_only_clones_element(s, registry))
             } else {
-                // Check nested statements
-                body.iter().any(|s| statement_iterates_self_field(s))
+                body.iter()
+                    .any(|s| statement_iterates_self_field(s, registry))
             }
         }
         Statement::If {
@@ -392,43 +564,61 @@ fn statement_iterates_self_field(stmt: &Statement) -> bool {
             else_block,
             ..
         } => {
-            then_block.iter().any(|s| statement_iterates_self_field(s))
+            then_block
+                .iter()
+                .any(|s| statement_iterates_self_field(s, registry))
                 || else_block
                     .as_ref()
-                    .is_some_and(|b| b.iter().any(|s| statement_iterates_self_field(s)))
+                    .is_some_and(|b| b.iter().any(|s| statement_iterates_self_field(s, registry)))
         }
         _ => false,
     }
 }
 
-fn statement_only_clones_element(stmt: &Statement) -> bool {
+fn statement_only_clones_element(
+    stmt: &Statement,
+    registry: Option<&crate::analyzer::SignatureRegistry>,
+) -> bool {
     match stmt {
         Statement::Expression { expr, .. } | Statement::Let { value: expr, .. } => {
-            expression_only_clones(expr)
+            expression_only_clones(expr, registry)
         }
         _ => false,
     }
 }
 
-fn expression_only_clones(expr: &Expression) -> bool {
-    matches!(
-        expr,
-        Expression::MethodCall { method, .. }
-            if matches!(
-                method.as_str(),
-                "clone" | "to_owned" | "to_vec" | "into_iter"
-            ) || matches!(
-                method.as_str(),
-                "push"
-                    | "insert"
-                    | "extend"
-                    | "append"
-                    | "push_front"
-                    | "push_back"
-                    | "add"
-                    | "fill"
-            )
-    )
+/// Snapshot / copy-out body: type-preserving calls (registry `Self`) or storing
+/// into another collection (owned payload formal) — not a method-name list.
+fn expression_only_clones(
+    expr: &Expression,
+    registry: Option<&crate::analyzer::SignatureRegistry>,
+) -> bool {
+    let Expression::MethodCall {
+        method, arguments, ..
+    } = expr
+    else {
+        return false;
+    };
+    let Some(registry) = registry else {
+        return false;
+    };
+    if crate::codegen::rust::stdlib_method_traits::method_is_type_preserving_qualified(
+        method, None, registry,
+    ) {
+        return true;
+    }
+    // `out.push(elem)` / insert into a local — owned payload at some arg index.
+    (0..arguments.len()).any(|i| {
+        crate::codegen::rust::stdlib_method_traits::method_is_storage_qualified(
+            method, None, registry,
+        ) || crate::analyzer::Analyzer::method_call_argument_stores_owned_payload(
+            method,
+            None,
+            i,
+            arguments.len(),
+            registry,
+        )
+    })
 }
 
 fn expression_is_bare_self(expr: &Expression) -> bool {
@@ -442,6 +632,20 @@ fn expression_consumes_self(expr: &Expression) -> bool {
             .any(|(_, val)| expression_is_bare_self(val) || expression_moves_self_field_value(val)),
         Expression::Block { statements, .. } => {
             statements.iter().any(|s| statement_consumes_self(s))
+        }
+        // `Vox::new(self.scene)` moves a field through a call arg.
+        Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => {
+            arguments.iter().any(|(_, a)| {
+                expression_is_bare_self(a)
+                    || expression_moves_self_field_value(a)
+                    || expression_consumes_self(a)
+            })
+        }
+        Expression::Binary { left, right, .. } => {
+            expression_consumes_self(left) || expression_consumes_self(right)
+        }
+        Expression::Unary { operand, .. } | Expression::TryOp { expr: operand, .. } => {
+            expression_consumes_self(operand) || expression_moves_self_field_value(operand)
         }
         _ => false,
     }
@@ -481,10 +685,17 @@ fn statement_consumes_self(stmt: &Statement) -> bool {
                     .is_some_and(|b| b.iter().any(|s| statement_consumes_self(s)))
         }
         Statement::Match { value, arms, .. } => {
-            expression_is_bare_self(value)
-                || arms.iter().any(|arm| {
-                    expression_is_bare_self(&arm.body) || expression_consumes_self(&arm.body)
+            if expression_is_bare_self(value) {
+                // `match self { Variant(x) => ... }` with read-only arms is `&self` in Rust.
+                arms.iter().any(|arm| {
+                    expression_is_bare_self(arm.body) || expression_consumes_self(arm.body)
                 })
+            } else {
+                expression_is_bare_self(value)
+                    || arms.iter().any(|arm| {
+                        expression_is_bare_self(arm.body) || expression_consumes_self(arm.body)
+                    })
+            }
         }
         _ => false,
     }
@@ -700,7 +911,7 @@ pub fn function_modifies_self_or_derived_local(
             }
         }
     }
-    self_field_get_binding_is_mutated(func, registry, struct_name)
+    self_field_get_binding_is_mutated(func, registry, struct_name, field_types)
 }
 
 // =============================================================================
@@ -716,8 +927,13 @@ fn self_field_get_binding_is_mutated(
     func: &FunctionDecl,
     registry: Option<&SignatureRegistry>,
     struct_name: Option<&str>,
+    field_types: Option<
+        &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
+    >,
 ) -> bool {
-    let get_bindings = collect_self_field_get_bindings(func);
+    let stdlib = SignatureRegistry::stdlib();
+    let reg = registry.unwrap_or(stdlib);
+    let get_bindings = collect_self_field_get_bindings(func, reg, struct_name, field_types);
     if get_bindings.is_empty() {
         return false;
     }
@@ -730,7 +946,14 @@ fn self_field_get_binding_is_mutated(
 }
 
 /// Collect local variables that are assigned from `self.field.get(...)`.
-fn collect_self_field_get_bindings(func: &FunctionDecl) -> HashSet<String> {
+fn collect_self_field_get_bindings(
+    func: &FunctionDecl,
+    registry: &SignatureRegistry,
+    struct_name: Option<&str>,
+    field_types: Option<
+        &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
+    >,
+) -> HashSet<String> {
     let mut bindings = HashSet::new();
     for stmt in &func.body {
         if let Statement::Let { pattern, value, .. } = stmt {
@@ -739,7 +962,7 @@ fn collect_self_field_get_bindings(func: &FunctionDecl) -> HashSet<String> {
                 _ => None,
             };
             if let Some(name) = name {
-                if is_self_field_get_call(value) {
+                if is_self_field_get_call(value, registry, struct_name, field_types) {
                     bindings.insert(name.to_string());
                 }
             }
@@ -748,40 +971,36 @@ fn collect_self_field_get_bindings(func: &FunctionDecl) -> HashSet<String> {
     bindings
 }
 
-/// Check if an expression is `self.field.get(...)`.
-pub fn is_self_field_get_call(expr: &Expression) -> bool {
-    if let Expression::MethodCall { object, method, .. } = expr {
-        method == "get" && is_self_field_chain(object)
-    } else {
-        false
+/// Check if an expression is `self.field.<map-key-get>(...)` (signature-driven, not name-only).
+pub fn is_self_field_get_call(
+    expr: &Expression,
+    registry: &SignatureRegistry,
+    struct_name: Option<&str>,
+    field_types: Option<
+        &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
+    >,
+) -> bool {
+    let Expression::MethodCall { object, method, .. } = expr else {
+        return false;
+    };
+    if !is_self_field_chain(object) {
+        return false;
     }
-}
-
-/// Check if a method name is known to be read-only (no mutation).
-pub fn is_known_readonly_method_name(method: &str) -> bool {
-    matches!(
+    let Some(struct_name) = struct_name else {
+        return false;
+    };
+    let Some(all_fields) = field_types else {
+        return false;
+    };
+    let Some(receiver_type_name) =
+        resolve_self_field_chain_type_name(object, struct_name, all_fields)
+    else {
+        return false;
+    };
+    crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
         method,
-        "len"
-            | "is_empty"
-            | "contains"
-            | "contains_key"
-            | "get"
-            | "first"
-            | "last"
-            | "iter"
-            | "keys"
-            | "values"
-            | "clone"
-            | "to_string"
-            | "as_str"
-            | "display"
-            | "fmt"
-            | "eq"
-            | "ne"
-            | "cmp"
-            | "partial_cmp"
-            | "hash"
-            | "bone_count"
+        Some(&receiver_type_name),
+        registry,
     )
 }
 
@@ -1050,11 +1269,19 @@ pub fn statement_modifies_self(
             expression_modifies_self(expr, registry, struct_name, field_types, receiver_upgrades)
         }
         Statement::If {
+            condition,
             then_block,
             else_block,
             ..
         } => {
-            then_block.iter().any(|s| {
+            // P3.522: `if self.check_rate(key)` mutates in the condition, not the arms.
+            expression_modifies_self(
+                condition,
+                registry,
+                struct_name,
+                field_types,
+                receiver_upgrades,
+            ) || then_block.iter().any(|s| {
                 statement_modifies_self(s, registry, struct_name, field_types, receiver_upgrades)
             }) || else_block.as_ref().is_some_and(|block| {
                 block.iter().any(|s| {
@@ -1068,9 +1295,19 @@ pub fn statement_modifies_self(
                 })
             })
         }
-        Statement::While { body, .. } => body.iter().any(|s| {
-            statement_modifies_self(s, registry, struct_name, field_types, receiver_upgrades)
-        }),
+        Statement::While {
+            condition, body, ..
+        } => {
+            expression_modifies_self(
+                condition,
+                registry,
+                struct_name,
+                field_types,
+                receiver_upgrades,
+            ) || body.iter().any(|s| {
+                statement_modifies_self(s, registry, struct_name, field_types, receiver_upgrades)
+            })
+        }
         Statement::For { iterable, body, .. } => {
             expression_modifies_self(
                 iterable,
@@ -1082,15 +1319,19 @@ pub fn statement_modifies_self(
                 statement_modifies_self(s, registry, struct_name, field_types, receiver_upgrades)
             })
         }
-        Statement::Match { arms, .. } => arms.iter().any(|arm| {
-            expression_modifies_self(
-                arm.body,
-                registry,
-                struct_name,
-                field_types,
-                receiver_upgrades,
-            )
-        }),
+        Statement::Match { value, arms, .. } => {
+            // P3.522: product `match self.check_rate(...)` mutates in the scrutinee.
+            expression_modifies_self(value, registry, struct_name, field_types, receiver_upgrades)
+                || arms.iter().any(|arm| {
+                    expression_modifies_self(
+                        arm.body,
+                        registry,
+                        struct_name,
+                        field_types,
+                        receiver_upgrades,
+                    )
+                })
+        }
         Statement::Return {
             value: Some(expr), ..
         } => expression_modifies_self(expr, registry, struct_name, field_types, receiver_upgrades),
@@ -1232,13 +1473,9 @@ pub fn statement_modifies_variable(stmt: &Statement, var_name: &str) -> bool {
 // =============================================================================
 
 /// Check if an expression is a self.field modification
+/// An assignment target rooted at `self` (`self.n`, `self.buffer.count`, `self.items[i].k`) writes through the receiver.
 pub fn expression_is_self_field_modification(expr: &Expression) -> bool {
-    match expr {
-        Expression::FieldAccess { object, .. } => {
-            matches!(&**object, Expression::Identifier { name, .. } if name == "self")
-        }
-        _ => false,
-    }
+    is_self_field_chain(expr)
 }
 
 /// Check if an expression modifies self.
@@ -1301,20 +1538,16 @@ pub fn expression_modifies_self(
                     crate::codegen::rust::ast_utilities::extract_function_name(function);
                 if !func_name.is_empty() {
                     for (i, (_, arg)) in arguments.iter().enumerate() {
-                        if is_self_field_chain(arg) {
-                            let sig = reg.get_signature(&func_name).or_else(|| {
-                                struct_name.and_then(|sn| {
-                                    reg.get_signature(&format!("{}::{}", sn, func_name))
-                                })
-                            });
-                            if let Some(sig) = sig {
-                                let param_idx = if sig.has_self_receiver { i + 1 } else { i };
-                                if sig.param_ownership.get(param_idx).is_some_and(|o| {
-                                    *o == crate::analyzer::OwnershipMode::MutBorrowed
-                                }) {
-                                    return true;
-                                }
-                            }
+                        if is_self_field_chain(arg)
+                            && crate::analyzer::stdlib_method_traits::callable_arg_expects_mut_borrow(
+                                &func_name,
+                                struct_name,
+                                i,
+                                true,
+                                reg,
+                            )
+                        {
+                            return true;
                         }
                     }
                 }
@@ -1365,10 +1598,9 @@ fn method_is_mutating_on_receiver(
                 if let Some(upgrades) = receiver_upgrades {
                     if let Some(mode) = upgrades.get(&qname) {
                         return match mode {
-                            OwnershipMode::MutBorrowed => true,
-                            // Owned receiver at call site does not imply field mutation.
-                            OwnershipMode::Owned => false,
-                            _ => false,
+                            // Owned/`&mut self` on a field method mutates the parent value.
+                            OwnershipMode::MutBorrowed | OwnershipMode::Owned => true,
+                            OwnershipMode::Borrowed => false,
                         };
                     }
                 }
@@ -1376,9 +1608,8 @@ fn method_is_mutating_on_receiver(
                     if let Some(sig) = reg.get_signature(&qname) {
                         if let Some(mode) = sig.param_ownership.first() {
                             return match mode {
-                                OwnershipMode::MutBorrowed => true,
-                                OwnershipMode::Owned => false,
-                                _ => false,
+                                OwnershipMode::MutBorrowed | OwnershipMode::Owned => true,
+                                OwnershipMode::Borrowed => false,
                             };
                         }
                         if sig.has_self_receiver {
@@ -1393,29 +1624,43 @@ fn method_is_mutating_on_receiver(
                     receiver_upgrades,
                 );
             }
+            // `self.field.method` with unknown field type: do not use unqualified consensus.
+            return false;
         }
+    } else if is_self_field_chain(receiver) {
+        // Unknown field chain type — avoid stdlib consensus poisoning user types.
+        return false;
     }
     method_is_mutating(method, registry, struct_name, receiver_upgrades)
 }
 
-/// Determine if a method call is mutating by consulting the stdlib method registry
-/// and the user's SignatureRegistry.
+/// Determine if a method call is mutating by consulting the signature registry
+/// and stdlib signature consensus.
 ///
 /// Priority:
-/// 1. stdlib `method_mutates_receiver` → definitively mutating (push, insert, clear, etc.)
+/// 1. Signature-driven `method_mutates_receiver_qualified` / consensus (MutBorrowed self)
 /// 2. Codegen self-receiver upgrades (same-impl / prior-file &mut self)
 /// 3. SignatureRegistry lookup → use the analyzed ownership of the self receiver
 /// 4. Unknown → default to not-mutating (assignment detection covers actual field writes)
-fn method_is_mutating(
+pub(crate) fn method_is_mutating(
     method: &str,
     registry: Option<&SignatureRegistry>,
     struct_name: Option<&str>,
     receiver_upgrades: Option<&std::collections::HashMap<String, crate::analyzer::OwnershipMode>>,
 ) -> bool {
-    if crate::analyzer::stdlib_method_traits::is_known_readonly(method) {
-        return false;
-    }
-    if super::stdlib_method_traits::method_mutates_receiver(method) {
+    let mutates = match registry {
+        Some(reg) => crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+            method,
+            struct_name,
+            reg,
+        ),
+        None => crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+            method,
+            struct_name,
+            SignatureRegistry::stdlib(),
+        ),
+    };
+    if mutates {
         return true;
     }
 
@@ -1423,48 +1668,12 @@ fn method_is_mutating(
         let qualified = format!("{}::{}", ctx, method);
         if let Some(upgrades) = receiver_upgrades {
             if let Some(mode) = upgrades.get(&qualified) {
-                return match mode {
-                    OwnershipMode::MutBorrowed => true,
-                    OwnershipMode::Owned => false,
-                    _ => false,
-                };
+                return matches!(mode, OwnershipMode::MutBorrowed);
             }
-        }
-    }
-
-    if let Some(reg) = registry {
-        if let Some(ctx) = struct_name {
-            let qualified = format!("{}::{}", ctx, method);
-            if let Some(sig) = reg.get_signature(&qualified) {
-                if let Some(mode) = sig.param_ownership.first() {
-                    return match mode {
-                        OwnershipMode::MutBorrowed => true,
-                        OwnershipMode::Owned => false,
-                        _ => false,
-                    };
-                }
-                return false;
-            }
-            return false;
-        }
-        if let Some(sig) = lookup_method_in_registry(reg, method) {
-            return sig.has_self_receiver
-                && sig.param_ownership.first() == Some(&OwnershipMode::MutBorrowed);
         }
     }
 
     false
-}
-
-/// Look up a method in the signature registry by suffix match.
-/// Only used as a conservative fallback when the struct context is unknown.
-/// Returns Some if ANY type's method with this name exists — conservative for
-/// mutation checks (false positive is safe, false negative is not).
-fn lookup_method_in_registry<'a>(
-    registry: &'a SignatureRegistry,
-    method: &str,
-) -> Option<&'a crate::analyzer::FunctionSignature> {
-    registry.lookup_method(method)
 }
 
 pub(crate) fn is_self_field_chain(expr: &Expression) -> bool {
@@ -1488,20 +1697,19 @@ pub fn resolve_self_field_chain_type_name(
     >,
 ) -> Option<String> {
     let fields = field_types.get(struct_name)?;
-    resolve_self_field_chain_type(expr, fields).and_then(|ty| type_to_custom_name(&ty))
+    resolve_self_field_chain_type(expr, fields, field_types).and_then(|ty| type_to_custom_name(&ty))
 }
 
+type FieldTypes = std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>;
+
 fn type_to_custom_name(ty: &crate::parser::Type) -> Option<String> {
-    match ty {
-        crate::parser::Type::Custom(name) => Some(name.clone()),
-        crate::parser::Type::Parameterized(name, _) => Some(name.clone()),
-        _ => None,
-    }
+    crate::type_classification::type_to_registry_base(ty)
 }
 
 fn resolve_self_field_chain_type(
     expr: &Expression,
     fields: &std::collections::HashMap<String, crate::parser::Type>,
+    field_types: &FieldTypes,
 ) -> Option<crate::parser::Type> {
     use crate::parser::Type;
     match expr {
@@ -1509,12 +1717,12 @@ fn resolve_self_field_chain_type(
             if matches!(&**object, Expression::Identifier { name, .. } if name == "self") {
                 fields.get(field.as_str()).cloned()
             } else {
-                let base = resolve_self_field_chain_type(object, fields)?;
-                lookup_field_on_type(&base, field)
+                let base = resolve_self_field_chain_type(object, fields, field_types)?;
+                lookup_field_on_type(&base, field, field_types)
             }
         }
         Expression::Index { object, .. } => {
-            let base = resolve_self_field_chain_type(object, fields)?;
+            let base = resolve_self_field_chain_type(object, fields, field_types)?;
             match base {
                 Type::Vec(inner) | Type::Array(inner, _) => Some(*inner),
                 Type::Parameterized(name, params) if name == "Vec" && !params.is_empty() => {
@@ -1527,10 +1735,10 @@ fn resolve_self_field_chain_type(
     }
 }
 
-fn lookup_field_on_type(ty: &crate::parser::Type, field: &str) -> Option<crate::parser::Type> {
-    // Nested field access on non-struct types is rare in this path; defer to None.
-    let _ = (ty, field);
-    None
+/// The declared type of `field` on the struct `ty` names (`self.buffer.edges`: `edges` of `buffer`'s struct).
+fn lookup_field_on_type(ty: &crate::parser::Type, field: &str, field_types: &FieldTypes) -> Option<crate::parser::Type> {
+    let name = type_to_custom_name(ty)?;
+    field_types.get(name.as_str()).or_else(|| field_types.get(name.rsplit("::").next().unwrap_or(&name)))?.get(field).cloned()
 }
 
 /// Check if an expression accesses struct fields
@@ -1589,10 +1797,11 @@ pub fn expression_accesses_fields(ctx: &AnalysisContext, expr: &Expression) -> b
         Expression::Range { start, end, .. } => {
             expression_accesses_fields(ctx, start) || expression_accesses_fields(ctx, end)
         }
-        Expression::ChannelSend { channel, value, .. } => {
-            expression_accesses_fields(ctx, channel) || expression_accesses_fields(ctx, value)
-        }
-        Expression::ChannelRecv { channel, .. } => expression_accesses_fields(ctx, channel),
+        Expression::Scope { body, .. } => expression_accesses_fields(ctx, body),
+        Expression::Select { arms, .. } => arms.iter().any(|a| {
+            a.source.is_some_and(|s| expression_accesses_fields(ctx, s))
+                || expression_accesses_fields(ctx, a.body)
+        }),
         Expression::Block { statements, .. } => {
             // Check if any statement in the block accesses fields
             statements.iter().any(|s| statement_accesses_fields(ctx, s))
@@ -1637,14 +1846,26 @@ pub fn expression_mutates_fields(ctx: &AnalysisContext, expr: &Expression) -> bo
             statements.iter().any(|s| statement_mutates_fields(ctx, s))
         }
         Expression::MethodCall { object, method, .. } => {
-            // Check if this is a mutating method call on a field: self.field.push(...) or self.field[i].push(...)
+            // Type-qualified only — never unqualified stdlib consensus on unknown field types.
             if expression_is_field_access(ctx, object)
                 || expression_is_self_field_index_access(ctx, object)
             {
-                super::stdlib_method_traits::method_mutates_receiver(method)
-            } else {
-                false
+                if let (Some(sn), Some(fields), Some(reg)) = (
+                    ctx.struct_name,
+                    ctx.struct_field_types,
+                    ctx.signature_registry,
+                ) {
+                    return method_is_mutating_on_receiver(
+                        object,
+                        method,
+                        Some(reg),
+                        Some(sn),
+                        Some(fields),
+                        None,
+                    );
+                }
             }
+            false
         }
         _ => false,
     }
@@ -1740,6 +1961,63 @@ mod tests {
         };
 
         assert!(!expression_is_self_field_modification(&field_access));
+    }
+
+    #[test]
+    fn call_arg_self_field_move_consumes_self_p3583() {
+        use crate::parser::{Expression, FunctionDecl, Statement, Type};
+        use crate::source_map::Location;
+        use std::path::PathBuf;
+
+        let loc = Location {
+            file: PathBuf::from("test.wj"),
+            line: 1,
+            column: 1,
+        };
+        let self_expr = test_alloc_expr(Expression::Identifier {
+            name: "self".to_string(),
+            location: Some(loc.clone()),
+        });
+        let field = test_alloc_expr(Expression::FieldAccess {
+            object: self_expr,
+            field: "bytes".to_string(),
+            location: Some(loc.clone()),
+        });
+        let callee = test_alloc_expr(Expression::Identifier {
+            name: "decode_records".to_string(),
+            location: Some(loc.clone()),
+        });
+        let call = test_alloc_expr(Expression::Call {
+            function: callee,
+            arguments: vec![(None, field)],
+            location: Some(loc.clone()),
+        });
+        let stmt = Statement::Expression {
+            expr: call,
+            location: Some(loc),
+        };
+        let body: &'static [&'static Statement] =
+            Box::leak(Box::new([Box::leak(Box::new(stmt)) as &Statement]));
+        let func = FunctionDecl {
+            name: "replay".into(),
+            is_pub: true,
+            is_extern: false,
+            type_params: vec![],
+            where_clause: vec![],
+            decorators: vec![],
+            is_async: false,
+            parameters: vec![],
+            return_type: Some(Type::Int),
+            return_decorators: vec![],
+            body: body.to_vec(),
+            parent_type: Some("WalSegment".into()),
+            impl_trait: None,
+            doc_comment: None,
+        };
+        assert!(
+            function_consumes_self(&func),
+            "P3.583: decode_records(self.bytes) must count as consuming self"
+        );
     }
 
     // More comprehensive tests will be added later

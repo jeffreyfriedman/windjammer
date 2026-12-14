@@ -1,0 +1,7 @@
+// expect: WJ0051
+fn main() {
+    let x = 10
+    x = 20
+//~@5+1 ERROR WJ0051 `x` is assigned after
+    println("${x}")
+}

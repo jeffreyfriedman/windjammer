@@ -8,10 +8,9 @@
 
 use anyhow::Result;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::cargo_toml::{find_windjammer_runtime_path, path_to_toml_string};
-use crate::test_runner;
+use crate::cargo_toml::{find_windjammer_runtime_path_with, path_to_toml_string};
 use crate::{error_mapper, source_map, CompilationTarget};
 pub enum RustFileType {
     Test,    // Contains #[test] functions
@@ -142,12 +141,13 @@ pub fn create_cargo_toml_with_deps(
     external_crates: &[String],
     target: CompilationTarget,
     source_dir: &Path,
+    config: &crate::compiler_config::CompilerConfig,
 ) -> Result<()> {
-    use std::env;
+    
     use std::fs;
 
     // THE WINDJAMMER WAY: Copy FFI dependencies from source project's Cargo.toml
-    // This enables projects with FFI (like game-host-core) to compile correctly
+    // This enables projects with FFI to compile correctly
     let mut source_cargo_deps = Vec::new();
 
     // Search upward for Cargo.toml (similar to windjammer.toml search)
@@ -212,7 +212,7 @@ pub fn create_cargo_toml_with_deps(
                                     let new_line = format!(
                                         "{}{}{}",
                                         before,
-                                        test_runner::path_to_toml_string(&abs_path),
+                                        crate::cargo_toml::sanitize_path_for_toml(&abs_path),
                                         after
                                     );
                                     new_line
@@ -245,7 +245,7 @@ pub fn create_cargo_toml_with_deps(
 
     // For WASM target, generate WASM-specific Cargo.toml
     if target == CompilationTarget::Wasm {
-        return create_wasm_cargo_toml(output_dir, imported_modules);
+        return create_wasm_cargo_toml(output_dir, imported_modules, config);
     }
 
     // Map imported stdlib modules to their Cargo dependencies
@@ -253,7 +253,8 @@ pub fn create_cargo_toml_with_deps(
 
     // If ANY stdlib module is used, add windjammer-runtime
     if !imported_modules.is_empty() {
-        let windjammer_runtime_path = find_windjammer_runtime_path();
+        let windjammer_runtime_path =
+            find_windjammer_runtime_path_with(config.runtime_path.as_deref());
         let mut runtime_features: Vec<&str> = Vec::new();
         if imported_modules.iter().any(|m| m == "http") {
             runtime_features.push("server");
@@ -338,138 +339,53 @@ pub fn create_cargo_toml_with_deps(
             continue; // Skip Rust keywords
         }
 
-        // THE WINDJAMMER WAY: Check if windjammer engine crates are imported
-        // If so, add them as path dependencies to the local framework
-        if crate_name == "game_host"
-            || crate_name == "game-host"
-            || crate_name == "game_host_core"
-            || crate_name == "game-host-core"
-            || crate_name == "windjammer_app"
-            || crate_name == "windjammer-app"
-            || crate_name == "windjammer_runtime"
-            || crate_name == "windjammer-runtime"
-        {
-            // Try to find game-host in the workspace
-            // First, check if game-host_PATH env var is set (for development)
-            if let Ok(game_path) = std::env::var("game-host_PATH") {
-                let game_path = PathBuf::from(game_path);
-                if game_path.exists() {
+        // Declared path dependencies (`CompilerConfig::crate_paths`, `WJ_CRATE_PATHS`) win over
+        // every default: any crate, keyed by name (`-` and `_` are the same name).
+        let normalized_name = crate_name.replace('_', "-");
+        if let Some(crate_dir) = config.crate_paths.get(&normalized_name) {
+            if crate_dir.exists() {
+                external_deps.push(format!(
+                    "{} = {{ path = \"{}\" }}",
+                    normalized_name,
+                    crate::cargo_toml::sanitize_path_for_toml(crate_dir)
+                ));
+                continue; // Skip the crates.io fallback
+            }
+        }
+
+        if matches!(
+            normalized_name.as_str(),
+            "windjammer-app" | "windjammer-runtime"
+        ) {
+            // The runtime crate resolves via the explicit override, else the embedded copy.
+            // Sibling checkouts are never probed (cwd/checkout-independent); other crates
+            // must come from `config.crate_paths` or Cargo.toml.
+            if normalized_name == "windjammer-runtime" {
+                let final_path = crate::cargo_toml::find_windjammer_runtime_path_with(
+                    config.runtime_path.as_deref(),
+                );
+                if !final_path.as_os_str().is_empty() && final_path.exists() {
+                    // Use the actual crate name declared by the manifest at that path.
+                    let declared = std::fs::read_to_string(final_path.join("Cargo.toml"))
+                        .ok()
+                        .and_then(|content| {
+                            content
+                                .lines()
+                                .find(|l| l.trim().starts_with("name"))
+                                .and_then(|line| line.split('"').nth(1).map(str::to_string))
+                        })
+                        .unwrap_or_else(|| normalized_name.clone());
                     external_deps.push(format!(
-                        "game-host = {{ path = \"{}\" }}",
-                        test_runner::path_to_toml_string(&game_path)
+                        "{} = {{ path = \"{}\" }}",
+                        declared,
+                        crate::cargo_toml::sanitize_path_for_toml(&final_path)
                     ));
                     continue; // Skip the crates.io fallback
                 }
             }
 
-            // Second, try to find it relative to the compiler source
-            // This works when compiling from source
-            let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")); // /path/to/windjammer
-            let src_root = manifest_dir.parent().unwrap(); // /path/to (parent of windjammer)
-
-            // THE WINDJAMMER WAY: Determine the correct path based on which crate is imported
-            let final_path = if crate_name.contains("_runtime") || crate_name.contains("-runtime") {
-                // windjammer-runtime is in windjammer/crates/windjammer-runtime
-                src_root.join("windjammer/crates/windjammer-runtime")
-            } else {
-                // windjammer-app is in game-host/game-host-core
-                let game_path = src_root.join("game-host/game-host-core");
-                let legacy_game_path = src_root.join("game-host/game-host");
-
-                if game_path.exists() {
-                    game_path
-                } else if legacy_game_path.exists() {
-                    legacy_game_path
-                } else {
-                    PathBuf::new() // Empty path, will fallback to crates.io
-                }
-            };
-
-            if !final_path.as_os_str().is_empty() && final_path.exists() {
-                // Read the actual crate name from Cargo.toml at the path
-                let cargo_toml_path = final_path.join("Cargo.toml");
-                let crate_name_normalized = if cargo_toml_path.exists() {
-                    // Try to read the actual crate name from Cargo.toml
-                    if let Ok(content) = std::fs::read_to_string(&cargo_toml_path) {
-                        // Parse name = "..." line
-                        if let Some(line) = content.lines().find(|l| l.trim().starts_with("name")) {
-                            if let Some(name_part) = line.split('"').nth(1) {
-                                name_part.to_string()
-                            } else {
-                                // Fallback: guess based on crate_name
-                                if crate_name.contains("_core") || crate_name.contains("-core") {
-                                    "game-host-core".to_string()
-                                } else if crate_name.contains("_app") || crate_name.contains("-app")
-                                {
-                                    "windjammer-app".to_string()
-                                } else if crate_name.contains("_runtime")
-                                    || crate_name.contains("-runtime")
-                                {
-                                    "windjammer-runtime".to_string()
-                                } else {
-                                    "game-host".to_string()
-                                }
-                            }
-                        } else {
-                            // Fallback: guess based on crate_name
-                            if crate_name.contains("_core") || crate_name.contains("-core") {
-                                "game-host-core".to_string()
-                            } else if crate_name.contains("_app") || crate_name.contains("-app") {
-                                "windjammer-app".to_string()
-                            } else if crate_name.contains("_runtime")
-                                || crate_name.contains("-runtime")
-                            {
-                                "windjammer-runtime".to_string()
-                            } else {
-                                "game-host".to_string()
-                            }
-                        }
-                    } else {
-                        // Fallback: guess based on crate_name
-                        if crate_name.contains("_core") || crate_name.contains("-core") {
-                            "game-host-core".to_string()
-                        } else if crate_name.contains("_app") || crate_name.contains("-app") {
-                            "windjammer-app".to_string()
-                        } else if crate_name.contains("_runtime") || crate_name.contains("-runtime")
-                        {
-                            "windjammer-runtime".to_string()
-                        } else {
-                            "game-host".to_string()
-                        }
-                    }
-                } else {
-                    // Fallback: guess based on crate_name
-                    if crate_name.contains("_core") || crate_name.contains("-core") {
-                        "game-host-core".to_string()
-                    } else if crate_name.contains("_app") || crate_name.contains("-app") {
-                        "windjammer-app".to_string()
-                    } else if crate_name.contains("_runtime") || crate_name.contains("-runtime") {
-                        "windjammer-runtime".to_string()
-                    } else {
-                        "game-host".to_string()
-                    }
-                };
-
-                external_deps.push(format!(
-                    "{} = {{ path = \"{}\" }}",
-                    crate_name_normalized,
-                    test_runner::path_to_toml_string(&final_path)
-                ));
-                continue; // Skip the crates.io fallback
-            }
-
             // Fallback: assume it's on crates.io (for published version)
-            let crate_name_normalized =
-                if crate_name.contains("_core") || crate_name.contains("-core") {
-                    "game-host-core"
-                } else if crate_name.contains("_app") || crate_name.contains("-app") {
-                    "windjammer-app"
-                } else if crate_name.contains("_runtime") || crate_name.contains("-runtime") {
-                    "windjammer-runtime"
-                } else {
-                    "game-host"
-                };
-            external_deps.push(format!("{} = \"*\"", crate_name_normalized));
+            external_deps.push(format!("{} = \"*\"", normalized_name));
         } else {
             // All other external crates are assumed to be from crates.io
             external_deps.push(format!("{} = \"*\"", crate_name));
@@ -484,7 +400,7 @@ pub fn create_cargo_toml_with_deps(
     deps.push("serde = { version = \"1.0\", features = [\"derive\"] }".to_string());
 
     // THE WINDJAMMER WAY: Merge in FFI dependencies from source Cargo.toml
-    // This enables dogfooding with game engine that has FFI dependencies
+    // This enables dogfooding with projects that have FFI dependencies
     deps.extend(source_cargo_deps);
 
     // Smart deduplication: extract package names and keep more specific versions
@@ -536,11 +452,18 @@ pub fn create_cargo_toml_with_deps(
     let has_lib_rs = output_dir.join("lib.rs").exists();
     let has_main_rs = output_dir.join("main.rs").exists();
 
-    let lib_or_bin_section = if has_lib_rs {
+    // Multi-file CLI: domain modules live in [lib]; src/main.wj is [[bin]].
+    // Emitting only [lib] left main.rs orphaned (no cargo run target).
+    let lib_or_bin_section = if has_lib_rs && has_main_rs {
+        format!(
+            "[lib]\nname = \"{}\"\npath = \"lib.rs\"\n\n[[bin]]\nname = \"{}\"\npath = \"main.rs\"\n\n{}",
+            lib_name_normalized, project_name, crate::cargo_toml::extra_bin_sections(output_dir, source_dir)
+        )
+    } else if has_lib_rs {
         // Library project - generate [lib] section
         format!(
-            "[lib]\nname = \"{}\"\npath = \"lib.rs\"\n\n",
-            lib_name_normalized
+            "[lib]\nname = \"{}\"\npath = \"lib.rs\"\n\n{}",
+            lib_name_normalized, crate::cargo_toml::extra_bin_sections(output_dir, source_dir)
         )
     } else if has_main_rs {
         // Binary project with main.rs - generate [[bin]] section
@@ -592,19 +515,20 @@ pub fn create_cargo_toml_with_deps(
         }
     };
 
+    let wj_config = crate::cargo_toml::find_wj_config(source_dir);
+    let release_profile = wj_config.release_profile_section(false, Some(source_dir));
+
     let cargo_toml = format!(
         r#"[package]
 name = "{}"
-version = "0.1.0"
+version = "{}"
 edition = "2021"
 
 # Prevent this from being treated as part of parent workspace
 [workspace]
 
-{}{}[profile.release]
-opt-level = 3
-"#,
-        project_name, deps_section, lib_or_bin_section
+{}{}{}"#,
+        project_name, crate::cargo_cache::crate_version(output_dir), deps_section, crate::cargo_cache::build_profile::own_bin_names(output_dir, &lib_or_bin_section), release_profile
     );
 
     eprintln!(
@@ -619,7 +543,11 @@ opt-level = 3
 }
 
 /// Create WASM-specific Cargo.toml
-pub fn create_wasm_cargo_toml(output_dir: &Path, imported_modules: &HashSet<String>) -> Result<()> {
+pub fn create_wasm_cargo_toml(
+    output_dir: &Path,
+    imported_modules: &HashSet<String>,
+    config: &crate::compiler_config::CompilerConfig,
+) -> Result<()> {
     use std::fs;
 
     // Check if platform APIs are used (requires windjammer-runtime)
@@ -637,7 +565,7 @@ pub fn create_wasm_cargo_toml(output_dir: &Path, imported_modules: &HashSet<Stri
     });
 
     // Find windjammer-runtime path
-    let windjammer_runtime_path = find_windjammer_runtime_path();
+    let windjammer_runtime_path = find_windjammer_runtime_path_with(config.runtime_path.as_deref());
 
     // Find the first .rs file in the output directory to use as lib.rs
     let lib_file = fs::read_dir(output_dir)?
@@ -696,7 +624,7 @@ lto = true
         if uses_platform_apis {
             format!(
                 "windjammer-runtime = {{ path = \"{}\", features = [\"wasm\"] }}",
-                test_runner::path_to_toml_string(&windjammer_runtime_path)
+                crate::cargo_toml::sanitize_path_for_toml(&windjammer_runtime_path)
             )
         } else {
             String::new()
@@ -716,14 +644,17 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
 
     println!("\n{} Rust compilation...", "Checking".cyan().bold());
 
-    let target_dir = output_dir.join("target");
+    // Shared cache: reuse compiled deps across projects; avoid polluting output_dir/target.
+    let _ = crate::cargo_cache::reclaim();
+    let target_dir = crate::cargo_cache::shared_target_dir();
+    let _tree = crate::cargo_cache::active::hold_path(&target_dir);
     let output = Command::new("cargo")
         .arg("build")
         .arg("--message-format=json")
         .arg("--target-dir")
         .arg(&target_dir)
         .current_dir(output_dir)
-        .env_remove("CARGO_TARGET_DIR")
+        .env("CARGO_TARGET_DIR", &target_dir)
         .output()?;
 
     if output.status.success() {

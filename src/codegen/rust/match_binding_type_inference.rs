@@ -1,7 +1,7 @@
 //! Infers `match` / `if let` pattern binding types.
 
 use crate::codegen::rust::CodeGenerator;
-use crate::parser::{EnumPatternBinding, Expression, Pattern, Type};
+use crate::parser::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement, Type};
 use std::collections::HashMap;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -23,6 +23,8 @@ impl<'ast> CodeGenerator<'ast> {
                 };
                 !self.is_type_copy(elem)
             }
+            // `HashMap`/`Map::get` → `Option<&V>`; nested enum payloads bind as refs.
+            Expression::MethodCall { .. } => self.match_expression_binds_refs(scrutinee),
             _ => false,
         }
     }
@@ -73,7 +75,12 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> Vec<(String, Type)> {
         let scrutinee_type = match self.infer_expression_type(scrutinee) {
             Some(t) => t,
-            None => return Vec::new(),
+            None => {
+                // Cross-module `use crate::handle::Data` may not have converged
+                // the scrutinee type; `Data::Arrow(handle)` still keys the
+                // global enum-variant registry.
+                return self.infer_match_bound_types_from_pattern_key(pattern, yields_refs);
+            }
         };
 
         let inner_type = match &scrutinee_type {
@@ -81,21 +88,103 @@ impl<'ast> CodeGenerator<'ast> {
             _ => scrutinee_type.clone(),
         };
 
+        self.infer_match_bound_types_for_container(&inner_type, pattern, yields_refs)
+    }
+
+    /// Bind match-arm variables given the (peeled) container type of the scrutinee.
+    ///
+    // also used to recurse into nested `Some(Enum::Variant(payload))`.
+    fn infer_match_bound_types_for_container(
+        &self,
+        container: &Type,
+        pattern: &Pattern,
+        yields_refs: bool,
+    ) -> Vec<(String, Type)> {
+        let inner_type = match container {
+            Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref().clone(),
+            other => other.clone(),
+        };
+
         let mut out = Vec::new();
 
-        match pattern {
-            Pattern::EnumVariant(variant, EnumPatternBinding::Single(var_name))
-                if variant == "Some" || variant.ends_with("::Some") =>
-            {
-                if let Type::Option(inner_t) = &inner_type {
-                    let ty = inner_t.as_ref().clone();
-                    if yields_refs {
-                        out.push((var_name.clone(), Type::Reference(Box::new(ty))));
+        // `Ok(mut app)` / `Some(mut x)` parse as Tuple([MutBinding]) — not Single —
+        // because MutBinding is not a plain Identifier. Still bind Option/Result
+        // payloads so method receivers resolve (P3.621 / MutexGuard → demoted &str).
+        if let Pattern::EnumVariant(variant, binding) = pattern {
+            let single_name = match binding {
+                EnumPatternBinding::Single(name) => Some(name.as_str()),
+                EnumPatternBinding::Tuple(pats) if pats.len() == 1 => {
+                    Self::pattern_simple_binding_name(&pats[0])
+                }
+                _ => None,
+            };
+            if let Some(var_name) = single_name {
+                let payload = if variant == "Some" || variant.ends_with("::Some") {
+                    match &inner_type {
+                        Type::Option(inner_t) => Some(inner_t.as_ref().clone()),
+                        _ => None,
+                    }
+                } else if variant == "Ok" || variant.ends_with("::Ok") {
+                    match &inner_type {
+                        Type::Result(ok, _) => Some(ok.as_ref().clone()),
+                        _ => None,
+                    }
+                } else if variant == "Err" || variant.ends_with("::Err") {
+                    match &inner_type {
+                        Type::Result(_, err) => Some(err.as_ref().clone()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(ty) = payload {
+                    let bound = if yields_refs {
+                        Self::shared_ref_binding_type(ty)
                     } else {
-                        out.push((var_name.clone(), ty));
+                        ty
+                    };
+                    out.push((var_name.to_string(), bound));
+                    return out;
+                }
+            }
+            // nested `Some(StateDataValue::Int(value))` on `Map.get` —
+            // recurse into the inner enum pattern with the Option payload type.
+            if (variant == "Some" || variant.ends_with("::Some"))
+                || (variant == "Ok" || variant.ends_with("::Ok"))
+            {
+                let nested_container = if variant == "Some" || variant.ends_with("::Some") {
+                    match &inner_type {
+                        Type::Option(inner_t) => Some(inner_t.as_ref()),
+                        _ => None,
+                    }
+                } else {
+                    match &inner_type {
+                        Type::Result(ok, _) => Some(ok.as_ref()),
+                        _ => None,
+                    }
+                };
+                if let Some(container) = nested_container {
+                    if let EnumPatternBinding::Tuple(pats) = binding {
+                        if pats.len() == 1
+                            && matches!(&pats[0], Pattern::EnumVariant(..)) {
+                                // Nested enum behind `Option<&Enum>` still yields ref payloads.
+                                let nested_yields = yields_refs
+                                    || matches!(
+                                        container,
+                                        Type::Reference(_) | Type::MutableReference(_)
+                                    );
+                                return self.infer_match_bound_types_for_container(
+                                    container,
+                                    &pats[0],
+                                    nested_yields,
+                                );
+                            }
                     }
                 }
             }
+        }
+
+        match pattern {
             Pattern::EnumVariant(variant_name, EnumPatternBinding::Struct(fields, _)) => {
                 let Some(key) = self.enum_pattern_registry_key(variant_name, &inner_type) else {
                     return out;
@@ -105,15 +194,15 @@ impl<'ast> CodeGenerator<'ast> {
                 };
                 let map: HashMap<String, Type> = named.iter().cloned().collect();
                 for (fname, pat) in fields.iter() {
-                    if let Pattern::Identifier(binding_name) = pat {
+                    if let Some(binding_name) = Self::pattern_simple_binding_name(pat) {
                         if let Some(ft) = map.get(fname) {
                             if yields_refs {
                                 out.push((
-                                    binding_name.clone(),
-                                    Type::Reference(Box::new(ft.clone())),
+                                    binding_name.to_string(),
+                                    Self::shared_ref_binding_type(ft.clone()),
                                 ));
                             } else {
-                                out.push((binding_name.clone(), ft.clone()));
+                                out.push((binding_name.to_string(), ft.clone()));
                             }
                         }
                     }
@@ -122,16 +211,20 @@ impl<'ast> CodeGenerator<'ast> {
             // Single-field tuple variants use EnumPatternBinding::Single (e.g. Cost::Gold(amount)).
             // Tuple(..) is only used when the inner pattern is not a plain identifier.
             Pattern::EnumVariant(variant_name, EnumPatternBinding::Single(var_name)) => {
-                let Some(key) = self.enum_pattern_registry_key(variant_name, &inner_type) else {
-                    return out;
-                };
-                let Some(types) = self.enum_variant_types.get(&key) else {
+                let types = self
+                    .enum_pattern_registry_key(variant_name, &inner_type)
+                    .and_then(|key| self.lookup_enum_variant_payload_types(&key).cloned())
+                    .or_else(|| {
+                        self.lookup_enum_variant_payload_types(variant_name)
+                            .cloned()
+                    });
+                let Some(types) = types else {
                     return out;
                 };
                 if types.len() == 1 {
                     let ty = &types[0];
                     if yields_refs {
-                        out.push((var_name.clone(), Type::Reference(Box::new(ty.clone()))));
+                        out.push((var_name.clone(), Self::shared_ref_binding_type(ty.clone())));
                     } else {
                         out.push((var_name.clone(), ty.clone()));
                     }
@@ -143,18 +236,19 @@ impl<'ast> CodeGenerator<'ast> {
                 let Some(key) = self.enum_pattern_registry_key(variant_name, &inner_type) else {
                     return out;
                 };
-                let Some(types) = self.enum_variant_types.get(&key) else {
+                let Some(types) = self.lookup_enum_variant_payload_types(&key) else {
                     return out;
                 };
 
                 for (pat, ty) in pats.iter().zip(types.iter()) {
-                    if let Pattern::Identifier(name) = pat {
+                    if let Some(name) = Self::pattern_simple_binding_name(pat) {
                         if yields_refs {
-                            // Match scrutinee is borrowed, bindings are refs
-                            out.push((name.clone(), Type::Reference(Box::new(ty.clone()))));
+                            // Match scrutinee is borrowed, bindings are refs.
+                            // `Option<&V>` payloads are already references — do not wrap twice.
+                            out.push((name.to_string(), Self::shared_ref_binding_type(ty.clone())));
                         } else {
                             // Match scrutinee is owned, bindings are owned
-                            out.push((name.clone(), ty.clone()));
+                            out.push((name.to_string(), ty.clone()));
                         }
                     }
                 }
@@ -163,6 +257,87 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         out
+    }
+
+    /// `Option<&V>` is already a shared payload. Wrapping again yields `&&V`,
+    /// which `is_type_copy` treats as Copy (references are Copy) and skips the
+    // owned clone a `let mut` needs.
+    fn shared_ref_binding_type(ty: Type) -> Type {
+        match ty {
+            Type::Reference(_) | Type::MutableReference(_) => ty,
+            other => Type::Reference(Box::new(other)),
+        }
+    }
+
+    /// Identifier / `mut x` / `ref x` / `ref mut x` binding names in enum payloads.
+    fn pattern_simple_binding_name<'p>(pat: &'p Pattern<'_>) -> Option<&'p str> {
+        match pat {
+            Pattern::Identifier(name)
+            | Pattern::MutBinding(name)
+            | Pattern::Ref(name)
+            | Pattern::RefMut(name) => Some(name.as_str()),
+            _ => None,
+        }
+    }
+
+    /// `Data::Arrow(handle)` → payload types from the global enum registry,
+    /// including when the container is stored as `crate::handle::Data`.
+    fn infer_match_bound_types_from_pattern_key(
+        &self,
+        pattern: &Pattern,
+        yields_refs: bool,
+    ) -> Vec<(String, Type)> {
+        let (variant_name, var_name) = match pattern {
+            Pattern::EnumVariant(variant_name, EnumPatternBinding::Single(var_name)) => {
+                (variant_name.as_str(), var_name.as_str())
+            }
+            Pattern::EnumVariant(variant_name, EnumPatternBinding::Tuple(pats))
+                if pats.len() == 1 =>
+            {
+                match Self::pattern_simple_binding_name(&pats[0]) {
+                    Some(name) => (variant_name.as_str(), name),
+                    None => return Vec::new(),
+                }
+            }
+            _ => return Vec::new(),
+        };
+        let Some(types) = self.lookup_enum_variant_payload_types(variant_name) else {
+            return Vec::new();
+        };
+        if types.len() != 1 {
+            return Vec::new();
+        }
+        let ty = types[0].clone();
+        if yields_refs {
+            vec![(var_name.to_string(), Self::shared_ref_binding_type(ty))]
+        } else {
+            vec![(var_name.to_string(), ty)]
+        }
+    }
+
+    pub(in crate::codegen::rust) fn lookup_enum_variant_payload_types(&self, variant_name: &str) -> Option<&Vec<Type>> {
+        if let Some(types) = self.enum_variant_types.get(variant_name) {
+            return Some(types);
+        }
+        let parts: Vec<&str> = variant_name.rsplit("::").take(2).collect();
+        if parts.len() == 2 {
+            let key = format!("{}::{}", parts[1], parts[0]);
+            if let Some(types) = self.enum_variant_types.get(&key) {
+                return Some(types);
+            }
+        }
+        // `crate::handle::Data::Arrow` vs registry `Data::Arrow` (and the reverse).
+        let suffix = format!("::{variant_name}");
+        self.enum_variant_types.iter().find_map(|(k, types)| {
+            if k == variant_name
+                || k.ends_with(&suffix)
+                || variant_name.ends_with(&format!("::{k}"))
+            {
+                Some(types)
+            } else {
+                None
+            }
+        })
     }
 
     /// After `.copied()` on `Option<&T>` (Copy `T`), match bindings are owned `T`.
@@ -188,6 +363,74 @@ impl<'ast> CodeGenerator<'ast> {
                 vec![(var_name.clone(), owned_inner)]
             }
             _ => self.infer_match_bound_types_owned(scrutinee, pattern),
+        }
+    }
+
+    /// Type of `let x = match scrutinee { … }` (parsed as `Block { Match }`).
+    /// Diverging arms (`return` / `break`) are skipped so `Some(n) => n` yields `n`'s type.
+    pub(in crate::codegen::rust) fn infer_match_expression_type(
+        &self,
+        scrutinee: &Expression,
+        arms: &[MatchArm],
+    ) -> Option<Type> {
+        for arm in arms {
+            if Self::match_arm_body_diverges(arm.body) {
+                continue;
+            }
+            if let Some(ty) = self.infer_match_arm_body_type(scrutinee, arm) {
+                // A scrutinee lowered to `.copied()` binds owned values: the match yields the pointee.
+                return Some(match ty {
+                    Type::Reference(p) if self.match_scrutinee_option_yields_copy(scrutinee) => *p,
+                    other => other,
+                });
+            }
+        }
+        None
+    }
+
+    fn match_arm_body_diverges(body: &Expression) -> bool {
+        match body {
+            Expression::Block { statements, .. } => {
+                !statements.is_empty()
+                    && statements.iter().all(|s| {
+                        matches!(
+                            s,
+                            Statement::Return { .. }
+                                | Statement::Break { .. }
+                                | Statement::Continue { .. }
+                        )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn infer_match_arm_body_type(&self, scrutinee: &Expression, arm: &MatchArm) -> Option<Type> {
+        let bindings = self.infer_match_bound_types(scrutinee, &arm.pattern);
+        match arm.body {
+            Expression::Identifier { name, .. } => bindings
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, t)| t.clone())
+                .or_else(|| self.infer_expression_type(arm.body)),
+            Expression::Block { statements, .. } => {
+                let last = statements.last()?;
+                match last {
+                    Statement::Expression { expr, .. } => {
+                        if let Expression::Identifier { name, .. } = expr {
+                            if let Some((_, t)) = bindings.iter().find(|(n, _)| n == name) {
+                                return Some(t.clone());
+                            }
+                        }
+                        self.infer_expression_type(expr)
+                    }
+                    Statement::Return { .. }
+                    | Statement::Break { .. }
+                    | Statement::Continue { .. } => None,
+                    _ => None,
+                }
+            }
+            _ => self.infer_expression_type(arm.body),
         }
     }
 }

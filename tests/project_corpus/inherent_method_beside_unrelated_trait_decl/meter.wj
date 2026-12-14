@@ -1,0 +1,14 @@
+trait Meter {
+    fn bump(self)
+//~@13+4 WARN W0016 trait method `Meter::bump` has no body and does not declare its receiver
+}
+
+pub struct Counter {
+    pub n: u64,
+}
+
+impl Counter {
+    pub fn bump(self) {
+        self.n = self.n + 1
+    }
+}

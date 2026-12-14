@@ -44,8 +44,11 @@ fn test_metadata_round_trip() {
             parent_type: Some("Vec3".to_string()),
             param_ownership: vec![],
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            forwarding_borrow_params: None,
             has_self_receiver: false,
             is_extern: false,
+            is_trait_method: false,
         },
     );
 
@@ -63,7 +66,7 @@ fn test_meta_cache_path_src() {
     let source = proj.join("src/math/vec3.wj");
     std::fs::write(&source, "").unwrap();
 
-    let result = meta_cache_path(&source);
+    let result = meta_cache_path(&source, tmp.path());
     assert_eq!(result, proj.join(".wj-cache/math/vec3.wj.meta"));
 }
 
@@ -75,7 +78,7 @@ fn test_meta_cache_path_nested() {
     let source = proj.join("src/rendering/shaders/mesh.wj");
     std::fs::write(&source, "").unwrap();
 
-    let result = meta_cache_path(&source);
+    let result = meta_cache_path(&source, tmp.path());
     assert_eq!(
         result,
         proj.join(".wj-cache/rendering/shaders/mesh.wj.meta")
@@ -90,7 +93,7 @@ fn test_meta_cache_path_top_level() {
     let source = proj.join("src/main.wj");
     std::fs::write(&source, "").unwrap();
 
-    let result = meta_cache_path(&source);
+    let result = meta_cache_path(&source, tmp.path());
     assert_eq!(result, proj.join(".wj-cache/main.wj.meta"));
 }
 
@@ -102,7 +105,7 @@ fn test_meta_cache_path_no_project_fallback() {
     let source = dir.join("file.wj");
     std::fs::write(&source, "").unwrap();
 
-    let result = meta_cache_path(&source);
+    let result = meta_cache_path(&source, tmp.path());
     assert_eq!(result, dir.join("file.wj.meta"));
 }
 
@@ -114,7 +117,7 @@ fn test_meta_cache_path_components_subdir() {
     let source = proj.join("src/components/textarea.wj");
     std::fs::write(&source, "").unwrap();
 
-    let result = meta_cache_path(&source);
+    let result = meta_cache_path(&source, tmp.path());
     assert_eq!(result, proj.join(".wj-cache/components/textarea.wj.meta"));
 }
 
@@ -126,7 +129,7 @@ fn test_meta_cache_path_components_nested() {
     let source = proj.join("src/components/forms/input.wj");
     std::fs::write(&source, "").unwrap();
 
-    let result = meta_cache_path(&source);
+    let result = meta_cache_path(&source, tmp.path());
     assert_eq!(
         result,
         proj.join(".wj-cache/components/forms/input.wj.meta")
@@ -140,7 +143,7 @@ fn test_meta_cache_root_with_cargo_toml() {
     create_project(&proj, &["src"]);
     let src = proj.join("src");
 
-    let result = meta_cache_root(&src);
+    let result = meta_cache_root(&src, tmp.path());
     assert_eq!(result, proj.join(".wj-cache"));
 }
 
@@ -150,7 +153,7 @@ fn test_meta_cache_root_no_project() {
     let dir = tmp.path().join("noproject/src");
     std::fs::create_dir_all(&dir).unwrap();
 
-    let result = meta_cache_root(&dir);
+    let result = meta_cache_root(&dir, tmp.path());
     assert_eq!(result, dir.join(".wj-cache"));
 }
 
@@ -163,7 +166,7 @@ fn test_meta_cache_root_wj_toml() {
     std::fs::create_dir_all(proj.join("src")).unwrap();
     let src = proj.join("src");
 
-    let result = meta_cache_root(&src);
+    let result = meta_cache_root(&src, tmp.path());
     assert_eq!(result, proj.join(".wj-cache"));
 }
 
@@ -191,8 +194,11 @@ fn test_project_root_metadata_overrides_stale_wj_cache() {
                     parent_type: Some("VoxelRenderer".to_string()),
                     param_ownership: vec!["Borrowed".to_string(), "MutBorrowed".to_string()],
                     emitted_rust_ref_params: None,
+                    string_ref_string_formal_params: None,
+                    forwarding_borrow_params: None,
                     has_self_receiver: true,
                     is_extern: false,
+                    is_trait_method: false,
                 },
             );
             fns
@@ -209,7 +215,6 @@ fn test_project_root_metadata_overrides_stale_wj_cache() {
 
     // Correct project-root metadata.json with RIGHT ownership
     let correct_meta = CrateMetadata {
-        structs: HashMap::new(),
         functions: {
             let mut fns = HashMap::new();
             fns.insert(
@@ -225,14 +230,17 @@ fn test_project_root_metadata_overrides_stale_wj_cache() {
                     parent_type: Some("VoxelRenderer".to_string()),
                     param_ownership: vec!["MutBorrowed".to_string(), "Owned".to_string()],
                     emitted_rust_ref_params: None,
+                    string_ref_string_formal_params: None,
+                    forwarding_borrow_params: None,
                     has_self_receiver: true,
                     is_extern: false,
+                    is_trait_method: false,
                 },
             );
             fns
         },
         version: "0.1.0".to_string(),
-        copy_structs: Vec::new(),
+        ..CrateMetadata::new()
     };
     std::fs::write(
         proj.join("metadata.json"),
@@ -242,7 +250,7 @@ fn test_project_root_metadata_overrides_stale_wj_cache() {
 
     let mut registry = crate::analyzer::SignatureRegistry::new();
     let mut analyzer = crate::analyzer::Analyzer::new();
-    merge_wj_meta_signatures_and_copy_structs(&proj.join("src"), &mut registry, &mut analyzer);
+    merge_wj_meta_signatures_and_copy_structs(&proj.join("src"), tmp.path(), &mut registry, &mut analyzer);
 
     let sig = registry
         .get_signature("VoxelRenderer::set_camera")
@@ -255,7 +263,6 @@ fn test_project_root_metadata_overrides_stale_wj_cache() {
     assert!(sig.has_self_receiver);
 }
 
-
 #[test]
 fn stdlib_meta_string_file_deserializes_without_trait_impls_or_version() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib_meta/string.wj.meta");
@@ -267,4 +274,59 @@ fn stdlib_meta_string_file_deserializes_without_trait_impls_or_version() {
         "String::find must be present for Pattern/&str call-site borrowing"
     );
     assert!(meta.functions.contains_key("String::chars"));
+}
+
+fn meta_with_fingerprint(compiler: String, content: u64) -> ModuleMetadata {
+    let mut m = ModuleMetadata::new("m".to_string());
+    m.analysis_fingerprint = Some(AnalysisFingerprint {
+        content_hash: content,
+        compiler_version: compiler,
+        dep_metadata_epoch: 0,
+        output_hash: 0,
+    });
+    m
+}
+
+#[test]
+fn wj_meta_sidecar_is_trusted_only_when_current() {
+    use crate::compiler::incremental::{compiler_build_identity, hash_source};
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("m.wj");
+    std::fs::write(&src, "fn f() {}\n").unwrap();
+    let meta_path = dir.path().join("m.wj.meta");
+    let now = compiler_build_identity();
+    let h = hash_source("fn f() {}\n");
+
+    assert!(wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now.clone(), h)), "matching sidecar is current");
+    assert!(
+        !wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now.clone(), h ^ 1)),
+        "source text changed since the sidecar was written: stale"
+    );
+    assert!(
+        !wj_meta_is_current(&meta_path, None, &meta_with_fingerprint("other-build".into(), h)),
+        "written by another compiler build: stale"
+    );
+    assert!(
+        !wj_meta_is_current(&meta_path, None, &ModuleMetadata::new("m".into())),
+        "a cached sidecar without a fingerprint is not trusted (the embedded stdlib_meta is read from memory)"
+    );
+    // No source left (deleted, or never there): nothing proves the entry current, so it is ignored.
+    std::fs::remove_file(&src).unwrap();
+    assert!(!wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now, h)));
+}
+
+#[test]
+fn stale_sidecar_registers_no_signatures() {
+    use crate::compiler::incremental::compiler_build_identity;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("m.wj"), "fn f() {}\n").unwrap();
+    let mut meta = meta_with_fingerprint(compiler_build_identity(), 12345); // wrong content hash
+    meta.functions.insert(
+        "stale_fn".to_string(),
+        serde_json::from_str(r#"{"params":[],"return_type":null,"is_associated":false,"parent_type":null}"#).unwrap(),
+    );
+    std::fs::write(dir.path().join("m.wj.meta"), serde_json::to_string(&meta).unwrap()).unwrap();
+    let mut registry = crate::analyzer::SignatureRegistry::new();
+    merge_wj_meta_signatures_from_dir_only(dir.path(), &mut registry);
+    assert!(registry.get_signature("stale_fn").is_none(), "a stale sidecar must not feed the registry");
 }

@@ -17,26 +17,33 @@
 //! See `docs/IR_SOLVER_CODEGEN_ARCHITECTURE.md` for the full migration plan.
 
 pub mod annotations;
-pub mod capability_lock;
 pub mod capability_profiles;
-pub mod context;
+pub mod clone_facts;
 pub mod coercion;
-pub mod cost_model;
 pub mod constraint_gen;
 pub mod constraints;
+pub mod context;
+pub mod effect_facts;
 pub mod effects;
+pub mod emission_contract;
 pub mod execution;
+pub mod explain;
+pub mod formal_predicates;
+pub mod liveness;
+pub mod local_types;
 pub mod lower;
 pub mod node;
 pub mod numeric_bridge;
-pub mod numeric_solver;
-pub mod numeric_types;
-pub mod optimizations;
+pub mod numeric_defaults;
+pub mod numeric_facts;
 pub mod pipeline;
+pub mod expr_static_type;
+pub mod receiver_type;
 pub mod safety_type;
 pub mod shadow;
 pub mod signature_bridge;
 pub mod solver;
+pub mod stdlib_tables;
 pub mod taint;
 pub mod target_encodings;
 
@@ -45,21 +52,17 @@ pub use capability_profiles::{
     all_profiles, build_tool, database, file_processor, http_client, parser, profile_by_name,
     CapabilityProfile, TrustLevel,
 };
-pub use cost_model::{CompilationCostTracker, CompilationPhase};
-pub use constraint_gen::{generate_constraints, generate_module_constraints, FunctionConstraints};
+pub use coercion::{compute_coercion, enforce_ownership_contract_on_coerced_arg, CoercionKind};
+pub use constraint_gen::{
+    generate_constraints, generate_constraints_with_fields, generate_module_constraints,
+    FunctionConstraints,
+};
 pub use constraints::{Constraint, ConstraintSet, ConstraintVar};
 pub use context::{analyze_and_lower, IrContext};
-pub use coercion::{compute_coercion, enforce_ownership_contract_on_coerced_arg, CoercionKind};
 pub use effects::{EffectConstraint, EffectSolver, EffectSolverResult};
 pub use execution::{ExecutionConstraint, ExecutionValidator};
 pub use lower::lower_body;
 pub use node::{parser_type_to_base_type, IrFunction, IrNode, IrNodeKind};
-pub use numeric_solver::NumericSolver;
-pub use numeric_types::{NumericConstraint, NumericType, UnifiedExprId};
-pub use optimizations::{
-    AoSoAPass, CostDelta, CowPass, DeferDropPass, IrOptimizationPass, OptimizationPipeline,
-    OptimizationResult, PipelineResult, SmallVecPass,
-};
 pub use pipeline::{FileIrModule, IrModule, IrModuleSet, IrPipeline, IrPipelineConfig};
 pub use safety_type::{
     BaseType, ConstEval, EffectSet, ExecutionMode, OwnedType, Region, SafetyType, TaintSource,
@@ -70,5 +73,5 @@ pub use signature_bridge::{
     safety_type_from_ir_binding, safety_type_from_parser_type, safety_type_from_signature_param,
 };
 pub use solver::{CloneRequirements, Solver, SolverResult};
-pub use target_encodings::{apply_coercion, encode_call_argument, Target};
 pub use taint::{TaintConstraint, TaintSolver, TaintSolverResult, TaintVar};
+pub use target_encodings::{apply_coercion, encode_call_argument, Target};

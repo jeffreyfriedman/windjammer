@@ -4,6 +4,7 @@ members = [
     "crates/windjammer-lsp",
     "crates/windjammer-mcp",
     "crates/windjammer-runtime",
+    "crates/wj-gpu-worker",
 ]
 
 [workspace.package]
@@ -20,12 +21,12 @@ edition.workspace = true
 default-run = "wj"
 authors.workspace = true
 license.workspace = true
-description = "A simple language inspired by Go, Ruby, and Elixir that transpiles to Rust - 80% of Rust's power with 20% of the complexity"
+description = "Windjammer: 80% of Rust's power with 20% of its complexity. A high-level language that compiles to Rust with inferred ownership; runs instantly in an interpreter and also targets Go, JavaScript and WebAssembly."
 repository = "https://github.com/jeffreyfriedman/windjammer"
 homepage = "https://github.com/jeffreyfriedman/windjammer"
-documentation = "https://github.com/jeffreyfriedman/windjammer/blob/main/docs/GUIDE.md"
-keywords = ["compiler", "transpiler", "rust", "go", "language"]
-categories = ["development-tools", "compilers"]
+documentation = "https://github.com/jeffreyfriedman/windjammer/blob/main/docs/index.md"
+keywords = ["compiler", "transpiler", "language", "ownership", "interpreter"]
+categories = ["compilers", "development-tools"]
 readme = "README.md"
 rust-version.workspace = true
 autobins = false
@@ -35,6 +36,10 @@ include = [
     "std/**/*",
     "stdlib_meta/**/*",
     "agent_index/**/*",
+    "templates/**/*",
+    "crates/windjammer-runtime/Cargo.toml",
+    "crates/windjammer-runtime/src/**/*",
+    "build_support/**/*",
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
@@ -56,18 +61,35 @@ required-features = ["cli"]
 name = "wj-lint"
 path = "src/bin/wj-lint.rs"
 
+# Documentation generator/verifier (docs/CONTRIBUTING-docs.md); sources in tools/docs_truth/.
+[[bin]]
+name = "wj-docs"
+path = "src/bin/wj-docs.rs"
+required-features = ["cli"]
+
 [[bin]]
 name = "windjammer"
 path = "src/main.rs"
 required-features = ["cli"]
 
 [features]
-default = ["cli", "safety_typed_ir"]
-cli = ["dep:crossterm", "dep:ratatui", "dep:syntect", "dep:tempfile", "dep:salsa", "dep:env_logger", "highlighting"]
+default = ["cli", "safety_typed_ir", "jit"]
+cli = ["dep:syntect", "dep:tempfile", "dep:env_logger", "highlighting"]
 highlighting = ["dep:syntect"]
+optimizer-soak = []
+# Interpreter: Cranelift tier for hot integer functions (ADR-0020 step 7; on by default, `wj run --no-jit`
+# or WJ_JIT=0 turns it off at run time; lib-only builds such as `--no-default-features --features cli` omit it).
+jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native", "dep:wj-gpu-worker"]
+# std::arena (ADR-0016): arena types, escape check, interpreter support. Unstable surface.
+unstable_arenas = []
 # Safety-Typed IR: next-gen compiler pipeline with unified constraint solving,
 # ownership/effect/taint as first-class types, and multi-target safety encodings.
 safety_typed_ir = []
+# Dev-only heap profiling of the wj binary (dhat): `cargo build --release --features cli,dhat-heap --bin wj`, then any
+# `wj ...` run writes dhat-heap.json in its working directory (view it with dhat's DHAT viewer). Never in releases.
+dhat-heap = ["dep:dhat"]
+# Backend conformance soak mode: 5,000 generated programs instead of 200 (tests/backend_conformance_test.rs).
+conformance_soak = []
 # Opt-in test suite targets: `cargo test --features parser_tests`, etc.
 # With no *_tests feature enabled, `cargo test` runs the full suite.
 parser_tests = []
@@ -81,35 +103,530 @@ integration_tests = []
 skip_fixtures = []
 
 [dependencies]
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 toml = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+serde_path_to_error = "0.1"
+# The stdlib signature registry's stored runtime layer (analyzer/signature_registry/snapshot.rs): binary, so a
+# process loads it without parsing JSON (ADR-0038 P2)
+bincode = "1.3"
 anyhow = "1.0"
 thiserror = "1.0"
 typed-arena = "2.0"
 colored = "2.0"
-chrono = "0.4"
+# no `wasmbind`: the browser playground (ADR-0034) imports nothing from JavaScript; native builds are unaffected
+chrono = { version = "0.4", default-features = false, features = ["now", "std", "oldtime"] }
+# interpreter std modules (regex, crypto, csv, url): same crates the runtime uses
+regex = "1"
+sha2 = "0.10"
+# `wj rust-surface`: match crate versions against wj.toml requirements and Cargo.lock
+semver = "1"
+hmac = "0.12"
+subtle = "2.6"
+sha1 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+libc = "0.2"
+mime_guess = "2"
+serde_yaml = "0.9"
+flate2 = "1"
+bcrypt = "0.17"
+argon2 = { version = "0.5", features = ["std", "password-hash", "rand"] }
+url = "2"
+csv = "1"
 once_cell = "1.19"
 rayon = "1.10"
 smallvec = "1.13"
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit", "printing", "clone-impls", "proc-macro"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+cranelift-codegen = { version = "0.130", optional = true }
+cranelift-frontend = { version = "0.130", optional = true }
+cranelift-jit = { version = "0.130", optional = true }
+cranelift-module = { version = "0.130", optional = true }
+cranelift-native = { version = "0.130", optional = true }
+# the GPU worker protocol and its client (interp-gpu-worker design; the jit tier launches through it)
+wj-gpu-worker = { path = "crates/wj-gpu-worker", version = "0.50.0", optional = true }
 
+# incremental compilation database (compiler_database.rs): the build path needs it with or without the CLI
+salsa = "0.24"
 tempfile = { version = "3.10", optional = true }
-crossterm = { version = "0.28", optional = true }
-ratatui = { version = "0.28", optional = true }
 syntect = { version = "5.2", optional = true }
-salsa = { version = "0.24", optional = true }
 env_logger = { version = "0.11", optional = true }
+dhat = { version = "0.3", optional = true }
+
+# Host-only dependencies: C code (ring, SQLite) or dynamic loading that the browser playground's
+# wasm32-unknown-unknown build cannot link (ADR-0034). Native builds see exactly the same dependency set.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+jsonwebtoken = "9"
+# std::db in the interpreter (SQLite; the same library sqlx bundles for windjammer-runtime)
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+libloading = "0.8"
+
+# Windows equivalents of the Unix libc calls (process liveness, peak memory); already in the lock file via
+# other crates, so no new crate is fetched.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
 
 [dev-dependencies]
 tempfile = "3.0"
 assert_cmd = "2.0"
 criterion = "0.5"
+naga = { version = "22.1.0", default-features = false, features = ["wgsl-in"] }
 serde_json = "1.0"
+wj-gpu-worker = { path = "crates/wj-gpu-worker", version = "0.50.0" }
+
+[[example]]
+name = "optimize_rs"
+path = "benchmarks/rust_parity/optimize_rs.rs"
+
+[[test]]
+name = "span_oracle_suite"
+path = "tests/span_oracle_suite.rs"
+
+[[test]]
+name = "check_negative_gate"
+path = "tests/check_negative_gate.rs"
+
+[[test]]
+name = "diagnostics_suite"
+path = "tests/diagnostics_suite.rs"
+
+[[test]]
+name = "diag_hints_suite"
+path = "tests/diag_hints_suite.rs"
+
+[[test]]
+name = "diag_requests_e2e"
+path = "tests/diag_requests_e2e.rs"
+
+[[test]]
+name = "diag_schema_suite"
+path = "tests/diag_schema_suite.rs"
+
+[[test]]
+name = "diag_hints_corpus"
+path = "tests/diag_hints_corpus.rs"
+
+# Untrusted data into a command, file path or SQL text (ADR-0009, WJ0173): cargo test --release --test taint_flow
+[[test]]
+name = "effect_spelling"
+path = "tests/effect_spelling_test.rs"
+
+[[test]]
+name = "package_lock"
+path = "tests/package_lock_test.rs"
+
+[[test]]
+name = "taint_flow"
+path = "tests/taint_flow_test.rs"
 
 [[test]]
 name = "all"
 path = "tests/all.rs"
+
+# Single-file builds read the same metadata whatever surrounds the file (C12): cargo test --release --test meta_scan_locality
+[[test]]
+name = "meta_scan_locality"
+path = "tests/meta_scan_locality.rs"
+
+# A generated crate depends only on the default crates its code names (C2): cargo test --release --test lean_manifest
+[[test]]
+name = "lean_manifest"
+path = "tests/lean_manifest.rs"
+
+# Overflow-check clawback pass (PASSES.md P10): cargo test --release --test optimizer_bounded_counter
+[[test]]
+name = "optimizer_bounded_counter"
+path = "tests/optimizer_bounded_counter.rs"
+
+# wj optimize's pass table agrees with the optimizer and PASSES.md: cargo test --release --test optimize_cli
+[[test]]
+name = "optimize_cli"
+path = "tests/optimize_cli.rs"
+
+# wj economics counts what the suite recorded: cargo test --release --test economics_cli
+[[test]]
+name = "economics_cli"
+path = "tests/economics_cli.rs"
+
+# Resolved engine vs the walker on every corpus program: cargo test --release --test engine_parity
+[[test]]
+name = "engine_parity"
+path = "tests/interpreter_engine_parity_test.rs"
+
+# Closure environments stay exact and path-length independent: cargo test --release --test closure_keys
+[[test]]
+name = "closure_keys"
+path = "tests/interpreter_closure_keys_test.rs"
+
+# Each interpreter fast path fires on its programs: cargo test --release --test fast_paths
+[[test]]
+name = "fast_paths"
+path = "tests/interpreter_fast_paths_test.rs"
+
+# Fallback counts of the resolved engine held to bench/interp/fallbacks.tsv: cargo test --release --test fallbacks
+[[test]]
+name = "fallbacks"
+path = "tests/interpreter_fallbacks_test.rs"
+
+# std::http servers and the client's response framing in the interpreter: cargo test --release --test http_server
+[[test]]
+name = "http_server"
+path = "tests/interpreter_http_server_test.rs"
+
+# Programs the compiled build rejects or fails do not pass interpreted: cargo test --release --test compiled_agreement
+[[test]]
+name = "compiled_agreement"
+path = "tests/interpreter_compiled_agreement_test.rs"
+
+# f32 results bit-identical in every engine and compiled Rust: cargo test --release --test f32_bits
+[[test]]
+name = "f32_bits"
+path = "tests/interpreter_f32_compiled_bits_test.rs"
+
+# The calls a build-slot gate makes, interpreted: cargo test --release --test slot_gate
+[[test]]
+name = "slot_gate"
+path = "tests/interpreter_slot_gate_test.rs"
+
+# Real sleep under `wj run`, virtual everywhere a run must be reproducible: cargo test --release --test sleep
+[[test]]
+name = "sleep"
+path = "tests/interpreter_sleep_test.rs"
+
+# Packed vectors vs unpacked ones through every writing builtin: cargo test --release --test packed_vec
+[[test]]
+name = "packed_vec"
+path = "tests/interpreter_packed_vec_test.rs"
+
+# Machine-code loops vs the tree walker (ADR-0020 round 3) also run standalone:
+#   cargo test --release --test jit_loops
+[[test]]
+name = "jit_loops"
+path = "tests/interpreter_jit_loops_test.rs"
+
+# The forced inline of a step-loop call (WJ_JIT_INLINE_STEP) vs the tree walker, standalone:
+#   cargo test --release --test jit_inline_step
+[[test]]
+name = "jit_inline_step"
+path = "tests/interpreter_jit_inline_step_test.rs"
+
+# A loop counter's increment without its overflow check vs the tree walker, standalone:
+#   cargo test --release --test jit_ovf_elide
+[[test]]
+name = "jit_ovf_elide"
+path = "tests/interpreter_jit_ovf_elide_test.rs"
+
+# A row access without its bounds check vs the tree walker, standalone (the mutants and the oracle are debug-build only):
+#   cargo test --test jit_bounds_elide
+[[test]]
+name = "jit_bounds_elide"
+path = "tests/interpreter_jit_bounds_elide_test.rs"
+
+# The interpreter switches of `wj run` on `wj test --interpret` (counters; mutant `switchplumb` is debug-build only):
+#   cargo test --test test_switches
+[[test]]
+name = "test_switches"
+path = "tests/interpreter_test_switches_test.rs"
+
+# Mutation checks of the shared builtin classes (drift gate step `builtin-mutants`; the mutants are debug-build only):
+#   cargo test --test builtin_mutants
+[[test]]
+name = "builtin_mutants"
+path = "tests/interpreter_builtin_mutants_test.rs"
+
+# Backend conformance (Rust/Go/JS) also runs standalone for fast iteration and CI sharding:
+#   cargo test --release --test backend_conformance
+[[test]]
+name = "backend_conformance"
+path = "tests/backend_conformance_test.rs"
+
+# Convergence gates (golden emitted Rust, rustc-accepts, explain ratchet) also run standalone:
+#   cargo test --release --test convergence_gates
+[[test]]
+name = "convergence_gates"
+path = "tests/convergence_gates_test.rs"
+
+# Same-name definitions across modules/types, interpreted and compiled (C3): cargo test --release --test identity_corpus
+[[test]]
+name = "identity_corpus"
+path = "tests/identity_corpus_test.rs"
+
+# Filesystem probes / file-name reads in src/codegen may only shrink (decide from declarations): cargo test --release --test location_dependence_ratchet
+[[test]]
+name = "location_dependence_ratchet"
+path = "tests/location_dependence_ratchet_test.rs"
+
+# Bare-name signature lookups per file may only shrink (callee identity by declaration): cargo test --release --test bare_name_lookup_ratchet
+[[test]]
+name = "bare_name_lookup_ratchet"
+path = "tests/bare_name_lookup_ratchet_test.rs"
+
+# Convergence gates for multi-file projects (golden Rust, rustc on the crate, interpreter vs compiled): cargo test --release --test project_gates
+[[test]]
+name = "project_gates"
+path = "tests/project_gates_test.rs"
+
+# ADR-0026 Rust crate dependencies (surfaces, checks, effects, real-crate build): cargo test --release --test rust_crate_interop
+[[test]]
+name = "rust_crate_interop"
+path = "tests/rust_crate_interop.rs"
+
+# ADR-0031 interpreter calls into Rust crates (crate host: equivalence, panics, replay, grants, simulate): cargo test --release --test interpreter_rust_crates
+[[test]]
+name = "interpreter_rust_crates"
+path = "tests/interpreter_rust_crates_test.rs"
+
+# ADR-0026 generator (wj rust-surface, cache surfaces, precedence, staleness, tracked-generated gate): cargo test --release --test rust_surface_generator
+[[test]]
+name = "rust_surface_generator"
+path = "tests/rust_surface_generator.rs"
+
+# Session-shared stdlib taint/effect tables equal the per-pipeline computation: cargo test --release --test stdlib_tables
+[[test]]
+name = "stdlib_tables"
+path = "tests/stdlib_tables_test.rs"
+
+# Check caches never change diagnostics (ADR-0020 round 3 rung 4): cargo test --release --test check_cache_differential
+[[test]]
+name = "check_cache_differential"
+path = "tests/check_cache_differential_test.rs"
+
+# Cross-checkout content-keyed analysis cache: cargo test --release --test shared_analysis_cache
+[[test]]
+name = "shared_analysis_cache"
+path = "tests/shared_analysis_cache_test.rs"
+
+# Stale .wj.meta sidecars must not change answers: cargo test --release --test meta_sidecar_consistency
+[[test]]
+name = "meta_sidecar_consistency"
+path = "tests/meta_sidecar_consistency_test.rs"
+
+# ADR-0017 portable consumption of semantic facts: cargo test --release --test semantic_facts_portable
+[[test]]
+name = "semantic_facts_portable"
+path = "tests/semantic_facts_portable_test.rs"
+
+# Inference differential harness standalone: cargo test --release --test inference_differential
+[[test]]
+name = "inference_differential"
+path = "tests/inference_differential_test.rs"
+
+# Language specification (docs/spec): executable rule examples. The grammar is checked by docs_truth.
+#   cargo test --release --test spec_conformance
+[[test]]
+name = "spec_conformance"
+path = "tests/spec_conformance_test.rs"
+
+# Effects and capabilities (ADR-0021): sandbox escape suite (E1 gate: >= 60 cases, 0 escapes)
+#   cargo test --release --test effects_escape
+[[test]]
+name = "effects_escape"
+path = "tests/effects_escape_test.rs"
+
+# Compile-time enforcement and run-time guards in the compiled/portable backends (ADR-0021 E2)
+#   cargo test --release --test effects_compiled   (WJ_EFFECTS_COMPILED=1 also builds and runs the Rust program)
+[[test]]
+name = "effects_compiled"
+path = "tests/effects_compiled_test.rs"
+
+# Reads decide on the open file; checked-only names are stale for at most the TTL (stress against a swapped link)
+#   cargo test --release --test effects_fd_verify
+[[test]]
+name = "effects_fd_verify"
+path = "tests/effects_fd_verify_test.rs"
+
+# Every OS-touching runtime function reaches a capability check (ADR-0021)
+#   cargo test --release --test effects_runtime_audit
+[[test]]
+name = "effects_runtime_audit"
+path = "tests/effects_runtime_audit_test.rs"
+
+# One table of capability vectors, every implementation (Rust model, JS runtime, Go runtime)
+#   cargo test --release --test effects_vectors
+[[test]]
+name = "effects_vectors"
+path = "tests/effects_vectors_test.rs"
+
+# Tests and the REPL get a private scratch directory (ADR-0021)
+#   cargo test --release --test effects_scratch
+[[test]]
+name = "effects_scratch"
+path = "tests/effects_scratch_test.rs"
+
+# Record/replay of the effect port (ADR-0021 E3), through the wj binary
+#   cargo test --release --test effect_replay
+[[test]]
+name = "effect_replay"
+path = "tests/effect_replay_test.rs"
+
+# Deterministic simulation (ADR-0021 E3): the seeded world and the planted-bug study
+#   cargo test --release --test effect_simulation
+[[test]]
+name = "effect_simulation"
+path = "tests/effect_simulation_test.rs"
+
+# durable fn: crash recovery and the mutation study (ADR-0021 E4)
+#   cargo test --release --test effect_durable
+[[test]]
+name = "effect_durable"
+path = "tests/effect_durable_test.rs"
+
+# The resolver visits every call position the parser can produce (ADR-0021 soundness of the static facts)
+#   cargo test --release --test resolve_positions
+[[test]]
+name = "resolve_positions"
+path = "tests/resolve_positions_test.rs"
+
+# Code mode: MCP bindings, tools as effects, limits, the red-team suite (ADR-0021 E5)
+#   cargo test --release --test code_mode
+[[test]]
+name = "code_mode"
+path = "tests/code_mode_test.rs"
+
+# Spans of the effect diagnostics WJ0040-WJ0048 are validated against their sources
+#   cargo test --release --test effects_spans
+[[test]]
+name = "effects_spans"
+path = "tests/effects_spans_test.rs"
+
+# wj check: types for pattern-bound values, fields called as methods, unknown module paths
+#   cargo test --release --test check_semantic_types
+[[test]]
+name = "check_semantic_types"
+path = "tests/check_semantic_types_test.rs"
+
+# durable fn in the compiled backend and the journal shared with the interpreter (ADR-0021 E4b)
+#   WJ_DURABLE_COMPILED=1 cargo test --release --test durable_compiled
+[[test]]
+name = "durable_compiled"
+path = "tests/durable_compiled_test.rs"
+
+# Per-package grants and the lock file (ADR-0021 E2), through the wj binary
+#   cargo test --release --test effects_packages
+[[test]]
+name = "effects_packages"
+path = "tests/effects_packages_test.rs"
+
+# Effects soundness over the spec corpus: every effect performed at run time is in the inferred static set
+#   cargo test --release --test effects_soundness
+[[test]]
+name = "effects_soundness"
+path = "tests/effects_soundness_test.rs"
+
+# The Windjammer Book: structure, links, samples run interpreted and compiled: cargo test --release --test book
+[[test]]
+name = "book"
+path = "tests/book_test.rs"
+required-features = ["cli"]
+
+# A project's src/main.wj built alone generates and declares the sibling modules its `use crate::` paths name: cargo test --test lone_main_sibling_modules
+[[test]]
+name = "lone_main_sibling_modules"
+path = "tests/lone_main_sibling_modules_test.rs"
+required-features = ["cli"]
+
+# Docs truth also runs standalone: cargo test --release --test docs_truth
+[[test]]
+name = "docs_truth"
+path = "tests/docs_truth_test.rs"
+required-features = ["cli"]
+
+# Build-script rerun stability (no recompile from test output files or `git status`): cargo test --release --test build_rerun_stability
+[[test]]
+name = "build_rerun_stability"
+path = "tests/build_rerun_stability_test.rs"
+
+# Every example under examples/ is run or checked (examples/EXAMPLES.toml): cargo test --release --test examples_gate
+[[test]]
+name = "examples_gate"
+path = "tests/examples_gate_test.rs"
+required-features = ["cli"]
+
+# Standalone runs of the hygiene gates (also part of `all`): cargo test --release --test interpreter_features --test parser_arena_soundness
+[[test]]
+name = "interpreter_features"
+path = "tests/interpreter_features_test.rs"
+
+[[test]]
+name = "interpreter_one_thread_tasks"
+path = "tests/interpreter_one_thread_tasks_test.rs"
+
+# wj links no heavy system library (CoreFoundation...): cargo test --release --test run_path_dylibs
+[[test]]
+name = "run_path_dylibs"
+path = "tests/run_path_dylibs_test.rs"
+
+[[test]]
+name = "wasm_clock_gate"
+path = "tests/wasm_clock_gate_test.rs"
+
+[[test]]
+name = "interpreter_projects"
+path = "tests/interpreter_projects_test.rs"
+
+[[test]]
+name = "parser_arena_soundness"
+path = "tests/parser_arena_soundness_test.rs"
+
+[[test]]
+name = "optimizer_scratch_reuse"
+path = "tests/optimizer_scratch_reuse_test.rs"
+
+[[test]]
+name = "arena_capability"
+path = "tests/arena_capability_test.rs"
+required-features = ["unstable_arenas"]
+
+[[test]]
+name = "arena_rust_backend"
+path = "tests/arena_rust_backend_test.rs"
+required-features = ["unstable_arenas"]
+
+[[test]]
+name = "interpreter_program_lifetime"
+path = "tests/interpreter_program_lifetime_test.rs"
+
+[[test]]
+name = "arena_backends"
+path = "tests/arena_backends_test.rs"
+required-features = ["unstable_arenas"]
+
+[[test]]
+name = "parser_arena_memory"
+path = "tests/parser_arena_memory_test.rs"
+
+[[bench]]
+name = "parser_throughput"
+harness = false
+
+# Codegen correctness gates (compiled Rust vs interpreter): also standalone for fast iteration.
+[[test]]
+name = "codegen_correctness"
+path = "tests/codegen_correctness_test.rs"
+
+# Ecosystem porting findings (docs/known-issues): cargo test --release --test ecosystem_findings
+[[test]]
+name = "ecosystem_findings"
+path = "tests/ecosystem_findings_test.rs"
+
+[[test]]
+name = "std_interpreter_agreement"
+path = "tests/std_interpreter_agreement_test.rs"
+
+[[test]]
+name = "ecosystem_findings2_interp"
+path = "tests/ecosystem_findings2_interp_test.rs"
+
+[[test]]
+name = "ecosystem_findings2"
+path = "tests/ecosystem_findings2_test.rs"
+
+[[test]]
+name = "ecosystem_findings_handoff"
+path = "tests/ecosystem_findings_handoff_test.rs"
 
 [[bench]]
 name = "string_optimization_bench"
@@ -123,5 +640,120 @@ harness = false
 name = "cache_locality_aosoa_bench"
 harness = false
 
+[profile.dev]
+# Smaller artifacts; still enough debuginfo for backtraces / line mapping.
+debug = "line-tables-only"
+
 [profile.release]
 opt-level = 3
+
+[[test]]
+name = "build_speed_gate"
+path = "tests/build_speed_gate.rs"
+
+# Build memory meter (shrink-only ratchet) and output identity vs a baseline wj: cargo test --release --test library_build_memory
+[[test]]
+name = "library_build_memory"
+path = "tests/library_build_memory.rs"
+
+# Library-scaling ceiling (peak RSS, wall time, N=100 -> 200 growth, byte-identical rebuild): cargo test --release --test library_scaling_ceiling
+[[test]]
+name = "library_scaling_ceiling"
+path = "tests/library_scaling_ceiling.rs"
+
+[[test]]
+name = "build_output_golden"
+path = "tests/build_output_golden.rs"
+
+[[test]]
+name = "move_prediction"
+path = "tests/move_prediction_test.rs"
+
+# Return-position list literals, reassigned `&mut` formals, owned text bindings (generated Rust type-checks)
+#   cargo test --release --test reassign_list_codegen
+[[test]]
+name = "reassign_list_codegen"
+path = "tests/reassign_and_list_codegen_test.rs"
+
+# `wj explain-ownership` reports source columns inside interpolations
+#   cargo test --release --test explain_ownership_columns
+[[test]]
+name = "explain_ownership_columns"
+path = "tests/explain_ownership_columns_test.rs"
+
+# Incremental library builds keep the signature registry the size of a full build
+#   cargo test --release --test incremental_registry_size
+[[test]]
+name = "incremental_registry_size"
+path = "tests/incremental_registry_size_test.rs"
+
+# std::http::request builder: interpreted and compiled, against a local silent server
+#   cargo test --release --test http_request_builder
+[[test]]
+name = "http_request_builder"
+path = "tests/http_request_builder_test.rs"
+
+# std/*.wj declarations vs the compiled runtime (shrink-only ledger tests/std_runtime_gaps.txt)
+#   cargo test --release --test std_runtime_parity
+[[test]]
+name = "std_runtime_parity"
+path = "tests/std_runtime_parity_test.rs"
+
+# Constant overflow / division by zero build and panic at run time (SPEC-NUM-002..006)
+#   cargo test --release --test compiled_constant_panics
+[[test]]
+name = "compiled_constant_panics"
+path = "tests/compiled_constant_panics_test.rs"
+
+# Release builds check integer overflow by default (SPEC-NUM-002); opt-out switches
+#   cargo test --release --test release_overflow_checks
+[[test]]
+name = "release_overflow_checks"
+path = "tests/release_overflow_checks_test.rs"
+
+# `let x = call()?` has the call's success type (method arguments see their formals in a test crate)
+#   cargo test --release --test try_binding_method_args
+[[test]]
+name = "try_binding_method_args"
+path = "tests/try_binding_method_args_test.rs"
+
+# W0005 stays quiet for a clone the compiler would not insert (the value is used again)
+#   cargo test --release --test lint_clone_need
+[[test]]
+name = "lint_clone_need"
+path = "tests/lint_clone_need_test.rs"
+
+# Checkout name / parent dir must not change layout or codegen: cargo test --test portability_checkout_layout_gate
+[[test]]
+name = "portability_checkout_layout_gate"
+path = "tests/portability_checkout_layout_gate.rs"
+
+# Recorded corpora hold no absolute paths: cargo test --test recorded_corpus_location_free_gate
+[[test]]
+name = "recorded_corpus_location_free_gate"
+path = "tests/recorded_corpus_location_free_gate.rs"
+
+# No untracked files after the suite (run last): cargo test --test untracked_files_gate
+[[test]]
+name = "untracked_files_gate"
+path = "tests/untracked_files_gate.rs"
+
+# Check caches under .wj-cache hold no absolute path: cargo test --test check_cache_location_free
+[[test]]
+name = "check_cache_location_free"
+path = "tests/check_cache_location_free_test.rs"
+
+# A match whose arms name the other wrapper's variants is an error: cargo test --test match_variant_pattern_test
+[[test]]
+name = "match_variant_pattern_test"
+path = "tests/match_variant_pattern_test.rs"
+
+# Output is a pure function of sources + compiler: same project in two locations, cold/warm/with sidecars: cargo test --test location_cache_differential
+[[test]]
+name = "location_cache_differential"
+path = "tests/location_cache_differential_test.rs"
+
+# A trap inside a versioned (hoisted row views) loop matches the walker: cargo test --release --test hoist_traps
+[[test]]
+name = "hoist_traps"
+path = "tests/hoist_traps_test.rs"

@@ -9,6 +9,7 @@ use crate::parser::ast::core::{Expression, FunctionDecl, Item, Parameter, Progra
 use crate::parser::ast::operators::UnaryOp;
 use crate::parser::ast::types::Type;
 use crate::parser::ast::OwnershipHint;
+use crate::parser::Literal;
 use crate::source_map::Location;
 
 /// Convert AST location to error SourceLocation
@@ -27,6 +28,14 @@ pub struct RustLeakageLinter<'ast> {
     default_file: String,
     /// When true, we're inside a trait impl - don't warn on &self/&mut self (trait requires it)
     in_trait_impl: bool,
+    /// True spans from the parser (`Parser::span_snapshot`). Without them, lints fall back to the
+    /// legacy AST `location`, which is the position of the token *after* a node (an inference
+    /// identity key, not a diagnostic span) or, for parameters, the file start.
+    spans: Option<crate::parser::SpanSnapshot>,
+    /// True spans used only for W0016 (the `self` of a bodyless trait method); other lints keep their legacy locations.
+    receiver_spans: Option<crate::parser::SpanSnapshot>,
+    /// The source text, when the caller has it: lets W0005 stay silent for a clone the compiler would not replace (`clone_use`).
+    source: Option<String>,
     _phantom: std::marker::PhantomData<&'ast ()>,
 }
 
@@ -36,7 +45,58 @@ impl<'ast> RustLeakageLinter<'ast> {
             collector: LintCollector::new(),
             default_file: default_file.into(),
             in_trait_impl: false,
+            spans: None,
+            receiver_spans: None,
+            source: None,
             _phantom: std::marker::PhantomData,
+        }
+    }
+
+    /// Give the linter the source text, so W0005 does not ask for a clone to be deleted where deleting it would leave a value used after
+    /// a move (`clone_use`).
+    pub fn with_source(mut self, source: &str) -> Self {
+        self.source = Some(source.to_string());
+        self
+    }
+
+    /// Locate W0016 with the parser's true spans (see `Parser::enable_span_log`).
+    pub fn with_receiver_spans(mut self, spans: crate::parser::SpanSnapshot) -> Self {
+        self.receiver_spans = Some(spans);
+        self
+    }
+
+    /// Locate diagnostics with the parser's true spans (see `Parser::enable_span_log`).
+    pub fn with_spans(mut self, spans: crate::parser::SpanSnapshot) -> Self {
+        self.spans = Some(spans);
+        self
+    }
+
+    /// W0005 only: is this clone of a local that is used again? Then the compiler may not replace it, and the warning stays quiet.
+    fn clone_may_be_needed(&self, expr: &Expression<'ast>, legacy: &Option<Location>) -> bool {
+        let Some(source) = &self.source else { return false };
+        let loc = self.loc_for_expr(expr, legacy);
+        super::clone_use::receiver_is_used_again(source, loc.line, loc.column)
+    }
+
+    fn loc_for_expr(&self, expr: &Expression<'ast>, legacy: &Option<Location>) -> SourceLocation {
+        match self.spans.as_ref().and_then(|s| s.expr(expr)) {
+            Some(sp) => SourceLocation::new(self.default_file.clone(), sp.line, sp.column),
+            None => to_source_location(legacy.clone(), &self.default_file),
+        }
+    }
+
+    /// Where a bodyless trait method's `self` is written (its true span; the file start without spans).
+    fn receiver_location(&self, params: &[Parameter<'_>]) -> SourceLocation {
+        match self.receiver_spans.as_ref().or(self.spans.as_ref()).and_then(|s| s.param(params, 0)) {
+            Some(sp) => SourceLocation::new(self.default_file.clone(), sp.line, sp.column),
+            None => SourceLocation::new(self.default_file.clone(), 1, 1),
+        }
+    }
+
+    fn param_location(&self, func: &FunctionDecl<'ast>, index: usize, file: &str) -> SourceLocation {
+        match self.spans.as_ref().and_then(|s| s.param(&func.parameters, index)) {
+            Some(sp) => SourceLocation::new(file, sp.line, sp.column),
+            None => SourceLocation::new(file, 1, 1),
         }
     }
 
@@ -44,6 +104,83 @@ impl<'ast> RustLeakageLinter<'ast> {
     pub fn lint_program(&mut self, program: &Program<'ast>) {
         for item in &program.items {
             self.check_item(item);
+        }
+        self.check_trailing_returns(program);
+        self.check_missing_values(program);
+        self.check_trait_receivers(program);
+        for m in super::mixed_int_width::mixed_widths(program) {
+            self.collector.add(LintDiagnostic {
+                lint_name: "W0013".to_string(),
+                category: LintCategory::Correctness,
+                level: LintLevel::Warning,
+                message: format!("mixed integer widths `{}` and `{}` without an explicit conversion", m.left, m.right),
+                location: to_source_location(m.location, &self.default_file),
+                help: Some(format!("convert one side explicitly, e.g. `{}(x)`", m.right)),
+                note: Some("ADR-0015: explicit widths are never silently widened or narrowed".to_string()),
+                suggestion: None,
+            });
+        }
+    }
+
+    /// W0016: a bodyless trait method must declare `&self` or `&mut self` (no body to infer it from).
+    fn check_trait_receivers(&mut self, program: &Program<'ast>) {
+        for u in super::trait_receiver::undeclared_receivers(program) {
+            self.collector.add(LintDiagnostic {
+                lint_name: "W0016".to_string(),
+                category: LintCategory::Correctness,
+                level: LintLevel::Warning,
+                message: format!("trait method `{}` has no body and does not declare its receiver", u.method),
+                location: self.receiver_location(u.params),
+                help: Some("in a trait method without a body, write `&self` when no implementation changes `self` and `&mut self` when one does: this is the one place a receiver takes `&`. Implementations and every other method keep plain `self` (ownership is inferred from the body), and parameters never take `&`".to_string()),
+                note: Some("`self` alone is inferred from a body; a trait method has none, so the trait declares the receiver and every implementation follows it".to_string()),
+                suggestion: None,
+            });
+        }
+    }
+
+    /// W0011 (ADR-0015 #4): declared return type but the body definitely ends without a value.
+    fn check_missing_values(&mut self, program: &Program<'ast>) {
+        for m in super::missing_value::missing_values(program) {
+            let location = to_source_location(m.location, &self.default_file);
+            self.collector.add(LintDiagnostic {
+                lint_name: "W0011".to_string(),
+                category: LintCategory::Correctness,
+                level: LintLevel::Error,
+                message: format!("function `{}` declares a return type but ends without a value: {}", m.function, m.reason),
+                location,
+                help: Some("end the body with the value as its final expression (no `return` needed), or remove the return type".to_string()),
+                note: Some("ADR-0015 #4: the final expression is the function's value".to_string()),
+                suggestion: None,
+            });
+        }
+    }
+
+    /// W0009 (ADR-0015 #4): `return x` as the last statement; the final expression is the value.
+    fn check_trailing_returns(&mut self, program: &Program<'ast>) {
+        for t in super::trailing_return::tail_returns(program) {
+            let location = SourceLocation {
+                file: t.location.file.to_string_lossy().to_string(),
+                line: t.location.line,
+                column: t.location.column,
+            };
+            self.collector.add(LintDiagnostic {
+                lint_name: "W0009".to_string(),
+                category: LintCategory::Style,
+                level: LintLevel::Warning,
+                message: if t.has_value {
+                    "trailing `return` is redundant".to_string()
+                } else {
+                    "trailing bare `return` is redundant".to_string()
+                },
+                location,
+                help: Some(if t.has_value {
+                    "drop `return`: the final expression is the function's value (or run `wj fix`)".to_string()
+                } else {
+                    "remove the trailing `return`".to_string()
+                }),
+                note: Some("ADR-0015 #4: implicit final expression is canonical; `return` is for early exit".to_string()),
+                suggestion: None,
+            });
         }
     }
 
@@ -78,9 +215,10 @@ impl<'ast> RustLeakageLinter<'ast> {
 
         // W0001: Explicit ownership annotations - skip for extern fn and trait impls
         if !func.is_extern && !self.in_trait_impl {
-            for param in &func.parameters {
-                self.check_explicit_ownership(param, &file);
-                self.check_param_type(param, &file);
+            for (i, param) in func.parameters.iter().enumerate() {
+                let loc = self.param_location(func, i, &file);
+                self.check_explicit_ownership(param, loc.clone());
+                self.check_param_type(param, loc);
             }
         }
 
@@ -91,7 +229,7 @@ impl<'ast> RustLeakageLinter<'ast> {
     }
 
     /// W0001: Explicit ownership annotations (&self, &mut self, &T in params)
-    fn check_explicit_ownership(&mut self, param: &Parameter<'ast>, file: &str) {
+    fn check_explicit_ownership(&mut self, param: &Parameter<'ast>, location: SourceLocation) {
         let (hint, param_name) = match &param.ownership {
             OwnershipHint::Ref => ("&", param.name.as_str()),
             OwnershipHint::Mut => ("&mut", param.name.as_str()),
@@ -100,9 +238,9 @@ impl<'ast> RustLeakageLinter<'ast> {
 
         // For self parameter, suggest "self"
         let suggestion = if param_name == "self" {
-            "use inferred ownership: `self`".to_string()
+            format!("write `self` instead of `{hint}self`")
         } else {
-            format!("use inferred ownership: `{}`", param_name)
+            format!("write `{param_name}` instead of `{hint}{}{param_name}`", if hint == "&" { "" } else { " " })
         };
 
         let note = if param_name == "self" {
@@ -114,9 +252,6 @@ impl<'ast> RustLeakageLinter<'ast> {
         } else {
             "Windjammer infers borrowing automatically".to_string()
         };
-
-        // Parameter doesn't have its own location - use a default
-        let location = SourceLocation::new(file, 1, 1);
 
         self.collector.add(LintDiagnostic {
             lint_name: "W0001".to_string(),
@@ -186,9 +321,7 @@ impl<'ast> RustLeakageLinter<'ast> {
                     self.check_statement(s, file);
                 }
             }
-            Statement::Loop { body, .. }
-            | Statement::Thread { body, .. }
-            | Statement::Async { body, .. } => {
+            Statement::Loop { body, .. } => {
                 for s in body {
                     self.check_statement(s, file);
                 }
@@ -209,7 +342,7 @@ impl<'ast> RustLeakageLinter<'ast> {
             } => {
                 // W0002: .unwrap() and .expect()
                 if method == "unwrap" || method == "expect" {
-                    let loc = to_source_location(location.clone(), &self.default_file);
+                    let loc = self.loc_for_expr(expr, location);
                     self.collector.add(LintDiagnostic {
                         lint_name: "W0002".to_string(),
                         category: LintCategory::Correctness,
@@ -217,26 +350,30 @@ impl<'ast> RustLeakageLinter<'ast> {
                         message: format!("explicit .{}() call", method),
                         location: loc,
                         help: Some(
-                            "use explicit error handling: `if let Some(...)` or `match`"
-                                .to_string(),
+                            if matches!(object, Expression::MethodCall { method: m, .. } if m == "parse") {
+                                "parsing can fail: write `s.parse::<int>() ?? 0` for a fallback, `s.parse::<int>()?` to pass the error up, or `match s.parse::<int>() { Ok(n) => .., Err(_) => .. }`"
+                            } else {
+                                "write `x ?? default` instead of `x.unwrap()`; or propagate with `x?`, or handle it with `match` / `if let`"
+                            }
+                            .to_string(),
                         ),
-                        note: Some(".unwrap() is a Rust-specific panic convention".to_string()),
+                        note: Some("`.unwrap()` stops the program when the value is absent; `??` supplies a fallback instead".to_string()),
                         suggestion: Some(
-                            "prefer explicit error handling in Windjammer".to_string(),
+                            "replace `.unwrap()` with `?? default`".to_string(),
                         ),
                     });
                 }
 
                 // W0003: .iter() and .iter_mut()
                 if method == "iter" || method == "iter_mut" {
-                    let loc = to_source_location(location.clone(), &self.default_file);
+                    let loc = self.loc_for_expr(expr, location);
                     self.collector.add(LintDiagnostic {
                         lint_name: "W0003".to_string(),
                         category: LintCategory::Style,
                         level: LintLevel::Error,
                         message: "explicit .iter() call".to_string(),
                         location: loc,
-                        help: Some("use direct iteration: `for x in collection`".to_string()),
+                        help: Some("write `for x in items` instead of `for x in items.iter()`".to_string()),
                         note: Some("Windjammer supports direct iteration".to_string()),
                         suggestion: Some(
                             "remove .iter() - use the collection directly".to_string(),
@@ -245,8 +382,11 @@ impl<'ast> RustLeakageLinter<'ast> {
                 }
 
                 // W0005: .clone() - Rust leakage, compiler handles cloning automatically
-                if method == "clone" && arguments.is_empty() {
-                    let loc = to_source_location(location.clone(), &self.default_file);
+                if crate::type_classification::is_language_level_explicit_clone(method)
+                    && arguments.is_empty()
+                    && !self.clone_may_be_needed(expr, location)
+                {
+                    let loc = self.loc_for_expr(expr, location);
                     self.collector.add(LintDiagnostic {
                         lint_name: "W0005".to_string(),
                         category: LintCategory::Style,
@@ -254,7 +394,7 @@ impl<'ast> RustLeakageLinter<'ast> {
                         message: "explicit .clone() call".to_string(),
                         location: loc,
                         help: Some(
-                            "remove .clone() - the compiler infers cloning automatically"
+                            "write `x` instead of `x.clone()`: the compiler copies values when they are used again"
                                 .to_string(),
                         ),
                         note: Some(
@@ -266,6 +406,37 @@ impl<'ast> RustLeakageLinter<'ast> {
                     });
                 }
 
+                // W0006: `"…".to_string()` — string literals are already `string`.
+                if method == "to_string"
+                    && arguments.is_empty()
+                    && matches!(
+                        &**object,
+                        Expression::Literal {
+                            value: Literal::String(_),
+                            ..
+                        }
+                    )
+                {
+                    let loc = self.loc_for_expr(expr, location);
+                    self.collector.add(LintDiagnostic {
+                        lint_name: "W0006".to_string(),
+                        category: LintCategory::Style,
+                        level: LintLevel::Error,
+                        message: "string literal `.to_string()` is forbidden Rust leakage"
+                            .to_string(),
+                        location: loc,
+                        help: Some(
+                            "write `\"text\"` instead of `\"text\".to_string()`"
+                                .to_string(),
+                        ),
+                        note: Some(
+                            "a string literal is already a `string`, so the call adds nothing"
+                                .to_string(),
+                        ),
+                        suggestion: Some("remove `.to_string()`".to_string()),
+                    });
+                }
+
                 self.check_expression(object, file);
                 for (_, arg) in arguments {
                     self.check_expression(arg, file);
@@ -274,7 +445,6 @@ impl<'ast> RustLeakageLinter<'ast> {
             Expression::Call {
                 function,
                 arguments,
-                location: _,
                 ..
             } => {
                 // W0004: Explicit borrowing in function call args (&expr)
@@ -286,7 +456,6 @@ impl<'ast> RustLeakageLinter<'ast> {
             Expression::Unary {
                 op: _,
                 operand,
-                location: _,
                 ..
             } => {
                 // W0004: &expr or &mut expr used as standalone (e.g. in assignment)
@@ -341,11 +510,15 @@ impl<'ast> RustLeakageLinter<'ast> {
             Expression::AsyncCall { expr, .. } | Expression::SpawnCall { expr, .. } => {
                 self.check_expression(expr, file)
             }
-            Expression::ChannelSend { channel, value, .. } => {
-                self.check_expression(channel, file);
-                self.check_expression(value, file);
+            Expression::Scope { body, .. } => self.check_expression(body, file),
+            Expression::Select { arms, .. } => {
+                for a in arms {
+                    if let Some(s) = a.source {
+                        self.check_expression(s, file);
+                    }
+                    self.check_expression(a.body, file);
+                }
             }
-            Expression::ChannelRecv { channel, .. } => self.check_expression(channel, file),
             Expression::MacroInvocation { args, .. } => {
                 for arg in args {
                     self.check_expression(arg, file);
@@ -364,14 +537,14 @@ impl<'ast> RustLeakageLinter<'ast> {
             ..
         } = arg
         {
-            let loc = to_source_location(location.clone(), &self.default_file);
+            let loc = self.loc_for_expr(arg, location);
             self.collector.add(LintDiagnostic {
                 lint_name: "W0004".to_string(),
                 category: LintCategory::Style,
                 level: LintLevel::Error,
                 message: "explicit borrow in function call".to_string(),
                 location: loc,
-                help: Some("remove explicit borrow - pass value directly".to_string()),
+                help: Some("write `f(x)` instead of `f(&x)`: the compiler decides how to pass the value".to_string()),
                 note: Some("Windjammer infers borrowing automatically".to_string()),
                 suggestion: Some("remove `&` or `&mut`".to_string()),
             });
@@ -381,10 +554,9 @@ impl<'ast> RustLeakageLinter<'ast> {
     }
 
     /// Check for explicit reference types in parameters (e.g. &str, &Camera)
-    fn check_param_type(&mut self, param: &Parameter<'ast>, file: &str) {
+    fn check_param_type(&mut self, param: &Parameter<'ast>, location: SourceLocation) {
         match &param.type_ {
             Type::Reference(_) | Type::MutableReference(_) => {
-                let location = SourceLocation::new(file, 1, 1);
                 self.collector.add(LintDiagnostic {
                     lint_name: "W0001".to_string(),
                     category: LintCategory::Style,
@@ -392,7 +564,7 @@ impl<'ast> RustLeakageLinter<'ast> {
                     message: "explicit reference type in parameter".to_string(),
                     location,
                     help: Some(format!(
-                        "use inferred type: remove `&` from `{}`",
+                        "write `{0}: T` instead of `{0}: &T`: remove the `&`, the compiler infers borrowing",
                         param.name
                     )),
                     note: Some("Windjammer infers borrowing automatically".to_string()),
@@ -400,6 +572,39 @@ impl<'ast> RustLeakageLinter<'ast> {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// Source-level checks (ADR-0014 W0007/W0008): macro spellings and `{}` format strings.
+    pub fn lint_source(&mut self, source: &str) {
+        for diag in super::surface_syntax::diagnostics(&self.default_file, source) {
+            self.collector.add(diag);
+        }
+        for off in super::dollar_escape::find(source) {
+            let (line, column) = super::redundant_as_str::line_col(source, off);
+            self.collector.add(LintDiagnostic {
+                lint_name: "W0017".to_string(),
+                category: LintCategory::Correctness,
+                level: LintLevel::Warning,
+                message: super::dollar_escape::MESSAGE.to_string(),
+                location: SourceLocation { file: self.default_file.clone(), line, column },
+                help: Some(super::dollar_escape::HELP.to_string()),
+                note: None,
+                suggestion: Some(super::dollar_escape::REPLACEMENT.to_string()),
+            });
+        }
+        for off in super::redundant_as_str::find(source) {
+            let (line, column) = super::redundant_as_str::line_col(source, off);
+            self.collector.add(LintDiagnostic {
+                lint_name: "W0012".to_string(),
+                category: LintCategory::Style,
+                level: LintLevel::Warning,
+                message: "`.as_str()` is redundant: Windjammer has one string type".to_string(),
+                location: SourceLocation { file: self.default_file.clone(), line, column },
+                help: Some("remove `.as_str()` (or run `wj fix`)".to_string()),
+                note: Some("every backend treats `.as_str()` as identity".to_string()),
+                suggestion: Some(String::new()),
+            });
         }
     }
 
@@ -412,8 +617,33 @@ impl<'ast> RustLeakageLinter<'ast> {
     }
 }
 
+/// Set (to `1`) on the `wj build` child of `wj run --compiled`: error-level lints print as warnings and do not fail
+/// the build (`run_lint_if_enabled`).
+pub const RUN_LINTS_WARN: &str = "WJ_RUN_LINTS_WARN";
+
+/// The line after the lints a run printed as warnings: they did not stop it, and `wj fix` rewrites what it can.
+pub fn run_note(file: &str) -> String {
+    format!("note: these lints do not stop `wj run` (`wj build` refuses them); `wj fix {file}` rewrites the ones it can\n")
+}
+
+/// The lints of `text` parsed with true spans (`None` when it does not parse): `lint_program` only, like the program the build holds.
+fn lint_with_receiver_spans(file_name: &str, text: &str) -> Option<Vec<LintDiagnostic>> {
+    let (n, t) = (file_name.to_string(), text.to_string());
+    std::panic::catch_unwind(move || {
+        let tokens = crate::lexer::Lexer::new(&t).tokenize_with_locations();
+        let mut parser = crate::parser::Parser::new_with_source(tokens, n.clone(), t.clone());
+        parser.enable_span_log();
+        let program = parser.parse().ok()?;
+        let mut linter = RustLeakageLinter::new(&n).with_receiver_spans(parser.span_snapshot()).with_source(&t);
+        linter.lint_program(&program);
+        Some(linter.diagnostics().to_vec())
+    })
+    .ok()
+    .flatten()
+}
+
 /// Run the Rust leakage linter on a program and emit diagnostics to stderr.
-/// Returns `Err` if any diagnostic is an error-level lint.
+/// Returns `Err` if any diagnostic is an error-level lint (unless `RUN_LINTS_WARN` is set: then they are warnings).
 pub fn run_lint_if_enabled(
     enable_lint: bool,
     file: &std::path::Path,
@@ -423,14 +653,46 @@ pub fn run_lint_if_enabled(
         return Ok(());
     }
     let file_name = file.to_string_lossy().to_string();
-    let mut linter = RustLeakageLinter::new(&file_name);
-    linter.lint_program(program);
+    let source = std::fs::read_to_string(file).ok();
+    // The caller's `program` carries no spans: W0016 would point at the file start. The source is parsed again
+    // with the span log on (as `lint_text` does) so the diagnostic carries the real position of the `self`.
+    let located = source.as_deref().and_then(|text| lint_with_receiver_spans(&file_name, text));
+    let diagnostics: Vec<LintDiagnostic> = match located {
+        Some(found) => found,
+        None => {
+            let mut linter = RustLeakageLinter::new(&file_name);
+            // the text lets W0005 stay quiet for a clone the compiler would not replace (`clone_use`)
+            if let Some(text) = &source {
+                linter = linter.with_source(text);
+            }
+            linter.lint_program(program);
+            linter.diagnostics().to_vec()
+        }
+    };
+    // `wj run --compiled` builds with `RUN_LINTS_WARN` set: the lints `wj build` refuses are warnings there and the
+    // program still runs (predictions warn, never refuse)
+    let warn_only = crate::compiler_config::env_flag(RUN_LINTS_WARN);
     let mut has_errors = false;
-    for diag in linter.diagnostics() {
+    for diag in &diagnostics {
+        if warn_only && diag.level == LintLevel::Error {
+            let mut d = diag.clone();
+            d.level = LintLevel::Warning;
+            eprintln!("{}", d);
+            has_errors = true;
+            continue;
+        }
         eprintln!("{}", diag);
         if diag.level == LintLevel::Error {
             has_errors = true;
         }
+    }
+    if warn_only {
+        if has_errors {
+            let cwd = std::env::current_dir().ok();
+            let shown = cwd.as_deref().and_then(|c| file.strip_prefix(c).ok()).unwrap_or(file);
+            eprint!("{}", run_note(&shown.display().to_string()));
+        }
+        return Ok(());
     }
     if has_errors {
         Err(format!(

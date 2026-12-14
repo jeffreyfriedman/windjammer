@@ -111,7 +111,7 @@ impl Game {
 /// blindly use the unqualified fallback signature.
 ///
 /// This reproduces the real bug: when compiling a game entry file,
-/// game-host's api.wj.meta has draw_text with Owned, but the actual
+/// a downstream game project's api.wj.meta has draw_text with Owned, but the actual
 /// draw module uses Borrowed. The simple-name fallback picks up the wrong one.
 #[test]
 #[cfg_attr(tarpaulin, ignore)]
@@ -128,7 +128,7 @@ pub fn render() {
 "#;
 
     // Conflicting .wj.meta with draw_text having Owned string param
-    // (simulates game-host's api.wj.meta loading)
+    // (simulates a downstream game project's api.wj.meta loading)
     let conflicting_meta = r#"{
   "module_path": "rendering_api",
   "functions": {
@@ -150,8 +150,12 @@ pub fn render() {
     let src_dir = temp_dir.path().join("src");
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(src_dir.join("game.wj"), game_source).unwrap();
-    // Place conflicting metadata in source dir so the compiler finds it
-    fs::write(src_dir.join("rendering_api.wj.meta"), conflicting_meta).unwrap();
+    fs::write(src_dir.join("draw.wj"), "pub fn draw_text(text: string, x: f32, y: f32) {\n    println!(\"{} at ({}, {})\", text, x, y)\n}\n").unwrap();
+    // Place the conflicting metadata where the compiler reads analysis metadata: the project's cache
+    // (a `*.wj.meta` beside a source is a legacy sidecar and is ignored).
+    fs::write(temp_dir.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::create_dir_all(temp_dir.path().join(".wj-cache")).unwrap();
+    fs::write(temp_dir.path().join(".wj-cache/rendering_api.wj.meta"), conflicting_meta).unwrap();
 
     // Compile SINGLE FILE (not directory), which forces single-file path
     // that relies on metadata for cross-module signatures

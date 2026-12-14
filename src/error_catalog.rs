@@ -43,10 +43,16 @@ pub struct ErrorExample {
     pub explanation: String,
 }
 
+fn serialize_sorted<S: serde::Serializer>(m: &HashMap<String, ErrorEntry>, s: S) -> Result<S::Ok, S::Error> {
+    let sorted: std::collections::BTreeMap<&String, &ErrorEntry> = m.iter().collect();
+    serde::Serialize::serialize(&sorted, s)
+}
+
 /// Error catalog
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorCatalog {
-    /// All error entries indexed by code
+    /// All error entries indexed by code (serialized in code order: HashMap order is unspecified)
+    #[serde(serialize_with = "serialize_sorted")]
     pub errors: HashMap<String, ErrorEntry>,
     /// Categories
     pub categories: Vec<String>,
@@ -71,6 +77,7 @@ impl ErrorCatalog {
 
         // Add common Rust errors with Windjammer translations
         catalog.add_common_errors();
+        register_intrinsic_codes(&mut catalog);
         catalog
     }
 
@@ -193,22 +200,30 @@ x = 20  // Works! x is mutable"#.to_string(),
     /// Search errors by keyword
     pub fn search(&self, keyword: &str) -> Vec<&ErrorEntry> {
         let keyword_lower = keyword.to_lowercase();
-        self.errors
+        let mut found: Vec<&ErrorEntry> = self
+            .errors
             .values()
             .filter(|error| {
                 error.title.to_lowercase().contains(&keyword_lower)
                     || error.explanation.to_lowercase().contains(&keyword_lower)
                     || error.code.to_lowercase().contains(&keyword_lower)
             })
-            .collect()
+            .collect();
+        // HashMap iteration order is unspecified; sort so output is deterministic.
+        found.sort_by(|a, b| a.code.cmp(&b.code));
+        found
     }
 
     /// Get errors by category
     pub fn get_by_category(&self, category: &str) -> Vec<&ErrorEntry> {
-        self.errors
+        let mut found: Vec<&ErrorEntry> = self
+            .errors
             .values()
             .filter(|error| error.category == category)
-            .collect()
+            .collect();
+        // HashMap iteration order is unspecified; sort so generated docs are deterministic.
+        found.sort_by(|a, b| a.code.cmp(&b.code));
+        found
     }
 
     /// Generate HTML documentation
@@ -409,13 +424,6 @@ x = 20  // Works! x is mutable"#.to_string(),
         Ok(())
     }
 
-    /// Load catalog from JSON file
-    pub fn load_json(path: &Path) -> anyhow::Result<Self> {
-        let json = fs::read_to_string(path)?;
-        let catalog: ErrorCatalog = serde_json::from_str(&json)?;
-        Ok(catalog)
-    }
-
     /// Get default CSS for HTML generation
     fn get_default_css() -> &'static str {
         include_str!("../docs/error_catalog_style.css")
@@ -426,6 +434,52 @@ impl Default for ErrorCatalog {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The diagnostics of the built-in function surface (W0007 deprecated macro spellings, W0008 `{}` format strings).
+fn register_intrinsic_codes(catalog: &mut ErrorCatalog) {
+
+    catalog.add_error(ErrorEntry {
+        code: "W0007".to_string(),
+        title: "Deprecated macro spelling (`println!`, `vec![]`, ...)".to_string(),
+        explanation: "Windjammer has no macros. print/println/panic/assert/assert_eq/assert_ne/todo/unreachable \
+            are built-in functions, `dbg!` is `debug(x)`, `eprintln!` is `stderr.println(..)`, `format!` is an \
+            interpolated string and `vec![..]` is the list literal `[..]`. The `!` forms still compile but will \
+            become errors after one release (ADR-0014)."
+            .to_string(),
+        causes: vec!["Rust-style macro syntax".to_string()],
+        solutions: vec![
+            "Run `wj fix <path>` to rewrite automatically".to_string(),
+            "Replace `name!(..)` with `name(..)`".to_string(),
+        ],
+        examples: vec![ErrorExample {
+            title: "println! macro".to_string(),
+            bad_code: "println!(\"x = {}\", x)".to_string(),
+            good_code: "println(\"x = ${x}\")".to_string(),
+            explanation: "Plain call with string interpolation".to_string(),
+        }],
+        related: vec!["W0008".to_string()],
+        severity: "warning".to_string(),
+        category: "Style".to_string(),
+    });
+    catalog.add_error(ErrorEntry {
+        code: "W0008".to_string(),
+        title: "`{}`-style format string".to_string(),
+        explanation: "Windjammer uses string interpolation (`\"${x}\"`, `\"${x:.2}\"`, `\"${x:?}\"`) instead of \
+            Rust `{}` / `{:?}` format strings with trailing arguments."
+            .to_string(),
+        causes: vec!["Rust-style format string with positional arguments".to_string()],
+        solutions: vec!["Run `wj fix <path>` or inline the arguments with `${..}`".to_string()],
+        examples: vec![ErrorExample {
+            title: "format string".to_string(),
+            bad_code: "println(\"a {} b {:?}\", x, y)".to_string(),
+            good_code: "println(\"a ${x} b ${y:?}\")".to_string(),
+            explanation: "Arguments move into the string".to_string(),
+        }],
+        related: vec!["W0007".to_string()],
+        severity: "warning".to_string(),
+        category: "Style".to_string(),
+    });
 }
 
 #[cfg(test)]
@@ -451,6 +505,35 @@ mod tests {
         let catalog = ErrorCatalog::new();
         let errors = catalog.get_by_category("Type Errors");
         assert!(!errors.is_empty());
+    }
+
+    #[test]
+    fn generated_docs_are_deterministic_across_catalogs() {
+        // Each catalog has its own HashMap (random hasher state), so unsorted iteration differs.
+        let docs: Vec<(String, String)> = (0..8)
+            .map(|_| {
+                let c = ErrorCatalog::new();
+                (c.generate_markdown(), c.generate_html())
+            })
+            .collect();
+        assert!(docs.windows(2).all(|w| w[0] == w[1]), "ErrorCatalog output depends on HashMap order");
+    }
+
+    #[test]
+    fn json_catalog_is_deterministic() {
+        let docs: Vec<String> = (0..8).map(|_| serde_json::to_string_pretty(&ErrorCatalog::new()).unwrap()).collect();
+        assert!(docs.windows(2).all(|w| w[0] == w[1]), "JSON catalog depends on HashMap order");
+    }
+
+    #[test]
+    fn category_and_search_results_are_sorted_by_code() {
+        let c = ErrorCatalog::new();
+        for cat in &c.categories {
+            let codes: Vec<&str> = c.get_by_category(cat).iter().map(|e| e.code.as_str()).collect();
+            assert!(codes.windows(2).all(|w| w[0] <= w[1]), "{cat}: {codes:?}");
+        }
+        let codes: Vec<&str> = c.search("e0").iter().map(|e| e.code.as_str()).collect();
+        assert!(codes.windows(2).all(|w| w[0] <= w[1]));
     }
 
     #[test]

@@ -10,11 +10,49 @@
 
 use crate::parser::*;
 
-use super::{codegen_helpers, pattern_analysis, string_utilities, CodeGenerator};
+use super::{ast_utilities, pattern_analysis, string_utilities, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Generate an expression in value position (compound-assignment right-hand side): an `if` /
+    /// `match` operand must keep its tail instead of being discarded as `{ if c { x; } else { y; } }`.
+    pub(in crate::codegen::rust) fn generate_value_expr(&mut self, e: &Expression<'ast>) -> String {
+        let prev_ctx = std::mem::replace(&mut self.in_expression_context, true);
+        let s = self.generate_expression(e);
+        self.in_expression_context = prev_ctx;
+        s
+    }
+
+    /// Left operand of a binary operator: a block there is parenthesised (`} + x` ends the statement in Rust).
+    pub(in crate::codegen::rust) fn generate_left_operand(&mut self, e: &Expression<'ast>) -> String {
+        let s = self.generate_value_operand(e);
+        if matches!(e, Expression::Block { .. }) { format!("({s})") } else { s }
+    }
+
+    /// Generate an operand / condition / argument whose value is used. A block expression there (`if` /
+    /// `match` as a value) must yield its tail even when the enclosing statement block is void.
+    pub(in crate::codegen::rust) fn generate_value_operand(&mut self, e: &Expression<'ast>) -> String {
+        if !matches!(e, Expression::Block { .. }) {
+            return self.generate_expression(e);
+        }
+        let prev_ctx = std::mem::replace(&mut self.in_expression_context, true);
+        let prev_void = std::mem::replace(&mut self.in_void_block, false);
+        let s = self.generate_expression(e);
+        self.in_expression_context = prev_ctx;
+        self.in_void_block = prev_void;
+        s
+    }
+
+
     /// Generate code for a block of statements
     pub(crate) fn generate_block(&mut self, stmts: &[&'ast Statement<'ast>]) -> String {
+        let saved = self.enter_param_shadow_scope(stmts);
+        let out = self.generate_block_in_scope(stmts);
+        self.leave_param_shadow_scope(saved);
+        out
+    }
+
+    fn generate_block_in_scope(&mut self, stmts: &[&'ast Statement<'ast>]) -> String {
+        self.prepass_mark_loop_counter_usize_variables(stmts);
         let mut output = String::new();
         let len = stmts.len();
         let saved_body = self.current_function_body.clone();
@@ -23,24 +61,31 @@ impl<'ast> CodeGenerator<'ast> {
         let saved_skips = std::mem::take(&mut self.skip_block_indices);
         self.current_function_body = stmts.to_vec();
         for (i, stmt) in stmts.iter().enumerate() {
-            self.current_statement_idx = self.auto_clone_counter;
-            self.current_block_local_idx = i;
-            self.auto_clone_counter += 1;
+            self.shadow_params_after_let(stmts, i);
+            self.begin_block_statement(i);
 
             // Skip statements folded into a preceding .take() or .replace()
             if self.skip_block_indices.contains(&i) {
                 continue;
             }
 
-            if let Some((folded, skip_idx)) =
-                self.try_fold_mut_string_if_else_assign(stmts, i)
-            {
+            if let Some((folded, skip_idx)) = self.try_fold_mut_string_if_else_assign(stmts, i) {
                 output.push_str(&folded);
                 self.skip_block_indices.insert(skip_idx);
                 continue;
             }
 
+            // `let tmp = self.a; self.a = self.b; self.b = tmp` → mem::swap
+            if let Some((folded, skip_b, skip_c)) = self.try_fold_self_field_swap(stmts, i) {
+                output.push_str(&folded);
+                self.skip_block_indices.insert(skip_b);
+                self.skip_block_indices.insert(skip_c);
+                continue;
+            }
+
             let is_last = i == len - 1;
+            // The tail expression is emitted without `generate_statement`: publish its liveness here.
+            let outer_dying = self.enter_statement_liveness(stmt);
             // TDD: Track if this is the last statement (used by If handler)
             self.current_is_last_statement = is_last;
             // TDD FIX: Only optimize return statements in function body (not nested blocks)
@@ -52,8 +97,6 @@ impl<'ast> CodeGenerator<'ast> {
                     || matches!(
                         stmt,
                         Statement::Expression { .. }
-                            | Statement::Thread { .. }
-                            | Statement::Async { .. }
                     ))
             {
                 // Last statement is an expression, thread/async block, or return - generate as implicit return
@@ -68,7 +111,7 @@ impl<'ast> CodeGenerator<'ast> {
                         {
                             self.coerce_string_literals_to_owned = true;
                         }
-                        let mut expr_str = self.generate_expression(expr);
+                        let mut expr_str = { let s = self.generate_expression(expr); let s = self.copy_if_read_again_at(expr, s, super::move_at_last_use::MoveSite::Element); self.arg_block_tail_copy_of_borrowed_binding(expr, s) }; // a value tail moves: CLONE-USE-AFTER-MOVE
                         self.coerce_string_literals_to_owned = old_coerce_lit;
 
                         // TDD FIX: Borrowed iterator vars need deref when returned as Copy types
@@ -150,6 +193,7 @@ impl<'ast> CodeGenerator<'ast> {
                         // Implicit return of `self.field` on borrowed `self` with owned return type.
                         // Skip for Copy types — they don't need .clone() (bool, i32, f32, etc.)
                         if super::self_analysis::is_self_field_chain(expr)
+                            && self.returned_field_clone(expr).is_none()
                             && (self.inferred_mut_borrowed_params.contains("self")
                                 || self.inferred_borrowed_params.contains("self"))
                         {
@@ -170,33 +214,10 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                         }
 
-                        {
-                            let target = match &self.current_function_return_type {
-                                Some(Type::Int) => Some("int"),
-                                Some(Type::Custom(name)) if name == "i64" || name == "int" => {
-                                    Some("int")
-                                }
-                                _ => None,
-                            };
-                            self.maybe_cast_usize_to_int_target(&mut expr_str, expr, target);
-                        }
+                        self.maybe_cast_branch_tail_to_unified_int(&mut expr_str, expr);
+                        self.cast_tail_to_return_int_width(&mut expr_str, expr);
 
-                        let returns_option_owned = self.returns_option_owned_type();
-                        if returns_option_owned
-                            && self.expression_type_contains_reference(expr)
-                            && !expr_str.ends_with(".cloned()")
-                            && !expr_str.ends_with(".clone()")
-                        {
-                            if self
-                                .infer_expression_type(expr)
-                                .as_ref()
-                                .is_some_and(Self::type_contains_mut_reference_static)
-                            {
-                                expr_str = format!("{}.map(|v| v.clone())", expr_str);
-                            } else {
-                                expr_str = format!("{}.cloned()", expr_str);
-                            }
-                        }
+                        self.coerce_option_ref_return_to_owned(&mut expr_str, expr);
 
                         output.push_str(&expr_str);
 
@@ -213,30 +234,6 @@ impl<'ast> CodeGenerator<'ast> {
                             output.push(';');
                         }
                         output.push('\n');
-                    }
-                    Statement::Thread { body, .. } => {
-                        // Generate as expression (returns JoinHandle)
-                        output.push_str(&self.indent());
-                        output.push_str("std::thread::spawn(move || {\n");
-                        self.indent_level += 1;
-                        for stmt in body {
-                            output.push_str(&self.generate_statement(stmt));
-                        }
-                        self.indent_level -= 1;
-                        output.push_str(&self.indent());
-                        output.push_str("})\n");
-                    }
-                    Statement::Async { body, .. } => {
-                        // Generate as expression (returns JoinHandle)
-                        output.push_str(&self.indent());
-                        output.push_str("tokio::spawn(async move {\n");
-                        self.indent_level += 1;
-                        for stmt in body {
-                            output.push_str(&self.generate_statement(stmt));
-                        }
-                        self.indent_level -= 1;
-                        output.push_str(&self.indent());
-                        output.push_str("})\n");
                     }
                     Statement::Return { value, .. } => {
                         // TDD FIX: Convert explicit return to implicit return when last statement
@@ -302,33 +299,9 @@ impl<'ast> CodeGenerator<'ast> {
 
                             self.apply_owned_string_tail_coercion(&mut expr_str, expr, true);
 
-                            {
-                                let target = match &self.current_function_return_type {
-                                    Some(Type::Int) => Some("int"),
-                                    Some(Type::Custom(name)) if name == "i64" || name == "int" => {
-                                        Some("int")
-                                    }
-                                    _ => None,
-                                };
-                                self.maybe_cast_usize_to_int_target(&mut expr_str, expr, target);
-                            }
+                            self.cast_tail_to_return_int_width(&mut expr_str, expr);
 
-                            let returns_option_owned = self.returns_option_owned_type();
-                            if returns_option_owned
-                                && self.expression_type_contains_reference(expr)
-                                && !expr_str.ends_with(".cloned()")
-                                && !expr_str.ends_with(".clone()")
-                            {
-                                if self
-                                    .infer_expression_type(expr)
-                                    .as_ref()
-                                    .is_some_and(Self::type_contains_mut_reference_static)
-                                {
-                                    expr_str = format!("{}.map(|v| v.clone())", expr_str);
-                                } else {
-                                    expr_str = format!("{}.cloned()", expr_str);
-                                }
-                            }
+                            self.coerce_option_ref_return_to_owned(&mut expr_str, expr);
 
                             output.push_str(&expr_str);
                             output.push('\n');
@@ -345,19 +318,48 @@ impl<'ast> CodeGenerator<'ast> {
                 // statements get their semicolons.
                 let old_expr_ctx = self.in_expression_context;
                 self.in_expression_context = false;
-                output.push_str(&self.generate_statement(stmt));
+                output.push_str(&self.generate_discarded_statement(stmt));
                 self.in_expression_context = old_expr_ctx;
             } else {
                 // Last statement of a non-Expression type (e.g., Statement::If used as block value):
                 // Preserve in_expression_context so inner branches retain correct semicolon behavior
                 output.push_str(&self.generate_statement(stmt));
             }
+            self.exit_statement_liveness(outer_dying);
         }
         self.current_function_body = saved_body;
         self.current_statement_idx = saved_idx;
         self.current_block_local_idx = saved_local_idx;
         self.skip_block_indices = saved_skips;
         output
+    }
+
+    /// A non-final statement of a block: its value is discarded. An `if`/`else` there is a
+    /// statement, so each branch tail ends with `;` even when it has a value (`v.remove(i)`
+    /// yields the element), as an `if` without `else` already does. Decided by statement
+    /// position, not by the tail's type or name. In a function returning `()` the branch tails
+    /// already end with `;` (the unit-return tail path), so only value-returning functions
+    /// need the void context.
+    fn generate_discarded_statement(&mut self, stmt: &Statement<'ast>) -> String {
+        let returns_unit = match &self.current_function_return_type {
+            None => true,
+            Some(Type::Tuple(types)) => types.is_empty(),
+            Some(_) => false,
+        };
+        if returns_unit || !matches!(stmt, Statement::If { else_block: Some(_), .. }) {
+            return self.generate_statement(stmt);
+        }
+        let old_void = std::mem::replace(&mut self.in_void_block, true);
+        let out = self.generate_statement(stmt);
+        self.in_void_block = old_void;
+        out
+    }
+
+    /// Statement bookkeeping shared by the block emitters: auto-clone index and block position.
+    fn begin_block_statement(&mut self, i: usize) {
+        self.current_statement_idx = self.auto_clone_counter;
+        self.current_block_local_idx = i;
+        self.auto_clone_counter += 1;
     }
 
     pub(crate) fn generate_statement(&mut self, stmt: &Statement<'ast>) -> String {
@@ -367,14 +369,19 @@ impl<'ast> CodeGenerator<'ast> {
             return format!("/* {} */", e);
         }
 
-        // Record source mapping if location info is available
-        if let Some(location) = codegen_helpers::get_statement_location(stmt) {
-            self.record_mapping(&location);
-        }
-
+        let outer_dying = self.enter_statement_liveness(stmt);
         let result = self.generate_statement_impl(stmt);
+        self.exit_statement_liveness(outer_dying);
         self.exit_recursion();
         result
+    }
+
+    /// A block expression: a `let` in it that rebinds a borrowed parameter's name ends that parameter's scope.
+    pub(in crate::codegen::rust) fn generate_block_expr_scoped(&mut self, stmts: &[&'ast Statement<'ast>], is_unsafe: bool) -> String {
+        let saved = self.enter_param_shadow_scope(stmts);
+        let out = self.generate_block_expr(stmts, is_unsafe);
+        self.leave_param_shadow_scope(saved);
+        out
     }
 
     pub(in crate::codegen::rust) fn generate_block_expr(
@@ -393,15 +400,12 @@ impl<'ast> CodeGenerator<'ast> {
         // In that case, fall through to normal block generation which will generate `if let` via Statement::Match handler
         if stmts.len() == 1 {
             if let Statement::Match { value, arms, .. } = &stmts[0] {
-                // Align with auto_clone Expression::Block indexing: nested Match is
-                // collected at `block_counter = enclosing_stmt_idx + 1` while the parent
-                // counter is not advanced. Outer `generate_block` already set
-                // `auto_clone_counter = enclosing_idx + 1`, so Match must use that index
-                // for clone sites (scrutinee struct literals / moves). Skipping this
-                // desyncs `needs_clone` and causes E0382 (move in match scrutinee, clone
-                // on the following statement that shares the analysis index).
+                // Align with auto_clone: `let x = match …` nests Match on the outer
+                // counter (Statement::Let Block branch), so consume one index here and
+                // leave the following body statement on the next index.
                 let saved_stmt_idx = self.current_statement_idx;
                 self.current_statement_idx = self.auto_clone_counter;
+                self.auto_clone_counter += 1;
 
                 // Check if this is an if-let pattern that should be generated as `if let`
                 let is_if_let_pattern = arms.len() == 2
@@ -439,40 +443,79 @@ impl<'ast> CodeGenerator<'ast> {
                 // CRITICAL: Check if matching on self.field to avoid partial move
                 let needs_clone_for_match = self.match_needs_clone_for_self_field(value, arms);
 
-                let value_str = self.generate_expression(value);
+                // match/if-let scrutinees must not auto-clone field
+                // places (`body.shape.clone()`). Prefer `match &place` (same as
+                // `generate_match_statement`).
+                let prev_suppress_scrutinee = self.suppress_borrowed_clone;
+                self.suppress_borrowed_clone = true;
+                let mut value_str = self.generate_expression(value);
+                self.suppress_borrowed_clone = prev_suppress_scrutinee;
 
-                // E0507 fix: when matching on a field of a borrowed
-                // parameter, add & prefix to prevent move-out errors.
-                let scrutinee_needs_ref = {
-                    let root = self.root_identifier_of_field_or_index_chain(value);
-                    if let Some(root_name) = root {
-                        let has_enum_binding = arms.iter().any(|arm| {
-                            matches!(
-                                &arm.pattern,
-                                Pattern::EnumVariant(_, binding)
-                                    if !matches!(binding, crate::parser::EnumPatternBinding::None)
-                            )
+                // `Option<&T>` with Copy `T` (HashMap::get) → `.copied()` so arms agree.
+                let use_copied_option = self.match_scrutinee_option_yields_copy(value);
+                if use_copied_option && !value_str.ends_with(".copied()") {
+                    value_str = format!("{value_str}.copied()");
+                }
+
+                // E0507 / matching a non-Copy field place must use `match &field`
+                // (including wildcard-only arms), never `.clone()` — whether the root is
+                // already borrowed or auto_clone would clone for a later reuse of the place.
+                let is_enum_match = arms
+                    .iter()
+                    .any(|arm| matches!(&arm.pattern, Pattern::EnumVariant(..)));
+                let is_place = matches!(
+                    value,
+                    Expression::FieldAccess { .. } | Expression::Index { .. }
+                );
+                let field_path_reused = ast_utilities::extract_field_access_path(value)
+                    .is_some_and(|path| {
+                        self.auto_clone_analysis.as_ref().is_some_and(|a| {
+                            a.needs_clone(&path, self.current_statement_idx).is_some()
+                                || a.needs_clone_anywhere(&path)
+                        })
+                    });
+                let scrutinee_needs_ref = if is_enum_match && is_place {
+                    let behind_borrow = self
+                        .root_identifier_of_field_or_index_chain(value)
+                        .is_some_and(|root_name| {
+                            self.inferred_borrowed_params.contains(root_name)
+                                || self.inferred_mut_borrowed_params.contains(root_name)
                         });
-                        has_enum_binding
-                            && (self.inferred_borrowed_params.contains(root_name)
-                                || self.inferred_mut_borrowed_params.contains(root_name))
-                    } else {
-                        false
-                    }
+                    behind_borrow || field_path_reused
+                } else if is_place && self.destructuring_match_moves_out_of_place(value, arms) {
+                    // `match items[0] { (id, name) => .. }` on a non-Copy element would move out
+                    // of the place (E0507); match the place by reference instead.
+                    true
+                } else {
+                    false
                 };
 
+                // Prefer borrow over clone: strip stale `.clone()` if present.
+                let mut scrutinee_owned_via_clone = false;
                 if has_string_literal && !is_tuple_match {
                     let scrutinee = string_utilities::maybe_append_as_str_for_match(
                         &value_str,
                         &self.inferred_borrowed_params,
                         &self.current_function_params,
+                        self.infer_expression_type(value).as_ref(),
                     );
                     output.push_str(&scrutinee);
-                } else if scrutinee_needs_ref && !value_str.ends_with(".clone()") {
-                    output.push_str(&format!("&{}", value_str));
+                } else if scrutinee_needs_ref {
+                    let base = value_str
+                        .strip_suffix(".clone()")
+                        .unwrap_or(value_str.as_str());
+                    if base.starts_with('&') {
+                        output.push_str(base);
+                    } else {
+                        output.push_str(&format!("&{base}"));
+                    }
                 } else if needs_clone_for_match && !value_str.ends_with(".clone()") {
                     output.push_str(&format!("{}.clone()", value_str));
+                    scrutinee_owned_via_clone = true;
                 } else {
+                    value_str =
+                        self.apply_match_scrutinee_move_clone_if_needed(value_str, value, arms);
+                    scrutinee_owned_via_clone = value_str.ends_with(".clone()");
                     output.push_str(&value_str);
                 }
 
@@ -482,12 +525,12 @@ impl<'ast> CodeGenerator<'ast> {
 
                 // WINDJAMMER PHILOSOPHY: Detect if any arm returns String and convert all arms
                 let needs_string_conversion_from_type = self.coerce_string_literals_to_owned
-                    || string_utilities::return_type_expects_owned_string(
+                    || string_utilities::match_arms_need_owned_string_coercion(
+                        arms,
+                        self.infer_expression_type(value).as_ref(),
                         &self.current_function_return_type,
-                    )
-                    || arms
-                        .iter()
-                        .any(|arm| string_utilities::match_arm_needs_string_ascription(arm.body));
+                        |body| self.expr_suggests_owned_string_coercion(body),
+                    );
 
                 // Set context flag BEFORE generating arms
                 let old_in_match_arm = self.in_match_arm_needing_string;
@@ -497,39 +540,53 @@ impl<'ast> CodeGenerator<'ast> {
 
                 // Generate all arms with the flag set
                 let mut arm_strings: Vec<(String, bool)> = Vec::with_capacity(arms.len());
-                let match_binds_refs_flag = scrutinee_needs_ref
-                    || self.match_expression_binds_refs(value)
-                    || self.expression_type_contains_reference(value);
+                let match_binds_refs_flag = !use_copied_option
+                    && !scrutinee_owned_via_clone
+                    && (scrutinee_needs_ref
+                        || self.match_expression_binds_refs(value)
+                        || self.expression_type_contains_reference(value));
 
+                let sibling_tuple = self.sibling_arm_tuple_slots(value, arms);
                 for arm in arms.iter() {
-                    // When the scrutinee has a & prefix (or clones from a
-                    // borrowed param), enum struct bindings become references.
-                    // Track them so for-loops iterating over these bindings
-                    // correctly identify the loop variable as borrowed.
+                    // When the scrutinee has a & prefix (not when cloned to owned),
+                    // enum bindings become references.
                     let mut added_borrowed: Vec<String> = Vec::new();
+                    let mut bound_vars = std::collections::HashSet::new();
+                    self.extract_pattern_bindings(&arm.pattern, &mut bound_vars);
+                    // Align with `generate_match_statement`: only *owned* arm
+                    // payloads go in `match_arm_bindings`. Ref bindings from
+                    // `Option<&T>` (HashMap::get) stay in `borrowed_iterator_vars`
+                    // so `infer_actual_safety_type` does not force Owned+Inferred
+                    // and peel identity `"${v}"` to a bare move (P3.675).
                     if match_binds_refs_flag {
-                        let mut bound_vars = std::collections::HashSet::new();
-                        self.extract_pattern_bindings(&arm.pattern, &mut bound_vars);
                         for var in &bound_vars {
                             self.borrowed_iterator_vars.insert(var.clone());
                             added_borrowed.push(var.clone());
                         }
                     }
-                    // Also try infer_match_bound_types for richer type info
-                    let match_bound_type_entries =
-                        self.infer_match_bound_types(value, &arm.pattern);
+                    for var in &bound_vars {
+                        if !added_borrowed.iter().any(|b| b == var) {
+                            // owned arm payloads must not auto-clone (Copy f32).
+                            self.match_arm_bindings.insert(var.clone());
+                        }
+                    }
+                    let match_bound_type_entries = self.arm_payload_types(value, &arm.pattern, use_copied_option, match_binds_refs_flag);
                     for (var_name, var_type) in &match_bound_type_entries {
                         self.local_var_types
                             .insert(var_name.clone(), var_type.clone());
                     }
 
-                    let body_str = self.generate_expression(arm.body);
+                    self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
+                    let body_str = self.generate_match_value_arm_body(arm.body, &bound_vars);
 
                     for (var_name, _) in &match_bound_type_entries {
                         self.local_var_types.remove(var_name);
                     }
                     for var in &added_borrowed {
                         self.borrowed_iterator_vars.remove(var);
+                    }
+                    for var in &bound_vars {
+                        self.match_arm_bindings.remove(var);
                     }
 
                     let is_string_literal = matches!(
@@ -542,7 +599,6 @@ impl<'ast> CodeGenerator<'ast> {
                     arm_strings.push((body_str, is_string_literal));
                 }
 
-                // Restore flag
                 self.in_match_arm_needing_string = old_in_match_arm;
 
                 // For direct string literals, we still need to apply .to_string()
@@ -550,12 +606,34 @@ impl<'ast> CodeGenerator<'ast> {
 
                 for (arm, (arm_str, is_string_literal)) in arms.iter().zip(arm_strings.iter()) {
                     output.push_str(&self.indent());
-                    output.push_str(&self.generate_pattern(&arm.pattern));
+                    let mut bound_vars = std::collections::HashSet::new();
+                    self.extract_pattern_bindings(&arm.pattern, &mut bound_vars);
+                    let body_stmts: &[&Statement<'ast>] =
+                        if let Expression::Block { statements, .. } = arm.body {
+                            statements.as_slice()
+                        } else {
+                            &[]
+                        };
+                    // Nested match-as-expression skipped `upgrade_pattern_mut_bindings`
+                    // (P3.513 / P3.514): `Some(note) => note_get_reply(&mut note)`.
+                    let upgraded = self.upgrade_pattern_mut_bindings(
+                        &arm.pattern,
+                        body_stmts,
+                        false,
+                        Some(arm.body),
+                        Some(value),
+                    );
+                    let pattern_str = Self::apply_mut_bind_when_body_emits_mut_borrow(
+                        &self.generate_pattern(&upgraded),
+                        arm_str,
+                        &bound_vars,
+                    );
+                    output.push_str(&pattern_str);
 
                     // Add guard if present
                     if let Some(guard) = &arm.guard {
                         output.push_str(" if ");
-                        output.push_str(&self.generate_expression(guard));
+                        output.push_str(&self.generate_with_locals(guard, &bound_vars));
                     }
 
                     output.push_str(" => ");
@@ -566,11 +644,18 @@ impl<'ast> CodeGenerator<'ast> {
                     // (e.g., match &self.field, or method returning Option<&T>),
                     // simple binding returns (Some(x) => x) produce &T, but other arms
                     // may produce owned T. Clone/deref the binding to fix the mismatch.
+                    // skip when `.copied()` already owns Copy payloads (`Some(v) => v`).
                     let scrutinee_type_has_ref = self.expression_type_contains_reference(value);
-                    let match_binds_refs = scrutinee_needs_ref
-                        || self.match_expression_binds_refs(value)
-                        || scrutinee_type_has_ref;
-                    if match_binds_refs && !final_arm_str.ends_with(".clone()") {
+                    let match_binds_refs = !use_copied_option
+                        && !scrutinee_owned_via_clone
+                        && (scrutinee_needs_ref
+                            || self.match_expression_binds_refs(value)
+                            || scrutinee_type_has_ref);
+                    // `Ok(stored)` / `Some(value.clone())` do not end in a binding clone.
+                    let arm_already_clones_binding = final_arm_str.ends_with(".clone()")
+                        && !final_arm_str.trim().starts_with("Some(")
+                        && !final_arm_str.trim().starts_with("Ok(");
+                    if match_binds_refs && !arm_already_clones_binding {
                         let mut bound_vars = std::collections::HashSet::new();
                         self.extract_pattern_bindings(&arm.pattern, &mut bound_vars);
                         let match_bound_entries = self.infer_match_bound_types(value, &arm.pattern);
@@ -675,7 +760,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Unsafe blocks are always value-producing (e.g., `if unsafe { call() } { ... }`),
         // so reset in_void_block to allow implicit returns.
         let saved_void_block = self.in_void_block;
-        if is_unsafe {
+        if is_unsafe || self.in_expression_context {
             self.in_void_block = false;
         }
 
@@ -683,27 +768,32 @@ impl<'ast> CodeGenerator<'ast> {
         // uses a local counter scope, matching the analysis behavior in
         // collect_usages_from_expression which creates block_counter = idx + 1.
         let saved_auto_clone = self.auto_clone_counter;
+        // P3.575b / wj-csv: match-arm / expression blocks must scope
+        // `current_function_body` + `current_block_local_idx` like `generate_block`,
+        // or `variable_is_only_field_accessed` only sees the outer `match` and
+        // falsely emits `let headers = &rows[0]` inside `Ok(rows) => { … }`.
+        let saved_body = self.current_function_body.clone();
+        let saved_local_idx = self.current_block_local_idx;
+        self.current_function_body = stmts.to_vec();
 
         let len = stmts.len();
-        for (i, stmt) in stmts.iter().enumerate() {
-            self.current_statement_idx = self.auto_clone_counter;
-            self.auto_clone_counter += 1;
+        for (i, stmt) in stmts.iter().enumerate() { self.shadow_params_after_let(stmts, i);
+            self.begin_block_statement(i);
 
             let is_last = i == len - 1;
+            let outer_dying = self.enter_statement_liveness(stmt);
             if is_last
                 && !self.in_void_block
                 && matches!(
                     stmt,
                     Statement::Expression { .. }
-                        | Statement::Thread { .. }
-                        | Statement::Async { .. }
                 )
             {
                 // Last statement is an expression, thread/async block - generate as implicit return
                 match stmt {
                     Statement::Expression { expr, .. } => {
                         output.push_str(&self.indent());
-                        let mut expr_str = self.generate_expression(expr);
+                        let mut expr_str = { let s = self.generate_expression(expr); let s = self.copy_if_read_again_at(expr, s, super::move_at_last_use::MoveSite::Element); self.arg_block_tail_copy_of_borrowed_binding(expr, s) }; // a value tail moves: CLONE-USE-AFTER-MOVE
 
                         // If in a match arm needing string conversion, convert string literals
                         if self.in_match_arm_needing_string {
@@ -723,6 +813,9 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                         }
 
+                        self.maybe_cast_branch_tail_to_unified_int(&mut expr_str, expr);
+                        self.cast_tail_to_return_int_width(&mut expr_str, expr);
+
                         output.push_str(&expr_str);
 
                         // TDD FIX: In statement-context matches, add semicolons to all statements
@@ -732,41 +825,22 @@ impl<'ast> CodeGenerator<'ast> {
                             output.push('\n');
                         }
                     }
-                    Statement::Thread { body, .. } => {
-                        output.push_str(&self.indent());
-                        output.push_str("std::thread::spawn(move || {\n");
-                        self.indent_level += 1;
-                        for stmt in body {
-                            output.push_str(&self.generate_statement(stmt));
-                        }
-                        self.indent_level -= 1;
-                        output.push_str(&self.indent());
-                        output.push_str("})\n");
-                    }
-                    Statement::Async { body, .. } => {
-                        output.push_str(&self.indent());
-                        output.push_str("tokio::spawn(async move {\n");
-                        self.indent_level += 1;
-                        for stmt in body {
-                            output.push_str(&self.generate_statement(stmt));
-                        }
-                        self.indent_level -= 1;
-                        output.push_str(&self.indent());
-                        output.push_str("})\n");
-                    }
                     _ => unreachable!(),
                 }
             } else if !is_last {
                 let old_expr_ctx = self.in_expression_context;
                 self.in_expression_context = false;
-                output.push_str(&self.generate_statement(stmt));
+                output.push_str(&self.generate_discarded_statement(stmt));
                 self.in_expression_context = old_expr_ctx;
             } else {
                 output.push_str(&self.generate_statement(stmt));
             }
+            self.exit_statement_liveness(outer_dying);
         }
 
-        self.auto_clone_counter = saved_auto_clone;
+        self.block_expr_end_counter = std::mem::replace(&mut self.auto_clone_counter, saved_auto_clone);
+        self.current_function_body = saved_body;
+        self.current_block_local_idx = saved_local_idx;
 
         self.indent_level -= 1;
         output.push_str(&self.indent());
@@ -774,6 +848,77 @@ impl<'ast> CodeGenerator<'ast> {
         self.in_void_block = saved_void_block;
         self.in_unsafe_block = old_in_unsafe;
         output
+    }
+
+    /// `let tmp = self.a; self.a = self.b; self.b = tmp` → `std::mem::swap(&mut self.a, &mut self.b)`
+    // (PageRank double-buffer must not clone Vec fields).
+    fn try_fold_self_field_swap(
+        &self,
+        stmts: &[&'ast Statement<'ast>],
+        i: usize,
+    ) -> Option<(String, usize, usize)> {
+        if i + 2 >= stmts.len() {
+            return None;
+        }
+        let Statement::Let {
+            pattern: Pattern::Identifier(tmp),
+            value: extract,
+            else_block: None,
+            ..
+        } = stmts[i]
+        else {
+            return None;
+        };
+        let field_a = Self::self_field_name(extract)?;
+        let Statement::Assignment {
+            target: target_a,
+            value: value_b,
+            compound_op: None,
+            ..
+        } = stmts[i + 1]
+        else {
+            return None;
+        };
+        let Statement::Assignment {
+            target: target_b,
+            value: value_tmp,
+            compound_op: None,
+            ..
+        } = stmts[i + 2]
+        else {
+            return None;
+        };
+        if Self::self_field_name(target_a).as_deref() != Some(field_a.as_str()) {
+            return None;
+        }
+        let field_b = Self::self_field_name(value_b)?;
+        if field_b == field_a {
+            return None;
+        }
+        if Self::self_field_name(target_b).as_deref() != Some(field_b.as_str()) {
+            return None;
+        }
+        match value_tmp {
+            Expression::Identifier { name, .. } if name == tmp => {}
+            _ => return None,
+        }
+        let code = format!(
+            "{}std::mem::swap(&mut self.{}, &mut self.{});\n",
+            self.indent(),
+            field_a,
+            field_b
+        );
+        Some((code, i + 1, i + 2))
+    }
+
+    fn self_field_name(expr: &Expression<'_>) -> Option<String> {
+        match expr {
+            Expression::FieldAccess { object, field, .. } => match &**object {
+                Expression::Identifier { name, .. } if name == "self" => Some(field.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// `let mut s = "".to_string(); if c { s = a } else { s = b }` → `let s = if c { a } else { b }`
@@ -857,16 +1002,52 @@ impl<'ast> CodeGenerator<'ast> {
         }
         match block[0] {
             Statement::Assignment {
-                target:
-                    Expression::Identifier {
-                        name,
-                        ..
-                    },
+                target: Expression::Identifier { name, .. },
                 value,
                 compound_op: None,
                 ..
             } if name == var => Some(value),
             _ => None,
         }
+    }
+
+    /// Generate `expr` with `locals` in scope: pattern bindings shadow a same-named field of `self`
+    /// (`Some(h) => h` is the binding, never `self.h`).
+    pub(in crate::codegen::rust) fn generate_with_locals(
+        &mut self,
+        expr: &'ast Expression<'ast>,
+        locals: &std::collections::HashSet<String>,
+    ) -> String {
+        self.local_variable_scopes.push(locals.clone());
+        let out = self.generate_expression(expr);
+        self.local_variable_scopes.pop();
+        out
+    }
+
+    /// A match guard sees its arm's bindings, which shadow same-named fields of `self`.
+    pub(in crate::codegen::rust) fn generate_guard_with_bindings(
+        &mut self,
+        pattern: &Pattern,
+        guard: &'ast Expression<'ast>,
+    ) -> String {
+        let mut locals = std::collections::HashSet::new();
+        self.extract_pattern_bindings(pattern, &mut locals);
+        self.generate_with_locals(guard, &locals)
+    }
+
+    /// A match-as-value arm body with its bindings in scope. auto_clone walks a block arm on the outer
+    /// counter (Statement::Match), so the arm's statements consume indices: `Err(_) => return` then
+    /// `Some(snap)` twice must not shift every later statement off its clone site.
+    fn generate_match_value_arm_body(
+        &mut self,
+        body: &'ast Expression<'ast>,
+        locals: &std::collections::HashSet<String>,
+    ) -> String {
+        self.block_expr_end_counter = self.auto_clone_counter;
+        let out = self.generate_with_locals(body, locals);
+        if matches!(body, Expression::Block { .. }) {
+            self.auto_clone_counter = self.block_expr_end_counter;
+        }
+        out
     }
 }

@@ -5,76 +5,64 @@ use crate::parser::ast::*;
 use crate::parser_impl::Parser;
 
 impl Parser {
+    /// The path segment spelled by the token at `index`: an identifier, or `thread` / `async`, which are keywords
+    /// and also standard-library module names (`std::thread::spawn`).
+    fn path_segment_name_at(&self, index: usize) -> Option<String> {
+        match &self.tokens.get(index)?.token {
+            Token::Ident(name) => Some(name.clone()),
+            Token::Thread => Some("thread".to_string()),
+            Token::Async => Some("async".to_string()),
+            _ => None,
+        }
+    }
+
     pub(in crate::parser) fn parse_primary_expression(
         &mut self,
     ) -> Result<&'static Expression<'static>, String> {
+        self.span_enter();
+        let r = self.parse_primary_expression_inner();
+        self.span_exit();
+        r
+    }
+
+    /// The integer literal token under the cursor as a literal expression (plain, suffixed, or wider than 64 bits).
+    fn parse_integer_literal_token(&mut self) -> &'static Expression<'static> {
+        let value = match self.current_token().clone() {
+            Token::IntLiteral(n) => Literal::Int(n),
+            Token::IntLiteralWide(n) => Literal::Wide(n),
+            Token::IntLiteralSuffixed(n, suffix) => Literal::IntSuffixed(n, suffix),
+            _ => unreachable!("caller matched an integer literal token"),
+        };
+        let loc = self.current_location();
+        self.advance();
+        self.alloc_expr(Expression::Literal { value, location: loc })
+    }
+
+    fn parse_primary_expression_inner(
+        &mut self,
+    ) -> Result<&'static Expression<'static>, String> {
         let expr = match self.current_token() {
-            Token::Thread => {
-                // Check if this is a thread block or a module path
-                if self.peek(1) == Some(&Token::LBrace) {
-                    // Thread block: thread { ... }
-                    self.advance();
-                    self.expect(Token::LBrace)?;
-                    let body = self.parse_block_statements()?;
-                    self.expect(Token::RBrace)?;
-                    // Wrap in a statement expression
-                    let thread_stmt = self.alloc_stmt(Statement::Thread {
-                        body,
-                        location: self.current_location(),
-                    });
-                    self.alloc_expr(Expression::Block {
-                        statements: vec![thread_stmt],
-                        is_unsafe: false,
-                        location: self.current_location(),
-                    })
-                } else {
-                    // Module path like thread::sleep_seconds
-                    // Parse as identifier and let postfix operators handle ::
-                    let name = "thread".to_string();
-                    self.advance();
-                    self.alloc_expr(Expression::Identifier {
-                        name,
-                        location: self.current_location(),
-                    })
-                }
-            }
-            Token::Async => {
-                // Check if this is an async block or a module path
-                if self.peek(1) == Some(&Token::LBrace) {
-                    // Async block: async { ... }
-                    self.advance();
-                    self.expect(Token::LBrace)?;
-                    let body = self.parse_block_statements()?;
-                    self.expect(Token::RBrace)?;
-                    // Wrap in a statement expression
-                    let async_stmt = self.alloc_stmt(Statement::Async {
-                        body,
-                        location: self.current_location(),
-                    });
-                    self.alloc_expr(Expression::Block {
-                        statements: vec![async_stmt],
-                        is_unsafe: false,
-                        location: self.current_location(),
-                    })
-                } else {
-                    // Module path like async::something
-                    let name = "async".to_string();
-                    self.advance();
-                    self.alloc_expr(Expression::Identifier {
-                        name,
-                        location: self.current_location(),
-                    })
-                }
-            }
-            Token::LeftArrow => {
-                // Channel receive: <-ch
+            // `_`: a shorthand-closure parameter or a `|>` placeholder (parser/shorthand_closure.rs).
+            Token::Underscore => self.shorthand_hole()?,
+            // ADR-0004 task forms: `spawn ..`, `async ..`, `scope { }` (parser/task_prefix.rs)
+            Token::Ident(_) | Token::Async if self.task_prefix_follows() => match self.try_parse_task_prefix()? {
+                Some(task) => task,
+                None => unreachable!("task_prefix_follows"),
+            },
+            // `thread { }` was removed (WJ0191); `thread` before anything else is the `std::thread` module path
+            Token::Thread if self.peek(1) == Some(&Token::LBrace) => return Err(self.removed_thread_block()),
+            Token::Thread | Token::Async => {
+                // a module path like `thread::sleep(..)` / `async::x`; `async { }` and `async f()` are task forms
+                // (`parser/task_prefix.rs`) and never reach here
+                let name = if self.current_token() == &Token::Thread { "thread" } else { "async" }.to_string();
                 self.advance();
-                let channel = self.parse_primary_expression()?;
-                self.alloc_expr(Expression::ChannelRecv {
-                    channel,
+                self.alloc_expr(Expression::Identifier {
+                    name,
                     location: self.current_location(),
                 })
             }
+            // `<-ch` was removed (WJ0191)
+            Token::LeftArrow => return Err(self.removed_channel_recv()),
             Token::Ampersand => {
                 // Reference: &expr or &mut expr
                 self.advance();
@@ -84,7 +72,7 @@ impl Parser {
                 } else {
                     false
                 };
-                let operand = self.parse_primary_expression()?;
+                let operand = self.parse_unary_operand()?;
                 self.alloc_expr(Expression::Unary {
                     op: if is_mut {
                         UnaryOp::MutRef
@@ -98,7 +86,7 @@ impl Parser {
             Token::Star => {
                 // Dereference: *expr
                 self.advance();
-                let operand = self.parse_primary_expression()?;
+                let operand = self.parse_unary_operand()?;
                 self.alloc_expr(Expression::Unary {
                     op: UnaryOp::Deref,
                     operand,
@@ -108,7 +96,7 @@ impl Parser {
             Token::Minus => {
                 // Negation: -expr
                 self.advance();
-                let operand = self.parse_primary_expression()?;
+                let operand = self.parse_unary_operand()?;
                 self.alloc_expr(Expression::Unary {
                     op: UnaryOp::Neg,
                     operand,
@@ -118,39 +106,16 @@ impl Parser {
             Token::Bang => {
                 // Logical not: !expr
                 self.advance();
-                let operand = self.parse_primary_expression()?;
+                let operand = self.parse_unary_operand()?;
                 self.alloc_expr(Expression::Unary {
                     op: UnaryOp::Not,
                     operand,
                     location: self.current_location(),
                 })
             }
-            Token::Self_ => {
-                // self keyword used in expressions
-                self.advance();
-                self.alloc_expr(Expression::Identifier {
-                    name: "self".to_string(),
-                    location: self.current_location(),
-                })
-            }
-            Token::IntLiteral(n) => {
-                let n = *n;
-                let loc = self.current_location();
-                self.advance();
-                self.alloc_expr(Expression::Literal {
-                    value: Literal::Int(n),
-                    location: loc,
-                })
-            }
-            Token::IntLiteralSuffixed(n, ref suffix) => {
-                let n = *n;
-                let suffix = suffix.clone();
-                let loc = self.current_location();
-                self.advance();
-                self.alloc_expr(Expression::Literal {
-                    value: Literal::IntSuffixed(n, suffix),
-                    location: loc,
-                })
+            Token::Self_ => self.parse_self_value_or_path(),
+            Token::IntLiteral(_) | Token::IntLiteralWide(_) | Token::IntLiteralSuffixed(..) => {
+                self.parse_integer_literal_token()
             }
             Token::FloatLiteral(f) => {
                 let f = *f;
@@ -181,8 +146,9 @@ impl Parser {
             }
             Token::InterpolatedString(parts) => {
                 let parts = parts.clone();
+                let starts = self.tokens[self.position].interpolation_starts.clone();
                 self.advance();
-                self.finish_interpolated_string(parts)?
+                self.finish_interpolated_string(parts, starts)?
             }
             Token::BoolLiteral(b) => {
                 let b = *b;
@@ -193,6 +159,24 @@ impl Parser {
                 })
             }
             Token::Ident(name) => {
+                // Rust-style explicit `move` before closures (`move || …`, `move |x| …`).
+                // Without this, `move || expr` parses as logical-or on identifier `move`.
+                if name == "move"
+                    && self.position + 1 < self.tokens.len() {
+                        match &self.tokens[self.position + 1].token {
+                            Token::Or => {
+                                self.advance(); // consume `move`
+                                let closure = self.parse_primary_closure_or()?;
+                                return self.parse_postfix_expression(closure);
+                            }
+                            Token::Pipe => {
+                                self.advance(); // consume `move`
+                                let closure = self.parse_primary_closure_pipe()?;
+                                return self.parse_postfix_expression(closure);
+                            }
+                            _ => {}
+                        }
+                    }
                 let mut qualified_name = name.clone();
                 self.advance();
 
@@ -200,10 +184,10 @@ impl Parser {
                 while self.current_token() == &Token::ColonColon {
                     // Look ahead to see if there's an identifier after ::
                     if self.position + 1 < self.tokens.len() {
-                        if let Token::Ident(next_name) = &self.tokens[self.position + 1].token {
+                        if let Some(next_name) = self.path_segment_name_at(self.position + 1) {
                             // This is a qualified path segment
                             qualified_name.push_str("::");
-                            qualified_name.push_str(next_name);
+                            qualified_name.push_str(&next_name);
                             self.advance(); // consume ::
                             self.advance(); // consume identifier
                         } else if let Token::Lt = &self.tokens[self.position + 1].token {
@@ -232,12 +216,14 @@ impl Parser {
 
                 let looks_like_struct_literal =
                     if looks_like_type && self.current_token() == &Token::LBrace {
-                        // Lookahead: check if the first token after { looks like a field name
-                        // followed by : or , or }
+                        // Lookahead: empty `Type{}`, `{ field: ... }`, `{ field, ... }`, or `{ field }`.
+                        // Empty `Type{}` must not require a Colon/Comma/RBrace *after* the closing
+                        // brace — the next token is often `let` / another statement
+                        // (`let r = Renderer{}` then `let message = ...`).
                         if self.position + 1 < self.tokens.len() {
                             match &self.tokens[self.position + 1].token {
-                                Token::Ident(_) | Token::RBrace => {
-                                    // Could be struct literal: { field: ... } or { field, ... } or { }
+                                Token::RBrace => true,
+                                Token::Ident(_) => {
                                     if self.position + 2 < self.tokens.len() {
                                         matches!(
                                             &self.tokens[self.position + 2].token,
@@ -373,8 +359,8 @@ impl Parser {
                         let count = self.parse_expression()?;
                         self.expect(Token::RBracket)?;
 
-                        // Represent as a macro invocation: vec![value; count]
-                        self.alloc_expr(Expression::MacroInvocation {
+                        // Represent as a macro invocation: vec![value; count] (`[x; n]` has no `vec` in its source)
+                        self.alloc_synthetic(Expression::MacroInvocation {
                             name: "vec".to_string(),
                             args: vec![first_element, count],
                             delimiter: MacroDelimiter::Brackets,
@@ -405,8 +391,8 @@ impl Parser {
                 }
             }
             Token::Match => self.parse_primary_match()?,
-            Token::Pipe => self.parse_primary_closure_pipe()?,
-            Token::Or => self.parse_primary_closure_or()?,
+            Token::Pipe => self.with_explicit_closure(|p| p.parse_primary_closure_pipe())?,
+            Token::Or => self.with_explicit_closure(|p| p.parse_primary_closure_or())?,
             Token::If => self.parse_primary_if()?,
             Token::Unsafe => self.parse_primary_unsafe_block()?,
             Token::LBrace => {
@@ -429,7 +415,7 @@ impl Parser {
 
                 // Try to detect map literal by parsing first item
                 // Save position in case we need to backtrack
-                let checkpoint = self.position;
+                let checkpoint = self.mark();
 
                 // Try parsing as map literal first
                 let is_map = if let Ok(_key) = self.parse_ternary_expression() {
@@ -440,7 +426,7 @@ impl Parser {
                 };
 
                 // Restore position
-                self.position = checkpoint;
+                self.rewind(checkpoint);
 
                 if is_map {
                     // Parse as map literal
@@ -484,13 +470,12 @@ impl Parser {
                     })
                 }
             }
+            Token::Loop => self.parse_loop_expression()?,
+            Token::Lifetime(_) if self.peek(1) == Some(&Token::Colon) => self.parse_loop_expression()?,
             Token::Return => {
                 // Return expression: return expr
                 self.advance(); // consume 'return'
-                let return_value = if matches!(
-                    self.current_token(),
-                    Token::Comma | Token::RBrace | Token::Semicolon
-                ) {
+                let return_value = if self.return_has_no_value() {
                     None
                 } else {
                     Some(self.parse_expression()?)
@@ -522,27 +507,10 @@ impl Parser {
                 })
             }
             _ => {
-                eprintln!(
-                    "DEBUG: Unexpected token at position {}: {:?}",
-                    self.position,
-                    self.current_token()
-                );
-                if self.position > 0 {
-                    eprintln!(
-                        "DEBUG: Previous token: {:?}",
-                        self.tokens.get(self.position - 1)
-                    );
-                }
-                if self.position > 1 {
-                    eprintln!(
-                        "DEBUG: Token before that: {:?}",
-                        self.tokens.get(self.position - 2)
-                    );
-                }
                 return Err(format!(
-                    "Unexpected token in expression: {:?} (at token position {})",
+                    "Unexpected token in expression: {:?} (at {}); expected an expression: a literal, identifier, `(`, `[`, `{{`, `|`, `if`, `match`, a unary operator (`-`, `!`, `*`, `&`) or `self`",
                     self.current_token(),
-                    self.position
+                    self.pos_desc()
                 ));
             }
         };

@@ -6,16 +6,70 @@ use std::collections::HashMap;
 
 /// Set `WJ_DEBUG_GLOB_IMPORT=1` to trace `pub use`, glob imports, and use-path resolution.
 pub(crate) fn debug_struct_import_trace() -> bool {
-    matches!(
-        std::env::var("WJ_DEBUG_GLOB_IMPORT").ok().as_deref(),
-        Some("1") | Some("true") | Some("yes")
-    )
+    crate::debug_env::truthy("WJ_DEBUG_GLOB_IMPORT")
 }
 
 fn trace_import(msg: impl AsRef<str>) {
     if debug_struct_import_trace() {
         eprintln!("{}", msg.as_ref());
     }
+}
+
+pub fn merge_struct_fields_from_items(
+    items: &[Item<'_>],
+    module_prefix: &[String],
+    global_struct_fields: &mut HashMap<String, HashMap<String, Type>>,
+    struct_defining_module_paths: &mut HashMap<String, Vec<Vec<String>>>,
+) {
+    for item in items {
+        match item {
+            Item::Struct { decl, .. } => {
+                let qualified =
+                    qualify_struct_key(module_prefix, &decl.name);
+                let mut fields = HashMap::new();
+                for field in &decl.fields {
+                    fields.insert(field.name.clone(), field.field_type.clone());
+                }
+                global_struct_fields.insert(qualified, fields);
+                struct_defining_module_paths
+                    .entry(decl.name.clone())
+                    .or_default()
+                    .push(module_prefix.to_vec());
+            }
+            Item::Mod { name, items, .. } => {
+                let mut next = module_prefix.to_vec();
+                next.push(name.clone());
+                merge_struct_fields_from_items(
+                    items,
+                    &next,
+                    global_struct_fields,
+                    struct_defining_module_paths,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Field types of the structs declared in `program` itself (the solver's field-read typing, NUM-FIELD-DECLARED).
+pub fn local_struct_field_table(
+    program: &crate::parser::Program<'_>,
+) -> std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>> {
+    let mut fields = std::collections::HashMap::new();
+    let mut paths = std::collections::HashMap::new();
+    merge_struct_fields_from_items(&program.items, &[], &mut fields, &mut paths);
+    // Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED).
+    for item in &program.items {
+        if let crate::parser::Item::Enum { decl, .. } = item {
+            for v in &decl.variants {
+                if let crate::parser::EnumVariantData::Tuple(tys) = &v.data {
+                    let payload = tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect();
+                    fields.insert(format!("{}::{}", decl.name, v.name), payload);
+                }
+            }
+        }
+    }
+    fields
 }
 
 /// Build registry key: `a::b::StructName` from file/nested-mod prefix and struct name.
@@ -182,6 +236,57 @@ pub fn register_braced_pub_use_reexports(
             defining_paths,
         ) {
             exports.insert(typ.to_string(), key);
+        }
+    }
+}
+
+/// Key every re-exported struct under its re-export paths too: `ffi::GpuVertex` for a struct declared in `ffi::api`,
+/// re-exported by `pub use api::GpuVertex` in `ffi` or by the implicit child re-export (ADR-0040: a module
+/// re-exports the public items of its child modules, the `pub use self::child::*` its generated `mod.rs` has).
+///
+/// Invariant: a struct's field table is reachable under every crate-root path that names it: its declaring path,
+/// each `pub use` path (`module_re_exports`) and each ancestor module that re-exports it implicitly
+/// (`defining_paths`, one declaring struct per ancestor and name; two are ambiguous, as in Rust). Decided by the
+/// declarations, never by a name match. Every consumer looks a struct literal's written name up directly
+/// (`type_struct_literal_field` in the IR solver, float and int inference): without the re-export key,
+/// `ffi::GpuVertex { texcoord: [0.0, 0.0] }` has no field types and its literals in `[f32; N]` fields get the
+/// solver's default `f64` (rustc E0308). An alias never replaces a declared key.
+pub fn register_reexport_struct_aliases(
+    struct_field_types: &mut HashMap<String, HashMap<String, Type>>,
+    module_re_exports: &HashMap<String, HashMap<String, String>>,
+    defining_paths: &HashMap<String, Vec<Vec<String>>>,
+) {
+    let mut aliases: Vec<(String, String)> = Vec::new();
+    for (module, exports) in module_re_exports {
+        if module.is_empty() {
+            continue;
+        }
+        for (name, key) in exports {
+            aliases.push((format!("{module}::{name}"), key.clone()));
+        }
+    }
+    let mut implicit: HashMap<String, Vec<String>> = HashMap::new();
+    for (name, paths) in defining_paths {
+        for path in paths {
+            let key = qualify_struct_key(path, name);
+            for depth in 1..path.len() {
+                implicit.entry(qualify_struct_key(&path[..depth], name)).or_default().push(key.clone());
+            }
+        }
+    }
+    for (alias, mut keys) in implicit {
+        keys.sort();
+        keys.dedup();
+        if let [key] = keys.as_slice() {
+            aliases.push((alias, key.clone()));
+        }
+    }
+    for (alias, key) in aliases {
+        if alias == key || struct_field_types.contains_key(&alias) {
+            continue;
+        }
+        if let Some(fields) = struct_field_types.get(&key).cloned() {
+            struct_field_types.insert(alias, fields);
         }
     }
 }

@@ -20,8 +20,10 @@ pub enum Target {
     Rust,
     /// Go source code (experimental)
     Go,
-    /// JavaScript (ES2020+)
+    /// JavaScript (ES2022 modules)
     JavaScript,
+    /// TypeScript (annotated JavaScript; runs on Node >= 22.6 type stripping or via tsc)
+    TypeScript,
     /// WebAssembly
     WebAssembly,
     /// WGSL (WebGPU Shading Language)
@@ -36,6 +38,7 @@ impl std::str::FromStr for Target {
             "rust" | "rs" => Ok(Target::Rust),
             "go" | "golang" => Ok(Target::Go),
             "javascript" | "js" => Ok(Target::JavaScript),
+            "typescript" | "ts" => Ok(Target::TypeScript),
             "wasm" | "webassembly" => Ok(Target::WebAssembly),
             "wgsl" => Ok(Target::Wgsl),
             _ => Err(format!("Unknown target: {}", s)),
@@ -49,6 +52,7 @@ impl Target {
             Target::Rust => "rust",
             Target::Go => "go",
             Target::JavaScript => "javascript",
+            Target::TypeScript => "typescript",
             Target::WebAssembly => "webassembly",
             Target::Wgsl => "wgsl",
         }
@@ -58,7 +62,8 @@ impl Target {
         match self {
             Target::Rust => "rs",
             Target::Go => "go",
-            Target::JavaScript => "js",
+            Target::JavaScript => "mjs",
+            Target::TypeScript => "ts",
             Target::WebAssembly => "wasm",
             Target::Wgsl => "wgsl",
         }
@@ -98,17 +103,16 @@ pub struct CodegenConfig {
     /// Include comments in generated code
     pub include_comments: bool,
 
-    /// Minify output (JS target)
-    pub minify: bool,
-
     /// Enable tree shaking (dead code elimination)
     pub tree_shake: bool,
 
-    /// Include polyfills for older browsers (JS target)
-    pub polyfills: bool,
+    /// Statement installing the program's capability grant before `main` (ADR-0021); `None` when every sink call
+    /// was proven inside the grant at compile time.
+    pub capability_install: Option<String>,
 
-    /// Apply V8-specific optimizations (JS target)
-    pub v8_optimize: bool,
+    /// Print the linter's findings to stderr while generating (off for in-process readers of the generated
+    /// code, such as `wj check`'s move prediction, which must not add output of their own).
+    pub report_lints: bool,
 }
 
 impl Default for CodegenConfig {
@@ -122,10 +126,9 @@ impl Default for CodegenConfig {
             idiomatic_output: true,
             pretty_print: true,
             include_comments: false,
-            minify: false,
             tree_shake: false,
-            polyfills: false,
-            v8_optimize: false,
+            capability_install: None,
+            report_lints: true,
         }
     }
 }
@@ -158,16 +161,6 @@ impl CodegenOutput {
             additional_files: Vec::new(),
             extension,
         }
-    }
-
-    pub fn with_source_map(mut self, source_map: String) -> Self {
-        self.source_map = Some(source_map);
-        self
-    }
-
-    pub fn with_type_definitions(mut self, type_defs: String) -> Self {
-        self.type_definitions = Some(type_defs);
-        self
     }
 
     pub fn add_file(&mut self, filename: String, content: String) {
@@ -239,6 +232,7 @@ pub fn create_backend(target: Target) -> Box<dyn CodegenBackend> {
         Target::Rust => Box::new(crate::codegen::rust::RustBackend::new()),
         Target::Go => Box::new(crate::codegen::go::GoBackend::new()),
         Target::JavaScript => Box::new(crate::codegen::javascript::JavaScriptBackend::new()),
+        Target::TypeScript => Box::new(crate::codegen::javascript::JavaScriptBackend::typescript()),
         Target::WebAssembly => Box::new(crate::codegen::wasm::WasmBackend::new()),
         Target::Wgsl => Box::new(crate::codegen::wgsl::WgslBackend::new()),
     }
@@ -272,7 +266,8 @@ mod tests {
     fn test_target_extensions() {
         assert_eq!(Target::Rust.file_extension(), "rs");
         assert_eq!(Target::Go.file_extension(), "go");
-        assert_eq!(Target::JavaScript.file_extension(), "js");
+        assert_eq!(Target::JavaScript.file_extension(), "mjs");
+        assert_eq!(Target::TypeScript.file_extension(), "ts");
         assert_eq!(Target::WebAssembly.file_extension(), "wasm");
     }
 

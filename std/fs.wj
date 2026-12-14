@@ -37,6 +37,18 @@ fn append(path: string, contents: string) -> Result<(), string> {
     Err("File system operation failed")
 }
 
+/// Append bytes to a file, creating it when missing
+fn append_bytes(path: string, contents: Vec<u8>) -> Result<(), string> {
+    // Wraps: OpenOptions::new().append(true).create(true).open() + write_all
+    Err("File system operation failed")
+}
+
+/// Flush a file's or directory's contents to the storage device (fsync); a directory is a no-op on Windows
+fn sync(path: string) -> Result<(), string> {
+    // Wraps: File::sync_all
+    Err("File system operation failed")
+}
+
 // Copy file from source to destination
 fn copy(from: string, to: string) -> Result<(), string> {
     // Wraps: std::fs::copy(from, to)
@@ -201,7 +213,7 @@ impl DirEntry {
 // Join path components
 fn join(base: string, component: string) -> string {
     // Wraps: Path::new(base).join(component).to_string_lossy()
-    format!("{}/{}", base, component)
+    "${base}/${component}"
 }
 
 // Get file extension

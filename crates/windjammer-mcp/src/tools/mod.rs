@@ -1,7 +1,14 @@
 //! MCP tools for Windjammer code understanding, generation, and refactoring
 
 pub mod analyze_ssr_routing;
+pub mod agent_loop;
 pub mod analyze_types;
+pub mod check_code;
+pub mod docs_search;
+pub mod format_code;
+pub mod execute;
+pub mod run_code;
+pub mod test_code;
 pub mod catalog;
 pub mod explain_error;
 pub mod generate_code;
@@ -128,21 +135,23 @@ impl ToolRegistry {
                     })
                 })
             }),
+            "check_code" => Box::new(move |d, args| Box::pin(check_code::handle(d, args))),
+            "run_code" => Box::new(move |d, args| Box::pin(run_code::handle(d, args))),
+            "execute" => Box::new(move |d, args| Box::pin(execute::handle(d, args))),
+            "test_code" => Box::new(move |d, args| Box::pin(test_code::handle(d, args))),
+            "format_code" => Box::new(move |d, args| Box::pin(format_code::handle(d, args))),
+            "docs_search" => Box::new(move |d, args| Box::pin(docs_search::handle(d, args))),
             "get_language_info" => {
                 Box::new(move |d, args| Box::pin(get_language_info::handle(d, args)))
             }
             "query_diagnostics" => {
                 Box::new(move |d, args| Box::pin(query_diagnostics::handle(d, args)))
             }
-            "query_effects" => {
-                Box::new(move |d, args| Box::pin(query_effects::handle(d, args)))
-            }
+            "query_effects" => Box::new(move |d, args| Box::pin(query_effects::handle(d, args))),
             "insert_statement" => {
                 Box::new(move |d, args| Box::pin(patch_insert_statement::handle(d, args)))
             }
-            "change_type" => {
-                Box::new(move |d, args| Box::pin(patch_change_type::handle(d, args)))
-            }
+            "change_type" => Box::new(move |d, args| Box::pin(patch_change_type::handle(d, args))),
             _ => Box::new(move |_d, _args| {
                 let tool_name = unknown_name.clone();
                 Box::pin(async move { Err(McpError::ToolNotFound { tool_name }) })

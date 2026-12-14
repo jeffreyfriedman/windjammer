@@ -139,7 +139,10 @@ fn test() {
         }
         if line.contains("TypeB::new") {
             assert!(
-                line.contains("20 as f32") || line.contains("20_f32") || line.contains("20.0"),
+                line.contains("20 as f32")
+                    || line.contains("20_i32 as f32")
+                    || line.contains("20_f32")
+                    || line.contains("20.0"),
                 "TypeB::new(20) SHOULD cast to f32 (param is f32).\nLine: {}",
                 line
             );
@@ -199,6 +202,7 @@ fn create(pos: Vec3) -> Emitter {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },
@@ -289,6 +293,7 @@ fn test_signature_registry_collision_detection() {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },
@@ -312,6 +317,7 @@ fn test_signature_registry_collision_detection() {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },
@@ -335,6 +341,7 @@ fn test_signature_registry_collision_detection() {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },
@@ -362,6 +369,7 @@ fn test_collision_survives_merge() {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },
@@ -380,6 +388,7 @@ fn test_collision_survives_merge() {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },

@@ -1,5 +1,7 @@
 # Windjammer Standard Library Architecture
 
+> **Status (2026-10-11): background, not verified.** Written for 0.14 (2025-10). The authoritative list of stdlib modules is `std/`; API sketches and "Active" labels below were not re-checked against it.
+
 **Version:** 0.14.0  
 **Status:** Active  
 **Last Updated:** October 8, 2025
@@ -119,7 +121,7 @@ use std::json
 
 let data = json::parse("{\"name\": \"Alice\"}")?
 let name = data.get("name")?.as_string()?
-println!("Name: {}", name)
+println("Name: ${name}")
 ```
 
 **NOT:**
@@ -174,7 +176,7 @@ use std::http
 @async
 fn main() {
     let response = http::get("https://api.example.com").await?
-    println!("Status: {}", response.status)
+    println("Status: ${response.status}")
     let body = response.text().await?
 }
 ```
@@ -251,7 +253,7 @@ fn main() {
     for row in rows {
         let id = row.get::<int>(0)?
         let name = row.get::<string>(1)?
-        println!("User: {} - {}", id, name)
+        println("User: ${id} - ${name}")
     }
 }
 ```
@@ -291,8 +293,8 @@ use std::time
 
 fn main() {
     let now = time.now()
-    println!("Current time: {}", now.format("%Y-%m-%d %H:%M:%S"))
-    println!("Timestamp: {}", now.timestamp())
+    println("Current time: ${now.format("%Y-%m-%d %H:%M:%S")}")
+    println("Timestamp: ${now.timestamp()}")
 }
 ```
 
@@ -322,11 +324,11 @@ use std::crypto
 
 fn main() {
     let encoded = crypto.base64_encode("Hello, World!")
-    println!("Encoded: {}", encoded)
+    println("Encoded: ${encoded}")
     
     let hash = crypto.hash_password("my_password")?
     let valid = crypto.verify_password("my_password", &hash)?
-    println!("Password valid: {}", valid)
+    println("Password valid: ${valid}")
 }
 ```
 
@@ -337,7 +339,8 @@ fn main() {
 **Implementation:** rand  
 **Public API:**
 
-```windjammer
+<!-- ignore: signature sketch without bodies -->
+```windjammer,ignore
 fn random<T>() -> T
 fn range(min: int, max: int) -> int
 fn float() -> float
@@ -351,10 +354,9 @@ fn choice<T>(list: Vec<T>) -> Option<T>
 use std::random
 
 fn main() {
-    let num = random.range(1, 100)
-    let coin = random.bool()
-    let items = vec![1, 2, 3, 4, 5]
-    let shuffled = random.shuffle(items)
+    let num = random::range(1, 100)
+    let items = [1, 2, 3, 4, 5]
+    let shuffled = random::shuffle(items)
 }
 ```
 

@@ -1,0 +1,61 @@
+// SPEC-OWN-004: a number parameter the body writes is the caller's variable, whatever the write is (a compound
+// assignment, `slot = slot + 1`, `slot = twice(slot)`) and whatever the body computes from it or whom it passes it to for reading. A field write of a struct parameter is the caller's too.
+struct P {
+    n: int,
+}
+
+fn twice(x: int) -> int {
+    x * 2
+}
+
+fn a_call(slot: int) {
+    slot = twice(slot)
+}
+
+fn b_arith(slot: int) {
+    slot = slot + 1
+}
+
+fn c_compound(slot: int) {
+    slot += 1
+}
+
+fn g_field(p: P) {
+    p.n = 7
+}
+
+
+
+// Returning `slot` itself would be WJ0211: the caller's variable cannot also be given away.
+fn j_read_after(slot: int) -> int {
+    slot = slot * 3
+    slot + 1
+}
+
+impl P {
+    fn m_assign(self, slot: int) {
+        slot = twice(slot)
+        self.n += slot
+    }
+}
+
+fn main() {
+    let mut s = 5
+    a_call(s)
+    print("a ${s} ")
+    b_arith(s)
+    print("b ${s} ")
+    c_compound(s)
+    print("c ${s} ")
+    let mut v = [1, 2]
+    let mut p = P { n: 1 }
+    let mut t = "s"
+    g_field(p)
+    print("g ${p.n} ")
+    s = 2
+    let r = j_read_after(s)
+    print("j ${s} ${r} ")
+    s = 3
+    p.m_assign(s)
+    println("m ${s} ${p.n}")
+}

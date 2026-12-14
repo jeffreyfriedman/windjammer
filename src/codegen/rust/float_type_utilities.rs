@@ -37,21 +37,22 @@ pub fn try_extract_float_type(ty: &Type) -> Option<&'static str> {
             }
             None
         }
-        Type::Parameterized(name, args) => {
-            if (name == "Option" || name == "Result") && !args.is_empty() {
-                try_extract_float_type(&args[0])
-            } else {
+        // `Option<T>` / `Result<T, E>` spelled as a generic application: the shared payload peeler decides.
+        Type::Parameterized(..) => {
+            let payload = crate::codegen::rust::CodeGenerator::peel_option_result_payload(ty);
+            if std::ptr::eq(payload, ty) {
                 None
+            } else {
+                try_extract_float_type(payload)
             }
         }
         _ => None,
     }
 }
 
-/// Wrapper that defaults to f32 when no float type is found in context.
-/// Windjammer convention: unconstrained float literals default to f32 (game/graphics standard).
+/// Wrapper that defaults to f64 (`float`, ADR-0015 #1) when no float type is found in context.
 pub fn extract_float_type_from_context(ty: &Type) -> &'static str {
-    try_extract_float_type(ty).unwrap_or("f32")
+    try_extract_float_type(ty).unwrap_or("f64")
 }
 
 /// Convert Windjammer Type to FloatType enum for type inference.

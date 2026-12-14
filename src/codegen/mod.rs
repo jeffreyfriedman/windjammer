@@ -23,6 +23,7 @@
 pub mod backend;
 pub mod go;
 pub mod javascript;
+pub mod portable;
 pub mod rust;
 pub mod wasm;
 pub mod wasm_component_generator;
@@ -80,19 +81,25 @@ pub fn generate_rust(program: &Program) -> Result<String> {
     Ok(output.source)
 }
 
-/// Generate Go code
-pub fn generate_go(program: &Program) -> Result<CodegenOutput> {
-    generate(program, Target::Go, None)
+/// The Rust source of `program` for in-process readers (`wj check`'s move prediction, the interpreter's
+/// compiled-signature facts): no rustfmt pass, no additional files, no linter output.
+pub fn generate_rust_source(program: &Program) -> Result<String> {
+    crate::debug_env::count(crate::debug_env::Stage::RustGeneration);
+    let config = CodegenConfig { idiomatic_output: false, report_lints: false, ..Default::default() };
+    Ok(backend::create_backend(Target::Rust).generate(program, &config)?.source)
 }
 
-/// Generate JavaScript code
-pub fn generate_javascript(program: &Program) -> Result<CodegenOutput> {
-    generate(program, Target::JavaScript, None)
-}
-
-/// Generate WebAssembly code
-pub fn generate_wasm(program: &Program) -> Result<CodegenOutput> {
-    generate(program, Target::WebAssembly, None)
+/// [`generate_rust_source`] from the analyzer's and numeric inference's products for `program` (the caller computed them
+/// once and shares them): the same text, without analyzing again.
+pub fn generate_rust_source_from_products<'a>(
+    program: &Program<'a>,
+    analyzed: &[crate::analyzer::AnalyzedFunction<'a>],
+    signatures: crate::analyzer::SignatureRegistry,
+    analyzed_trait_methods: std::collections::HashMap<String, std::collections::HashMap<String, crate::analyzer::AnalyzedFunction<'a>>>,
+    numeric_inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+) -> String {
+    crate::debug_env::count(crate::debug_env::Stage::RustGeneration);
+    rust::backend::RustBackend::generate_from_products(program, analyzed, signatures, analyzed_trait_methods, numeric_inference)
 }
 
 #[cfg(test)]
@@ -100,7 +107,7 @@ mod tests {
     use super::*;
 
     fn create_test_program() -> Program<'static> {
-        Program { items: vec![] }
+        Program::new(vec![])
     }
 
     #[test]
@@ -113,11 +120,11 @@ mod tests {
     #[test]
     fn test_generate_javascript() {
         let program = create_test_program();
-        let result = generate_javascript(&program);
+        let result = generate(&program, Target::JavaScript, None);
         assert!(result.is_ok());
 
         if let Ok(output) = result {
-            assert_eq!(output.extension, "js");
+            assert_eq!(output.extension, "mjs");
             assert!(output.source.contains("JavaScript"));
         }
     }
@@ -125,7 +132,7 @@ mod tests {
     #[test]
     fn test_generate_wasm() {
         let program = create_test_program();
-        let result = generate_wasm(&program);
+        let result = generate(&program, Target::WebAssembly, None);
         assert!(result.is_ok());
     }
 

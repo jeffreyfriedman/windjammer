@@ -1,6 +1,93 @@
+use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::*;
 
 use super::CodeGenerator;
+
+fn sig_stores_element(sig: &FunctionSignature) -> bool {
+    if !sig.has_self_receiver {
+        return false;
+    }
+    if !matches!(
+        sig.param_ownership.first(),
+        Some(OwnershipMode::MutBorrowed)
+    ) {
+        return false;
+    }
+    let self_count = usize::from(sig.has_self_receiver);
+    if sig.param_types.len() <= self_count {
+        return false;
+    }
+    let last_idx = sig.param_types.len() - 1;
+    match sig.formal_param_type(last_idx) {
+        Some(Type::Custom(name)) if name == "usize" || name == "K" => false,
+        Some(Type::Reference(inner) | Type::MutableReference(inner)) => !matches!(
+            **inner,
+            Type::Custom(ref n) if n == "K"
+        ),
+        _ => true,
+    }
+}
+
+/// Element of `Vec<T>` / `&Vec<T>`. Prefer the AST formal when emission wrapped
+/// a bare `Vec` and dropped `T` (demoted `&Vec<u64>` still has formal `Vec<u64>`).
+fn concrete_vec_element_from_sig(sig: &FunctionSignature, arg_index: usize) -> Option<Type> {
+    let shifted = sig.arg_param_index(arg_index);
+    // A self-slot flag without a Self param (free fn `bakeoff_run_median`) would
+    // skip the only `Vec<u64>` formal. Use the raw argument index then.
+    let mut indexes = vec![shifted];
+    if shifted != arg_index
+        && sig.param_types.get(shifted).is_none()
+        && sig.formal_param_type(shifted).is_none()
+    {
+        indexes.insert(0, arg_index);
+    }
+    let mut candidates = Vec::new();
+    for pidx in indexes {
+        if let Some(ty) = sig.formal_param_type(pidx) {
+            candidates.push(ty);
+        }
+        if let Some(ty) = sig.param_types.get(pidx) {
+            candidates.push(ty);
+        }
+    }
+    let mut fallback = None;
+    for ty in candidates {
+        let Some(elem) = CodeGenerator::peeled_collection_element_type(ty) else {
+            continue;
+        };
+        if matches!(elem, Type::Float) {
+            continue;
+        }
+        let concrete = matches!(
+            elem,
+            Type::Custom(n)
+                if matches!(
+                    n.as_str(),
+                    "u64" | "u32" | "u16" | "u8" | "i32" | "i16" | "i8" | "usize" | "f32"
+                )
+        ) || matches!(elem, Type::Int32 | Type::Uint);
+        if concrete {
+            return Some(elem.clone());
+        }
+        if fallback.is_none() {
+            fallback = Some(elem.clone());
+        }
+    }
+    fallback
+}
+
+fn sequence_element(t: Type) -> Option<Type> {
+    match t {
+        Type::Vec(e) | Type::Array(e, _) => Some(*e),
+        _ => None,
+    }
+}
+
+fn method_stores_element_in_registry(method: &str, registry: &SignatureRegistry) -> bool {
+    registry
+        .signatures_for_method_name(method)
+        .any(|(_key, sig)| sig_stores_element(sig))
+}
 
 #[allow(clippy::collapsible_match, clippy::collapsible_if)]
 impl<'ast> CodeGenerator<'ast> {
@@ -13,16 +100,20 @@ impl<'ast> CodeGenerator<'ast> {
         {
             return Some(ty);
         }
+        // Callee `Vec<u64>` / `&Vec<u64>` beats default `vec![10]` → i32.
+        let body: Vec<&Statement<'_>> = if !self.full_function_body_snapshot.is_empty() {
+            self.full_function_body_snapshot.to_vec()
+        } else {
+            self.current_function_body.to_vec()
+        };
+        if let Some(from_call) = self.infer_vec_element_from_function_call(var_name, &body) {
+            return Some(from_call);
+        }
         let push_type =
             self.scan_statements_for_collection_usage(var_name, &self.current_function_body);
         // When push inference yields a generic Type::Float, also check function call context.
         // E.g. compare_rgba_buffers(pixels, ...) where param type is Vec<f32> → use f32, not f64.
         if matches!(push_type, Some(Type::Float)) {
-            if let Some(concrete) =
-                self.infer_vec_element_from_function_call(var_name, &self.current_function_body)
-            {
-                return Some(concrete);
-            }
             // No concrete type from function context. Bare float literals default to f32
             // (see literals.rs), so Vec element type must also be f32 for consistency.
             return Some(Type::Custom("f32".into()));
@@ -43,6 +134,36 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         None
+    }
+
+    /// Defining-module signature and the local stub. An importer stub that dropped
+    // `Vec<u64>` params must not hide the callee element.
+    fn vec_elem_signature_candidates(&self, fn_name: &str) -> Vec<&FunctionSignature> {
+        let lookup = self.signature_lookup_callee_name(fn_name);
+        let mut out: Vec<&FunctionSignature> = Vec::new();
+        if let Some(g) = self.global_signature_registry.as_ref() {
+            if let Some(sig) = g
+                .get_signature(lookup.as_ref())
+                .or_else(|| g.get_signature(fn_name))
+            {
+                out.push(sig);
+            }
+        }
+        if let Some(sig) = self
+            .signature_registry
+            .get_signature(lookup.as_ref())
+            .or_else(|| self.signature_registry.get_signature(fn_name))
+        {
+            if !out.iter().any(|s| std::ptr::eq(*s, sig)) {
+                out.push(sig);
+            }
+        }
+        if let Some(sig) = self.get_signature_with_global(fn_name) {
+            if !out.iter().any(|s| std::ptr::eq(*s, sig)) {
+                out.push(sig);
+            }
+        }
+        out
     }
 
     fn check_stmt_for_vec_param_type(&self, var_name: &str, stmt: &Statement<'_>) -> Option<Type> {
@@ -94,18 +215,19 @@ impl<'ast> CodeGenerator<'ast> {
                     _ => {}
                 };
                 for fn_name in &names_to_try {
-                    if let Some(sig) = self.get_signature_with_global(fn_name) {
-                        let param_offset = if sig.has_self_receiver { 1 } else { 0 };
+                    for sig in self.vec_elem_signature_candidates(fn_name) {
                         for (i, (_label, arg)) in arguments.iter().enumerate() {
-                            if matches!(arg, Expression::Identifier { name, .. } if name == var_name)
-                            {
-                                let param_idx = i + param_offset;
-                                if let Some(param_type) = sig.param_types.get(param_idx) {
-                                    if let Type::Vec(inner) = param_type {
-                                        if !matches!(**inner, Type::Float) {
-                                            return Some((**inner).clone());
-                                        }
-                                    }
+                            let arg_name = match arg {
+                                Expression::Identifier { name, .. } => Some(name.as_str()),
+                                Expression::Unary { operand, .. } => match &**operand {
+                                    Expression::Identifier { name, .. } => Some(name.as_str()),
+                                    _ => None,
+                                },
+                                _ => None,
+                            };
+                            if arg_name == Some(var_name) {
+                                if let Some(elem) = concrete_vec_element_from_sig(sig, i) {
+                                    return Some(elem);
                                 }
                             }
                         }
@@ -125,16 +247,10 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } => {
                 if let Some(sig) = self.get_signature_with_global(method) {
-                    let param_offset = if sig.has_self_receiver { 1 } else { 0 };
                     for (i, (_label, arg)) in arguments.iter().enumerate() {
                         if matches!(arg, Expression::Identifier { name, .. } if name == var_name) {
-                            let param_idx = i + param_offset;
-                            if let Some(param_type) = sig.param_types.get(param_idx) {
-                                if let Type::Vec(inner) = param_type {
-                                    if !matches!(**inner, Type::Float) {
-                                        return Some((**inner).clone());
-                                    }
-                                }
+                            if let Some(elem) = concrete_vec_element_from_sig(sig, i) {
+                                return Some(elem);
                             }
                         }
                     }
@@ -314,24 +430,42 @@ impl<'ast> CodeGenerator<'ast> {
                 return None;
             }
 
-            let is_push_or_insert = matches!(
-                method.as_str(),
-                "push"
-                    | "insert"
-                    | "extend"
-                    | "append"
-                    | "push_front"
-                    | "push_back"
-                    | "add"
-                    | "fill"
-            );
-            if !is_push_or_insert || arguments.is_empty() {
+            // A core surface `&[T]` slot (`extend_from_slice`) stores the argument's elements, not the argument.
+            if let (Some((generics, _, params, _)), Some((_, last))) =
+                (self.core_surface().declared("Vec", method), arguments.last())
+            {
+                let elem = generics.first()?;
+                if let Some(Type::Reference(inner)) = params.last() {
+                    if matches!(inner.as_ref(), Type::Vec(e) if matches!(e.as_ref(), Type::Custom(n) | Type::Generic(n) if n == elem)) {
+                        return match self.infer_expression_type(last)? {
+                            Type::Reference(t) => sequence_element(*t),
+                            t => sequence_element(t),
+                        };
+                    }
+                }
+            }
+            let registry = self
+                .global_signature_registry
+                .as_deref()
+                .unwrap_or(&self.signature_registry);
+            if !method_stores_element_in_registry(method, registry) {
+                return None;
+            }
+            if arguments.is_empty() {
                 return None;
             }
 
-            // For .push(arg), the element type comes from the single argument
-            // For .insert(arg), same for HashSet (single arg)
             let arg_expr = &arguments[arguments.len() - 1].1;
+            // A pushed float literal has the width the solver fixed from its class (NUM-DEFAULT-FLOAT: `float` unless
+            // a use says `f32`), not the legacy literal default.
+            if let Expression::Literal { value: crate::parser::Literal::Float(_), .. } = arg_expr {
+                let solved = self.current_ir_function.as_ref().and_then(|f| f.literal_widths.get(&crate::ir::numeric_defaults::literal_key(arg_expr)?));
+                match solved {
+                    Some(crate::ir::safety_type::BaseType::F32) => return Some(Type::Custom("f32".into())),
+                    Some(crate::ir::safety_type::BaseType::F64) => return Some(Type::Custom("f64".into())),
+                    _ => {}
+                }
+            }
             return self.infer_expression_type(arg_expr);
         }
         None

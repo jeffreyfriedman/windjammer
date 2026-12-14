@@ -8,6 +8,80 @@ use crate::parser::*;
 
 use super::CodeGenerator;
 
+/// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name)) of a crate.
+pub type CrateDeclFacts = (std::collections::HashSet<String>, (std::collections::HashSet<String>, std::collections::HashSet<String>));
+
+/// Is a field of type `ty` Copy, given the crate's Copy and non-Copy type names? The one rule the enum derive
+/// (`#[derive(Copy)]` when every variant field is Copy) and the crate-wide enum facts ([`crate_copy_enums`]) share.
+fn copy_by_registries(ty: &Type, copy: &std::collections::HashSet<String>, non_copy: &std::collections::HashSet<String>) -> bool {
+    match ty {
+        Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => true,
+        Type::String => false,
+        Type::Reference(_) => true,
+        Type::MutableReference(_) => false,
+        Type::RawPointer { .. } => true,
+        Type::Tuple(types) => types.iter().all(|t| copy_by_registries(t, copy, non_copy)),
+        Type::Custom(name) => {
+            if non_copy.contains(name.as_str()) {
+                return false;
+            }
+            crate::type_classification::is_copy_primitive(name) || copy.contains(name.as_str())
+        }
+        _ => false,
+    }
+}
+
+/// The enums of a crate that derive `Copy`: every variant field is Copy by the rule their declaration is generated
+/// with. A module that only uses such an enum (`use crate::kind::Kind`) needs this fact to emit `xs[i] == *d` for
+/// a borrowed `d: &Kind`, as the declaring module does; the analyzer's Copy set (`copy`) holds unit-only enums only.
+/// A name is included when every enum declared under it in the crate qualifies and no struct shares it, so the
+/// result does not depend on the order of the files.
+pub fn crate_copy_enums(programs: &[Program<'_>], copy: &std::collections::HashSet<String>, non_copy: &std::collections::HashSet<String>) -> std::collections::HashSet<String> {
+    fn walk<'p>(items: &'p [Item<'p>], enums: &mut Vec<&'p EnumDecl>, structs: &mut std::collections::HashSet<&'p str>) {
+        for item in items {
+            match item {
+                Item::Enum { decl, .. } => enums.push(decl),
+                Item::Struct { decl, .. } => {
+                    structs.insert(decl.name.as_str());
+                }
+                Item::Mod { items, .. } => walk(items, enums, structs),
+                _ => {}
+            }
+        }
+    }
+    let mut enums = Vec::new();
+    let mut structs = std::collections::HashSet::new();
+    for program in programs {
+        walk(&program.items, &mut enums, &mut structs);
+    }
+    let mut known = copy.clone();
+    let mut found = std::collections::HashSet::new();
+    let mut newly: Vec<String> = Vec::new();
+    loop {
+        let before = found.len();
+        for decl in &enums {
+            if structs.contains(decl.name.as_str()) || non_copy.contains(&decl.name) || !decl.type_params.is_empty() {
+                continue;
+            }
+            let qualifies = |e: &EnumDecl| {
+                e.variants.iter().all(|v| match &v.data {
+                    EnumVariantData::Unit => true,
+                    EnumVariantData::Tuple(types) => types.iter().all(|t| copy_by_registries(t, &known, non_copy)),
+                    EnumVariantData::Struct(fields) => fields.iter().all(|(_, t)| copy_by_registries(t, &known, non_copy)),
+                })
+            };
+            if enums.iter().filter(|e| e.name == decl.name).all(|e| qualifies(e)) && found.insert(decl.name.clone()) {
+                newly.push(decl.name.clone());
+            }
+        }
+        // a pass judges every enum against the Copy set as it stood when the pass began
+        known.extend(newly.drain(..));
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
 impl CodeGenerator<'_> {
     /// Merge user-listed `#[derive]` traits with compiler-inferred ones.
     ///
@@ -57,9 +131,11 @@ impl CodeGenerator<'_> {
             struct_.fields.iter().map(|f| &f.field_type).collect()
         };
 
-        let has_trait_object_field = all_types.iter().any(|t| self.type_contains_trait_object(t));
+        let has_non_auto_debug_clone_field = all_types
+            .iter()
+            .any(|t| self.type_precludes_auto_debug_clone(t));
 
-        let mut traits = if has_trait_object_field {
+        let mut traits = if has_non_auto_debug_clone_field {
             vec![]
         } else {
             vec!["Debug".to_string(), "Clone".to_string()]
@@ -67,7 +143,7 @@ impl CodeGenerator<'_> {
 
         let has_drop = self.types_with_drop.contains(&struct_.name);
         let all_copy = all_types.iter().all(|t| self.is_copy_type_with_registry(t));
-        if !has_trait_object_field && all_copy && !has_drop {
+        if !has_non_auto_debug_clone_field && all_copy && !has_drop {
             traits.push("Copy".to_string());
         }
 
@@ -112,59 +188,203 @@ impl CodeGenerator<'_> {
 
         // Auto-derive Serialize/Deserialize when serde is available (project uses std::json
         // or is compiled as part of a multi-file project with windjammer-runtime).
-        if !has_trait_object_field && (self.serde_available || self.needs_serde_imports) {
+        if !has_non_auto_debug_clone_field
+            && (self.serde_available || self.needs_serde_imports)
+            && all_types.iter().all(|t| self.type_is_serde_derivable(t, 0))
+        {
             traits.push("Serialize".to_string());
             traits.push("Deserialize".to_string());
         }
 
+        self.drop_hand_implemented_traits(&struct_.name, &mut traits);
         traits
     }
 
-    /// Check if a type contains a trait object (dyn Trait) anywhere in its structure.
-    /// Used to prevent auto-deriving Debug/Clone on structs containing Box<dyn Trait>.
-    /// Also checks for ImplTrait because `trait X` in struct fields becomes Box<dyn X>.
-    ///
-    /// User-defined struct names use `trait_object_types` (filled by `collect_trait_object_types`)
-    /// so an outer struct is treated as containing a trait object when a field's type is a struct
-    /// that (transitively) holds `dyn` / `trait X`.
-    pub(super) fn type_contains_trait_object(&self, type_: &Type) -> bool {
-        match type_ {
-            Type::TraitObject(_) | Type::ImplTrait(_) => true,
+    /// False when `ty` (transitively through this crate's structs) names a type imported from another crate:
+    /// that type may not implement `Serialize`, so a derive over it would break the build.
+    fn type_is_serde_derivable(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 8 {
+            return true;
+        }
+        match ty {
             Type::Vec(inner)
             | Type::Option(inner)
             | Type::Reference(inner)
-            | Type::MutableReference(inner) => self.type_contains_trait_object(inner),
-            Type::Parameterized(_, args) => args.iter().any(|a| self.type_contains_trait_object(a)),
-            Type::Result(ok, err) => {
-                self.type_contains_trait_object(ok) || self.type_contains_trait_object(err)
+            | Type::MutableReference(inner) => self.type_is_serde_derivable(inner, depth),
+            Type::Tuple(items) => items.iter().all(|t| self.type_is_serde_derivable(t, depth)),
+            Type::Array(inner, _) => self.type_is_serde_derivable(inner, depth),
+            Type::Parameterized(base, args) => {
+                self.named_type_is_serde_derivable(base, depth)
+                    && args.iter().all(|a| self.type_is_serde_derivable(a, depth))
             }
-            Type::Array(inner, _) => self.type_contains_trait_object(inner),
-            Type::Tuple(types) => types.iter().any(|t| self.type_contains_trait_object(t)),
+            Type::Custom(name) => self.named_type_is_serde_derivable(name, depth),
+            Type::FunctionPointer { .. } | Type::ClosureTrait { .. } | Type::TraitObject(_) | Type::ImplTrait(_) => false,
+            _ => true,
+        }
+    }
+
+    /// ADR-0027: an enum derives `Serialize`/`Deserialize` under the same rule as a struct.
+    pub(super) fn enum_is_serde_derivable(&self, e: &EnumDecl) -> bool {
+        use crate::parser::EnumVariantData;
+        (self.serde_available || self.needs_serde_imports)
+            && e.variants.iter().all(|v| match &v.data {
+                EnumVariantData::Unit => true,
+                EnumVariantData::Tuple(ts) => ts.iter().all(|t| self.type_is_serde_derivable(t, 0)),
+                EnumVariantData::Struct(fs) => fs.iter().all(|(_, t)| self.type_is_serde_derivable(t, 0)),
+            })
+    }
+
+    fn named_type_is_serde_derivable(&self, name: &str, depth: usize) -> bool {
+        let leaf = crate::type_classification::type_name_leaf(name);
+        // A dependency's type implements `Serialize` exactly when its crate derives it: its fields say nothing.
+        if !self.user_declared_struct_names.contains(leaf) {
+            let declared = self.signature_registry.dependency_type_serde(leaf).or_else(|| {
+                self.global_signature_registry.as_ref().and_then(|g| g.dependency_type_serde(leaf))
+            });
+            if let Some(derives) = declared {
+                return derives;
+            }
+        }
+        if let Some(fields) = self.lookup_struct_field_types(leaf) {
+            return fields.values().all(|t| self.type_is_serde_derivable(t, depth + 1));
+        }
+        let prefix = format!("{leaf}::");
+        let variants: Vec<&Vec<Type>> = self.enum_variant_types.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, v)| v).collect();
+        if !variants.is_empty() {
+            return variants.iter().all(|ts| ts.iter().all(|t| self.type_is_serde_derivable(t, depth + 1)));
+        }
+        !self.idiom.foreign_imported_types.contains(leaf)
+    }
+
+    /// A hand-written `impl Trait for T` replaces the auto-derive of `Trait` (a derive plus an impl is E0119).
+    /// A hand-written `Clone` also rules out the derived `Copy`.
+    pub(super) fn drop_hand_implemented_traits(&self, type_name: &str, traits: &mut Vec<String>) {
+        let has = |t: &str| {
+            self.idiom.user_trait_impls
+                .contains(&(type_name.to_string(), t.to_string()))
+        };
+        let clone_by_hand = has("Clone");
+        traits.retain(|t| !has(t) && !(clone_by_hand && t == "Copy"));
+    }
+
+    /// Types that prevent auto-deriving `Debug`/`Clone` on a struct (trait objects, `mpsc::Receiver`, …).
+    ///
+    /// User-defined struct names use `trait_object_types` (filled by `collect_trait_object_types`)
+    /// so an outer struct is treated as containing a trait object when a field's type is a struct
+    /// that (transitively) holds `dyn` / `trait X` or other non-derivable std types.
+    pub(super) fn type_precludes_auto_debug_clone(&self, type_: &Type) -> bool {
+        match type_ {
+            // a closure trait object, and a `fn(A) -> R` field (emitted `Box<dyn Fn(A) -> R>`, stored_callables)
+            Type::TraitObject(_) | Type::ImplTrait(_) | Type::ClosureTrait { .. } | Type::FunctionPointer { .. } => true,
+            Type::Vec(inner)
+            | Type::Option(inner)
+            | Type::Reference(inner)
+            | Type::MutableReference(inner) => self.type_precludes_auto_debug_clone(inner),
+            Type::Parameterized(base, args) => {
+                if crate::type_classification::is_shared_ownership_wrapper(base) {
+                    // `Arc<Mutex<T>>` / `Arc<AtomicI64>` / `Arc<T>` are Clone; only the
+                    // *payload* can block Debug (e.g. nested Receiver). Skip Mutex/RwLock
+                    // and atomic leaves — they are !Clone bare but fine under Arc (P3.594).
+                    args.iter().any(|a| match a {
+                        Type::Parameterized(inner_base, inner_args)
+                            if crate::type_classification::is_std_non_auto_debug_clone_type(
+                                inner_base,
+                            ) && matches!(
+                                crate::type_classification::type_name_leaf(inner_base),
+                                "Mutex" | "RwLock"
+                            ) =>
+                        {
+                            inner_args
+                                .iter()
+                                .any(|t| self.type_precludes_auto_debug_clone(t))
+                        }
+                        Type::Custom(name)
+                            if crate::type_classification::is_atomic_sync_type(name) =>
+                        {
+                            false
+                        }
+                        Type::Parameterized(inner_base, _)
+                            if crate::type_classification::is_atomic_sync_type(inner_base) =>
+                        {
+                            false
+                        }
+                        _ => self.type_precludes_auto_debug_clone(a),
+                    })
+                } else {
+                    crate::type_classification::is_std_non_auto_debug_clone_type(base)
+                        || args.iter().any(|a| self.type_precludes_auto_debug_clone(a))
+                }
+            }
+            Type::Result(ok, err) => {
+                self.type_precludes_auto_debug_clone(ok)
+                    || self.type_precludes_auto_debug_clone(err)
+            }
+            Type::Array(inner, _) => self.type_precludes_auto_debug_clone(inner),
+            Type::Tuple(types) => types
+                .iter()
+                .any(|t| self.type_precludes_auto_debug_clone(t)),
             Type::Custom(name)
                 if name == "String" || crate::type_classification::is_copy_primitive(name) =>
             {
                 false
             }
-            Type::Custom(name) => self.trait_object_types.contains(name),
+            Type::Custom(name) => {
+                crate::type_classification::is_std_non_auto_debug_clone_type(name)
+                    || self.trait_object_types.contains(name)
+                    // a scanned runtime struct without `Clone` (a socket, a connection): deriving over it cannot compile
+                    || self.type_is_runtime_non_clone(type_)
+            }
             _ => false,
         }
     }
 
-    /// Fixpoint pass: record every struct in this program that transitively contains a trait object.
+    /// Backward-compatible alias for call sites that only care about trait objects.
+    pub(super) fn type_contains_trait_object(&self, type_: &Type) -> bool {
+        self.type_precludes_auto_debug_clone(type_)
+    }
+
+    /// Fixpoint pass: record every struct that transitively contains a type that blocks Debug/Clone derive.
     pub(super) fn collect_trait_object_types(&mut self, program: &Program) {
+        self.collect_trait_object_types_all(&[program]);
+    }
+
+    /// The same fixpoint over every file of a crate. A struct holding a type declared in another module is decided
+    /// by that declaration, never by the file at hand, so the result does not depend on file order. The names of
+    /// every type the crate declares are recorded first: a user `Connection` is not the runtime's `Connection`.
+    pub fn collect_trait_object_types_all(&mut self, programs: &[&Program]) {
+        for program in programs {
+            for item in &program.items {
+                match item {
+                    Item::Struct { decl, .. } => {
+                        self.idiom.crate_user_type_names.insert(decl.name.clone());
+                    }
+                    Item::Enum { decl, .. } => {
+                        self.idiom.crate_user_type_names.insert(decl.name.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
         loop {
             let sz = self.trait_object_types.len();
 
-            for item in &program.items {
-                if let Item::Struct { decl: s, .. } = item {
-                    if self.trait_object_types.contains(&s.name) {
-                        continue;
-                    }
-                    if s.fields
-                        .iter()
-                        .any(|f| self.type_contains_trait_object(&f.field_type))
-                    {
-                        self.trait_object_types.insert(s.name.clone());
+            for program in programs {
+                for item in &program.items {
+                    if let Item::Struct { decl: s, .. } = item {
+                        if self.trait_object_types.contains(&s.name) {
+                            continue;
+                        }
+                        let field_types: Vec<&Type> = if let Some(ref tf) = s.tuple_fields {
+                            tf.iter().collect()
+                        } else {
+                            s.fields.iter().map(|f| &f.field_type).collect()
+                        };
+                        if field_types
+                            .iter()
+                            .any(|t| self.type_precludes_auto_debug_clone(t))
+                        {
+                            self.trait_object_types.insert(s.name.clone());
+                        }
                     }
                 }
             }
@@ -175,25 +395,27 @@ impl CodeGenerator<'_> {
         }
     }
 
+    /// A struct or enum some module of this crate (or this file) declares: it is that type, not a runtime one of the same name.
+    pub(super) fn type_is_declared_in_crate(&self, base: &str) -> bool {
+        self.idiom.crate_user_type_names.contains(base) || self.user_declared_struct_names.contains(base)
+    }
+
+    /// (structs of the crate that cannot derive Debug/Clone, every type name the crate declares).
+    pub fn crate_derive_facts_snapshot(&self) -> (std::collections::HashSet<String>, std::collections::HashSet<String>) {
+        (self.trait_object_types.clone(), self.idiom.crate_user_type_names.clone())
+    }
+
+    /// Seed the declaration facts of the other modules of this crate before generating a file: the types that support
+    /// `PartialEq`, and the derive facts (`crate_derive_facts_snapshot`).
+    pub fn set_crate_decl_facts(&mut self, facts: CrateDeclFacts) {
+        self.partial_eq_types.extend(facts.0);
+        self.trait_object_types.extend((facts.1).0);
+        self.idiom.crate_user_type_names.extend((facts.1).1);
+    }
+
     /// TDD FIX: Check if a type is Copy, including user-defined types with @derive(Copy)
     pub(super) fn is_copy_type_with_registry(&self, ty: &Type) -> bool {
-        use crate::parser::Type;
-        match ty {
-            Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => true,
-            Type::String => false,
-            Type::Reference(_) => true,
-            Type::MutableReference(_) => false,
-            Type::RawPointer { .. } => true,
-            Type::Tuple(types) => types.iter().all(|t| self.is_copy_type_with_registry(t)),
-            Type::Custom(name) => {
-                if self.non_copy_types_registry.contains(name.as_str()) {
-                    return false;
-                }
-                let is_primitive = crate::type_classification::is_copy_primitive(name);
-                is_primitive || self.copy_types_registry.contains(name.as_str())
-            }
-            _ => false,
-        }
+        copy_by_registries(ty, &self.copy_types_registry, &self.non_copy_types_registry)
     }
 
     fn all_fields_are_partial_eq(&self, fields: &[crate::parser::StructField]) -> bool {
@@ -242,39 +464,82 @@ impl CodeGenerator<'_> {
     /// registration mirroring `struct_emits_partial_eq` + `is_partial_eq_type`, and interleave
     /// structs with enums so mutually dependent types converge.
     pub(super) fn collect_partial_eq_types(&mut self, program: &Program) {
-        for item in &program.items {
-            if let Item::Enum { decl: e, .. } = item {
-                self.collect_enum_variant_types(e);
+        self.collect_partial_eq_types_all(&[program]);
+    }
+
+    /// The same fixpoint over every file of a crate: a struct whose field is a struct (or enum) declared in another
+    /// module is `PartialEq` when that declaration is (the facts come from the declarations, not the file at hand).
+    pub fn collect_partial_eq_types_all(&mut self, programs: &[&Program]) {
+        // hand-written impls must be known before derives are inferred
+        if let [only] = programs {
+            self.collect_user_trait_impls(only);
+        } else {
+            for program in programs {
+                for item in &program.items {
+                    if let Item::Impl { block, .. } = item {
+                        if let Some(tr) = &block.trait_name {
+                            let short = tr.rsplit("::").next().unwrap_or(tr).to_string();
+                            self.idiom.user_trait_impls.insert((block.type_name.clone(), short));
+                        }
+                    }
+                }
+            }
+        }
+        for program in programs {
+            for item in &program.items {
+                if let Item::Enum { decl: e, .. } = item {
+                    self.collect_enum_variant_types(e);
+                }
             }
         }
 
         loop {
             let sz = self.partial_eq_types.len();
 
-            for item in &program.items {
-                if let Item::Struct { decl: s, .. } = item {
-                    if self.partial_eq_types.contains(&s.name) {
-                        continue;
-                    }
-                    if !self.struct_emits_partial_eq(s) {
-                        continue;
-                    }
-                    if s.fields
-                        .iter()
-                        .all(|f| self.is_partial_eq_type(&f.field_type))
-                    {
-                        self.partial_eq_types.insert(s.name.clone());
+            for program in programs {
+                for item in &program.items {
+                    if let Item::Struct { decl: s, .. } = item {
+                        if self.partial_eq_types.contains(&s.name) {
+                            continue;
+                        }
+                        if !self.struct_emits_partial_eq(s) {
+                            continue;
+                        }
+                        if s.fields
+                            .iter()
+                            .all(|f| self.is_partial_eq_type(&f.field_type))
+                        {
+                            self.partial_eq_types.insert(s.name.clone());
+                        }
                     }
                 }
-            }
 
-            for item in &program.items {
-                if let Item::Enum { decl: e, .. } = item {
-                    if self.partial_eq_types.contains(&e.name) {
-                        continue;
+                for item in &program.items {
+                    if let Item::Enum { decl: e, .. } = item {
+                        if self.partial_eq_types.contains(&e.name) {
+                            continue;
+                        }
+                        if self.all_enum_variants_are_partial_eq(&e.variants) {
+                            self.partial_eq_types.insert(e.name.clone());
+                        }
                     }
-                    if self.all_enum_variants_are_partial_eq(&e.variants) {
-                        self.partial_eq_types.insert(e.name.clone());
+                }
+
+                // `type ChannelId = i32`: an alias is `PartialEq` when its target is.
+                for item in &program.items {
+                    if let Item::TypeAlias {
+                        name,
+                        type_params,
+                        target,
+                        ..
+                    } = item
+                    {
+                        if type_params.is_empty()
+                            && !self.partial_eq_types.contains(name)
+                            && self.is_partial_eq_type(target)
+                        {
+                            self.partial_eq_types.insert(name.clone());
+                        }
                     }
                 }
             }
@@ -283,26 +548,53 @@ impl CodeGenerator<'_> {
                 break;
             }
         }
+
+        // The facts are keyed by bare name. Two modules may each declare a struct of one name; when any of them
+        // does not support `PartialEq`, a parent holding "that name" must not assume it does.
+        for program in programs {
+            for item in &program.items {
+                if let Item::Struct { decl: s, .. } = item {
+                    if self.partial_eq_types.contains(&s.name)
+                        && !(self.struct_emits_partial_eq(s)
+                            && s.fields.iter().all(|f| self.is_partial_eq_type(&f.field_type)))
+                    {
+                        self.partial_eq_types.remove(&s.name);
+                    }
+                }
+            }
+        }
     }
+
+    /// The types of the whole crate that support `PartialEq` (see `collect_partial_eq_types_all`).
+    pub fn partial_eq_types_snapshot(&self) -> std::collections::HashSet<String> {
+        self.partial_eq_types.clone()
+    }
+
 
     /// True if `generate_struct` will emit a `#[derive(...)]` that includes `PartialEq`
     /// (explicit `@derive` / `@auto`, or implicit auto-derive when there is no derive decorator).
     fn struct_emits_partial_eq(&self, s: &StructDecl) -> bool {
+        if self
+            .idiom.user_trait_impls
+            .contains(&(s.name.clone(), "PartialEq".to_string()))
+        {
+            return true;
+        }
         let has_auto_or_derive = s
             .decorators
             .iter()
-            .any(|d| d.name == "auto" || d.name == "derive");
+            .any(|d| d.is(DecoratorKind::Auto) || d.is(DecoratorKind::Derive));
 
         let mut saw_partial_eq = false;
         for d in &s.decorators {
-            if d.name == "derive" {
+            if d.is(DecoratorKind::Derive) {
                 if Self::decorator_identifier_traits(d)
                     .iter()
                     .any(|t| t == "PartialEq")
                 {
                     saw_partial_eq = true;
                 }
-            } else if d.name == "auto" {
+            } else if d.is(DecoratorKind::Auto) {
                 let traits = if d.arguments.is_empty() {
                     self.infer_derivable_traits(s)
                 } else {
@@ -342,7 +634,7 @@ impl CodeGenerator<'_> {
     }
 
     /// Collect field types for each enum variant into the enum_variant_types registry.
-    fn collect_enum_variant_types(&mut self, e: &crate::parser::EnumDecl) {
+    pub(super) fn collect_enum_variant_types(&mut self, e: &crate::parser::EnumDecl) {
         use crate::parser::EnumVariantData;
         for variant in &e.variants {
             let key = format!("{}::{}", e.name, variant.name);
@@ -380,7 +672,6 @@ impl CodeGenerator<'_> {
             .all(|field| self.has_default(&field.field_type))
     }
 
-    #[allow(clippy::only_used_in_recursion)]
     #[allow(clippy::only_used_in_recursion)]
     fn is_partial_eq_type(&self, ty: &Type) -> bool {
         match ty {

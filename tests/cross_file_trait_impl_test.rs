@@ -22,12 +22,12 @@ fn parse_and_generate(source: &str) -> String {
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize_with_locations();
     let parser = Box::leak(Box::new(Parser::new(tokens)));
-    let program = parser.parse().unwrap();
+    let program = Box::leak(Box::new(parser.parse().unwrap()));
     let mut analyzer = Analyzer::new();
     let (analyzed_functions, analyzed_structs, _analyzed_trait_methods) =
-        analyzer.analyze_program(&program).unwrap();
+        analyzer.analyze_program(program).unwrap();
     let mut generator = CodeGenerator::new_for_module(analyzed_structs, CompilationTarget::Rust);
-    generator.generate_program(&program, &analyzed_functions)
+    generator.generate_program(program, &analyzed_functions)
 }
 
 /// Helper to parse and generate Rust code from multiple Windjammer files
@@ -44,12 +44,12 @@ fn parse_and_generate_multi_file(files: &[(&str, &str)]) -> String {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize_with_locations();
         let parser = Box::leak(Box::new(Parser::new(tokens)));
-        let program = parser.parse().unwrap();
+        let program = Box::leak(Box::new(parser.parse().unwrap()));
 
         // Analyze this file's program with the SHARED analyzer
         // This ensures trait definitions from file 1 are available when analyzing impl in file 2
         let (analyzed_functions, registry, analyzed_trait_methods) =
-            analyzer.analyze_program(&program).unwrap();
+            analyzer.analyze_program(program).unwrap();
 
         all_analyzed_functions.extend(analyzed_functions);
         // Merge registries (note: SignatureRegistry doesn't have a merge method, so we'll just use the last one)

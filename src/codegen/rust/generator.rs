@@ -39,17 +39,14 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_cow_import: bool, // For Phase 9 Cow optimization
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
+    pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
-    source_map: crate::source_map::SourceMap,
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
-    current_rust_line: usize, // Current line number in generated Rust code (1-indexed)
     pub(crate) current_wj_file: std::path::PathBuf, // Path to the Windjammer file being compiled
     pub(crate) inferred_bounds: std::collections::HashMap<String, crate::inference::InferredBounds>,
     pub(crate) needs_trait_imports: std::collections::HashSet<String>, // Tracks which traits need imports
     pub(crate) bound_aliases: std::collections::HashMap<String, Vec<String>>, // bound Name = Trait + Trait
-    // PHASE 2 OPTIMIZATION: Track variables that can avoid cloning
-    pub(crate) clone_optimizations: std::collections::HashSet<String>, // Variables that don't need .clone()
     // PHASE 3 OPTIMIZATION: Track struct mapping optimizations
     pub(crate) struct_mapping_hints:
         std::collections::HashMap<String, crate::analyzer::MappingStrategy>, // Struct name -> strategy
@@ -67,15 +64,14 @@ pub struct CodeGenerator<'ast> {
     pub(crate) cow_optimizations: std::collections::HashSet<String>, // Variables that can use Cow
     // AUTO-CLONE: Track where to automatically insert clones
     pub(crate) auto_clone_analysis: Option<crate::auto_clone::AutoCloneAnalysis>,
-    // Global monotonic counter mirroring auto_clone::build_usage_map's counter.
-    // Used for needs_clone() lookups to match indices in clone_sites.
+    // Global monotonic counter mirroring auto_clone::build_usage_map's counter (needs_clone() lookups into clone_sites).
     pub(crate) current_statement_idx: usize,
     pub(crate) auto_clone_counter: usize,
-    // Local index within the current block (0-based enumerate index).
-    // Used by variable_is_only_field_accessed and other block-relative analyses.
+    // `auto_clone_counter` at the end of the last block expression (a match-as-value arm block resumes there).
+    pub(crate) block_expr_end_counter: usize,
+    // Local index within the current block (0-based; variable_is_only_field_accessed and other block-relative analyses).
     pub(crate) current_block_local_idx: usize,
-    // OPTION TAKE/REPLACE: Block-local indices of statements to skip because
-    // they were folded into a preceding `.take()` or `.replace()`.
+    // OPTION TAKE/REPLACE: Block-local indices of statements to skip because they were folded into a preceding `.take()` or `.replace()`.
     pub(crate) skip_block_indices: std::collections::HashSet<usize>,
     // IMPLICIT SELF SUPPORT: Track struct fields for implicit self references
     pub(crate) current_struct_fields: std::collections::HashSet<String>, // Field names in current impl block
@@ -86,10 +82,18 @@ pub struct CodeGenerator<'ast> {
     /// WJ source non-`self` formal types per method, merged across impl blocks for one struct.
     pub(crate) struct_method_ast_formal_param_types:
         std::collections::HashMap<String, std::collections::HashMap<String, Vec<Type>>>,
+    /// WJ source formal types per free function (authoritative before registry convergence).
+    pub(crate) free_function_ast_formal_param_types: std::collections::HashMap<String, Vec<Type>>,
+    /// Parallel to `free_function_ast_formal_param_types`: true when the WJ body assigns
+    /// through that param's fields/indexes (take/restore → emit `&mut`, not owned).
+    pub(crate) free_function_ast_param_field_written: std::collections::HashMap<String, Vec<bool>>,
     /// Structs with ≥1 method that field-reads an owned non-Copy custom formal (lookup facade).
     pub(crate) struct_has_owned_key_field_lookup: std::collections::HashSet<String>,
     /// Structs with ≥1 method that only forwards an owned custom formal to a self sibling.
     pub(crate) struct_has_owned_key_sibling_wrapper: std::collections::HashSet<String>,
+    /// Parallel to method AST formals: field-write flags per non-self param.
+    pub(crate) struct_method_ast_param_field_written:
+        std::collections::HashMap<String, std::collections::HashMap<String, Vec<bool>>>,
     pub(crate) current_impl_instance_methods: std::collections::HashSet<String>, // Methods that take self
     /// Same-impl methods that codegen will emit with owned/`mut self` (consuming receiver).
     pub(crate) current_impl_consuming_self_methods: std::collections::HashSet<String>,
@@ -99,14 +103,14 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_impl_generic_type_params: Vec<String>,
     pub(crate) in_impl_block: bool, // true if currently generating code for an impl block
     // USIZE DETECTION: Track which struct fields have type usize (for auto-casting)
-    pub(crate) usize_struct_fields:
-        std::collections::HashMap<String, std::collections::HashSet<String>>, // Struct name -> usize field names
-    // METHOD RETURN TYPES: Track which methods return usize (for auto-casting in comparisons)
-    // Maps method name -> return type. Used by infer_expression_type for MethodCall.
+    pub(crate) usize_struct_fields: std::collections::HashMap<String, std::collections::HashSet<String>>, // Struct name -> usize field names
+    // METHOD RETURN TYPES: method name -> return type (usize auto-casts; infer_expression_type for MethodCall).
     pub(crate) method_return_types: std::collections::HashMap<String, Type>,
     // FUNCTION CONTEXT: Track current function parameters for compound assignment optimization
     pub(crate) current_function_params: Vec<crate::parser::Parameter<'ast>>,
+    pub(crate) current_field_moved_params: std::collections::HashSet<String>,
     pub(crate) current_function_name: Option<String>,
+    pub(crate) current_function_is_async: bool, // `async fn`: Rust `.await`; elsewhere `t.await` is `t.wait()` (ADR-0004)
     pub(crate) current_function_type_bounds: Vec<(String, Vec<String>)>,
     pub(crate) current_function_return_type: Option<Type>,
     // WINDJAMMER TRAIT INFERENCE: Analyzed trait methods with inferred signatures from ALL impls
@@ -116,18 +120,14 @@ pub struct CodeGenerator<'ast> {
     >,
     // FUNCTION CONTEXT: Track current function body for data flow analysis
     pub(crate) current_function_body: Vec<&'ast Statement<'ast>>, // Body of the current function being generated
-    /// Snapshot of the outer function body at prepare time — nested blocks temporarily
-    /// replace `current_function_body`; pure-forwarding refresh must not run on those.
+    /// Outer function body at prepare time: nested blocks replace `current_function_body`; pure-forwarding refresh skips those.
     pub(crate) full_function_body_snapshot: Vec<&'ast Statement<'ast>>,
-    // Workspace root for source maps
-    workspace_root: Option<std::path::PathBuf>,
-    // BRANCH TYPE CONSISTENCY: Suppress auto string conversion when any branch uses .as_str()
-    // Cell for interior mutability (needed for call-site optimization in immutable context)
+    // BRANCH TYPE CONSISTENCY: no auto string conversion when any branch uses .as_str() (Cell: set from immutable call sites)
     pub(crate) suppress_string_conversion: Cell<bool>,
+    pub(crate) printed_literal_widths: super::solver_widths::PrintedWidths, // the literal printer's own width decisions
     /// When true, string literals emit `"...".to_string()` (owned String contexts: match arms, returns, if values, etc.)
     pub(crate) coerce_string_literals_to_owned: bool,
-    // LOCAL VARIABLE TRACKING: Stack of scopes, each scope contains local variable names
-    // Enables proper variable shadowing of field names
+    // LOCAL VARIABLE TRACKING: Stack of scopes, each scope contains local variable names Enables proper variable shadowing of field names
     pub(crate) local_variable_scopes: Vec<std::collections::HashSet<String>>,
     // EXPRESSION CONTEXT: Track if we're generating code whose value will be used
     // Prevents adding semicolons to final expressions in if-else/match when used as values
@@ -148,9 +148,10 @@ pub struct CodeGenerator<'ast> {
     // MATCH STATEMENT CONTEXT: Track if we're in a match used as a statement (not expression)
     // In statement-context matches, arm blocks should have semicolons on all statements
     pub(crate) in_statement_match: bool,
-    // FOR-LOOP AUTO-BORROW: Track local variables that need `&` in for-loops
-    // because they are used after the loop (pre-computed per function body)
+    // FOR-LOOP AUTO-BORROW: Track local variables that need `&` in for-loops because they are used after the loop (pre-computed per function body)
     pub(crate) for_loop_borrow_needed: std::collections::HashSet<String>,
+    /// `for x in owner.field` when `owner` is used in later statements in the same block (P3.321).
+    pub(crate) for_loop_field_owner_borrow_needed: std::collections::HashSet<String>,
     // BORROWED ITERATOR VARIABLES: Track variables that are iterating over borrowed collections
     // These variables are references, so accessing their fields requires .clone()
     pub(crate) borrowed_iterator_vars: std::collections::HashSet<String>,
@@ -159,8 +160,7 @@ pub struct CodeGenerator<'ast> {
     // When true, emit `get_mut` instead of `get` for the next HashMap method call.
     // Set by statement_generation when a let-binding from .get() has a mutated downstream value.
     pub(crate) upgrade_get_to_get_mut: bool,
-    // OWNED STRING ITERATOR VARIABLES: Track variables from for-loops over Vec<String>
-    // These need to be borrowed when used in String += operations
+    // OWNED STRING ITERATOR VARIABLES: Track variables from for-loops over Vec<String> These need to be borrowed when used in String += operations
     pub(crate) owned_string_iterator_vars: std::collections::HashSet<String>,
     // MATCH ARM BINDINGS: Track variables bound in match arm patterns (EnumVariant bindings)
     // These are OWNED values extracted from enums, NOT references (even with .clone())
@@ -168,6 +168,16 @@ pub struct CodeGenerator<'ast> {
     pub(crate) match_arm_bindings: std::collections::HashSet<String>,
     // USIZE VARIABLES: Track variables assigned from .len() for auto-casting
     pub(crate) usize_variables: std::collections::HashSet<String>,
+    /// Locals emitted as `i32` (`let mut i: i32 = …`) — slice index needs `as usize` (P3.335).
+    pub(crate) codegen_i32_binding_names: std::collections::HashSet<String>,
+    pub(crate) literal_init_wj_int_loop_counters: std::collections::HashSet<String>,
+    pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
+    /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
+    pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Module-level `const` / `static` name → type (for identifier inference in expressions).
+    pub(crate) module_const_types: std::collections::HashMap<String, Type>,
+    // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
+    pub(crate) loop_body_depth: u32,
     // UNUSED LET BINDINGS: Track let bindings whose variable is never used after declaration.
     // Keyed by (line, column) of the let statement's source location.
     // These will be prefixed with `_` in the generated Rust to suppress "unused variable" warnings.
@@ -176,8 +186,7 @@ pub struct CodeGenerator<'ast> {
     pub(crate) inferred_borrowed_params: std::collections::HashSet<String>,
     // INFERRED MUT BORROWED PARAMS: Parameters inferred to be &mut (for avoiding double &mut in passthrough)
     pub(crate) inferred_mut_borrowed_params: std::collections::HashSet<String>,
-    // PHASE 2 STRING OPTIMIZATION: Track string parameters optimized to &str
-    // These need .to_string() when passed to methods expecting owned String
+    // PHASE 2 STRING OPTIMIZATION: Track string parameters optimized to &str These need .to_string() when passed to methods expecting owned String
     pub(crate) str_ref_optimized_params: std::collections::HashSet<String>,
     /// Owned `String` formals that only flow into map/set key lookups (`get(&key)` at call sites).
     pub(crate) collection_key_owned_params: std::collections::HashSet<String>,
@@ -186,23 +195,47 @@ pub struct CodeGenerator<'ast> {
     /// Per-function call-site arg indices that need `&mut` (from emitted `&mut T` formals).
     pub(crate) function_emitted_mut_arg_indices:
         std::collections::HashMap<String, std::collections::HashSet<usize>>,
+    /// Emitted non-self formal strings from preregister (callee borrow passthrough).
+    pub(crate) preregistered_free_function_emitted_params:
+        std::collections::HashMap<String, Vec<String>>,
     /// Arg indices recorded while emitting the current function's `&mut T` formals.
     pub(crate) current_fn_emitted_mut_arg_indices: std::collections::HashSet<usize>,
-    /// Params that keep owned Rust formals but borrow at select call sites (db `put_value`).
+    /// Params that keep owned Rust formals but borrow at select call sites (dogfood `put_value`).
     pub(crate) current_fn_mixed_forwarder_params: std::collections::HashSet<String>,
     /// Params that borrow at self/sibling calls inside if conditions (forward-ref guard).
     pub(crate) current_fn_forward_ref_if_params: std::collections::HashSet<String>,
+    /// Memo + reentrancy guard for borrow-delegation formal decisions.
+    /// Breaks cycles with `param_keeps_owned_engine_key_facade` and avoids stack blowups when
+    /// formal emission re-queries borrow delegation many times per param (dogfood BT executor).
+    pub(crate) borrow_delegation_formal_cache:
+        std::cell::RefCell<std::collections::HashMap<(String, String), bool>>,
+    pub(crate) borrow_delegation_formal_in_progress:
+        std::cell::RefCell<std::collections::HashSet<(String, String)>>,
+    /// Pub builder formals emitted as `impl Into<String>` (windjammer-ui Rust interop).
+    pub(crate) into_string_formal_params: std::collections::HashSet<String>,
     /// True when the current function body is a single `self[.field].method(...)` forward.
     pub(crate) current_func_is_pure_forwarding_delegate: bool,
     // USER-WRITTEN CLOSURE: When true, suppress auto-borrowing transformations (preserve user intent)
     pub(crate) in_user_written_closure: bool,
     // USER CLOSURE PARAMS: Track parameters of current user-written closure
     pub(crate) user_closure_params: std::collections::HashSet<String>,
+    /// Outer captures passed to Owned formals inside `Fn`/`FnMut`/`fn(...)` must `.clone()`
+    /// (P3.580). Cleared for `FnOnce` (spawn) where a single move is valid.
+    pub(crate) closure_multi_invoke_captures: bool,
+    /// Iterator predicate methods (`filter`, `find`, …): typed closure params become `&T` in Rust.
+    pub(crate) closure_predicate_typed_params: bool,
     // ASSIGNMENT TARGET: Flag to suppress auto-clone when generating assignment targets
     pub(crate) generating_assignment_target: bool,
     /// While generating an assignment RHS, use this LHS type for float literal suffixes when
     /// numeric inference returns Unknown (multipass ExprId mismatch, etc.).
     pub(crate) assignment_float_target_type: Option<Type>,
+    /// Parallel to `assignment_float_target_type` for int/usize literal suffixes
+    /// (`let mut i: usize = 0` → `0_usize`, not `0_i64` under an `int` return).
+    pub(crate) assignment_int_target_type: Option<Type>,
+    /// Expected type of the call argument currently being generated (method/fn param type
+    /// after signature specialization). Drives nested tuple slot ownership
+    /// (`Vec<(string,string)>::push((k, ""))` → own empty string).
+    pub(crate) call_arg_expected_type: Option<Type>,
     /// When a let-binding has an explicit type annotation, this provides the target type
     /// for `.collect()` turbofish generation (e.g., `let x: Vec<char> = ...collect()`).
     pub(crate) collect_target_type: Option<Type>,
@@ -211,8 +244,7 @@ pub struct CodeGenerator<'ast> {
     // EXPLICIT CLONE SUPPRESSION: When the source has `.clone()` (MethodCall with method "clone"),
     // suppress auto-clone on the object expression to prevent double .clone().clone()
     pub(crate) in_explicit_clone_call: bool,
-    // FIELD CHAIN OPTIMIZATION: When accessing a Copy sub-field (e.g., .y on Vec2),
-    // suppress borrowed-iterator cloning on the intermediate object.
+    // FIELD CHAIN OPTIMIZATION: When accessing a Copy sub-field (e.g., .y on Vec2), suppress borrowed-iterator cloning on the intermediate object.
     // e.g., enemy.velocity.y → no need to clone velocity just to read .y
     pub(crate) suppress_borrowed_clone: bool,
     // TDD FIX: When true, suppress .clone() for borrowed iterator field access in call arguments
@@ -222,6 +254,8 @@ pub struct CodeGenerator<'ast> {
     // auto-clone since Rust allows field access on &T returned by Vec indexing.
     // e.g., players[i].score → no clone needed, just accesses the field through the ref.
     pub(crate) in_field_access_object: bool,
+    /// While generating an array/Vec index expression — Rust infers literal `usize`.
+    pub(crate) in_index_context: bool,
     // BORROW CONTEXT: When generating the operand of & or &mut, suppress Vec index
     // auto-clone since we want a reference to the original, not a reference to a clone.
     // e.g., &self.items[i] → reference to element, NOT &self.items[i].clone()
@@ -229,8 +263,7 @@ pub struct CodeGenerator<'ast> {
     /// True while generating an `if`/`while` condition expression (not branch bodies).
     pub(crate) in_if_condition: bool,
     // STRING COMPARISON CONTEXT: Track when generating operands of string comparisons
-    // Used to skip explicit * deref of &String (which becomes &str, breaking comparisons)
-    // e.g., *id == flag_id → id == flag_id (both &String)
+    // Used to skip explicit * deref of &String (which becomes &str, breaking comparisons) e.g., *id == flag_id → id == flag_id (both &String)
     pub(crate) in_string_comparison: bool,
     // RECURSION GUARD: Track traits currently being generated to prevent infinite recursion
     pub(crate) generating_traits: std::collections::HashSet<String>,
@@ -241,15 +274,24 @@ pub struct CodeGenerator<'ast> {
     // and match-bound patterns (Some(x) from Option<Foo> → x: Foo).
     // Enables qualified method signature lookup for local variables (e.g., x.method() → Foo::method)
     pub(crate) local_var_types: std::collections::HashMap<String, Type>,
+    /// Let-bound closures with annotated parameters: the formals a call `f("x")` converts its arguments to.
+    pub(crate) local_closure_sigs: crate::codegen::rust::closure_signatures::ClosureSignatures,
+    /// Locals bound with explicit `let ri = &i` / `&mut i` (not for-loop `&map`
+    /// pattern bindings). Used so `identifier_already_ref` can deref true ref
+    /// lets into owned Copy/usize without `*pos` on iterator Copy keys.
+    pub(crate) explicit_ref_let_bindings: std::collections::HashSet<String>,
     // STRUCT FIELD TYPE TRACKING: Map struct names to their field types
     // Enables type inference for field accesses (e.g., self.transforms → ComponentArray<T>)
     pub(crate) struct_field_types:
         std::collections::HashMap<String, std::collections::HashMap<String, Type>>,
-    // TUPLE STRUCT NAMES: Track names of tuple structs (struct Point(i32, i32))
-    // Enables ownership conversion in constructor calls (Point(x, y) needs owned args)
+    /// WJ `struct` names declared in this compilation unit. Shadows stdlib types
+    /// of the same name (`use std::url` + local `struct Url`) so literals stay local.
+    pub(crate) user_declared_struct_names: std::collections::HashSet<String>,
+    /// User structs declared with type parameters (`struct Stack<T>`): a literal alone does not fix their type.
+    pub(crate) generic_user_struct_names: std::collections::HashSet<String>,
+    // TUPLE STRUCT NAMES (struct Point(i32, i32)): ownership conversion in constructor calls needs owned args
     pub(crate) tuple_struct_names: std::collections::HashSet<String>,
-    // USER-DEFINED COPY TYPES: Registry of structs/enums with @derive(Copy)
-    // Enables is_copy_type to recognize types like VoxelType as Copy, preventing unnecessary .clone()
+    // USER-DEFINED COPY TYPES (@derive(Copy)): lets is_copy_type recognize them, preventing unnecessary .clone()
     pub(crate) copy_types_registry: std::collections::HashSet<String>,
     /// Types explicitly annotated with `@derive(Copy)` by the user.
     /// Distinguished from auto-derived Copy types to preserve `&mut` semantics
@@ -259,10 +301,12 @@ pub struct CodeGenerator<'ast> {
     pub(crate) non_copy_types_registry: std::collections::HashSet<String>,
     // Types that implement Drop - cannot derive Copy (Rust E0184)
     pub(crate) types_with_drop: std::collections::HashSet<String>,
+    pub(crate) idiom: super::program_facts::IdiomScratch, // std-idiom / closure / derive facts
     // STRUCT LITERAL CONTEXT: When generating values for struct literal fields,
-    // array literals should use fixed-size [...] syntax instead of vec![...],
-    // since struct fields have explicit type annotations (e.g., [f32; 3]).
+    // array literals should use fixed-size [...] syntax instead of vec![...], since struct fields have explicit type annotations (e.g., [f32; 3]).
     pub(crate) in_struct_literal_field: bool,
+    /// ADR-0014: the array literal being generated is a growable list (`let x = [..]`).
+    pub(crate) array_literal_as_list: bool,
     pub(crate) in_owned_value_context: bool,
     pub(crate) in_unsafe_block: bool,
     // STRUCT LITERAL CONTEXT: Track which struct we're currently constructing
@@ -286,9 +330,11 @@ pub struct CodeGenerator<'ast> {
     // Enables correct parameter type checking for stdlib methods without hard-coding method names
     pub(crate) stdlib_method_signatures:
         std::collections::HashMap<String, std::collections::HashMap<String, MethodSignature>>,
-    // ENUM VARIANT TYPE TRACKING: Map "EnumName::VariantName" to field types
-    // Enables string literal to String coercion in enum variant constructors
-    pub(crate) enum_variant_types: std::collections::HashMap<String, Vec<Type>>,
+    // ENUM VARIANT TYPE TRACKING: Map "EnumName::VariantName" to field types Enables string literal to String coercion in enum variant constructors
+    pub(crate) enum_variant_types: crate::codegen::rust::enum_variant_table::EnumVariantTable,
+    /// Stdlib type name → fully-qualified Rust path (`HttpMethod` → `windjammer_runtime::http::HttpMethod`).
+    /// Used when string→unit-enum coercion must emit without a sibling `use`.
+    pub(crate) stdlib_type_rust_paths: std::collections::HashMap<String, String>,
     /// Struct-like enum variants: same key as `enum_variant_types`, preserves field names for
     /// `infer_match_bound_types` when matching on `&vec[i]` (Rust binds `&T` per field).
     pub(crate) enum_variant_struct_fields: std::collections::HashMap<String, Vec<(String, Type)>>,
@@ -298,21 +344,30 @@ pub struct CodeGenerator<'ast> {
     pub(crate) global_signature_registry: Option<std::sync::Arc<SignatureRegistry>>,
     /// Library `.wj` root (multipass) for resolving submodule paths in auto-imports.
     pub(crate) library_source_root: Option<std::path::PathBuf>,
+    /// Root directory of the generated module tree (the build's output directory), named by the driver.
+    pub(crate) output_root: Option<std::path::PathBuf>,
+    /// Root of the source module tree the generated tree mirrors, named by the driver.
+    pub(crate) module_source_root: Option<std::path::PathBuf>,
     /// Maps locally defined type names to Rust module paths (multiple entries when names collide).
     pub(crate) type_defining_modules: std::collections::HashMap<String, Vec<Vec<String>>>,
     /// `(parent_module, symbol)` → child module segment defining that symbol (multipass FFI layout).
     pub(crate) extern_submodule_qualifiers: std::collections::HashMap<(String, String), String>,
-    /// Import aliases: maps alias name → original path.
-    /// e.g., `use std::collections::HashMap as Map` → { "Map": "std::collections::HashMap" }
-    /// Prevents stdlib type mappings from overriding user-defined aliases.
+    /// Import alias names (`use std::collections::HashMap as Map` → "Map"): stdlib type mappings never override them.
     pub(crate) import_aliases: std::collections::HashSet<String>,
-    /// Module alias map: alias → last segment of the original module path.
-    /// e.g., `use crate::ffi::gpu_safe as gpu` → { "gpu": "gpu_safe" }
-    /// Used to resolve qualified calls through aliases for signature lookup.
+    /// Module alias → last segment of the original path (`use crate::ffi::gpu_safe as gpu` → { "gpu": "gpu_safe" }),
+    /// to resolve qualified calls through aliases for signature lookup.
     pub(crate) module_alias_map: std::collections::HashMap<String, String>,
+    /// Function import alias → fully qualified path (`use dep::fn as alias`).
+    pub(crate) import_fn_alias_map: std::collections::HashMap<String, String>,
+    /// Names `use` brings in as constants (`use std::f32::consts::PI`): a receiver of this name is a value, not a type.
+    pub(crate) imported_const_names: std::collections::HashSet<String>,
+    pub(crate) imported_fn_names: std::collections::HashMap<String, String>, // `use crate::ops::double`: bare name -> the path it names
     /// Names imported via `use std::strings` (etc.) that map to windjammer_runtime modules.
     /// Used to emit `module::fn` instead of `module.fn` for free functions.
     pub(crate) runtime_std_module_imports: std::collections::HashSet<String>,
+    /// First segment of non-`std`/`crate`/`super`/`self` `use` paths (`tokio`, `axum`, `serde`).
+    /// MethodCall on these identifiers uses `::`, not a hardcoded crate-name list.
+    pub(crate) imported_path_roots: std::collections::HashSet<String>,
     /// Simple names of all extern (FFI) functions across all modules.
     /// Used by codegen to wrap calls in `unsafe {}` even when signature lookup fails.
     pub(crate) extern_function_names: std::collections::HashSet<String>,
@@ -323,6 +378,10 @@ pub struct CodeGenerator<'ast> {
     /// Used by generate_use to add `self::` prefix for `pub use` re-exports
     /// of items from inline sibling modules (Rust requires `self::` for these).
     pub(crate) inline_module_names: std::collections::HashSet<String>,
+    /// Inline modules containing the function being generated (its `AnalyzedFunction::module_path`, C3).
+    pub(crate) current_module_path: Vec<String>,
+    /// Callee expression address -> resolver definition path (`same_crate_callee.rs`, C3).
+    pub(crate) call_targets: std::collections::HashMap<usize, String>,
     /// Methods whose self receiver was upgraded from Borrowed to MutBorrowed
     /// during codegen (body-modification analysis). Used to update registry
     /// before writing metadata so cross-file builds see correct ownership.
@@ -331,66 +390,23 @@ pub struct CodeGenerator<'ast> {
     /// IR cutover configuration: which categories read from IR SafetyType instead of AnalyzedFunction.
     /// When all flags are true, the IR pipeline is the sole source of truth.
     pub(crate) ir_cutover: IrCutoverConfig,
+    /// Explicit compiler configuration (production defaults unless the driver injects one).
+    pub(crate) config: crate::compiler_config::CompilerConfig,
     /// Per-function IR data, populated when the IR pipeline runs alongside legacy codegen.
     /// When set and a cutover flag is enabled, the corresponding codegen reads from here.
     pub(crate) current_ir_function: Option<crate::ir::IrFunction>,
+    /// C6 clone facts for the function being emitted (`move_at_last_use.rs`).
+    pub(crate) clone_facts: super::move_at_last_use::CloneFacts,
     /// Full IR module (all functions), set when cutover is active. Functions are looked up
     /// by name when codegen begins processing each AnalyzedFunction.
     pub(crate) ir_module_functions: Vec<crate::ir::IrFunction>,
+    /// Full IR module retained for solver binding lookup at call sites (`resolve_call_arg_actual_type`).
+    pub(crate) ir_module: Option<crate::ir::pipeline::IrModule>,
+    /// Hard errors for boundary calls with no registry signature (fail closed — no guesses).
+    pub(crate) boundary_signature_errors: std::cell::RefCell<Vec<String>>,
 }
 
-/// Configuration for incremental IR cutover.
-/// Each flag controls whether a specific category of codegen decisions reads from
-/// the IR `SafetyType` (true) or the legacy `AnalyzedFunction` fields (false).
-#[derive(Debug, Clone, Default)]
-pub struct IrCutoverConfig {
-    /// Read parameter ownership from `IrFunction.param_types[name].ownership`
-    pub ownership: bool,
-    /// Read clone requirements from `IrFunction.optimizations.clone_annotations`
-    pub clones: bool,
-    /// Read parameter types from `IrFunction.param_types[name].base`
-    pub param_types: bool,
-    /// Read str_ref optimization from `IrFunction.str_ref_params`
-    pub str_ref: bool,
-    /// Use IR SafetyType for call-site argument coercions (via `ir::coercion`)
-    pub call_sites: bool,
-    /// Read local variable types from solver-resolved IR
-    pub locals: bool,
-}
-
-impl IrCutoverConfig {
-    pub fn all_enabled(&self) -> bool {
-        self.ownership
-            && self.clones
-            && self.param_types
-            && self.str_ref
-            && self.call_sites
-            && self.locals
-    }
-
-    pub fn all_disabled(&self) -> bool {
-        !self.ownership
-            && !self.clones
-            && !self.param_types
-            && !self.str_ref
-            && !self.call_sites
-            && !self.locals
-    }
-
-    /// Load configuration. Ownership/clones/param_types/str_ref/call_sites/locals default to true.
-    /// call_sites/locals default to true with `WJ_IR_CUTOVER_DISABLE_CALL_SITES=1` to opt out.
-    /// Set `WJ_IR_CUTOVER_DISABLE_<FLAG>=1` to disable individual flags.
-    pub fn from_env() -> Self {
-        Self {
-            ownership: !std::env::var("WJ_IR_CUTOVER_DISABLE_OWNERSHIP").is_ok_and(|v| v == "1"),
-            clones: !std::env::var("WJ_IR_CUTOVER_DISABLE_CLONES").is_ok_and(|v| v == "1"),
-            param_types: !std::env::var("WJ_IR_CUTOVER_DISABLE_PARAM_TYPES").is_ok_and(|v| v == "1"),
-            str_ref: !std::env::var("WJ_IR_CUTOVER_DISABLE_STR_REF").is_ok_and(|v| v == "1"),
-            call_sites: !std::env::var("WJ_IR_CUTOVER_DISABLE_CALL_SITES").is_ok_and(|v| v == "1"),
-            locals: !std::env::var("WJ_IR_CUTOVER_DISABLE_LOCALS").is_ok_and(|v| v == "1"),
-        }
-    }
-}
+pub use crate::codegen::rust::ir_cutover_config::IrCutoverConfig;
 
 // RECURSION GUARD MACRO: Check depth before entering recursive functions
 const MAX_RECURSION_DEPTH: usize = 500; // Conservative limit to prevent stack overflow
@@ -439,15 +455,49 @@ impl<'ast> CodeGenerator<'ast> {
         false
     }
 
-    /// Single-file inline `mod gpu { … }` callees (`gpu::load_shader`) — registry cannot
-    /// prove module origin, so string literal coercion stays conservative (no `.to_string()`).
-    pub(in crate::codegen::rust) fn inline_module_qualified_call(&self, func_name: &str) -> bool {
-        func_name
-            .split("::")
-            .next()
-            .is_some_and(|module| self.inline_module_names.contains(module))
+    /// Path-dep import alias (`use dep::fn as alias` → bare `alias` at call sites).
+    pub(in crate::codegen::rust) fn is_import_alias_cross_crate_call(
+        &self,
+        callee_name: &str,
+    ) -> bool {
+        !callee_name.contains("::") && self.import_fn_alias_map.contains_key(callee_name)
     }
 
+    /// Bare `error` after `use std::log` → `log_mod::error` when that import uniquely provides it.
+    ///
+    /// A same-crate user free-fn with the exact bare name (`join` vs `strings::join`)
+    /// shadows the imported runtime module — do not rewrite the lookup key.
+    pub(in crate::codegen::rust) fn imported_runtime_qualified_callee(
+        &self,
+        func_name: &str,
+    ) -> Option<String> {
+        use crate::analyzer::stdlib_method_traits::unique_imported_runtime_callee_key;
+        if let Some(local) = self.signature_registry.get_signature(func_name) {
+            if !crate::codegen::rust::signature_promotion::signature_is_wj_std_stub_or_runtime_qualified(
+                local,
+            ) && !local.name.contains("::")
+            {
+                return None;
+            }
+        }
+        let imports = &self.runtime_std_module_imports;
+        unique_imported_runtime_callee_key(func_name, imports, &self.signature_registry)
+            .or_else(|| {
+                self.global_signature_registry
+                    .as_ref()
+                    .and_then(|g| unique_imported_runtime_callee_key(func_name, imports, g))
+            })
+            .or_else(|| {
+                unique_imported_runtime_callee_key(
+                    func_name,
+                    imports,
+                    crate::analyzer::SignatureRegistry::stdlib(),
+                )
+            })
+    }
+
+    /// Identifier should use `::` for associated/static calls (`tokio::spawn`, `Vec::new`).
+    /// Import- and declaration-driven — not a crate/method name list.
     pub fn new(registry: SignatureRegistry, target: CompilationTarget) -> Self {
         let extern_fn_names = registry.collect_all_extern_names();
         CodeGenerator {
@@ -466,16 +516,14 @@ impl<'ast> CodeGenerator<'ast> {
             needs_cow_import: false,
             needs_hashmap_import: false,
             needs_hashset_import: false,
+            uses_enumerable: false,
             target,
             is_module: false,
-            source_map: crate::source_map::SourceMap::new(),
             current_output_file: std::path::PathBuf::new(),
-            current_rust_line: 1,
             current_wj_file: std::path::PathBuf::new(),
             inferred_bounds: std::collections::HashMap::new(),
             needs_trait_imports: std::collections::HashSet::new(),
             bound_aliases: std::collections::HashMap::new(),
-            clone_optimizations: std::collections::HashSet::new(),
             struct_mapping_hints: std::collections::HashMap::new(),
             string_capacity_hints: std::collections::HashMap::new(),
             assignment_optimizations: std::collections::HashMap::new(),
@@ -485,6 +533,7 @@ impl<'ast> CodeGenerator<'ast> {
             auto_clone_analysis: None,
             current_statement_idx: 0,
             auto_clone_counter: 0,
+            block_expr_end_counter: 0,
             current_block_local_idx: 0,
             skip_block_indices: std::collections::HashSet::new(),
             current_struct_fields: std::collections::HashSet::new(),
@@ -492,8 +541,11 @@ impl<'ast> CodeGenerator<'ast> {
             current_impl_methods: std::collections::HashSet::new(),
             preregistered_impl_sibling_types: std::collections::HashSet::new(),
             struct_method_ast_formal_param_types: std::collections::HashMap::new(),
+            free_function_ast_formal_param_types: std::collections::HashMap::new(),
+            free_function_ast_param_field_written: std::collections::HashMap::new(),
             struct_has_owned_key_field_lookup: std::collections::HashSet::new(),
             struct_has_owned_key_sibling_wrapper: std::collections::HashSet::new(),
+            struct_method_ast_param_field_written: std::collections::HashMap::new(),
             current_impl_instance_methods: std::collections::HashSet::new(),
             current_impl_consuming_self_methods: std::collections::HashSet::new(),
             trivial_copy_field_accessors: std::collections::HashSet::new(),
@@ -502,21 +554,30 @@ impl<'ast> CodeGenerator<'ast> {
             usize_struct_fields: std::collections::HashMap::new(),
             method_return_types: std::collections::HashMap::new(),
             current_function_params: Vec::new(),
+            current_field_moved_params: std::collections::HashSet::new(),
             current_function_name: None,
+            current_function_is_async: false,
             current_function_type_bounds: Vec::new(),
             current_function_return_type: None,
             current_function_body: Vec::new(),
             full_function_body_snapshot: Vec::new(),
-            workspace_root: None,
             suppress_string_conversion: Cell::new(false),
+            printed_literal_widths: Default::default(),
             coerce_string_literals_to_owned: false,
             for_loop_borrow_needed: std::collections::HashSet::new(),
+            for_loop_field_owner_borrow_needed: std::collections::HashSet::new(),
             borrowed_iterator_vars: std::collections::HashSet::new(),
             mut_borrowed_iterator_vars: std::collections::HashSet::new(),
             upgrade_get_to_get_mut: false,
             match_arm_bindings: std::collections::HashSet::new(),
             owned_string_iterator_vars: std::collections::HashSet::new(),
             usize_variables: std::collections::HashSet::new(),
+            codegen_i32_binding_names: std::collections::HashSet::new(),
+            literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
+            explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
+            module_string_consts: std::collections::HashSet::new(),
+            module_const_types: std::collections::HashMap::new(),
+            loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
             inferred_borrowed_params: std::collections::HashSet::new(),
             inferred_mut_borrowed_params: std::collections::HashSet::new(),
@@ -524,19 +585,32 @@ impl<'ast> CodeGenerator<'ast> {
             collection_key_owned_params: std::collections::HashSet::new(),
             emitted_rust_ref_formals: std::collections::HashSet::new(),
             function_emitted_mut_arg_indices: std::collections::HashMap::new(),
+            preregistered_free_function_emitted_params: std::collections::HashMap::new(),
             current_fn_emitted_mut_arg_indices: std::collections::HashSet::new(),
             current_fn_mixed_forwarder_params: std::collections::HashSet::new(),
             current_fn_forward_ref_if_params: std::collections::HashSet::new(),
+            borrow_delegation_formal_cache: std::cell::RefCell::new(
+                std::collections::HashMap::new(),
+            ),
+            borrow_delegation_formal_in_progress: std::cell::RefCell::new(
+                std::collections::HashSet::new(),
+            ),
+            into_string_formal_params: std::collections::HashSet::new(),
             current_func_is_pure_forwarding_delegate: false,
             in_user_written_closure: false,
             user_closure_params: std::collections::HashSet::new(),
+            closure_multi_invoke_captures: false,
+            closure_predicate_typed_params: false,
             generating_assignment_target: false,
             assignment_float_target_type: None,
+            assignment_int_target_type: None,
+            call_arg_expected_type: None,
             collect_target_type: None,
             in_void_block: false,
             in_explicit_clone_call: false,
             suppress_borrowed_clone: false,
             in_field_access_object: false,
+            in_index_context: false,
             in_call_argument_generation: false,
             in_borrow_context: false,
             in_if_condition: false,
@@ -554,13 +628,19 @@ impl<'ast> CodeGenerator<'ast> {
             generating_traits: std::collections::HashSet::new(),
             recursion_depth: 0,
             local_var_types: std::collections::HashMap::new(),
+            local_closure_sigs: Default::default(),
+            explicit_ref_let_bindings: std::collections::HashSet::new(),
             struct_field_types: std::collections::HashMap::new(),
+            user_declared_struct_names: std::collections::HashSet::new(),
+            generic_user_struct_names: std::collections::HashSet::new(),
             tuple_struct_names: std::collections::HashSet::new(),
             copy_types_registry: std::collections::HashSet::new(),
             explicit_copy_types_registry: std::collections::HashSet::new(),
             non_copy_types_registry: std::collections::HashSet::new(),
             types_with_drop: std::collections::HashSet::new(),
+            idiom: Default::default(),
             in_struct_literal_field: false,
+            array_literal_as_list: false,
             in_owned_value_context: false,
             in_unsafe_block: false,
             current_struct_literal_name: None,
@@ -570,22 +650,35 @@ impl<'ast> CodeGenerator<'ast> {
             method_signatures_by_type: std::collections::HashMap::new(),
             stdlib_method_signatures:
                 crate::codegen::rust::stdlib_method_signatures::init_stdlib_method_signatures(),
-            enum_variant_types: std::collections::HashMap::new(),
+            enum_variant_types: Default::default(),
+            stdlib_type_rust_paths: std::collections::HashMap::new(),
             enum_variant_struct_fields: std::collections::HashMap::new(),
             library_source_root: None,
+            output_root: None,
+            module_source_root: None,
             global_signature_registry: None,
             type_defining_modules: std::collections::HashMap::new(),
             extern_submodule_qualifiers: std::collections::HashMap::new(),
             import_aliases: std::collections::HashSet::new(),
             module_alias_map: std::collections::HashMap::new(),
+            import_fn_alias_map: std::collections::HashMap::new(),
+            imported_const_names: Default::default(),
+            imported_fn_names: Default::default(),
             runtime_std_module_imports: std::collections::HashSet::new(),
+            imported_path_roots: std::collections::HashSet::new(),
             extern_function_names: extern_fn_names,
             ffi_module_aliases: std::collections::HashSet::new(),
             inline_module_names: std::collections::HashSet::new(),
+            current_module_path: Vec::new(),
+            call_targets: std::collections::HashMap::new(),
             self_receiver_upgrades: std::collections::HashMap::new(),
-            ir_cutover: IrCutoverConfig::from_env(),
+            ir_cutover: IrCutoverConfig::production(),
+            config: crate::compiler_config::CompilerConfig::default(),
             current_ir_function: None,
+            clone_facts: Default::default(),
             ir_module_functions: Vec::new(),
+            ir_module: None,
+            boundary_signature_errors: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -599,10 +692,8 @@ impl<'ast> CodeGenerator<'ast> {
             std::collections::HashMap<String, crate::parser::Type>,
         >,
     ) {
-        // Track simple names → all qualified sources for disambiguation.
-        // When two structs share a simple name (e.g., rpg::item::ItemStack vs
-        // inventory::item_stack::ItemStack), we only store field types under the
-        // simple name when ALL sources agree on a given field's type.
+        // Track simple names → all qualified sources for disambiguation. When two structs share a simple name (e.g., rpg::item::ItemStack vs
+        // inventory::item_stack::ItemStack), we only store field types under the simple name when ALL sources agree on a given field's type.
         let mut simple_name_fields: std::collections::HashMap<
             String,
             std::collections::HashMap<String, Vec<crate::parser::Type>>,
@@ -629,8 +720,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // For simple name entries, only store fields where ALL sources agree on the type.
-        // This prevents e.g. ItemStack.quantity being incorrectly resolved as u32 when
-        // one definition has i32 and another has u32.
+        // This prevents e.g. ItemStack.quantity being incorrectly resolved as u32 when one definition has i32 and another has u32.
         for (base_name, field_sources) in simple_name_fields {
             let mut safe_fields = std::collections::HashMap::new();
             for (field_name, types) in field_sources {
@@ -666,18 +756,6 @@ impl<'ast> CodeGenerator<'ast> {
         self.explicit_copy_types_registry = registry;
     }
 
-    pub fn is_explicitly_copy_type(&self, ty: &crate::parser::ast::types::Type) -> bool {
-        if let crate::parser::ast::types::Type::Custom(name) = ty {
-            self.explicit_copy_types_registry.contains(name.as_str())
-                || name
-                    .split("::")
-                    .last()
-                    .is_some_and(|b| self.explicit_copy_types_registry.contains(b))
-        } else {
-            false
-        }
-    }
-
     pub fn set_non_copy_types_registry(&mut self, registry: std::collections::HashSet<String>) {
         self.non_copy_types_registry = registry;
     }
@@ -688,6 +766,11 @@ impl<'ast> CodeGenerator<'ast> {
         variant_types: std::collections::HashMap<String, Vec<crate::parser::Type>>,
     ) {
         self.enum_variant_types.extend(variant_types);
+    }
+
+    /// Register stdlib type → Rust path mappings for FQ enum/struct references.
+    pub fn set_stdlib_type_rust_paths(&mut self, paths: std::collections::HashMap<String, String>) {
+        self.stdlib_type_rust_paths.extend(paths);
     }
 
     /// Look up a method signature by receiver type and method name
@@ -729,17 +812,6 @@ impl<'ast> CodeGenerator<'ast> {
         None
     }
 
-    /// Map `Self::method` qualifiers to the enclosing impl struct for signature lookup.
-    pub(crate) fn signature_lookup_receiver_type(&self, qualifier: &str) -> String {
-        if qualifier == "Self" {
-            self.current_struct_name
-                .clone()
-                .unwrap_or_else(|| qualifier.to_string())
-        } else {
-            qualifier.to_string()
-        }
-    }
-
     /// Method signature for call-site lowering: local registry, then cross-module global.
     pub(crate) fn resolve_method_function_signature(
         &self,
@@ -747,9 +819,77 @@ impl<'ast> CodeGenerator<'ast> {
         method: &str,
         arg_count: usize,
     ) -> Option<crate::analyzer::FunctionSignature> {
+        // A module-path receiver (`let r = store::Repo { .. }`) is its leaf type: methods register as `Repo::m`.
+        let leaf = receiver_type.rsplit_once("::").map(|(_, l)| l);
+        self.method_sig_exact(receiver_type, method, arg_count).or_else(|| self.method_sig_exact(leaf?, method, arg_count))
+    }
+
+    fn method_sig_exact(&self, receiver_type: &str, method: &str, arg_count: usize) -> Option<crate::analyzer::FunctionSignature> {
         let qualified = format!("{receiver_type}::{method}");
         let finalize =
             crate::codegen::rust::call_signature_resolution::finalize_call_site_signature;
+
+        // leaf-name collision keys (`AudioChannel::new`) are last-writer-wins across
+        // sibling modules. Prefer caller-module affinity before trusting the bare exact key.
+        if let Some(affinity_sig) =
+            self.lookup_method_signature_on_receiver_type(receiver_type, method, arg_count)
+        {
+            let mut resolved = finalize(affinity_sig);
+            if let Some(recv_ty) = crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
+                Some(receiver_type),
+                None,
+            ) {
+                crate::codegen::rust::stdlib_signature_specialization::specialize_signature_for_receiver(
+                    &mut resolved,
+                    &recv_ty,
+                );
+            }
+            // Refresh shared-ref metadata from the affinity key's module-qualified global
+            // entry when present — never from the poisoned bare leaf key alone.
+            if let Some(global) = self.global_signature_registry.as_ref() {
+                if let Some(resolved_mod) = crate::codegen::rust::call_signature_resolution::resolve_method_for_call_site_in_module(
+                    &self.signature_registry,
+                    Some(global),
+                    receiver_type,
+                    method,
+                    arg_count,
+                    self.current_caller_module_path().as_deref(),
+                ) {
+                    if resolved_mod.sig.emitted_rust_ref_params
+                        .as_ref()
+                        .is_some_and(|flags| flags.iter().any(|&f| f))
+                    {
+                        crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
+                            &mut resolved,
+                            &resolved_mod.sig,
+                        );
+                    }
+                }
+            }
+            // Stdlib map/set key methods borrow (`HashMap::get(&K)`). A project
+            // skeleton from `std/collections.wj` (`key: K` owned) must not replace that contract — P3.647 would then clone the key into `&Q`.
+            if crate::type_classification::is_map_type_name(receiver_type)
+                || crate::type_classification::is_set_type_name(receiver_type)
+            {
+                if let Some(std_sig) =
+                    crate::analyzer::SignatureRegistry::stdlib().get_signature(&qualified)
+                {
+                    let user_idx = usize::from(std_sig.has_self_receiver);
+                    let std_borrowed = std_sig
+                        .param_ownership
+                        .get(user_idx)
+                        .is_some_and(|o| matches!(o, crate::analyzer::OwnershipMode::Borrowed));
+                    let resolved_owned = resolved
+                        .param_ownership
+                        .get(resolved.arg_param_index(0))
+                        .is_some_and(|o| matches!(o, crate::analyzer::OwnershipMode::Owned));
+                    if std_borrowed && resolved_owned {
+                        return Some(finalize(std_sig.clone()));
+                    }
+                }
+            }
+            return Some(resolved);
+        }
 
         let local = self.signature_registry.get_signature(&qualified);
         let global_only = self
@@ -787,7 +927,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 (Some(l), Some(g))
                     if crate::codegen::rust::signature_promotion::converged_has_reference_params_over_bare(
-                        &l, &g,
+                        l, g,
                     ) =>
                 {
                     Some(finalize(g.clone()))
@@ -828,17 +968,12 @@ impl<'ast> CodeGenerator<'ast> {
             self.find_method_on_receiver_with_global(receiver_type, method, arg_count)
         {
             Some(finalize(sig.clone()))
-        } else if let Some(ms) = self.lookup_method_signature(receiver_type, method) {
-            Some(finalize(ms.to_function_signature()))
-        } else {
-            None
-        }?;
+        } else { self.lookup_method_signature(receiver_type, method).map(|ms| finalize(ms.to_function_signature())) }?;
 
         if let Some(recv_ty) =
-            crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name_and_hint(
+            crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
                 Some(receiver_type),
                 None,
-                self.current_function_return_type.as_ref(),
             )
         {
             crate::codegen::rust::stdlib_signature_specialization::specialize_signature_for_receiver(
@@ -847,14 +982,15 @@ impl<'ast> CodeGenerator<'ast> {
             );
         }
         // Importer stubs often lack `emitted_rust_ref_params` while the defining module
-        // published `[true]` for `&Vec` / `&str` formals (DB-049 `from_bytes`).
+        // published `[true]` for `&Vec` / `&str` formals (regression-049 `from_bytes`).
         if let Some(g) = global_only {
             if g.emitted_rust_ref_params
                 .as_ref()
                 .is_some_and(|flags| flags.iter().any(|&f| f))
             {
                 crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
-                    &mut resolved, g,
+                    &mut resolved,
+                    g,
                 );
             } else {
                 for pidx in 0..g.param_ownership.len() {
@@ -894,10 +1030,9 @@ impl<'ast> CodeGenerator<'ast> {
         let mut sig =
             self.resolve_method_function_signature(receiver_type_name, method, arg_count)?;
         if let Some(recv_ty) =
-            crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name_and_hint(
+            crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
                 Some(receiver_type_name),
                 receiver_ty,
-                self.current_function_return_type.as_ref(),
             )
         {
             crate::codegen::rust::stdlib_signature_specialization::specialize_signature_for_receiver(
@@ -980,13 +1115,6 @@ impl<'ast> CodeGenerator<'ast> {
         self.analyzed_trait_methods = methods;
     }
 
-    /// Set the workspace root for relative paths in source maps
-    pub fn set_workspace_root(&mut self, path: std::path::PathBuf) {
-        self.workspace_root = Some(path.clone());
-        // CRITICAL: Also set workspace root on the source_map for relative path conversion
-        self.source_map.set_workspace_root(path);
-    }
-
     /// Set inferred trait bounds for functions
     pub fn set_inferred_bounds(
         &mut self,
@@ -1000,6 +1128,7 @@ impl<'ast> CodeGenerator<'ast> {
         &mut self,
         inference: crate::ir::numeric_bridge::UnifiedNumericInference,
     ) {
+        self.merge_numeric_inference_const_types(&inference);
         self.numeric_inference = Some(std::sync::Arc::new(inference));
     }
 
@@ -1008,7 +1137,24 @@ impl<'ast> CodeGenerator<'ast> {
         &mut self,
         inference: std::sync::Arc<crate::ir::numeric_bridge::UnifiedNumericInference>,
     ) {
+        self.merge_numeric_inference_const_types(inference.as_ref());
         self.numeric_inference = Some(inference);
+    }
+
+    /// P3.280: fold library-wide int-collector const types into `module_const_types`
+    /// so imported consts (`use crate::m::VIEWER_GRID`) peer-drive i32 range literals.
+    fn merge_numeric_inference_const_types(
+        &mut self,
+        inference: &crate::ir::numeric_bridge::UnifiedNumericInference,
+    ) {
+        for (name, ty) in inference.export_const_types() {
+            if crate::codegen::rust::types::is_windjammer_text_type(&ty) {
+                // `const string` lowers to `&'static str`. Call sites in other
+                // modules must own it into `String` formals (P3.740).
+                self.module_string_consts.insert(name.clone());
+            }
+            self.module_const_types.entry(name).or_insert(ty);
+        }
     }
 
     /// Backwards-compatible: wrap a FloatInference into UnifiedNumericInference.
@@ -1021,29 +1167,40 @@ impl<'ast> CodeGenerator<'ast> {
     /// Backwards-compatible: wrap an IntInference into UnifiedNumericInference.
     pub fn set_int_inference(&mut self, int_inf: crate::type_inference::IntInference) {
         let unified = crate::ir::numeric_bridge::UnifiedNumericInference::from_int_only(int_inf);
+        self.merge_numeric_inference_const_types(&unified);
         self.numeric_inference = Some(std::sync::Arc::new(unified));
-    }
-
-    /// Set the IR function data for the current function being generated.
-    /// When IR cutover flags are enabled, codegen reads from this instead of AnalyzedFunction.
-    pub fn set_current_ir_function(&mut self, ir_fn: Option<crate::ir::IrFunction>) {
-        self.current_ir_function = ir_fn;
     }
 
     /// Set IR cutover configuration explicitly (for testing).
     pub fn set_ir_cutover_config(&mut self, config: IrCutoverConfig) {
+        self.config.ir_cutover = config.clone();
         self.ir_cutover = config;
     }
 
+    /// Inject the explicit compiler configuration (built once at the driver edge).
+    pub fn set_config(&mut self, config: crate::compiler_config::CompilerConfig) {
+        self.ir_cutover = config.ir_cutover.clone();
+        self.config = config;
+    }
+
+    pub fn config(&self) -> &crate::compiler_config::CompilerConfig {
+        &self.config
+    }
+
     /// Store an IR module for cutover. The codegen will look up the right IrFunction
-    /// by name when processing each AnalyzedFunction.
+    /// by name when processing each AnalyzedFunction, and retain the full module for
+    /// solver binding lookup at call sites.
     pub fn set_ir_module(&mut self, module: crate::ir::pipeline::IrModule) {
-        self.ir_module_functions = module.functions;
+        self.ir_module_functions = module.functions.clone();
+        self.ir_module = Some(module);
     }
 
     /// Attach solver-resolved IR functions for this file (multipass library builds).
     pub fn set_ir_functions(&mut self, functions: Vec<crate::ir::node::IrFunction>) {
-        self.ir_module_functions = functions;
+        self.ir_module_functions = functions.clone();
+        if let Some(ref mut module) = self.ir_module {
+            module.functions = functions;
+        }
     }
 
     /// Select the IrFunction matching the current function being generated.
@@ -1058,20 +1215,20 @@ impl<'ast> CodeGenerator<'ast> {
             .as_ref()
             .map(|t| format!("{t}::{func_name}"))
             .unwrap_or_else(|| func_name.to_string());
-        self.current_ir_function = self
-            .ir_module_functions
-            .iter()
-            .find(|f| f.name == qualified || f.name == func_name)
-            .cloned();
+        // Identity first: `Type::method` before a bare name (a same-named trait declaration is another function),
+        // and the same module path (C3), so `b::take` never reads `a::take`'s IR.
+        let fns = &self.ir_module_functions;
+        let pick = |name: &str| fns.iter().filter(|f| f.name == name).find(|f| f.module_path == self.current_module_path).or_else(|| fns.iter().find(|f| f.name == name));
+        self.current_ir_function = pick(&qualified).or_else(|| pick(func_name)).cloned();
     }
 
     /// Get parameter ownership, preferring IR data when cutover is enabled.
     /// Falls back to `AnalyzedFunction.inferred_ownership` when IR data is unavailable
     /// or the ownership cutover flag is off.
-    pub(crate) fn get_param_ownership<'a>(
+    pub(crate) fn get_param_ownership(
         &self,
         param_name: &str,
-        analyzed: &'a AnalyzedFunction<'_>,
+        analyzed: &AnalyzedFunction<'_>,
     ) -> Option<OwnershipMode> {
         if self.ir_cutover.ownership {
             if let Some(ir_fn) = &self.current_ir_function {
@@ -1083,25 +1240,96 @@ impl<'ast> CodeGenerator<'ast> {
         analyzed.inferred_ownership.get(param_name).copied()
     }
 
-    /// Ownership for formal demotion / str_ref: analyzer `Borrowed`/`MutBorrowed` beats stale IR `Owned`.
+    /// Definitive IR param ownership (excludes `OwnedType::Inferred`).
+    /// When present, formals must not re-walk the body for keep-owned heuristics.
+    pub(crate) fn ir_param_ownership_definitive(&self, param_name: &str) -> Option<OwnershipMode> {
+        if !self.ir_cutover.ownership {
+            return None;
+        }
+        let ir_fn = self.current_ir_function.as_ref()?;
+        let safety_ty = ir_fn.param_types.get(param_name)?;
+        if matches!(
+            safety_ty.ownership,
+            crate::ir::safety_type::OwnedType::Inferred
+        ) {
+            return None;
+        }
+        Some(owned_type_to_ownership_mode(&safety_ty.ownership))
+    }
+
+    /// The solver itself moved `name` to Owned (the analyzer seed was not already Owned): an analyzer
+    /// seed echoed back through the IR is not a solver decision.
+    pub(crate) fn ir_param_owned_by_solver(&self, name: &str) -> bool {
+        self.ir_param_ownership_definitive(name) == Some(OwnershipMode::Owned)
+            && self.current_ir_function.as_ref().is_some_and(|f| {
+                f.ownership_trail.get(name).is_some_and(|t| {
+                    t.iter().any(|(stage, o)| {
+                        *stage == "solver" && matches!(o, crate::ir::safety_type::OwnedType::Owned)
+                    })
+                })
+            })
+    }
+
+    /// The analyzer found `name` read-only text AND the IR solver did not decide it is owned (a read-only
+    /// looking parameter can still flow into an owned position through an alias or a branch value).
+    /// Pub free-fn text formals are registry-seeded Owned before codegen (multipass ABI lock); that seed
+    /// is not a solver decision unless the param flows as a value into a `let`.
+    pub(crate) fn str_ref_optimizable_param(&self, analyzed: &AnalyzedFunction<'_>, name: &str) -> bool {
+        analyzed.str_ref_optimizable_params.contains(name)
+            && (!self.ir_param_owned_by_solver(name)
+                || (analyzed.decl.is_pub
+                    && analyzed.decl.parent_type.is_none()
+                    && !crate::analyzer::Analyzer::param_is_branch_value_of_let(name, &analyzed.decl.body)))
+    }
+
+    /// Ownership for formal demotion / str_ref.
     ///
-    /// The solver may leave plain `string` or readonly aggregates as `Owned` while multipass
-    /// convergence and the analyzer already settled on shared/mut borrows. Codegen must trust
-    /// the analyzer contract for emitted Rust formals (`&str`, `&Vec<T>`, `&mut Grid`, …).
+    /// Prefer definitive IR borrows (`Ref` / `MutRef`). Analyzer `Borrowed` /
+    /// `MutBorrowed` still beats stale IR `Owned` (solver often leaves Owned
+    /// before multipass convergence). Body-walk keep-owned must not override
+    /// IR borrows — see `ir_param_ownership_definitive` at formal emit.
     pub(crate) fn param_ownership_for_formal_demotion(
         &self,
         param_name: &str,
         analyzed: &AnalyzedFunction<'_>,
     ) -> Option<OwnershipMode> {
-        let analyzer = analyzed.inferred_ownership.get(param_name).copied();
-        let ir = self.get_param_ownership(param_name, analyzed);
-        match (analyzer, ir) {
-            (
-                Some(OwnershipMode::Borrowed | OwnershipMode::MutBorrowed),
-                Some(OwnershipMode::Owned),
-            ) => analyzer,
-            _ => ir.or(analyzer),
+        // ADR-0001: the IR solver is the owner. The analyzer is consulted only when no IR exists
+        // (isolated unit tests / paths without an IR module), never to override the solver.
+        self.ir_param_ownership_definitive(param_name)
+            .or_else(|| analyzed.inferred_ownership.get(param_name).copied())
+            .or_else(|| self.get_param_ownership(param_name, analyzed))
+    }
+
+    /// Record a hard error for a module-qualified call with no registry signature.
+    pub(crate) fn report_missing_boundary_signature(&self, callee_name: &str) {
+        let msg = format!("missing boundary signature for `{callee_name}`");
+        let mut errors = self.boundary_signature_errors.borrow_mut();
+        if !errors.iter().any(|e| e == &msg) {
+            errors.push(msg);
         }
+    }
+
+    /// Module-qualified free-function path (not `Type::method` / `Self::method`).
+    /// Same-crate `crate::mod::fn` paths are not external boundaries — signatures
+    /// register under the bare function name within the crate multipass.
+    pub(crate) fn is_module_boundary_callee(callee_name: &str) -> bool {
+        let Some((qualifier, _)) = callee_name.rsplit_once("::") else {
+            return false;
+        };
+        if qualifier == "Self" || qualifier.ends_with("::Self") {
+            return false;
+        }
+        if qualifier == "crate" || qualifier.starts_with("crate::") {
+            return false;
+        }
+        let last = qualifier.rsplit("::").next().unwrap_or(qualifier);
+        last.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_') && !crate::type_classification::is_primitive_type_name(last)
+    }
+
+    pub fn ir_cutover_call_sites_enabled(&self) -> bool {
+        self.ir_cutover.call_sites
     }
 
     /// Check if a parameter name has ownership info (in IR or analyzer).
@@ -1150,32 +1378,34 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Get the effective inferred param type at a given index, preferring IR when cutover is enabled.
-    /// Falls back to the analyzer's `inferred_param_types` when IR cutover is off or IR has no data.
+    ///
+    /// When `param_types` cutover is on and IR has a resolved base type, emit from the
+    /// analyzer's inferred parser Type that matches that IR binding (same source of truth
+    /// as ownership cutover). Falls back to analyzer / declared type otherwise.
     pub(crate) fn get_effective_param_type<'b>(
         &self,
         param_idx: usize,
         param: &'b Parameter<'ast>,
         analyzed: &'b AnalyzedFunction<'ast>,
     ) -> &'b Type {
-        if self.ir_cutover.param_types {
-            if let Some(ir_fn) = &self.current_ir_function {
-                if let Some(safety_ty) = ir_fn.param_types.get(&param.name) {
-                    if safety_ty.base != crate::ir::safety_type::BaseType::Inferred {
-                        // IR has a resolved type — use the analyzer's inferred type
-                        // (which is the parser Type representation of the same data).
-                        // The IR and analyzer should agree; the IR just confirms it.
-                        return analyzed
-                            .inferred_param_types
-                            .get(param_idx)
-                            .unwrap_or(&param.type_);
-                    }
-                }
-            }
-        }
-        analyzed
+        let analyzer_ty = analyzed
             .inferred_param_types
             .get(param_idx)
-            .unwrap_or(&param.type_)
+            .unwrap_or(&param.type_);
+        if !self.ir_cutover.param_types {
+            return analyzer_ty;
+        }
+        let Some(ir_fn) = self.current_ir_function.as_ref() else {
+            return analyzer_ty;
+        };
+        let Some(safety_ty) = ir_fn.param_types.get(&param.name) else {
+            return analyzer_ty;
+        };
+        if safety_ty.base == crate::ir::safety_type::BaseType::Inferred {
+            return analyzer_ty;
+        }
+        // IR resolved — analyzer inferred type is the parser projection of the same binding.
+        analyzer_ty
     }
 
     /// Attach the converged crate-wide registry for lookup fallback (library multipass codegen).
@@ -1198,13 +1428,121 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    pub(crate) fn global_signature_for_function(
+        &self,
+        func: &FunctionDecl<'ast>,
+    ) -> Option<&crate::analyzer::FunctionSignature> {
+        let global = self.global_signature_registry.as_ref()?;
+        // Free functions must not inherit a method homonym registered under the bare
+        // name (`AuthApp::dispatch` → bare `dispatch`). MutBorrowed self would demote
+        // the free formal (`req: &mut ServerRequest`) and call site (`dispatch(&mut req)`).
+        let free_fn = !func.parameters.iter().any(|p| p.name == "self");
+        let sig_ok =
+            |sig: &crate::analyzer::FunctionSignature| !(free_fn && sig.has_self_receiver_slot());
+        // A method is keyed by its type (`ReverbZone::contains`): the bare or module key `contains` names another
+        // declaration (a free function, a std `contains(&T)`, another type's method), never this one.
+        let name = match func.parent_type.as_deref() {
+            Some(ty) => format!("{}::{}", ty.split('<').next().unwrap_or(ty), func.name),
+            None => func.name.clone(),
+        };
+        if let Some(root) = self.library_source_root.as_ref() {
+            if let Some(module) =
+                crate::analyzer::type_collector::wj_file_to_module_path(root, &self.current_wj_file)
+            {
+                let path = module.join("::");
+                if let Some(sig) = global.get_signature(&format!("{path}::{name}")).filter(|s| sig_ok(s)) {
+                    return Some(sig);
+                }
+            }
+        }
+        if let Some(stem) = self.current_wj_file.file_stem() {
+            let stem = stem.to_string_lossy();
+            if !stem.is_empty() {
+                if let Some(sig) = global.get_signature(&format!("{stem}::{name}")).filter(|s| sig_ok(s)) {
+                    return Some(sig);
+                }
+            }
+        }
+        // Module-qualified keys win; the bare name is a homonym across modules (`a::show` vs `b::show`).
+        global.get_signature(&name).filter(|s| sig_ok(s))
+    }
+
+    /// Multipass global registry recorded shared-ref emission for this formal (bare-pass scan).
+    pub(crate) fn multipass_global_ref_formal_demoted(
+        &self,
+        func: &FunctionDecl<'ast>,
+        param_idx: usize,
+    ) -> bool {
+        if self.library_source_root.is_none() {
+            return false;
+        }
+        let Some(sig) = self.global_signature_for_function(func) else {
+            return false;
+        };
+        if sig
+            .emitted_rust_ref_params
+            .as_ref()
+            .and_then(|flags| flags.get(param_idx))
+            .copied()
+            == Some(true)
+        {
+            return true;
+        }
+        // bare-pass sibling demotion for non-Copy custom structs records
+        // MutBorrowed + `MutableReference(T)` without setting shared-ref emission flags.
+        matches!(
+            sig.param_ownership.get(param_idx),
+            Some(crate::analyzer::OwnershipMode::MutBorrowed)
+        ) && sig
+            .param_types
+            .get(param_idx)
+            .is_some_and(|t| matches!(t, crate::parser::Type::MutableReference(_)))
+    }
+
+    pub(in crate::codegen::rust) fn refresh_call_site_signature_for_arg(
+        &self,
+        initial: Option<FunctionSignature>,
+        callee_name: &str,
+        arg_index: usize,
+    ) -> Option<FunctionSignature> {
+        let mut sig =
+            crate::codegen::rust::signature_promotion::refresh_call_site_signature_for_arg(
+                initial,
+                callee_name,
+                arg_index,
+                self.global_signature_registry.as_deref(),
+                &self.signature_registry,
+                &self.import_fn_alias_map,
+            )?;
+        // Same-file demotion (`encode_line(todo: Todo)` → `todo: &Todo`) lives on
+        // preregistered emitted formals, not the AST/registry signature. Write it
+        // back so IR expected + force_owned see Ref, not a stale owned Custom.
+        if !crate::codegen::rust::call_signature_resolution::is_type_qualified_associated_call(
+            callee_name,
+        ) {
+            self.sync_call_sig_from_preregistered_free_fn_emission(callee_name, &mut sig);
+        }
+        Some(sig)
+    }
+
     pub(crate) fn get_signature_with_global(&self, name: &str) -> Option<&FunctionSignature> {
+        let lookup = self.signature_lookup_callee_name(name);
+        let name = lookup.as_ref();
         let local = self.signature_registry.get_signature(name);
         let global = self
             .global_signature_registry
             .as_ref()
             .and_then(|g| g.get_signature(name));
         match (local, global) {
+            (Some(l), Some(g))
+                if !crate::codegen::rust::signature_promotion::signature_param_shapes_compatible(
+                    l, g,
+                ) && !crate::codegen::rust::signature_promotion::signature_is_wj_std_stub_or_runtime_qualified(
+                    l,
+                ) =>
+            {
+                Some(l)
+            }
             (Some(l), Some(g))
                 if crate::codegen::rust::signature_promotion::emitted_owned_beats_stale_global_borrow(
                     g, l,
@@ -1253,6 +1591,31 @@ impl<'ast> CodeGenerator<'ast> {
             {
                 Some(l)
             }
+            // Field-forward restore / AST-owned Custom beats stale MutBorrowed analysis.
+            (Some(l), Some(g))
+                if crate::codegen::rust::signature_promotion::owned_custom_beats_stale_mut_borrow(
+                    g, l,
+                ) =>
+            {
+                Some(g)
+            }
+            (Some(l), Some(g))
+                if crate::codegen::rust::signature_promotion::owned_custom_beats_stale_mut_borrow(
+                    l, g,
+                ) =>
+            {
+                Some(l)
+            }
+            (Some(l), Some(g))
+                if crate::codegen::rust::signature_promotion::mut_borrow_emission_beats(g, l) =>
+            {
+                Some(g)
+            }
+            (Some(l), Some(g))
+                if crate::codegen::rust::signature_promotion::mut_borrow_emission_beats(l, g) =>
+            {
+                Some(l)
+            }
             (Some(l), _) => Some(l),
             (None, Some(g)) => Some(g),
             (None, None) => None,
@@ -1293,7 +1656,15 @@ impl<'ast> CodeGenerator<'ast> {
         if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(&sig, pidx) {
             return false;
         }
-        crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(&sig, pidx)
+        if sig.formal_param_type(pidx).is_some_and(|t| {
+            !matches!(
+                t,
+                crate::parser::Type::Reference(_) | crate::parser::Type::MutableReference(_)
+            ) && crate::type_classification::is_copy_pass_by_value_formal(t)
+        }) {
+            return false;
+        }
+        crate::ir::emission_contract::callee_emits_shared_rust_ref_param(&sig, pidx)
     }
 
     pub(crate) fn find_signature_by_name_and_arg_count_with_global(
@@ -1304,12 +1675,22 @@ impl<'ast> CodeGenerator<'ast> {
         let local = self
             .signature_registry
             .find_signature_by_name_and_arg_count(name, arg_count);
-        let global = self.global_signature_registry.as_ref().and_then(|g| {
-            g.find_signature_by_name_and_arg_count(name, arg_count)
-        });
+        let global = self
+            .global_signature_registry
+            .as_ref()
+            .and_then(|g| g.find_signature_by_name_and_arg_count(name, arg_count));
         // Same refresh preference as `get_signature_with_global`: defining-module
         // owned emission must beat importer analysis stubs (create→post AppDeps).
         match (local, global) {
+            (Some(l), Some(g))
+                if !crate::codegen::rust::signature_promotion::signature_param_shapes_compatible(
+                    l, g,
+                ) && !crate::codegen::rust::signature_promotion::signature_is_wj_std_stub_or_runtime_qualified(
+                    l,
+                ) =>
+            {
+                Some(l)
+            }
             (Some(l), Some(g))
                 if crate::codegen::rust::signature_promotion::emitted_owned_beats_stale_global_borrow(
                     g, l,
@@ -1345,6 +1726,20 @@ impl<'ast> CodeGenerator<'ast> {
                 if crate::codegen::rust::signature_promotion::codegen_refreshed_beats_analysis_only(
                     l, g,
                 ) =>
+            {
+                Some(l)
+            }
+            (Some(l), Some(g))
+                if !crate::codegen::rust::signature_promotion::signature_is_wj_std_stub_or_runtime_qualified(
+                    l,
+                )
+                    && !l.formal_param_types.is_empty()
+                    && crate::codegen::rust::signature_promotion::method_registry_reflects_emitted_owned(
+                        l,
+                    )
+                    && crate::codegen::rust::signature_promotion::signature_is_wj_std_stub_or_runtime_qualified(
+                        g,
+                    ) =>
             {
                 Some(l)
             }
@@ -1406,90 +1801,6 @@ impl<'ast> CodeGenerator<'ast> {
         })
     }
 
-    pub(crate) fn resolve_call_signature_with_global(
-        &self,
-        func_name: &str,
-        receiver_type: Option<&str>,
-        arg_count: usize,
-    ) -> Option<crate::codegen::rust::call_signature_resolution::ResolvedSignature> {
-        let caller_module = self.library_source_root.as_ref().and_then(|root| {
-            if self.current_wj_file.as_os_str().is_empty() {
-                None
-            } else {
-                crate::analyzer::type_collector::wj_file_to_module_path(root, &self.current_wj_file)
-                    .map(|parts| parts.join("::"))
-            }
-        });
-        let local = crate::codegen::rust::call_signature_resolution::resolve_call_signature(
-            &self.signature_registry,
-            func_name,
-            receiver_type,
-            arg_count,
-            &self.module_alias_map,
-            caller_module.as_deref(),
-        );
-        let global = self.global_signature_registry.as_ref().and_then(|global| {
-            crate::codegen::rust::call_signature_resolution::resolve_call_signature(
-                global,
-                func_name,
-                receiver_type,
-                arg_count,
-                &self.module_alias_map,
-                caller_module.as_deref(),
-            )
-        });
-        let codegen_refresh_source = global
-            .clone()
-            .filter(|r| r.sig.emitted_rust_ref_params.is_some())
-            .or_else(|| {
-                local
-                    .clone()
-                    .filter(|r| r.sig.emitted_rust_ref_params.is_some())
-            });
-        let picked = crate::codegen::rust::call_signature_resolution::pick_best_resolved_signature(
-            local, global,
-        );
-        if let Some(ref resolved) = picked {
-            if crate::codegen::rust::call_signature_resolution::has_stale_owned_non_copy_params(
-                &resolved.sig,
-            ) {
-                if let Some(global_reg) = self.global_signature_registry.as_ref() {
-                    if let Some(global_only) =
-                        crate::codegen::rust::call_signature_resolution::resolve_call_signature(
-                            global_reg,
-                            func_name,
-                            receiver_type,
-                            arg_count,
-                            &self.module_alias_map,
-                            caller_module.as_deref(),
-                        )
-                    {
-                        if !crate::codegen::rust::call_signature_resolution::has_stale_owned_non_copy_params(
-                            &global_only.sig,
-                        ) {
-                            return Some(global_only);
-                        }
-                    }
-                }
-            }
-        }
-        picked.map(|mut resolved| {
-            if resolved.sig.emitted_rust_ref_params.is_none() {
-                if let Some(alt) = &codegen_refresh_source {
-                    crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
-                        &mut resolved.sig,
-                        &alt.sig,
-                    );
-                }
-            }
-            resolved.sig =
-                crate::codegen::rust::call_signature_resolution::finalize_call_site_signature(
-                    resolved.sig,
-                );
-            resolved
-        })
-    }
-
     /// Resolve `Type::method` for call-site borrow lowering (Self:: and instance calls).
     pub(in crate::codegen::rust) fn lookup_method_signature_on_receiver_type(
         &self,
@@ -1501,26 +1812,33 @@ impl<'ast> CodeGenerator<'ast> {
             accept_method_resolution_for_receiver, validate_arg_count,
         };
 
+        let caller_module = self.current_caller_module_path();
+
+        // module-qualified registry keys + caller affinity BEFORE the leaf-name
+        // `method_signatures_by_type` map. That map collapses sibling types that share a
+        // leaf (`audio::mixer::AudioChannel` vs `audio::audio_mixer::AudioChannel`) into
+        // one entry — last writer wins and poisons `Type::new` formals.
+        if let Some(resolved) =
+            crate::codegen::rust::call_signature_resolution::resolve_method_for_call_site_in_module(
+                &self.signature_registry,
+                self.global_signature_registry.as_deref(),
+                receiver_type,
+                method,
+                arg_count,
+                caller_module.as_deref(),
+            )
+        {
+            if accept_method_resolution_for_receiver(&resolved, receiver_type, method) {
+                return Some(resolved.sig);
+            }
+        }
+
         // Prefer signatures registered during codegen (analyzed ownership/types) over
         // declaration stubs in the registry (often all-Owned before convergence).
         if let Some(ms) = self.lookup_method_signature(receiver_type, method) {
             let sig = ms.to_function_signature();
             if validate_arg_count(&sig, arg_count) {
                 return Some(sig);
-            }
-        }
-
-        if let Some(resolved) =
-            crate::codegen::rust::call_signature_resolution::resolve_method_for_call_site(
-                &self.signature_registry,
-                self.global_signature_registry.as_deref(),
-                receiver_type,
-                method,
-                arg_count,
-            )
-        {
-            if accept_method_resolution_for_receiver(&resolved, receiver_type, method) {
-                return Some(resolved.sig);
             }
         }
 
@@ -1549,25 +1867,28 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Module-path qualified keys from library multipass (e.g. `foo::Type::method`).
+        // Prefer caller-module affinity over first-match (dual AudioChannel).
         let suffix = format!("::{receiver_type}::{method}");
-        for (key, sig) in self.signature_registry.all_signatures() {
-            if key.ends_with(&suffix)
-                && crate::codegen::rust::call_signature_resolution::validate_arg_count(
-                    sig, arg_count,
-                )
-            {
-                return Some(sig.clone());
-            }
+        if let Some((_key, sig)) =
+            crate::codegen::rust::call_signature_resolution::best_suffix_match_for_caller(
+                &self.signature_registry,
+                &suffix,
+                arg_count,
+                caller_module.as_deref(),
+            )
+        {
+            return Some(sig);
         }
         if let Some(global) = &self.global_signature_registry {
-            for (key, sig) in global.all_signatures() {
-                if key.ends_with(&suffix)
-                    && crate::codegen::rust::call_signature_resolution::validate_arg_count(
-                        sig, arg_count,
-                    )
-                {
-                    return Some(sig.clone());
-                }
+            if let Some((_key, sig)) =
+                crate::codegen::rust::call_signature_resolution::best_suffix_match_for_caller(
+                    global,
+                    &suffix,
+                    arg_count,
+                    caller_module.as_deref(),
+                )
+            {
+                return Some(sig);
             }
         }
         None
@@ -1615,6 +1936,30 @@ impl<'ast> CodeGenerator<'ast> {
         self.library_source_root = Some(root);
     }
 
+    /// Module path (`audio::audio_mixer`) for the `.wj` file currently being emitted.
+    // Used to disambiguate leaf-name type homonyms across sibling modules.
+    pub(in crate::codegen::rust) fn current_caller_module_path(&self) -> Option<String> {
+        let from_root = self.library_source_root.as_ref().and_then(|root| {
+            if self.current_wj_file.as_os_str().is_empty() {
+                None
+            } else {
+                crate::analyzer::type_collector::wj_file_to_module_path(root, &self.current_wj_file)
+                    .map(|parts| parts.join("::"))
+            }
+        });
+        if from_root.is_some() {
+            return from_root;
+        }
+        // Fallback when multipass has not set `library_source_root` yet: use the
+        // file stem so `audio_mixer.wj` still beats sibling `mixer.wj` for
+        // `AudioChannel::new`.
+        self.current_wj_file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| *s != "mod" && !s.is_empty())
+            .map(|s| s.to_string())
+    }
+
     pub fn set_type_defining_modules(
         &mut self,
         map: std::collections::HashMap<String, Vec<Vec<String>>>,
@@ -1642,6 +1987,104 @@ impl<'ast> CodeGenerator<'ast> {
         )
     }
 
+    /// Rewrite `Request` / `Request::get` using import-driven stdlib type paths.
+    ///
+    /// Prefer modules the file actually `use`d (`std::net::Request`) over the global
+    /// type→module map (`Request` → `http`), so associated calls don't collide.
+    pub(crate) fn qualify_stdlib_type_identifier(&self, name: &str) -> String {
+        let normalized = name.replace('.', "::");
+        let (head, tail) = match normalized.split_once("::") {
+            Some((h, t)) => (h, Some(t)),
+            None => (normalized.as_str(), None),
+        };
+        if !head.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+            return name.to_string();
+        }
+        // P3.530: local `struct Url` after `use std::url` must not become
+        // `windjammer_runtime::url::Url` (different fields).
+        if self.user_declared_struct_names.contains(head) {
+            return name.to_string();
+        }
+        let fq = self.fq_path_for_imported_stdlib_type(head).or_else(|| {
+            self.stdlib_type_rust_paths
+                .get(head)
+                .cloned()
+                .filter(|path| {
+                    // Runtime `collections` only re-exports Rust std HashMap/HashSet —
+                    // never rewrite those constructors to the runtime crate path.
+                    !path.starts_with("windjammer_runtime::collections::")
+                })
+        });
+        let Some(fq) = fq else {
+            return name.to_string();
+        };
+        match tail {
+            Some(rest) => format!("{fq}::{rest}"),
+            None => fq,
+        }
+    }
+
+    /// Drop `use windjammer_runtime::…::Url` when this unit declares `struct Url`.
+    pub(crate) fn skip_user_shadowed_runtime_type_uses(&self, uses: &str) -> String {
+        if self.user_declared_struct_names.is_empty() {
+            return uses.to_string();
+        }
+        uses.lines()
+            .filter(|line| {
+                let trimmed = line.trim();
+                let Some(path) = trimmed
+                    .strip_prefix("use ")
+                    .and_then(|s| s.strip_suffix(';'))
+                else {
+                    return true;
+                };
+                let Some(ty) = path.rsplit("::").next() else {
+                    return true;
+                };
+                !(path.starts_with("windjammer_runtime::")
+                    && self.user_declared_struct_names.contains(ty))
+            })
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    /// Fully-qualified path for a PascalCase type exported by an imported WJ std module.
+    pub(crate) fn fq_path_for_imported_stdlib_type(&self, type_name: &str) -> Option<String> {
+        if self.struct_field_types.contains_key(type_name) {
+            return None;
+        }
+        if self.runtime_std_module_imports.is_empty() {
+            return None;
+        }
+        let registry = crate::analyzer::SignatureRegistry::stdlib();
+        for module in &self.runtime_std_module_imports {
+            // Rust-std overlays (`collections`, `cmp`, `ops`) keep bare names so
+            // `use std::collections::HashMap` + `HashMap::new()` resolve without the
+            // runtime re-export shim (`windjammer_runtime::collections::HashMap`).
+            match crate::codegen::rust::stdlib_method_traits::classify_wj_std_import(module) {
+                crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Runtime {
+                    rust_stem,
+                } => {
+                    let stem = rust_stem.as_str();
+                    let under_module = registry
+                        .runtime_exported_types_for_module(module).contains(&type_name);
+                    let under_stem = stem != module.as_str()
+                        && registry
+                            .runtime_exported_types_for_module(stem).contains(&type_name);
+                    if !(under_module || under_stem) {
+                        continue;
+                    }
+                    return Some(format!("windjammer_runtime::{stem}::{type_name}"));
+                }
+                crate::codegen::rust::stdlib_method_traits::WjStdImportKind::RustStd
+                | crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Skip => {
+                    continue;
+                }
+            }
+        }
+        None
+    }
+
     pub fn new_for_module(registry: SignatureRegistry, target: CompilationTarget) -> Self {
         let mut gen = Self::new(registry, target);
         gen.is_module = true;
@@ -1655,96 +2098,13 @@ impl<'ast> CodeGenerator<'ast> {
     pub fn apply_self_receiver_upgrades(&self, registry: &mut SignatureRegistry) {
         for (qualified_name, upgrade_mode) in &self.self_receiver_upgrades {
             if let Some(sig) = registry.signatures.get_mut(qualified_name) {
-                sig.has_self_receiver = true;
-                if sig.param_ownership.is_empty() {
-                    sig.param_ownership.push(*upgrade_mode);
-                } else if sig.param_ownership[0] != *upgrade_mode {
-                    sig.param_ownership[0] = *upgrade_mode;
-                }
+                sig.upgrade_self_receiver(*upgrade_mode);
             }
         }
     }
 
     pub(crate) fn indent(&self) -> String {
         "    ".repeat(self.indent_level)
-    }
-
-    /// Generate an item inside an inline module
-    pub(crate) fn generate_inline_module_item(
-        &mut self,
-        item: &Item<'ast>,
-        analyzed: &[AnalyzedFunction<'ast>],
-    ) -> String {
-        match item {
-            Item::Function { decl, .. } => {
-                // Find the analyzed version
-                if let Some(analyzed_func) = analyzed.iter().find(|f| f.decl.name == decl.name) {
-                    self.generate_function(analyzed_func)
-                } else {
-                    // Shouldn't happen, but generate basic signature
-                    String::new()
-                }
-            }
-            Item::Struct { decl, .. } => self.generate_struct(decl),
-            Item::Enum { decl, .. } => self.generate_enum(decl),
-            Item::Trait { decl, .. } => self.generate_trait_with_analysis(decl, analyzed),
-            Item::Impl { block, .. } => self.generate_impl(block, analyzed),
-            Item::Mod {
-                name,
-                items,
-                is_public,
-                ..
-            } => {
-                // Nested inline module
-                let mut output = String::new();
-                if *is_public {
-                    output.push_str(&format!("pub mod {} {{\n", name));
-                } else {
-                    output.push_str(&format!("mod {} {{\n", name));
-                }
-
-                self.indent_level += 1;
-                for nested_item in items {
-                    output.push_str(&self.indent());
-                    output.push_str(&self.generate_inline_module_item(nested_item, analyzed));
-                }
-                self.indent_level -= 1;
-
-                output.push_str(&self.indent());
-                output.push_str("}\n");
-                output
-            }
-            Item::TypeAlias {
-                name,
-                target,
-                is_pub,
-                ..
-            } => {
-                let pub_prefix = if *is_pub { "pub " } else { "" };
-                format!(
-                    "{}type {} = {};\n",
-                    pub_prefix,
-                    name,
-                    self.type_to_rust(target)
-                )
-            }
-            Item::Macro {
-                doc_comment,
-                expr,
-                ..
-            } => {
-                let mut out = String::new();
-                if let Some(doc) = doc_comment {
-                    for line in doc.lines() {
-                        out.push_str(&format!("// {}\n", line));
-                    }
-                }
-                out.push_str(&self.generate_expression(expr));
-                out.push('\n');
-                out
-            }
-            _ => String::new(), // Ignore other items for now
-        }
     }
 
     // ============================================================================
@@ -1756,6 +2116,19 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_output_file = path.into();
     }
 
+    /// The Rust file being generated, the generated tree's root (output directory) and the source tree it mirrors:
+    /// module positions are read from these, never from directory names.
+    pub fn set_output_position(
+        &mut self,
+        output_file: impl Into<std::path::PathBuf>,
+        output_root: impl Into<std::path::PathBuf>,
+        source_root: impl Into<std::path::PathBuf>,
+    ) {
+        self.current_output_file = output_file.into();
+        self.output_root = Some(output_root.into());
+        self.module_source_root = Some(source_root.into());
+    }
+
     /// Set whether this generator is producing module code (vs entry point)
     pub fn set_is_module(&mut self, is_module: bool) {
         self.is_module = is_module;
@@ -1764,52 +2137,6 @@ impl<'ast> CodeGenerator<'ast> {
     /// Set the Windjammer source file path for source mapping
     pub fn set_source_file(&mut self, path: impl Into<std::path::PathBuf>) {
         self.current_wj_file = path.into();
-    }
-
-    /// Get the current line number in the generated Rust code
-    #[allow(dead_code)]
-    fn current_rust_line(&self) -> usize {
-        self.current_rust_line
-    }
-
-    /// Increment the Rust line counter (call after generating each line)
-    #[allow(dead_code)]
-    fn increment_rust_line(&mut self) {
-        self.current_rust_line += 1;
-    }
-
-    /// Increment the Rust line counter by N lines
-    #[allow(dead_code)]
-    fn increment_rust_lines(&mut self, count: usize) {
-        self.current_rust_line += count;
-    }
-
-    /// Record a mapping from current Rust location to Windjammer location
-    pub(super) fn record_mapping(&mut self, wj_location: &crate::source_map::Location) {
-        if !self.current_output_file.as_os_str().is_empty() {
-            self.source_map.add_mapping(
-                self.current_output_file.clone(),
-                self.current_rust_line,
-                0, // column (simplified for now)
-                wj_location.file.clone(),
-                wj_location.line,
-                wj_location.column,
-            );
-        }
-    }
-
-    /// Get the source map (for saving after code generation)
-    pub fn get_source_map(&self) -> &crate::source_map::SourceMap {
-        &self.source_map
-    }
-
-    /// Count newlines in a string and increment the Rust line counter
-    #[allow(dead_code)]
-    pub(super) fn track_generated_lines(&mut self, code: &str) {
-        let newline_count = code.matches('\n').count();
-        if newline_count > 0 {
-            self.increment_rust_lines(newline_count);
-        }
     }
 
     /// Map Windjammer decorators to Rust attributes
@@ -1836,14 +2163,8 @@ impl<'ast> CodeGenerator<'ast> {
             ("test", _) => "test".to_string(),
             ("async", _) => "async".to_string(),
             ("ignore", _) => "ignore".to_string(),
-            ("timeout", _) => {
-                // TODO: Timeout requires special body wrapping
-                "test".to_string()
-            }
-            ("bench", _) => {
-                // TODO: Benchmark tests use criterion
-                "bench".to_string()
-            }
+            ("timeout", _) => "test".to_string(), // timeout needs body wrapping (not done)
+            ("bench", _) => "bench".to_string(),  // benchmark tests would use criterion
             // HTTP method decorators for Axum
             ("get", _) => "axum::routing::get".to_string(),
             ("post", _) => "axum::routing::post".to_string(),
@@ -1860,8 +2181,8 @@ impl<'ast> CodeGenerator<'ast> {
     ///  - `inferred_borrowed_params` (analyzer ownership inference)
     ///  - `str_ref_optimized_params` (Phase 2 string→&str optimization)
     ///  - explicit `Reference`/`MutableReference`/`Custom("str")` AST types
-    /// Strip a leading `&ident` when `ident` already emits as a Rust shared-ref binding.
-    /// Prevents `map.get(&key)` → `&&str` for `key: &str` (Call(FieldAccess) and MethodCall).
+    ///    Strip a leading `&ident` when `ident` already emits as a Rust shared-ref binding.
+    ///    Prevents `map.get(&key)` → `&&str` for `key: &str` (Call(FieldAccess) and MethodCall).
     pub(crate) fn strip_stale_amp_on_already_ref_arg(
         &self,
         arg_expr: &Expression<'_>,
@@ -1869,16 +2190,26 @@ impl<'ast> CodeGenerator<'ast> {
     ) {
         let Expression::Identifier { name, .. } = arg_expr else {
             crate::codegen::rust::call_site_borrow::strip_double_ref_on_shared_binding(
-                arg_expr,
-                arg_str,
-                false,
+                arg_expr, arg_str, false,
             );
             return;
         };
         if self.collection_key_owned_params.contains(name.as_str()) {
             return;
         }
-        let text_borrowed_formal = self.inferred_borrowed_params.contains(name.as_str())
+        // `&mut T` formals: peel stacked shared `&` (`take_edges(&csr)` → `&&mut T`).
+        if self.identifier_already_mut_ref(name) {
+            if arg_str.starts_with('&') && !arg_str.starts_with("&mut ") {
+                let base = crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str);
+                if base == name.as_str() {
+                    *arg_str = name.clone();
+                }
+            }
+            return;
+        }
+        let text_borrowed_formal = (self.emitted_rust_ref_formals.contains(name.as_str())
+            || self.str_ref_optimized_params.contains(name.as_str()))
+            && self.inferred_borrowed_params.contains(name.as_str())
             && self.current_function_params.iter().any(|p| {
                 p.name == *name && crate::codegen::rust::types::is_windjammer_text_type(&p.type_)
             });
@@ -1892,9 +2223,24 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     pub(crate) fn identifier_already_ref(&self, name: &str) -> bool {
+        // `&mut T` is not a shared ref. Callers that mean "any ref" must also check
+        // `identifier_already_mut_ref`. Treating mut as shared suppresses `query(&sql)`.
+        if self.identifier_already_mut_ref(name) {
+            return false;
+        }
         // Emitted Rust `&T` formals always generate as references — even for mixed
         // forwarders that keep an owned outer formal elsewhere in the call graph.
         if self.emitted_rust_ref_formals.contains(name) {
+            return true;
+        }
+        // Owned `let` bindings stay values in Rust (`let t = trim(...)` → `String`).
+        // Analyzer borrow-flow marks must not make call sites peel `&t` into a move.
+        if self.binding_is_owned_local(name) {
+            return false;
+        }
+        if self.str_ref_optimized_params.contains(name)
+            && self.current_function_params.iter().any(|p| p.name == name)
+        {
             return true;
         }
         if self.current_fn_mixed_forwarder_params.contains(name) {
@@ -1912,22 +2258,31 @@ impl<'ast> CodeGenerator<'ast> {
                 // Read-only WJ `string` keys demoted to `&str` / `&String` are already
                 // shared refs — do not wait solely on emitted_rust_ref (avoids
                 // `map.get(&key)` → `&&str` when the formal is `key: &str`).
+                // MutBorrowed text (`sql: &mut String`) is NOT a shared ref — AsRef/&str
+                // callees still need `query(&sql)`.
                 if crate::codegen::rust::types::is_windjammer_text_type(&p.type_)
                     && !self.collection_key_owned_params.contains(name)
                 {
-                    return true;
+                    if self.inferred_mut_borrowed_params.contains(name) {
+                        return false;
+                    }
+                    // P3.654–657: borrow-flow inference alone does not demote the
+                    // emitted formal (`password: String` forwarding into crypto
+                    // `&str`). Those call sites must still auto-borrow. Emit-truth
+                    // demotions (`&str` / `emitted_rust_ref_formals`) already
+                    // returned true above — do not treat bare WJ `string` as ref.
+                    return false;
                 }
                 return false;
             }
-            return true;
+            // Non-param names in borrow-flow analysis are not automatically emitted `&T`.
+            // Owned `let` bindings (P3.526) and untyped match arms must not peel `&t`.
+            return matches!(self.local_var_types.get(name), Some(Type::Reference(_)))
+                || self.borrowed_iterator_vars.contains(name);
         }
         // method_param_ownership is keyed by method name — only honor params for the
         // function currently being codegen'd (not sibling methods with the same param name).
-        if self
-            .current_function_params
-            .iter()
-            .any(|p| p.name == name)
-        {
+        if self.current_function_params.iter().any(|p| p.name == name) {
             if let Some(fn_name) = self.current_function_name.as_deref() {
                 if let Some(pairs) = self.method_param_ownership.get(fn_name) {
                     if pairs.iter().any(|(n, o)| {
@@ -1955,35 +2310,63 @@ impl<'ast> CodeGenerator<'ast> {
             }
             return true;
         }
-        if self.inferred_mut_borrowed_params.contains(name) {
+        // Preregistered `name: &T` when `emitted_rust_ref_formals` was cleared
+        // between sibling prepare and body emit (P3.458 `run(csr: &DenseCsr)`).
+        if self.current_fn_emitted_formal_is_shared_ref(name) {
             return true;
         }
-        self.current_function_params.iter().any(|p| {
-            p.name == name
-                && (matches!(
-                    p.ownership,
-                    crate::parser::OwnershipHint::Ref | crate::parser::OwnershipHint::Mut
-                ) || crate::codegen::rust::types::param_generates_as_rust_ref(
-                    &p.type_,
-                    &p.name,
-                    &self.inferred_borrowed_params,
-                ))
-        })
+        // Explicit `let ri = &i` only — not for-loop `for (pos, _) in &map`
+        // pattern bindings (those are also Type::Reference but Copy keys must
+        // stay bare `pos` / auto-copy, not `*pos`).
+        if self.explicit_ref_let_bindings.contains(name) {
+            return true;
+        }
+        // Analyzer `Type::Reference` / `OwnershipHint::Ref` is not emit-truth for
+        // formals. Source `&T` formals are already covered above. Emitted-owned
+        // Custom (`col: CatalogColumnBinding`) must stay owned at call sites —
+        // last-use into `Vec::push` is a move, not `.clone()`.
+        false
     }
 
     /// Whether an identifier already lowers as a Rust shared-reference binding (`&T`).
     ///
     /// Narrower than [`Self::identifier_already_ref`]: match/`let` bindings may appear in
     /// `inferred_borrowed_params` for callee-flow analysis without being emitted as `&` in Rust.
+    /// `let x = …` rebinds the same name as an outer formal with an owned local type.
+    pub(crate) fn local_owned_binding_shadows_formal(&self, name: &str) -> bool {
+        self.local_var_types
+            .get(name)
+            .is_some_and(|t| !matches!(t, Type::Reference(_) | Type::MutableReference(_)))
+            && self.current_function_params.iter().any(|p| p.name == name)
+    }
+
+    /// Owned `let` binding (including one that shadows a formal). Not an emitted Rust `&T`.
+    ///
+    /// P3.526: `let t = strings::trim(text)` is `String`. Analyzer borrow-flow may still
+    /// put `t` in `inferred_borrowed_params` because later callees take `&str` — that is
+    /// not emit-truth. Call sites must pass `&t` into AsRef/`&str`, not peel to a move.
+    pub(crate) fn binding_is_owned_local(&self, name: &str) -> bool {
+        let owned_local_ty = self
+            .local_var_types
+            .get(name)
+            .is_some_and(|t| !matches!(t, Type::Reference(_) | Type::MutableReference(_)));
+        if !owned_local_ty {
+            return false;
+        }
+        let is_param = self.current_function_params.iter().any(|p| p.name == name);
+        !is_param || self.local_owned_binding_shadows_formal(name)
+    }
+
     pub(crate) fn binding_emits_as_rust_shared_ref(&self, name: &str) -> bool {
+        // `let password = own(password)` shadows an outer formal — the local is owned.
+        if self.local_owned_binding_shadows_formal(name) {
+            return false;
+        }
         if self.emitted_rust_ref_formals.contains(name) {
             return true;
         }
         if self.str_ref_optimized_params.contains(name) {
-            return self
-                .current_function_params
-                .iter()
-                .any(|p| p.name == name);
+            return self.current_function_params.iter().any(|p| p.name == name);
         }
         if self.borrowed_iterator_vars.contains(name) {
             return true;
@@ -2000,14 +2383,79 @@ impl<'ast> CodeGenerator<'ast> {
         if self.inferred_mut_borrowed_params.contains(name) {
             return true;
         }
-        self.current_function_params.iter().any(|p| {
-            p.name == name && matches!(&p.type_, Type::MutableReference(_))
-        })
+        if self.current_function_params.iter().any(|p| p.name == name) {
+            let user_idx = self
+                .current_function_params
+                .iter()
+                .filter(|p| p.name != "self")
+                .position(|p| p.name == name);
+            if user_idx.is_some_and(|idx| self.current_fn_emitted_mut_arg_indices.contains(&idx)) {
+                return true;
+            }
+        }
+        self.current_function_params
+            .iter()
+            .any(|p| p.name == name && matches!(&p.type_, Type::MutableReference(_)))
+    }
+
+    /// Whether `name` already codegen's as any Rust reference binding (`&T` or `&mut T`).
+    ///
+    /// Use at call sites when deciding whether to prefix `&` / `&mut`: existing refs
+    /// reborrow/coerce (e.g. `&mut DenseCsr` → `&DenseCsr`) and must not get `&` stacked.
+    pub(crate) fn identifier_binding_already_rust_ref(&self, name: &str) -> bool {
+        if self.binding_is_owned_local(name) {
+            return false;
+        }
+        self.identifier_already_mut_ref(name)
+            || self.identifier_already_ref(name)
+            || self.emitted_rust_ref_formals.contains(name)
+            || self.binding_emits_as_rust_shared_ref(name)
+            || self.current_fn_emitted_formal_is_shared_ref(name)
+    }
+
+    /// True when the function currently being emitted wrote `name: &T` (not `&mut T`).
+    ///
+    /// Uses preregistered formal strings when `emitted_rust_ref_formals` was cleared
+    /// between sibling prepare and body emit (same-file `run(csr: &DenseCsr)`).
+    pub(crate) fn current_fn_emitted_formal_is_shared_ref(&self, name: &str) -> bool {
+        !self.identifier_already_mut_ref(name) && self.caller_formal_emitted_shared_ref(name)
+    }
+
+    /// Peel spurious leading `&` when a binding is already emitted as `&T` / `&mut T` and the
+    /// callee slot is not owned (signature-driven; avoids `&&mut` / redundant `&csr`).
+    pub(crate) fn peel_stacked_amp_on_emitted_ref_binding(
+        &self,
+        coerced: &mut String,
+        arg_expr: &crate::parser::Expression<'ast>,
+        sig: Option<&crate::analyzer::FunctionSignature>,
+        arg_index: usize,
+        require_leading_amp: bool,
+    ) {
+        let crate::parser::Expression::Identifier { name, .. } = arg_expr else {
+            return;
+        };
+        if !self.identifier_binding_already_rust_ref(name) {
+            return;
+        }
+        if require_leading_amp && !coerced.starts_with('&') {
+            return;
+        }
+        let owned_slot = sig.is_some_and(|sig| {
+            let pidx = sig.arg_param_index(arg_index);
+            crate::ir::signature_bridge::call_site_expects_owned_pass(sig, pidx)
+                || crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, pidx)
+        });
+        if sig.is_none() || !owned_slot {
+            *coerced =
+                crate::codegen::rust::expression_utilities::borrow_base_expr(coerced).to_string();
+        }
     }
 
     /// True when `name` was already passed to a field-extract callee earlier in this fn body.
-    pub(in crate::codegen::rust) fn param_used_in_prior_field_extract_call(&self, name: &str) -> bool {
-        use crate::parser::Expression;
+    pub(in crate::codegen::rust) fn param_used_in_prior_field_extract_call(
+        &self,
+        name: &str,
+    ) -> bool {
         if self.current_function_body.is_empty() {
             return false;
         }
@@ -2031,7 +2479,11 @@ impl<'ast> CodeGenerator<'ast> {
         use crate::parser::{Expression, Statement};
         let check_expr = |expr: &Expression| -> bool {
             match expr {
-                Expression::Call { function, arguments, .. } => {
+                Expression::Call {
+                    function,
+                    arguments,
+                    ..
+                } => {
                     let Some(callee_name) = (match &**function {
                         Expression::Identifier { name, .. } => Some(name.as_str()),
                         _ => None,
@@ -2058,7 +2510,11 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    pub(in crate::codegen::rust) fn callee_param_field_extracts_by_name(&self, callee_name: &str, arg_index: usize) -> bool {
+    pub(in crate::codegen::rust) fn callee_param_field_extracts_by_name(
+        &self,
+        callee_name: &str,
+        arg_index: usize,
+    ) -> bool {
         let registry = match self.global_signature_registry.as_ref() {
             Some(g) => g,
             None => &self.signature_registry,
@@ -2067,12 +2523,12 @@ impl<'ast> CodeGenerator<'ast> {
         let Some(sig) = registry
             .get_signature(callee_name)
             .or_else(|| registry.lookup_method(callee_name))
-            .or_else(|| registry.find_signature_ending_with(simple))
+            .or_else(|| registry.find_unique_signature_ending_with(simple))
             .or_else(|| {
                 self.signature_registry
                     .get_signature(callee_name)
                     .or_else(|| self.signature_registry.lookup_method(callee_name))
-                    .or_else(|| self.signature_registry.find_signature_ending_with(simple))
+                    .or_else(|| self.signature_registry.find_unique_signature_ending_with(simple))
             })
         else {
             return false;
@@ -2080,7 +2536,7 @@ impl<'ast> CodeGenerator<'ast> {
         let param_idx = sig.arg_param_index(arg_index);
         // Match `auto_clone::callee_arg_field_extracts`: field-extract demotes Move→Read
         // only for shared-ref formals. Owned WJ formals that match/project
-        // (`value_tag(value: Value)`) still move — callers must `.clone()` on reuse (DB-063).
+        // (`value_tag(value: Value)`) still move — callers must `.clone()` on reuse (regression-063).
         let field_extract = sig
             .field_extract_params
             .as_ref()
@@ -2103,47 +2559,18 @@ impl<'ast> CodeGenerator<'ast> {
         // Bare WJ source formals still move. Only explicit `&T` in `formal_param_types`
         // field-extracts as Read — never trust converged `param_types` Reference wraps.
         if !sig.formal_param_types.is_empty() {
-            sig.formal_param_types.get(param_idx).is_some_and(|t| {
-                matches!(t, Type::Reference(_) | Type::MutableReference(_))
-            })
+            sig.formal_param_types
+                .get(param_idx)
+                .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
         } else {
             false
         }
     }
 
-    /// Check if a binding needs `.clone()` per auto-clone analysis and apply it.
-    ///
-    /// Returns the (possibly cloned) expression string. Skips the clone when:
-    /// - The binding is already cloned (ends with `.clone()`)
-    /// - The binding's type implements `Copy`
-    ///
-    /// This consolidates the identical check previously duplicated in
-    /// `regular_call_arguments`, `function_call_generation`, and other
-    /// argument-generation paths.
-    /// Forward-ref guard: params that keep owned formals but borrow at self/sibling calls.
-    pub(crate) fn should_borrow_forward_ref_param_at_call(
-        &self,
-        param_name: &str,
-        receiver: &Expression<'ast>,
-    ) -> bool {
-        self.in_if_condition
-            && self.current_fn_forward_ref_if_params.contains(param_name)
-            && !self.emitted_rust_ref_formals.contains(param_name)
-            && crate::codegen::rust::expression_helpers::method_receiver_is_self_or_field(receiver)
-    }
-
-    pub(crate) fn should_borrow_owned_param_in_if_condition(
-        &self,
-        param_name: &str,
-        receiver: &Expression<'ast>,
-    ) -> bool {
-        self.should_borrow_forward_ref_param_at_call(param_name, receiver)
-    }
-
     pub(crate) fn caller_keeps_owned_outer_formal(&self, param_name: &str) -> bool {
-        self.current_function_params.iter().any(|p| {
-            p.name == param_name && !self.emitted_rust_ref_formals.contains(param_name)
-        })
+        self.current_function_params
+            .iter()
+            .any(|p| p.name == param_name && !self.emitted_rust_ref_formals.contains(param_name))
     }
 
     /// Owned non-Copy outer formals pass by move at call sites; Rust auto-borrows for `&T` callees.
@@ -2151,28 +2578,367 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_function_params.iter().any(|p| {
             p.name == name
                 && !self.emitted_rust_ref_formals.contains(name)
+                && !self.caller_formal_emitted_shared_ref(name)
                 && !self.is_type_copy(&p.type_)
+                && !matches!(&p.type_, Type::Custom(n) if self.enum_is_unit_copy(n))
         })
     }
 
-    /// Owned non-Copy outer formals pass by move at call sites; Rust auto-borrows for `&T` callees
-    /// unless the param is a forward-ref (used in `if` conditions / mixed forwarder branches).
-    pub(crate) fn callee_call_uses_rust_auto_borrow_for_owned_struct(
+    /// True when the current function's emitted formal for `name` is shared `&T` / `&str`.
+    /// Preregistered formal strings are authoritative after formal emit (HashSet can lag).
+    pub(crate) fn caller_formal_emitted_shared_ref(&self, name: &str) -> bool {
+        if self.emitted_rust_ref_formals.contains(name) {
+            return true;
+        }
+        let Some(fn_name) = self.current_function_name.as_deref() else {
+            return false;
+        };
+        let needle = format!("{name}: &");
+        self.preregistered_free_function_emitted_params
+            .get(fn_name)
+            .into_iter()
+            .flatten()
+            .any(|formal| formal.contains(&needle) && !formal.contains(": &mut "))
+    }
+
+    /// Demoted `&T` outer formal (multipass readonly reuse) passed into an owned callee.
+    ///
+    /// Analyzer `inferred_borrowed_params` is not emit-truth: an owned formal
+    /// (`col: CatalogColumnBinding`) can still be marked Borrowed while Rust
+    /// emits by value. Last-use into `Vec::push` must move, not `.clone()`.
+    pub(crate) fn caller_demoted_non_copy_formal_into_owned_callee(&self, name: &str) -> bool {
+        if self.caller_keeps_owned_outer_formal(name) {
+            return false;
+        }
+        (self.emitted_rust_ref_formals.contains(name)
+            || self.inferred_borrowed_params.contains(name)
+            || self.str_ref_optimized_params.contains(name)
+            || self.current_fn_emitted_formal_is_shared_ref(name))
+            && self
+                .current_function_params
+                .iter()
+                .any(|p| p.name == name && !self.is_type_copy(&p.type_))
+    }
+
+    /// Local `let` bindings that hold owned non-Copy values (not outer formals).
+    pub(crate) fn local_binding_is_owned_non_copy(&self, name: &str) -> bool {
+        self.local_var_types.get(name).is_some_and(|t| {
+            !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                && !self.is_type_copy(t)
+                && !crate::type_classification::is_copy_pass_by_value_formal(t)
+        })
+    }
+
+    /// Owned local into an owned WJ text formal must move (P3.590b `path`), even when
+    /// stale registry metadata still marks the callee slot Borrowed / shared-ref.
+    pub(in crate::codegen::rust) fn local_should_move_into_owned_text_formal(
+        &self,
+        binding: &str,
+        sig: &crate::analyzer::FunctionSignature,
+        arg_index: usize,
+    ) -> bool {
+        let param_idx = sig.arg_param_index(arg_index);
+        let binding_is_text = self.local_var_types.get(binding).is_some_and(|t| {
+            let bare = match t {
+                Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                other => other,
+            };
+            crate::codegen::rust::types::is_windjammer_text_type(bare)
+        });
+        let is_caller_formal = self
+            .current_function_params
+            .iter()
+            .any(|p| p.name == binding);
+        let ast_plain_text = self.current_struct_name.as_ref().is_some_and(|sn| {
+            let simple = sig.name.rsplit("::").next().unwrap_or(sig.name.as_str());
+            self.struct_method_ast_formal_param_types
+                .get(sn.as_str())
+                .and_then(|methods| methods.get(simple))
+                .and_then(|formals| formals.get(arg_index))
+                .is_some_and(|t| {
+                    !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                        && crate::codegen::rust::types::is_windjammer_text_type(t)
+                })
+        });
+        let bare_wj_text_formal = ast_plain_text
+            || crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string_for_call_arg(
+                sig, arg_index,
+            )
+            || sig.formal_param_type(param_idx).is_some_and(|t| {
+                !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                    && crate::codegen::rust::types::is_windjammer_text_type(t)
+            });
+        let callee_owned_text =
+            crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx)
+                || (bare_wj_text_formal
+                    && (!is_caller_formal
+                        || !crate::ir::signature_bridge::call_site_needs_shared_ref_at_emit(
+                            sig, param_idx,
+                        )));
+        if !callee_owned_text {
+            return false;
+        }
+        if is_caller_formal {
+            return self.caller_keeps_owned_outer_formal(binding);
+        }
+        if binding_is_text {
+            return true;
+        }
+        true
+    }
+
+    /// Loop/match locals that are WJ text (possibly mis-tagged as `&string` in `local_var_types`).
+    pub(in crate::codegen::rust) fn local_binding_is_windjammer_text(&self, binding: &str) -> bool {
+        self.local_var_types.get(binding).is_some_and(|t| {
+            let bare = match t {
+                Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                other => other,
+            };
+            crate::codegen::rust::types::is_windjammer_text_type(bare)
+        })
+    }
+
+    /// Signature-driven: callee arg emits owned in Rust (global registry refresh wins).
+    pub(in crate::codegen::rust) fn callee_arg_emits_owned_contract(
+        &self,
+        callee_name: &str,
+        arg_index: usize,
+    ) -> bool {
+        self.ir_callee_arg_emits_owned_contract(
+            &self.signature_registry,
+            callee_name,
+            arg_index,
+            None,
+            None,
+        ) || self.global_signature_registry.as_ref().is_some_and(|g| {
+            self.ir_callee_arg_emits_owned_contract(g, callee_name, arg_index, None, None)
+        })
+    }
+
+    pub(in crate::codegen::rust) fn caller_emits_mut_ref_formal(&self, param_name: &str) -> bool {
+        self.emitted_rust_ref_formals.contains(param_name)
+            && self
+                .current_function_params
+                .iter()
+                .any(|p| p.name == param_name)
+            && !self.str_ref_optimized_params.contains(param_name)
+            && !self
+                .current_function_params
+                .iter()
+                .find(|p| p.name == param_name)
+                .is_some_and(|p| crate::codegen::rust::types::is_windjammer_text_type(&p.type_))
+    }
+
+    pub(in crate::codegen::rust) fn callee_slot_emits_mut_borrow(
+        &self,
+        callee_name: &str,
+        arg_index: usize,
+    ) -> bool {
+        let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
+        for key in [callee_name, simple] {
+            if let Some(sig) = self.signature_registry.get_signature(key).or_else(|| {
+                self.global_signature_registry
+                    .as_ref()
+                    .and_then(|g| g.get_signature(key))
+            }) {
+                let pidx = sig.arg_param_index(arg_index);
+                if matches!(
+                    sig.param_ownership.get(pidx),
+                    Some(crate::analyzer::OwnershipMode::MutBorrowed)
+                ) || sig
+                    .param_types
+                    .get(pidx)
+                    .is_some_and(|t| matches!(t, crate::parser::Type::MutableReference(_)))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// True when an owned caller param is passed to an owned callee formal and used again later.
+    pub(in crate::codegen::rust) fn should_auto_clone_reused_owned_param_at_call(
+        &self,
+        param_name: &str,
+        callee_name: &str,
+        arg_index: usize,
+    ) -> bool {
+        if self.callee_arg_expects_borrow_at_call(callee_name, arg_index) {
+            return false;
+        }
+        // Reused `&mut T` formals into `&mut T` callees reborrow — never `.clone()`.
+        if self.caller_emits_mut_ref_formal(param_name)
+            && self.callee_slot_emits_mut_borrow(callee_name, arg_index)
+        {
+            return false;
+        }
+        if self.binding_is_copy_pass_by_value_scalar(param_name)
+            || !self.caller_owned_non_copy_formal(param_name)
+            || !self.callee_arg_emits_owned_contract(callee_name, arg_index)
+        {
+            return false;
+        }
+        self.param_has_later_owned_formal_pass(param_name, self.current_statement_idx)
+    }
+
+    /// Append `.clone()` for signature-driven multi-use owned params (no analyzer site required).
+    pub(in crate::codegen::rust) fn append_clone_for_owned_non_copy_binding(
+        &self,
+        name: &str,
+        arg_str: &str,
+    ) -> String {
+        if arg_str.ends_with(".clone()")
+            || arg_str.ends_with(".to_string()")
+            || arg_str.contains("std::mem::take(")
+        {
+            return arg_str.to_string();
+        }
+        if self.binding_is_copy_pass_by_value_scalar(name)
+            || self.binding_name_is_copy(name)
+            || self.copy_match_payload_binding(name)
+            || self
+                .current_function_params
+                .iter()
+                .find(|p| p.name == name)
+                .is_some_and(|p| self.is_type_copy(&p.type_))
+            || self.local_var_types.get(name).is_some_and(|t| {
+                let bare = match t {
+                    Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                    other => other,
+                };
+                self.is_type_copy(bare)
+            })
+            || self.binding_is_runtime_non_clone(name)
+        {
+            return arg_str.to_string();
+        }
+        crate::codegen::rust::expression_utilities::append_rust_clone(arg_str)
+    }
+
+    /// Scanned runtime struct with no `Clone` (`Connection`) — never emit `.clone()`.
+    pub(in crate::codegen::rust) fn type_is_runtime_non_clone(&self, ty: &Type) -> bool {
+        let bare = match ty {
+            Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+            other => other,
+        };
+        let Type::Custom(name) = bare else {
+            return false;
+        };
+        let base = name.rsplit("::").next().unwrap_or(name.as_str());
+        !self.type_is_declared_in_crate(base)
+            && (self.signature_registry.runtime_type_is_non_clone(base)
+                || self.global_signature_registry.as_ref().is_some_and(|g| g.runtime_type_is_non_clone(base)))
+    }
+
+    /// Binding whose resolved type is a scanned runtime non-`Clone` struct.
+    pub(in crate::codegen::rust) fn binding_is_runtime_non_clone(&self, name: &str) -> bool {
+        if self
+            .current_function_params
+            .iter()
+            .find(|p| p.name == name)
+            .is_some_and(|p| self.type_is_runtime_non_clone(&p.type_))
+        {
+            return true;
+        }
+        self.local_var_types
+            .get(name)
+            .is_some_and(|t| self.type_is_runtime_non_clone(t))
+    }
+
+    /// Owned caller param → owned callee formal, used again at a later owned call site.
+    pub(in crate::codegen::rust) fn emit_signature_driven_reused_owned_param_clone(
+        &self,
+        name: &str,
+        arg_str: &str,
+        callee_name: &str,
+        arg_index: usize,
+    ) -> String {
+        if self.should_auto_clone_reused_owned_param_at_call(name, callee_name, arg_index) {
+            self.append_clone_for_owned_non_copy_binding(name, arg_str)
+        } else {
+            arg_str.to_string()
+        }
+    }
+
+    /// True when an owned caller param will be passed to another owned formal later in this fn.
+    pub(in crate::codegen::rust) fn caller_param_has_later_owned_formal_pass(
+        &self,
+        param_name: &str,
+    ) -> bool {
+        self.caller_owned_non_copy_formal(param_name)
+            && !self.binding_is_copy_pass_by_value_scalar(param_name)
+            && self.param_has_later_owned_formal_pass(param_name, self.current_statement_idx)
+    }
+
+    /// True when a local binding is read again after the current statement (liveness fact).
+    pub(in crate::codegen::rust) fn local_binding_reused_after_current_statement(
+        &self,
+        name: &str,
+    ) -> bool {
+        // `map = f(map)` / tuple writeback moves then rebinds — not multi-use.
+        !self.current_stmt_restores_binding_after_move(name) && self.read_after_current_statement(name)
+    }
+
+    /// Auto-clone / signature-driven reuse must survive post-IR borrow reapply and peel passes.
+    pub(in crate::codegen::rust) fn must_preserve_auto_clone_for_reuse(
         &self,
         arg_expr: &Expression<'ast>,
     ) -> bool {
         match arg_expr {
             Expression::Identifier { name, .. } => {
-                if !self.caller_owned_non_copy_formal(name) {
-                    return false;
-                }
-                let body: Vec<_> = self.current_function_body.iter().copied().collect();
-                !self.current_fn_forward_ref_if_params.contains(name)
-                    && !self.param_used_in_if_with_condition_and_branches(&body, name)
-                    && !self.param_used_in_any_if_condition(&body, name)
+                self.local_binding_reused_after_current_statement(name)
+                    || self.caller_param_has_later_owned_formal_pass(name)
             }
             _ => false,
         }
+    }
+
+    /// Current statement restores `binding` after moving it into a call
+    // (`let (binding, …) = f(binding, …)`). Later same-name uses are a
+    /// new generation — not multi-use of this move.
+    pub(in crate::codegen::rust) fn current_stmt_restores_binding_after_move(
+        &self,
+        binding: &str,
+    ) -> bool {
+        // Nested blocks swap `current_function_body` to a slice; auto-clone indices stay
+        // function-wide (`auto_clone_counter`). tuple writeback must scan the full body.
+        let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty()
+            && self.current_function_body.len() != self.full_function_body_snapshot.len()
+        {
+            self.full_function_body_snapshot.to_vec()
+        } else {
+            self.current_function_body.to_vec()
+        };
+        crate::auto_clone::AutoCloneAnalysis::stmt_restores_binding_after_move(
+            &body,
+            binding,
+            self.current_statement_idx,
+        )
+    }
+
+    pub(in crate::codegen::rust) fn param_has_later_owned_formal_pass(
+        &self,
+        param_name: &str,
+        from_stmt_idx: usize,
+    ) -> bool {
+        // Same-stmt ownership restore (`let (row, id) = col_string(row, …)`): later
+        // `row` uses the rebound value, so this move must not auto-clone.
+        if from_stmt_idx == self.current_statement_idx
+            && self.current_stmt_restores_binding_after_move(param_name)
+        {
+            return false;
+        }
+        self.read_after_current_statement(param_name)
+    }
+
+    /// Rust function calls do not auto-coerce owned non-Copy bindings to `&T` — emit `&binding`
+    /// explicitly when the callee contract expects shared borrow (dogfood `engine.put(&key)`).
+    pub(crate) fn callee_call_uses_rust_auto_borrow_for_owned_struct(
+        &self,
+        _arg_expr: &Expression<'ast>,
+    ) -> bool {
+        false
     }
 
     /// Borrow/clone coercion for forward-ref and mixed-forwarder facade params at self calls.
@@ -2204,16 +2970,13 @@ impl<'ast> CodeGenerator<'ast> {
             // Copy / owned-pass formals must stay by-value (`search.update(dt)` not `&dt`).
             // Forward-ref borrowing in `if` is only for non-Copy values that would move.
             // Copy aggregates (`through: Lsn`) are not scalar pass-by-value but still
-            // must not gain `&through` into owned formals (DB-060).
+            // must not gain `&through` into owned formals (regression-060).
             let caller_copy_aggregate = self.current_function_params.iter().any(|p| {
                 p.name == *name
                     && self.is_type_copy(&p.type_)
                     && !crate::type_classification::is_copy_pass_by_value_formal(&p.type_)
             });
-            if self.caller_param_is_copy_pass_by_value(name)
-                || caller_copy_aggregate
-                || callee_wants_owned
-            {
+            if self.caller_param_is_copy_pass_by_value(name) || caller_copy_aggregate {
                 return;
             }
             if coerced.ends_with(".clone()") {
@@ -2224,12 +2987,11 @@ impl<'ast> CodeGenerator<'ast> {
             }
             return;
         }
-        let body: Vec<_> = self.current_function_body.iter().copied().collect();
+        let body: Vec<_> = self.current_function_body.to_vec();
         let is_forward_ref = self.current_fn_forward_ref_if_params.contains(name)
             || self.param_used_in_if_with_condition_and_branches(&body, name)
             || self.param_used_in_any_if_condition(&body, name);
-        let is_mixed = self.current_fn_mixed_forwarder_params.contains(name)
-            || is_forward_ref;
+        let is_mixed = self.current_fn_mixed_forwarder_params.contains(name) || is_forward_ref;
         if !caller_owned || (!is_forward_ref && !is_mixed) {
             if !self.in_if_condition
                 && caller_owned
@@ -2246,6 +3008,7 @@ impl<'ast> CodeGenerator<'ast> {
             if !self.in_if_condition
                 && caller_owned
                 && callee_wants_shared_borrow
+                && !callee_wants_owned
                 && !coerced.starts_with('&')
                 && !self.callee_call_uses_rust_auto_borrow_for_owned_struct(arg_expr)
             {
@@ -2268,7 +3031,7 @@ impl<'ast> CodeGenerator<'ast> {
             return;
         }
         if self.in_if_condition && is_forward_ref {
-            if self.caller_param_is_copy_pass_by_value(name) || callee_wants_owned {
+            if self.caller_param_is_copy_pass_by_value(name) {
                 return;
             }
             if coerced.ends_with(".clone()") {
@@ -2280,9 +3043,23 @@ impl<'ast> CodeGenerator<'ast> {
             return;
         }
         if self.in_if_condition {
+            if callee_wants_owned {
+                if let Expression::Identifier { name, .. } = arg_expr {
+                    if self.caller_owned_non_copy_formal(name) && !coerced.ends_with(".clone()") {
+                        *coerced = format!("{coerced}.clone()");
+                    }
+                }
+            } else if callee_wants_shared_borrow
+                && !callee_wants_owned
+                && caller_owned
+                && !coerced.starts_with('&')
+                && !coerced.starts_with("&mut ")
+            {
+                *coerced = format!("&{coerced}");
+            }
             return;
         }
-        if callee_wants_shared_borrow {
+        if callee_wants_shared_borrow && !callee_wants_owned {
             if !coerced.starts_with('&')
                 && !(self.callee_call_uses_rust_auto_borrow_for_owned_struct(arg_expr)
                     && !is_forward_ref)
@@ -2300,89 +3077,6 @@ impl<'ast> CodeGenerator<'ast> {
         {
             *coerced =
                 crate::codegen::rust::expression_utilities::coerce_borrowed_arg_to_owned(coerced);
-        }
-    }
-
-    /// Final call-site pass for owned outer formals: borrow in `if` conditions, clone for owned callees elsewhere.
-    pub(crate) fn finalize_owned_outer_formal_call_arg(
-        &self,
-        coerced: &mut String,
-        arg_expr: &Expression<'ast>,
-        callee_wants_shared_borrow: bool,
-        callee_wants_owned: bool,
-    ) {
-        let Expression::Identifier { name, .. } = arg_expr else {
-            return;
-        };
-        if !self.caller_keeps_owned_outer_formal(name) {
-            return;
-        }
-        if self.in_if_condition {
-            // Signature-driven: never borrow Copy / owned-pass args in `if` conditions.
-            // The forward-ref heuristic exists to avoid moving non-Copy formals; Copy
-            // and callee-owned contracts must remain by-value (`update(dt)` not `&dt`).
-            // Copy aggregates (`through: Lsn`) are not `is_copy_pass_by_value_formal`
-            // but still pass by value into owned formals (DB-060).
-            let caller_copy_aggregate = self.current_function_params.iter().any(|p| {
-                p.name == *name
-                    && self.is_type_copy(&p.type_)
-                    && !crate::type_classification::is_copy_pass_by_value_formal(&p.type_)
-            });
-            if self.caller_param_is_copy_pass_by_value(name)
-                || caller_copy_aggregate
-                || callee_wants_owned
-            {
-                return;
-            }
-            if !callee_wants_shared_borrow {
-                return;
-            }
-            if !coerced.starts_with('&') {
-                if coerced.ends_with(".clone()") {
-                    let base = coerced.trim_end_matches(".clone()").trim();
-                    *coerced = format!("&{base}");
-                } else {
-                    *coerced = format!("&{coerced}");
-                }
-            }
-            return;
-        }
-        if callee_wants_owned
-            && !callee_wants_shared_borrow
-            && (coerced.starts_with("&mut ") || coerced.starts_with('&'))
-        {
-            if let Expression::Identifier { name, .. } = arg_expr {
-                if self.match_arm_bindings.contains(name.as_str())
-                    && !coerced.starts_with("&mut ")
-                {
-                    return;
-                }
-            }
-            *coerced =
-                crate::codegen::rust::expression_utilities::coerce_borrowed_arg_to_owned(coerced);
-        } else if callee_wants_owned
-            && !callee_wants_shared_borrow
-            && !coerced.ends_with(".clone()")
-            && !coerced.starts_with('&')
-            && !coerced.starts_with("&mut ")
-            && (self.current_fn_forward_ref_if_params.contains(name)
-                || self.current_fn_mixed_forwarder_params.contains(name))
-        {
-            // Bare owned formals move by value. Only clone when auto-clone says this
-            // statement reuses the binding — never unconditional `.clone()` on
-            // `local.merge(remote)` / other single-use owned method args.
-            let needs_reuse = self.auto_clone_analysis.as_ref().is_some_and(|a| {
-                a.needs_clone(name, self.current_statement_idx).is_some()
-            });
-            if needs_reuse {
-                *coerced = format!("{coerced}.clone()");
-            }
-        } else if callee_wants_shared_borrow
-            && !callee_wants_owned
-            && !coerced.starts_with('&')
-            && !self.callee_call_uses_rust_auto_borrow_for_owned_struct(arg_expr)
-        {
-            *coerced = format!("&{coerced}");
         }
     }
 
@@ -2419,17 +3113,64 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Pure-forwarding strip, but keep callee-required borrows (asymmetric facade calls).
+    ///
+    /// P3.654–657: layered WJ stubs may still report owned `string` for runtime
+    /// `crypto`/`regex`/`mime` formals while the scanner baseline is `&str`. Do not
+    /// peel a call-site `&` that `runtime_std_param_needs_auto_borrow_resolved` requires.
     pub(crate) fn maybe_pure_forwarding_strip_call_arg(
         &self,
         coerced: &mut String,
         arg_expr: &Expression<'ast>,
-        _receiver_type: Option<&str>,
-        _method: Option<&str>,
-        _arg_index: Option<usize>,
-        _user_arg_count: Option<usize>,
+        callee_name: Option<&str>,
+        arg_index: Option<usize>,
+        callee_sig: Option<&crate::analyzer::FunctionSignature>,
     ) {
         if !self.current_func_is_pure_forwarding_delegate {
             return;
+        }
+        if let (Some(sig), Some(arg_idx)) = (callee_sig, arg_index) {
+            let pidx = sig.arg_param_index(arg_idx);
+            let runtime_std_needs_borrow = [callee_name, Some(sig.name.as_str())]
+                .into_iter()
+                .flatten()
+                .any(|key| {
+                    crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
+                        &self.signature_registry,
+                        key,
+                        Some(sig),
+                        arg_idx,
+                    )
+                });
+            let callee_needs_borrow = crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+                sig, pidx,
+            ) || crate::ir::signature_bridge::call_site_expects_shared_borrow(sig, pidx)
+                || crate::codegen::rust::stdlib_method_traits::runtime_wj_owned_rust_borrowed_param(
+                    sig, arg_idx,
+                )
+                || runtime_std_needs_borrow;
+            if callee_needs_borrow {
+                return;
+            }
+        }
+        // Preregistered owned Rust formals beat stale borrow metadata on the callee sig
+        // (`TxnManager::get` → `MemoryEngine::get(key)` not `&key`).
+        if let (Some(arg_idx), Expression::Identifier { .. }) = (arg_index, arg_expr) {
+            let simple = callee_sig
+                .and_then(|s| s.name.rsplit("::").next())
+                .unwrap_or("");
+            if let Some(formals) = [callee_sig.map(|s| s.name.as_str()), Some(simple)]
+                .iter()
+                .filter_map(|k| *k)
+                .find_map(|key| self.preregistered_free_function_emitted_params.get(key))
+                .or_else(|| self.preregistered_free_function_emitted_params.get(simple))
+            {
+                if formals.get(arg_idx).is_some_and(|f| {
+                    !f.contains(": &") && !f.contains(": &mut ") && !f.contains(": &'a ")
+                }) {
+                    self.pure_forwarding_strip_call_arg(coerced, arg_expr);
+                    return;
+                }
+            }
         }
         // Single-expression owned-formal delegates (TxnManager::seed_write) must not keep
         // stale registry `&` from callee body analysis (MemoryEngine::seed_write key.bytes.len()).
@@ -2442,13 +3183,13 @@ impl<'ast> CodeGenerator<'ast> {
         condition: &Expression<'ast>,
         mut cond_str: String,
     ) -> String {
-        let body: Vec<_> = self.current_function_body.iter().copied().collect();
+        let body: Vec<_> = self.current_function_body.to_vec();
         for param in &self.current_function_params {
             if param.name == "self" || self.emitted_rust_ref_formals.contains(&param.name) {
                 continue;
             }
             // Copy scalars and Copy aggregates (Lsn, …) pass by value at call sites —
-            // do not rewrite to `(&param)` in if conditions (DB-060).
+            // do not rewrite to `(&param)` in if conditions (regression-060).
             if self.is_type_copy(&param.type_) {
                 continue;
             }
@@ -2461,10 +3202,20 @@ impl<'ast> CodeGenerator<'ast> {
             if !self.expr_mentions_param_as_call_arg_in_expr(&param.name, condition) {
                 continue;
             }
-            // Only rewrite when a callee in this condition expects a shared `&T` for
-            // this binding. Blind `policy,` → `&policy,` breaks owned recursive calls
-            // (ReBAC `resolve_check(policy: Policy)` inside `if`).
-            if !self.expr_call_expects_shared_borrow_for_param(condition, &param.name) {
+            let if_facade_borrow = self.current_fn_forward_ref_if_params.contains(&param.name)
+                && self.param_used_in_if_with_condition_and_branches(&body, &param.name);
+            // Owned callee formals (`query: String`) must not become `&query` just
+            // because the call sits in an if condition.
+            if self.expr_call_expects_owned_formal_for_param(condition, &param.name) {
+                continue;
+            }
+            // Shared-ref callees need explicit `&` in the condition. If-facade forward-ref
+            // (param in condition + then/else body) also borrows even when the callee stub
+            // is still WJ-owned — sibling methods may not be codegen'd yet (LsmStore::put_value
+            // → key_in_latest_base). Blind `policy,` → `&policy,` still blocked unless facade.
+            if !self.expr_call_expects_shared_borrow_for_param(condition, &param.name)
+                && !if_facade_borrow
+            {
                 continue;
             }
             let bare = format!("({})", param.name);
@@ -2477,12 +3228,68 @@ impl<'ast> CodeGenerator<'ast> {
             if cond_str.contains(&bare_comma) && !cond_str.contains(&borrowed_comma) {
                 cond_str = cond_str.replace(&bare_comma, &borrowed_comma);
             }
+            // `param.clone()` in the condition is a stale borrow: turn it into `&param`. The one exception is an
+            // extern string argument, `string_to_ffi(p.clone())`: that clone is the conversion to an owned
+            // FfiString, so it stays (rustc E0308 otherwise). The rewrite lives in `call_site_borrow`, next to its
+            // sibling borrow fix-ups.
+            cond_str = super::call_site_borrow::borrow_stale_param_clones(&cond_str, &param.name);
         }
         cond_str
     }
 
-    /// True when some call/method in `expr` takes `param_name` into a shared-ref formal.
-    fn expr_call_expects_shared_borrow_for_param(
+    /// When an if-condition passes an owned outer param into an owned callee formal,
+    /// clone at the call site so the then-branch can reuse the binding (list_unique / ReBAC).
+    pub(crate) fn coerce_owned_params_clone_in_if_condition(
+        &self,
+        condition: &Expression<'ast>,
+        mut cond_str: String,
+    ) -> String {
+        let body: Vec<_> = self.current_function_body.to_vec();
+        for param in &self.current_function_params {
+            if param.name == "self" || self.is_type_copy(&param.type_) {
+                continue;
+            }
+            if !self.caller_owned_non_copy_formal(&param.name) {
+                continue;
+            }
+            if !self.expr_mentions_param_as_call_arg_in_expr(&param.name, condition) {
+                continue;
+            }
+            if self.current_fn_forward_ref_if_params.contains(&param.name)
+                && self.param_used_in_if_with_condition_and_branches(&body, &param.name)
+                && !self.expr_call_expects_owned_formal_for_param(condition, &param.name)
+            {
+                continue;
+            }
+            if self.current_fn_mixed_forwarder_params.contains(&param.name)
+                && self.expr_mentions_param_as_call_arg_in_expr(&param.name, condition)
+                && !self.expr_call_expects_owned_formal_for_param(condition, &param.name)
+            {
+                continue;
+            }
+            if !self.expr_call_expects_owned_formal_for_param(condition, &param.name) {
+                continue;
+            }
+            let clone_comma = format!("{}.clone(),", param.name);
+            if cond_str.contains(&clone_comma) {
+                continue;
+            }
+            let bare_comma = format!("({},", param.name);
+            let cloned_comma = format!("({}.clone(),", param.name);
+            if cond_str.contains(&bare_comma) {
+                cond_str = cond_str.replace(&bare_comma, &cloned_comma);
+            }
+            let bare_fn = format!("({}", param.name);
+            let cloned_fn = format!("({}.clone()", param.name);
+            if cond_str.contains(&bare_fn) && !cond_str.contains(&cloned_fn) {
+                cond_str = cond_str.replace(&bare_fn, &cloned_fn);
+            }
+        }
+        cond_str
+    }
+
+    /// True when some call/method in `expr` takes `param_name` into an owned formal.
+    fn expr_call_expects_owned_formal_for_param(
         &self,
         expr: &Expression<'ast>,
         param_name: &str,
@@ -2500,35 +3307,54 @@ impl<'ast> CodeGenerator<'ast> {
                 };
                 if let Some(fname) = func_name {
                     let simple = fname.rsplit("::").next().unwrap_or(fname);
-                    let sig = crate::codegen::rust::signature_promotion::pick_codegen_refreshed_signature([
-                        self.signature_registry.get_signature(fname).cloned(),
-                        self.signature_registry.get_signature(simple).cloned(),
-                        self.global_signature_registry
-                            .as_ref()
-                            .and_then(|g| g.get_signature(fname).cloned()),
-                        self.global_signature_registry
-                            .as_ref()
-                            .and_then(|g| g.get_signature(simple).cloned()),
-                    ]);
+                    let sig =
+                        crate::codegen::rust::signature_promotion::pick_codegen_refreshed_signature(
+                            [
+                                self.signature_registry.get_signature(fname).cloned(),
+                                self.signature_registry.get_signature(simple).cloned(),
+                                self.global_signature_registry
+                                    .as_ref()
+                                    .and_then(|g| g.get_signature(fname).cloned()),
+                                self.global_signature_registry
+                                    .as_ref()
+                                    .and_then(|g| g.get_signature(simple).cloned()),
+                            ],
+                        );
                     if let Some(sig) = sig.as_ref() {
                         for (i, (_, arg)) in arguments.iter().enumerate() {
                             if matches!(arg, Expression::Identifier { name, .. } if name == param_name)
                             {
-                                let pidx = sig.arg_param_index(i);
-                                if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                                    sig, pidx,
-                                ) || crate::ir::signature_bridge::call_site_expects_shared_borrow(
-                                    sig, pidx,
+                                let refreshed = self
+                                    .refresh_call_site_signature_for_arg(
+                                        Some(sig.clone()),
+                                        fname,
+                                        i,
+                                    )
+                                    .unwrap_or_else(|| sig.clone());
+                                let pidx = refreshed.arg_param_index(i);
+                                if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+                                    &refreshed, pidx,
                                 ) {
-                                    return true;
+                                    continue;
                                 }
+                                if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                                &refreshed, pidx,
+                            ) || crate::codegen::rust::signature_promotion::bare_formal_is_vec_or_map(
+                                &refreshed, pidx,
+                            ) || self.preregistered_free_call_arg_emits_owned(fname, i)
+                            || crate::ir::signature_bridge::call_site_expects_owned_pass(
+                                &refreshed, pidx,
+                            ) {
+                                return true;
+                            }
                             }
                         }
                     }
                 }
-                arguments.iter().any(|(_, arg)| {
-                    self.expr_call_expects_shared_borrow_for_param(arg, param_name)
-                }) || self.expr_call_expects_shared_borrow_for_param(function, param_name)
+                arguments
+                    .iter()
+                    .any(|(_, arg)| self.expr_call_expects_owned_formal_for_param(arg, param_name))
+                    || self.expr_call_expects_owned_formal_for_param(function, param_name)
             }
             Expression::MethodCall {
                 object,
@@ -2552,7 +3378,117 @@ impl<'ast> CodeGenerator<'ast> {
                             if matches!(arg, Expression::Identifier { name, .. } if name == param_name)
                             {
                                 let pidx = sig.arg_param_index(i);
-                                if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
+                                if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+                                    &sig, pidx,
+                                ) {
+                                    continue;
+                                }
+                                if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                                    &sig, pidx,
+                                ) || crate::ir::signature_bridge::call_site_expects_owned_pass(
+                                    &sig, pidx,
+                                ) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+                arguments
+                    .iter()
+                    .any(|(_, arg)| self.expr_call_expects_owned_formal_for_param(arg, param_name))
+                    || self.expr_call_expects_owned_formal_for_param(object, param_name)
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_call_expects_owned_formal_for_param(left, param_name)
+                    || self.expr_call_expects_owned_formal_for_param(right, param_name)
+            }
+            Expression::Unary { operand, .. } => {
+                self.expr_call_expects_owned_formal_for_param(operand, param_name)
+            }
+            Expression::FieldAccess { object, .. } => {
+                self.expr_call_expects_owned_formal_for_param(object, param_name)
+            }
+            _ => false,
+        }
+    }
+
+    /// True when some call/method in `expr` takes `param_name` into a shared-ref formal.
+    fn expr_call_expects_shared_borrow_for_param(
+        &self,
+        expr: &Expression<'ast>,
+        param_name: &str,
+    ) -> bool {
+        match expr {
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
+                let func_name = match &**function {
+                    Expression::Identifier { name, .. } => Some(name.as_str()),
+                    Expression::FieldAccess { field, .. } => Some(field.as_str()),
+                    _ => None,
+                };
+                if let Some(fname) = func_name {
+                    let simple = fname.rsplit("::").next().unwrap_or(fname);
+                    let sig =
+                        crate::codegen::rust::signature_promotion::pick_codegen_refreshed_signature(
+                            [
+                                self.signature_registry.get_signature(fname).cloned(),
+                                self.signature_registry.get_signature(simple).cloned(),
+                                self.global_signature_registry
+                                    .as_ref()
+                                    .and_then(|g| g.get_signature(fname).cloned()),
+                                self.global_signature_registry
+                                    .as_ref()
+                                    .and_then(|g| g.get_signature(simple).cloned()),
+                            ],
+                        );
+                    if let Some(sig) = sig.as_ref() {
+                        for (i, (_, arg)) in arguments.iter().enumerate() {
+                            if matches!(arg, Expression::Identifier { name, .. } if name == param_name)
+                            {
+                                let pidx = sig.arg_param_index(i);
+                                if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+                                    sig, pidx,
+                                ) || crate::ir::signature_bridge::call_site_expects_shared_borrow(
+                                    sig, pidx,
+                                ) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+                arguments
+                    .iter()
+                    .any(|(_, arg)| self.expr_call_expects_shared_borrow_for_param(arg, param_name))
+                    || self.expr_call_expects_shared_borrow_for_param(function, param_name)
+            }
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                ..
+            } => {
+                let recv_ty = self.infer_expression_type(object).and_then(|t| match t {
+                    Type::Custom(name) => Some(name),
+                    Type::Reference(inner) | Type::MutableReference(inner) => match *inner {
+                        Type::Custom(name) => Some(name),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                if let Some(rt) = recv_ty.as_deref() {
+                    if let Some(sig) =
+                        self.resolve_method_function_signature(rt, method, arguments.len())
+                    {
+                        for (i, (_, arg)) in arguments.iter().enumerate() {
+                            if matches!(arg, Expression::Identifier { name, .. } if name == param_name)
+                            {
+                                let pidx = sig.arg_param_index(i);
+                                if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
                                     &sig, pidx,
                                 ) || crate::ir::signature_bridge::call_site_expects_shared_borrow(
                                     &sig, pidx,
@@ -2563,9 +3499,10 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                 }
-                arguments.iter().any(|(_, arg)| {
-                    self.expr_call_expects_shared_borrow_for_param(arg, param_name)
-                }) || self.expr_call_expects_shared_borrow_for_param(object, param_name)
+                arguments
+                    .iter()
+                    .any(|(_, arg)| self.expr_call_expects_shared_borrow_for_param(arg, param_name))
+                    || self.expr_call_expects_shared_borrow_for_param(object, param_name)
             }
             Expression::Binary { left, right, .. } => {
                 self.expr_call_expects_shared_borrow_for_param(left, param_name)
@@ -2582,10 +3519,9 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// True when the named caller formal is a Copy pass-by-value type (`f32`, `i32`, …).
-    fn caller_param_is_copy_pass_by_value(&self, name: &str) -> bool {
+    pub(crate) fn caller_param_is_copy_pass_by_value(&self, name: &str) -> bool {
         self.current_function_params.iter().any(|p| {
-            p.name == name
-                && crate::type_classification::is_copy_pass_by_value_formal(&p.type_)
+            p.name == name && crate::type_classification::is_copy_pass_by_value_formal(&p.type_)
         })
     }
 
@@ -2636,9 +3572,7 @@ impl<'ast> CodeGenerator<'ast> {
                     })
             }
             crate::parser::Statement::While { body, .. }
-            | crate::parser::Statement::Loop { body, .. }
-            | crate::parser::Statement::Thread { body, .. }
-            | crate::parser::Statement::Async { body, .. } => {
+            | crate::parser::Statement::Loop { body, .. } => {
                 self.param_used_in_any_if_condition(body.as_slice(), param_name)
             }
             crate::parser::Statement::For { body, .. } => {
@@ -2664,19 +3598,17 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } => {
                 self.expr_mentions_param_name_in_if_scan(param_name, function)
-                    || arguments.iter().any(|(_, arg)| {
-                        self.expr_mentions_param_name_in_if_scan(param_name, arg)
-                    })
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| self.expr_mentions_param_name_in_if_scan(param_name, arg))
             }
             Expression::MethodCall {
-                object,
-                arguments,
-                ..
+                object, arguments, ..
             } => {
                 self.expr_mentions_param_name_in_if_scan(param_name, object)
-                    || arguments.iter().any(|(_, arg)| {
-                        self.expr_mentions_param_name_in_if_scan(param_name, arg)
-                    })
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| self.expr_mentions_param_name_in_if_scan(param_name, arg))
             }
             Expression::Binary { left, right, .. } => {
                 self.expr_mentions_param_name_in_if_scan(param_name, left)
@@ -2703,7 +3635,8 @@ impl<'ast> CodeGenerator<'ast> {
             || self.match_arm_bindings.contains(name.as_str())
             || self.inferred_borrowed_params.contains(name.as_str())
             || self.inferred_mut_borrowed_params.contains(name.as_str())
-            || self.current_function_params.iter().any(|p| p.name == *name);
+            || self.current_function_params.iter().any(|p| p.name == *name)
+            || self.local_variable_scopes.iter().any(|scope| scope.contains(name.as_str()));
         if is_local_variable {
             return arg_str.to_string();
         }
@@ -2717,9 +3650,7 @@ impl<'ast> CodeGenerator<'ast> {
             .param_ownership
             .iter()
             .enumerate()
-            .filter(|(_, o)| {
-                matches!(o, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
-            })
+            .filter(|(_, o)| matches!(o, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed))
             .map(|(idx, _)| idx)
             .collect();
         if has_borrowed.is_empty() {
@@ -2734,12 +3665,7 @@ impl<'ast> CodeGenerator<'ast> {
                 _ => format!("__cb{j}"),
             })
             .collect();
-        format!(
-            "|{}| {}({})",
-            wrapper.join(", "),
-            name,
-            call.join(", ")
-        )
+        format!("|{}| {}({})", wrapper.join(", "), name, call.join(", "))
     }
 
     /// Copy payload from a `match` / `if let` pattern (enum tuple field, etc.).
@@ -2769,6 +3695,53 @@ impl<'ast> CodeGenerator<'ast> {
         name.to_string()
     }
 
+    /// HashSet/HashMap loop elements are `&T` — deref when callee expects owned Copy scalar.
+    ///
+    /// Never emit `*binding.clone()`: `&Copy::clone` autoderefs to owned Copy, so a leading
+    /// `*` would deref the owned value (E0614). Strip redundant `.clone()` then emit `*binding`.
+    pub(crate) fn normalize_borrowed_iter_elem_for_owned_copy_scalar(
+        &self,
+        arg_expr: &Expression<'ast>,
+        coerced: &str,
+        sig: &crate::analyzer::FunctionSignature,
+        arg_index: usize,
+    ) -> String {
+        let Expression::Identifier { name, .. } = arg_expr else {
+            return coerced.to_string();
+        };
+        if !self.borrowed_iterator_vars.contains(name) {
+            return coerced.to_string();
+        }
+        let pidx = sig.arg_param_index(arg_index);
+        if crate::ir::signature_bridge::call_site_expects_shared_borrow(sig, pidx) {
+            return coerced.to_string();
+        }
+        let wants_owned_copy_scalar = sig
+            .formal_param_type(pidx)
+            .or_else(|| sig.param_types.get(pidx))
+            .is_some_and(|t| {
+                let bare = match t {
+                    Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                    other => other,
+                };
+                crate::type_classification::is_copy_pass_by_value_formal(bare)
+            });
+        if !wants_owned_copy_scalar {
+            return coerced.to_string();
+        }
+        let mut base = coerced.to_string();
+        crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut base);
+        if let Some(rest) = base.strip_prefix("&mut ") {
+            base = rest.to_string();
+        } else if let Some(rest) = base.strip_prefix('&') {
+            base = rest.to_string();
+        }
+        if base.starts_with('*') {
+            return base;
+        }
+        format!("*{base}")
+    }
+
     /// Whether a binding (param, local, or implicit struct field) is Copy.
     pub(crate) fn binding_name_is_copy(&self, name: &str) -> bool {
         if self
@@ -2779,19 +3752,15 @@ impl<'ast> CodeGenerator<'ast> {
         {
             return true;
         }
-        if self
-            .local_var_types
-            .get(name)
-            .is_some_and(|t| self.is_type_copy(t))
-        {
-            return true;
-        }
         if self.local_var_types.get(name).is_some_and(|t| {
-            matches!(
-                t,
-                Type::Reference(inner) | Type::MutableReference(inner)
-                    if self.is_type_copy(inner.as_ref())
-            )
+            // `&Note` is Copy as a reference. The binding is Copy only when the
+            // pointee is Copy — otherwise owned formals must clone (P3.725).
+            // Peel every ref layer: `&&Vec` is not Copy just because `&T` is.
+            let mut cur = t;
+            while let Type::Reference(inner) | Type::MutableReference(inner) = cur {
+                cur = inner.as_ref();
+            }
+            self.is_type_copy(cur)
         }) {
             return true;
         }
@@ -2819,7 +3788,31 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     pub(crate) fn maybe_auto_clone(&self, name: &str, arg_str: &str) -> String {
-        if self.match_arm_bindings.contains(name) {
+        // unit keywords / `Type::Variant` paths are constructors, not bindings.
+        if name == "None"
+            || name == "true"
+            || name == "false"
+            || name.ends_with("::None")
+            || crate::type_classification::is_enum_variant_constructor_path(name)
+        {
+            return arg_str.to_string();
+        }
+        // Copy unit-enum formals/locals never need reuse `.clone()`.
+        if self.binding_name_is_copy(name)
+            || self.current_function_params.iter().any(|p| {
+                p.name == name && matches!(&p.type_, Type::Custom(n) if self.enum_is_unit_copy(n))
+            })
+            || self
+                .local_var_types
+                .get(name)
+                .is_some_and(|t| matches!(t, Type::Custom(n) if self.enum_is_unit_copy(n)))
+        {
+            return arg_str.to_string();
+        }
+        // P3.574 / owned non-Copy match payloads (`Ok(expr)`) still move at
+        // owned formals and need analysis-driven `.clone()` on reuse. Skip only Copy
+        // payloads (`r: f32`) — blanket skip caused E0382 in wj-cron.
+        if self.copy_match_payload_binding(name) {
             return arg_str.to_string();
         }
         if self.in_user_written_closure && self.user_closure_params.contains(name) {
@@ -2844,20 +3837,18 @@ impl<'ast> CodeGenerator<'ast> {
             return arg_str.to_string();
         }
 
-        let dominated = self.auto_clone_analysis.as_ref().is_some_and(|a| {
-            a.needs_clone(name, self.current_statement_idx).is_some()
-        });
+        let dominated = self
+            .auto_clone_analysis
+            .as_ref()
+            .is_some_and(|a| a.needs_clone(name, self.current_statement_idx).is_some());
 
-        if !dominated
-            || arg_str.ends_with(".clone()")
-            || arg_str.ends_with(".to_string()")
-        {
+        if !dominated || arg_str.ends_with(".clone()") || arg_str.ends_with(".to_string()") {
             return arg_str.to_string();
         }
 
         // Borrowed *emitted* formals (`&T`) don't move — skip clone. Owned formals that
         // the analyzer still marks Borrowed (Copy aggregates / match-project callees)
-        // still move at owned call sites and need `.clone()` on reuse (DB-063 Value).
+        // still move at owned call sites and need `.clone()` on reuse (regression-063 Value).
         if (self.inferred_borrowed_params.contains(name)
             || self.inferred_mut_borrowed_params.contains(name))
             && (self.emitted_rust_ref_formals.contains(name)
@@ -2874,30 +3865,152 @@ impl<'ast> CodeGenerator<'ast> {
             return arg_str.to_string();
         }
 
-        if self.local_var_types.get(name).is_some_and(|t| {
-            matches!(t, Type::Reference(_) | Type::MutableReference(_))
-        }) && crate::codegen::rust::types::return_type_is_vec_of_shared_refs(
-            self.current_function_return_type.as_ref(),
-        ) {
+        // Borrowed iterator elements that are Copy scalars (`&i64` from HashSet)
+        // must not get `.clone()` — IR deref (`*post`) owns the value; `*post.clone()`
+        // is E0614 because `&T::clone` autoderefs to owned T.
+        if self.borrowed_iterator_vars.contains(name)
+            && (self.binding_is_copy_pass_by_value_scalar(name) || self.binding_name_is_copy(name))
+        {
+            return arg_str.to_string();
+        }
+
+        if self
+            .local_var_types
+            .get(name)
+            .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
+            && crate::codegen::rust::types::return_type_is_vec_of_shared_refs(
+                self.current_function_return_type.as_ref(),
+            )
+        {
             return arg_str.to_string();
         }
 
         // Only scalar Copy formals (i64/bool/…) skip clone. Copy aggregates/enums
-        // (Value, Lsn, …) still need `.clone()` for multi-use owned moves (DB-063).
+        // (Value, Lsn, …) still need `.clone()` for multi-use owned moves (regression-063).
+        // module `pub const` of Copy type (u32 MAT_TRIM / VIEWER_GRID) auto-copies —
+        // never `G.clone()` / `(G as i32).clone()` / `(mats::MAT_TRIM as i32).clone()`.
+        if self
+            .current_function_params
+            .iter()
+            .find(|p| p.name == name)
+            .is_some_and(|p| self.is_type_copy(&p.type_))
+            || self.local_var_types.get(name).is_some_and(|t| {
+                let bare = match t {
+                    Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                    other => other,
+                };
+                self.is_type_copy(bare)
+            })
+            || self
+                .module_const_type_for_binding(name)
+                .is_some_and(|t| self.is_type_copy(t))
+            || self.binding_name_is_copy(name)
+        {
+            return arg_str.to_string();
+        }
         if self.binding_is_copy_pass_by_value_scalar(name) {
             return arg_str.to_string();
         }
-
-        if arg_str.contains(" as ") && !arg_str.starts_with('(') {
-            format!("({}).clone()", arg_str)
-        } else {
-            format!("{}.clone()", arg_str)
+        // `(x as i32)` / `(max_size as i32)` already yields a Copy scalar —
+        // array-for bindings and untyped `max()` locals must not grow `.clone()`.
+        if Self::arg_str_is_copy_scalar_numeric_cast(arg_str) {
+            return arg_str.to_string();
         }
+        if self.binding_is_runtime_non_clone(name) {
+            return arg_str.to_string();
+        }
+
+        crate::codegen::rust::expression_utilities::append_rust_clone(arg_str)
+    }
+
+    /// True when `arg_str` is a numeric/`bool` cast whose result is always Copy.
+    pub(crate) fn arg_str_is_copy_scalar_numeric_cast(arg_str: &str) -> bool {
+        crate::codegen::rust::expression_utilities::is_copy_scalar_numeric_cast(arg_str)
+    }
+
+    /// True when this call argument is a Copy value (scalar *or* aggregate).
+    /// Registry/`is_type_copy` is the source of truth — never clone Copy types.
+    pub(crate) fn call_arg_is_copy_identity(
+        &self,
+        arg_expr: &Expression<'ast>,
+        formal: Option<&Type>,
+    ) -> bool {
+        if formal.is_some_and(|t| {
+            let bare = match t {
+                Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                other => other,
+            };
+            // Unsubstituted stdlib params (`Vec::push` formal `T`) are not Copy.
+            // A poisoned `copy_types` entry for `T` must not erase Clone of `&Note`.
+            if let Type::Custom(name) = bare {
+                if self.lookup_struct_field_types(name).is_none()
+                    && !crate::type_classification::is_copy_primitive(name)
+                    && !self.enum_is_unit_copy(name)
+                {
+                    return false;
+                }
+            }
+            self.is_type_copy(bare)
+        }) {
+            return true;
+        }
+        if let Some(ty) = self.infer_expression_type(arg_expr) {
+            let bare = match &ty {
+                Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                other => other,
+            };
+            if self.is_type_copy(bare) {
+                return true;
+            }
+        }
+        if let Expression::Identifier { name, .. } = arg_expr {
+            if self.binding_name_is_copy(name) || self.copy_match_payload_binding(name) {
+                return true;
+            }
+            // unit-enum formals may miss registry during early call emit;
+            // empty-payload enums in the variant registry are still Copy.
+            if self.current_function_params.iter().any(|p| p.name == *name) {
+                if let Some(Type::Custom(ty_name)) = self
+                    .current_function_params
+                    .iter()
+                    .find(|p| p.name == *name)
+                    .map(|p| &p.type_)
+                {
+                    if self.enum_is_unit_copy(ty_name) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// True when `name` is a known unit-only (hence Copy) enum.
+    ///
+    /// Accepts bare enum names (`WeatherType`) or variant paths (`WeatherType::Clear`).
+    pub(crate) fn enum_is_unit_copy(&self, name: &str) -> bool {
+        let enum_name = if crate::type_classification::is_enum_variant_constructor_path(name) {
+            name.rsplit_once("::").map(|(e, _)| e).unwrap_or(name)
+        } else {
+            name
+        };
+        let base = enum_name.rsplit("::").next().unwrap_or(enum_name);
+        if self.copy_types_registry.contains(name)
+            || self.copy_types_registry.contains(enum_name)
+            || self.copy_types_registry.contains(base)
+        {
+            return true;
+        }
+        // Key form is `Enum::Variant` — all payloads empty ⇒ unit-only Copy enum.
+        self.enum_variant_types.unit_only(name, enum_name, base).unwrap_or(false)
     }
 
     /// True when `name` is a scalar Copy pass-by-value binding (`i64`, `bool`, …),
     /// not a Copy aggregate/enum that still moves at the Rust ABI.
     pub(crate) fn binding_is_copy_pass_by_value_scalar(&self, name: &str) -> bool {
+        if crate::type_classification::copy_primitive_associated_path_type(name).is_some() {
+            return true;
+        }
         if let Some(p) = self.current_function_params.iter().find(|p| p.name == name) {
             return crate::type_classification::is_copy_pass_by_value_formal(&p.type_);
         }
@@ -2908,7 +4021,41 @@ impl<'ast> CodeGenerator<'ast> {
             };
             return crate::type_classification::is_copy_pass_by_value_formal(bare);
         }
+        if let Some(t) = self.module_const_type_for_binding(name) {
+            return crate::type_classification::is_copy_pass_by_value_formal(t);
+        }
         false
+    }
+
+    /// True when binding `name` is a Copy type (scalar or aggregate/newtype).
+    // auto-clone must not emit `id.clone()` for Copy `LightId` /
+    /// `ComponentId` into owned slots — Rust copies implicitly.
+    pub(crate) fn binding_is_copy_type(&self, name: &str) -> bool {
+        if self.binding_is_copy_pass_by_value_scalar(name) {
+            return true;
+        }
+        if let Some(p) = self.current_function_params.iter().find(|p| p.name == name) {
+            return self.is_type_copy(&p.type_);
+        }
+        if let Some(t) = self.local_var_types.get(name) {
+            let bare = match t {
+                Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                other => other,
+            };
+            return self.is_type_copy(bare);
+        }
+        false
+    }
+
+    /// Resolve `CONST` or `module::CONST` against library-wide `module_const_types` (P3.280).
+    pub(crate) fn module_const_type_for_binding(&self, name: &str) -> Option<&Type> {
+        if let Some(t) = self.module_const_types.get(name) {
+            return Some(t);
+        }
+        name.rsplit("::")
+            .next()
+            .filter(|leaf| *leaf != name)
+            .and_then(|leaf| self.module_const_types.get(leaf))
     }
 
     /// Deref `&Copy` / `&mut Copy` expressions when the function returns an owned Copy type.
@@ -2918,7 +4065,7 @@ impl<'ast> CodeGenerator<'ast> {
         expr_str: &mut String,
         expr: &crate::parser::Expression,
     ) {
-        if expr_str.starts_with('*') || expr_str.ends_with(".clone()") {
+        if expr_str.starts_with('*') || expr_str.ends_with(".clone()") || Self::receiver_already_owned(expr_str) {
             return;
         }
         let expects_owned = !matches!(
@@ -2935,7 +4082,7 @@ impl<'ast> CodeGenerator<'ast> {
                     .current_function_return_type
                     .as_ref()
                     .is_some_and(|t| self.is_type_copy(t))
-                && !expr_str.starts_with('*')
+                && !expr_str.starts_with('*') && !self.str_ref_optimized_params.contains(name) // `&str` is the text itself
             {
                 *expr_str = format!("*{}", expr_str);
                 return;
@@ -2944,114 +4091,59 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(Type::Reference(inner) | Type::MutableReference(inner)) =
             self.infer_expression_type(expr)
         {
-            if self.is_type_copy(inner.as_ref()) {
+            if self.is_type_copy(inner.as_ref()) && !matches!(inner.as_ref(), Type::Custom(n) if n == "str") {
                 *expr_str = format!("*{}", expr_str);
             }
         }
     }
 
-    /// Apply owned-String tail coercion to an implicit-return or explicit-return expression.
+    /// When returning owned `Option<T>` but the expression yields `Option<&T>`
+    /// (e.g. `HashMap::get`), append `.copied()` / `.cloned()` from inferred types —
+    /// not method-name lists.
     ///
-    /// When a function returns `String`, this converts string literals to owned form,
-    /// rewrites borrowed-param `.clone()` to `.to_string()`, and clones `self.field`
-    /// when `self` is borrowed. Used by block implicit returns and `return` statements.
-    ///
-    /// `respect_suppress`: if true, checks `suppress_string_conversion` and `.as_str()` usage.
-    pub(crate) fn apply_owned_string_tail_coercion(
+    // never append `.cloned()` onto language-level `Some`/`Ok`/`Err`
+    /// (`Some(m.clone()).cloned()` is E0599). Only coerce when Option payload is a ref.
+    pub(crate) fn coerce_option_ref_return_to_owned(
         &self,
         expr_str: &mut String,
         expr: &crate::parser::Expression,
-        respect_suppress: bool,
     ) {
-        let returns_string = super::string_utilities::return_type_expects_owned_string(
-            &self.current_function_return_type,
-        );
-        let in_match_needing_string = self.in_match_arm_needing_string;
-
-        if !returns_string && !in_match_needing_string {
+        if !self.returns_option_owned_type() {
             return;
         }
-
-        if respect_suppress {
-            if expr_str.contains(".as_str()") {
-                return;
-            }
-            if self.suppress_string_conversion.get() {
-                return;
-            }
-        }
-
-        if matches!(
-            expr,
-            crate::parser::Expression::Literal {
-                value: crate::parser::Literal::String(_),
-                ..
-            }
-        ) && !super::string_utilities::already_owned_string_expr(expr_str)
+        if expr_str.ends_with(".cloned()")
+            || expr_str.ends_with(".copied()")
+            || expr_str.contains(".map(|v| v.clone())")
         {
-            *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
-        } else {
-            super::string_utilities::rewrite_borrowed_str_clone_to_to_string(
-                expr_str,
-                expr,
-                &self.inferred_borrowed_params,
-                &self.current_function_params,
-            );
-            if !super::string_utilities::already_owned_string_expr(expr_str) {
-                if let crate::parser::Expression::Identifier { name, .. } = expr {
-                    let is_ref_text = self.infer_expression_type(expr).as_ref().is_some_and(|t| {
-                        matches!(
-                            t,
-                            Type::Reference(inner) | Type::MutableReference(inner)
-                                if super::types::is_windjammer_text_type(inner)
-                        )
-                    });
-                    let is_borrowed_string_param = self.inferred_borrowed_params.contains(name)
-                        || self.str_ref_optimized_params.contains(name)
-                        || self.current_function_params.iter().any(|p| {
-                            p.name == *name
-                                && matches!(
-                                    &p.type_,
-                                    Type::Reference(inner)
-                                        if super::types::is_windjammer_text_type(inner)
-                                )
-                        });
-                    if is_ref_text || is_borrowed_string_param {
-                        *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
-                    }
+            return;
+        }
+        if let crate::parser::Expression::Call { function, .. } = expr {
+            if let crate::parser::Expression::Identifier { name, .. } = function {
+                if crate::type_classification::is_language_level_payload_call_name(name) {
+                    return;
                 }
             }
         }
-
-        self.maybe_clone_borrowed_self_field(expr_str, expr);
-    }
-
-    /// If `expr` is `self.field` and `self` is borrowed, append `.clone()` for non-Copy fields.
-    pub(crate) fn maybe_clone_borrowed_self_field(
-        &self,
-        expr_str: &mut String,
-        expr: &crate::parser::Expression,
-    ) {
-        if let crate::parser::Expression::FieldAccess { object, .. } = expr {
-            if let crate::parser::Expression::Identifier { name: obj_name, .. } = &**object {
-                if obj_name == "self"
-                    && !expr_str.ends_with(".clone()")
-                    && !self.suppress_borrowed_clone
-                {
-                    let self_is_borrowed = self.current_function_params.iter().any(|p| {
-                        p.name == "self" && matches!(p.ownership, crate::parser::OwnershipHint::Ref)
-                    });
-                    if self_is_borrowed {
-                        let is_copy = self
-                            .infer_expression_type(expr)
-                            .as_ref()
-                            .is_some_and(|t| self.is_type_copy(t));
-                        if !is_copy {
-                            *expr_str = format!("{}.clone()", expr_str);
-                        }
-                    }
-                }
+        if !self.expression_type_contains_reference(expr) {
+            return;
+        }
+        let Some(ty) = self.infer_expression_type(expr) else {
+            return;
+        };
+        let Type::Option(inner) = &ty else {
+            return;
+        };
+        match inner.as_ref() {
+            Type::MutableReference(_) => {
+                *expr_str = format!("{}.map(|v| v.clone())", expr_str);
             }
+            Type::Reference(r) if self.is_type_copy(r.as_ref()) => {
+                *expr_str = format!("{}.copied()", expr_str);
+            }
+            Type::Reference(_) => {
+                *expr_str = format!("{}.cloned()", expr_str);
+            }
+            _ => {}
         }
     }
 
@@ -3060,62 +4152,76 @@ impl<'ast> CodeGenerator<'ast> {
     /// Traces through nested field accesses (e.g. `stack.item.id`) to find the root,
     /// then checks if it's borrowed (iterator var, inferred borrow, or explicit `Ref` hint).
     /// Appends `.clone()` for non-Copy types that don't already have it.
-    /// Whether a type represents a Copy value when moved out from behind a reference.
-    pub(crate) fn is_copy_move_out_type(&self, ty: &crate::parser::Type) -> bool {
-        match ty {
-            crate::parser::Type::Reference(inner) | crate::parser::Type::MutableReference(inner) => {
-                self.is_type_copy(inner)
-            }
-            other => self.is_type_copy(other),
-        }
-    }
-
     pub(crate) fn maybe_clone_borrowed_field_for_owned_param(
         &self,
         arg: &crate::parser::Expression,
         arg_str: &mut String,
     ) -> bool {
-        if let crate::parser::Expression::FieldAccess { object, .. } = arg {
+        // `Value::None` is a unit constructor, not a field move.
+        if arg_str.ends_with("::None") || arg_str == "None" {
+            return false;
+        }
+        if let crate::parser::Expression::FieldAccess { field, .. } = arg {
+            if field == "None" {
+                return false;
+            }
             let root_name = self.extract_root_identifier(arg);
             if let Some(ref name) = root_name {
-                let is_self_field = matches!(&**object, crate::parser::Expression::Identifier { name: n, .. } if n == "self");
                 let is_borrowed_iter = self.borrowed_iterator_vars.contains(name);
                 let is_explicit_ref = self.current_function_params.iter().any(|p| {
                     p.name == *name && matches!(p.ownership, crate::parser::OwnershipHint::Ref)
                 });
+                // Include mut-borrowed roots (`&mut self`) — nested
+                // `self.config.public_base_url` is not a direct `self.field`.
                 let is_inferred_borrowed = self.inferred_borrowed_params.contains(name)
+                    || self.inferred_mut_borrowed_params.contains(name)
                     || self.emitted_rust_ref_formals.contains(name);
                 let root_behind_ref = self.field_access_root_is_behind_reference(arg);
+                // owned/`mut self` can move a non-Copy field into a ctor.
+                // Prefer emit truth: only treat `self.field` as behind a ref when self
+                // actually emits `&self` / `&mut self` — not owned `mut self` (OwnershipHint::Mut
+                // is `&mut`, but inferred mut-borrow flags can also stale-fire).
+                let self_emits_owned_receiver = !self.emitted_rust_ref_formals.contains("self")
+                    && !self.current_function_params.iter().any(|p| {
+                        p.name == "self"
+                            && matches!(
+                                p.type_,
+                                crate::parser::Type::Reference(_)
+                                    | crate::parser::Type::MutableReference(_)
+                            )
+                    });
+                let self_field_from_borrowed_receiver = name == "self"
+                    && !self_emits_owned_receiver
+                    && (self.inferred_borrowed_params.contains("self")
+                        || self.inferred_mut_borrowed_params.contains("self")
+                        || self.emitted_rust_ref_formals.contains("self")
+                        || self.current_method_self_emits_borrowed_receiver()
+                        || self.current_function_params.iter().any(|p| {
+                            p.name == "self"
+                                && matches!(
+                                    p.ownership,
+                                    crate::parser::OwnershipHint::Ref
+                                        | crate::parser::OwnershipHint::Mut
+                                )
+                        }));
 
-                if (is_self_field
+                if (self_field_from_borrowed_receiver
                     || is_borrowed_iter
                     || is_explicit_ref
                     || is_inferred_borrowed
                     || root_behind_ref)
                     && !arg_str.ends_with(".clone()")
                 {
-                    // `&mut self.field` can be reborrowed as `&mut T` — never clone for passthrough.
-                    if is_self_field {
-                        let self_is_borrowed_receiver = self.inferred_mut_borrowed_params.contains("self")
-                            || self.inferred_borrowed_params.contains("self")
-                            || self.current_function_params.iter().any(|p| {
-                                p.name == "self"
-                                    && matches!(
-                                        p.ownership,
-                                        crate::parser::OwnershipHint::Ref
-                                            | crate::parser::OwnershipHint::Mut
-                                    )
-                            });
-                        if self_is_borrowed_receiver {
-                            return false;
-                        }
-                    }
+                    // Owned callee formals cannot reborrow `&self.field` / `&param.field`
+                    // (E0507). Always clone non-Copy fields out of a borrowed root.
+                    // Mut-passthrough (`&mut self.field` → `&mut T`) is handled by the
+                    // mut-borrow call-site path. A field written back after the call moves out (`writeback_take_arg`).
                     let is_copy = self
                         .infer_expression_type(arg)
                         .as_ref()
                         .is_some_and(|t| self.is_copy_move_out_type(t));
                     if !is_copy {
-                        *arg_str = format!("{}.clone()", arg_str);
+                        *arg_str = self.writeback_take_arg(arg).unwrap_or_else(|| format!("{}.clone()", arg_str));
                         return true;
                     }
                 }
@@ -3124,20 +4230,83 @@ impl<'ast> CodeGenerator<'ast> {
         false
     }
 
-    /// Clone a Vec-index expression (`&vec[i]`) when the callee expects Owned and the element is non-Copy.
+    /// True when `collection[i]` yields a Copy scalar (e.g. `Vec<u32>[0]` → `u32`).
+    pub(crate) fn index_expression_is_copy_scalar(&self, arg: &crate::parser::Expression) -> bool {
+        if !matches!(arg, crate::parser::Expression::Index { .. }) {
+            return false;
+        }
+        if let Some(t) = self.infer_expression_type(arg) {
+            return self.is_copy_move_out_type(&t);
+        }
+        if let crate::parser::Expression::Index { object, .. } = arg {
+            if let Some(elem) = self
+                .infer_expression_type(object)
+                .as_ref()
+                .and_then(|t| Self::peeled_collection_element_type(t))
+                .cloned()
+            {
+                return self.is_copy_move_out_type(&elem);
+            }
+        }
+        false
+    }
+
+    /// Clone a Vec-index expression when the callee expects Owned and the element is non-Copy.
+    /// String range slices (`text[lo..hi]`) emit `.to_string()` — Rust indexing yields `str`,
+    /// which has no useful `.clone()` into owned `String` (P3.371 theme hex).
     pub(crate) fn maybe_clone_index_for_owned_param(
         &self,
         arg: &crate::parser::Expression,
         arg_str: &mut String,
     ) -> bool {
-        if let crate::parser::Expression::Index { .. } = arg {
-            if arg_str.starts_with('&') && !arg_str.ends_with(".clone()") {
-                if let Some(inner) = self.infer_expression_type(arg) {
-                    if !self.is_type_copy(&inner) {
-                        *arg_str = format!("({}).clone()", arg_str);
-                        return true;
-                    }
+        if let crate::parser::Expression::Index { object, index, .. } = arg {
+            if arg_str.ends_with(".clone()") || arg_str.ends_with(".to_string()") {
+                return false;
+            }
+            let string_range_slice = matches!(index, crate::parser::Expression::Range { .. })
+                && self
+                    .infer_expression_type(object)
+                    .as_ref()
+                    .is_some_and(|t| {
+                        let bare = match t {
+                            crate::parser::Type::Reference(inner)
+                            | crate::parser::Type::MutableReference(inner) => inner.as_ref(),
+                            other => other,
+                        };
+                        matches!(bare, crate::parser::Type::String)
+                            || matches!(
+                                bare,
+                                crate::parser::Type::Custom(n) if n == "String" || n == "str"
+                            )
+                    });
+            // Clone when non-Copy, or for Custom elements (empty WJ std stubs may be mis-
+            // classified Copy while runtime types are Clone-only — E0507 on `rows[0]`).
+            let needs_clone = string_range_slice
+                || (!self.index_expression_is_copy_scalar(arg)
+                    && match self.infer_expression_type(arg) {
+                        None => true,
+                        Some(t) => {
+                            let bare = match &t {
+                                crate::parser::Type::Reference(inner)
+                                | crate::parser::Type::MutableReference(inner) => inner.as_ref(),
+                                other => other,
+                            };
+                            !self.is_type_copy(bare)
+                                || matches!(bare, crate::parser::Type::Custom(_))
+                        }
+                    });
+            if needs_clone {
+                let suffix = if string_range_slice {
+                    "to_string()"
+                } else {
+                    "clone()"
+                };
+                if arg_str.starts_with('&') {
+                    *arg_str = format!("({}).{}", arg_str, suffix);
+                } else {
+                    *arg_str = format!("{}.{}", arg_str, suffix);
                 }
+                return true;
             }
         }
         false
@@ -3210,52 +4379,33 @@ mod tests {
     }
 
     #[test]
-    fn test_ir_cutover_config_derive_default_all_off() {
-        let config = IrCutoverConfig::default();
-        assert!(!config.ownership);
-        assert!(!config.clones);
-        assert!(!config.param_types);
-        assert!(!config.str_ref);
-        assert!(!config.call_sites);
-        assert!(!config.locals);
-        assert!(!config.all_enabled());
+    fn static_call_root_is_import_driven_not_crate_name_list() {
+        let mut gen = CodeGenerator::new(SignatureRegistry::empty(), CompilationTarget::Rust);
+        assert!(gen.identifier_is_static_call_root("Vec"));
+        assert!(gen.identifier_is_static_call_root("std"));
+        assert!(
+            !gen.identifier_is_static_call_root("tokio"),
+            "unimported crate names must not be a hardcoded module list"
+        );
+        gen.imported_path_roots.insert("tokio".into());
+        assert!(gen.identifier_is_static_call_root("tokio"));
+        assert!(
+            !gen.identifier_is_static_call_root("log"),
+            "short names used as locals must stay instance receivers until imported"
+        );
+        gen.runtime_std_module_imports.insert("log".into());
+        assert!(gen.identifier_is_static_call_root("log"));
     }
 
     #[test]
-    fn test_ir_cutover_from_env_defaults_formal_flags_on() {
-        let config = IrCutoverConfig::from_env();
-        assert!(config.ownership);
-        assert!(config.clones);
-        assert!(config.param_types);
-        assert!(config.str_ref);
-        assert!(config.call_sites);
-        assert!(config.locals);
-        assert!(config.all_enabled());
-    }
-
-    #[test]
-    fn test_ir_cutover_config_all_enabled() {
-        let config = IrCutoverConfig {
-            ownership: true,
-            clones: true,
-            param_types: true,
-            str_ref: true,
-            call_sites: true,
-            locals: true,
-        };
-        assert!(config.all_enabled());
-    }
-
-    #[test]
-    fn test_ir_cutover_config_partial_not_all() {
-        let config = IrCutoverConfig {
-            ownership: true,
-            clones: false,
-            param_types: true,
-            str_ref: true,
-            call_sites: false,
-            locals: false,
-        };
-        assert!(!config.all_enabled());
+    fn static_call_root_imported_module_shadowed_by_local_binding() {
+        let mut gen = CodeGenerator::new(SignatureRegistry::empty(), CompilationTarget::Rust);
+        gen.imported_path_roots.insert("tree".into());
+        assert!(gen.identifier_is_static_call_root("tree"));
+        gen.match_arm_bindings.insert("tree".into());
+        assert!(
+            !gen.identifier_is_static_call_root("tree"),
+            "if let Some(tree) must use . not :: even when tree is an imported module path"
+        );
     }
 }

@@ -1,8 +1,19 @@
-/// Auto-generate the consolidated test module list from all `tests/*.rs` files.
+#[path = "build_support/content_key.rs"]
+mod content_key;
+#[path = "build_support/build_key.rs"]
+mod build_key;
+#[path = "build_support/stable_build.rs"]
+mod stable_build;
+#[path = "build_support/test_modules.rs"]
+mod test_modules;
+
+/// Auto-generate the consolidated test module list from every test file under `tests/`.
 ///
 /// Consolidating into a single binary eliminates ~800 separate link operations,
 /// reducing full test suite time from 14+ minutes to 2-3 minutes. Adding a new
-/// test file to `tests/` is all that's needed — no manual registration.
+/// test file to `tests/` is all that's needed — no manual registration. The discovery
+/// rule (top-level files, sub-directory files with `#[test]`, excluded dirs, name
+/// collisions) lives in `build_support/test_modules.rs`.
 fn generate_test_all_rs() {
     use std::fs;
     use std::path::Path;
@@ -12,25 +23,10 @@ fn generate_test_all_rs() {
         return;
     }
 
-    /// `tests/all.rs` is the consolidated `cargo test --test all` entry point (includes
-    /// generated module list). Every other `tests/*.rs` file is a test module.
-    /// Shared helpers live under `tests/common/` and are wired in explicitly below.
-    const TEST_BINARY_ENTRY: &str = "all";
-
-    let mut modules: Vec<String> = Vec::new();
-    if let Ok(entries) = fs::read_dir(tests_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "rs") {
-                let name = path.file_stem().unwrap().to_string_lossy().to_string();
-                if name == TEST_BINARY_ENTRY {
-                    continue;
-                }
-                modules.push(name);
-            }
-        }
-    }
-    modules.sort();
+    let modules = match test_modules::discover_test_modules(tests_dir) {
+        Ok(modules) => modules,
+        Err(message) => panic!("tests/ discovery failed: {message}"),
+    };
 
     let out_dir = std::env::var("OUT_DIR").unwrap_or_else(|_| "target".to_string());
     let generated_path = Path::new(&out_dir).join("all_tests_generated.rs");
@@ -65,23 +61,178 @@ fn generate_test_all_rs() {
         path_for_attr(&tests_dir_abs, "common/test_utils.rs")
     ));
 
+    println!("cargo:rerun-if-changed=tests/common/test_utils.rs");
     for module in &modules {
+        println!("cargo:rerun-if-changed=tests/{}", module.rel_path);
         content.push_str(&format!(
-            "#[path = \"{}\"]\nmod {module};\n\n",
-            path_for_attr(&tests_dir_abs, &format!("{module}.rs"))
+            "#[path = \"{}\"]\nmod {};\n\n",
+            path_for_attr(&tests_dir_abs, &module.rel_path),
+            module.name
         ));
     }
 
-    let existing = fs::read_to_string(&generated_path).unwrap_or_default();
-    if existing != content {
-        fs::write(&generated_path, &content).expect("write generated all_tests_generated.rs");
+    stable_build::write_if_changed(&generated_path, &content).expect("write generated all_tests_generated.rs");
+}
+
+/// Emit `$OUT_DIR/embedded_assets_generated.rs`: byte tables for the runtime assets
+/// (`std/`, `stdlib_meta/`, `crates/windjammer-runtime/`) so an installed `wj` never
+/// reads them from a source checkout. See `src/embedded_assets.rs`.
+fn generate_embedded_assets() {
+    use std::fs;
+    use std::path::Path;
+
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, base, out);
+            } else {
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, p.to_string_lossy().replace('\\', "/")));
+            }
+        }
+    }
+
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
+    let manifest = Path::new(&manifest);
+    let sets: [(&str, &str, &[&str]); 3] = [
+        ("STDLIB_META", "stdlib_meta", &[""]),
+        ("STD_WJ", "std", &[""]),
+        (
+            "RUNTIME_CRATE",
+            "crates/windjammer-runtime",
+            &["Cargo.toml", "src"],
+        ),
+    ];
+    let mut code = String::new();
+    for (name, dir, roots) in sets {
+        let base = manifest.join(dir);
+        println!("cargo:rerun-if-changed={}", base.display());
+        let mut files = Vec::new();
+        for r in roots {
+            let p = base.join(r);
+            if p.is_dir() {
+                walk(&p, &base, &mut files);
+            } else if p.is_file() {
+                files.push((r.to_string(), p.to_string_lossy().replace('\\', "/")));
+            }
+        }
+        code.push_str(&format!("pub static {name}: &[(&str, &[u8])] = &[\n"));
+        let hashed = files.clone();
+        for (rel, abs) in files {
+            code.push_str(&format!("    ({rel:?}, include_bytes!({abs:?})),\n"));
+        }
+        code.push_str("];\n");
+        // Content hash computed at build time (FNV-1a over paths + bytes): keys the cache dir.
+        let mut h: u64 = 0xcbf29ce484222325;
+        for (rel, abs) in &hashed {
+            for b in rel
+                .bytes()
+                .chain([0u8])
+                .chain(fs::read(abs).unwrap_or_default())
+            {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+        }
+        code.push_str(&format!("pub const {name}_HASH: u64 = {h};\n"));
+    }
+    let out_dir = std::env::var("OUT_DIR").unwrap_or_else(|_| "target".to_string());
+    // Only when the table changed: the library `include!`s this file, so a newer mtime alone recompiles it.
+    stable_build::write_if_changed(&Path::new(&out_dir).join("embedded_assets_generated.rs"), &code)
+        .expect("write embedded assets table");
+}
+
+/// Toolchain identity (`wj --version`, `wj doctor`): the content keys, profile and build date; a commit only when
+/// the build passes one. No git query and no `.git` path is watched: a commit, checkout or `git status` never reruns
+/// this script, so a no-op rebuild after a commit is Fresh. Release/CI builds may set `WJ_GIT_HASH` (and
+/// `WJ_GIT_TS`, unix seconds) in the environment to stamp a commit; they are read only when set.
+/// The wall-clock build date is read by `toolchain::identity` for `--version` alone (gate:
+/// tests/toolchain_identity_test.rs); it is kept in OUT_DIR so it only changes when the build key does.
+fn emit_toolchain_identity() {
+    use std::fs;
+    use std::path::Path;
+    for var in ["WJ_GIT_HASH", "WJ_GIT_TS"] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+    let hash = std::env::var("WJ_GIT_HASH").ok().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "unknown".into());
+    let commit_ts: i64 = std::env::var("WJ_GIT_TS").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".into());
+    let (key, inputs) = build_content_key();
+    let stamp = Path::new(&std::env::var("OUT_DIR").unwrap_or_else(|_| "target".into())).join("toolchain_identity.stamp");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let build_ts: i64 = match fs::read_to_string(&stamp).ok().and_then(|s| {
+        let (k, t) = s.split_once('\n')?;
+        (k == key).then(|| t.trim().parse().ok()).flatten()
+    }) {
+        Some(t) => t,
+        None => {
+            let _ = fs::write(&stamp, format!("{key}\n{now}\n"));
+            now
+        }
+    };
+    // The compiler's identity for every cache: a digest of all build inputs (content only: no git state, no path, no
+    // clock; build_support/content_key.rs). A copy of the binary, another checkout or a touched file keeps it.
+    println!("cargo:rustc-env=WJ_BUILD_KEY={key}");
+    // The sources alone (no toolchain): what `wj --version` shows and what the staleness check compares with a checkout.
+    println!("cargo:rustc-env=WJ_INPUTS_KEY={inputs}");
+    println!("cargo:rustc-env=WJ_GIT_HASH={hash}");
+    println!("cargo:rustc-env=WJ_GIT_TS={commit_ts}");
+    println!("cargo:rustc-env=WJ_BUILD_PROFILE={profile}");
+    println!("cargo:rustc-env=WJ_BUILD_TS={build_ts}");
+}
+
+/// [`build_key::content_key`] of this build (the manifest tree, the compiler (`rustc -vV`), target, profile and
+/// enabled features) and the inputs key of the tree alone. Watches exactly the content inputs.
+fn build_content_key() -> (String, String) {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
+    for rel in content_key::INPUTS {
+        println!("cargo:rerun-if-changed={rel}");
+    }
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let version = std::process::Command::new(rustc)
+        .arg("-vV")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let features: Vec<String> = std::env::vars().filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_").map(str::to_string)).collect();
+    let root = std::path::Path::new(&manifest);
+    (build_key::content_key(root, &version, &env("TARGET"), &env("PROFILE"), &features), content_key::inputs_key(root))
+}
+
+/// macOS on Apple silicon: link `wj` with chained fixups, so dyld applies the binary's pointer fixups page by page as
+/// it maps them instead of rebasing every pointer before `main` (4.3M of the 27.5M instructions `wj -V` retired; the
+/// interpreter's startup ladder, ADR-0038 P2). Only the `wj` binary is linked differently: no dependency is rebuilt.
+fn link_wj_with_chained_fixups() {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    if os == "macos" && arch == "aarch64" {
+        println!("cargo:rustc-link-arg-bin=wj=-Wl,-fixup_chains");
     }
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=tests");
+    emit_toolchain_identity();
+    generate_embedded_assets();
+    // Not `tests` as a whole: cargo scans a watched directory recursively, and the test suite writes files
+    // into it (tests/generated, per-project .wj-cache dirs, fixture scratch files), so every test run made
+    // the next build dirty and recompiled the library. Only the discovered test modules are watched (in
+    // `generate_test_all_rs`); a test file added later is caught by tests/build_rerun_stability_test.rs.
+    println!("cargo:rerun-if-changed=build_support");
     println!("cargo::rustc-check-cfg=cfg(tarpaulin)");
+    link_wj_with_chained_fixups();
 
     generate_test_all_rs();
 

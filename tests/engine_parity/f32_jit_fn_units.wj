@@ -1,0 +1,92 @@
+// f32 parameters and locals of whole-function units, and the exact float methods
+// (docs/design/interp-soundness/f32-scalars.md): the function bodies below are pure scalar code.
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
+}
+
+fn integrate(x0: f32, v0: f32, dt: f32, n: i64) -> f32 {
+    let mut x = x0
+    let mut v = v0
+    let mut i = 0
+    while i < n {
+        v = v - x * dt
+        x = x + v * dt
+        i += 1
+    }
+    x
+}
+
+fn length(a: f32, b: f32) -> f32 {
+    (a * a + b * b).sqrt()
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn rounds(start: f32, step: f32, n: i64) -> f32 {
+    let mut s: f32 = 0.0
+    let mut x = start
+    let mut i = 0
+    while i < n {
+        s = s * 0.5 + x.round() + x.floor() * 0.5 + x.ceil() * 0.25 + x.trunc() * 0.125
+        x = x + step
+        i += 1
+    }
+    s
+}
+
+fn roots(start: f32, n: i64) -> f32 {
+    let mut s: f32 = 0.0
+    let mut x = start
+    let mut i = 0
+    while i < n {
+        s = s + (x * x + 0.1).sqrt() - x.abs() * 0.5
+        x = x * 1.003 + 0.001
+        i += 1
+    }
+    s
+}
+
+// no declared return: the whole body is one function unit, entered with f32 parameters
+fn simulate(tag: string, x0: f32, v0: f32, dt: f32, n: i64) {
+    let mut x = x0
+    let mut v = v0
+    let mut i = 0
+    while i < n {
+        v = v - x * dt
+        x = x + v * dt
+        i += 1
+    }
+    let half = dt * 0.5
+    let mut e: f32 = 0.0
+    let mut j = 0
+    while j < n {
+        e = e * 0.99 + (x * x + v * v) * half
+        x = -x * 0.999
+        j += 1
+    }
+    show(tag, x)
+    show(tag, e)
+}
+
+fn main() {
+    simulate("sim1", 1.0, 0.0, 0.016, 400)
+    simulate("sim2", -0.25, 2.5, 0.004, 900)
+    simulate("sim3", 0.1, 0.1, 0.1, 50)
+    simulate("sim4", 1000000.0, -3.0, 0.001, 700)
+    let mut total: f32 = integrate(1.0, 0.0, 0.016, 200)
+    total = total * 0.5 + length(total, 0.3)
+    total = lerp(total, 2.5, 0.125)
+    total = total + integrate(total, 0.5, 0.016, 300)
+    total = total * 0.5 + length(total, -1.7)
+    total = lerp(total, -0.75, 0.3)
+    show("total", total)
+    show("integrate", integrate(0.25, -1.5, 0.004, 3000))
+    // ties: -3.5, -2.5 .. 3.5 round away from zero
+    show("rounds", rounds(-3.5, 0.5, 15))
+    show("rounds2", rounds(-100.3, 0.7, 300))
+    show("roots", roots(-2.0, 2500))
+    show("length", length(3.0, 4.0))
+    show("lerp", lerp(0.1, 0.7, 0.3))
+}

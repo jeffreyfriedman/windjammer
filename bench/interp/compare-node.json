@@ -1,0 +1,253 @@
+{
+ "load_avg_1m": 0.5,
+ "runs": 10,
+ "versions": {
+  "python3": "Python 3.12.16",
+  "node": "v22.23.5",
+  "rustc": "rustc 1.102.0-nightly (9c5648833 2026-11-10)"
+ },
+ "kernels": {
+  "agent_loop": {
+   "cpu_s": {
+    "walker": 0.0045489999999999975,
+    "resolved": 0.006974499999999939,
+    "rust": 0.0007595000000000518,
+    "node": 0.029041999999999846
+   },
+   "cpu_min_s": {
+    "walker": 0.002919000000000005,
+    "resolved": 0.005493999999999999,
+    "rust": 0.0007019999999999804,
+    "node": 0.026213000000000042
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.24,
+    "resolved_over_walker": 1.53
+   }
+  },
+  "closures": {
+   "cpu_s": {
+    "walker": 0.18770700000000035,
+    "resolved": 0.004767999999999717,
+    "rust": 0.0010685000000001388,
+    "python3": 0.032148000000000176,
+    "node": 0.03599100000000005
+   },
+   "cpu_min_s": {
+    "walker": 0.18555099999999963,
+    "resolved": 0.002854999999999608,
+    "rust": 0.0009719999999999729,
+    "python3": 0.031553000000000164,
+    "node": 0.034704999999999986
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.13,
+    "resolved_over_python3": 0.15,
+    "resolved_over_walker": 0.03
+   }
+  },
+  "fib30": {
+   "cpu_s": {
+    "walker": 0.9241734999999998,
+    "resolved": 0.006639999999999979,
+    "rust": 0.0025655000000002204,
+    "python3": 0.1039779999999999,
+    "node": 0.036171500000000245
+   },
+   "cpu_min_s": {
+    "walker": 0.9107159999999994,
+    "resolved": 0.00491699999999895,
+    "rust": 0.0024169999999994474,
+    "python3": 0.10257099999999952,
+    "node": 0.034336000000001476
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.18,
+    "resolved_over_python3": 0.06,
+    "resolved_over_walker": 0.01
+   }
+  },
+  "hashmap": {
+   "cpu_s": {
+    "walker": 0.20968600000000026,
+    "resolved": 0.007041000000000408,
+    "rust": 0.005313499999999749,
+    "python3": 0.04370700000000105,
+    "node": 0.03358749999999988
+   },
+   "cpu_min_s": {
+    "walker": 0.20147499999999874,
+    "resolved": 0.00581400000000043,
+    "rust": 0.005023999999998807,
+    "python3": 0.0401859999999985,
+    "node": 0.03111399999999831
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.21,
+    "resolved_over_python3": 0.16,
+    "resolved_over_walker": 0.03
+   }
+  },
+  "loop5m": {
+   "cpu_s": {
+    "walker": 2.3795660000000027,
+    "resolved": 0.012396499999998367,
+    "rust": 0.004191500000001014,
+    "python3": 0.7682990000000025,
+    "node": 0.04160200000000014
+   },
+   "cpu_min_s": {
+    "walker": 2.337392999999999,
+    "resolved": 0.010198000000002594,
+    "rust": 0.00402800000000525,
+    "python3": 0.7118949999999984,
+    "node": 0.037006999999999124
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.3,
+    "resolved_over_python3": 0.02,
+    "resolved_over_walker": 0.01
+   }
+  },
+  "nbody": {
+   "cpu_s": {
+    "walker": 1.2436714999999976,
+    "resolved": 0.03143650000000453,
+    "rust": 0.001481999999997985,
+    "python3": 0.11566799999999944,
+    "node": 0.03841349999999921
+   },
+   "cpu_min_s": {
+    "walker": 1.2208479999999966,
+    "resolved": 0.02919499999999875,
+    "rust": 0.0014260000000021478,
+    "python3": 0.11057999999999879,
+    "node": 0.03669900000000048
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.82,
+    "resolved_over_python3": 0.27,
+    "resolved_over_walker": 0.03
+   }
+  },
+  "sieve": {
+   "cpu_s": {
+    "walker": 1.305869500000004,
+    "resolved": 0.009611000000004477,
+    "rust": 0.003808499999998105,
+    "python3": 0.24080949999999812,
+    "node": 0.04354899999999695
+   },
+   "cpu_min_s": {
+    "walker": 1.2782299999999935,
+    "resolved": 0.007798000000001082,
+    "rust": 0.0036529999999999063,
+    "python3": 0.2193520000000082,
+    "node": 0.0392630000000076
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.22,
+    "resolved_over_python3": 0.04,
+    "resolved_over_walker": 0.01
+   }
+  },
+  "startup": {
+   "cpu_s": {
+    "walker": 0.0021589999999998,
+    "resolved": 0.0021889999999997745,
+    "python3": 0.009090000000005372,
+    "node": 0.026224999999997056
+   },
+   "cpu_min_s": {
+    "walker": 0.0019980000000003884,
+    "resolved": 0.0020399999999938245,
+    "python3": 0.008684000000002357,
+    "node": 0.02266199999999774
+   },
+   "notes": [
+    "wj build: no output"
+   ],
+   "ratios": {
+    "resolved_over_node": 0.08,
+    "resolved_over_python3": 0.24,
+    "resolved_over_walker": 1.01
+   }
+  },
+  "strings": {
+   "cpu_s": {
+    "walker": 0.19484500000000748,
+    "resolved": 0.01911349999999601,
+    "rust": 0.008441999999993843,
+    "python3": 0.05365999999999893,
+    "node": 0.036735499999999366
+   },
+   "cpu_min_s": {
+    "walker": 0.18882499999999247,
+    "resolved": 0.017928000000011934,
+    "rust": 0.008044999999995639,
+    "python3": 0.05084600000000705,
+    "node": 0.031688999999992085
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.52,
+    "resolved_over_python3": 0.36,
+    "resolved_over_walker": 0.1
+   }
+  },
+  "structs": {
+   "cpu_s": {
+    "walker": 0.6826605000000008,
+    "resolved": 0.004890999999993095,
+    "rust": 0.0014920000000016032,
+    "python3": 0.1898430000000011,
+    "node": 0.0494760000000003
+   },
+   "cpu_min_s": {
+    "walker": 0.6473270000000042,
+    "resolved": 0.002567999999996573,
+    "rust": 0.0014010000000013179,
+    "python3": 0.16819800000000384,
+    "node": 0.032639999999992675
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.1,
+    "resolved_over_python3": 0.03,
+    "resolved_over_walker": 0.01
+   }
+  },
+  "vecpass": {
+   "cpu_s": {
+    "walker": 0.2931845000000024,
+    "resolved": 0.0030554999999949928,
+    "rust": 0.001090500000003658,
+    "python3": 0.013773499999997885,
+    "node": 0.03130900000000958
+   },
+   "cpu_min_s": {
+    "walker": 0.28308400000000233,
+    "resolved": 0.00223199999999224,
+    "rust": 0.0009880000000066502,
+    "python3": 0.012988000000007105,
+    "node": 0.029006999999996452
+   },
+   "notes": [],
+   "ratios": {
+    "resolved_over_node": 0.1,
+    "resolved_over_python3": 0.22,
+    "resolved_over_walker": 0.01
+   }
+  }
+ },
+ "peak_load_1m": 1.7,
+ "min_free_pct": 88,
+ "peak_pageouts_per_s": 0.0
+}

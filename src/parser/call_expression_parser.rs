@@ -5,11 +5,38 @@ use crate::parser::ast::*;
 use crate::parser_impl::Parser;
 
 impl Parser {
+    /// Where the postfix chain must stop (docs/design/statement-boundaries.md): `(` or `[` that
+    /// start a new line begin a new statement; `as` after a prefix operator's operand applies to
+    /// the whole prefix expression (`-1 as u8` is `(-1) as u8`, as in Rust).
+    fn postfix_stops_here(&self, stop_at_as: bool) -> bool {
+        match self.current_token() {
+            Token::LParen | Token::LBracket => self.had_newline_before_current(),
+            Token::As => stop_at_as,
+            _ => false,
+        }
+    }
+
+    /// Postfix chain. Whether `as` ends it is decided by *this* chain's context only: expressions
+    /// nested inside it (index, arguments, closure bodies) start with the flag cleared.
     pub(in crate::parser) fn parse_postfix_expression(
         &mut self,
+        expr: &'static Expression<'static>,
+    ) -> Result<&'static Expression<'static>, String> {
+        let stop_at_as = std::mem::replace(&mut self.in_unary_operand, false);
+        let r = self.parse_postfix_chain(expr, stop_at_as);
+        self.in_unary_operand = stop_at_as;
+        r
+    }
+
+    fn parse_postfix_chain(
+        &mut self,
         mut expr: &'static Expression<'static>,
+        stop_at_as: bool,
     ) -> Result<&'static Expression<'static>, String> {
         loop {
+            if self.postfix_stops_here(stop_at_as) {
+                break;
+            }
             expr = match self.current_token() {
                 Token::Dot => {
                     // Peek ahead to check for .await
@@ -34,6 +61,8 @@ impl Parser {
                             _ => None,
                         };
                         if let Some(field) = field_opt {
+                            // Diagnostics point at the method name, not at the token after the call.
+                            let name_loc = self.current_location();
                             self.advance();
 
                             // Check for turbofish ::<Type>
@@ -64,8 +93,7 @@ impl Parser {
                             if self.current_token() == &Token::LParen {
                                 // Check for newline before LParen (ASI)
                                 if self.had_newline_before_current() {
-                                    // ASI: This LParen starts a new statement, not a method call
-                                    // Create a field access and break
+                                    // ASI: `(` on a new line starts a statement; keep the field access
                                     self.alloc_expr(Expression::FieldAccess {
                                         object: expr,
                                         field,
@@ -74,15 +102,20 @@ impl Parser {
                                 } else {
                                     // Method call (possibly with turbofish)
                                     self.advance();
-                                    let arguments = self.parse_arguments()?;
-                                    self.expect(Token::RParen)?;
-                                    self.alloc_expr(Expression::MethodCall {
-                                        object: expr,
-                                        method: field,
-                                        type_args,
-                                        arguments,
-                                        location: self.current_location(),
-                                    })
+                                    let arguments = self.parse_call_rest(Some(format!(".{field}")))?;
+                                    if let Some(lowered) =
+                                        self.lower_stream_method_call(expr, &field, &arguments)
+                                    {
+                                        lowered
+                                    } else {
+                                        self.alloc_expr(Expression::MethodCall {
+                                            object: expr,
+                                            method: field,
+                                            type_args,
+                                            arguments,
+                                            location: name_loc,
+                                        })
+                                    }
                                 }
                             } else if type_args.is_some() {
                                 return Err(
@@ -98,8 +131,8 @@ impl Parser {
                             }
                         } else {
                             return Err(format!(
-                                "Expected field or method name (at token position {})",
-                                self.position
+                                "Expected field or method name (at {})",
+                                self.pos_desc()
                             ));
                         }
                     }
@@ -222,8 +255,8 @@ impl Parser {
 
                         if self.current_token() == &Token::LParen {
                             self.advance();
-                            let arguments = self.parse_arguments()?;
-                            self.expect(Token::RParen)?;
+                            let key = crate::parser::named_args::call_key(expr).map(|t| format!("{t}::{method}"));
+                            let arguments = self.parse_call_rest(key)?;
                             self.alloc_expr(Expression::MethodCall {
                                 object: expr,
                                 method,
@@ -242,31 +275,22 @@ impl Parser {
                     }
                 }
                 Token::LParen => {
-                    // Check for newline before LParen (automatic semicolon insertion)
-                    // If there was a newline, this might be a new statement, not a function call
-                    if self.had_newline_before_current() {
-                        // ASI: Treat newline as statement terminator
-                        // Don't consume the LParen - it belongs to the next statement
-                        break;
-                    }
-
                     self.advance();
-                    let arguments = self.parse_arguments()?;
-                    self.expect(Token::RParen)?;
+                    let arguments = self.parse_call_rest(crate::parser::named_args::call_key(expr))?;
                     self.alloc_expr(Expression::Call {
                         function: expr,
                         arguments,
                         location: self.current_location(),
                     })
                 }
+                Token::QuestionQuestion if self.double_try_follows() => self.double_try(expr),
+                Token::Question if self.at_optional_chain() => self.parse_optional_chain(expr)?,
                 Token::Question => {
-                    // TryOp: expr?
-                    // No ambiguity since we removed ternary operator
+                    // TryOp: expr? (no ternary operator, so no ambiguity); its location is the `?` itself
+                    // (not the token after it), so an `Err` it returns is reported at the `?`
+                    let location = self.current_location();
                     self.advance();
-                    self.alloc_expr(Expression::TryOp {
-                        expr,
-                        location: self.current_location(),
-                    })
+                    self.alloc_expr(Expression::TryOp { expr, location })
                 }
                 Token::LBracket => {
                     self.advance();
@@ -284,8 +308,8 @@ impl Parser {
 
                         // Desugar [..end] to .slice(0, end)
                         let end_expr = end.unwrap_or_else(|| {
-                            self.alloc_expr(Expression::MethodCall {
-                                object: self.alloc_expr(expr.clone()),
+                            self.alloc_synthetic(Expression::MethodCall {
+                                object: self.alloc_synthetic(expr.clone()),
                                 method: "len".to_string(),
                                 type_args: None,
                                 arguments: vec![],
@@ -293,14 +317,14 @@ impl Parser {
                             })
                         });
 
-                        self.alloc_expr(Expression::MethodCall {
+                        self.alloc_synthetic(Expression::MethodCall {
                             object: expr,
-                            method: "slice".to_string(),
+                            method: crate::parser::ast::SLICE_SUGAR_METHOD.to_string(),
                             type_args: None,
                             arguments: vec![
                                 (
                                     None,
-                                    self.alloc_expr(Expression::Literal {
+                                    self.alloc_synthetic(Expression::Literal {
                                         value: Literal::Int(0),
                                         location: self.current_location(),
                                     }),
@@ -328,7 +352,7 @@ impl Parser {
 
                             // Desugar [start..end] to .slice(start, end)
                             let end_expr = end.unwrap_or_else(|| {
-                                self.alloc_expr(Expression::MethodCall {
+                                self.alloc_synthetic(Expression::MethodCall {
                                     object: expr,
                                     method: "len".to_string(),
                                     type_args: None,
@@ -337,9 +361,9 @@ impl Parser {
                                 })
                             });
 
-                            self.alloc_expr(Expression::MethodCall {
+                            self.alloc_synthetic(Expression::MethodCall {
                                 object: expr,
-                                method: "slice".to_string(),
+                                method: crate::parser::ast::SLICE_SUGAR_METHOD.to_string(),
                                 type_args: None,
                                 arguments: vec![(None, start_or_index), (None, end_expr)],
                                 location: self.current_location(),
@@ -355,29 +379,11 @@ impl Parser {
                         }
                     }
                 }
-                Token::DotDot | Token::DotDotEq => {
-                    // Don't parse as range if followed by ] (that's slice syntax)
-                    if let Some(next_tok) = self.peek(1) {
-                        if next_tok == &Token::RBracket {
-                            // This is slice syntax like [1..], not a range
-                            // Let the LBracket handler deal with it
-                            break;
-                        }
-                    }
-
-                    let inclusive = self.current_token() == &Token::DotDotEq;
-                    self.advance();
-                    let end = self.parse_primary_expression()?;
-                    self.alloc_expr(Expression::Range {
-                        start: expr,
-                        end,
-                        inclusive,
-                        location: self.current_location(),
-                    })
-                }
+                // `..` / `..=` is not a postfix operator: a range has lower precedence than every
+                // binary operator (`a + 1..n` is `(a + 1)..n`) and is built in `parse_range_expression`.
                 Token::As => {
                     self.advance();
-                    let type_ = self.parse_type()?;
+                    let type_ = self.parse_cast_type()?;
                     self.alloc_expr(Expression::Cast {
                         expr,
                         type_,
@@ -386,7 +392,16 @@ impl Parser {
                 }
                 Token::Bang => {
                     // Macro invocation: name!(...) or name![...] or name!{...}
+                    // Do not treat `ident !expr` across statement boundaries as a macro
+                    // (`let _ = name` / `!false` must leave Bang for unary-not).
                     if let Expression::Identifier { name, .. } = expr {
+                        let is_macro_call = matches!(
+                            self.peek(1),
+                            Some(Token::LParen | Token::LBracket | Token::LBrace)
+                        );
+                        if !is_macro_call {
+                            break;
+                        }
                         self.advance(); // consume '!'
 
                         let (delimiter, end_token) = match self.current_token() {
@@ -397,6 +412,11 @@ impl Parser {
                         };
 
                         self.advance(); // consume opening delimiter
+
+                        if name == "matches" && delimiter == MacroDelimiter::Parens {
+                            expr = self.parse_matches_macro()?;
+                            continue;
+                        }
 
                         let mut args = Vec::new();
 
@@ -414,55 +434,47 @@ impl Parser {
                                     location: self.current_location(),
                                 }));
                             } else {
-                            // Parse first argument
-                            args.push(self.parse_expression()?);
-
-                            // Check for vec![item; count] repetition syntax
-                            if delimiter == MacroDelimiter::Brackets
-                                && self.current_token() == &Token::Semicolon
-                            {
-                                self.advance(); // consume semicolon
+                                // Parse first argument
                                 args.push(self.parse_expression()?);
-                                is_repeat_flag = true; // This is vec![x; n] repeat syntax
-                            } else {
-                                // Parse remaining comma-separated arguments
-                                while self.current_token() == &Token::Comma {
-                                    self.advance();
 
-                                    // Allow trailing comma
-                                    if self.current_token() == &end_token {
-                                        break;
-                                    }
-
+                                // Check for vec![item; count] repetition syntax
+                                if delimiter == MacroDelimiter::Brackets
+                                    && self.current_token() == &Token::Semicolon
+                                {
+                                    self.advance(); // consume semicolon
                                     args.push(self.parse_expression()?);
+                                    is_repeat_flag = true; // This is vec![x; n] repeat syntax
+                                } else {
+                                    // Parse remaining comma-separated arguments
+                                    while self.current_token() == &Token::Comma {
+                                        self.advance();
+
+                                        // Allow trailing comma
+                                        if self.current_token() == &end_token {
+                                            break;
+                                        }
+
+                                        args.push(self.parse_expression()?);
+                                    }
                                 }
-                            }
                             }
                         }
 
                         self.expect(end_token)?;
 
-                        if name == "format" {
-                            let (file, line) = if let Some(loc) = self.current_location() {
-                                (Some(loc.file.display().to_string()), Some(loc.line))
-                            } else {
-                                (None, None)
-                            };
-                            self.emit_warning(
-                                "format!() is Rust syntax. Use string interpolation instead: \"text ${expr}\"".to_string(),
-                                file,
-                                line,
-                                None,
-                            );
-                        }
+                        self.warn_if_format_macro(name);
 
-                        self.alloc_expr(Expression::MacroInvocation {
-                            name: name.clone(),
-                            args,
-                            delimiter,
-                            is_repeat: is_repeat_flag,
-                            location: self.current_location(),
-                        })
+                        if let Some(lowered) = self.lower_intrinsic_macro(name, &args) {
+                            lowered
+                        } else {
+                            self.alloc_expr(Expression::MacroInvocation {
+                                name: name.clone(),
+                                args,
+                                delimiter,
+                                is_repeat: is_repeat_flag,
+                                location: self.current_location(),
+                            })
+                        }
                     } else {
                         // Not a macro invocation, break out of postfix loop
                         break;

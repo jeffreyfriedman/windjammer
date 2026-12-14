@@ -1,0 +1,89 @@
+// A hot loop in a function called many times with few iterations per call hands its compilation to the function's
+// unit (the next call enters the whole body in machine code). Nothing a program prints may depend on that: NaN, -0.0
+// and infinities in the rows, an empty vector, an element shared by two slots, a `for` range loop beside `while`
+// loops, and a function whose first calls ran in the closures before the unit took over.
+struct P {
+    x: f64,
+    v: f64,
+}
+
+fn drift(ps: Vec<P>, dt: f64) {
+    let n = ps.len()
+    let mut i = 0
+    while i < n {
+        ps[i].x += ps[i].v * dt
+        i += 1
+    }
+    let mut j = 0
+    while j < n {
+        ps[j].v = ps[j].v * 0.5
+        j += 1
+    }
+}
+
+fn sumsq(xs: Vec<f64>, acc: Vec<f64>) {
+    let mut i = 0
+    while i < xs.len() {
+        acc[0] += xs[i] * xs[i]
+        i += 1
+    }
+}
+
+fn bump(xs: Vec<int>, k: int) {
+    for i in 0..xs.len() {
+        xs[i] = xs[i] + k
+    }
+}
+
+fn show(ps: Vec<P>) {
+    let mut i = 0
+    while i < ps.len() {
+        println("${ps[i].x} ${ps[i].v} ${1.0 / ps[i].x}")
+        i += 1
+    }
+}
+
+fn main() {
+    let z = 0.0
+    let nan = z / z
+    let inf = 1.0 / z
+    let mut ps: Vec<P> = Vec::new()
+    ps.push(P { x: 1.5, v: 0.25 })
+    ps.push(P { x: -0.0, v: -0.0 })
+    ps.push(P { x: nan, v: 1.0 })
+    ps.push(P { x: 2.0, v: inf })
+    let shared = P { x: 7.0, v: 3.0 }
+    ps.push(shared)
+    ps.push(shared)
+    let mut k = 0
+    while k < 700 {
+        drift(ps, 0.001)
+        k += 1
+    }
+    show(ps)
+
+    let mut empty: Vec<P> = Vec::new()
+    let mut e = 0
+    while e < 700 {
+        drift(empty, 0.5)
+        e += 1
+    }
+    println("${empty.len()}")
+
+    let mut xs: Vec<f64> = [1.5, -2.5, 0.125]
+    let mut acc: Vec<f64> = [0.0]
+    let mut s = 0
+    while s < 700 {
+        sumsq(xs, acc)
+        s += 1
+    }
+    println("${acc[0]}")
+
+    let mut ns: Vec<int> = [1, 2, 3, 4]
+    let mut b = 0
+    while b < 700 {
+        bump(ns, 3)
+        b += 1
+    }
+    println("${ns[0]} ${ns[1]} ${ns[2]} ${ns[3]}")
+}

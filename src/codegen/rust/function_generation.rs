@@ -8,16 +8,18 @@
 //! - Self parameter inference and builder pattern detection
 
 use crate::analyzer::*;
+use crate::parser::DecoratorKind;
 
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn generate_function(&mut self, analyzed: &AnalyzedFunction<'ast>) -> String {
         let func = &analyzed.decl;
+        self.current_module_path.clone_from(&analyzed.module_path);
 
         // PARAMETERIZED TESTS: Check for @test_cases decorator
         // If present, generate multiple test functions instead of one
-        if let Some(test_cases_decorator) = func.decorators.iter().find(|d| d.name == "test_cases")
+        if let Some(test_cases_decorator) = func.decorators.iter().find(|d| d.is(DecoratorKind::TestCases))
         {
             return self.generate_parameterized_tests(analyzed, test_cases_decorator);
         }
@@ -43,15 +45,23 @@ impl<'ast> CodeGenerator<'ast> {
         let unused_params = self.compute_unused_formal_parameter_names(func);
         self.refresh_unused_let_bindings_for_function_body(&func.body);
 
-        params.extend(self.collect_additional_formal_parameter_strings(
+        params.extend(self.collect_formal_parameter_strings(
             analyzed,
             func,
             needs_lifetime,
             &unused_params,
         ));
 
-        self.refresh_method_registry_from_emitted_formals(func);
+        // P3.636: trust emitted `&self` / `&mut self` strings — some formal paths emit a
+        // borrowed receiver without seeding inferred_* before the body pass.
+        self.sync_self_borrow_tracking_from_emitted_params(&params);
+
+        self.refresh_method_registry_from_emitted_formals(func, &params);
         self.refresh_free_function_registry_from_emitted_formals(func, &params);
+        if self.current_struct_name.is_none() {
+            self.preregistered_free_function_emitted_params
+                .insert(func.name.to_string(), params.clone());
+        }
 
         output.push_str(&params.join(", "));
         output.push(')');
@@ -72,7 +82,8 @@ impl<'ast> CodeGenerator<'ast> {
         analyzed: &AnalyzedFunction<'ast>,
     ) {
         let func = &analyzed.decl;
-        if func.decorators.iter().any(|d| d.name == "test_cases") || self.has_wrapping_decorator(func)
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::TestCases))
+            || self.has_wrapping_decorator(func)
         {
             return;
         }
@@ -90,15 +101,21 @@ impl<'ast> CodeGenerator<'ast> {
         let unused_params = self.compute_unused_formal_parameter_names(func);
         self.refresh_unused_let_bindings_for_function_body(&func.body);
 
-        params.extend(self.collect_additional_formal_parameter_strings(
+        params.extend(self.collect_formal_parameter_strings(
             analyzed,
             func,
             needs_lifetime,
             &unused_params,
         ));
 
-        self.refresh_method_registry_from_emitted_formals(func);
+        self.sync_self_borrow_tracking_from_emitted_params(&params);
+
+        self.refresh_method_registry_from_emitted_formals(func, &params);
         self.refresh_free_function_registry_from_emitted_formals(func, &params);
+        if self.current_struct_name.is_none() {
+            self.preregistered_free_function_emitted_params
+                .insert(func.name.to_string(), params.clone());
+        }
     }
 
     /// Preregister every method on `impl_type` (all impl blocks) once so forward refs like
@@ -154,9 +171,13 @@ impl<'ast> CodeGenerator<'ast> {
                 .insert(impl_type.to_string());
         }
 
-        for af in siblings {
-            self.select_ir_function_for(&af.decl.name);
-            self.preregister_function_formals_in_registry(af);
+        // Two passes: a caller listed before its associated callee (`update` then
+        // `collides`) must see the callee's emitted `&T` formal on the second pass.
+        for _ in 0..2 {
+            for af in &siblings {
+                self.select_ir_function_for(&af.decl.name);
+                self.preregister_function_formals_in_registry(af);
+            }
         }
 
         self.current_struct_name = prev_struct;

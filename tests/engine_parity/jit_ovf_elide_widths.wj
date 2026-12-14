@@ -1,0 +1,158 @@
+// A loop counter's `+ 1` under `while j < e` cannot overflow, at every width (`jit/ovf_elide.rs`): the counter starts
+// two below the width's maximum and the bound is that maximum, so the last increment lands exactly on it.
+fn w_i8() {
+    let mut j: i8 = 125
+    let e: i8 = 127
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("i8 ${j} ${n}")
+}
+
+fn w_i16() {
+    let mut j: i16 = 32765
+    let e: i16 = 32767
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("i16 ${j} ${n}")
+}
+
+fn w_i32() {
+    let mut j: i32 = 2147483645
+    let e: i32 = 2147483647
+    let mut n = 0
+    while j < e {
+        n += 1
+        j = j + 1
+    }
+    println("i32 ${j} ${n}")
+}
+
+fn w_i64() {
+    let mut j: i64 = 9223372036854775805
+    let e: i64 = 9223372036854775807
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("i64 ${j} ${n}")
+}
+
+fn w_isize() {
+    let mut j: isize = 9223372036854775805
+    let e: isize = 9223372036854775807
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("isize ${j} ${n}")
+}
+
+fn w_u8() {
+    let mut j: u8 = 253
+    let e: u8 = 255
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("u8 ${j} ${n}")
+}
+
+fn w_u16() {
+    let mut j: u16 = 65533
+    let e: u16 = 65535
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("u16 ${j} ${n}")
+}
+
+fn w_u32() {
+    let mut j: u32 = 4294967293
+    let e: u32 = 4294967295
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("u32 ${j} ${n}")
+}
+
+fn w_u64() {
+    let half: u64 = 9223372036854775807
+    let e: u64 = half * 2 + 1
+    let mut j: u64 = e - 2
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("u64 ${j} ${n}")
+}
+
+fn w_usize() {
+    let half: usize = 9223372036854775807
+    let e: usize = half * 2 + 1
+    let mut j: usize = e - 2
+    let mut n = 0
+    while j < e {
+        n += 1
+        j += 1
+    }
+    println("usize ${j} ${n}")
+}
+
+// the bound changes in the loop and the condition is an `&&` chain: only the bound's value at the check matters
+fn moving_bound() {
+    let mut j: i32 = 0
+    let mut e: i32 = 2147483647
+    let mut go = true
+    let mut n = 0
+    while go && j < e && n < 1000 {
+        if j > 5 {
+            e = j + 3
+        }
+        n += 1
+        j += 1
+        if j == 2147483647 {
+            go = false
+        }
+    }
+    println("moving ${j} ${e} ${n}")
+}
+
+// an untyped counter against a literal bound
+fn literal_bound() {
+    let mut j = 9223372036854775805
+    let mut n = 0
+    while j < 9223372036854775807 {
+        n += 1
+        j += 1
+    }
+    println("literal ${j} ${n}")
+}
+
+fn main() {
+    w_i8()
+    w_i16()
+    w_i32()
+    w_i64()
+    w_isize()
+    w_u8()
+    w_u16()
+    w_u32()
+    w_u64()
+    w_usize()
+    moving_bound()
+    literal_bound()
+}

@@ -49,8 +49,8 @@ Use the [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.yml) w
 
 ### Prerequisites
 
-- Rust 1.70+ (install via [rustup](https://rustup.rs/))
-- Git
+- Rust 1.90+ (`rust-version` in `Cargo.toml`) (install via [rustup](https://rustup.rs/))
+- Git 2.25 or newer, and Python 3.8 or newer (a few test oracles shell out to `python3`; the tests are kept working on these minimums, and the repository can be cloned anywhere, into a directory with any name)
 - A code editor (VS Code with rust-analyzer recommended)
 
 ### Getting Started
@@ -87,12 +87,31 @@ Use the [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.yml) w
 
 ## 🧪 Testing
 
-- **Run all tests**: `cargo test --release --test all`
+- **Run all tests**: `cargo test --release --test all` (never `--all-features`; it disables many test files)
+- **Check no test file is orphaned**: `scripts/wj/check_orphan_tests.wj`
 - **Run specific test**: `cargo test --release --test all -- test_name`
 - **Run with output**: `cargo test --release --test all -- test_name -- --nocapture`
+- **Portability gates**: `cargo test --test portability_checkout_layout_gate --test recorded_corpus_location_free_gate`, then `cargo test --test untracked_files_gate` after the suite (no untracked files left behind)
 - **Run benchmarks**: `cargo bench`
+- **Architecture fitness**: `cargo test --release --test all architecture` (see `docs/ARCHITECTURE_CI.md`)
 
 Always add tests for new features and bug fixes.
+
+### The book moves with the language
+
+[The Windjammer Book](docs/book) is part of the product. A change to the language, a `wj` command or flag, a
+diagnostic code or the standard library updates the book in the same pull request. Nothing here is a manual review:
+
+* every program in the book runs in the interpreter and the compiled path (`cargo test --release --test book`), so a
+  language change that breaks a sample fails the compiler's own test run;
+* the reference pages (command line, diagnostic codes, keywords, standard library, grammar, targets) are generated:
+  run `scripts/docs_gen.sh` and commit the result, and `docs_truth` fails until you do;
+* the Rust shown next to a program in a `rust,generated` fence is compared with the compiler's real output, so a codegen
+  improvement changes it: run `wj-docs book-regen` (it also refreshes the "Run this in the playground" links; it rebuilds every such fence with `wj build --no-cargo`, prints the diff
+  and refuses to touch anything when a program does not build), review the diff and commit it;
+* every entry of `docs/promises.toml` (each command, flag, code and feature) must be mentioned on a page of the book.
+
+See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the details.
 
 ## 📝 Code Style
 
@@ -116,8 +135,9 @@ Always add tests for new features and bug fixes.
    - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
 
 3. **Test thoroughly**
-   - Run all tests: `cargo test`
-   - Run clippy: `cargo clippy`
+   - Run tests: `cargo test --release --test all` (never `--all-features`)
+   - Run `scripts/wj/check_orphan_tests.wj` and, if you added modules, `scripts/update-architecture-baselines.sh`
+   - Run clippy: `cargo clippy -- -D warnings`
    - Format code: `cargo fmt --all`
 
 4. **Update documentation**
@@ -146,14 +166,15 @@ windjammer/
 │   ├── parser/        # Windjammer language parser
 │   ├── analyzer/      # Semantic analysis and type checking
 │   ├── codegen/       # Code generation (Rust, JS, WASM)
+│   ├── ir/            # IR and constraint solver
 │   └── cli/           # Command-line interface
 ├── std/               # Standard library (.wj files)
 ├── crates/            # Sub-crates
 │   ├── windjammer-lsp/      # Language Server Protocol
 │   ├── windjammer-mcp/      # Model Context Protocol
 │   └── windjammer-runtime/  # Runtime support
-├── examples/          # Example projects
-├── docs/              # Documentation
+├── examples/          # Example programs (best-effort)
+├── docs/              # Documentation (index: docs/README.md)
 └── tests/             # Integration tests
 ```
 
@@ -163,8 +184,8 @@ When contributing, keep in mind Windjammer's core philosophy:
 
 - **80% of Rust's power, 20% of the complexity**
 - **Zero backend leakage** - Developers write pure Windjammer
-- **Inferred ownership** - No explicit `mut`, `&`, or lifetimes
-- **Multi-target** - Compile to Rust, JavaScript, and WebAssembly
+- **Inferred ownership** - No explicit `&` or lifetimes on parameters; local `let mut` is explicit per [ADR-0002](docs/adr/0002-local-mutability.md)
+- **Multi-target** - Rust is the primary backend; JavaScript, WebAssembly and Go are less mature ([ADR-0007](docs/adr/0007-target-tiers-conformance.md))
 - **Pragmatic** - Favor practical solutions over theoretical purity
 
 ## 🏷️ Commit Message Guidelines

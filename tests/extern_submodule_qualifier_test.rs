@@ -13,7 +13,6 @@
 //! TDD: `parent::symbol` in generated Rust when symbol lives in `parent/child/*.wj` (FFI layout).
 
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 use windjammer::{build_project_ext, CompilationTarget};
 
@@ -86,18 +85,16 @@ pub fn check() -> bool {
     )
     .unwrap();
 
-    let old = std::env::current_dir().expect("cwd");
-    std::env::set_current_dir(temp.path()).expect("chdir temp");
-    let outcome = build_project_ext(
-        Path::new("src"),
-        &build,
-        CompilationTarget::Rust,
-        false,
-        true,
-        &[],
-    );
-    std::env::set_current_dir(old).expect("restore cwd");
-    outcome.expect("multipass build with relative src/");
+    // a child process started in the project directory: the project root really is the relative path `src`
+    // (never a chdir of this test process, which is shared by every concurrent test)
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["build", "src", "--output"])
+        .arg(&build)
+        .args(["--library", "--no-cargo"])
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "multipass build with relative src/:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 
     let usage = fs::read_to_string(build.join("usage.rs")).expect("usage.rs");
     assert!(

@@ -10,7 +10,7 @@
     feature = "codegen_tests",
 ))]
 
-//! ReBAC-style recursive resolve (mirrors db-authz rebac_resolver) + Vec membership:
+//! ReBAC-style recursive resolve (mirrors authz-crate rebac_resolver) + Vec membership:
 //! - recursive resolve_check must not pass `&policy` into owned `Policy`
 //! - Vec reused after contains-check must borrow or clone (no move-then-push E0382)
 
@@ -91,7 +91,10 @@ fn main() {
     let policy_formal_borrowed = rs.contains("resolve_check(policy: &Policy")
         || rs.contains("fn resolve_check(policy: &Policy")
         || rs.contains("pub fn resolve_check(policy: &Policy");
-    let policy_call_borrowed = rs.contains("resolve_check(&policy");
+    // A borrowed formal is passed on as the binding itself in the recursion (`resolve_check(policy, ..)`, already
+    // `&Policy`) and borrowed by the outside caller (`resolve_check(&p, ..)`).
+    let policy_call_borrowed = rs.contains("resolve_check(&policy")
+        || (rs.contains("resolve_check(policy, schema") && rs.contains("resolve_check(&p, "));
     assert!(
         policy_formal_borrowed == policy_call_borrowed,
         "resolve_check policy formal/call-site ownership must agree \

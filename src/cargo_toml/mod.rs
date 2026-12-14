@@ -5,24 +5,16 @@
 
 pub(crate) mod dependency_management;
 mod feature_management;
+pub(crate) mod runtime_features;
 mod toml_generation;
 
 use crate::CompilationTarget;
 use anyhow::Result;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::compiler_config::CompilerConfig;
 
 use toml_generation::{infer_project_name, write_cargo_toml};
-
-/// When true, `generate_single_file_cargo_toml` is a no-op.
-/// Set via `--no-generate-cargo-toml` CLI flag for projects that maintain
-/// their own Cargo.toml.
-static SKIP_CARGO_TOML_GENERATION: AtomicBool = AtomicBool::new(false);
-
-pub fn set_skip_cargo_toml_generation(skip: bool) {
-    SKIP_CARGO_TOML_GENERATION.store(skip, Ordering::Relaxed);
-}
 
 /// File type for Cargo target generation
 #[derive(Debug, PartialEq)]
@@ -57,10 +49,49 @@ pub fn generate_single_file_cargo_toml(
     source_dir: &Path,
     target: CompilationTarget,
 ) -> Result<()> {
+    generate_single_file_cargo_toml_with_config(
+        output_dir,
+        source_dir,
+        target,
+        &CompilerConfig::default(),
+    )
+}
+
+/// `[[bin]]` sections for the runners of this build: each root-level `.wj` file of the source tree that declares its
+/// own top-level `fn main` (not `main.wj`, which has its own section) and was generated beside `lib.rs`, named after
+/// the file, in file-name order. A leftover `.rs` with a `fn main` from an earlier build has no such source and gets none.
+pub(crate) fn extra_bin_sections(output_dir: &Path, source_dir: &Path) -> String {
+    let has_main = |text: &str| {
+        text.lines().any(|l| ["fn main(", "pub fn main(", "async fn main(", "pub async fn main("].iter().any(|p| l.trim_end().starts_with(p)))
+    };
+    let mut stems: Vec<String> = Vec::new();
+    for dir in [source_dir.to_path_buf(), source_dir.join("src")] {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Some(stem) = p.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
+            let wj = p.extension().is_some_and(|x| x == "wj");
+            if wj && stem != "main" && std::fs::read_to_string(&p).is_ok_and(|t| has_main(&t)) && output_dir.join(format!("{stem}.rs")).is_file() {
+                stems.push(stem);
+            }
+        }
+    }
+    stems.sort();
+    stems.dedup();
+    stems.iter().map(|s| format!("[[bin]]\nname = \"{s}\"\npath = \"{s}.rs\"\n\n")).collect()
+}
+
+/// Generate Cargo.toml honoring `config` (`skip_cargo_toml_generation`, `runtime_path`).
+pub fn generate_single_file_cargo_toml_with_config(
+    output_dir: &Path,
+    source_dir: &Path,
+    target: CompilationTarget,
+    config: &CompilerConfig,
+) -> Result<()> {
     if target != CompilationTarget::Rust {
         return Ok(());
     }
-    if SKIP_CARGO_TOML_GENERATION.load(Ordering::Relaxed) {
+    if config.skip_cargo_toml_generation {
         return Ok(());
     }
 
@@ -71,8 +102,19 @@ pub fn generate_single_file_cargo_toml(
     let project_name = infer_project_name(source_dir);
     let lib_name = project_name.replace('-', "_"); // Rust lib names can't have hyphens
 
-    let lib_or_bin_section = if has_lib_rs {
-        format!("[lib]\nname = \"{}\"\npath = \"lib.rs\"\n\n", lib_name)
+    // Multi-file CLI: keep domain in [lib] and wire src/main.wj as [[bin]].
+    let lib_or_bin_section = if has_lib_rs && has_main_rs {
+        format!(
+            "[lib]\nname = \"{}\"\npath = \"lib.rs\"\n\n[[bin]]\nname = \"{}\"\npath = \"main.rs\"\n\n{}",
+            lib_name, project_name, extra_bin_sections(output_dir, source_dir)
+        )
+    } else if has_lib_rs {
+        format!("[lib]\nname = \"{}\"\npath = \"lib.rs\"\n\n{}", lib_name, extra_bin_sections(output_dir, source_dir))
+    } else if has_mod_rs && has_main_rs {
+        format!(
+            "[lib]\nname = \"{}\"\npath = \"mod.rs\"\n\n[[bin]]\nname = \"{}\"\npath = \"main.rs\"\n\n",
+            lib_name, project_name
+        )
     } else if has_mod_rs {
         format!("[lib]\nname = \"{}\"\npath = \"mod.rs\"\n\n", lib_name)
     } else if has_main_rs {
@@ -129,7 +171,7 @@ pub fn generate_single_file_cargo_toml(
                                 target_name.replace('-', "_"),
                                 filename
                             );
-                            return write_cargo_toml(output_dir, source_dir, &lib_section);
+                            return write_cargo_toml(output_dir, source_dir, &lib_section, config);
                         }
                     }
                 }
@@ -145,13 +187,18 @@ pub fn generate_single_file_cargo_toml(
         return Ok(());
     }
 
-    write_cargo_toml(output_dir, source_dir, &lib_or_bin_section)
+    write_cargo_toml(output_dir, source_dir, &lib_or_bin_section, config)
 }
 
-pub use toml_generation::generate_wasm_cargo_toml;
+pub(crate) mod runtime_alignment;
+pub(crate) use toml_generation::find_wj_config;
+pub use toml_generation::{generate_wasm_cargo_toml, generate_wasm_cargo_toml_with_config};
+pub use toml_generation::infer_configured_package_name;
 pub use toml_generation::infer_project_name_from;
 
-pub(crate) use dependency_management::{find_windjammer_runtime_path, path_to_toml_string};
+pub(crate) use dependency_management::{
+    find_windjammer_runtime_path, find_windjammer_runtime_path_with, path_to_toml_string, sanitize_path_for_toml,
+};
 
 #[cfg(test)]
 mod tests {
@@ -213,7 +260,22 @@ mod tests {
         .unwrap();
 
         assert_eq!(infer_project_name(&temp), "my-cool-engine");
+        assert_eq!(
+            infer_configured_package_name(&temp).as_deref(),
+            Some("my-cool-engine")
+        );
 
+        fs::remove_dir_all(&temp).ok();
+    }
+
+    #[test]
+    fn test_infer_configured_package_name_none_without_toml() {
+        let temp = std::env::temp_dir().join("wj_infer_no_toml_cfg");
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir_all(&temp).unwrap();
+        assert!(infer_configured_package_name(&temp).is_none());
+        // Directory fallback still works for Cargo.toml package naming.
+        assert_eq!(infer_project_name(&temp), "wj_infer_no_toml_cfg");
         fs::remove_dir_all(&temp).ok();
     }
 

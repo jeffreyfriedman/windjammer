@@ -1,0 +1,12 @@
+// spec: SPEC-STMT-013
+// mode: check-error
+// expect-error: WJ0208: `c` is a copy of an element of `cs`: changing it does not change `cs`
+struct Counter {
+    n: int,
+}
+
+fn main() {
+    let mut cs = vec![Counter { n: 10 }]
+    for mut c in cs { c.n += 1 }
+    print("${cs[0].n}")
+}

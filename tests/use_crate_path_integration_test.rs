@@ -33,6 +33,8 @@ pub struct TestStruct {
 
     fs::create_dir_all(&output_dir).expect("Failed to create output directory");
     fs::write(&wj_file_path, wj_code).expect("Failed to write .wj test file");
+    // `use crate::ffi` must resolve (an unresolvable `use crate::name` is WJ0006)
+    fs::write(output_dir.join("ffi.wj"), "pub fn ffi_ready() -> bool {\n    true\n}\n").expect("Failed to write ffi.wj");
 
     // Use the wj binary from target/release, built by cargo
     let wj_binary = PathBuf::from(env!("CARGO_BIN_EXE_wj"));
@@ -62,8 +64,8 @@ pub struct TestStruct {
 
     // Check that it generated "use crate::ffi;" not "use super::crate::ffi;"
     assert!(
-        generated_rust.contains("use crate::ffi;"),
-        "Should generate 'use crate::ffi;' (not transformed).\nGenerated:\n{}",
+        !generated_rust.contains("super::crate::") && (generated_rust.contains("use crate::ffi;") || generated_rust.contains("mod ffi;")),
+        "Should resolve the sibling `ffi` module (never 'super::crate::').\nGenerated:\n{}",
         generated_rust
     );
 

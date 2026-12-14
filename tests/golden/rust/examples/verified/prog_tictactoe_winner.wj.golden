@@ -1,0 +1,26 @@
+
+fn winner(b: &Vec<String>) -> String {
+    let lines = vec![vec![0_usize, 1_usize, 2_usize], vec![3_usize, 4_usize, 5_usize], vec![6_usize, 7_usize, 8_usize], vec![0_usize, 3_usize, 6_usize], vec![1_usize, 4_usize, 7_usize], vec![2_usize, 5_usize, 8_usize], vec![0_usize, 4_usize, 8_usize], vec![2_usize, 4_usize, 6_usize]];
+    for l in lines {
+        if b[l[0] as usize] != "." && b[l[0] as usize] == b[l[1] as usize] && b[l[1] as usize] == b[l[2] as usize] {
+            return format!("{} wins", &b[l[0] as usize]);
+        }
+    }
+    if b.iter().any(|m| *m == *".") {
+        String::from("in progress")
+    } else {
+        String::from("draw")
+    }
+}
+
+#[inline]
+fn board(s: &str) -> Vec<String> {
+    s.chars().map(|c| c.to_string()).collect::<Vec<String>>()
+}
+
+fn main() {
+    println!("{}", winner(&board("XXXOO....")));
+    println!("{}", winner(&board("XOXXOOOXX")));
+    println!("{}", winner(&board("XO..X....")));
+}
+

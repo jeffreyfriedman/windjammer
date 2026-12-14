@@ -34,13 +34,16 @@ impl<'ast> Analyzer<'ast> {
         func: &FunctionDecl<'ast>,
         registry: &SignatureRegistry,
         trait_method_returns_self: bool,
+        trait_name: &str,
     ) -> OwnershipMode {
         if trait_method_returns_self && self.function_returns_self(func) {
             return OwnershipMode::Owned;
         }
+        // an implementation writes
+        if self.trait_receivers.is_written(trait_name, &func.name) {
+            return OwnershipMode::MutBorrowed;
+        }
         if func.body.is_empty() {
-            // Abstract trait methods: safe object-safe default is &self.
-            // Impl merging upgrades to &mut self when any impl body mutates.
             return OwnershipMode::Borrowed;
         }
         self.infer_trait_self_receiver_from_body(func, registry)
@@ -61,6 +64,55 @@ impl<'ast> Analyzer<'ast> {
                         .inferred_ownership
                         .insert("self".to_string(), receiver);
                 }
+            }
+        }
+    }
+
+    /// OWN-MUT-ASSIGN through a trait (SPEC-OWN-004): a trait method has no body of its own, so a by-value
+    /// parameter that an impl body mutates in place makes the trait's formal (and so every impl's and every
+    /// caller's) a mutable borrow, and the caller sees the change. A parameter declared `mut` stays the callee's
+    /// own copy (SPEC-OWN-008). Monotone: returns whether a formal was raised, so the passes run again.
+    pub(super) fn raise_trait_params_mutated_by_impls(&mut self, program: &Program<'ast>, registry: &SignatureRegistry) -> bool {
+        let by_value = |p: &Parameter<'_>| {
+            p.name != "self" && !p.is_mutable && matches!(p.ownership, OwnershipHint::Inferred)
+                && !matches!(p.type_, Type::Reference(_) | Type::MutableReference(_))
+        };
+        let mut raised = Vec::new();
+        for item in &program.items {
+            let Item::Impl { block, .. } = item else { continue };
+            let Some(trait_name) = block.trait_name.as_deref() else { continue };
+            let key = trait_name.rsplit("::").next().unwrap_or(trait_name);
+            let Some(methods) = self.analyzed_trait_methods.get(trait_name).or_else(|| self.analyzed_trait_methods.get(key)) else { continue };
+            for func in &block.functions {
+                let Some(trait_fn) = methods.get(&func.name) else { continue };
+                let trait_params = trait_fn.decl.parameters.iter().filter(|p| p.name != "self");
+                for (trait_param, impl_param) in trait_params.zip(func.parameters.iter().filter(|p| p.name != "self")) {
+                    if by_value(trait_param)
+                        && by_value(impl_param)
+                        && trait_fn.inferred_ownership.get(&trait_param.name) != Some(&OwnershipMode::MutBorrowed)
+                        && self.is_mutated_in_place(&impl_param.name, &func.body, registry, Some(&impl_param.type_))
+                    {
+                        raised.push((trait_name.to_string(), key.to_string(), func.name.clone(), trait_param.name.clone()));
+                    }
+                }
+            }
+        }
+        for (trait_name, key, method, param) in &raised {
+            for k in [trait_name, key] {
+                if let Some(m) = self.analyzed_trait_methods.get_mut(k).and_then(|ms| ms.get_mut(method)) {
+                    m.inferred_ownership.insert(param.clone(), OwnershipMode::MutBorrowed);
+                }
+            }
+        }
+        !raised.is_empty()
+    }
+
+    /// A formal an impl raised to `&mut` (`raise_trait_params_mutated_by_impls`) stays raised when the trait method
+    /// is analyzed again in a later pass.
+    pub(super) fn keep_trait_params_raised_by_impls(existing: &AnalyzedFunction<'ast>, analyzed: &mut AnalyzedFunction<'ast>) {
+        for (param, mode) in &existing.inferred_ownership {
+            if param != "self" && *mode == OwnershipMode::MutBorrowed {
+                analyzed.inferred_ownership.insert(param.clone(), *mode);
             }
         }
     }
@@ -101,10 +153,12 @@ impl<'ast> Analyzer<'ast> {
     ) -> Result<(), String> {
         use std::collections::HashMap;
 
+        self.raise_trait_receivers_written_by_impls(program, registry);
+
         // Step 1: Collect all trait implementations WITH their impl blocks
         // THE WINDJAMMER WAY: We need the impl block for proper ownership analysis
         // Map: trait_name -> Vec<(ImplBlock, functions)>
-        let mut trait_impls: HashMap<String, Vec<crate::parser::ast::ImplBlock>> = HashMap::new();
+        let mut trait_impls: std::collections::BTreeMap<String, Vec<crate::parser::ast::ImplBlock>> = std::collections::BTreeMap::new();
 
         for item in &program.items {
             if let Item::Impl {
@@ -190,27 +244,12 @@ impl<'ast> Analyzer<'ast> {
                     }
 
                     let mut merged_from_impls: Option<OwnershipMode> = None;
-                    let mut any_impl_mutates_self_fields = false;
 
                     for impl_block in &impl_blocks {
-                        self.current_impl_functions = Some(Self::merged_impl_methods_for_type(
-                            program,
-                            &impl_block.type_name,
-                        ));
-                        let impl_base = impl_block
-                            .type_name
-                            .split('<')
-                            .next()
-                            .unwrap_or(impl_block.type_name.as_str())
-                            .to_string();
-                        self.self_impl_context =
-                            Some(super::ImplSelfFieldContext::new(impl_base, program));
+                        self.enter_impl_body(impl_block, program);
 
                         for func in &impl_block.functions {
                             if func.name == method_name {
-                                if self.trait_impl_body_mutates_self_fields(func, registry) {
-                                    any_impl_mutates_self_fields = true;
-                                }
                                 let impl_analysis = self.analyze_function_in_impl(
                                     func, impl_block, program, registry,
                                 )?;
@@ -229,8 +268,7 @@ impl<'ast> Analyzer<'ast> {
                             }
                         }
 
-                        self.self_impl_context = None;
-                        self.current_impl_functions = None;
+                        self.leave_impl_body();
                     }
 
                     if let Some(merged_self) = merged_from_impls {
@@ -242,8 +280,8 @@ impl<'ast> Analyzer<'ast> {
                                 Self::merge_borrow_trait_receivers(existing, merged_self)
                             })
                             .unwrap_or(merged_self);
-                        if !any_impl_mutates_self_fields
-                            && matches!(final_self, OwnershipMode::MutBorrowed)
+                        if matches!(final_self, OwnershipMode::MutBorrowed)
+                            && !self.trait_receivers.is_written(trait_lookup_key, &method_name)
                         {
                             final_self = OwnershipMode::Borrowed;
                         }
@@ -302,12 +340,8 @@ impl<'ast> Analyzer<'ast> {
                     OwnershipHint::Mut => OwnershipMode::MutBorrowed,
                     OwnershipHint::Owned => OwnershipMode::Owned,
                     OwnershipHint::Inferred => {
-                        if trait_name.is_some() {
-                            self.infer_trait_self_receiver(
-                                func,
-                                registry,
-                                trait_method_returns_self,
-                            )
+                        if let Some(name) = trait_name {
+                            self.infer_trait_self_receiver(func, registry, trait_method_returns_self, name)
                         } else {
                             self.infer_trait_self_receiver_from_body(func, registry)
                         }
@@ -354,20 +388,18 @@ impl<'ast> Analyzer<'ast> {
         // Receiver strength comes from body analysis and impl merging — never from void-return
         // defaults or method names.
         //
-        // Associated functions (constructors / `fn make() -> Self`): no receiver in Rust.
-        // Detect by: common factory names, `-> Self`, or `-> TraitName` for the trait being defined.
+        // Associated functions: no receiver in Rust. Detect from return type
+        // (`-> Self` / `-> TraitName`), not factory method names.
         let has_explicit_self = func.parameters.iter().any(|p| p.name == "self");
-        let is_named_constructor = crate::type_classification::is_constructor_name(&func.name);
         let returns_associated_type = matches!(
             &func.return_type,
             Some(Type::Custom(name))
                 if name == "Self" || trait_name.is_some_and(|t| t == name.as_str())
         );
-        let is_associated_fn =
-            !has_explicit_self && (is_named_constructor || returns_associated_type);
+        let is_associated_fn = !has_explicit_self && returns_associated_type;
         if !analyzed.inferred_ownership.contains_key("self") && !is_associated_fn {
-            let receiver = if trait_name.is_some() {
-                self.infer_trait_self_receiver(func, registry, trait_method_returns_self)
+            let receiver = if let Some(name) = trait_name {
+                self.infer_trait_self_receiver(func, registry, trait_method_returns_self, name)
             } else {
                 self.infer_trait_self_receiver_from_body(func, registry)
             };
@@ -403,8 +435,8 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> bool {
         let mut visited = std::collections::HashSet::new();
-        func.body.iter().any(|stmt| {
-            self.statement_modifies_self_fields(stmt, Some(registry), &mut visited)
-        })
+        func.body
+            .iter()
+            .any(|stmt| self.statement_modifies_self_fields(stmt, Some(registry), &mut visited))
     }
 }

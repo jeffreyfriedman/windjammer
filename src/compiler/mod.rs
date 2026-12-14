@@ -6,15 +6,28 @@
 
 pub mod cache_management;
 mod compilation_pipeline;
+mod converged_module_signatures;
 mod declaration_stub_registry;
 mod dependency_resolution;
+mod path_dep_metadata;
 pub mod incremental;
+mod library_codegen_inputs;
 mod library_copy_registry;
+mod lone_script_modules;
+mod module_reexports;
+mod restored_module_signatures;
+mod value_formal_fixed_point;
+pub(crate) mod rust_surface_metadata;
 pub mod library_multipass;
+pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
+mod std_stubs;
 
 pub use cache_management::write_if_changed;
-pub use compilation_pipeline::{build_project, build_project_ext};
+pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;
+pub use compilation_pipeline::{
+    build_project, build_project_ext, build_project_with_config, resolve_project_shadow,
+};
 
 use crate::parser::ast::core::Item;
 use anyhow::Result;
@@ -70,20 +83,19 @@ pub(crate) fn generate_cargo_manifests(
     output: &std::path::Path,
     target: crate::CompilationTarget,
     clean_nested: bool,
+    config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<()> {
-    let source_dir = if input_path.is_file() {
-        input_path.parent().unwrap_or(input_path)
-    } else {
-        input_path
-    };
+    let source_dir = crate::project_paths::entry_root(input_path);
     if target == crate::CompilationTarget::Rust {
         if clean_nested {
             cache_management::clean_nested_cargo_toml(output);
         }
-        crate::cargo_toml::generate_single_file_cargo_toml(output, source_dir, target)?;
+        crate::cargo_toml::generate_single_file_cargo_toml_with_config(
+            output, source_dir, target, config,
+        )?;
     }
     if target == crate::CompilationTarget::Wasm {
-        crate::cargo_toml::generate_wasm_cargo_toml(output, source_dir)?;
+        crate::cargo_toml::generate_wasm_cargo_toml_with_config(output, source_dir, config)?;
     }
     Ok(())
 }
@@ -114,6 +126,12 @@ pub(crate) fn parse_wj_source(
 pub(crate) fn emit_parser_warnings(parser: &crate::parser::Parser) -> Result<()> {
     let mut has_errors = false;
     for w in parser.warnings() {
+        // a coded syntax diagnostic with a fix (`mut self`): the same one `wj check` reports, in the same layout
+        if let Some(text) = w.file.as_deref().and_then(|f| crate::error_mapper::render_syntax_warning(f, &w.message, w.line.unwrap_or(1), w.column.unwrap_or(1))) {
+            eprint!("{text}");
+            has_errors = true;
+            continue;
+        }
         let level = if w.is_error { "error" } else { "warning" };
         eprintln!(
             "{}: {} [{}:{}:{}]",
@@ -155,13 +173,22 @@ pub(crate) fn write_generated_rust_and_meta<'ast>(
     dep_roots: &[std::path::PathBuf],
     dep_epoch: Option<u64>,
 ) -> anyhow::Result<()> {
-    let rust_code = codegen.generate_program(program, analyzed_functions);
+    attach_ir_module_if_missing(codegen, program, analyzed_functions);
+    let auto_arena = codegen.config.auto_arena;
+    let rust_code = crate::optimizer::run_with_auto_arena(auto_arena, &codegen.generate_program(program, analyzed_functions));
     let mut registry = std::mem::take(&mut codegen.signature_registry);
     codegen.apply_self_receiver_upgrades(&mut registry);
     codegen.signature_registry = registry;
     cache_management::write_if_changed(output_file, &rust_code)?;
     if target == crate::CompilationTarget::Rust {
         let source = std::fs::read_to_string(source_file)?;
+        crate::codegen::rust::source_map_align::write_if_enabled(
+            codegen.config().emit_source_maps,
+            source_file,
+            &source,
+            output_file,
+            &rust_code,
+        );
         let fingerprint = Some(if let Some(epoch) = dep_epoch {
             incremental::compute_fingerprint_with_dep_epoch_and_output(&source, epoch, &rust_code)
                 .into()
@@ -170,6 +197,7 @@ pub(crate) fn write_generated_rust_and_meta<'ast>(
         });
         crate::metadata::emit_module_meta_for_file_with_fingerprint(
             source_file,
+            &codegen.config.cache_root(),
             program,
             &codegen.signature_registry,
             copy_structs,
@@ -185,9 +213,40 @@ pub(crate) fn write_crate_metadata_json(
     metadata: &crate::metadata::CrateMetadata,
 ) -> anyhow::Result<()> {
     let metadata_path = output.join("metadata.json");
-    let metadata_json = serde_json::to_string_pretty(metadata)?;
+    // Which of its types the generated crate derives `Serialize` for: dependents' derive inference reads it.
+    let mut metadata = metadata.clone();
+    let derives = crate::metadata::type_derives::type_serde_derives_in_dir(output);
+    // Its own types, plus the dependency types it re-exports (`metadata::carry_reexports`).
+    let mut serde_types = crate::metadata::type_derives::serde_type_names(&derives);
+    serde_types.extend(metadata.serde_types.take().unwrap_or_default());
+    serde_types.sort();
+    serde_types.dedup();
+    metadata.serde_types = Some(serde_types);
+    let metadata_json = serde_json::to_string_pretty(&metadata)?;
     cache_management::write_if_changed(&metadata_path, &metadata_json)?;
     Ok(())
+}
+
+
+/// IR cutover: attach the solved IR module when the caller has not (the multipass library path
+/// attaches per-file IR itself). Without it codegen falls back to analyzer data and the semantic
+/// facts (NUM-DEFAULT-INT, last_use) are invisible to single-file builds.
+fn attach_ir_module_if_missing<'ast>(
+    codegen: &mut crate::codegen::rust::CodeGenerator<'ast>,
+    program: &crate::parser::Program<'ast>,
+    analyzed: &[crate::analyzer::AnalyzedFunction<'ast>],
+) {
+    if !codegen.ir_module_functions.is_empty() || codegen.config().ir_cutover.all_disabled() {
+        return;
+    }
+    // Field types for the solver: cross-module structs (already on the generator) plus this file's own.
+    let mut fields = codegen.struct_field_types.clone();
+    fields.extend(crate::type_inference::struct_field_registry::local_struct_field_table(program));
+    // In rounds, as a library build: callers read their callees' solved value-formal and receiver modes.
+    let copy_types = codegen.copy_types_registry.clone();
+    let ir_module =
+        value_formal_fixed_point::lower_program_to_fixed_point(program, analyzed, &mut codegen.signature_registry, &fields, &copy_types);
+    codegen.set_ir_module(ir_module);
 }
 
 /// Collect inferred bounds from a program and apply them to the code generator.

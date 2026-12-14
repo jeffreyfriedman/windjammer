@@ -66,6 +66,57 @@ macro_rules! test_pattern {
     };
 }
 
+static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Which thread holds the lock, and how many guards it has (the lock is re-entrant on one thread).
+static OWNER: std::sync::Mutex<Option<(std::thread::ThreadId, u32)>> = std::sync::Mutex::new(None);
+
+/// The working-directory lock, held. Re-entrant on one thread (a test that holds it may call `in_dir`).
+pub struct CwdGuard(Option<std::sync::MutexGuard<'static, ()>>);
+
+impl Drop for CwdGuard {
+    fn drop(&mut self) {
+        let mut owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, n)) = owner.as_mut() {
+            *n -= 1;
+            if *n == 0 {
+                *owner = None;
+            }
+        }
+        drop(owner);
+        self.0.take();
+    }
+}
+
+/// Hold the working-directory lock without changing the directory: a test that watches the process directory (or a
+/// process-wide store) holds it so another test's `in_dir` cannot interfere meanwhile.
+pub fn hold_cwd() -> CwdGuard {
+    let me = std::thread::current().id();
+    {
+        let mut owner = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((t, n)) = owner.as_mut() {
+            if *t == me {
+                *n += 1;
+                return CwdGuard(None);
+            }
+        }
+    }
+    let guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    *OWNER.lock().unwrap_or_else(|e| e.into_inner()) = Some((me, 1));
+    CwdGuard(Some(guard))
+}
+
+/// Run `f` for a test whose checks key on the project directory `dir` (named in `CheckOptions::cwd`, e.g. by
+/// `tests/common/check_cache/support.rs::report`). The process's own working directory is never changed (it is
+/// process-wide: a chdir pulls it from under every concurrent test, and a child process spawned meanwhile inherits a
+/// directory that is deleted a moment later: "Current directory is invalid"). Holds the shared-store lock (`hold_cwd`)
+/// so tests that watch a process-wide store are not disturbed.
+pub fn in_dir<T>(dir: &std::path::Path, f: impl FnOnce() -> T) -> T {
+    debug_assert!(dir.is_dir(), "in_dir: {} is not a directory", dir.display());
+    let _g = hold_cwd();
+    f()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

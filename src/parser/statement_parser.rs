@@ -15,13 +15,49 @@ impl Parser {
         let mut statements = Vec::new();
 
         while self.current_token() != &Token::RBrace && self.current_token() != &Token::Eof {
-            statements.push(self.parse_statement()?);
+            // A `;` terminates the statement before it (`if c { .. };` leaves it for us), but a
+            // `;` with no statement before it is an error (SPEC-GRAM-007).
+            if self.current_token() == &Token::Semicolon {
+                let after_stmt = !statements.is_empty()
+                    && self.position > 0
+                    && self.tokens[self.position - 1].token != Token::Semicolon;
+                if !after_stmt {
+                    return Err(format!(
+                        "Unexpected `;`: a `;` must follow a statement (at {})",
+                        self.pos_desc()
+                    ));
+                }
+                self.advance();
+                continue;
+            }
+            let start = self.position;
+            match self.parse_statement() {
+                Ok(stmt) => statements.push(stmt),
+                Err(e) if !self.recovering => return Err(e),
+                Err(e) => {
+                    // Record and resynchronise so one file reports several errors. The program
+                    // is discarded by `parse()` (it fails with every recorded error).
+                    let e = self.with_position(e);
+                    self.recovered_errors.push(e);
+                    self.recover_to_statement_boundary(start);
+                    if self.recovered_errors.len() > 25 {
+                        break;
+                    }
+                }
+            }
         }
 
         Ok(statements)
     }
 
     pub(crate) fn parse_statement(&mut self) -> Result<&'static Statement<'static>, String> {
+        self.span_enter();
+        let r = self.parse_statement_inner();
+        self.span_exit();
+        r
+    }
+
+    fn parse_statement_inner(&mut self) -> Result<&'static Statement<'static>, String> {
         match self.current_token() {
             Token::Let => self.parse_let(),
             Token::Const => self.parse_const_statement(),
@@ -29,45 +65,36 @@ impl Parser {
             Token::Return => self.parse_return(),
             Token::If => self.parse_if(),
             Token::Match => self.parse_match(),
-            Token::For => self.parse_for(),
-            Token::Loop => self.parse_loop(),
-            Token::While => self.parse_while(),
-            Token::Thread => {
-                // Check if this is a thread block or a module path (thread::...)
-                if self.peek(1) == Some(&Token::LBrace) {
-                    self.parse_thread()
-                } else {
-                    // It's an expression like thread::spawn() or thread::sleep()
-                    let expr = self.parse_expression()?;
-                    if self.current_token() == &Token::Semicolon {
-                        self.advance();
-                    }
-                    Ok(self.alloc_stmt(Statement::Expression {
-                        expr,
-                        location: self.current_location(),
-                    }))
-                }
-            }
-            Token::Async => {
-                // Check if this is an async block or a module path (async::...)
-                if self.peek(1) == Some(&Token::LBrace) {
-                    self.parse_async()
-                } else {
-                    // It's an expression like async::something()
-                    let expr = self.parse_expression()?;
-                    if self.current_token() == &Token::Semicolon {
-                        self.advance();
-                    }
-                    Ok(self.alloc_stmt(Statement::Expression {
-                        expr,
-                        location: self.current_location(),
-                    }))
+            Token::For => self.parse_for(None),
+            Token::Loop => self.parse_loop(None),
+            Token::While => self.parse_while(None),
+            // Labeled loop: `'outer: for ...`, `'a: while ...`, `'a: loop ...`
+            Token::Lifetime(_) if self.peek(1) == Some(&Token::Colon) => {
+                let label = self.parse_loop_label()?;
+                match self.current_token() {
+                    Token::For => self.parse_for(Some(label)),
+                    Token::Loop => self.parse_loop(Some(label)),
+                    Token::While => self.parse_while(Some(label)),
+                    other => Err(format!(
+                        "Expected `for`, `while` or `loop` after label '{}:, got {:?} (at {})",
+                        label,
+                        other,
+                        self.pos_desc()
+                    )),
                 }
             }
             Token::Defer => self.parse_defer(),
             Token::Break => {
                 self.advance();
+                let label = self.parse_optional_jump_label();
+                let value = if self.break_value_follows() {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
                 let stmt = self.alloc_stmt(Statement::Break {
+                    label,
+                    value,
                     location: self.current_location(),
                 });
                 // Consume trailing semicolon if present
@@ -78,7 +105,9 @@ impl Parser {
             }
             Token::Continue => {
                 self.advance();
+                let label = self.parse_optional_jump_label();
                 let stmt = self.alloc_stmt(Statement::Continue {
+                    label,
                     location: self.current_location(),
                 });
                 // Consume trailing semicolon if present
@@ -206,7 +235,54 @@ impl Parser {
         }))
     }
 
-    fn parse_for(&mut self) -> Result<&'static Statement<'static>, String> {
+    /// `'name:` -> `name` (cursor on the lifetime token; consumes the colon).
+    pub(crate) fn parse_loop_label(&mut self) -> Result<String, String> {
+        let Token::Lifetime(name) = self.current_token().clone() else {
+            return Err(format!("Expected a loop label (at {})", self.pos_desc()));
+        };
+        self.advance();
+        self.expect(Token::Colon)?;
+        Ok(name)
+    }
+
+    /// Optional `'label` after `break` / `continue`.
+    fn parse_optional_jump_label(&mut self) -> Option<String> {
+        // The label must be on the same line: `continue` newline `'outer: loop {..}` is two statements.
+        if self.had_newline_before_current() {
+            return None;
+        }
+        if let Token::Lifetime(name) = self.current_token().clone() {
+            // `break 'a: loop { .. }`: the label starts a labeled loop (the break's value), not the jump's target
+            if self.peek(1) == Some(&Token::Colon) {
+                return None;
+            }
+            self.advance();
+            Some(name)
+        } else {
+            None
+        }
+    }
+
+    /// Does an expression follow `break [label]` on the same line? (`break` ends the statement at
+    /// a newline, `;`, `,`, `}` or `)`; see docs/design/statement-boundaries.md.)
+    fn break_value_follows(&self) -> bool {
+        if self.had_newline_before_current() {
+            return false;
+        }
+        !matches!(
+            self.current_token(),
+            Token::Semicolon
+                | Token::Comma
+                | Token::RBrace
+                | Token::RParen
+                | Token::RBracket
+                | Token::Eof
+                | Token::FatArrow
+                | Token::Else
+        )
+    }
+
+    pub(crate) fn parse_for(&mut self, label: Option<String>) -> Result<&'static Statement<'static>, String> {
         self.expect(Token::For)?;
 
         // Parse for-loop pattern: use the general pattern parser which handles all cases:
@@ -233,42 +309,77 @@ impl Parser {
         };
 
         self.expect(Token::In)?;
-        let iterable = self.parse_expression()?;
+        // ADR-0049: `for p in mut v` is the writing loop, `p` names each element of the place `v` in turn (the
+        // iterable is recorded as `&mut v`, the compiled loop's `iter_mut`); the variable itself takes no `mut`
+        // one spelling: `in &mut v` is `in mut v`
+        if self.current_token() == &Token::Ampersand && self.peek(1) == Some(&Token::Mut) {
+            return Err("write `for .. in mut v`: a writing loop spells `mut` on the collection, not `&mut`".to_string());
+        }
+        let writes = self.current_token() == &Token::Mut;
+        if writes {
+            // the writing loop's iterable spans `mut v`, from the `mut`
+            self.span_enter();
+            self.advance();
+        }
+        let iterable = match self.parse_expression() {
+            Ok(place) if writes => self.writing_iterable(place, &pattern),
+            other => other,
+        };
+        if writes {
+            self.span_exit();
+        }
+        let iterable = iterable?;
 
         self.expect(Token::LBrace)?;
         let body = self.parse_block_statements()?;
         self.expect(Token::RBrace)?;
 
+        // ADR-0002: `mut` on a loop variable is recorded for `wj check`; the pattern keeps plain names
+        let mut declared_mut = Vec::new();
+        let pattern = strip_loop_mut(pattern, &mut declared_mut);
+        let location = self.current_location();
+        if let Some(l) = &location {
+            self.loop_mut_bindings.extend(declared_mut.into_iter().map(|n| (l.line, l.column, n)));
+        }
         Ok(self.alloc_stmt(Statement::For {
             pattern,
             iterable,
             body,
-            location: self.current_location(),
+            label,
+            location,
         }))
     }
 
-    fn parse_thread(&mut self) -> Result<&'static Statement<'static>, String> {
-        self.expect(Token::Thread)?;
-        self.expect(Token::LBrace)?;
-        let body = self.parse_block_statements()?;
-        self.expect(Token::RBrace)?;
-
-        Ok(self.alloc_stmt(Statement::Thread {
-            body,
-            location: self.current_location(),
-        }))
-    }
-
-    fn parse_async(&mut self) -> Result<&'static Statement<'static>, String> {
-        self.expect(Token::Async)?;
-        self.expect(Token::LBrace)?;
-        let body = self.parse_block_statements()?;
-        self.expect(Token::RBrace)?;
-
-        Ok(self.alloc_stmt(Statement::Async {
-            body,
-            location: self.current_location(),
-        }))
+    /// `mut <place>` after `in` (ADR-0049): only a place can be written, and the loop variable is not declared `mut`.
+    fn writing_iterable(&mut self, place: &'static Expression<'static>, pattern: &Pattern<'_>) -> Result<&'static Expression<'static>, String> {
+        fn has_range_index(e: &Expression<'_>) -> bool {
+            match e {
+                // `v[a..b]` is parsed as the slice sugar `v.slice(a, b)`
+                Expression::MethodCall { method, .. } if method == crate::parser::ast::SLICE_SUGAR_METHOD => true,
+                Expression::Index { object, index, .. } => matches!(index, Expression::Range { .. }) || has_range_index(object),
+                Expression::FieldAccess { object, .. } => has_range_index(object),
+                _ => false,
+            }
+        }
+        fn is_place(e: &Expression<'_>) -> bool {
+            match e {
+                Expression::Identifier { name, .. } => !name.contains("::"),
+                Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => is_place(object),
+                _ => false,
+            }
+        }
+        if has_range_index(place) {
+            return Err("`for .. in mut` takes a whole collection, not a slice (`v[a..b]`); to change part of it, loop over `a..b` and change `v[i]`".to_string());
+        }
+        if !is_place(place) {
+            return Err("`for .. in mut` takes a variable, a field or an element (`for p in mut v`, `for e in mut self.items`); to write while counting, loop over `0..v.len()` and change `v[i]`".to_string());
+        }
+        let mut declared = Vec::new();
+        strip_loop_mut(pattern.clone(), &mut declared);
+        if let Some(n) = declared.first() {
+            return Err(format!("write `for {n} in mut ..`: in a writing loop the variable names the element itself, so it is not declared `mut`"));
+        }
+        Ok(self.alloc_expr(Expression::Unary { op: UnaryOp::MutRef, operand: place, location: place.location() }))
     }
 
     fn parse_defer(&mut self) -> Result<&'static Statement<'static>, String> {
@@ -305,7 +416,17 @@ impl Parser {
         };
 
         self.expect(Token::Assign)?;
+        let value_pos = self.pos_desc();
         let value = self.parse_expression()?;
+        // A literal above u64::MAX takes its type from a declared u128/i128 slot; a binding with no
+        // annotation has none, so the literal is an error here.
+        if type_.is_none() {
+            if let Expression::Literal { value: Literal::Wide(v), .. } = value {
+                return Err(format!(
+                    "Lexical error: integer literal `{v}` does not fit in 64 bits (declare the binding `u128` or `i128`) (at {value_pos})"
+                ));
+            }
+        }
 
         // Check for `else` block (required for refutable patterns)
         let else_block = if self.current_token() == &Token::Else {
@@ -342,24 +463,33 @@ impl Parser {
         }))
     }
 
+    /// After `return`: is this a bare return? A value must start on the same line as `return`
+    /// (docs/design/statement-boundaries.md, STMT-011).
+    pub(in crate::parser) fn return_has_no_value(&self) -> bool {
+        self.had_newline_before_current()
+            || matches!(
+                self.current_token(),
+                Token::RBrace | Token::Semicolon | Token::Comma | Token::Eof
+            )
+    }
+
     fn parse_return(&mut self) -> Result<&'static Statement<'static>, String> {
+        // Location of the `return` keyword itself (lints and `wj fix` edit at this position).
+        let return_location = self.current_location();
         self.advance();
 
         // TDD FIX: Check for Comma too! Match arms can have: None => return,
         // The comma indicates end of return statement (no value to return)
-        let stmt = if matches!(
-            self.current_token(),
-            Token::RBrace | Token::Semicolon | Token::Comma
-        ) {
+        let stmt = if self.return_has_no_value() {
             self.alloc_stmt(Statement::Return {
                 value: None,
-                location: self.current_location(),
+                location: return_location,
             })
         } else {
             let value = self.parse_expression()?;
             self.alloc_stmt(Statement::Return {
                 value: Some(value),
-                location: self.current_location(),
+                location: return_location,
             })
         };
 
@@ -372,6 +502,15 @@ impl Parser {
     }
 
     pub(crate) fn parse_if(&mut self) -> Result<&'static Statement<'static>, String> {
+        // An entry of its own: `else if` recurses here directly, and the nested `if` must start at
+        // its own `if` token, not at the outer one.
+        self.span_enter();
+        let r = self.parse_if_inner();
+        self.span_exit();
+        r
+    }
+
+    fn parse_if_inner(&mut self) -> Result<&'static Statement<'static>, String> {
         self.expect(Token::If)?;
 
         // Check for `if let` pattern matching
@@ -383,8 +522,8 @@ impl Parser {
 
             self.expect(Token::Assign)?;
 
-            // Parse value to match against
-            let value = self.parse_expression()?;
+            // Parse value to match against (a name before `{` is the block, not a struct literal)
+            let value = self.parse_match_value()?;
 
             // Parse optional guard: `if let Some(x) = opt if x > 0 { ... }`
             let guard = if self.current_token() == &Token::If {
@@ -456,8 +595,9 @@ impl Parser {
                 location: self.current_location(),
             }))
         } else {
-            // Regular if statement
-            let condition = self.parse_expression()?;
+            // Regular if statement. The condition is a scrutinee-style expression: a name followed
+            // by `{` opens the block, never a struct literal (as in Rust).
+            let condition = self.parse_match_value()?;
 
             self.expect(Token::LBrace)?;
             let then_block = self.parse_block_statements()?;
@@ -491,6 +631,9 @@ impl Parser {
     }
 
     fn parse_match(&mut self) -> Result<&'static Statement<'static>, String> {
+        if self.at_guard_only_match() {
+            return self.parse_guard_only_match(); // ADR-0018: `match { cond => .. }`
+        }
         self.expect(Token::Match)?;
 
         let value = self.parse_match_value()?;
@@ -511,67 +654,8 @@ impl Parser {
 
             self.expect(Token::FatArrow)?;
 
-            // TDD: Match arms can contain assignments (statements), not just expressions
-            // Check if this is a block or a single statement/expression
-            let (body, is_block) = if self.current_token() == &Token::LBrace {
-                // Block expression: match x { Pattern => { ... } }
-                self.advance();
-                let statements = self.parse_block_statements()?;
-                self.expect(Token::RBrace)?;
-                let block = self.alloc_expr(Expression::Block {
-                    statements,
-                    is_unsafe: false,
-                    location: self.current_location(),
-                });
-                (block, true)
-            } else {
-                // Try to parse as statement first (for assignments), then as expression
-                let _checkpoint = self.position;
-
-                // Peek ahead to see if this looks like an assignment
-                let is_assignment = if let Token::Ident(_) = self.current_token() {
-                    // Check for identifier followed by = (or .field = for field assignment)
-                    let mut ahead = 1;
-                    loop {
-                        match self.peek(ahead) {
-                            Some(Token::Assign) => break true,
-                            Some(Token::Dot) | Some(Token::LBracket) => {
-                                ahead += 1;
-                                if let Some(Token::Ident(_)) = self.peek(ahead) {
-                                    ahead += 1;
-                                } else {
-                                    break false;
-                                }
-                            }
-                            _ => break false,
-                        }
-                    }
-                } else {
-                    false
-                };
-
-                // TDD: break/continue/return in match arm (e.g. None => break) must be parsed
-                // as statements, not expressions. Expression parser doesn't handle them.
-                let is_control_flow = matches!(
-                    self.current_token(),
-                    Token::Break | Token::Continue | Token::Return
-                );
-
-                if is_assignment || is_control_flow {
-                    // Parse as statement (assignment or break/continue/return)
-                    let stmt = self.parse_statement()?;
-                    // Wrap in block expression
-                    let block = self.alloc_expr(Expression::Block {
-                        statements: vec![stmt],
-                        is_unsafe: false,
-                        location: self.current_location(),
-                    });
-                    (block, false)
-                } else {
-                    // Parse as expression
-                    (self.parse_expression()?, false)
-                }
-            };
+            // arm value: a block, a statement (assignment / break / continue / return) or an expression
+            let (body, is_block) = self.parse_match_arm_body()?;
 
             arms.push(MatchArm {
                 pattern,
@@ -613,7 +697,7 @@ impl Parser {
     // SECTION 6: PATTERN PARSING
     // ========================================================================
 
-    fn parse_loop(&mut self) -> Result<&'static Statement<'static>, String> {
+    pub(crate) fn parse_loop(&mut self, label: Option<String>) -> Result<&'static Statement<'static>, String> {
         self.expect(Token::Loop)?;
         self.expect(Token::LBrace)?;
         let body = self.parse_block_statements()?;
@@ -621,11 +705,12 @@ impl Parser {
 
         Ok(self.alloc_stmt(Statement::Loop {
             body,
+            label,
             location: self.current_location(),
         }))
     }
 
-    fn parse_while(&mut self) -> Result<&'static Statement<'static>, String> {
+    pub(crate) fn parse_while(&mut self, label: Option<String>) -> Result<&'static Statement<'static>, String> {
         self.expect(Token::While)?;
 
         // Check for `while let` pattern
@@ -637,8 +722,8 @@ impl Parser {
 
             self.expect(Token::Assign)?; // '='
 
-            // Parse the expression to match against
-            let expr = self.parse_expression()?;
+            // Parse the expression to match against (a name before `{` is the block)
+            let expr = self.parse_match_value()?;
 
             self.expect(Token::LBrace)?;
             let body = self.parse_block_statements()?;
@@ -660,6 +745,8 @@ impl Parser {
             });
 
             let break_stmt = self.alloc_stmt(Statement::Break {
+                label: None,
+                value: None,
                 location: self.current_location(),
             });
 
@@ -688,11 +775,12 @@ impl Parser {
 
             Ok(self.alloc_stmt(Statement::Loop {
                 body: vec![match_stmt],
+                label,
                 location: self.current_location(),
             }))
         } else {
-            // Regular while loop
-            let condition = self.parse_expression()?;
+            // Regular while loop: same condition rule as `if` (no struct literal at top level).
+            let condition = self.parse_match_value()?;
 
             self.expect(Token::LBrace)?;
             let body = self.parse_block_statements()?;
@@ -701,8 +789,21 @@ impl Parser {
             Ok(self.alloc_stmt(Statement::While {
                 condition,
                 body,
+                label,
                 location: self.current_location(),
             }))
         }
+    }
+}
+
+/// A `for` pattern with its `mut` markers removed (`(k, mut v)` -> `(k, v)`), the removed names pushed to `declared`.
+fn strip_loop_mut<'a>(p: Pattern<'a>, declared: &mut Vec<String>) -> Pattern<'a> {
+    match p {
+        Pattern::MutBinding(n) => {
+            declared.push(n.clone());
+            Pattern::Identifier(n)
+        }
+        Pattern::Tuple(ps) => Pattern::Tuple(ps.into_iter().map(|q| strip_loop_mut(q, declared)).collect()),
+        other => other,
     }
 }

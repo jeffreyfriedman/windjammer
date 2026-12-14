@@ -13,13 +13,15 @@ use std::path::{Path, PathBuf};
 
 // Import compiler internals (ModuleCompiler is defined in this file)
 use crate::{analyzer, codegen};
-use crate::{lexer, parser, parser_impl, CompilationTarget};
+use crate::{lexer, parser, CompilationTarget};
 pub struct ModuleCompiler {
     pub compiled_modules: HashMap<String, String>, // module path -> generated Rust code
     pub target: CompilationTarget,
     pub enable_lint: bool, // Run Rust leakage linter (W0001-W0004)
     pub stdlib_path: PathBuf,
-    pub source_roots: Vec<PathBuf>, // Additional source roots (e.g., ../game-host-core/src)
+    /// Explicit compiler configuration shared by every file this compiler handles.
+    pub config: crate::compiler_config::CompilerConfig,
+    pub source_roots: Vec<PathBuf>, // Additional source roots (e.g., ../game_core/src)
     pub imported_stdlib_modules: HashSet<String>, // Track which stdlib modules are used
     pub external_crates: Vec<String>, // Track external crates (e.g., windjammer_ui)
     pub trait_registry: HashMap<String, parser::TraitDecl<'static>>, // Global trait registry for cross-file trait resolution
@@ -27,15 +29,17 @@ pub struct ModuleCompiler {
     pub analyzer: analyzer::Analyzer<'static>, // WINDJAMMER FIX: Shared analyzer for cross-file trait analysis
     // THE WINDJAMMER WAY: Track ALL programs for cross-file trait inference
     pub all_programs: Vec<parser::Program<'static>>, // All parsed programs from all files
-    // ARENA FIX: Keep parsers alive to prevent use-after-free
-    pub _parsers: Vec<parser::Parser>, // Parsers that own the arenas for all_programs
-    pub _trait_parsers: Vec<parser_impl::Parser>, // ARENA FIX: Parsers for trait_registry
+    // Arena owners of every program whose nodes the shared analyzer / trait registry may still reference.
+    // (Programs own their arenas; this keeps them alive for the whole compilation.)
+    pub _arena_owners: Vec<parser::AstOwner>,
     // RECURSION GUARD: Track files currently being compiled to prevent circular dependencies
     // Use String instead of PathBuf for Windows UNC path compatibility
     pub compiling_files: HashSet<String>, // Normalized path strings in the current compilation chain
     // BUG #8 FIX: Global signature registry for cross-file method signature resolution
     // This enables correct argument passing for methods defined in other modules
     pub global_signatures: analyzer::SignatureRegistry, // All method signatures from all files
+    /// Path-dep `metadata.json` loaded once per ModuleCompiler (legacy `--module-file`).
+    pub path_dep_signatures_loaded: bool,
     // CROSS-MODULE STRUCT FIELD TYPES: Track all struct field types across files
     // Enables type inference for field accesses on imported structs (e.g., stack.quantity → i32)
     // Without this, Copy-type fields on cross-module structs get unnecessary .clone()
@@ -44,17 +48,47 @@ pub struct ModuleCompiler {
 
 #[allow(dead_code)]
 impl ModuleCompiler {
+    /// Cross-module struct field types for imported type inference. std's own types (`Duration`, `Instant`) are
+    /// declared by the core surface (std/rust_core.wji): a std module's placeholder struct of the same name
+    /// (std/time.wj's chrono-era `struct Duration`) is not a user declaration and must not shadow the surface's
+    /// typing of `Duration::from_millis(10)` (u64).
+    pub(crate) fn register_struct_field_types(&mut self, input_path: &Path, decl: &parser::StructDecl) {
+        let std_file = !self.stdlib_path.as_os_str().is_empty() && input_path.starts_with(&self.stdlib_path);
+        if std_file && crate::ir::stdlib_tables::surface_type_name(&parser::Type::Parameterized(decl.name.clone(), Vec::new())).is_some() {
+            return;
+        }
+        let field_types = decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect();
+        self.global_struct_field_types.insert(decl.name.clone(), field_types);
+    }
+
     pub fn new(target: CompilationTarget, enable_lint: bool) -> Self {
-        // Check for WINDJAMMER_STDLIB env var, otherwise use ./std
-        let stdlib_path = std::env::var("WINDJAMMER_STDLIB")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("./std"));
+        Self::with_config(
+            target,
+            enable_lint,
+            crate::compiler_config::CompilerConfig::default(),
+        )
+    }
+
+    /// Construct with an explicit configuration (stdlib path override, IR cutover, ...).
+    pub fn with_config(
+        target: CompilationTarget,
+        enable_lint: bool,
+        config: crate::compiler_config::CompilerConfig,
+    ) -> Self {
+        let stdlib_path = config
+            .stdlib_path
+            .clone()
+            .or_else(|| {
+                crate::embedded_assets::materialize_or_warn(crate::embedded_assets::Asset::StdWj)
+            })
+            .unwrap_or_default();
 
         Self {
             compiled_modules: HashMap::new(),
             target,
             enable_lint,
             stdlib_path,
+            config,
             source_roots: Vec::new(),
             imported_stdlib_modules: HashSet::new(),
             external_crates: Vec::new(),
@@ -62,10 +96,10 @@ impl ModuleCompiler {
             copy_structs_registry: HashSet::new(),
             analyzer: analyzer::Analyzer::new(), // WINDJAMMER FIX: Shared analyzer instance
             all_programs: Vec::new(),            // THE WINDJAMMER WAY: Track all programs
-            _parsers: Vec::new(),                // ARENA FIX: Keep parsers alive
-            _trait_parsers: Vec::new(),          // ARENA FIX: Keep trait parsers alive
+            _arena_owners: Vec::new(),
             compiling_files: HashSet::new(),     // RECURSION GUARD: Track compilation chain
             global_signatures: analyzer::SignatureRegistry::new(), // BUG #8 FIX: Global signatures
+            path_dep_signatures_loaded: false,
             global_struct_field_types: HashMap::new(), // Cross-module struct field types
         }
     }
@@ -83,7 +117,7 @@ impl ModuleCompiler {
             all_items.extend(program.items.clone());
         }
 
-        let merged_program = parser::Program { items: all_items };
+        let merged_program = parser::Program::from_items_of(all_items, self.all_programs.iter());
 
         // Run the cross-file trait inference
         self.analyzer
@@ -200,7 +234,7 @@ impl ModuleCompiler {
 
         // Recursively compile dependencies
         for item in &program.items {
-            if let parser::Item::Use { path, alias: _, .. } = item {
+            if let parser::Item::Use { path, .. } = item {
                 let dep_path = path.join("::");
 
                 // Handle item imports: ./main::Args -> compile ./main, not ./main::Args
@@ -238,6 +272,7 @@ impl ModuleCompiler {
         }
 
         // Register traits from this program into the global registry
+        self._arena_owners.push(program.owner().clone());
         for item in &program.items {
             if let parser::Item::Trait { decl, .. } = item {
                 self.trait_registry.insert(decl.name.clone(), decl.clone());
@@ -258,12 +293,10 @@ impl ModuleCompiler {
 
         // Register any newly discovered traits into the analyzer
         for trait_decl in self.trait_registry.values() {
-            let dummy_program = parser::Program {
-                items: vec![parser::Item::Trait {
-                    decl: trait_decl.clone(),
-                    location: parser::SourceLocation::default(),
-                }],
-            };
+            let dummy_program = parser::Program::new(vec![parser::Item::Trait {
+                decl: trait_decl.clone(),
+                location: parser::SourceLocation::default(),
+            }]);
             self.analyzer
                 .register_traits_from_program(&dummy_program)
                 .map_err(|e| anyhow::anyhow!("register_traits_from_program: {}", e))?;
@@ -311,13 +344,20 @@ impl ModuleCompiler {
         per_file_registry.merge(&signatures);
 
         let mut generator = codegen::CodeGenerator::new_for_module(per_file_registry, self.target);
+        generator.set_config(self.config.clone());
         generator.set_numeric_inference(numeric_inference);
         generator.set_analyzed_trait_methods(analyzed_trait_methods);
+        generator
+            .set_global_signature_registry(std::sync::Arc::new(self.global_signatures.clone()));
         // CROSS-MODULE STRUCT FIELD TYPES: Pre-populate for type inference on imported structs
         generator.set_global_struct_field_types(self.global_struct_field_types.clone());
         // USER-DEFINED COPY TYPES: Enable Copy detection for @derive(Copy) structs/enums
         generator.set_copy_types_registry(self.copy_structs_registry.clone());
-        let rust_code = generator.generate_program(&program, &analyzed);
+        let rust_code =
+            crate::optimizer::run_with_auto_arena(
+                self.config.auto_arena,
+                &generator.generate_program(&program, &analyzed),
+            );
 
         generator.apply_self_receiver_upgrades(&mut self.global_signatures);
         self.global_signatures.merge(&generator.signature_registry);

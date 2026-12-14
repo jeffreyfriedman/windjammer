@@ -19,9 +19,7 @@ impl<'ast> CodeGenerator<'ast> {
         body: &[&'ast Statement<'ast>],
         location: &crate::parser::ast::SourceLocation,
     ) -> String {
-        if let Some(simd_block) =
-            super::simd_transform::try_emit_simd_for_loop(self, pattern, iterable, body)
-        {
+        if let Some(simd_block) = super::simd_transform::try_emit_simd_for_loop(self, pattern, iterable, body) {
             return simd_block;
         }
 
@@ -31,11 +29,12 @@ impl<'ast> CodeGenerator<'ast> {
         let pattern_str = self.pattern_to_rust(pattern);
         let loop_var = pattern_analysis::extract_pattern_identifier(pattern);
 
-        // TDD FIX: Check if ANY binding in the pattern is mutated (not just simple identifier)
-        // For tuple patterns like (id, val), extract ALL bindings and check each one
         let mut all_pattern_bindings = std::collections::HashSet::new();
         self.extract_pattern_bindings(pattern, &mut all_pattern_bindings);
 
+        // ADR-0049: only `for p in mut v` (parsed as `&mut v`) writes the elements. A by-value loop whose variable
+        // changes iterates a copy of the collection, as the interpreter does (WJ0208 refuses it over a place).
+        let iterable_already_mut_ref = matches!(iterable, Expression::Unary { op: UnaryOp::MutRef, .. });
         let needs_mut = if let Some(var) = loop_var.as_ref() {
             // Simple identifier pattern: check if it's mutated
             self.loop_body_modifies_variable(body, var)
@@ -48,30 +47,37 @@ impl<'ast> CodeGenerator<'ast> {
             })
         };
 
+        // P3.423: nested `self.render_pipeline.passes` traces to self — not only direct
+        // `self.field`. When the body also uses `self` under `&mut self`, never shared-
+        // borrow the collection (E0505/E0507); clear needs_borrow so the clone path runs.
         let is_self_field_on_mut_self = self.inferred_mut_borrowed_params.contains("self")
-            && matches!(
+            && (matches!(
                 iterable,
                 Expression::FieldAccess { object, .. }
                     if matches!(&**object, Expression::Identifier { name, .. } if name == "self")
-            );
+            ) || self.codegen_expression_traces_to_self(iterable));
 
         let mut needs_borrow = self.should_borrow_for_iteration(iterable)
-            || self.self_field_iterable_needs_borrow(iterable, body);
+            || self.self_field_iterable_needs_borrow(iterable, body)
+            || self.field_iterable_needs_borrow_when_owner_used_in_body(iterable, body);
         if is_self_field_on_mut_self {
             if needs_mut {
-                // `for mut x in self.field` on &mut self: borrow mutably, never move the field.
-                needs_borrow = true;
-            } else if Self::variable_used_in_statements(body, "self") {
-                // Body also uses `self` — clone for by-value iteration (E0505).
+                // `for mut x in self.field`: a by-value loop over a copy of the field (ADR-0049), never a move.
+                needs_borrow = false;
+            } else if body.iter().any(|s| {
+                self.statement_mutates_variable_field(s, "self")
+                    || self.statement_nonreadonly_method_call_on_var(s, "self")
+            }) {
+                // Body mutates `self` / calls `&mut self` — clone (E0502 with `&self.field`).
+                needs_borrow = false;
             } else {
+                // Shared uses of `self` (`has_dependents`) overlap `&self.field` — keep borrow.
                 needs_borrow = true;
             }
         }
 
         let owned_iter_elem = match iterable {
-            Expression::MethodCall {
-                object, method, ..
-            } => {
+            Expression::MethodCall { object, method, .. } => {
                 let receiver = self
                     .mc_infer_method_receiver_type_name(object)
                     .or_else(|| self.infer_type_name(object));
@@ -83,10 +89,40 @@ impl<'ast> CodeGenerator<'ast> {
             }
             _ => None,
         };
-        let loop_element_type = owned_iter_elem.or_else(|| {
-            self.infer_expression_type(iterable)
-                .and_then(|t| Self::extract_iterator_element_type(&t))
-        });
+        let loop_element_type = owned_iter_elem
+            .or_else(|| match iterable {
+                Expression::MethodCall { object, method, .. } => {
+                    let receiver = self
+                        .mc_infer_method_receiver_type_name(object)
+                        .or_else(|| self.infer_type_name(object));
+                    if let Some(rt) = receiver.as_deref() {
+                        self.lookup_method_signature(rt, method).and_then(|sig| {
+                            match sig.return_type.as_ref().and_then(crate::type_classification::iterator_item) {
+                                // Unsubstituted `&V` must not replace inferred
+                                // map values. Concrete tuples (`(usize, char)`) do.
+                                Some(item @ Type::Tuple(_)) if Self::tuple_components_are_concrete(item) => Some(item.clone()),
+                                Some(_) => None,
+                                _ => None,
+                            }
+                        })
+                    } else {
+                        super::stdlib_method_signatures::iterator_item_type(
+                            &self.stdlib_method_signatures,
+                            None,
+                            method,
+                        )
+                        .filter(|item| {
+                            matches!(item, Type::Tuple(_))
+                                && Self::tuple_components_are_concrete(item)
+                        })
+                    }
+                }
+                _ => None,
+            })
+            .or_else(|| {
+                self.infer_expression_type(iterable)
+                    .and_then(|t| Self::extract_iterator_element_type(&t))
+            });
         let copy_element_by_value = loop_element_type
             .as_ref()
             .is_some_and(|e| self.is_type_copy(e));
@@ -109,12 +145,43 @@ impl<'ast> CodeGenerator<'ast> {
         );
 
         // Copy elements from an owned collection: consume by value (`for byte in vec`) so
-        // `Vec::push(byte)` type-checks without `*byte` (DB-006).
+        // `Vec::push(byte)` type-checks without `*byte` (regression-006).
         let direct_id_iterable = matches!(iterable, Expression::Identifier { .. });
+        let direct_field_iterable = matches!(iterable, Expression::FieldAccess { .. });
         if copy_element_by_value || by_value_owned_iter {
             if let Expression::Identifier { name, .. } = iterable {
                 if !self.for_loop_borrow_needed.contains(name) {
                     needs_borrow = false;
+                }
+            } else if direct_field_iterable && copy_element_by_value {
+                // HashSet<i64> field on owned struct: iterate Copy elements by value,
+                // unless the field owner is reused in the loop body (`for post in graph.posts`
+                // while calling helpers with `graph`) — then borrow the collection.
+                // `&self.field` / `&self.a.b` on borrowed self must keep `&`, not `.iter().copied()`.
+                let self_is_borrowed = self.inferred_borrowed_params.contains("self")
+                    || self.inferred_mut_borrowed_params.contains("self");
+                if self.codegen_expression_traces_to_self(iterable) && self_is_borrowed {
+                    // Preserve needs_borrow for &self.* iteration.
+                } else if !self.field_iterable_needs_borrow_when_owner_used_in_body(iterable, body)
+                    && !self.should_borrow_for_iteration(iterable)
+                {
+                    // Indexed field (`pass_defs[pi].dependencies`) must stay borrowed even
+                    // for Copy elements — moving the subscript temporary is E0507.
+                    let indexed_field = matches!(
+                        iterable,
+                        Expression::FieldAccess { object, .. }
+                            if matches!(&**object, Expression::Index { .. })
+                    );
+                    let owner_is_borrowed_param = matches!(
+                        iterable,
+                        Expression::FieldAccess { object, .. }
+                            if matches!(&**object, Expression::Identifier { name, .. }
+                                if self.inferred_borrowed_params.contains(name)
+                                    || self.inferred_mut_borrowed_params.contains(name))
+                    );
+                    if !indexed_field && !owner_is_borrowed_param {
+                        needs_borrow = false;
+                    }
                 }
             }
             if by_value_owned_iter {
@@ -122,16 +189,12 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let needs_mut_borrow = needs_mut && needs_borrow;
-
-        let iterable_already_mut_ref = matches!(
-            iterable,
-            Expression::Unary {
-                op: UnaryOp::MutRef,
-                ..
-            }
-        );
-        if needs_mut && !needs_mut_borrow && !iterable_already_mut_ref {
+        // CLONE-USE-AFTER-MOVE (IR `field_copy_sites`): `t` is read after `for v in t.out`, so borrow the field.
+        needs_borrow |= self.clone_facts.field_copy_sites.contains_key(&crate::ir::numeric_defaults::node_id(iterable));
+        // A by-value loop that changes its variable over a place iterates a copy (ADR-0049): never `&v`, never a move
+        let copies_place = needs_mut && !iterable_already_mut_ref && Self::is_place_iterable(iterable);
+        needs_borrow &= !copies_place;
+        if needs_mut && !iterable_already_mut_ref {
             output.push_str("mut ");
         }
 
@@ -147,14 +210,40 @@ impl<'ast> CodeGenerator<'ast> {
         output.push_str(" in ");
 
         let mut is_borrowed_iterator = needs_borrow || self.is_iterating_over_borrowed(iterable);
-        if by_value_owned_iter {
+        // `HashMap::values` / `keys` record `Iterator<&V>` / `Iterator<&K>`. That return
+        // wins over a registry item that looks like owned Copy (P3.646).
+        let is_map_shared_ref_iter = match iterable {
+            Expression::MethodCall { object, method, .. } => {
+                let receiver = self
+                    .mc_infer_method_receiver_type_name(object)
+                    .or_else(|| self.infer_type_name(object));
+                if let Some(rt) = receiver.as_deref() {
+                    self.lookup_method_signature(rt, method).is_some_and(|sig| {
+                        sig.return_type
+                            .as_ref()
+                            .and_then(crate::type_classification::iterator_item)
+                            .is_some_and(|item| matches!(item, Type::Reference(_) | Type::MutableReference(_)))
+                    })
+                } else {
+                    super::stdlib_method_signatures::method_return_is_shared_ref_iterator(
+                        &self.stdlib_method_signatures,
+                        None,
+                        method,
+                    )
+                }
+            }
+            _ => false,
+        };
+        if is_map_shared_ref_iter {
+            is_borrowed_iterator = true;
+        } else if by_value_owned_iter {
             is_borrowed_iterator = false;
         }
 
         if copy_element_by_value && is_borrowed_iterator && direct_id_iterable {
             if let Expression::Identifier { name, .. } = iterable {
                 // Owned `Vec<Copy>` can iterate by value. Match-bound / param `&Vec`
-                // must keep borrowed status so `.copied()` can own Copy elements (DB-072).
+                // must keep borrowed status so `.copied()` can own Copy elements (regression-072).
                 let binding_is_ref = self.borrowed_iterator_vars.contains(name)
                     || self.local_var_types.get(name).is_some_and(|t| {
                         matches!(t, Type::Reference(_) | Type::MutableReference(_))
@@ -167,18 +256,15 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Borrowed local/`match`-bound `&Vec<Copy>` (`conditions: &Vec<_>`): iterate by
-        // value via `.iter().copied()` so bindings are owned `T` (DB-072).
+        // value via `.iter().copied()` so bindings are owned `T` (regression-072).
         // Field paths (`self.items`) keep the traditional `&self.items` form — Copy
         // element auto-deref at use sites is covered by borrowed_iterator_vars.
         let use_copied_for_copy_elems = copy_element_by_value
             && is_borrowed_iterator
             && !by_value_owned_iter
-            && !needs_mut_borrow
             && matches!(iterable, Expression::Identifier { .. });
 
-        if needs_mut_borrow {
-            output.push_str("&mut ");
-        } else if needs_borrow && !use_copied_for_copy_elems {
+        if needs_borrow && !use_copied_for_copy_elems {
             output.push('&');
         }
 
@@ -208,6 +294,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.in_field_access_object = true;
         let mut iter_expr = self.generate_expression(iterable_to_generate);
         self.in_field_access_object = prev_field_access;
+        self.reborrow_mut_param_iterable(iterable, needs_mut, &mut iter_expr);
 
         // `for pass in self.field` on `&mut self` when the body calls `self.update_*()`:
         // cannot use `&self.field` (borrow conflict) or bare `self.field` (partial move).
@@ -216,7 +303,6 @@ impl<'ast> CodeGenerator<'ast> {
             && self.codegen_expression_traces_to_self(iterable)
             && Self::variable_used_in_statements(body, "self")
             && !needs_borrow
-            && !needs_mut_borrow
             && !iter_expr.ends_with(".clone()");
         if needs_owned_self_field_clone {
             iter_expr = format!("{}.clone()", iter_expr);
@@ -226,7 +312,10 @@ impl<'ast> CodeGenerator<'ast> {
         if use_copied_for_copy_elems {
             // `&Vec<T>` / `conditions: &Vec<_>` → `.iter().copied()` yields owned Copy `T`.
             if iter_expr.starts_with('&') {
-                let peeled = iter_expr.trim_start_matches('&').trim_start_matches("mut ").trim();
+                let peeled = iter_expr
+                    .trim_start_matches('&')
+                    .trim_start_matches("mut ")
+                    .trim();
                 iter_expr = format!("{}.iter().copied()", peeled);
             } else {
                 iter_expr = format!("{}.iter().copied()", iter_expr);
@@ -234,27 +323,33 @@ impl<'ast> CodeGenerator<'ast> {
             is_borrowed_iterator = false;
             needs_borrow = false;
         }
+        if copies_place && !use_copied_for_copy_elems && !iter_expr.ends_with(".clone()") {
+            iter_expr = format!("{iter_expr}.clone()");
+            is_borrowed_iterator = false;
+        }
         output.push_str(&iter_expr);
         output.push_str(" {\n");
 
         self.indent_level += 1;
+        self.loop_body_depth += 1;
 
         // TDD FIX: Track bound variables in tuple patterns for explicit deref fix.
         // IMPORTANT: When the iterable uses .enumerate(), the index variable (first
         // tuple element) is always `usize` (owned, Copy) — NOT a reference.
         // Only the value variable inherits the borrowed status from the iterator.
         let mut borrowed_bindings_added: Vec<String> = Vec::new();
-        // `needs_borrow` can stay true after `copy_element_by_value` clears
-        // `is_borrowed_iterator`; any `&iterable` loop must track borrowed bindings.
-        // Also detect when `generate_expression` already emitted a leading `&`.
+        // Any `&iterable` loop tracks borrowed bindings (also after `copy_element_by_value`);
+        // P3.646: `values()`/`keys()` always yield `&V`. `&str` slice items never deref.
+        let (yields_str_slices, str_slice_shadowed, str_slice_vars) = self.shadow_str_slice_loop_vars(iterable, pattern);
         let tracks_borrowed_loop_var = !use_copied_for_copy_elems
-            && !by_value_owned_iter
+            && !yields_str_slices
+            && (is_map_shared_ref_iter || !by_value_owned_iter)
             && (needs_borrow
                 || is_borrowed_iterator
-                || needs_mut_borrow
-                || iter_expr.starts_with('&'));
+                || iter_expr.starts_with('&')
+                || is_map_shared_ref_iter);
         if tracks_borrowed_loop_var {
-            let enumerate_index_var = Self::extract_enumerate_index_var(iterable, pattern);
+            let enumerate_index_var = self.iterator_leading_usize_binding(iterable, pattern);
             let mut all_bindings = std::collections::HashSet::new();
             self.extract_pattern_bindings(pattern, &mut all_bindings);
             for var in all_bindings {
@@ -263,44 +358,50 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 self.borrowed_iterator_vars.insert(var.clone());
                 borrowed_bindings_added.push(var.clone());
-                if needs_mut_borrow {
+                if iterable_already_mut_ref {
                     self.mut_borrowed_iterator_vars.insert(var);
                 }
             }
         }
 
-        let is_owned_string_iterator = !is_borrowed_iterator;
+        // Only mark owned *collection* iteration (not ranges / numeric counters).
+        // Range `for dx in -2..3` is Copy i32 — must not join string-iter clone paths.
+        let is_owned_string_iterator =
+            !is_borrowed_iterator && !matches!(iterable, Expression::Range { .. });
         if is_owned_string_iterator {
             if let Some(var) = &loop_var {
                 self.owned_string_iterator_vars.insert(var.clone());
             }
         }
 
-        if let Some(var) = &loop_var {
-            if let Expression::Range { end, .. } = iterable {
-                if self.expression_produces_usize(end) {
-                    self.usize_variables.insert(var.clone());
-                }
-            }
+        if let Some(idx_var) =
+            Self::tuple_leading_usize_binding(loop_element_type.as_ref(), pattern)
+        {
+            self.usize_variables.insert(idx_var);
+        }
+        if let Some(idx_var) = self.iterator_leading_usize_binding(iterable, pattern) {
+            self.usize_variables.insert(idx_var);
         }
 
-        // TDD FIX: Track types for ALL bound variables (simple and tuple patterns)
+        // TDD FIX: Track types for ALL bound variables (simple and tuple patterns).
+        // Whole binding (`for pair in &vec`) → `&T` / `&(K, V)` (P3.614).
+        // Tuple destructure (`for (k, v) in &map`) → `(&K, &V)` (P3.597).
         if let Some(elem_type) = loop_element_type.clone() {
-            let elem_type = if tracks_borrowed_loop_var
-                && !matches!(
-                    elem_type,
-                    Type::Reference(_) | Type::MutableReference(_)
-                ) {
-                Type::Reference(Box::new(elem_type))
-            } else {
-                elem_type
-            };
             match pattern {
                 Pattern::Identifier(var) => {
+                    let elem_type = if tracks_borrowed_loop_var {
+                        self.wrap_for_loop_binding_as_borrowed(iterable, elem_type)
+                    } else {
+                        elem_type
+                    };
                     self.local_var_types.insert(var.clone(), elem_type);
                 }
                 Pattern::Tuple(patterns) => {
-                    // elem_type should be Tuple with matching arity
+                    let elem_type = if tracks_borrowed_loop_var {
+                        Self::wrap_for_loop_element_as_borrowed(elem_type)
+                    } else {
+                        elem_type
+                    };
                     if let Type::Tuple(tuple_types) = &elem_type {
                         for (pat, ty) in patterns.iter().zip(tuple_types.iter()) {
                             if let Pattern::Identifier(var) = pat {
@@ -310,28 +411,33 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
                 _ => {
-                    // For other patterns, use the old loop_var approach
                     if let Some(var) = &loop_var {
+                        let elem_type = if tracks_borrowed_loop_var {
+                            self.wrap_for_loop_binding_as_borrowed(iterable, elem_type)
+                        } else {
+                            elem_type
+                        };
                         self.local_var_types.insert(var.clone(), elem_type);
                     }
                 }
             }
         } else if let Some(iterable_type) = self.infer_expression_type(iterable) {
             if let Some(elem_type) = Self::extract_iterator_element_type(&iterable_type) {
-                let elem_type = if tracks_borrowed_loop_var
-                    && !matches!(
-                        elem_type,
-                        Type::Reference(_) | Type::MutableReference(_)
-                    ) {
-                    Type::Reference(Box::new(elem_type))
-                } else {
-                    elem_type
-                };
                 match pattern {
                     Pattern::Identifier(var) => {
+                        let elem_type = if tracks_borrowed_loop_var {
+                            self.wrap_for_loop_binding_as_borrowed(iterable, elem_type)
+                        } else {
+                            elem_type
+                        };
                         self.local_var_types.insert(var.clone(), elem_type);
                     }
                     Pattern::Tuple(patterns) => {
+                        let elem_type = if tracks_borrowed_loop_var {
+                            Self::wrap_for_loop_element_as_borrowed(elem_type)
+                        } else {
+                            elem_type
+                        };
                         if let Type::Tuple(tuple_types) = &elem_type {
                             for (pat, ty) in patterns.iter().zip(tuple_types.iter()) {
                                 if let Pattern::Identifier(var) = pat {
@@ -342,6 +448,11 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                     _ => {
                         if let Some(var) = &loop_var {
+                            let elem_type = if tracks_borrowed_loop_var {
+                                self.wrap_for_loop_binding_as_borrowed(iterable, elem_type)
+                            } else {
+                                elem_type
+                            };
                             self.local_var_types.insert(var.clone(), elem_type);
                         }
                     }
@@ -349,23 +460,70 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let saved_body = self.current_function_body.clone();
-        let saved_idx = self.current_statement_idx;
-        let saved_local_idx = self.current_block_local_idx;
-        self.current_function_body = body.to_vec();
-        for (i, stmt) in body.iter().enumerate() {
-            self.current_statement_idx = self.auto_clone_counter;
-            self.current_block_local_idx = i;
-            self.auto_clone_counter += 1;
-            output.push_str(&self.generate_statement(stmt));
+        // `for i in 0..vec.len()` → Rust `usize`; `for x in (cx - 16)..(cx + 16)` → bound width (e.g. i32).
+        // `-2..3` parses as `Unary(Neg, Range(2, 3))` (neg binds the range),
+        // not `Range(Neg(2), 3)`. Peel so loop counters still register as Copy i32.
+        if let Some(var) = &loop_var {
+            let range_bounds: Option<(&Expression<'ast>, &Expression<'ast>)> = match iterable {
+                Expression::Range { start, end, .. } => Some((start, end)),
+                Expression::Unary {
+                    op: UnaryOp::Neg,
+                    operand,
+                    ..
+                } => match *operand {
+                    Expression::Range { start, end, .. } => Some((start, end)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((start, end)) = range_bounds {
+                // A counter over a `usize` bound (`0..v.len()`) is `usize` regardless of the
+                // enclosing function's return type; returns and arithmetic cast at the use site.
+                let bind_usize = self.range_loop_should_bind_usize(start, end);
+                if bind_usize {
+                    self.usize_variables.insert(var.clone());
+                    self.local_var_types
+                        .insert(var.clone(), Type::Custom("usize".to_string()));
+                } else if let Some(bound_ty) =
+                    self.range_loop_int_counter_type(start, end).or_else(|| {
+                        self.infer_expression_type(start)
+                            .or_else(|| self.infer_expression_type(end))
+                            .filter(Self::assignment_target_needs_int_codegen_context)
+                    })
+                {
+                    self.local_var_types.insert(var.clone(), bound_ty.clone());
+                    if matches!(bound_ty, Type::Int32) {
+                        self.codegen_i32_binding_names.insert(var.clone());
+                    }
+                } else {
+                    // any remaining non-usize integer range (`-2..3`,
+                    // `-n..(n+1)`) still yields a Copy scalar counter — default i32
+                    // so multi-use sites never emit `.clone()`.
+                    self.local_var_types.insert(var.clone(), Type::Int32);
+                    self.codegen_i32_binding_names.insert(var.clone());
+                }
+                // Ensure Copy-scalar skip even if an earlier insert used a weaker type.
+                if !self.usize_variables.contains(var.as_str()) {
+                    if self.local_var_types.get(var.as_str()).is_none_or(|t| {
+                        !crate::type_classification::is_copy_pass_by_value_formal(t)
+                    }) {
+                        self.local_var_types.insert(var.clone(), Type::Int32);
+                    }
+                    self.codegen_i32_binding_names.insert(var.clone());
+                }
+            }
         }
-        self.current_function_body = saved_body;
-        self.current_statement_idx = saved_idx;
-        self.current_block_local_idx = saved_local_idx;
 
+        output.push_str(&self.generate_loop_body_statements(body));
+
+        self.restore_str_slice_loop(str_slice_shadowed, &str_slice_vars);
         if is_borrowed_iterator {
             for var in &borrowed_bindings_added {
                 self.borrowed_iterator_vars.remove(var);
+                self.mut_borrowed_iterator_vars.remove(var);
+            }
+        } else if iterable_already_mut_ref {
+            for var in &borrowed_bindings_added {
                 self.mut_borrowed_iterator_vars.remove(var);
             }
         }
@@ -382,6 +540,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.local_var_types.remove(var);
         }
 
+        self.loop_body_depth = self.loop_body_depth.saturating_sub(1);
         self.indent_level -= 1;
 
         output.push_str(&self.indent());
@@ -389,17 +548,22 @@ impl<'ast> CodeGenerator<'ast> {
         output
     }
 
-    /// If the iterable is `.enumerate()` and the pattern is a tuple, return
-    /// the first binding name (the index variable) which is always `usize`.
-    fn extract_enumerate_index_var(
-        iterable: &Expression<'ast>,
-        pattern: &Pattern<'ast>,
-    ) -> Option<String> {
-        let is_enumerate = matches!(
-            iterable,
-            Expression::MethodCall { method, .. } if method == "enumerate"
+    /// A variable, field or element: a by-value loop that changes its variable iterates a copy of it (ADR-0049).
+    fn is_place_iterable(iterable: &Expression<'ast>) -> bool {
+        matches!(iterable, Expression::Identifier { .. } | Expression::FieldAccess { .. } | Expression::Index { .. })
+    }
+
+    /// First tuple binding when the iterator item starts with `usize`
+    /// (`String::char_indices` → `(usize, char)`).
+    fn tuple_leading_usize_binding(elem: Option<&Type>, pattern: &Pattern<'ast>) -> Option<String> {
+        let Type::Tuple(elements_ty) = elem? else {
+            return None;
+        };
+        let leading_usize = matches!(
+            elements_ty.first(),
+            Some(Type::Custom(name)) if name == "usize"
         );
-        if !is_enumerate {
+        if !leading_usize {
             return None;
         }
         if let Pattern::Tuple(elements) = pattern {
@@ -408,5 +572,173 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         None
+    }
+
+    /// Tuple components that are still generic parameters must not replace an
+    /// inferred element (`(usize, T)` from `Iterator::enumerate`).
+    fn tuple_components_are_concrete(ty: &Type) -> bool {
+        fn walk(ty: &Type) -> bool {
+            match ty {
+                Type::Custom(name) => !matches!(name.as_str(), "T" | "K" | "V" | "Self"),
+                Type::Tuple(elements) => elements.iter().all(walk),
+                Type::Reference(inner) | Type::MutableReference(inner) => walk(inner),
+                Type::Parameterized(_, params) => params.iter().all(walk),
+                Type::Option(inner) => walk(inner),
+                _ => true,
+            }
+        }
+        matches!(ty, Type::Tuple(_)) && walk(ty)
+    }
+
+    /// First pattern binding when a recorded `Iterator` item starts with
+    /// `usize` (`char_indices`, `enumerate`). Generic tails still count.
+    fn iterator_leading_usize_binding(
+        &self,
+        iterable: &Expression<'ast>,
+        pattern: &Pattern<'ast>,
+    ) -> Option<String> {
+        let Expression::MethodCall { object, method, .. } = iterable else {
+            return None;
+        };
+        let receiver = self
+            .mc_infer_method_receiver_type_name(object)
+            .or_else(|| self.infer_type_name(object));
+        let item = receiver.as_deref().and_then(|rt| {
+            self.lookup_method_signature(rt, method).and_then(|sig| {
+                match sig.return_type.as_ref().and_then(crate::type_classification::iterator_item) {
+                    Some(item @ Type::Tuple(_)) => Some(item.clone()),
+                    _ => None,
+                }
+            })
+        });
+        let item = item.or_else(|| {
+            super::stdlib_method_signatures::iterator_item_type(
+                &self.stdlib_method_signatures,
+                None,
+                method,
+            )
+            .filter(|item| matches!(item, Type::Tuple(_)))
+        });
+        Self::tuple_leading_usize_binding(item.as_ref(), pattern)
+    }
+
+    fn end_is_usize_len(&self, end: &Expression<'ast>) -> bool {
+        self.expression_produces_usize(end)
+    }
+
+    /// Fixed-width loop counter for `for i in start..end` (P3.334 mesh_primitives `0..seg`).
+    fn range_loop_int_counter_type(
+        &self,
+        start: &Expression<'ast>,
+        end: &Expression<'ast>,
+    ) -> Option<Type> {
+        use crate::parser::Literal;
+        use crate::type_inference::IntType;
+        // include negated small literals (`-2..3`) — previously only
+        // non-negative `0..=4096` matched, so `for dx in -2..3` never registered
+        // `dx: i32` and auto-clone emitted `dx.clone()` on multi-use.
+        let small_int_literal = |expr: &Expression<'ast>| -> bool {
+            match expr {
+                Expression::Literal {
+                    value: Literal::Int(n),
+                    ..
+                } => (-4096_i64..=4096_i64).contains(n),
+                Expression::Unary {
+                    op: UnaryOp::Neg,
+                    operand,
+                    ..
+                } => match *operand {
+                    Expression::Literal {
+                        value: Literal::Int(n),
+                        ..
+                    } => (0_i64..=4096_i64).contains(n),
+                    _ => false,
+                },
+                _ => false,
+            }
+        };
+        if small_int_literal(start) && small_int_literal(end) {
+            return Some(Type::Int32);
+        }
+        let start_it = self.int_type_for_mixed_int_codegen(start);
+        let end_it = self.int_type_for_mixed_int_codegen(end);
+        if matches!(start_it, IntType::I32) || matches!(end_it, IntType::I32) {
+            return Some(Type::Int32);
+        }
+        if matches!(start_it, IntType::U32) || matches!(end_it, IntType::U32) {
+            return Some(Type::Uint);
+        }
+        let is_i32 = |expr: &Expression<'ast>| {
+            self.infer_expression_type(expr).is_some_and(|t| {
+                matches!(t, Type::Int32) || matches!(t, Type::Custom(ref n) if n == "i32")
+            })
+        };
+        if is_i32(start) || is_i32(end) {
+            return Some(Type::Int32);
+        }
+        let is_u32 = |expr: &Expression<'ast>| {
+            self.infer_expression_type(expr).is_some_and(|t| {
+                matches!(t, Type::Uint) || matches!(t, Type::Custom(ref n) if n == "u32")
+            })
+        };
+        if is_u32(start) || is_u32(end) {
+            return Some(Type::Uint);
+        }
+        None
+    }
+
+    /// True when a WJ range should lower like `for i in 0..collection.len()` (usize index).
+    fn range_loop_should_bind_usize(
+        &self,
+        start: &Expression<'ast>,
+        end: &Expression<'ast>,
+    ) -> bool {
+        let end_returns_usize = |expr: &Expression<'ast>| match expr {
+            Expression::MethodCall { object, method, .. } => {
+                crate::codegen::rust::stdlib_method_traits::method_returns_usize_qualified(
+                    method,
+                    self.infer_expression_type(object)
+                        .as_ref()
+                        .and_then(Self::type_to_name)
+                        .as_deref(),
+                    &self.signature_registry,
+                )
+            }
+            _ => false,
+        };
+        if end_returns_usize(end) || end_returns_usize(start) {
+            return true;
+        }
+        let is_usize_ty = |expr: &Expression<'ast>| {
+            self.infer_expression_type(expr).is_some_and(|t| {
+                matches!(t, Type::Custom(ref n) if n == "usize")
+                    || matches!(t, Type::Reference(inner) if matches!(inner.as_ref(), Type::Custom(ref n) if n == "usize"))
+            })
+        };
+        is_usize_ty(start) || is_usize_ty(end)
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// The statements of a loop body, each numbered for auto-clone analysis. A loop body is never the function's
+    /// tail: a `return` in it stays explicit.
+    fn generate_loop_body_statements(&mut self, body: &[&'ast Statement<'ast>]) -> String {
+        let saved_body = self.current_function_body.clone();
+        let saved_idx = self.current_statement_idx;
+        let saved_local_idx = self.current_block_local_idx;
+        self.current_function_body = body.to_vec();
+        let old_in_function_body = std::mem::replace(&mut self.in_function_body, false);
+        let mut output = String::new();
+        for (i, stmt) in body.iter().enumerate() {
+            self.current_statement_idx = self.auto_clone_counter;
+            self.current_block_local_idx = i;
+            self.auto_clone_counter += 1;
+            output.push_str(&self.generate_statement(stmt));
+        }
+        self.in_function_body = old_in_function_body;
+        self.current_function_body = saved_body;
+        self.current_statement_idx = saved_idx;
+        self.current_block_local_idx = saved_local_idx;
+        output
     }
 }

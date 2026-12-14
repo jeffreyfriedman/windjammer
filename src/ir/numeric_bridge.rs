@@ -93,8 +93,16 @@ impl UnifiedNumericInference {
         self.float_collector.set_debug_source(source);
     }
 
-    pub fn set_source_root(&mut self, root: &std::path::Path) {
-        self.float_collector.set_source_root(root);
+    /// `cache_root`: the shared cache root (`CompilerConfig::cache_root`).
+    pub fn set_source_root(&mut self, root: &std::path::Path, cache_root: &std::path::Path) {
+        self.float_collector.set_source_root(root, cache_root);
+    }
+
+    /// See [`crate::type_inference::IntInference::register_own_functions`]: before a file's constraints are collected,
+    /// its own functions are the signatures of its bare calls.
+    pub fn register_own_functions<'ast>(&mut self, program: &crate::parser::Program<'ast>) {
+        self.float_collector.register_own_functions(program);
+        self.int_collector.register_own_functions(program);
     }
 
     pub fn set_global_function_signatures(
@@ -133,9 +141,22 @@ impl UnifiedNumericInference {
         self.int_collector.set_module_re_exports(re_exports);
     }
 
+    pub fn register_string_const(&mut self, name: &str) {
+        self.int_collector.register_string_const(name.to_string());
+    }
+
     pub fn set_external_crate_metadata_paths(&mut self, paths: &HashMap<String, PathBuf>) {
         self.float_collector
             .set_external_crate_metadata_paths(paths);
+        // Int domain must also see cross-crate formals (e.g. `double(x: i32)` via
+        // `--use-build-dir` metadata) so literals emit `_i32` not default `_i64`.
+        self.int_collector.set_external_crate_metadata_paths(paths);
+    }
+
+    /// The constants a dependency crate declares (`assert_eq(GAIN, 0.5)` types the literal from `GAIN`'s declaration).
+    pub fn add_external_crate_consts(&mut self, crate_key: &str, consts: HashMap<String, crate::parser::Type>) {
+        self.float_collector.add_external_crate_consts(crate_key, consts.clone());
+        self.int_collector.add_external_crate_consts(crate_key, consts);
     }
 
     pub fn reset_imported_type_registry(&mut self) {
@@ -180,9 +201,13 @@ impl UnifiedNumericInference {
 
     /// Single-file convenience: prepare + collect + solve.
     pub fn infer_program<'ast>(&mut self, program: &Program<'ast>) {
+        crate::debug_env::count(crate::debug_env::Stage::Numeric);
         self.reset_imported_type_registry();
+        crate::debug_env::phase("numeric-reset");
         self.prepare_program(program);
+        crate::debug_env::phase("numeric-prepare");
         self.collect_program_constraints(program);
+        crate::debug_env::phase("numeric-collect");
         self.finish_solve();
     }
 
@@ -208,6 +233,11 @@ impl UnifiedNumericInference {
     /// Export inferred variable types for IDE/MCP consumers.
     pub fn export_var_types(&self) -> HashMap<String, String> {
         self.int_collector.export_var_types()
+    }
+
+    /// Library-wide const/static types from the int collector (for codegen peer suffixes).
+    pub fn export_const_types(&self) -> HashMap<String, Type> {
+        self.int_collector.export_const_types()
     }
 }
 
