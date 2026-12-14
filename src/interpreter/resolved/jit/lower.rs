@@ -969,6 +969,24 @@ impl Lo<'_, '_> {
         self.b.seal_block(cont);
     }
 
+    /// The stop poll of a loop head: when the interpreter's stop flag is set (`--timeout`), leave machine code with
+    /// the stop error. One load of the flag's address and one of the byte per iteration. The helper is called
+    /// directly, not through `Lo::call`: the trap is no helper call of the fast copy (`note_call`).
+    pub(super) fn poll_stop(&mut self) {
+        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.ctx, rt::STOP);
+        let set = self.b.ins().load(types::I8, MemFlags::trusted(), at, 0);
+        let (trap, cont) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(set, trap, &[], cont, &[]);
+        self.b.switch_to_block(trap);
+        self.b.seal_block(trap);
+        let sig = self.helper("stop_trap", 0, false);
+        let callee = self.b.ins().iconst(self.ptr, rt::stop_trap as *const () as usize as i64);
+        self.b.ins().call_indirect(sig, callee, &[self.ctx]);
+        self.exit_now(false);
+        self.b.switch_to_block(cont);
+        self.b.seal_block(cont);
+    }
+
     /// Leave unconditionally (`break`/`continue`/`return`/the loop's end), resuming at the current path.
     pub(super) fn exit_now(&mut self, planned: bool) {
         let id = self.new_exit(planned);
@@ -1092,6 +1110,7 @@ impl Lo<'_, '_> {
         let ovf = self.ovf_enter(cond, body);
         // a failed check in the condition resumes at the head (the closure engine evaluates it)
         self.stmt_exit.push(None);
+        self.poll_stop();
         let c = self.cond(cond)?;
         self.ovf_next_arm(ovf);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
@@ -1354,6 +1373,7 @@ impl Lo<'_, '_> {
         let tys0 = self.tys();
         let shadow = self.shadow_loop();
         let ovf = self.ovf_enter(cond, body);
+        self.poll_stop();
         let c = self.cond(cond)?;
         self.ovf_next_arm(ovf);
         let bnd = self.bnd_enter(cond, body);
@@ -1433,6 +1453,7 @@ impl Lo<'_, '_> {
         self.b.seal_block(entry);
         self.b.switch_to_block(head);
         let tys0 = self.tys();
+        self.poll_stop();
         let (cv, ev) = (self.b.use_var(self.vars[c].var), self.b.use_var(self.vars[e].var));
         let go = self.below(cv, ev, ty, false);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
@@ -1496,6 +1517,7 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(head);
         let tys0 = self.tys();
         let shadow = self.shadow_loop();
+        self.poll_stop();
         let (cv, ev) = (self.b.use_var(self.vars[c].var), self.b.use_var(self.vars[e].var));
         let go = self.below(cv, ev, ty, inclusive);
         let (bb, out) = (self.b.create_block(), self.b.create_block());

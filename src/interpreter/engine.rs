@@ -254,6 +254,9 @@ pub struct Interpreter {
     pub(crate) debug: Option<Box<super::debugger::Debugger>>,
     /// Resource limits of a sandboxed run (`limits.rs`); `None` = unlimited.
     pub(crate) limits: Option<Box<super::limits::Limits>>,
+    /// The cooperative stop (`wj test --interpret --timeout`, `limits.rs`): set from another thread, polled at loop
+    /// back-edges and calls by both engines and at the loop heads of machine code.
+    pub(crate) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// MCP servers a script may call through `mcp::call` (`mcp_host.rs`).
     pub(crate) mcp: Option<Box<super::mcp_host::McpHost>>,
     /// Scopes of the callers of the running function (roots for reachability, see `heap.rs`).
@@ -411,6 +414,7 @@ impl Interpreter {
             durable: None,
             debug: None,
             limits: None,
+            stop: Default::default(),
             mcp: None,
             frames: Vec::new(),
             drop_types: HashSet::new(),
