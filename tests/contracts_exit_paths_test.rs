@@ -159,3 +159,55 @@ fn main() {
 "#;
     passes_in_both(src, "count 3");
 }
+
+/// `self` in `@ensures` is the exit state in BOTH engines (design #43: a bare name means its exit value).
+/// The struct is deliberately not `Clone`: codegen must not snapshot `self`.
+fn self_program(condition: &str) -> String {
+    format!(
+        r#"
+struct Counter {{
+    count: int,
+}}
+
+impl Counter {{
+    @ensures({condition})
+    fn bump(self) {{
+        self.count = self.count + 1
+    }}
+}}
+
+fn main() {{
+    let mut c = Counter {{ count: 0 }}
+    c.bump()
+    println("count ${{c.count}}")
+}}
+"#
+    )
+}
+
+#[test]
+fn self_in_ensures_is_the_exit_state_in_both_engines() {
+    // Entry count is 0, exit count is 1: an entry snapshot would fail this, the exit state passes.
+    passes_in_both(&self_program("self.count > 0"), "count 1");
+}
+
+#[test]
+fn self_in_ensures_violation_is_reported_in_both_engines() {
+    violates_in_both(&self_program("self.count > 5"), "Postcondition violation");
+}
+
+#[test]
+fn self_in_ensures_is_not_snapshotted_in_generated_rust() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let f = dir.path().join("main.wj");
+    std::fs::write(&f, self_program("self.count > 0")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["build", "--no-cargo"])
+        .arg(&f)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let rs = std::fs::read_to_string(dir.path().join("build/main.rs")).unwrap();
+    assert!(!rs.contains("__self__for_ensures"), "self was snapshotted:\n{rs}");
+}
