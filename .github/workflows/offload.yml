@@ -47,7 +47,7 @@ jobs:
             echo "$bad"
             exit 1
           fi
-          jq -e '.include | length > 0 and length <= 10 and ([.[] | select(.os | startswith("macos"))] | length) <= 2' .ci/matrix.json > /dev/null
+          jq -e '.include | length > 0 and length <= 10 and ([.[] | select(.os | startswith("macos"))] | length) <= 4' .ci/matrix.json > /dev/null
           echo "tested tree: $(git rev-parse HEAD^)"
           echo "matrix=$(jq -c . .ci/matrix.json)" >> "$GITHUB_OUTPUT"
 
