@@ -20,13 +20,18 @@ survivors=0
 notrun=0
 # mutate kill|spare FILE PERL-SUBSTITUTION TEST-ARGS... : apply, run, restore. `spare` marks a control another one
 # backs up (the test must still pass: the other control holds).
+# unmutate FILE: put the backup back and give it a new mtime. `mv` keeps the backup's mtime, which is older than the
+# mutant's build, so cargo would treat the mutant binary as fresh and the next `cargo test` would run the mutant.
+unmutate() {
+    mv "$1.mutbak" "$1" && touch "$1"
+}
 mutate() {
     want=$1; file=$2; expr=$3; shift 3
     cp "$file" "$file.mutbak" || exit 2
     perl -0pi -e "$expr" "$file"
     if cmp -s "$file" "$file.mutbak"; then
         echo "NOT APPLIED  $file  $expr"
-        mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
+        unmutate "$file"; survivors=$((survivors + 1)); return
     fi
     t0=$(date +%s)
     # in the background and waited for, so that a TERM reaches the trap at once, not after the build ends
@@ -37,14 +42,14 @@ mutate() {
     el="[$(( $(date +%s) - t0 )) s]"
     # a run that executed 0 tests (filter matched nothing / compiled out) proves nothing either way
     if [ "$r" = passed ] && [ "$(tc_sum "$TMPF")" -eq 0 ]; then
-        echo "NOT RUN (tests compiled out)  $file  $expr  ($*)"; notrun=$((notrun + 1)); mv "$file.mutbak" "$file"; return
+        echo "NOT RUN (tests compiled out)  $file  $expr  ($*)"; notrun=$((notrun + 1)); unmutate "$file"; return
     fi
     case "$want/$r" in
         kill/failed) echo "killed       $file  $expr  ($*)  $el" ;;
         spare/passed) echo "spared (ok)  $file  $expr  ($*)  $el" ;;
         *) echo "UNEXPECTED   $want $r  $file  $expr  ($*)"; survivors=$((survivors + 1)) ;;
     esac
-    mv "$file.mutbak" "$file"
+    unmutate "$file"
 }
 # Safety: never leave a mutated tree behind. A leftover .mutbak means an earlier run died mid-mutation: refuse to start.
 for f in $C/src/*.mutbak; do
@@ -58,7 +63,7 @@ restore() {
     # the whole tree: on Windows (Git Bash) cargo.exe and the test binaries are native, outside the POSIX group
     [ -n "$cpid" ] && kill_tree "$cpid" TERM
     rm -f "$TMPF"
-    for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
+    for f in $C/src/*.mutbak; do [ -e "$f" ] && unmutate "${f%.mutbak}"; done
 }
 # restore, then EXIT: a signal must end the script (a trap that only restores lets it go on to apply the next mutant)
 trap 'restore' EXIT

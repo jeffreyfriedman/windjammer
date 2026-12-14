@@ -37,13 +37,18 @@ run_tests() {
     return $rc
 }
 # mutate FILE PERL-SUBSTITUTION CARGO-TEST-ARGS... : apply, run, restore; the tests must fail.
+# unmutate FILE: put the backup back and give it a new mtime. `mv` keeps the backup's mtime, which is older than the
+# mutant's build, so cargo would treat the mutant binary as fresh and the next `cargo test` would run the mutant.
+unmutate() {
+    mv "$1.mutbak" "$1" && touch "$1"
+}
 mutate() {
     file=$1; expr=$2; shift 2
     cp "$file" "$file.mutbak" || exit 2
     perl -0pi -e "$expr" "$file"
     if cmp -s "$file" "$file.mutbak"; then
         echo "NOT APPLIED  $file  $expr"
-        mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
+        unmutate "$file"; survivors=$((survivors + 1)); return
     fi
     t0=$(date +%s)
     if run_tests "$@"; then
@@ -56,7 +61,7 @@ mutate() {
     else
         echo "killed       $file  $expr  ($*)  [$(( $(date +%s) - t0 )) s]"
     fi
-    mv "$file.mutbak" "$file"
+    unmutate "$file"
 }
 # Safety: never leave a mutated tree behind. A leftover .mutbak means an earlier run died mid-mutation: refuse to start.
 for f in src/interpreter/resolved/jit/*.mutbak; do
@@ -71,7 +76,7 @@ restore() {
     # (on Windows, Git Bash, also the native tree: taskkill /T, scripts/lib/kill-tree.sh)
     [ -n "$cpid" ] && kill_tree "$cpid" TERM
     rm -f "$TMPF"
-    for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done
+    for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && unmutate "${f%.mutbak}"; done
 }
 # restore, then EXIT: a signal must end the script (a trap that only restores lets it go on to apply the next mutant)
 trap 'restore' EXIT
