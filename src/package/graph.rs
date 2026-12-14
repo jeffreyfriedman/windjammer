@@ -293,41 +293,82 @@ pub struct BuildStep {
     pub node: DepNode,
     pub dir: PathBuf,
     pub depends_on: Vec<PathBuf>,
+    /// Every dependency the package's own `wj.toml` declares (Windjammer and Rust), its paths resolved against
+    /// that manifest's directory.
+    pub declares: Vec<DepNode>,
+}
+
+/// The dependency graph of the project at `root`: what its own manifest declares and every Windjammer package it
+/// reaches. The one resolution both execution paths use: the compiled build generates one crate per step
+/// ([`build_order`]), the interpreter mounts one source crate per step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageGraph {
+    /// The project's own dependencies (with `[dev-dependencies]` when asked for).
+    pub declares: Vec<DepNode>,
+    /// Canonical directories of the project's direct Windjammer dependencies.
+    pub depends_on: Vec<PathBuf>,
+    /// Every Windjammer package reached, direct and transitive, dependencies before dependents.
+    pub steps: Vec<BuildStep>,
 }
 
 /// Every Windjammer package the project at `root` reaches (direct and transitive), dependencies before dependents.
 /// A package reached along several paths (a diamond) appears once, keyed by its canonical directory, so a compiled
 /// build generates one crate per package and every dependent links that one crate. Siblings are visited in name order.
 pub fn build_order(root: &Path) -> Result<Vec<BuildStep>, String> {
+    package_graph(root, false).map(|g| g.steps)
+}
+
+/// The graph of [`build_order`] with the project's own declarations. `with_dev`: the project's `[dev-dependencies]`
+/// join its `[dependencies]` (what its tests see; a dependency's own dev-dependencies are never part of a build).
+/// Each manifest's paths resolve against its own directory, and git checkouts share the project's cache and lock.
+pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String> {
     fn key(dir: &Path) -> PathBuf {
         std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
     }
-    fn visit(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, LockEntry>, dirty: &mut bool, seen: &mut Vec<PathBuf>, stack: &mut Vec<PathBuf>, out: &mut Vec<BuildStep>) -> Result<Vec<PathBuf>, String> {
-        let mut direct = resolve_in(cache_root, dir, lock, Policy::Follow, dirty)?;
+    struct Walk<'a> {
+        cache_root: &'a Path,
+        lock: BTreeMap<String, LockEntry>,
+        dirty: bool,
+        seen: Vec<PathBuf>,
+        stack: Vec<PathBuf>,
+        out: Vec<BuildStep>,
+    }
+    fn visit(w: &mut Walk<'_>, mut direct: Vec<DepNode>) -> Result<Vec<PathBuf>, String> {
         direct.sort_by(|a, b| a.name.cmp(&b.name));
         let mut roots = Vec::new();
         for node in direct.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
             let Some(dep_root) = node.root.clone() else { continue };
             let k = key(&dep_root);
-            if stack.contains(&k) {
+            if w.stack.contains(&k) {
                 return Err(format!("dependency cycle through `{}` ({})", node.name, dep_root.display()));
             }
             roots.push(k.clone());
-            if seen.contains(&k) {
+            if w.seen.contains(&k) {
                 continue;
             }
-            seen.push(k.clone());
-            stack.push(k.clone());
-            let depends_on = visit(cache_root, &dep_root, lock, dirty, seen, stack, out);
-            stack.pop();
-            out.push(BuildStep { node, dir: k, depends_on: depends_on? });
+            w.seen.push(k.clone());
+            w.stack.push(k.clone());
+            let declares = resolve_in(w.cache_root, &dep_root, &mut w.lock, Policy::Follow, &mut w.dirty);
+            let depends_on = declares.clone().and_then(|d| visit(w, d));
+            w.stack.pop();
+            w.out.push(BuildStep { node, dir: k, depends_on: depends_on?, declares: declares? });
         }
         Ok(roots)
     }
-    let mut lock = lock::read(root);
-    let mut out = Vec::new();
-    visit(root, root, &mut lock, &mut false, &mut Vec::new(), &mut vec![key(root)], &mut out)?;
-    Ok(out)
+    let mut w = Walk { cache_root: root, lock: lock::read(root), dirty: false, seen: Vec::new(), stack: vec![key(root)], out: Vec::new() };
+    let mut declares = resolve_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty)?;
+    if with_dev {
+        for dev in resolve_table_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty, "dev-dependencies")? {
+            if !declares.iter().any(|n| n.name == dev.name) {
+                declares.push(dev);
+            }
+        }
+    }
+    let depends_on = visit(&mut w, declares.clone())?;
+    if w.dirty {
+        lock::sync(root)?;
+    }
+    Ok(PackageGraph { declares, depends_on, steps: w.out })
 }
 
 /// The project's `[dependencies]` and its `[dev-dependencies]` (what its tests see; a dependency's own
