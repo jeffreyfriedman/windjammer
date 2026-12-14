@@ -69,19 +69,18 @@ impl PkgHalves {
 }
 
 /// The packages whose Rust half the program can reach: the root package (named by its library name) and every
-/// Windjammer path dependency, `(crate name, package directory)`.
-fn packages(project_root: &Path) -> Vec<(String, PathBuf)> {
+/// Windjammer path dependency, `(crate name, package directory, the dependencies its own wj.toml declares)`.
+fn packages(project_root: &Path) -> Vec<(String, PathBuf, Vec<crate::package::graph::DepNode>)> {
     let mut out = Vec::new();
+    // one walk of the dependency graph (`graph::package_graph`, the one `wj build` and the interpreter's loader use):
+    // each package's own `wj.toml` declarations come from it, so the host links exactly the declared edges
+    let graph = crate::package::graph::package_graph(project_root, false).ok();
     if let Some(name) = crate::module_system::project::own_lib_name(project_root) {
-        out.push((name, project_root.to_path_buf()));
+        out.push((name, project_root.to_path_buf(), graph.as_ref().map(|g| g.declares.clone()).unwrap_or_default()));
     }
-    if let Ok(nodes) = crate::package::graph::resolve(project_root) {
-        for n in nodes.into_iter().filter(|n| n.kind == crate::package::graph::DepKind::Windjammer) {
-            if let Some(root) = n.root.clone() {
-                if !out.iter().any(|(_, d)| d == &root) {
-                    out.push((n.crate_name(), root));
-                }
-            }
+    for step in graph.iter().flat_map(|g| g.steps.iter()) {
+        if !out.iter().any(|(_, d, _)| d == &step.dir) {
+            out.push((step.node.crate_name(), step.dir.clone(), step.declares.clone()));
         }
     }
     out
@@ -212,10 +211,10 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     format!("pub mod __wj_extern {{\n    mod raw {{\n        #[allow(improper_ctypes, clashing_extern_declarations)]\n        extern \"C\" {{\n{raw}        }}\n    }}\n{wrap}}}\n")
 }
 
-fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
+fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepNode], out: &mut PkgHalves) {
     let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else { return };
-    let declared = declared_siblings(dir);
+    let declared = declared_siblings(declares);
     for (name, path, root) in cargo_siblings(dir, &cargo) {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         if !declared.iter().any(|(_, r)| canon(r) == canon(&root)) {
@@ -354,8 +353,8 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
 /// The Rust halves of the packages of the program rooted at `project_root`.
 pub fn collect(project_root: &Path) -> PkgHalves {
     let mut out = PkgHalves::default();
-    for (krate, dir) in packages(project_root) {
-        package_half(&krate, &dir, &mut out);
+    for (krate, dir, declares) in packages(project_root) {
+        package_half(&krate, &dir, &declares, &mut out);
     }
     link_siblings(&mut out);
     out
@@ -389,10 +388,9 @@ fn defines_extern(text: &str, name: &str) -> bool {
     })
 }
 
-/// The Windjammer packages `dir`'s `wj.toml` declares (crate name, root): the one source of the edges.
-fn declared_siblings(dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(nodes) = crate::package::graph::resolve(dir) else { return Vec::new() };
-    nodes.into_iter().filter(|n| n.kind == crate::package::graph::DepKind::Windjammer).filter_map(|n| n.root.clone().map(|r| (n.crate_name(), r))).collect()
+/// The Windjammer packages a package's `wj.toml` declares (crate name, root): the one source of the edges.
+fn declared_siblings(declares: &[crate::package::graph::DepNode]) -> Vec<(String, PathBuf)> {
+    declares.iter().filter(|n| n.kind == crate::package::graph::DepKind::Windjammer).filter_map(|n| n.root.clone().map(|r| (n.crate_name(), r))).collect()
 }
 
 /// The Windjammer packages `dir`'s `Cargo.toml` links by path: (name, path as written, directory).
