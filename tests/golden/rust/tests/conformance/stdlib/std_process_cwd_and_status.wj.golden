@@ -1,0 +1,44 @@
+use windjammer_runtime::fs;
+use windjammer_runtime::process;
+use windjammer_runtime::process::ProcessOutput;
+fn main() {
+    if !fs::exists("/bin/sh") {
+        windjammer_runtime::io::println("[process_all] SKIPPED no /bin/sh (not unix)");
+        return;
+    }
+    let base = match fs::current_dir() {
+        Ok(b) => b,
+        Err(e) => {
+            windjammer_runtime::io::println(&format!("[process_cwd] FAIL current_dir {}", e));
+            return;
+        },
+    };
+    let dir = fs::join(&base, "child");
+    let _ = fs::create_dir_all(&dir);
+    let want = match fs::canonicalize(&dir) {
+        Ok(w) => w,
+        Err(e) => {
+            windjammer_runtime::io::println(&format!("[process_cwd] FAIL canonicalize {}", e));
+            return;
+        },
+    };
+    match process::command("pwd", &vec![]).cwd(&dir).run() {
+        Ok(o) => windjammer_runtime::io::println(&format!("[process_cwd] {}", o.stdout.trim() == want)),
+        Err(e) => windjammer_runtime::io::println(&format!("[process_cwd] FAIL {}", e)),
+    }
+    let _ = fs::set_current_dir(&dir);
+    match process::run_with_args("pwd", &vec![]) {
+        Ok(o) => windjammer_runtime::io::println(&format!("[process_set_current_dir] {}", o.stdout.trim() == want)),
+        Err(e) => windjammer_runtime::io::println(&format!("[process_set_current_dir] FAIL {}", e)),
+    }
+    match process::run_with_args("sh", &vec!["-c".to_string(), "printf out; printf err >&2; exit 3".to_string()]) {
+        Ok(o) => windjammer_runtime::io::println(&format!("[process_status] status={} stdout={} stderr={}", o.status, o.stdout, o.stderr)),
+        Err(e) => windjammer_runtime::io::println(&format!("[process_status] FAIL {}", e)),
+    }
+    match process::run_with_args("wj-no-such-program-xyz", &vec![]) {
+        Ok(_) => windjammer_runtime::io::println("[process_spawn_failure] false"),
+        Err(_) => windjammer_runtime::io::println("[process_spawn_failure] true"),
+    }
+    windjammer_runtime::io::println("[process_all] PASSED");
+}
+
