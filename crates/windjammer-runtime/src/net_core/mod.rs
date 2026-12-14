@@ -9,12 +9,21 @@ use std::net::{Shutdown, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 /// The fixed error vocabulary programs match on (`Err("timed out")`, `Err("connection refused")`, ...).
+///
+/// A reset and an abort are different failures (the peer reset the connection; this host's stack gave it up), so they
+/// get different words, and each carries the OS code when there is one: `connection reset (os error 10054)`,
+/// `connection aborted (os error 10053)` on Windows. The code is what tells two such failures apart in a log.
 pub fn describe(e: &io::Error) -> String {
     use io::ErrorKind::*;
+    let with_code = |word: &str| match e.raw_os_error() {
+        Some(code) => format!("{word} (os error {code})"),
+        None => word.to_string(),
+    };
     match e.kind() {
         TimedOut | WouldBlock => "timed out".into(),
         ConnectionRefused => "connection refused".into(),
-        ConnectionReset | ConnectionAborted => "connection reset".into(),
+        ConnectionReset => with_code("connection reset"),
+        ConnectionAborted => with_code("connection aborted"),
         BrokenPipe => "broken pipe".into(),
         AddrInUse => "address in use".into(),
         AddrNotAvailable => "address not available".into(),
@@ -295,7 +304,30 @@ mod tests {
         assert_eq!(e(io::ErrorKind::TimedOut), "timed out");
         assert_eq!(e(io::ErrorKind::ConnectionRefused), "connection refused");
         assert_eq!(e(io::ErrorKind::ConnectionReset), "connection reset");
+        assert_eq!(e(io::ErrorKind::ConnectionAborted), "connection aborted");
         assert_eq!(e(io::ErrorKind::UnexpectedEof), "unexpected end of stream");
+    }
+
+    /// This OS's codes for a reset and an abort (WSAECONNRESET/WSAECONNABORTED, ECONNRESET/ECONNABORTED).
+    #[cfg(windows)]
+    const RESET_ABORT: (i32, i32) = (10054, 10053);
+    #[cfg(target_os = "linux")]
+    const RESET_ABORT: (i32, i32) = (104, 103);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    const RESET_ABORT: (i32, i32) = (54, 53);
+
+    #[test]
+    fn a_reset_keeps_its_os_code() {
+        let e = io::Error::from_raw_os_error(RESET_ABORT.0);
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(describe(&e), format!("connection reset (os error {})", RESET_ABORT.0));
+    }
+
+    #[test]
+    fn an_abort_keeps_its_os_code_and_is_not_called_a_reset() {
+        let e = io::Error::from_raw_os_error(RESET_ABORT.1);
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionAborted);
+        assert_eq!(describe(&e), format!("connection aborted (os error {})", RESET_ABORT.1));
     }
 
     #[test]
