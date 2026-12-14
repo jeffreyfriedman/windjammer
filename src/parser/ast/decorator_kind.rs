@@ -76,3 +76,34 @@ mod tests {
         assert_eq!(DecoratorKind::Derive.find(&ds).map(|d| d.name.as_str()), Some("derive"));
     }
 }
+
+/// A derivable trait the compiler itself decides on, spelled once. Codegen asks a trait list whether it names the trait
+/// (`DerivableTrait::Copy.listed_in(&traits)`) instead of comparing the list's strings with a literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DerivableTrait {
+    Copy,
+}
+
+impl DerivableTrait {
+    /// The name `@derive(..)` and the emitted `#[derive(..)]` spell for this trait.
+    pub fn name(self) -> &'static str {
+        match self {
+            DerivableTrait::Copy => "Copy",
+        }
+    }
+
+    /// Does this list of trait names (from `@derive(..)` or an inferred set) contain the trait?
+    pub fn listed_in(self, names: &[String]) -> bool {
+        names.iter().any(|n| n == self.name())
+    }
+
+    /// Remove the trait from a list of trait names.
+    pub fn remove_from(self, names: &mut Vec<String>) {
+        names.retain(|n| n != self.name());
+    }
+
+    /// Append the trait's name to a list of trait names.
+    pub fn push_onto(self, names: &mut Vec<String>) {
+        names.push(self.name().to_string());
+    }
+}

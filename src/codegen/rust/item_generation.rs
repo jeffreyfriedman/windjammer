@@ -4,6 +4,7 @@
 //! This includes both type declarations and their implementations.
 
 use crate::analyzer::*;
+use crate::parser::ast::DerivableTrait;
 use crate::parser::OwnershipHint;
 use crate::parser::*;
 
@@ -146,16 +147,16 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut traits = Vec::new();
                 decorator.collect_trait_identifiers(&mut traits);
                 if !traits.is_empty() {
-                    let user_requested_copy = traits.iter().any(|t| t == "Copy");
+                    let user_requested_copy = DerivableTrait::Copy.listed_in(&traits);
                     let mut inferred = self.infer_derivable_traits(s);
                     if !user_requested_copy {
-                        inferred.retain(|t| t != "Copy");
+                        DerivableTrait::Copy.remove_from(&mut inferred);
                     }
                     let merged = CodeGenerator::merge_standard_derive_traits(traits, inferred);
                     output.push_str(&format!("#[derive({})]\n", merged.join(", ")));
                     derives_deserialize |= merged.iter().any(|t| t == "Deserialize");
 
-                    if merged.contains(&"Copy".to_string()) {
+                    if DerivableTrait::Copy.listed_in(&merged) {
                         self.copy_types_registry.insert(s.name.clone());
                         if user_requested_copy {
                             self.explicit_copy_types_registry.insert(s.name.clone());
@@ -197,7 +198,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                 // TDD FIX: Register this struct as Copy if it was inferred
                 // This allows other structs to know this type is Copy when checking their fields
-                if inferred_traits.contains(&"Copy".to_string()) {
+                if DerivableTrait::Copy.listed_in(&inferred_traits) {
                     self.copy_types_registry.insert(s.name.clone());
                 }
             }
@@ -479,7 +480,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Enums with String, Vec, or other non-Copy fields should NOT get Copy.
         let all_variants_copy = self.all_enum_variants_are_copy(&e.variants);
         if all_variants_copy {
-            traits.push("Copy".to_string());
+            DerivableTrait::Copy.push_onto(&mut traits);
             self.copy_types_registry.insert(e.name.clone());
         }
         if self.enum_is_serde_derivable(e) {
@@ -493,9 +494,9 @@ impl<'ast> CodeGenerator<'ast> {
         }
         self.drop_hand_implemented_traits(&e.name, &mut traits);
         // a `Copy` the user asked for is a Copy type to the rest of codegen, as for a struct
-        if traits.iter().any(|t| t == "Copy") {
+        if DerivableTrait::Copy.listed_in(&traits) {
             self.copy_types_registry.insert(e.name.clone());
-            if e.derives.iter().any(|t| t == "Copy") {
+            if DerivableTrait::Copy.listed_in(&e.derives) {
                 self.explicit_copy_types_registry.insert(e.name.clone());
             }
         }

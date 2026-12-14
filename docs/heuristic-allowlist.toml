@@ -64,7 +64,7 @@
 "src/codegen/rust/import_generation/stdlib_imports.rs" = 2
 "src/codegen/rust/intrinsic_lowering.rs" = 2
 "src/codegen/rust/ir_call_site.rs" = 18
-"src/codegen/rust/item_generation.rs" = 8
+"src/codegen/rust/item_generation.rs" = 4
 "src/codegen/rust/let_statement_generation.rs" = 6
 "src/codegen/rust/macro_and_string_generation.rs" = 13
 "src/codegen/rust/macro_conversion.rs" = 7
