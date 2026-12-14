@@ -77,6 +77,7 @@ what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
 - `wj fmt` formats `.wj` files; `wj fix` migrates deprecated surface syntax (ADR-0014 phase 1); architecture fitness tests
   (`tests/architecture.rs`), orphan-test checker, per-module `MODULE.md` files, ADR-0001 to ADR-0015.
 - Interpreter (`wj run --interpret`, `wj test --interpret`, `wj repl`): experimental subset.
+- **`wj test --interpret --timeout SECS`**: a test still running after SECS seconds stops the run with exit status 124, printing `test NAME ... TIMEOUT` and the test's file, so a hanging test is named instead of the run ending in silence.
 
 ### Fixed
 - `wj test` inside the compiler checkout no longer treats the hand-written `src/lib.rs` as a pre-built library.
