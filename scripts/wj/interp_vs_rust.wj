@@ -1,0 +1,760 @@
+// Interpreted-vs-compiled measurement harness: scorecard row `ib_runtime_vs_rust` (docs/design/interpreter-beta-definition.md).
+//
+// Owner ladder (2026-12-14): library/IO-heavy workloads run interpreted at 80% or more of compiled Rust speed; pure
+// compute kernels at 10% or more, and never slower than Node. Every workload runs three ways: `wj run --interpret`, the
+// release build of the same program (`wj build --no-cargo`, then `cargo build --release`), and Node where a twin exists
+// (bench/interp_vs_rust/twins, bench/interp/twins). Wall-clock seconds of the run alone; the compile time is recorded
+// next to the runtime and never inside it. Each way runs --runs times (after one discarded warm-up in a real run);
+// the median is the figure, min and max the spread.
+//
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ [--runs 7] [--out FILE] [--work DIR] [--only NAME]
+//                                                      [--smoke] [--no-node] [--cargo-prefix "CMD ARGS --"]
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --selftest
+//
+// --smoke: 2 runs, no warm-up, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file).
+// A real run writes results/interp-vs-rust.json (schema 1: schema, generated_epoch, commit, values{...}; the scorecard
+// reads values.interp_total_s / rust_total_s; the rest is for people and the ladder). Run it on a quiet machine: the
+// 1-minute load average at start and end is recorded, and a loaded start is flagged in "load_note".
+// --cargo-prefix puts a gate in front of the cargo step (the Mac build slot: `slot2.sh run -k KEY --`).
+// Portable: no hardcoded paths, no sh, no /usr/bin/time; the program names come from flags and PATH.
+use std::env
+use std::fs
+use std::process
+use std::time
+use std::time::Instant
+use wj_json_doc::Json
+use wj_json_doc::object
+use wj_json_doc::with
+use wj_json_doc::array
+use wj_json_doc::push
+use wj_json_doc::from_str
+use wj_json_doc::from_int
+use wj_json_doc::from_float
+use wj_json_doc::dumps
+use wj_proc::load_avg
+
+const LIBRARY: string = "library"
+const COMPUTE: string = "compute"
+// Owner ladder: percent of compiled-Rust speed the interpreter must reach, per class.
+const LIBRARY_TARGET_PCT: f64 = 80.0
+const COMPUTE_TARGET_PCT: f64 = 10.0
+const LOAD_QUIET: f64 = 1.5
+
+// ---------------------------------------------------------------- the workload set
+
+// class, name, wj source, node twin ("" = none), needs a writable temp dir
+fn workloads() -> Vec<(string, string, string, string, bool)> {
+    [
+        (LIBRARY, "hashmap", "bench/interp/hashmap.wj", "bench/interp/twins/hashmap.mjs", false),
+        (LIBRARY, "strings", "bench/interp/strings.wj", "bench/interp/twins/strings.mjs", false),
+        (
+            LIBRARY,
+            "sort_vec",
+            "bench/interp_vs_rust/sort_vec.wj",
+            "bench/interp_vs_rust/twins/sort_vec.mjs",
+            false,
+        ),
+        (
+            LIBRARY,
+            "json_roundtrip",
+            "bench/interp_vs_rust/json_roundtrip.wj",
+            "bench/interp_vs_rust/twins/json_roundtrip.mjs",
+            false,
+        ),
+        (
+            LIBRARY,
+            "file_io",
+            "bench/interp_vs_rust/file_io.wj",
+            "bench/interp_vs_rust/twins/file_io.mjs",
+            true,
+        ),
+        (COMPUTE, "fib30", "bench/interp/fib30.wj", "bench/interp/twins/fib30.mjs", false),
+        (COMPUTE, "nbody", "bench/interp/nbody.wj", "bench/interp/twins/nbody.mjs", false),
+        (COMPUTE, "sieve", "bench/interp/sieve.wj", "bench/interp/twins/sieve.mjs", false),
+        (COMPUTE, "loop5m", "bench/interp/loop5m.wj", "bench/interp/twins/loop5m.mjs", false),
+        (
+            COMPUTE,
+            "matmul",
+            "bench/interp_vs_rust/matmul.wj",
+            "bench/interp_vs_rust/twins/matmul.mjs",
+            false,
+        ),
+    ]
+}
+
+// ---------------------------------------------------------------- pure arithmetic (what --selftest pins)
+
+fn sorted(xs: Vec<f64>) -> Vec<f64> {
+    let mut v = xs
+    let mut i = 1
+    while i < v.len() {
+        let mut j = i
+        while j > 0 && v[j - 1] > v[j] {
+            let t = v[j - 1]
+            v[j - 1] = v[j]
+            v[j] = t
+            j -= 1
+        }
+        i += 1
+    }
+    v
+}
+
+fn median(xs: Vec<f64>) -> f64 {
+    if xs.len() == 0 {
+        return 0.0
+    }
+    let v = sorted(xs)
+    let n = v.len()
+    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+}
+
+fn min_of(xs: Vec<f64>) -> f64 {
+    let v = sorted(xs)
+    if v.len() == 0 { 0.0 } else { v[0] }
+}
+
+fn max_of(xs: Vec<f64>) -> f64 {
+    let v = sorted(xs)
+    if v.len() == 0 { 0.0 } else { v[v.len() - 1] }
+}
+
+// (max - min) / median, in percent: how much a workload's runs disagree with each other.
+fn spread_pct(xs: Vec<f64>) -> f64 {
+    let m = median(xs)
+    if m <= 0.0 { 0.0 } else { (max_of(xs) - min_of(xs)) / m * 100.0 }
+}
+
+// The interpreter's speed as a percent of compiled Rust's: a run that takes twice as long is 50%.
+fn pct_of_rust(interp_s: f64, rust_s: f64) -> f64 {
+    if interp_s <= 0.0 { 0.0 } else { rust_s / interp_s * 100.0 }
+}
+
+// The same percent against Node: below 100 means the interpreter is slower than Node.
+fn pct_of_node(interp_s: f64, node_s: f64) -> f64 {
+    if interp_s <= 0.0 { 0.0 } else { node_s / interp_s * 100.0 }
+}
+
+fn geomean(xs: Vec<f64>) -> f64 {
+    if xs.len() == 0 {
+        return 0.0
+    }
+    let mut s = 0.0
+    for x in xs {
+        if x <= 0.0 {
+            return 0.0
+        }
+        s += x.ln()
+    }
+    (s / (xs.len() as f64)).exp()
+}
+
+// One measured workload: class, medians in seconds (node < 0 = no Node twin).
+@derive(Clone)
+struct Row {
+    class: string,
+    name: string,
+    interp_s: f64,
+    rust_s: f64,
+    node_s: f64,
+}
+
+// One class: geometric mean of the per-workload percents (the figure judged against the ladder), the worst workload,
+// the summed run times (the keys the scorecard reads), and how many workloads lose to Node.
+@derive(Clone)
+struct ClassStat {
+    n: int,
+    geomean_pct: f64,
+    worst_pct: f64,
+    interp_total_s: f64,
+    rust_total_s: f64,
+    slower_than_node: int,
+}
+
+fn class_stat(rows: Vec<Row>, class: string) -> ClassStat {
+    let mut pcts: Vec<f64> = Vec::new()
+    let mut it = 0.0
+    let mut rt = 0.0
+    let mut slow = 0
+    let mut n = 0
+    for r in rows {
+        if r.class == class {
+            n += 1
+            pcts.push(pct_of_rust(r.interp_s, r.rust_s))
+            it += r.interp_s
+            rt += r.rust_s
+            if r.node_s >= 0.0 && pct_of_node(r.interp_s, r.node_s) < 100.0 {
+                slow += 1
+            }
+        }
+    }
+    ClassStat { n: n, geomean_pct: geomean(pcts), worst_pct: min_of(pcts), interp_total_s: it, rust_total_s: rt, slower_than_node: slow }
+}
+
+fn meets(class: string, s: ClassStat) -> bool {
+    if s.n == 0 {
+        return false
+    }
+    if class == LIBRARY {
+        s.geomean_pct >= LIBRARY_TARGET_PCT
+    } else {
+        s.geomean_pct >= COMPUTE_TARGET_PCT && s.slower_than_node == 0
+    }
+}
+
+// ---------------------------------------------------------------- selftest
+
+fn near(a: f64, b: f64) -> bool {
+    let d = a - b
+    d < 0.0005 && d > -0.0005
+}
+
+fn fixture() -> Vec<Row> {
+    [
+        Row { class: LIBRARY, name: "lib_a", interp_s: 2.0, rust_s: 1.0, node_s: 1.0 },
+        Row { class: LIBRARY, name: "lib_b", interp_s: 1.25, rust_s: 1.0, node_s: -1.0 },
+        Row { class: COMPUTE, name: "cmp_a", interp_s: 10.0, rust_s: 1.0, node_s: 20.0 },
+        Row { class: COMPUTE, name: "cmp_b", interp_s: 20.0, rust_s: 1.0, node_s: 10.0 },
+    ]
+}
+
+// Compare the fixture's computed figures against the expected ones; each wrong figure is a problem line.
+// `lib_geo` and `cmp_geo` are the expected geometric means (the must-fail fixture plants a wrong one).
+fn check_fixture(rows: Vec<Row>, lib_geo: f64, cmp_geo: f64) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    let l = class_stat(rows, LIBRARY)
+    let c = class_stat(rows, COMPUTE)
+    if !near(l.geomean_pct, lib_geo) {
+        bad.push("library geomean ${l.geomean_pct} != ${lib_geo}")
+    }
+    if !near(c.geomean_pct, cmp_geo) {
+        bad.push("compute geomean ${c.geomean_pct} != ${cmp_geo}")
+    }
+    if !near(l.worst_pct, 50.0) {
+        bad.push("library worst ${l.worst_pct} != 50")
+    }
+    if !near(c.worst_pct, 5.0) {
+        bad.push("compute worst ${c.worst_pct} != 5")
+    }
+    if !near(l.interp_total_s, 3.25) || !near(l.rust_total_s, 2.0) {
+        bad.push("library totals ${l.interp_total_s}/${l.rust_total_s} != 3.25/2")
+    }
+    if !near(c.interp_total_s, 30.0) || !near(c.rust_total_s, 2.0) {
+        bad.push("compute totals ${c.interp_total_s}/${c.rust_total_s} != 30/2")
+    }
+    // lib_a: interp 2.0 vs node 1.0 loses to Node; lib_b has no twin. cmp_a wins (10 < 20), cmp_b loses (20 > 10).
+    if l.slower_than_node != 1 {
+        bad.push("library slower_than_node ${l.slower_than_node} != 1")
+    }
+    if c.slower_than_node != 1 {
+        bad.push("compute slower_than_node ${c.slower_than_node} != 1")
+    }
+    if meets(LIBRARY, l) || meets(COMPUTE, c) {
+        bad.push("the fixture reaches a ladder it must not (library 63.2% < 80, compute loses to Node)")
+    }
+    bad
+}
+
+fn selftest() -> bool {
+    let rows = fixture()
+    let mut ok = true
+    // median and spread on fixed timings
+    let t = [3.0, 1.0, 2.0, 10.0, 4.0]
+    if !near(
+        median(t),
+        3.0,
+    ) || !near(median([1.0, 2.0, 3.0, 4.0]), 2.5) || !near(spread_pct([2.0, 4.0, 3.0]), 66.6667) {
+        println("FAIL median/spread on fixed timings")
+        ok = false
+    }
+    // pct: interpreter twice as slow as Rust is 50%; quarter speed of Node is 25%
+    if !near(pct_of_rust(2.0, 1.0), 50.0) || !near(pct_of_node(4.0, 1.0), 25.0) {
+        println("FAIL pct_of_rust / pct_of_node")
+        ok = false
+    }
+    // geometric means: sqrt(50 * 80) = 63.2456, sqrt(10 * 5) = 7.0711
+    let good = check_fixture(rows, 63.2456, 7.0711)
+    for p in good {
+        println("FAIL fixture: ${p}")
+        ok = false
+    }
+    if !near(geomean([4.0, 0.0]), 0.0) || !near(geomean([2.0, 8.0]), 4.0) {
+        println("FAIL geomean (a zero percent zeroes the class)")
+        ok = false
+    }
+    // the executable path out of cargo's JSON lines (Windows paths escape their backslashes)
+    let cj = "{\"reason\":\"compiler-artifact\",\"executable\":null}\n{\"reason\":\"compiler-artifact\",\"executable\":\"C:\\\\t\\\\app.exe\"}\n{\"reason\":\"build-finished\"}"
+    if exe_from_cargo_json(cj) != "C:\\t\\app.exe" {
+        println("FAIL exe_from_cargo_json: ${exe_from_cargo_json(cj)}")
+        ok = false
+    }
+    // ladder verdicts on constructed classes
+    let pass_lib = class_stat(
+        [Row { class: LIBRARY, name: "x", interp_s: 1.2, rust_s: 1.0, node_s: -1.0 }],
+        LIBRARY,
+    )
+    let pass_cmp = class_stat(
+        [Row { class: COMPUTE, name: "y", interp_s: 9.0, rust_s: 1.0, node_s: 10.0 }],
+        COMPUTE,
+    )
+    let node_loss = class_stat(
+        [Row { class: COMPUTE, name: "z", interp_s: 9.0, rust_s: 1.0, node_s: 5.0 }],
+        COMPUTE,
+    )
+    if !meets(LIBRARY, pass_lib) || !meets(COMPUTE, pass_cmp) || meets(COMPUTE, node_loss) {
+        println("FAIL ladder verdicts (83% library passes, 11% compute passes, 11% compute that loses to Node fails)")
+        ok = false
+    }
+    if meets(LIBRARY, class_stat(Vec::new(), LIBRARY)) {
+        println("FAIL an empty class must not meet the ladder")
+        ok = false
+    }
+    // must-fail fixture: a planted wrong expectation (the inverted ratio, 160 for 62.5) has to be caught
+    let planted = check_fixture(rows, 158.1139, 7.0711)
+    if planted.len() == 0 {
+        println("FAIL must-fail fixture: a wrong library geomean was not detected")
+        ok = false
+    }
+    println("interp_vs_rust selftest: " + (if ok { "ok" } else { "FAILED" }))
+    ok
+}
+
+// ---------------------------------------------------------------- running things
+
+struct Out {
+    status: int,
+    stdout: string,
+    stderr: string,
+}
+
+// The program is named directly (no sh, no /usr/bin/time), so the script's own process grant applies: the command
+// line passes --allow process=NAME for each program (wj, node, cargo, git, uname, hostname).
+fn capture(program: string, args: Vec<string>) -> Result<Out, string> {
+    match process.run_with_output(program, args) {
+        Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout, stderr: o.stderr }),
+        Err(e) => Err(e),
+    }
+}
+
+fn flag(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 0
+    while i < args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            return args[i + 1]
+        }
+        i = i + 1
+    }
+    default
+}
+
+fn has(args: Vec<string>, name: string) -> bool {
+    for a in args {
+        if a == name {
+            return true
+        }
+    }
+    false
+}
+
+fn die(msg: string) {
+    eprintln("interp_vs_rust: ${msg}")
+    process.exit(1)
+}
+
+fn trim_nl(s: string) -> string {
+    let mut t = s
+    while t.ends_with("\n") || t.ends_with("\r") {
+        t = t.substring(0, t.len() - 1)
+    }
+    t
+}
+
+// Wall-clock seconds and stdout of one run; Err on a start failure or a non-zero exit.
+fn run_once(program: string, args: Vec<string>) -> Result<(f64, string), string> {
+    let t0 = Instant::now()
+    let out = capture(program, args)?
+    let secs = t0.elapsed().as_secs_f64()
+    if out.status != 0 {
+        return Err("${program} exited ${out.status}: ${trim_nl(out.stderr)}")
+    }
+    Ok((secs, trim_nl(out.stdout)))
+}
+
+// `reps` timed runs after `warm` discarded ones; the stdout of the last run comes back for the output check.
+fn measure(
+    program: string,
+    args: Vec<string>,
+    warm: int,
+    reps: int,
+) -> Result<(Vec<f64>, string), string> {
+    let mut i = 0
+    while i < warm {
+        let _ = run_once(program, args)?
+        i += 1
+    }
+    let mut times: Vec<f64> = Vec::new()
+    let mut last = ""
+    let mut k = 0
+    while k < reps {
+        let r = run_once(program, args)?
+        times.push(r.0)
+        last = r.1
+        k += 1
+    }
+    Ok((times, last))
+}
+
+fn stats_json(xs: Vec<f64>) -> Json {
+    let mut runs = array()
+    for x in xs {
+        runs = push(runs, from_float(x))
+    }
+    with(
+        with(
+            with(
+                with(
+                    with(object(), "median_s", from_float(median(xs))),
+                    "min_s",
+                    from_float(min_of(xs)),
+                ),
+                "max_s",
+                from_float(max_of(xs)),
+            ),
+            "spread_pct",
+            from_float(spread_pct(xs)),
+        ),
+        "runs_s",
+        runs,
+    )
+}
+
+// The executable a `cargo build --message-format=json` run produced (the last compiler-artifact line naming one).
+fn exe_from_cargo_json(text: string) -> string {
+    let mut exe = ""
+    for line in text.lines() {
+        if line.contains("\"compiler-artifact\"") {
+            match line.find("\"executable\":\"") {
+                Some(i) => {
+                    let rest = line.substring(i + 14, line.len())
+                    match rest.find("\"") {
+                        Some(j) => { exe = rest.substring(0, j).replace("\\\\", "\\") },
+                        None => {},
+                    }
+                },
+                None => {},
+            }
+        }
+    }
+    exe
+}
+
+// Split "a b c" on spaces for --cargo-prefix.
+fn words(s: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for w in s.split(" ") {
+        if w.len() > 0 {
+            out.push(w)
+        }
+    }
+    out
+}
+
+struct Built {
+    exe: string,
+    transpile_s: f64,
+    cargo_s: f64,
+}
+
+fn build_release(
+    wj: string,
+    src: string,
+    gen_dir: string,
+    prefix: string,
+    target_dir: string,
+) -> Result<Built, string> {
+    let _ = fs::create_dir_all(gen_dir)
+    let t0 = Instant::now()
+    let tr = capture(wj, ["build", "--no-cargo", "-o", gen_dir, src])?
+    let transpile_s = t0.elapsed().as_secs_f64()
+    if tr.status != 0 {
+        return Err("wj build --no-cargo failed: ${trim_nl(tr.stderr)}")
+    }
+    let mut cmd = words(prefix)
+    let mut program = "cargo"
+    let mut cargs: Vec<string> = Vec::new()
+    if cmd.len() > 0 {
+        program = cmd[0]
+        let mut i = 1
+        while i < cmd.len() {
+            cargs.push(cmd[i])
+            i += 1
+        }
+        cargs.push("cargo")
+    }
+    for a in [
+        "build",
+        "--release",
+        "--quiet",
+        "--message-format=json",
+        "--manifest-path",
+        gen_dir + "/Cargo.toml",
+    ] {
+        cargs.push(a)
+    }
+    // behind a gate the gate owns the target dir (its own env var wins over a flag here, and must not be fought)
+    if prefix.len() == 0 && env.get_or("CARGO_TARGET_DIR", "").len() == 0 {
+        cargs.push("--target-dir")
+        cargs.push(target_dir)
+    }
+    let t1 = Instant::now()
+    let cb = capture(program, cargs)?
+    let cargo_s = t1.elapsed().as_secs_f64()
+    if cb.status != 0 {
+        return Err("cargo build --release failed: ${trim_nl(cb.stderr)}")
+    }
+    let exe = exe_from_cargo_json(cb.stdout)
+    if exe.len() == 0 {
+        return Err("cargo built no executable")
+    }
+    Ok(Built { exe: exe, transpile_s: transpile_s, cargo_s: cargo_s })
+}
+
+fn civil_date(epoch: i64) -> string {
+    // days since 1970-01-01 to y-m-d (Howard Hinnant's algorithm)
+    let z = epoch / 86400 + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let yy = if m <= 2 { y + 1 } else { y }
+    let ms = if m < 10 { "0${m}" } else { "${m}" }
+    let ds = if d < 10 { "0${d}" } else { "${d}" }
+    "${yy}-${ms}-${ds}"
+}
+
+fn first_line(program: string, args: Vec<string>) -> string {
+    match capture(program, args) {
+        Ok(o) => if o.status == 0 { trim_nl(o.stdout).lines().next().unwrap_or("") } else { "" },
+        Err(_) => "",
+    }
+}
+
+fn os_name() -> string {
+    let u = first_line("uname", ["-s"])
+    if u.len() > 0 { u } else { "Windows" }
+}
+
+fn main() {
+    let args = env.args()
+    if has(args, "--selftest") {
+        if !selftest() {
+            process.exit(1)
+        }
+        return
+    }
+    let smoke = has(args, "--smoke")
+    let wj = flag(args, "--wj", env.get_or("WJ_BIN", "wj"))
+    let runs = flag(args, "--runs", if smoke { "2" } else { "7" }).parse::<int>().unwrap_or(7)
+    let warm = if smoke { 0 } else { 1 }
+    let only = flag(args, "--only", "")
+    let prefix = flag(args, "--cargo-prefix", "")
+    let use_node = !has(args, "--no-node")
+    let tmp = env.temp_dir()
+    let work = flag(args, "--work", tmp + "/wj-interp-vs-rust")
+    let out_path = flag(
+        args,
+        "--out",
+        if smoke { work + "/interp-vs-rust.smoke.json" } else { "results/interp-vs-rust.json" },
+    )
+    let _ = fs::create_dir_all(work)
+    let load0 = load_avg()
+    println("interp_vs_rust: wj=${wj} runs=${runs} warm-up=${warm} mode=${if smoke { "smoke" } else { "measurement" }} load=${load0}")
+
+    let mut rows: Vec<Row> = Vec::new()
+    let mut wdoc = object()
+    let mut notes = array()
+    for w in workloads() {
+        let class = w.0
+        let name = w.1
+        if only.len() > 0 && only != name {
+            continue
+        }
+        let mut iargs = ["run", "--interpret"]
+        let mut ia: Vec<string> = Vec::new()
+        for a in iargs {
+            ia.push(a)
+        }
+        if w.4 {
+            ia.push("--allow")
+            ia.push("fs.write=${tmp}/**")
+            ia.push("--allow")
+            ia.push("fs.read=${tmp}/**")
+        }
+        ia.push(w.2)
+        let interp = match measure(wj, ia, warm, runs) {
+            Ok(r) => r,
+            Err(e) => { notes = push(
+                notes,
+                from_str("${name}: interpreted run failed: ${e}"),
+            ); println("  ${name}: interpreted FAILED ${e}"); continue },
+        }
+        let built = match build_release(wj, w.2, work + "/gen/" + name, prefix, work + "/target") {
+            Ok(b) => b,
+            Err(e) => { notes = push(
+                notes,
+                from_str("${name}: compiled build failed: ${e}"),
+            ); println("  ${name}: build FAILED ${e}"); continue },
+        }
+        let comp = match measure(built.exe, Vec::new(), warm, runs) {
+            Ok(r) => r,
+            Err(e) => { notes = push(
+                notes,
+                from_str("${name}: compiled run failed: ${e}"),
+            ); continue },
+        }
+        let mut node_s = -1.0
+        let mut entry = with(with(object(), "class", from_str(class)), "source", from_str(w.2))
+        entry = with(entry, "interp", stats_json(interp.0))
+        entry = with(entry, "rust", stats_json(comp.0))
+        entry = with(
+            entry,
+            "compile",
+            with(
+                with(object(), "wj_transpile_s", from_float(built.transpile_s)),
+                "cargo_release_s",
+                from_float(built.cargo_s),
+            ),
+        )
+        let mut node_out = comp.1
+        if use_node && w.3.len() > 0 {
+            match measure("node", [w.3], warm, runs) {
+                Ok(n) => {
+                    node_s = median(n.0)
+                    node_out = n.1
+                    entry = with(entry, "node", stats_json(n.0))
+                },
+                Err(e) => { notes = push(notes, from_str("${name}: node run failed: ${e}")) },
+            }
+        }
+        let agree = interp.1 == comp.1 && node_out == comp.1
+        if !agree {
+            notes = push(
+                notes,
+                from_str("${name}: outputs differ (interpreted ${interp.1}, compiled ${comp.1}, node ${node_out})"),
+            )
+        }
+        let im = median(interp.0)
+        let rm = median(comp.0)
+        entry = with(entry, "interp_pct_of_rust", from_float(pct_of_rust(im, rm)))
+        if node_s >= 0.0 {
+            entry = with(entry, "interp_pct_of_node", from_float(pct_of_node(im, node_s)))
+        }
+        entry = with(entry, "outputs_agree", Json::Bool(agree))
+        wdoc = with(wdoc, name, entry)
+        rows.push(Row { class: class, name: name, interp_s: im, rust_s: rm, node_s: node_s })
+        println("  ${name} (${class}): interpreted ${im}s, compiled ${rm}s, node ${node_s}s -> ${pct_of_rust(im, rm)}% of Rust")
+    }
+
+    let lib = class_stat(rows, LIBRARY)
+    let cmp = class_stat(rows, COMPUTE)
+    let mut classes = object()
+    for pair in [(LIBRARY, lib, LIBRARY_TARGET_PCT), (COMPUTE, cmp, COMPUTE_TARGET_PCT)] {
+        let s = pair.1
+        let mut c = with(
+            with(
+                with(object(), "workloads", from_int(s.n as i64)),
+                "geomean_pct_of_rust",
+                from_float(s.geomean_pct),
+            ),
+            "worst_pct_of_rust",
+            from_float(s.worst_pct),
+        )
+        c = with(
+            with(c, "target_pct", from_float(pair.2)),
+            "meets_ladder",
+            Json::Bool(meets(pair.0, s)),
+        )
+        c = with(c, "slower_than_node", from_int(s.slower_than_node as i64))
+        classes = with(classes, pair.0, c)
+    }
+    let epoch = time::now_unix()
+    let commit = first_line("git", ["rev-parse", "HEAD"])
+    let load1 = load_avg()
+    let values = with(
+        with(
+            with(
+                with(
+                    with(
+                        with(
+                            object(),
+                            "interp_total_s",
+                            from_float(lib.interp_total_s + cmp.interp_total_s),
+                        ),
+                        "rust_total_s",
+                        from_float(lib.rust_total_s + cmp.rust_total_s),
+                    ),
+                    "library_pct_of_rust",
+                    from_float(lib.geomean_pct),
+                ),
+                "compute_pct_of_rust",
+                from_float(cmp.geomean_pct),
+            ),
+            "compute_slower_than_node",
+            from_int(cmp.slower_than_node as i64),
+        ),
+        "workloads_measured",
+        from_int(rows.len() as i64),
+    )
+    let mut doc = with(
+        with(with(object(), "schema", from_int(1)), "generated_epoch", from_int(epoch)),
+        "commit",
+        from_str(commit),
+    )
+    doc = with(doc, "mode", from_str(if smoke { "smoke" } else { "measurement" }))
+    doc = with(
+        with(
+            with(doc, "date", from_str(civil_date(epoch))),
+            "machine",
+            from_str(first_line("hostname", Vec::new())),
+        ),
+        "os",
+        from_str(os_name()),
+    )
+    doc = with(
+        with(doc, "wj", from_str(first_line(wj, ["--version"]))),
+        "runs",
+        from_int(runs as i64),
+    )
+    doc = with(with(doc, "load_avg_start", from_float(load0)), "load_avg_end", from_float(load1))
+    if load0 > LOAD_QUIET {
+        doc = with(
+            doc,
+            "load_note",
+            from_str("machine was loaded at start (1-minute load ${load0} > ${LOAD_QUIET}): not a measurement"),
+        )
+    }
+    doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
+    doc = with(doc, "notes", notes)
+    let _ = fs::create_dir_all(parent_of(out_path))
+    match fs::write(out_path, dumps(doc, 1, false) + "\n") {
+        Ok(_) => println("wrote ${out_path}"),
+        Err(e) => die("cannot write ${out_path}: ${e}"),
+    }
+    let failed = notes.len()
+    println("library ${lib.geomean_pct}% of Rust (target ${LIBRARY_TARGET_PCT}), compute ${cmp.geomean_pct}% (target ${COMPUTE_TARGET_PCT}, ${cmp.slower_than_node} slower than Node)")
+    if failed > 0 {
+        eprintln("interp_vs_rust: ${failed} workload problem(s), see notes in ${out_path}")
+        process.exit(1)
+    }
+}
+
+fn parent_of(path: string) -> string {
+    match path.rfind("/") {
+        Some(i) => if i == 0 { "/" } else { path.substring(0, i) },
+        None => ".",
+    }
+}
