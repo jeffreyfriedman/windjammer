@@ -33,6 +33,49 @@ fn quoted(s: string) -> string {
     s
 }
 
+/// wj-taint: sanitizer
+/// The line a header prints as its reproduce command: no backtick, dollar, backslash, double quote, pipe, ampersand,
+/// redirection or newline, no `;` outside single quotes, and its single quotes balanced.
+fn checked_command(s: string) -> string {
+    let mut inq = false
+    for ch in s.chars() {
+        let bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || (ch == ';' && !inq)
+        if bad {
+            eprintln("the header's reproduce command holds ${ch}")
+            process::exit(2)
+        }
+        if ch == '\'' {
+            inq = !inq
+        }
+    }
+    if inq {
+        eprintln("the header's reproduce command has an unbalanced single quote")
+        process::exit(2)
+    }
+    s
+}
+
+// The command line after "# Reproduce it" in the header of `path`, without its leading "# ".
+fn header_command(path: string) -> string {
+    let text = match fs::read_to_string(path_of(path)) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("cannot read ${path}: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    let lines = strings.split_lines(text)
+    for k in 0..lines.len() {
+        if lines[k].starts_with("# Reproduce it") && k + 1 < lines.len() {
+            return checked_command(strings.replace(lines[k + 1], "# ", ""))
+        }
+    }
+    eprintln("${path}: no `# Reproduce it` line in the header")
+    process::exit(2)
+    ""
+}
+
 // The words of a NEW column: a word with a slash is a path under `dir`; `@path` is the text of that file (a reason), in single quotes.
 fn words_of(column: string, dir: string) -> string {
     let mut words = ""
@@ -84,13 +127,15 @@ fn main() {
         let mut cmd = ""
         if c[3] == "merge" || c[3] == "reproduce" {
             // --merge-spreads with the words of the NEW column; `reproduce` also needs the output to equal kernels-base.tsv byte for byte
-            let words = words_of(c[4], dir)
-            shown = "--merge-spreads${words}"
-            let run = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --merge-spreads${words}"
             if c[3] == "merge" {
-                cmd = "${run} 2>&1; echo \"rc=$?\""
+                let words = words_of(c[4], dir)
+                shown = "--merge-spreads${words}"
+                cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --merge-spreads${words} 2>&1; echo \"rc=$?\""
             } else {
-                cmd = "${run} 2>/dev/null | cmp - ${dir}/kernels-base.tsv; echo \"rc=$?\""
+                // the command the header of kernels-base.tsv prints, run as printed from the repository root
+                let header = header_command("${dir}/kernels-base.tsv")
+                shown = header
+                cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${header} 2>/dev/null | cmp - ${dir}/kernels-base.tsv; echo \"rc=$?\""
             }
         } else if c[3] == "gate" {
             // a real gate run of the given wj against itself, with the words of the NEW column (the `--base` file is under fixtures/)

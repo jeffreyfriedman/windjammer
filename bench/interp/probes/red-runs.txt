@@ -267,3 +267,7 @@ Second review round on PR #52 (2026-12-14): `--merge-spreads` writes the method 
 - One word of the header prose changed: merge-reproduces-base goes BAD.
 - Restored; 32 of 32 fixtures pass.
 
+
+Third review round on PR #52 (2026-12-14): the header's reproduce command is root-relative in every argument, and merge-reproduces-base runs that command as printed (it reads the line after `# Reproduce it` from kernels-base.tsv).
+- The recordings are printed without `bench/interp/probes/` (the earlier bug): merge-reproduces-base goes BAD.
+- Restored; 32 of 32 fixtures pass.

@@ -439,10 +439,6 @@ fn check_same_binary(text: string, source: string) {
     }
 }
 
-fn without_probes(path: string) -> string {
-    strings.replace(path, "bench/interp/probes/", "")
-}
-
 fn quoted_reason(flag: string, reason: string) -> string {
     if reason == "" {
         return ""
@@ -471,20 +467,20 @@ fn merge_header(
     let mut h: Vec<string> = Vec::new()
     let mut command = "bench/interp/probes/kernels.wj -- --merge-spreads"
     for r in recs {
-        command = "${command} ${without_probes(r)}"
+        command = "${command} ${r}"
     }
     if times.len() > 0 {
         command = "${command} --time"
         for t in times {
-            command = "${command} ${without_probes(t)}"
+            command = "${command} ${t}"
         }
     }
     command = "${command} --aa"
     for a in aas {
-        command = "${command} ${without_probes(a)}"
+        command = "${command} ${a}"
     }
     if old_arg != "" {
-        command = "${command} --old ${without_probes(old_arg)}"
+        command = "${command} --old ${old_arg}"
     }
     command = command + quoted_reason(
         "--allow-raise-ir",
