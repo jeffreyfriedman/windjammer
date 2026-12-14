@@ -846,6 +846,7 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
                 // a machine-code run that stopped at the head is not retried before the condition
                 let mut fresh = true;
                 loop {
+                    it.poll_stop()?;
                     if fresh && site.armed(it) {
                         match osr::enter(it, b, &site) {
                             Ok(ran) => fresh = !ran,
@@ -872,6 +873,7 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
             let body = block(cx, body)?;
             let label: Option<&'static str> = label.as_deref();
             Box::new(move |it, b| loop {
+                it.poll_stop()?;
                 if let Some(v) = loop_exit(body(it, b), label)? {
                     return Ok(v);
                 }

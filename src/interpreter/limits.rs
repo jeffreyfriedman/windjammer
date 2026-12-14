@@ -63,6 +63,9 @@ fn rss_mb() -> u64 {
     crate::platform::peak_rss_bytes() / (1024 * 1024)
 }
 
+/// The message of the error a `--timeout` stop ends the test with.
+pub(crate) const STOPPED: &str = "stopped by --timeout";
+
 fn limit_error(msg: String) -> Ctl {
     Ctl::Err(Box::new(RuntimeError::new(ErrorKind::Limit, msg)))
 }
@@ -71,6 +74,36 @@ impl Interpreter {
     pub fn set_limits(&mut self, spec: LimitSpec) {
         let started = spec.wall.map(|_| Instant::now());
         self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None }));
+    }
+
+    /// Stop the run, cooperatively, once `flag` is set. The one stop contract of both engines: the tree walker polls
+    /// it every 1024 steps (`limit_tick`), the resolved engine at every loop iteration and call (`poll_stop`), and
+    /// machine code at every loop head (`jit/lower.rs`, `jit/mod.rs`).
+    pub fn set_stop_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        if self.limits.is_none() {
+            self.set_limits(LimitSpec::default()); // the walker ticks only with limits
+        }
+        self.stop = flag;
+    }
+
+    /// The error a stopped run ends with (not catchable by the program).
+    pub(crate) fn stop_ctl() -> Ctl {
+        limit_error(STOPPED.to_string())
+    }
+
+    /// Has the stop been requested? One relaxed load.
+    #[inline(always)]
+    pub(crate) fn stop_requested(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The poll of the resolved engine: at loop back-edges and calls.
+    #[inline(always)]
+    pub(crate) fn poll_stop(&self) -> Result<(), Ctl> {
+        if self.stop_requested() {
+            return Err(Self::stop_ctl());
+        }
+        Ok(())
     }
 
     /// Steps, effect calls and output bytes used so far (for `--result-json`).
@@ -92,6 +125,9 @@ impl Interpreter {
             }
         }
         if l.steps % 1024 == 0 {
+            if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(limit_error(STOPPED.to_string()));
+            }
             if let (Some(w), Some(started)) = (l.spec.wall, l.started) {
                 if started.elapsed() > w {
                     return Err(limit_error(format!("limit exceeded: wall time ({:.1}s); raise it with --limits wall=SECONDS", w.as_secs_f64())));

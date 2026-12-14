@@ -239,6 +239,7 @@ Usage: wj test [OPTIONS] [PATH]
 | `--seed` | N |  | With --simulate: the seed of the world |
 | `--seeds` | A..B |  | With --simulate: try every seed in A..B (inclusive); a test fails with the first seed that fails it |
 | `--faults` | RATE | 0 | With --simulate: probability (0 to 1) that a file or network call fails |
+| `--timeout` | SECS |  | With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124) |
 | `--watch` | WATCH |  | Re-run the tests on every source change |
 | `--doc` | DOC |  | Run only the doctests (```wj examples in `///` doc comments) |
 | `--compiled` | COMPILED |  | Also build and run each doctest through the Rust backend (default: interpreter only) |
