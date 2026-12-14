@@ -826,10 +826,11 @@ impl Interpreter {
             _ => f,
         };
         if f.is_extern {
-            // an extern nothing serves: the load-time refusal, raised where the program reaches the call (the call's own
-            // span and backtrace are added by `annotate`, not the first site the preflight saw)
-            if let Some((_, e)) = self.unbridged_externs.iter().find(|(n, _)| *n == f.name) {
-                return Err(super::error::RuntimeError { span: None, ..e.clone() }.into());
+            // an extern nothing serves traps here, at the call, whatever route reached it (direct call, closure, fn value,
+            // method, task, initializer): the same predicate the load preflight warns by, decided before any capability
+            // gate, because there is nothing to gate when nothing would run
+            if !self.extern_served(&f.name, super::host_bridge::ExternSig::of_def(f).as_ref()) {
+                return Err(super::preflight::unserved_extern(&f.name, None).into());
             }
             // a package's own `ffi` code, served by the crate host (docs/design/interp-package-rust-half.md)
             if let Some(path) = self.crate_host.as_ref().and_then(|h| h.extern_path(&f.name)) {

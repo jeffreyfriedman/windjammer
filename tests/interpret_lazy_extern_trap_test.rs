@@ -80,3 +80,82 @@ fn only_the_test_that_reaches_the_extern_fails() {
     assert!(text.contains("test_reaches_extern ... FAILED"), "{text}");
     assert!(text.contains("1 passed; 1 failed"), "{text}");
 }
+
+/// Every route to a call of an unbridged extern reaches the one trap with the one diagnostic, at the call's own span. Each row
+/// is a whole program: `start` prints, then the route runs, then `unreachable` must not print. `line` is where the extern is
+/// called (the span the trap must carry). A row that reaches the call another way than the preflight records (the fn value) is
+/// what proves the trap is decided at the call, not by the preflight's call list.
+const DECL: &str = "extern fn host_only(x: string) -> bool\n";
+
+struct Route {
+    name: &'static str,
+    src: String,
+    line: usize,
+    /// stdout before the trap
+    out: &'static str,
+}
+
+fn routes() -> Vec<Route> {
+    let main = |body: &str| format!("fn main() {{\n    println(\"start\")\n{body}    println(\"unreachable\")\n}}\n");
+    vec![
+        Route { name: "direct call", src: format!("{DECL}fn go() -> bool {{\n    host_only(\"a\")\n}}\n{}", main("    println(\"${go()}\")\n")), line: 3, out: "start\n" },
+        Route { name: "closure", src: format!("{DECL}{}", main("    let f = |s: string| host_only(s)\n    println(\"${f(\"a\")}\")\n")), line: 5, out: "start\n" },
+        Route {
+            name: "fn value",
+            src: format!("{DECL}fn apply(f: fn(string) -> bool, x: string) -> bool {{\n    f(x)\n}}\n{}", main("    let g = host_only\n    println(\"${apply(g, \"a\")}\")\n")),
+            line: 3,
+            out: "start\n",
+        },
+        Route {
+            name: "trait default body",
+            src: format!("{DECL}trait Probe {{\n    fn probe(self) -> bool {{\n        host_only(\"a\")\n    }}\n}}\nstruct S {{}}\nimpl Probe for S {{}}\n{}", main("    let s = S {}\n    println(\"${s.probe()}\")\n")),
+            line: 4,
+            out: "start\n",
+        },
+        Route {
+            name: "inherent method",
+            src: format!("{DECL}struct S {{}}\nimpl S {{\n    fn probe(self) -> bool {{\n        host_only(\"a\")\n    }}\n}}\n{}", main("    let s = S {}\n    println(\"${s.probe()}\")\n")),
+            line: 4,
+            out: "start\n",
+        },
+        Route {
+            name: "call in another module",
+            src: format!("{DECL}mod inner {{\n    pub fn go() -> bool {{\n        host_only(\"a\")\n    }}\n}}\n{}", main("    println(\"${inner::go()}\")\n")),
+            line: 4,
+            out: "start\n",
+        },
+        Route { name: "spawn", src: format!("{DECL}{}", main("    let t = spawn { host_only(\"a\") }\n    println(\"${t.wait()}\")\n")), line: 4, out: "start\n" },
+        Route { name: "static initializer", src: format!("{DECL}static READY: bool = host_only(\"a\")\n{}", main("    println(\"${READY}\")\n")), line: 2, out: "start\n" },
+        Route { name: "const initializer", src: format!("{DECL}const READY: bool = host_only(\"a\")\n{}", main("    println(\"${READY}\")\n")), line: 2, out: "start\n" },
+    ]
+}
+
+#[test]
+fn every_route_to_an_unbridged_extern_traps_with_the_same_diagnostic_at_the_call() {
+    let mut failures = Vec::new();
+    for r in routes() {
+        let (_d, file) = script(&r.src);
+        let (code, out, err) = run(&file);
+        let trap = err.split("error:").nth(1).unwrap_or_default();
+        let ok = code != Some(0)
+            && out == r.out
+            && trap.contains("extern fn host_only")
+            && trap.contains("[ffi.extern_fn]")
+            && !trap.contains("capability denied")
+            && !trap.contains("no such symbol")
+            && trap.contains(&format!("main.wj:{}", r.line));
+        if !ok {
+            failures.push(format!("--- {} (exit {code:?}, stdout {out:?}, want {:?}, line {})\n{err}", r.name, r.out, r.line));
+        }
+    }
+    assert!(failures.is_empty(), "routes that did not trap with [ffi.extern_fn] at the call:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_fn_value_trap_survives_a_capability_grant_and_a_denial() {
+    let src = &routes().into_iter().find(|r| r.name == "fn value").unwrap().src;
+    let (_d, file) = script(src);
+    let o = Command::new(WJ).args(["run", "--interpret", "--allow", "ffi=host_only"]).arg(&file).env_remove("WJ_AGENT").output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("[ffi.extern_fn]") && !err.contains("no such symbol"), "a granted fn value traps with the one id:\n{err}");
+}
