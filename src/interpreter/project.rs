@@ -186,9 +186,7 @@ impl Interpreter {
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let mut deferred = std::mem::take(&mut self.unbridged_externs);
         let c_sigs = super::host_bridge::extern_signatures(&progs).unwrap_or_default();
-        let bridged = |name: &str| {
-            self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || c_sigs.iter().find(|s| s.name == name).is_some_and(super::c_library::callable)
-        };
+        let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
         let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);

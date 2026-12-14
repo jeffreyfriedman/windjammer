@@ -420,7 +420,9 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
                 return RunOutcome::NeedsCompiled(e.clone());
             }
         }
-        warn_unbridged_externs(&it, opts.json_errors);
+        if !opts.json_errors {
+            eprint!("{}", it.unbridged_extern_warnings());
+        }
         if hot {
             it.enable_hot_reload();
         }
@@ -448,19 +450,6 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         }
         RunOutcome::Exited(code)
     })
-}
-
-/// The static warning for an `extern fn` the interpreter cannot serve: the run goes on (predictions warn, never refuse) and
-/// the call traps with the same `ffi.extern_fn` diagnostic if it executes. Machine-readable runs (`--error-format json`)
-/// keep stderr to the trap's own report.
-fn warn_unbridged_externs(it: &Interpreter, json: bool) {
-    if json {
-        return;
-    }
-    for (name, e) in &it.unbridged_externs {
-        let at = e.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default();
-        eprintln!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}");
-    }
 }
 
 /// `fn main() -> Result<..>` returning `Err(e)`: like the compiled program, print `Error: {e:?}` on stderr and exit 1.
