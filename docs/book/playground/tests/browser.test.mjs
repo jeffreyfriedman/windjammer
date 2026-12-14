@@ -4,7 +4,7 @@
 //     forged messages) fails, and the trap servers see no request; a loop is stopped by the wall clock while the page
 //     stays responsive; an output flood is stopped;
 //   * the sandbox's CSP alone (no prelude) blocks the network, and the frame has no access to storage or the parent.
-// Every assertion is a fact about the browser's behaviour, checked against servers that log every request.
+// Every assertion is a fact about the browser's behavior, checked against servers that log every request.
 //
 //   cd docs/book/playground/tests && npm ci --ignore-scripts && CHROME_BIN=/path/to/chrome node browser.test.mjs
 // Needs windjammer_playground.wasm next to index.html (scripts/book/playground_build.wj builds it).

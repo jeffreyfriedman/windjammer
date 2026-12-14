@@ -34,7 +34,7 @@ mutate() {
 trap 'rm -f "$TMPF"; for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
 # S1: a job file reached through a second link is read
 mutate kill $C/src/spool.rs 's/ \|\| st\.st_nlink != 0//' --test worker s1_
-# S1 (defence in depth, expected to be spared by the link check): open job files following symlinks
+# S1 (defense in depth, expected to be spared by the link check): open job files following symlinks
 mutate spare $C/src/spool.rs 's/libc::O_RDONLY \| libc::O_NOFOLLOW \| libc::O_NONBLOCK/libc::O_RDONLY | libc::O_NONBLOCK/' --test worker s1_
 # S2: results written by reopening out/ instead of through the descriptor opened at start
 mutate kill $C/src/worker.rs 's/spool::write_file\(&sp\.out, &res,/spool::write_file(&spool::open_dir(\&root.join(OUT))?, \&res,/' --test worker s2_

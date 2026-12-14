@@ -2,7 +2,7 @@
 
 Source: `bench/agent-dx/results/pilot6/` (arms R rust, U compiled-first, V2 interpreted-first with predictions and `wj run --verify`; 90 trials over 10 tasks), compiler
 `wj 0.50.0` commit 82d5ac0579cd built from `next/v0.50.0`, 2026-11-11. Programs that the compiler rejected are in `results/pilot6/failing-sources/`; minimal programs for each class are in
-[pilot6-repros/](pilot6-repros/) (interpreter and compiled behaviour checked on this build). Format as in [pilot5-findings.md](pilot5-findings.md).
+[pilot6-repros/](pilot6-repros/) (interpreter and compiled behavior checked on this build). Format as in [pilot5-findings.md](pilot5-findings.md).
 
 Result in one line: no silent divergence in any trial (no U or V2 trial ended with a program the interpreter ran and the build rejected), every trial passed the hidden oracle, and every compiler
 rejection that agents met was loud (a `WJ0003` from the compiled build, shown by `wj run --compiled` or `wj run --verify`). All entries below are therefore friction (extra turns, tokens, tool-wait), not wrong output.

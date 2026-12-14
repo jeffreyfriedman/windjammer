@@ -173,7 +173,7 @@ fn cached_checks_are_stale_for_at_most_the_ttl() {
         let Some(i) = events.iter().rposition(|(_, after, _)| *after <= a) else { continue };
         let (_, t_swap, to_denied) = events[i];
         let next_begins = events.get(i + 1).map(|(before, _, _)| *before);
-        if !to_denied || next_begins.map_or(false, |n| n <= e) {
+        if !to_denied || next_begins.is_some_and(|n| n <= e) {
             continue;
         }
         checked += 1;

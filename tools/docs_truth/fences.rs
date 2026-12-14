@@ -13,7 +13,7 @@
 use super::config::Config;
 use super::{fence_run, md, util, Ctx, Finding};
 
-pub use windjammer::doctest::fence::{parse_info, rustdoc_as_markdown, Ann};
+pub use windjammer::doctest::fence::{parse_info, rustdoc_as_markdown};
 
 /// A `sh,verify` fence that could not run: a warning locally, a failure in CI (`WJ_DOCS_REQUIRE_EXEC=1`), so a
 /// missing `wj` can never turn the quickstart check into a silent pass.

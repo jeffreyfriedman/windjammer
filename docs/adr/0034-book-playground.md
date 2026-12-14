@@ -272,7 +272,7 @@ links. Wire it into the book workflow as below. Keep the playground's semantics 
 - The interpreter gains three small public entry points (`set_capture_stderr`/`get_err_output`,
   `guard_stack_bytes`, `runner::main_result_code`); wasm32 cfg gates sit in `builtins/{mod,std_extra}.rs`,
   `host_bridge.rs`, `limits.rs`, `engine.rs`, `runner.rs`, and outside the interpreter in `embedded_assets.rs`,
-  `stdlib_scanner.rs`, `metadata/crate_metadata.rs` and `caps_core/grant.rs`. Native behaviour is unchanged except
+  `stdlib_scanner.rs`, `metadata/crate_metadata.rs` and `caps_core/grant.rs`. Native behavior is unchanged except
   for the simulation gate fix above. A future host-only dependency or a std call that panics on wasm32 breaks the
   playground; the proposed CI job (build plus parity pass) catches both.
 - Book samples that use files or the environment are denied in the playground (exit 126), and the parity pass expects
