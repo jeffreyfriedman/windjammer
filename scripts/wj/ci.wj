@@ -557,7 +557,47 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 4 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
+// one test-name list for tests:, tests3os: and testsmac:. Each entry is an optional leading marker (# job steps, @ target, % lib, ~ filter) and
+// then `::`-joined segments of [A-Za-z0-9_]; no empty entry, no space, quote, backslash, newline, shell or JSON metacharacter ever reaches the matrix
+fn name_char_ok(c: int) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn name_ok(entry: string) -> bool {
+    let mut body = entry
+    if entry.starts_with("#") || entry.starts_with("@") || entry.starts_with("%") || entry.starts_with("~") {
+        body = entry[1..entry.len()].to_string()
+    }
+    if body.len() == 0 {
+        return false
+    }
+    for seg in strings.split(body, "::") {
+        if seg.len() == 0 {
+            return false
+        }
+        for c in strings.chars(seg) {
+            if !name_char_ok(c as int) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn names_of(job: string, kind: string) -> Result<string, string> {
+    let names = job[kind.len() + 1..job.len()].to_string()
+    if names.len() == 0 {
+        return Err(kind + ": needs at least one name")
+    }
+    for entry in strings.split(names, ",") {
+        if !name_ok(entry) {
+            return Err(kind + ": each name is [#@%~]word(::word)* with word = letters, digits, underscore (no empty entry, space, quote, backslash or newline)")
+        }
+    }
+    Ok(names)
+}
+
+// the matrix of a job preset (a lane caps at 10 shards and 4 macOS); testsmac:NAMES one macOS shard (the half of a macOS suite shard that outgrew the 120-minute cap): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -575,10 +615,7 @@ fn matrix_for(job: string) -> Result<string, string> {
     } else if job == "mutants" {
         e = entries("linux", "mutants", 10, 350, "")
     } else if job.starts_with("tests3os:") {
-        let names = job[9..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("tests3os: needs names without spaces or quotes")
-        }
+        let names = names_of(job, "tests3os")?
         e = entries("linux", "tests", 1, 120, names)
         for x in entries("windows", "tests", 1, 120, names) {
             e.push(x)
@@ -587,16 +624,10 @@ fn matrix_for(job: string) -> Result<string, string> {
             e.push(x)
         }
     } else if job.starts_with("testsmac:") {
-        let names = job[9..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("testsmac: needs names without spaces or quotes")
-        }
+        let names = names_of(job, "testsmac")?
         e = entries("macos", "tests", 1, 120, names)
     } else if job.starts_with("tests:") {
-        let names = job[6..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("tests: needs names without spaces or quotes")
-        }
+        let names = names_of(job, "tests")?
         e = entries("linux", "tests", 1, 120, names)
     } else if job.starts_with("suite:") {
         let p = strings.split(job, ":")
@@ -619,7 +650,7 @@ fn job_slug(job: string) -> string {
     if first == "tests" || first == "tests3os" || first == "testsmac" {
         let rest = job[first.len() + 1..job.len()].to_string()
         let names = strings.split(rest, ",")[0]
-        "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
+        first + "-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
     } else {
         strings.replace(job, ":", "-")
     }
@@ -1980,6 +2011,25 @@ fn mac_case(real: Cfg, name: string) -> bool {
         ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
         let tm = matrix_for("testsmac:a_test,b_test") ?? ""
         ok = show("k1", "testsmac holds one macOS shard and nothing else (one half of a macOS suite shard that outgrew the 120-minute cap)", 0, if strings.split(tm, "\"kind\"").len() == 2 && mac_count(tm) == 1 && strings.contains(tm, "a_test,b_test") { 0 } else { 1 }, tm) && ok
+        let kinds = ["tests", "tests3os", "testsmac"]
+        for kd in kinds {
+            let bad = ["a,,b", ",", "a;b", "$(x)", "a|b", "a&b", "a`b`", "a\\b", "a\nb", "a b", "a\"b", "a:b", "a::", "::a", "#", "a,"]
+            let mut accepted = ""
+            for b in bad {
+                let r = match matrix_for(kd + ":" + b) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    accepted = accepted + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses an empty entry and every shell, JSON or path metacharacter in a name", 0, if accepted == "" { 0 } else { 1 }, accepted) && ok
+            let good = matrix_for(kd + ":a_test,#clippy,@t,%lib,~f,m::t_1") ?? ""
+            ok = show("k1", kd + ": accepts words, ::, and the # @ % ~ markers", 0, if strings.contains(good, "a_test,#clippy,@t,%lib,~f,m::t_1") { 0 } else { 1 }, good) && ok
+        }
+        let sl_a = job_slug("tests:x_test")
+        let sl_b = job_slug("tests3os:x_test")
+        let sl_c = job_slug("testsmac:x_test")
+        ok = show("k1", "tests:X, tests3os:X and testsmac:X get three distinct ticket ids", 0, if sl_a != sl_b && sl_a != sl_c && sl_b != sl_c && sl_a == "tests-x_test" && sl_c == "testsmac-x_test" { 0 } else { 1 }, sl_a + " " + sl_b + " " + sl_c) && ok
+        ok = show("k1", "testsmac: takes the tests lane order 3 4 1 2, a full job 1 2 3 4", 0, if lane_order("testsmac:x", 0) == [3, 4, 1, 2] && lane_order("full", 0) == [1, 2, 3, 4] { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-13 (gone) and a typo are not", 0, if mac_label_ok("macos-13") || mac_label_ok("macos-15") { 1 } else { 0 }, "") && ok
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-13"])
