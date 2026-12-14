@@ -239,7 +239,7 @@ fn resolver_errors(program: &Program) -> Checked {
 /// `path`, with their `pub use` fixes: the input of `wj fix`.
 pub fn implicit_reexports(path: &Path) -> Result<Checked> {
     let (sources, _, _) = inputs(path, false)?;
-    let found = silent(|| {
+    let mut found = silent(|| {
         let mut sink = Vec::new();
         let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
         let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
