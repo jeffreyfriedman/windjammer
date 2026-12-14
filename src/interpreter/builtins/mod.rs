@@ -319,6 +319,11 @@ impl Registry {
         self.function(path).is_some()
     }
 
+    /// Does the registry provide functions under the module `name` (`fs` for `fs::read`)?
+    pub fn has_module(&self, name: &str) -> bool {
+        self.funcs.keys().any(|k| k.rsplit_once("::").is_some_and(|(m, _)| m.split("::").any(|s| s == name)))
+    }
+
     pub fn constant(&self, path: &str) -> Option<Value> {
         let mut p = path;
         loop {

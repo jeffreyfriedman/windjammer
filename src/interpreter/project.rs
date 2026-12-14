@@ -128,6 +128,18 @@ impl Interpreter {
         externals: Vec<(String, Vec<LoadedFile>)>,
         rust_crates: Vec<String>,
     ) -> Result<(), RuntimeError> {
+        self.load_sources_in(files, externals, rust_crates, &super::deps::Packages::default())
+    }
+
+    /// [`Self::load_sources`] for a project whose dependency graph is `packages` (`deps::dependency_sources`): a call
+    /// into a module no manifest of the graph declares is refused, naming the dependency chain.
+    pub(crate) fn load_sources_in(
+        &mut self,
+        files: Vec<LoadedFile>,
+        externals: Vec<(String, Vec<LoadedFile>)>,
+        rust_crates: Vec<String>,
+        packages: &super::deps::Packages,
+    ) -> Result<(), RuntimeError> {
         let mut all: Vec<LoadedFile> = files;
         let mut crate_paths: Vec<Vec<String>> = Vec::new();
         for (name, lib) in externals {
@@ -182,6 +194,7 @@ impl Interpreter {
             return Err(semantic_at(format!("{}: add `{}` to the module (WJ0194)", bad.message(&resolved), bad.line(&resolved)), bad.location.as_ref()));
         }
         self.bind_uses(&resolved, &module_ids)?;
+        packages.check_calls(&resolved, &|head, full| self.knows_module(head, full, &rust_crates))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let mut deferred = self.unbridged_externs.take();
@@ -196,6 +209,20 @@ impl Interpreter {
         self.unbridged_externs = deferred.map(|m| m.into_iter().map(|(k, e)| (k, RuntimeError { span: None, ..e })).collect());
         checked?;
         self.finish_registration()
+    }
+
+    /// Does the run provide the module `head` that the call `full` starts at: a language crate root, a mounted
+    /// dependency, a Rust crate dependency or one the crate host serves, or a module of the interpreter's own std.
+    fn knows_module(&self, head: &str, full: &str, rust_crates: &[String]) -> bool {
+        matches!(head, "std" | "core" | "alloc" | "crate" | "self" | "super")
+            || self.dep_crates.contains(head)
+            || self.own_crate.as_deref() == Some(head)
+            || self.root_crate.as_deref() == Some(head)
+            || rust_crates.iter().any(|c| c == head)
+            || self.crate_host.as_ref().is_some_and(|h| h.serves_crate(head))
+            || self.is_crate_fn(full)
+            || self.builtins.has_function(full)
+            || self.builtins.has_module(head)
     }
 
     /// Module index for a module path, creating directory/file modules on the way.
