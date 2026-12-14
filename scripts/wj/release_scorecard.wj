@@ -4,9 +4,13 @@
 //   wj run scripts/wj/release_scorecard.wj -- --write      also rewrite docs/RELEASE_SCORECARD.md and docs/generated/release_scorecard.json
 //   wj run scripts/wj/release_scorecard.wj -- --check      the page and JSON on disk match the definition and each other (what CI runs)
 //   wj run scripts/wj/release_scorecard.wj -- --selftest [--scratch DIR]   fixtures prove every criterion can turn RED, GREEN, STALE and MISSING
+//   wj run scripts/wj/release_scorecard.wj -- --beta       the interpreter beta rows only; exit 1 unless every one is GREEN
 //   With WJ_ECOSYSTEM set, add --allow "fs.read=$WJ_ECOSYSTEM/**" to any of these (the sibling checkout is read).
+//   With WJ_TASKS naming a task-tracker checkout, the open interpreter-correctness count is read live from the tracker
+//   (`wj run --interpret tools/tasks/tasks.wj -- list --label interp-correctness --json` in that directory; WJ_BIN picks the wj).
 //
 // Options: --root DIR (repository, default .), --results DIR (default <root>/results), --now EPOCH, --max-age DAYS (8).
+// The interpreter beta section (criterion 10) is defined in docs/design/interpreter-beta-definition.md.
 //
 // The script never builds or times anything. Cheap facts come from repository files; everything that needs a build or a
 // quiet machine is read from `results/*.json` (contract: results/README.md). A results file that is absent shows
@@ -38,6 +42,14 @@ use wj_proc::quote
 const PAGE: string = "docs/RELEASE_SCORECARD.md"
 const JSON_OUT: string = "docs/generated/release_scorecard.json"
 const FIXTURES: string = "tests/fixtures/release_scorecard"
+// Committed measurement files (bench data, conformance results) older than this many days by their last commit show STALE.
+const COMMITTED_MAX_AGE: f64 = 14.0
+// Section number of the interpreter beta rows.
+const BETA: int = 10
+// Interpreter beta rows computed from the checkout alone; --check fails when their status no longer matches the page.
+const STATIC_BETA: [string; 3] = ["ib_parity_divergences", "ib_switches_off", "ib_resume_stages_open"]
+// The tracker label that marks an open interpreter-correctness bug.
+const INTERP_BUG_LABEL: string = "interp-correctness"
 
 @derive(Clone)
 struct Metric {
@@ -61,6 +73,7 @@ struct Ctx {
     max_age: f64,
     eco: string,
     siblings: Vec<string>,
+    tasks: string,
 }
 
 fn crit_title(c: int) -> string {
@@ -73,7 +86,8 @@ fn crit_title(c: int) -> string {
         6 => "Ecosystem",
         7 => "Docs",
         8 => "Public readiness",
-        _ => "Verification freshness",
+        9 => "Verification freshness",
+        _ => "Interpreter beta",
     }
 }
 
@@ -144,6 +158,21 @@ fn specs() -> Vec<Metric> {
     s.push(m("suite_age_days", 9, "Age of the last full-suite result", "days", "max", 7.0, 14.0, "results suite.json"))
     s.push(m("suite_commits_behind", 9, "Commits on the head since the full-suite result", "commits", "max", 20.0, 100.0, "results suite.json"))
     s.push(m("suite_new_failures", 9, "New failures (not in the known list) in the last full-suite result", "tests", "max", 0.0, 0.0, "results suite.json"))
+    // 10 interpreter beta (docs/design/interpreter-beta-definition.md): every GREEN threshold is the owner's written bar or stricter
+    s.push(m("ib_conformance_failing", BETA, "Interpreter conformance and spec programs not passing", "programs", "max", 0.0, 5.0, "file tests/conformance/backend_results.tsv"))
+    s.push(m("ib_correctness_bugs", BETA, "Open interpreter-correctness bugs in the task tracker", "bugs", "max", 0.0, 3.0, "tracker `list --label interp-correctness` in WJ_TASKS"))
+    s.push(m("ib_parity_divergences", BETA, "Interpreted vs compiled divergences on the drift corpus (ledger entries)", "cases", "max", 0.0, 20.0, "file tests/drift_corpus/known_divergences.txt"))
+    s.push(m("ib_test_linux", BETA, "`wj test --interpret` failures on the full suite, Linux", "tests", "max", 0.0, 3.0, "results interp-test-linux.json"))
+    s.push(m("ib_test_macos", BETA, "`wj test --interpret` failures on the full suite, macOS", "tests", "max", 0.0, 3.0, "results interp-test-macos.json"))
+    s.push(m("ib_test_windows", BETA, "`wj test --interpret` failures on the full suite, Windows", "tests", "max", 0.0, 3.0, "results interp-test-windows.json"))
+    s.push(m("ib_node_rows_lost", BETA, "Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU", "rows", "max", 0.0, 2.0, "file bench/interp/compare-node.json + scaling-node.json"))
+    s.push(m("ib_cost_vs_rust", BETA, "Pilot-7 cost per task, Windjammer over Rust", "x", "max", 1.0, 1.5, "results pilot7.json"))
+    s.push(m("ib_switches_off", BETA, "Qualified switches (--for-mut-lower, --jit-inline-step) not on by default", "switches", "max", 0.0, 1.0, "file src/interpreter/runner.rs"))
+    s.push(m("ib_heuristic_surface", BETA, "Interpreter heuristic surface (src/interpreter, same scan as the compiler's)", "sites", "max", 0.0, 50.0, "results interp-heuristics.json"))
+    s.push(m("ib_resume_stages_open", BETA, "Inline-resume stages C0-C3 not merged", "stages", "max", 0.0, 2.0, "file stage markers (see the definition)"))
+    s.push(m("ib_dogfood_ecosystem", BETA, "Ecosystem test suites interpreted: failing tests", "tests", "max", 0.0, 3.0, "results interp-dogfood.json"))
+    s.push(m("ib_dogfood_game", BETA, "Dogfood game test suite interpreted: failing tests", "tests", "max", 0.0, 3.0, "results interp-dogfood.json"))
+    s.push(m("ib_dogfood_tool", BETA, "Dogfood tool (editor) test suite interpreted: failing tests", "tests", "max", 0.0, 3.0, "results interp-dogfood.json"))
     s
 }
 
@@ -590,59 +619,22 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         None => r = unavailable(r, "interp_kernels_slower", "missing", "bench/interp/compare.json absent"),
     }
 
-    // Pair dedup rule: 1x of every compare kernel (startup excluded) comes from compare-node.json;
-    // every scaling pair (10x, 100x, and 1x of kernels absent from compare) comes from scaling-node.json.
     let scal = json_file(c, "bench/interp/scaling-node.json")
+    match (json_file(c, "bench/interp/compare-node.json"), scal) {
+        (Some(d), Some(sd)) => r = set(r, "interp_kernels_slower_than_node", node_pairs_above(d, sd), "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json"),
+        (Some(_), None) => r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/scaling-node.json absent"),
+        (None, _) => r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"),
+    }
     match json_file(c, "bench/interp/compare-node.json") {
         Some(d) => {
-            let mut above = 0.0
-            let mut startup = -1.0
-            let mut in_compare: Vec<string> = Vec::new()
-            for k in members(get(d, "kernels").unwrap_or(object())) {
-                let cpu = get(k.value, "cpu_s").unwrap_or(object())
-                let res = num(get(cpu, "resolved").unwrap_or(from_int(0))).unwrap_or(0.0)
-                let nd = num(get(cpu, "node").unwrap_or(from_int(0))).unwrap_or(0.0)
-                if k.key == "startup" {
-                    if nd > 0.0 && res > 0.0 {
-                        startup = res / nd
-                    }
-                } else {
-                    in_compare.push(k.key)
-                    if nd > 0.0 && res > 0.9 * nd {
-                        above = above + 1.0
-                    }
-                }
-            }
-            match scal {
-                Some(sd) => {
-                    for k in members(get(sd, "kernels").unwrap_or(object())) {
-                        for z in ["1x", "10x", "100x"] {
-                            if z == "1x" && in_compare.contains(k.key) {
-                                continue
-                            }
-                            let tot = get(get(get(k.value, z).unwrap_or(object()), "resolved").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
-                            let ntot = get(get(get(k.value, z).unwrap_or(object()), "node").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
-                            let res = num(tot).unwrap_or(0.0)
-                            let nd = num(ntot).unwrap_or(0.0)
-                            if nd > 0.0 && res > 0.9 * nd {
-                                above = above + 1.0
-                            }
-                        }
-                    }
-                    r = set(r, "interp_kernels_slower_than_node", above, "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json")
-                }
-                None => r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/scaling-node.json absent"),
-            }
+            let startup = node_startup_ratio(d)
             if startup >= 0.0 {
                 r = set(r, "interp_startup_vs_node", startup, "resolved over node CPU on the startup (hello) kernel, bench/interp/compare-node.json")
             } else {
                 r = unavailable(r, "interp_startup_vs_node", "missing", "no startup kernel in bench/interp/compare-node.json")
             }
         }
-        None => {
-            r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)")
-            r = unavailable(r, "interp_startup_vs_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)")
-        }
+        None => r = unavailable(r, "interp_startup_vs_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"),
     }
 
     match scal {
@@ -691,11 +683,61 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     r
 }
 
+// Pair dedup rule: 1x of every compare kernel (startup excluded) comes from compare-node.json;
+// every scaling pair (10x, 100x, and 1x of kernels absent from compare) comes from scaling-node.json.
+// Counts the pairs whose resolved total CPU is above 0.9x Node's.
+fn node_pairs_above(d: Json, sd: Json) -> f64 {
+    let mut above = 0.0
+    let mut in_compare: Vec<string> = Vec::new()
+    for k in members(get(d, "kernels").unwrap_or(object())) {
+        if k.key == "startup" {
+            continue
+        }
+        let cpu = get(k.value, "cpu_s").unwrap_or(object())
+        let res = num(get(cpu, "resolved").unwrap_or(from_int(0))).unwrap_or(0.0)
+        let nd = num(get(cpu, "node").unwrap_or(from_int(0))).unwrap_or(0.0)
+        in_compare.push(k.key)
+        if nd > 0.0 && res > 0.9 * nd {
+            above = above + 1.0
+        }
+    }
+    for k in members(get(sd, "kernels").unwrap_or(object())) {
+        for z in ["1x", "10x", "100x"] {
+            if z == "1x" && in_compare.contains(k.key) {
+                continue
+            }
+            let tot = get(get(get(k.value, z).unwrap_or(object()), "resolved").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
+            let ntot = get(get(get(k.value, z).unwrap_or(object()), "node").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
+            let res = num(tot).unwrap_or(0.0)
+            let nd = num(ntot).unwrap_or(0.0)
+            if nd > 0.0 && res > 0.9 * nd {
+                above = above + 1.0
+            }
+        }
+    }
+    above
+}
+
+// Resolved over node CPU on the startup kernel of compare-node.json; -1 when absent.
+fn node_startup_ratio(d: Json) -> f64 {
+    for k in members(get(d, "kernels").unwrap_or(object())) {
+        if k.key == "startup" {
+            let cpu = get(k.value, "cpu_s").unwrap_or(object())
+            let res = num(get(cpu, "resolved").unwrap_or(from_int(0))).unwrap_or(0.0)
+            let nd = num(get(cpu, "node").unwrap_or(from_int(0))).unwrap_or(0.0)
+            if nd > 0.0 && res > 0.0 {
+                return res / nd
+            }
+        }
+    }
+    -1.0
+}
+
 fn file_age_days(c: Ctx, path: string) -> f64 {
     match sh_in(c.root, "git log -1 --format=%ct -- " + quote(path)) {
         Ok(o) => {
             let t = strings.trim(o.stdout).parse::<int>().unwrap_or(0)
-            if t == 0 { 0.0 } else { ((c.now - t) as f64) / 86400.0 }
+            if t == 0 || t >= c.now { 0.0 } else { ((c.now - t) as f64) / 86400.0 }
         }
         Err(_) => 0.0,
     }
@@ -824,6 +866,195 @@ fn collect_results(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     r
 }
 
+// ---------------------------------------------------------------- interpreter beta (docs/design/interpreter-beta-definition.md)
+
+// A committed measurement file older than COMMITTED_MAX_AGE days (by its last commit) is STALE, not a value.
+fn committed_stale(ms: Vec<Metric>, c: Ctx, id: string, path: string) -> Option<Vec<Metric>> {
+    let age = file_age_days(c, path)
+    if age > COMMITTED_MAX_AGE {
+        return Some(unavailable(ms, id, "stale", "${path} last committed ${fmt(age)} days ago (limit ${fmt(COMMITTED_MAX_AGE)})"))
+    }
+    None
+}
+
+// Interpreter rows of the backend results table that do not pass; the note carries the pass count.
+fn beta_conformance(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let path = "tests/conformance/backend_results.tsv"
+    let text = match read(c.root + "/" + path) {
+        Some(t) => t,
+        None => return unavailable(ms, "ib_conformance_failing", "missing", "missing file ${path}"),
+    }
+    match committed_stale(ms, c, "ib_conformance_failing", path) {
+        Some(r) => return r,
+        None => {},
+    }
+    let mut total = 0
+    let mut pass = 0
+    for line in strings.split_lines(text) {
+        if !is_entry(line) {
+            continue
+        }
+        let cols = strings.split(line, "\t")
+        if cols.len() >= 4 && cols[0] == "interpreter" {
+            total = total + 1
+            if strings.trim(cols[3]) == "pass" {
+                pass = pass + 1
+            }
+        }
+    }
+    if total == 0 {
+        return unavailable(ms, "ib_conformance_failing", "missing", "${path} has no interpreter rows")
+    }
+    set(ms, "ib_conformance_failing", (total - pass) as f64, "${pass} of ${total} pass, ${path}, ${fmt(file_age_days(c, path))} days old")
+}
+
+// Open tracker items labeled INTERP_BUG_LABEL, read through the tracker's own command in the WJ_TASKS checkout.
+fn beta_tracker(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let id = "ib_correctness_bugs"
+    if c.tasks == "" {
+        return unavailable(ms, id, "missing", "WJ_TASKS is not set (the task-tracker checkout to read)")
+    }
+    if !fs.is_file(c.tasks + "/tools/tasks/tasks.wj") {
+        return unavailable(ms, id, "missing", "WJ_TASKS has no tools/tasks/tasks.wj")
+    }
+    let wj = env.get_or("WJ_BIN", "wj")
+    let cmd = quote(wj) + " run --interpret tools/tasks/tasks.wj -- list --label " + INTERP_BUG_LABEL + " --json </dev/null"
+    let out = match sh_in(c.tasks, cmd) {
+        Ok(o) => o,
+        Err(e) => return unavailable(ms, id, "missing", "tracker list failed to start"),
+    }
+    if out.status != 0 {
+        return unavailable(ms, id, "missing", "tracker list exited ${out.status}")
+    }
+    match parse(strings.trim(out.stdout)) {
+        Ok(d) => {
+            let mut n = 0
+            let mut ids = ""
+            for t in items(d) {
+                n = n + 1
+                let tid = as_str(get(t, "id").unwrap_or(from_str(""))).unwrap_or("")
+                ids = if ids == "" { tid } else { ids + " " + tid }
+            }
+            let shown = if ids == "" { "none" } else { ids }
+            set(ms, id, n as f64, "live: tracker `list --label ${INTERP_BUG_LABEL}` (open items: ${shown})")
+        }
+        Err(_) => unavailable(ms, id, "missing", "tracker list did not print a JSON array"),
+    }
+}
+
+// The clap declaration of a switch carries `env = "<ENV>"`; on by default means it also says `default_value = "true"`.
+// A declaration that cannot be found is MISSING (a retired switch needs the definition updated, never a silent pass).
+fn beta_switches(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let id = "ib_switches_off"
+    let path = "src/interpreter/runner.rs"
+    let text = match read(c.root + "/" + path) {
+        Some(t) => t,
+        None => return unavailable(ms, id, "missing", "missing file ${path}"),
+    }
+    let mut off = 0
+    let mut offs = ""
+    for (flag_name, env_name) in [("--for-mut-lower", "WJ_FOR_MUT_LOWER"), ("--jit-inline-step", "WJ_JIT_INLINE_STEP")] {
+        let mut found = false
+        let mut on = false
+        for line in strings.split_lines(text) {
+            if strings.contains(line, "#[arg(") && strings.contains(line, "env = \"" + env_name + "\"") {
+                found = true
+                on = strings.contains(line, "default_value = \"true\"")
+            }
+        }
+        if !found {
+            return unavailable(ms, id, "missing", "no clap declaration with env ${env_name} in ${path}")
+        }
+        if !on {
+            off = off + 1
+            offs = if offs == "" { flag_name } else { offs + ", " + flag_name }
+        }
+    }
+    let shown = if offs == "" { "both on" } else { "off: " + offs }
+    set(ms, id, off as f64, "${path} clap defaults (${shown})")
+}
+
+// Inline-resume stages C0-C3 not merged, each judged by the artifact its stage adds (the definition lists them).
+fn beta_resume(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let mut open = 0
+    let mut names = ""
+    let c0 = fs.is_file(c.root + "/bench/interp/probes/base.tsv") && fs.is_file(c.root + "/bench/interp/probes/stage1-ir.tsv")
+    let c1 = match sh_in(c.root, "git grep -q -w paramcheck -- src/interpreter") {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+    let c2 = fs.is_file(c.root + "/tests/engine_parity/step_inline_place_poison.wj")
+    let c3 = match sh_in(c.root, "git grep -q -w inlplacenone -- src/interpreter tests") {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+    for (name, done) in [("C0", c0), ("C1", c1), ("C2", c2), ("C3", c3)] {
+        if !done {
+            open = open + 1
+            names = if names == "" { name } else { names + ", " + name }
+        }
+    }
+    let shown = if names == "" { "all merged" } else { "not merged: " + names }
+    set(ms, "ib_resume_stages_open", open as f64, "stage artifacts at HEAD (${shown})")
+}
+
+// Node rows: the start-up row plus every kernel x size pair (the pair rule of interp_kernels_slower_than_node).
+fn beta_node(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let id = "ib_node_rows_lost"
+    match (json_file(c, "bench/interp/compare-node.json"), json_file(c, "bench/interp/scaling-node.json")) {
+        (Some(d), Some(sd)) => {
+            for path in ["bench/interp/compare-node.json", "bench/interp/scaling-node.json"] {
+                match committed_stale(ms, c, id, path) {
+                    Some(r) => return r,
+                    None => {},
+                }
+            }
+            let startup = node_startup_ratio(d)
+            if startup < 0.0 {
+                return unavailable(ms, id, "missing", "no startup kernel in bench/interp/compare-node.json")
+            }
+            let lost_start = if startup > 0.9 { 1.0 } else { 0.0 }
+            let pairs = node_pairs_above(d, sd)
+            set(ms, id, pairs + lost_start, "${fmt(pairs)} kernel x size pairs above 0.9x, start-up ${fmt(startup)}x; compare-node.json + scaling-node.json")
+        }
+        _ => unavailable(ms, id, "missing", "bench/interp/compare-node.json or scaling-node.json absent"),
+    }
+}
+
+// One results file per OS from `wj test --interpret` on the full suite: values total, failing.
+fn beta_os_suite(ms: Vec<Metric>, c: Ctx, id: string, name: string) -> Vec<Metric> {
+    let f = load_rfile(c, name, true)
+    if f.state != "ok" {
+        return unavailable(ms, id, f.state, f.note)
+    }
+    match (rv(f, "total"), rv(f, "failing")) {
+        (Some(t), Some(x)) => set(ms, id, x, "${fmt(t - x)} of ${fmt(t)} pass at ${f.commit}; ${f.note}"),
+        _ => unavailable(ms, id, "missing", "results keys total, failing absent in results/${name}"),
+    }
+}
+
+fn collect_beta(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let mut r = ms
+    r = beta_conformance(r, c)
+    r = beta_tracker(r, c)
+    r = file_count(r, c, "ib_parity_divergences", "tests/drift_corpus/known_divergences.txt")
+    r = beta_os_suite(r, c, "ib_test_linux", "interp-test-linux.json")
+    r = beta_os_suite(r, c, "ib_test_macos", "interp-test-macos.json")
+    r = beta_os_suite(r, c, "ib_test_windows", "interp-test-windows.json")
+    r = beta_node(r, c)
+    let p7 = load_rfile(c, "pilot7.json", true)
+    r = ratio(r, "ib_cost_vs_rust", p7, "wj_cost_per_task_usd", "rust_cost_per_task_usd")
+    r = beta_switches(r, c)
+    let hs = load_rfile(c, "interp-heuristics.json", true)
+    r = from_key(r, "ib_heuristic_surface", hs, "sites")
+    r = beta_resume(r, c)
+    let df = load_rfile(c, "interp-dogfood.json", true)
+    r = from_key(r, "ib_dogfood_ecosystem", df, "ecosystem_failing")
+    r = from_key(r, "ib_dogfood_game", df, "game_failing")
+    r = from_key(r, "ib_dogfood_tool", df, "tool_failing")
+    r
+}
+
 fn find_baseline(ms: Vec<Metric>) -> Option<f64> {
     let i = find(ms, "width_owners")
     if i >= 0 && ms[i as usize].state == "ok" {
@@ -838,6 +1069,7 @@ fn collect(c: Ctx) -> Vec<Metric> {
     ms = collect_git(ms, c)
     ms = collect_eco(ms, c)
     ms = collect_results(ms, c)
+    ms = collect_beta(ms, c)
     ms
 }
 
@@ -866,7 +1098,7 @@ fn run_md(ms: Vec<Metric>, c: Ctx, head: string) -> string {
     let mut out = "Head `${head}`, run at epoch ${c.now}, results older than ${fmt(c.max_age)} days count as stale.\n\n"
     out = out + "**${tally(ms, "GREEN")} green, ${tally(ms, "AMBER")} amber, ${tally(ms, "RED")} red, ${tally(ms, "STALE")} stale, ${tally(ms, "MISSING")} missing** of ${total} criteria.\n"
     let mut k = 1
-    while k <= 9 {
+    while k <= BETA {
         out = out + "\n### ${k}. ${crit_title(k as int)}\n\n| Status | Criterion | Now | Rule | Evidence |\n|---|---|---|---|---|\n"
         for x in ms {
             if x.crit == k as int {
@@ -975,7 +1207,7 @@ fn expect(cond: bool, what: string, fails: Vec<string>) -> Vec<string> {
 }
 
 fn fixture_ctx(dir: string, now: int, eco: string) -> Ctx {
-    Ctx { root: dir, results: dir + "/results", now: now, max_age: 8.0, eco: eco, siblings: Vec::new() }
+    Ctx { root: dir, results: dir + "/results", now: now, max_age: 8.0, eco: eco, siblings: Vec::new(), tasks: dir + "/tracker" }
 }
 
 // Copies a fixture to scratch space, makes it a git repository (the RED one gets a trailer commit and a 2 MB file).
@@ -1050,6 +1282,36 @@ fn selftest(base_now: int, scratch: string) -> bool {
         }
     }
     fails = expect(results_backed >= 20, "fewer than 20 results-backed criteria", fails)
+    // interpreter beta: committed measurements age by their last commit; the tracker row needs WJ_TASKS and a working tracker
+    for id in ["ib_conformance_failing", "ib_node_rows_lost"] {
+        let l = late[find(late, id) as usize]
+        fails = expect(status(l) == "STALE", "${id}: a measurement committed 40 days ago gave ${status(l)}", fails)
+    }
+    let mut no_tracker = fixture_ctx(green_dir, t, "")
+    no_tracker.tasks = ""
+    let nt = collect(no_tracker)
+    fails = expect(status(nt[find(nt, "ib_correctness_bugs") as usize]) == "MISSING", "ib_correctness_bugs without WJ_TASKS is not MISSING", fails)
+    let mut bad_tracker = fixture_ctx(green_dir, t, "")
+    bad_tracker.tasks = red_dir + "/tracker-broken"
+    let _ = sh("mkdir -p " + quote(red_dir + "/tracker-broken/tools/tasks") + " && printf 'fn main() {\\n    println(\"not json\")\\n}\\n' > " + quote(red_dir + "/tracker-broken/tools/tasks/tasks.wj"))
+    let bt = collect(bad_tracker)
+    // each resume-stage artifact counts on its own: removing one from the green fixture opens exactly that stage
+    let one_dir = green_dir + "-one"
+    for (stage_name, artifact) in [("C0", "bench/interp/probes/stage1-ir.tsv"), ("C1", "src/interpreter/resume.rs"), ("C2", "tests/engine_parity/step_inline_place_poison.wj"), ("C3", "tests/interp_mutants/mutants.txt")] {
+        let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
+        let _ = sh_in(one_dir, "git rm -q " + quote(artifact) + " && git -c user.name=t -c user.email=t@t commit -q -m drop")
+        let one = collect(fixture_ctx(one_dir, t, ""))
+        let x = one[find(one, "ib_resume_stages_open") as usize]
+        fails = expect(x.state == "ok" && x.value == 1.0 && strings.contains(x.note, stage_name), "ib_resume_stages_open without the ${stage_name} artifact gave ${fmt(x.value)} (${x.note})", fails)
+    }
+    // the start-up row counts on its own: a Node start-up loss alone is one lost row
+    let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
+    let _ = fs.write(one_dir + "/bench/interp/compare-node.json", "{\"kernels\": {\"a\": {\"cpu_s\": {\"resolved\": 0.5, \"node\": 1.0}}, \"startup\": {\"cpu_s\": {\"resolved\": 2.0, \"node\": 1.0}}}}")
+    let st = collect(fixture_ctx(one_dir, t, ""))
+    let sx = st[find(st, "ib_node_rows_lost") as usize]
+    fails = expect(sx.state == "ok" && sx.value == 1.0, "ib_node_rows_lost with only a start-up loss gave ${fmt(sx.value)} (${sx.note})", fails)
+    let _ = sh("rm -rf " + quote(one_dir))
+    fails = expect(status(bt[find(bt, "ib_correctness_bugs") as usize]) == "MISSING", "ib_correctness_bugs with a tracker that prints no JSON array is not MISSING", fails)
     // results-file schema: every fixture file follows the contract; a malformed one is reported
     for dir in [green_dir, red_dir] {
         for f in fs.read_dir(dir + "/results").unwrap_or(Vec::new()) {
@@ -1160,7 +1422,7 @@ fn main() {
     }
     let siblings = discover_siblings(root)
     let eco = resolve_ecosystem(root, env.get_or("WJ_ECOSYSTEM", ""))
-    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings }
+    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", "") }
     let ms = collect(c)
     let head = head_of(c)
     if has(args, "--check") {
@@ -1173,8 +1435,14 @@ fn main() {
                 Ok(d) => {
                     let stored = from_json(d)
                     let run = region(page, BEGIN_RUN, END_RUN)
-                    let want = "\n" + run_md(stored, Ctx { root: root, results: c.results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: c.max_age, eco: "", siblings: Vec::new() }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
+                    let want = "\n" + run_md(stored, Ctx { root: root, results: c.results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: c.max_age, eco: "", siblings: Vec::new(), tasks: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
                     problems = expect(run.is_some() && run.unwrap_or("") == want, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
+                    // rows computed from the checkout alone (no results file, tracker or age) must still have the status the page shows
+                    for id in STATIC_BETA {
+                        let live = ms[find(ms, id) as usize]
+                        let old = stored[find(stored, id) as usize]
+                        problems = expect(status(live) == status(old), "${PAGE} is stale: ${id} is ${status(live)} at this head, the page says ${status(old)} (run --write)", problems)
+                    }
                 }
                 Err(_) => problems.push("${JSON_OUT} is not valid JSON"),
             },
@@ -1185,6 +1453,20 @@ fn main() {
         }
         println("release scorecard check: ${problems.len()} problems")
         if problems.len() > 0 {
+            process.exit(1)
+        }
+        return
+    }
+    if has(args, "--beta") {
+        let mut beta: Vec<Metric> = Vec::new()
+        for x in ms {
+            if x.crit == BETA {
+                beta.push(x)
+            }
+        }
+        print(text_report(beta))
+        println("interpreter beta: ${tally(beta, "GREEN")} of ${beta.len()} green (${tally(beta, "AMBER")} amber, ${tally(beta, "RED")} red, ${tally(beta, "STALE")} stale, ${tally(beta, "MISSING")} missing)")
+        if tally(beta, "GREEN") != beta.len() as int {
             process.exit(1)
         }
         return

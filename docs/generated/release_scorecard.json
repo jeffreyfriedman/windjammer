@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "198b0780ff43",
- "generated_epoch": 1796418160,
+ "commit": "8a293ea6195b",
+ "generated_epoch": 1797222730,
  "max_age_days": 8.0,
- "green": 25,
- "amber": 8,
- "red": 10,
- "stale": 4,
- "missing": 2,
+ "green": 11,
+ "amber": 9,
+ "red": 12,
+ "stale": 24,
+ "missing": 7,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -19,7 +19,7 @@
    "amber": 40.0,
    "source": "file .config/known-test-failures.txt",
    "state": "ok",
-   "value": 59.0,
+   "value": 56.0,
    "status": "RED",
    "note": ".config/known-test-failures.txt"
   },
@@ -102,10 +102,10 @@
    "green": 0.0,
    "amber": 0.0,
    "source": "results explain-counts.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "live 18 vs ratchet 19; results/explain-counts.json, 0.02 days old"
+   "status": "STALE",
+   "note": "results/explain-counts.json is 9.33 days old (limit 8)"
   },
   {
    "id": "heuristic_surface",
@@ -117,7 +117,7 @@
    "amber": 1200.0,
    "source": "file docs/heuristic-allowlist.toml",
    "state": "ok",
-   "value": 749.0,
+   "value": 681.0,
    "status": "AMBER",
    "note": "docs/heuristic-allowlist.toml"
   },
@@ -133,7 +133,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "published 749 vs allow-list 749"
+   "note": "published 681 vs allow-list 681"
   },
   {
    "id": "ownership_conflicts",
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 29.49 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -284,10 +284,10 @@
    "green": 4.5,
    "amber": 8.0,
    "source": "results build-meter.json",
-   "state": "ok",
-   "value": 2.4166666666666665,
-   "status": "GREEN",
-   "note": "n200_rss_mb/n50_rss_mb; results/build-meter.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/build-meter.json is 9.33 days old (limit 8)"
   },
   {
    "id": "build_wall_growth",
@@ -298,10 +298,10 @@
    "green": 4.5,
    "amber": 8.0,
    "source": "results build-meter.json",
-   "state": "ok",
-   "value": 8.0,
-   "status": "AMBER",
-   "note": "n200_wall_s/n50_wall_s; results/build-meter.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/build-meter.json is 9.33 days old (limit 8)"
   },
   {
    "id": "build_rss_n200_mb",
@@ -312,10 +312,10 @@
    "green": 4096.0,
    "amber": 6144.0,
    "source": "results build-meter.json",
-   "state": "ok",
-   "value": 145.0,
-   "status": "GREEN",
-   "note": "results/build-meter.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/build-meter.json is 9.33 days old (limit 8)"
   },
   {
    "id": "build_wall_n200_s",
@@ -326,10 +326,10 @@
    "green": 120.0,
    "amber": 600.0,
    "source": "results build-meter.json",
-   "state": "ok",
-   "value": 20.8,
-   "status": "GREEN",
-   "note": "results/build-meter.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/build-meter.json is 9.33 days old (limit 8)"
   },
   {
    "id": "engine_rss_mb",
@@ -340,10 +340,10 @@
    "green": 4096.0,
    "amber": 6144.0,
    "source": "results engine-transpile.json",
-   "state": "ok",
-   "value": 1399.0,
-   "status": "GREEN",
-   "note": "results/engine-transpile.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/engine-transpile.json is 9.33 days old (limit 8)"
   },
   {
    "id": "engine_wall_s",
@@ -354,10 +354,10 @@
    "green": 300.0,
    "amber": 900.0,
    "source": "results engine-transpile.json",
-   "state": "ok",
-   "value": 171.0,
-   "status": "GREEN",
-   "note": "results/engine-transpile.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/engine-transpile.json is 9.33 days old (limit 8)"
   },
   {
    "id": "agent_cost_ratio",
@@ -368,10 +368,10 @@
    "green": 1.0,
    "amber": 1.5,
    "source": "results pilot7.json",
-   "state": "ok",
-   "value": 1.7232635060639472,
-   "status": "RED",
-   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/pilot7.json is 9.33 days old (limit 8)"
   },
   {
    "id": "agent_pass_rate",
@@ -382,10 +382,10 @@
    "green": 0.9,
    "amber": 0.7,
    "source": "results pilot7.json",
-   "state": "ok",
-   "value": 0.975,
-   "status": "GREEN",
-   "note": "results/pilot7.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/pilot7.json is 9.33 days old (limit 8)"
   },
   {
    "id": "agent_token_ratio",
@@ -424,10 +424,10 @@
    "green": 0.0,
    "amber": 2.0,
    "source": "results pilot7.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "9 of 9 verify; results/pilot7.json, 0.02 days old"
+   "status": "STALE",
+   "note": "results/pilot7.json is 9.33 days old (limit 8)"
   },
   {
    "id": "engine_native_errors",
@@ -438,10 +438,10 @@
    "green": 0.0,
    "amber": 50.0,
    "source": "results targets.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "results/targets.json, 0.02 days old"
+   "status": "STALE",
+   "note": "results/targets.json is 9.33 days old (limit 8)"
   },
   {
    "id": "web_stage",
@@ -452,10 +452,10 @@
    "green": 2.0,
    "amber": 1.0,
    "source": "results targets.json",
-   "state": "missing",
+   "state": "stale",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "results key web_stage absent"
+   "status": "STALE",
+   "note": "results/targets.json is 9.33 days old (limit 8)"
   },
   {
    "id": "playground_parity_failures",
@@ -466,10 +466,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results targets.json",
-   "state": "missing",
+   "state": "stale",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "results key playground_parity_failures absent"
+   "status": "STALE",
+   "note": "results/targets.json is 9.33 days old (limit 8)"
   },
   {
    "id": "eco_packages",
@@ -508,10 +508,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results ecosystem.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "70 of 70 pass; results/ecosystem.json, 0.02 days old"
+   "status": "STALE",
+   "note": "results/ecosystem.json is 9.33 days old (limit 8)"
   },
   {
    "id": "orphan_tests",
@@ -522,10 +522,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "results docs.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "results/docs.json, 0.02 days old"
+   "status": "STALE",
+   "note": "results/docs.json is 9.33 days old (limit 8)"
   },
   {
    "id": "book_pages",
@@ -564,10 +564,10 @@
    "green": 0.0,
    "amber": 5.0,
    "source": "results docs.json",
-   "state": "ok",
+   "state": "stale",
    "value": 0.0,
-   "status": "GREEN",
-   "note": "results/docs.json, 0.02 days old"
+   "status": "STALE",
+   "note": "results/docs.json is 9.33 days old (limit 8)"
   },
   {
    "id": "roadmap_open_gaps",
@@ -592,10 +592,10 @@
    "green": 0.0,
    "amber": 20.0,
    "source": "results fmt.json",
-   "state": "ok",
-   "value": 952.0,
-   "status": "RED",
-   "note": "results/fmt.json, 0.02 days old"
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/fmt.json is 9.33 days old (limit 8)"
   },
   {
    "id": "hygiene_allowlist",
@@ -663,8 +663,8 @@
    "amber": 14.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 0.016446759259259258,
-   "status": "GREEN",
+   "value": 9.328599537037038,
+   "status": "AMBER",
    "note": "full suite at 061924cac843"
   },
   {
@@ -677,8 +677,8 @@
    "amber": 100.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 1.0,
-   "status": "GREEN",
+   "value": 162.0,
+   "status": "RED",
    "note": "061924cac843 .. HEAD"
   },
   {
@@ -693,7 +693,203 @@
    "state": "ok",
    "value": 31.0,
    "status": "RED",
-   "note": "results/suite.json, 0.02 days old"
+   "note": "results/suite.json, 9.33 days old"
+  },
+  {
+   "id": "ib_conformance_failing",
+   "criterion": 10,
+   "title": "Interpreter conformance and spec programs not passing",
+   "unit": "programs",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 5.0,
+   "source": "file tests/conformance/backend_results.tsv",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "tests/conformance/backend_results.tsv last committed 20.11 days ago (limit 14)"
+  },
+  {
+   "id": "ib_correctness_bugs",
+   "criterion": 10,
+   "title": "Open interpreter-correctness bugs in the task tracker",
+   "unit": "bugs",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "tracker `list --label interp-correctness` in WJ_TASKS",
+   "state": "ok",
+   "value": 4.0,
+   "status": "RED",
+   "note": "live: tracker `list --label interp-correctness` (open items: t-d54053 t-1937ed t-ee9138 t-21adba)"
+  },
+  {
+   "id": "ib_parity_divergences",
+   "criterion": 10,
+   "title": "Interpreted vs compiled divergences on the drift corpus (ledger entries)",
+   "unit": "cases",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 20.0,
+   "source": "file tests/drift_corpus/known_divergences.txt",
+   "state": "ok",
+   "value": 86.0,
+   "status": "RED",
+   "note": "tests/drift_corpus/known_divergences.txt"
+  },
+  {
+   "id": "ib_test_linux",
+   "criterion": 10,
+   "title": "`wj test --interpret` failures on the full suite, Linux",
+   "unit": "tests",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "results interp-test-linux.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-test-linux.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_test_macos",
+   "criterion": 10,
+   "title": "`wj test --interpret` failures on the full suite, macOS",
+   "unit": "tests",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "results interp-test-macos.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-test-macos.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_test_windows",
+   "criterion": 10,
+   "title": "`wj test --interpret` failures on the full suite, Windows",
+   "unit": "tests",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "results interp-test-windows.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-test-windows.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_node_rows_lost",
+   "criterion": 10,
+   "title": "Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU",
+   "unit": "rows",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 2.0,
+   "source": "file bench/interp/compare-node.json + scaling-node.json",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "bench/interp/compare-node.json last committed 18.11 days ago (limit 14)"
+  },
+  {
+   "id": "ib_cost_vs_rust",
+   "criterion": 10,
+   "title": "Pilot-7 cost per task, Windjammer over Rust",
+   "unit": "x",
+   "dir": "max",
+   "green": 1.0,
+   "amber": 1.5,
+   "source": "results pilot7.json",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/pilot7.json is 9.33 days old (limit 8)"
+  },
+  {
+   "id": "ib_switches_off",
+   "criterion": 10,
+   "title": "Qualified switches (--for-mut-lower, --jit-inline-step) not on by default",
+   "unit": "switches",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 1.0,
+   "source": "file src/interpreter/runner.rs",
+   "state": "ok",
+   "value": 1.0,
+   "status": "AMBER",
+   "note": "src/interpreter/runner.rs clap defaults (off: --jit-inline-step)"
+  },
+  {
+   "id": "ib_heuristic_surface",
+   "criterion": 10,
+   "title": "Interpreter heuristic surface (src/interpreter, same scan as the compiler's)",
+   "unit": "sites",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 50.0,
+   "source": "results interp-heuristics.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-heuristics.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_resume_stages_open",
+   "criterion": 10,
+   "title": "Inline-resume stages C0-C3 not merged",
+   "unit": "stages",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 2.0,
+   "source": "file stage markers (see the definition)",
+   "state": "ok",
+   "value": 4.0,
+   "status": "RED",
+   "note": "stage artifacts at HEAD (not merged: C0, C1, C2, C3)"
+  },
+  {
+   "id": "ib_dogfood_ecosystem",
+   "criterion": 10,
+   "title": "Ecosystem test suites interpreted: failing tests",
+   "unit": "tests",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "results interp-dogfood.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-dogfood.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_dogfood_game",
+   "criterion": 10,
+   "title": "Dogfood game test suite interpreted: failing tests",
+   "unit": "tests",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "results interp-dogfood.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-dogfood.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_dogfood_tool",
+   "criterion": 10,
+   "title": "Dogfood tool (editor) test suite interpreted: failing tests",
+   "unit": "tests",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "results interp-dogfood.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-dogfood.json (written by the PC verification flow)"
   }
  ]
 }
