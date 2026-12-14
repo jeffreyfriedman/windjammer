@@ -1,5 +1,12 @@
 # Ownership Inference Philosophy - Clarified 2026-03-12
 
+> **Doc/code mismatch (verified 2026-10-10).** The rule below ("`let mut` is never inferred") describes the March 2026
+> design intent. The Rust code generator does infer it: `let_statement_generation.rs` computes `auto_needs_mut` and emits
+> `let mut` for an un-annotated local that is later mutated, and `function_formal_parameter_generation.rs` does the same for
+> parameters. Which behavior is intended is an open decision: [ADR-0002](../adr/0002-local-mutability.md). Until it is
+> accepted, treat explicit `let mut` as always valid and inferred `mut` as current but unspecified behavior.
+
+
 ## TL;DR
 
 **Windjammer automatically infers ownership (`&`, `&mut`, owned) but keeps mutability (`let mut`) explicit.**
@@ -52,7 +59,8 @@ x = 1          // ❌ Compile error (correct!)
 
 ### ✅ Windjammer DOES infer ownership/borrowing:
 
-```windjammer
+<!-- ignore: the second half is the generated Rust, not Windjammer -->
+```windjammer,ignore
 // User writes:
 fn process(loader: Loader) { loader.add("x") }
 let mut ldr = Loader::new()
@@ -167,7 +175,8 @@ All tests now validate that the compiler **correctly infers** `&mut` for mutated
 
 If users **truly** need to force owned parameters (rare!), we could add an explicit keyword:
 
-```windjammer
+<!-- ignore: proposal: the `owned` keyword is ADR-0003 (proposed), not accepted -->
+```windjammer,ignore
 fn process(owned loader: Loader) {  // Explicit owned!
     loader.add("x")
 }

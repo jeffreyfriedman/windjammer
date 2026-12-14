@@ -1,0 +1,135 @@
+# Known-unsupported (program, backend) pairs. A listed pair must FAIL its oracle; if it starts
+# passing the harness fails until the entry is removed (ratchet: this file only shrinks).
+# Every entry needs a reason that names the missing capability.
+
+# ---- Rust target: generated Rust rejected by rustc (see docs/known-issues/) ------------------
+[[unsupported]]
+program = "30_iter_map_filter"
+backend = "rust"
+reason = "rust-int-literal-width-inference: see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "54_shifts_bitops"
+backend = "rust"
+reason = "rust-int-literal-width-inference: see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "62_vec_alias_semantics"
+backend = "rust"
+reason = "rust-int-literal-width-inference: see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "74_vec_algorithms"
+backend = "rust"
+reason = "rust-int-literal-width-inference: see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "93_pcg32_known_answer"
+backend = "rust"
+reason = "rust-int-literal-width-inference: see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "18_option_match"
+backend = "rust"
+reason = "rust-tail-none-cast: see docs/known-issues/rust-tail-none-cast.md"
+
+[[unsupported]]
+program = "68_unwrap_none_panics"
+backend = "rust"
+reason = "rust-tail-none-cast: see docs/known-issues/rust-tail-none-cast.md"
+
+[[unsupported]]
+program = "61_string_split_trim"
+backend = "rust"
+reason = "rust-str-vs-string-in-collect-and-concat: see docs/known-issues/rust-str-vs-string-in-collect-and-concat.md"
+
+[[unsupported]]
+program = "98_bignum_factorial"
+backend = "rust"
+reason = "rust-str-vs-string-in-collect-and-concat: see docs/known-issues/rust-str-vs-string-in-collect-and-concat.md"
+
+[[unsupported]]
+program = "110_std_math"
+backend = "rust"
+reason = "rust-std-runtime-crate-needed-by-rustc: see docs/known-issues/rust-std-runtime-crate-needed-by-rustc.md"
+
+[[unsupported]]
+program = "111_std_strings"
+backend = "rust"
+reason = "rust-std-runtime-crate-needed-by-rustc: see docs/known-issues/rust-std-runtime-crate-needed-by-rustc.md"
+
+[[unsupported]]
+program = "112_std_fs_roundtrip"
+backend = "rust"
+reason = "rust-std-runtime-crate-needed-by-rustc: see docs/known-issues/rust-std-runtime-crate-needed-by-rustc.md"
+
+[[unsupported]]
+program = "113_std_time_monotonic"
+backend = "rust"
+reason = "rust-std-runtime-crate-needed-by-rustc: see docs/known-issues/rust-std-runtime-crate-needed-by-rustc.md"
+
+# `&mut int` parameters: the Rust backend infers the parameter as an owned i64 (E0614 on `*c`).
+[[unsupported]]
+program = "159_deref_assign_ref_params"
+backend = "rust"
+reason = "mut-ref-to-int-parameters: Rust backend emits an owned i64 parameter so `*c = ..` fails with E0614"
+
+[[unsupported]]
+program = "170_mut_ref_value_types"
+backend = "rust"
+reason = "mut-ref-to-int-parameters: Rust backend emits owned i64/f64/bool parameters for `&mut` scalars so `*c = ..` fails with E0614"
+
+[[unsupported]]
+program = "173_type_aliases"
+backend = "rust"
+reason = "rust-int-literal-width-inference: `Alias::new(3, 4)` through a `type` alias types the literals i32 against an i64 signature (E0308); see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "174_closure_mut_capture"
+backend = "rust"
+reason = "rust-int-literal-width-inference: the `for i in 0..4` range is typed i32 while the closure parameter is i64 (E0308); see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "175_len_and_index_as_int"
+backend = "rust"
+reason = "rust-int-literal-width-inference: `vec![5, 6, 7]` passed to a `Vec<int>` parameter is typed Vec<i32> (E0308); see docs/known-issues/rust-int-literal-width-inference.md"
+
+[[unsupported]]
+program = "178_struct_patterns_slices"
+backend = "rust"
+reason = "rust-unsized-slice-binding: `let mid = v[1..4]` is emitted without a borrow, so rustc rejects the unsized `[i32]` local (E0277); also SPEC-EXPR-018 on Rust"
+
+[[unsupported]]
+program = "164_into_bound_param_consumed"
+backend = "rust"
+reason = "rust-into-bound-param-borrowed: see docs/known-issues/rust-into-bound-param-borrowed.md"
+
+
+[[unsupported]]
+program = "180_modules_paths"
+backend = "rust"
+reason = "rust-module-impl-self-type: `impl Sq` inside `mod shapes` emits `fn new(..) -> Sq` where `Sq` is not in scope of the generated nested module (E0425)"
+
+# ---- ADR-0018 expressiveness programs: generic Rust closure-codegen gaps (not specific to the new syntax;
+# the explicit-closure spellings fail the same way) ------------------------------------------------------
+[[unsupported]]
+program = "170_coll_grouping"
+backend = "rust"
+reason = "rust-closure-if-tail: a closure whose body is an if/else expression and whose result type comes from a generic callee (`sum_by`) is emitted with `;` arms (value lost)"
+
+[[unsupported]]
+program = "172_clos_shorthand"
+backend = "rust"
+reason = "rust-closure-field-move: `map(|u| u.name)` over a borrowed list moves a String out of `&User` (no clone inserted by the ownership pass)"
+
+# ---- ADR-0018 round 2: optional chaining ---------------------------------------------------------------
+[[unsupported]]
+program = "177_opt_chain"
+backend = "rust"
+reason = "rust-optional-chain: `?.` needs the IR solver's receiver type (convergence C2 is not in next); the Rust backend rejects it with an explicit error instead of guessing Option vs Result"
+
+# ---- Go target: unsigned index type for find() results --------------------------------------------
+[[unsupported]]
+program = "182_option_index_signed_default"
+backend = "go"
+reason = "go-option-index-unsigned: the Go backend emits `find(..) ?? -1` / `.unwrap_or(-1)` with an unsigned index type (vet: constant -1 overflows uint)"

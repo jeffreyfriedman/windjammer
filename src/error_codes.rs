@@ -3,7 +3,7 @@
 /// This module defines Windjammer error codes (WJ0001, etc.) and provides
 /// detailed explanations for each error.
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// How confident the compiler is in a diagnostic.
 /// Agent-native tooling uses this to decide whether to trust, investigate, or ignore.
@@ -42,15 +42,15 @@ pub struct WjErrorCode {
 
 /// Error code registry
 pub struct ErrorCodeRegistry {
-    /// All Windjammer error codes
-    codes: HashMap<String, WjErrorCode>,
+    /// All Windjammer error codes, ordered by code so every listing and lookup is the same on every run
+    codes: BTreeMap<String, WjErrorCode>,
 }
 
 impl ErrorCodeRegistry {
     /// Create a new error code registry with all Windjammer error codes
     pub fn new() -> Self {
         let mut registry = Self {
-            codes: HashMap::new(),
+            codes: BTreeMap::new(),
         };
         registry.register_all_codes();
         registry
@@ -313,6 +313,304 @@ match value {
             rust_codes: vec!["E0004".to_string()],
             maturity: GuaranteeMaturity::Proven,
         });
+
+        self.register_mutability_codes();
+        self.register_arena_codes();
+        self.register_concurrency_codes();
+    }
+
+    /// ADR-0025: `std::arena` (WJ0160, WJ0161).
+    fn register_arena_codes(&mut self) {
+        // WJ0160: arena value escapes its arena (ADR-0025, `std::arena`, unstable)
+        self.register(WjErrorCode {
+            code: "WJ0160".to_string(),
+            title: "Arena value escapes its arena".to_string(),
+            explanation: "A value allocated in an arena (`Arena::alloc`, `Scratch::str`, `new_string`, `new_list`) is used where it would outlive the arena: returned from the function that declares the arena, stored in a variable, field or collection declared outside the arena's scope, used as the value of the block that declares the arena, or used after the arena's `reset()`.".to_string(),
+            causes: vec![
+                "Returning a scratch string or a handle of a local arena".to_string(),
+                "Pushing an arena value into a collection that outlives the arena".to_string(),
+                "Reading a handle after `reset()`".to_string(),
+            ],
+            solutions: vec![
+                "Copy the value out (`.to_string()`, `.to_vec()`) before the arena goes away".to_string(),
+                "Declare the arena in the caller and pass it in".to_string(),
+                "Allocate again after `reset()`, or use `try_get` for a handle that may be stale".to_string(),
+            ],
+            example: Some(r#"// Wrong:
+fn label() -> string {
+    let s = Scratch::new()
+    return s.str("x")
+}
+
+// Correct:
+fn label() -> string {
+    let s = Scratch::new()
+    return s.str("x").to_string()
+}"#.to_string()),
+            rust_codes: vec!["E0597".to_string(), "E0505".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+
+        // WJ0161: `std::arena` is unstable
+        self.register(WjErrorCode {
+            code: "WJ0161".to_string(),
+            title: "`std::arena` is unstable".to_string(),
+            explanation: "Arenas (ADR-0025) are behind the compiler feature `unstable_arenas`.".to_string(),
+            causes: vec!["`use std::arena` with a compiler built without `unstable_arenas`".to_string()],
+            solutions: vec!["Build the compiler with `cargo build --features unstable_arenas`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::Proven,
+        });
+    }
+
+    /// ADR-0009: untrusted data reaching a command, a file path or SQL text (WJ0173).
+    fn register_taint_codes(&mut self) {
+        self.register(WjErrorCode {
+            code: "WJ0173".to_string(),
+            title: "Untrusted data reaches a command, file path or query".to_string(),
+            explanation: "Data the program did not produce (file contents, standard input, an HTTP request, a database row) flows into a command, the path of a file write or SQL text without passing through a sanitizer (ADR-0009). The environment and the command line belong to the operator and are not sources. `wj check`, `wj build` and `wj run` stop on it.".to_string(),
+            causes: vec![
+                "A value read from a file, standard input or a request is interpolated into the command of `process::run`".to_string(),
+                "Such a value names the file `fs::write` writes, or is concatenated into the SQL text of `query`/`execute`".to_string(),
+            ],
+            solutions: vec![
+                "Pass the program and its arguments separately: `process::run_with_args(program, args)` uses no shell".to_string(),
+                "Use SQL placeholders (`$1`, `?`) and pass the value in `params`; keep one path component with `path::file_name(..)`".to_string(),
+                "Validate in a function documented `/// wj-taint: sanitizer`; a reviewed function may be documented `/// wj-taint: trusted(<reason>)`".to_string(),
+            ],
+            example: Some(r#"// Wrong:
+let name = io::read_line().unwrap_or("")
+process::run("echo ${name}")
+
+// Correct:
+process::run_with_args("echo", [name])"#.to_string()),
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+    }
+
+    /// ADR-0004: structured concurrency (WJ0190) and the removed `thread { }` / `<-` forms (WJ0191).
+    fn register_concurrency_codes(&mut self) {
+        // WJ0190 / WJ0191: ADR-0004 structured concurrency and removed forms
+        self.register(WjErrorCode {
+            code: "WJ0190".to_string(),
+            title: "Task is never waited on".to_string(),
+            explanation: "Every task (`spawn`, `async`, or a call returning `Task<T>`) is waited on: inside a `scope { }`, which waits for it, or through `.wait()` (ADR-0004).".to_string(),
+            causes: vec!["A `spawn` used as a statement outside a `scope { }`".to_string(), "A task bound to a name nothing uses".to_string()],
+            solutions: vec!["Wrap the work in `scope { ... }`".to_string(), "Keep the task and call `.wait()`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0191".to_string(),
+            title: "Removed concurrency syntax".to_string(),
+            explanation: "`thread { }`, `ch <- v` and `<-ch` were removed by ADR-0004: write `spawn { }`, `ch.send(v)` and `ch.recv()`; `wj fix` rewrites them.".to_string(),
+            causes: vec!["Code written before ADR-0004".to_string()],
+            solutions: vec!["Run `wj fix <path>`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::Proven,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0192".to_string(),
+            title: "Task changes a captured variable".to_string(),
+            explanation: "A task works on its own copy of the variables it reads; an assignment to one inside the task is refused (ADR-0004).".to_string(),
+            causes: vec!["`spawn { total += x }` with `total` a local of the enclosing code".to_string()],
+            solutions: vec!["Return the value and read it with `t.wait()`, or send it on a channel".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0193".to_string(),
+            title: "Value cannot move to another thread".to_string(),
+            explanation: "A `spawn` task captures a value bound to its thread (`Rc`, `RefCell`, `Cell`, `Weak`); use `async` or build the value inside the task (ADR-0004).".to_string(),
+            causes: vec!["`spawn { .. }` reading a local made with `Rc::new`".to_string()],
+            solutions: vec!["Start the task with `async`".to_string(), "Build the value inside the task".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0194".to_string(),
+            title: "Name is not re-exported".to_string(),
+            explanation: "A path or import names an item through a module that only gets it from one of its child modules; `pub mod child` re-exports nothing, a module re-exports a name only through an explicit `pub use` (ADR-0040).".to_string(),
+            causes: vec!["`adapters::serve` where `serve` is declared in `adapters::http` and `adapters` has no `pub use http::serve`".to_string()],
+            solutions: vec!["Add `pub use http::serve` to the re-exporting module (`wj fix` does)".to_string(), "Name the item by its declaring module: `adapters::http::serve`".to_string()],
+            example: None,
+            rust_codes: vec!["E0425".to_string(), "E0433".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0209".to_string(),
+            title: "Unsupported on this backend".to_string(),
+            explanation: "A Go or JavaScript build reached a construct the portable backend does not lower (an enumerable method on a set or map, `async`, `scope`, ...); the build stops and names it instead of writing code the target compiler rejects.".to_string(),
+            causes: vec!["`s.max_by_key(|x| x * 2)` on a `HashSet` built with `--target go`".to_string()],
+            solutions: vec!["Collect the set or map into a list first and call the method on the list".to_string(), "Build for the Rust target".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0195".to_string(),
+            title: "Undefined shader function".to_string(),
+            explanation: "A WJSL shader calls a name that is not a WGSL builtin, a value constructor, a struct or a function declared with `fn` in the shader; reported at build time instead of failing later in the WGSL validator.".to_string(),
+            causes: vec!["A misspelled builtin such as `normalise`, or a helper that was never defined".to_string()],
+            solutions: vec!["Correct the spelling (the diagnostic names the closest builtin or user function)".to_string(), "Define the function with `fn` or import the file that defines it".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0196".to_string(),
+            title: "Unexpected character in shader source".to_string(),
+            explanation: "A WJSL shader contains a character the lexer cannot tokenize, most often a line starting with `#` (WJSL has no `#` comments); it used to end the token stream silently and produce an empty WGSL file.".to_string(),
+            causes: vec!["A `#` comment or directive, or a stray symbol".to_string()],
+            solutions: vec!["Write comments with `//`".to_string(), "Remove the stray character, or use `use \"path\"` to include another shader file".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0197".to_string(),
+            title: "WJSL import does not resolve".to_string(),
+            explanation: "A `.wjsl` import `use crate::module::item` names a module file that is not in the entry file's folder, an item the module does not declare, a name that is already declared or imported in the importing file, or uses a form the module system does not support yet (only `crate::` paths into the same folder). The module is the file stem; `crate` is the entry file's folder (docs/design/wjsl-modules.md).".to_string(),
+            causes: vec!["`use crate::brdf::fresnel` where `brdf.wjsl` is missing from the folder or declares no `fresnel`.".to_string()],
+            solutions: vec!["Create the module file next to the entry file, fix the spelling, or import each name once; import two same-named items through their modules (`use crate::a`, then `a::name(..)`).".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0198".to_string(),
+            title: "WJSL item is private to its module".to_string(),
+            explanation: "A `.wjsl` file imports or calls a function, struct or const that its module does not declare `pub`. Items are private unless `pub`, as in Windjammer.".to_string(),
+            causes: vec!["`use crate::brdf::pow5` where `fn pow5` in `brdf.wjsl` has no `pub`.".to_string()],
+            solutions: vec!["Declare the item `pub` in its module; the message names the file and the exact declaration to change.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0199".to_string(),
+            title: "WJSL import cycle".to_string(),
+            explanation: "Two or more `.wjsl` modules import each other, directly or through a chain. WGSL has no recursion and a cycle never buys anything; the message lists the chain.".to_string(),
+            causes: vec!["`a.wjsl` has `use crate::b::g` and `b.wjsl` has `use crate::a::f`.".to_string()],
+            solutions: vec!["Move the shared items into a third module that both import.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0200".to_string(),
+            title: "WJSL module declares something only an entry file may".to_string(),
+            explanation: "A library module (a `.wjsl` file imported by another) declares a binding, a `var<...>` global or an entry point, or `pub` is used on something other than `fn`, `struct` or `const`. Library modules hold only functions, structs and consts so that they can run on the CPU as well; bindings and pipeline layout belong to the entry file.".to_string(),
+            causes: vec!["`brdf.wjsl` declares `@group(0) @binding(0) uniform u: f32;` and another file imports from it.".to_string()],
+            solutions: vec!["Move the binding or entry point to the entry file and pass the resource to the library function as a parameter.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0201".to_string(),
+            title: "WJSL identifier contains a double underscore".to_string(),
+            explanation: "A `.wjsl` identifier contains `__`. The double underscore is reserved for module-qualified emitted names such as `brdf__fresnel_schlick`, which keeps those names collision-free.".to_string(),
+            causes: vec!["`fn bad__name()` in a `.wjsl` file.".to_string()],
+            solutions: vec!["Rename the identifier without a double underscore.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0202".to_string(),
+            title: "Loop changes the collection it iterates".to_string(),
+            explanation: "A `for` loop over a collection changes that collection in its body (`push`, `pop`, `clear`, `remove`, `sort`, an assignment to `v` or `v[i]`, `&mut v`). `wj run` walks a snapshot and does not see the change; a compiled build keeps the collection borrowed for the whole loop and rustc rejects it.".to_string(),
+            causes: vec!["`for n in names { names.push(n) }`".to_string()],
+            solutions: vec!["Collect the changes in a second list (or the indexes to change) and apply them after the loop".to_string(), "Loop over `0..v.len()` and index `v` when the body has to change it".to_string(), "Write `for p in v.clone()` when the loop should see a snapshot".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0203".to_string(),
+            title: "Implementation changes `self` in a method its trait declares `&self`".to_string(),
+            explanation: "A trait method's declared receiver is the contract of every implementation (ADR-0043). The trait declares `&self` and an implementation of the method changes `self` (assigns a field or an element, calls a method that changes a field, lends a field for change) or writes `&mut self` itself. `wj run` would apply the change; a compiled build rejects it, because `self` is behind `&`. The receiver is never widened silently.".to_string(),
+            causes: vec!["The trait declares `fn run(&self, ..)` and `impl Trait for T` changes `self` in `run`".to_string()],
+            solutions: vec!["Declare `&mut self` on the trait's method when an implementation may change its value".to_string(), "Keep the changing state out of `self`: return the new value, or hold it where the caller owns it".to_string()],
+            example: None,
+            rust_codes: vec!["E0594".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0208".to_string(),
+            title: "Loop changes a copy of an element".to_string(),
+            explanation: "A `for` loop over a variable, a field or an element walks copies of the elements (ADR-0049) and the body changes the loop variable; the change would be lost, so the loop is refused.".to_string(),
+            causes: vec!["`for mut p in particles { p.x += p.vx }`".to_string()],
+            solutions: vec!["Write `for p in mut particles` to change the elements in place".to_string(), "Write `for mut p in particles.clone()` when a scratch copy is intended".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0210".to_string(),
+            title: "`for` loop over a value that is not iterable".to_string(),
+            explanation: "A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool, a project struct or enum that implements no iterator, or a standard-library value type such as `Instant`. The compiled build rejects it and the interpreter has nothing to walk. The type is read from a declaration, never guessed from a name; lists, maps, sets, ranges, strings, iterators and values of unknown type are never reported.".to_string(),
+            causes: vec!["`for t in started` where `started` is an `Instant`".to_string(), "`for i in n` where `n` is an `int`".to_string()],
+            solutions: vec!["Loop over a list, a map, a set, a range or an iterator: `for i in 0..n` repeats a body `n` times".to_string(), "To wait on a clock, use a `while` loop that compares `elapsed()`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0211".to_string(),
+            title: "Parameter changed and also moved out".to_string(),
+            explanation: "A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it. Changing a parameter changes the caller's variable (SPEC-OWN-004), so its value cannot also be taken away. Passing it to a function that only reads or only changes it is allowed, and so is an expression computed from it (`n * 2`). `wj fix` adds `let mut s = s` as the first statement: the function then works on a local copy and the caller's variable stays as it was.".to_string(),
+            causes: vec!["`s.push_str(\"!\")` and then `s` as the result, where `s` is a parameter".to_string()],
+            solutions: vec!["Make `let mut s = s` the first statement of the body (`wj fix`) to work on a local copy".to_string(), "Return nothing and let the change reach the caller's variable".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0212".to_string(),
+            title: "Function that changes its parameter used as a value".to_string(),
+            explanation: "A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it. Changing a parameter changes the caller's variable (SPEC-OWN-004), and a call through a value has no variable of the caller to change, so the change would be lost. Call the function directly with the caller's variable, or make it return the new value. A function that changes nothing of its caller's, or works on a copy (`mut p`, `let mut p = p`), is a value like any other, and the items of `iter_mut()` can be changed in a closure.".to_string(),
+            causes: vec!["`let f = add` where `fn add(p: P) { p.n += 1 }`: `f(a)` could not change `a`.".to_string()],
+            solutions: vec!["Call the function directly with the caller's variable".to_string(), "Make the function return the new value".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+    }
+
+    /// ADR-0002: explicit `let mut` (WJ0051).
+    fn register_mutability_codes(&mut self) {
+        // WJ0051: local binding changed without `mut` (ADR-0002)
+        self.register(WjErrorCode {
+            code: "WJ0051".to_string(),
+            title: "Local binding changed but not declared mut".to_string(),
+            explanation: "A local binding (`let`, a `for` loop variable) is immutable unless declared `mut` (ADR-0002). The program assigns to it, assigns to a field or element of it, calls a method that changes it, or passes it to a function that changes it. `wj fix` adds the `mut`.".to_string(),
+            causes: vec![
+                "`let x = ..` followed by `x = ..`, `x += ..` or `x.field = ..`".to_string(),
+                "Calling a method that changes the value (`push`, `insert`, a method that changes `self`)".to_string(),
+            ],
+            solutions: vec![
+                "Declare the binding `let mut x` (`let (mut a, b)`, `for mut x in`)".to_string(),
+                "Run `wj fix <path>` to insert every missing `mut`".to_string(),
+            ],
+            example: Some(r#"// Wrong:
+let items = Vec::new()
+items.push(1)
+
+// Correct:
+let mut items = Vec::new()
+items.push(1)"#.to_string()),
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register_taint_codes();
     }
 
     /// Register an error code
@@ -330,11 +628,28 @@ match value {
         self.codes.values().collect()
     }
 
-    /// Map Rust error code to Windjammer error code
+    /// Every Windjammer code that lists `rust_code` among its related Rust codes, lowest code number first.
+    pub fn rust_code_candidates(&self, rust_code: &str) -> Vec<&WjErrorCode> {
+        let mut found: Vec<&WjErrorCode> =
+            self.codes.values().filter(|wj_code| wj_code.rust_codes.iter().any(|r| r == rust_code)).collect();
+        found.sort_by_key(|wj_code| (Self::code_number(&wj_code.code), wj_code.code.clone()));
+        found
+    }
+
+    /// Map a Rust error code to its primary Windjammer code.
+    ///
+    /// Several Windjammer codes may list the same Rust code (`E0425` is related to WJ0001, WJ0002 and
+    /// WJ0194). The primary one is the candidate with the lowest code number: the general code for the
+    /// Rust error is registered first, and later codes that list it are narrower diagnostics the
+    /// Windjammer checker reports itself. The choice never depends on registration or hash order.
     pub fn map_rust_code(&self, rust_code: &str) -> Option<&WjErrorCode> {
-        self.codes
-            .values()
-            .find(|wj_code| wj_code.rust_codes.contains(&rust_code.to_string()))
+        self.rust_code_candidates(rust_code).into_iter().next()
+    }
+
+    /// The number in a `WJ0194`-style code (`u32::MAX` when it has none, so such a code sorts last).
+    fn code_number(code: &str) -> u32 {
+        let digits: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+        digits.parse().unwrap_or(u32::MAX)
     }
 
     /// Format error explanation for display
@@ -423,7 +738,53 @@ mod tests {
     fn test_map_rust_code() {
         let registry = ErrorCodeRegistry::new();
         let wj_code = registry.map_rust_code("E0425").unwrap();
-        assert!(wj_code.code == "WJ0001" || wj_code.code == "WJ0002");
+        assert_eq!(wj_code.code, "WJ0001");
+        assert_eq!(registry.map_rust_code("E0433").unwrap().code, "WJ0006");
+        assert!(registry.map_rust_code("E9999").is_none());
+    }
+
+    /// A Rust code related to several Windjammer codes maps to the lowest-numbered one, on every run.
+    /// Each `ErrorCodeRegistry::new()` would get its own hash seed under a hash map, so building many
+    /// registries exercises many iteration orders.
+    #[test]
+    fn rust_code_with_several_candidates_maps_to_its_primary_code() {
+        let reference = ErrorCodeRegistry::new();
+        let mut rust_codes: Vec<String> =
+            reference.codes.values().flat_map(|c| c.rust_codes.iter().cloned()).collect();
+        rust_codes.sort();
+        rust_codes.dedup();
+        let mut collisions = Vec::new();
+        for rust in &rust_codes {
+            let mut candidates: Vec<String> = reference
+                .codes
+                .values()
+                .filter(|c| c.rust_codes.contains(rust))
+                .map(|c| c.code.clone())
+                .collect();
+            candidates.sort_by_key(|c| c[2..].parse::<u32>().expect("WJ code number"));
+            let primary = candidates[0].clone();
+            for _ in 0..64 {
+                let registry = ErrorCodeRegistry::new();
+                assert_eq!(registry.map_rust_code(rust).unwrap().code, primary, "{rust}: candidates {candidates:?}");
+                let listed: Vec<String> =
+                    registry.rust_code_candidates(rust).iter().map(|c| c.code.clone()).collect();
+                assert_eq!(listed, candidates, "{rust}");
+            }
+            if candidates.len() > 1 {
+                collisions.push(format!("{rust}->{primary} of {}", candidates.join("/")));
+            }
+        }
+        // The collisions are pinned: a new one must be looked at before it is accepted.
+        assert_eq!(collisions, ["E0425->WJ0001 of WJ0001/WJ0002/WJ0194", "E0433->WJ0006 of WJ0006/WJ0194"]);
+    }
+
+    #[test]
+    fn all_codes_are_listed_in_code_order() {
+        let registry = ErrorCodeRegistry::new();
+        let codes: Vec<&str> = registry.all_codes().iter().map(|c| c.code.as_str()).collect();
+        let mut sorted = codes.clone();
+        sorted.sort();
+        assert_eq!(codes, sorted);
     }
 
     #[test]

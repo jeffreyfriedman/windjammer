@@ -198,11 +198,55 @@ impl ModuleMetadata {
                 let inner = &s[17..s.len() - 1];
                 Self::deserialize_type(inner).map(|t| Type::MutableReference(Box::new(t)))
             }
+            // FunctionPointer { params: [Int], return_type: Some(Bool) }: a fn-typed parameter of a library function
+            // (a closure passed to it takes its parameter types from here).
+            s if s.starts_with("FunctionPointer {") && s.ends_with('}') => {
+                let body = s["FunctionPointer {".len()..s.len() - 1].trim();
+                let (params, ret) = body.strip_prefix("params: [")?.rsplit_once("], return_type: ")?;
+                let params = split_debug_type_list(params)?.iter().map(|p| Self::deserialize_type(p)).collect::<Option<Vec<_>>>()?;
+                let return_type = match ret.trim() {
+                    "None" => None,
+                    r => Some(Box::new(Self::deserialize_type(r.strip_prefix("Some(")?.strip_suffix(')')?)?)),
+                };
+                Some(Type::FunctionPointer { params, return_type })
+            }
             s if s.starts_with("Custom(") => {
                 let rest = s
                     .strip_prefix("Custom(\"")
                     .and_then(|r| r.strip_suffix("\")"));
                 rest.map(|name| Type::Custom(name.to_string()))
+            }
+            // TraitObject("Shape"): `dyn Shape` (a `Box<dyn Shape>` formal). A formal the reader cannot parse drops
+            // the whole signature, so every `Type` variant is read back (`every_type_variant_round_trips`).
+            s if s.starts_with("TraitObject(\"") && s.ends_with("\")") => {
+                Some(Type::TraitObject(s["TraitObject(\"".len()..s.len() - 2].to_string()))
+            }
+            s if s.starts_with("ImplTrait(\"") && s.ends_with("\")") => {
+                Some(Type::ImplTrait(s["ImplTrait(\"".len()..s.len() - 2].to_string()))
+            }
+            // Associated("Self", "Item")
+            s if s.starts_with("Associated(\"") && s.ends_with("\")") => {
+                let (base, name) = s["Associated(\"".len()..s.len() - 2].split_once("\", \"")?;
+                Some(Type::Associated(base.to_string(), name.to_string()))
+            }
+            // RawPointer { mutable: false, pointee: Custom("u8") }
+            s if s.starts_with("RawPointer {") && s.ends_with('}') => {
+                let body = s["RawPointer {".len()..s.len() - 1].trim();
+                let (mutable, pointee) = body.strip_prefix("mutable: ")?.split_once(", pointee: ")?;
+                Some(Type::RawPointer { mutable: mutable.parse().ok()?, pointee: Box::new(Self::deserialize_type(pointee.trim())?) })
+            }
+            // ClosureTrait { kind: "Fn", params: [Int], return_type: Some(Int), dynamic: true }
+            s if s.starts_with("ClosureTrait {") && s.ends_with('}') => {
+                let body = s["ClosureTrait {".len()..s.len() - 1].trim();
+                let (kind, rest) = body.strip_prefix("kind: \"")?.split_once("\", params: [")?;
+                let (rest, dynamic) = rest.rsplit_once(", dynamic: ")?;
+                let (params, ret) = rest.rsplit_once("], return_type: ")?;
+                let params = split_debug_type_list(params)?.iter().map(|p| Self::deserialize_type(p)).collect::<Option<Vec<_>>>()?;
+                let return_type = match ret.trim() {
+                    "None" => None,
+                    r => Some(Box::new(Self::deserialize_type(r.strip_prefix("Some(")?.strip_suffix(')')?)?)),
+                };
+                Some(Type::ClosureTrait { kind: kind.to_string(), params, return_type, dynamic: dynamic.trim().parse().ok()? })
             }
             _ => None,
         }
@@ -216,9 +260,7 @@ fn split_parameterized_debug(inner: &str) -> Option<(String, &str)> {
     let name = rest[..name_end].to_string();
     let after_name = rest[name_end + 1..].trim_start();
     let after_comma = after_name.strip_prefix(',')?.trim_start();
-    let args = after_comma
-        .strip_prefix('[')?
-        .strip_suffix(']')?;
+    let args = after_comma.strip_prefix('[')?.strip_suffix(']')?;
     Some((name, args))
 }
 
@@ -234,10 +276,16 @@ fn split_debug_type_list(s: &str) -> Option<Vec<String>> {
     let chars: Vec<char> = s.chars().collect();
     for (i, ch) in chars.iter().enumerate() {
         match ch {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth -= 1,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
             ',' if depth == 0 => {
-                parts.push(chars[start..i].iter().collect::<String>().trim().to_string());
+                parts.push(
+                    chars[start..i]
+                        .iter()
+                        .collect::<String>()
+                        .trim()
+                        .to_string(),
+                );
                 start = i + 1;
             }
             _ => {}

@@ -162,12 +162,11 @@ pub fn wj_type_name_from_metadata(serialized: &str) -> String {
         "Float" => "float".to_string(),
         "Bool" => "bool".to_string(),
         "String" | "string" | "Custom(\"string\")" => "const char*".to_string(),
-        s if s.starts_with("Custom(\"") && s.ends_with("\")") => {
-            s.strip_prefix("Custom(\"")
-                .and_then(|r| r.strip_suffix("\")"))
-                .unwrap_or(s)
-                .to_string()
-        }
+        s if s.starts_with("Custom(\"") && s.ends_with("\")") => s
+            .strip_prefix("Custom(\"")
+            .and_then(|r| r.strip_suffix("\")"))
+            .unwrap_or(s)
+            .to_string(),
         other => other.to_string(),
     }
 }
@@ -227,8 +226,11 @@ mod tests {
                 parent_type: None,
                 param_ownership: vec!["Owned".to_string(), "Borrowed".to_string()],
                 emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
                 has_self_receiver: false,
                 is_extern: true,
+                forwarding_borrow_params: None,
+                is_trait_method: false,
             },
         );
 
@@ -256,8 +258,11 @@ mod tests {
                 parent_type: Some("Player".to_string()),
                 param_ownership: vec![],
                 emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
                 has_self_receiver: true,
                 is_extern: false,
+                forwarding_borrow_params: None,
+                is_trait_method: false,
             },
         );
 

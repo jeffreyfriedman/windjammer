@@ -1,0 +1,17 @@
+// The counter's `j + 1` after its increment: there `j` may equal the bound, so the check stays (`jit/ovf_elide.rs`,
+// mutant `ovfnxttop`) and fires: the walker's panic, location and locals.
+fn run() -> i64 {
+    let mut j: i64 = 9223372036854775805
+    let e: i64 = 9223372036854775807
+    let mut k: i64 = 0
+    while j < e {
+        j += 1
+        k = j + 1
+    }
+    k
+}
+
+fn main() {
+    println("start")
+    println("${run()}")
+}

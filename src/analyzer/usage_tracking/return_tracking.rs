@@ -18,11 +18,7 @@ impl<'ast> Analyzer<'ast> {
         !self.is_whole_binding_returned(name, statements)
     }
 
-    fn is_whole_binding_returned(
-        &self,
-        name: &str,
-        statements: &[&'ast Statement<'ast>],
-    ) -> bool {
+    fn is_whole_binding_returned(&self, name: &str, statements: &[&'ast Statement<'ast>]) -> bool {
         let len = statements.len();
         for (i, stmt) in statements.iter().enumerate() {
             let is_last = i == len - 1;
@@ -87,9 +83,7 @@ impl<'ast> Analyzer<'ast> {
                 ..
             } => {
                 if let Expression::Identifier { name: fn_name, .. } = &**function {
-                    let is_known_wrapper = matches!(fn_name.as_str(), "Some" | "Ok" | "Err");
-                    let is_enum_constructor = Self::looks_like_enum_variant_constructor(fn_name);
-                    if is_known_wrapper || is_enum_constructor {
+                    if crate::type_classification::is_language_level_payload_call_name(fn_name) {
                         for (_label, arg) in arguments {
                             if self.expression_returns_whole_binding(name, arg) {
                                 return true;
@@ -188,12 +182,11 @@ impl<'ast> Analyzer<'ast> {
                 ..
             } => {
                 if let Expression::Identifier { name: fn_name, .. } = &**function {
-                    let is_known_wrapper = matches!(fn_name.as_str(), "Some" | "Ok" | "Err");
-                    let is_enum_constructor = Self::looks_like_enum_variant_constructor(fn_name);
-
-                    if is_known_wrapper || is_enum_constructor {
+                    if crate::type_classification::is_language_level_payload_call_name(fn_name) {
                         for (_label, arg) in arguments {
-                            if self.expression_uses_identifier(name, arg) {
+                            // Recurse with return semantics: `Some(args[0])` returns an
+                            // element, not the container (cross-crate Vec demotion / wj-migrate).
+                            if self.expression_uses_identifier_for_return(name, arg) {
                                 return true;
                             }
                         }
@@ -202,33 +195,39 @@ impl<'ast> Analyzer<'ast> {
                 false
             }
 
-            // Tuple expression: (a, b, c)
+            // Tuple expression: (a, b, c) — same return-shape recursion as payload wraps
             Expression::Tuple { elements, .. } => {
                 for elem in elements {
-                    if self.expression_uses_identifier(name, elem) {
+                    if self.expression_uses_identifier_for_return(name, elem) {
                         return true;
                     }
                 }
                 false
             }
 
-            // Returning `param.field` moves the field out of an owned parameter (consumes `param`)
-            // when the field type is non-Copy. Copy fields are read through `&param` with implicit copy.
+            // WJ `"…${param}…"` / `format!(…)` — arguments are borrowed for `Display`;
+            // the returned String is newly allocated; the param is not moved/consumed.
+            Expression::MacroInvocation {
+                name: macro_name, ..
+            } if crate::type_classification::is_language_level_owned_string_macro(macro_name) => {
+                false
+            }
+
+            // Returning `param.field` / `self.field` does not consume the binding in
+            // Windjammer — codegen clones non-Copy fields through `&param` / `&self`
+            // (self getters + free helpers like `fetch_note(store) -> store.label`).
+            // Treating field projection as a return-consume forced Owned `store: NoteStore`
+            // and then Owned `dispatch(mut self)` while `handle_method` is `&mut self`
+            // (P3.570 E0507). Same philosophy as Index (container stays borrowable).
             Expression::FieldAccess { object, .. } => {
-                if !self.expression_uses_identifier(name, object) {
+                if self.expression_uses_identifier(name, object) {
                     return false;
                 }
-                if matches!(&**object, Expression::Identifier { name: id, .. } if id == name) {
-                    if name == "self" {
-                        if let Some(chain_type) = self.resolve_self_field_chain_type(expr) {
-                            if self.is_copy_type(&chain_type) {
-                                return false;
-                            }
-                        }
-                    }
-                }
-                self.expression_uses_identifier_for_return(name, object)
+                false
             }
+
+            // `container[i]` returns / moves an element — the container itself stays borrowable.
+            Expression::Index { .. } => false,
 
             // CRITICAL FIX: Binary expressions (comparisons, arithmetic) return the RESULT, not the parameter
             // Example: `id == "test"` returns bool, NOT id
@@ -258,6 +257,16 @@ impl<'ast> Analyzer<'ast> {
                 } => {
                     if self.expression_uses_identifier(param_name, value) {
                         if self.is_returned(var_name, body) {
+                            if matches!(
+                                value,
+                                Expression::Identifier { name, .. } if name == param_name
+                            ) {
+                                return true;
+                            }
+                            // `"${param.trim()}"` → return derived text; param stays borrowable.
+                            if self.expression_is_readonly_text_derivation(param_name, value) {
+                                continue;
+                            }
                             return true;
                         }
                     }
@@ -294,5 +303,68 @@ impl<'ast> Analyzer<'ast> {
             }
         }
         false
+    }
+
+    /// `let s = "${param.trim()}"; return s` — param is read, not moved into the return.
+    fn expression_is_readonly_text_derivation(&self, param_name: &str, expr: &Expression) -> bool {
+        if !self.expression_uses_identifier(param_name, expr) {
+            return false;
+        }
+        if matches!(
+            expr,
+            Expression::Identifier { name, .. } if name == param_name
+        ) {
+            return false;
+        }
+        !self.expression_has_consuming_use_of_param(param_name, expr)
+    }
+
+    fn expression_has_consuming_use_of_param(&self, param_name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Identifier { name, .. } if name == param_name => true,
+            Expression::MethodCall { object, .. } => {
+                if matches!(
+                    &**object,
+                    Expression::Identifier { name, .. } if name == param_name
+                ) {
+                    false
+                } else {
+                    self.expression_has_consuming_use_of_param(param_name, object)
+                }
+            }
+            Expression::Call {
+                arguments,
+                function,
+                ..
+            } => {
+                self.expression_has_consuming_use_of_param(param_name, function)
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| self.expression_has_consuming_use_of_param(param_name, arg))
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expression_has_consuming_use_of_param(param_name, left)
+                    || self.expression_has_consuming_use_of_param(param_name, right)
+            }
+            Expression::Unary { operand, .. } => {
+                self.expression_has_consuming_use_of_param(param_name, operand)
+            }
+            Expression::Block { statements, .. } => {
+                self.function_uses_identifier(param_name, statements)
+                    && statements.iter().any(|s| match s {
+                        Statement::Expression { expr, .. } => {
+                            self.expression_has_consuming_use_of_param(param_name, expr)
+                        }
+                        _ => false,
+                    })
+            }
+            Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => elements
+                .iter()
+                .any(|el| self.expression_has_consuming_use_of_param(param_name, el)),
+            Expression::StructLiteral { fields, .. } => fields
+                .iter()
+                .any(|(_, v)| self.expression_has_consuming_use_of_param(param_name, v)),
+            _ => false,
+        }
     }
 }

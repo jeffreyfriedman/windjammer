@@ -1,5 +1,10 @@
 impl IntInference {
     fn solve_constraints(&mut self) {
+        if crate::debug_env::enabled("WJ_DEBUG_INT_CONSTRAINTS") {
+            for c in &self.constraints {
+                eprintln!("[int-constraint] {:?}", c);
+            }
+        }
         let mut changed = true;
         let mut iterations = 0;
         const MAX_ITERATIONS: usize = 100;
@@ -34,7 +39,7 @@ impl IntInference {
                                         .unwrap_or("?");
                                     self.errors.push(format!(
                                         "{}:{}:{}: Type conflict: must be {:?} ({}) but was {:?}",
-                                        file_path, expr_id.line, expr_id.col, int_ty, reason, other
+                                        file_path, expr_id.line, crate::source_map::display_column(expr_id.col), int_ty, reason, other
                                     ));
                                 }
                                 // else: Safe cast - silently allow it
@@ -65,8 +70,7 @@ impl IntInference {
                                 } else if b == IntType::I32 && a != IntType::I32 {
                                     a // Prefer non-default
                                 } else if is_safe_implicit_cast(a, b) || is_safe_implicit_cast(b, a) {
-                                    // Safe cast - keep current
-                                    continue;
+                                    promote_types(a, b)
                                 } else {
                                     // Real conflict
                                     let file_path = self
@@ -76,7 +80,7 @@ impl IntInference {
                                         .unwrap_or("?");
                                     self.errors.push(format!(
                                         "{}:{}:{}: Type mismatch {}: {:?} vs {:?} ({})",
-                                        file_path, id1.line, id1.col, reason, a, b, reason
+                                        file_path, id1.line, crate::source_map::display_column(id1.col), reason, a, b, reason
                                     ));
                                     continue;
                                 };
@@ -107,6 +111,13 @@ impl IntInference {
                         }
                     }
                 }
+            }
+        }
+        if crate::debug_env::enabled("WJ_DEBUG_INT_CONSTRAINTS") {
+            let mut v: Vec<_> = self.inferred_types.iter().collect();
+            v.sort_by_key(|(k, _)| (k.line, k.col));
+            for (k, t) in v {
+                eprintln!("[int-solved] {}:{} -> {:?}", k.line, k.col, t);
             }
         }
     }

@@ -20,6 +20,8 @@ impl<'ast> Analyzer<'ast> {
         current_func_name: &str,
         func: &FunctionDecl<'ast>,
     ) -> Result<OwnershipMode, String> {
+        // 0d. Used inside a closure given to `spawn`: moved into the thread.
+        if !self.is_copy_type(param_type) && super::spawn_capture::param_captured_by_spawned_closure(param_name, body) { return Ok(OwnershipMode::Owned); }
         // 0a. Generic type parameters and impl Trait always stay Owned.
         // Adding & would change trait bounds: `impl Foo` -> `&impl Foo` breaks dispatch.
         // Generic types like T, G, S should always be passed by value.
@@ -111,6 +113,9 @@ impl<'ast> Analyzer<'ast> {
 
         // 1. Returned parameters must stay owned — even when mutated in the body
         // (e.g. `fn sort(items: Vec<T>) -> Vec<T> { items.sort(); items }`).
+        // Returning `param.field` alone is not a consume (P3.570 / self getters) —
+        // `expression_uses_identifier_for_return` no longer treats field projection
+        // as returning the param.
         if self.is_returned(param_name, body)
             && !(Self::is_windjammer_text_param_type(param_type) && func.parent_type.is_some())
         {
@@ -119,6 +124,15 @@ impl<'ast> Analyzer<'ast> {
 
         // 2. Check if parameter is mutated (uses registry for method call detection)
         if self.is_mutated(param_name, body, registry, Some(param_type)) {
+            if self.param_is_moved_through_rebinding(param_name, param_type, body, registry) {
+                return Ok(OwnershipMode::Owned);
+            }
+            // `Vox::new(self.scene)` then `self.grid = 1` is a partial
+            // move of a non-Copy field plus a remaining-field write. Keep Owned
+            // so the ctor can take the field; MutBorrowed would force `.clone()`.
+            if self.param_projects_non_copy_field_into_call_arg(param_name, param_type, body) {
+                return Ok(OwnershipMode::Owned);
+            }
             return Ok(OwnershipMode::MutBorrowed);
         }
 
@@ -133,14 +147,23 @@ impl<'ast> Analyzer<'ast> {
 
         // 2.3. WINDJAMMER FIX: Check if parameter is used in if/else expression
         // When a parameter appears in an if/else that's assigned or returned,
-        // it needs to be owned to match the other branch's ownership
-        if self.is_used_in_if_else_expression(param_name, body) {
+        // it needs to be owned to match the other branch's ownership.
+        // Windjammer text is `&str`-safe in conditions / Display / `.trim()` —
+        // forcing Owned here blocked Phase-2 demotion (`parse_body` / demoted_str).
+        if self.is_used_in_if_else_expression(param_name, body)
+            && !Self::is_windjammer_text_param_type(param_type)
+        {
             return Ok(OwnershipMode::Owned);
         }
 
         // 2.4. `if callee(param) { use(param) } else { use(param) }` needs an owned binding:
         // the condition may borrow, but both branches move/consume the value.
-        if self.is_used_in_if_with_condition_and_branches(param_name, body) {
+        // Windjammer text: condition + branch reuse is `&str`-safe (PartialEq, Display,
+        // `.trim()` / `strings.len`) — do not force Owned (blocks Phase-2 demotion for
+        // `parse_body` / demoted_str gates).
+        if self.is_used_in_if_with_condition_and_branches(param_name, body)
+            && !Self::is_windjammer_text_param_type(param_type)
+        {
             return Ok(OwnershipMode::Owned);
         }
 
@@ -152,13 +175,27 @@ impl<'ast> Analyzer<'ast> {
         // Smart inference is OFF for explicit type annotations.
         // (Future: Could add #[optimize] annotation for user-requested optimization)
 
-        // THE WINDJAMMER WAY: Removed aggressive string optimization
-        // When a user writes `text: string`, they mean `String` (owned), period.
-        // Do NOT auto-convert to `&str` just because it's "only passed to read-only functions".
-        // That breaks API contracts and causes confusing type errors.
-        //
-        // Smart inference is OFF for explicit type annotations.
-        // (Future: Could add #[optimize] annotation for user-requested optimization)
+        // 2.5 Field/index move: `let x = param.field` moves the field out — keep Owned
+        // (`MemoryEngine::get` → `let bytes = key.bytes`, not `&Key`).
+        // text field lets (`let name = tree.nodes[i].name`) are cloned from `&T`,
+        // and Copy field lets (`let kind = tree.nodes[i].kind`) copy from `&T` — neither
+        // pins the parent Owned.
+        if self.param_field_is_moved_out(param_name, param_type, body) {
+            return Ok(OwnershipMode::Owned);
+        }
+
+        // 2.5b Non-Copy field projected into a call/method arg is a partial move of the
+        // binding (`return_f64(buf.scores)`). Keep Owned so codegen can move fields
+        // without demoting to `&Buf` + `.clone()`.
+        // P3.570: `lookup_note(store.notes, id)` into a Borrowed map formal is a reborrow
+        // of the field, not a consume of `store`.
+        if self.param_projects_non_copy_field_into_call_arg(param_name, param_type, body)
+            && !self.param_field_projections_only_into_borrowed_formals(
+                param_name, param_type, body, registry,
+            )
+        {
+            return Ok(OwnershipMode::Owned);
+        }
 
         // 3. Check if parameter is stored in a struct or collection
         if self.is_stored_requiring_owned(param_name, param_type, body, registry) {
@@ -179,11 +216,19 @@ impl<'ast> Analyzer<'ast> {
 
         // 6. For-loop iteration: if the loop dereferences elements (`*i`), the collection is
         // borrowed (`for i in &items`); otherwise consuming iteration uses owned param.
+        // P3.528: Vec/Array of Copy elements — `for v in applied { v == x }` is a shared
+        // scan (`for v in &applied`), not a consume of the Vec.
+        // P3.570: HashMap/BTreeMap/`Map` scans (`lookup_note`) match impl `&self.notes`
+        // for-in — borrow the map; codegen clones values on return.
         if self.is_iterated_over(param_name, body) {
             if self.for_loop_over_param_dereferences_element(param_name, body) {
                 return Ok(OwnershipMode::Borrowed);
             }
-            if !self.is_copy_type(param_type) {
+            if self.collection_of_copy_elements(param_type)
+                || Self::is_map_collection_param_type(param_type)
+            {
+                // fall through — prefer Borrowed for Copy-element / map scans
+            } else if !self.is_copy_type(param_type) {
                 return Ok(OwnershipMode::Owned);
             }
         }
@@ -192,7 +237,8 @@ impl<'ast> Analyzer<'ast> {
         // When `a.as_float()` is called and `as_float` takes owned `self`, `a` is consumed
         // and must be owned. Without this check, `a` defaults to Borrowed (&a), producing
         // E0507 errors because you can't move out of a shared reference.
-        if self.calls_consuming_method(param_name, body, registry) {
+        let receiver_type = Self::param_receiver_type_name(param_type);
+        if self.calls_consuming_method(param_name, body, registry, receiver_type) {
             return Ok(OwnershipMode::Owned);
         }
 
@@ -210,11 +256,28 @@ impl<'ast> Analyzer<'ast> {
                 current_func_name,
                 func,
             ) {
-                // Passthrough to a borrowed callee: wrapper keeps Borrowed so signatures
-                // chain (`fn wrapper(items: &Vec<T>) { process(items) }`).
-                // Extern FFI callees still surface Borrowed for `string` wrappers via
-                // infer_passthrough_ownership's extern rule.
-                return Ok(mode);
+                // Module `string` + Owned passthrough: WJ stdlib often declares
+                // `strings::len(s: string)` Owned while Rust is AsRef. Returning Owned
+                // here wiped Phase-2 `str_ref` demotion (demoted_str / parse_body).
+                // Defer to the text-specific block below.
+                let defer_string_owned = Self::is_windjammer_text_param_type(param_type)
+                    && func.parent_type.is_none()
+                    && matches!(mode, OwnershipMode::Owned);
+                // Custom free-fn peers (`tick_node` ↔ `tick_decorator`) inherit
+                // Owned from each other with no local consume. Earlier steps already
+                // returned Owned for real stores/field-moves/consuming methods. Prefer
+                // Borrowed so mutual read-only walks converge; multipass restore still
+                // re-Owns wrappers that forward into true Owned Vec/extern/Custom stores.
+                let defer_custom_owned_cycle = matches!(mode, OwnershipMode::Owned)
+                    && matches!(param_type, Type::Custom(_))
+                    && !Self::is_windjammer_text_param_type(param_type);
+                if !defer_string_owned && !defer_custom_owned_cycle {
+                    // Passthrough to a borrowed callee: wrapper keeps Borrowed so signatures
+                    // chain (`fn wrapper(items: &Vec<T>) { process(items) }`).
+                    // Extern FFI callees still surface Borrowed for `string` wrappers via
+                    // infer_passthrough_ownership's extern rule.
+                    return Ok(mode);
+                }
             }
             // Plain `string` may passthrough to extern on a later convergence pass — do not
             // pin Owned here or FFI wrappers never reach Borrowed (module_qualified autoborrow).
@@ -226,7 +289,9 @@ impl<'ast> Analyzer<'ast> {
         // 6c. TryOp-wrapped non-readonly method calls (e.g. `loader.load()?`) may need
         // &mut self — do not infer Borrowed for the receiver. Scoped to `?` only so
         // unknown methods on typed params still default to borrowed (multi-pass refines).
-        if self.has_potentially_mutating_method_call_in_tryop(param_name, body) {
+        if self
+            .has_potentially_mutating_method_call_in_tryop(param_name, body, registry, param_type)
+        {
             return Ok(OwnershipMode::MutBorrowed);
         }
 
@@ -266,7 +331,18 @@ impl<'ast> Analyzer<'ast> {
             func,
         ) {
             match pass_through_mode {
-                OwnershipMode::Borrowed => return Ok(OwnershipMode::Borrowed),
+                OwnershipMode::Borrowed => {
+                    // Copy map keys stay owned on the wrapper; HashMap::get borrows at the
+                    // inner call site (`get(&label)`), not on `get_label(label)` callers.
+                    // (P3.635 — must beat early Borrowed return before the
+                    // is_only_hashmap_lookup_key_param check below.)
+                    if self.is_copy_type(param_type)
+                        && self.is_only_hashmap_lookup_key_param(param_name, body, func)
+                    {
+                        return Ok(OwnershipMode::Owned);
+                    }
+                    return Ok(OwnershipMode::Borrowed);
+                }
                 OwnershipMode::MutBorrowed => {
                     // Copy types passthrough to &mut callees need &mut at the wrapper too.
                     // `mut param` used only as an argument to a &mut callee keeps an owned
@@ -283,7 +359,16 @@ impl<'ast> Analyzer<'ast> {
                     }
                     return Ok(OwnershipMode::MutBorrowed);
                 }
-                OwnershipMode::Owned => return Ok(OwnershipMode::Owned),
+                OwnershipMode::Owned => {
+                    // same Custom mutual-recursion defer as step 6d.
+                    if matches!(param_type, Type::Custom(_))
+                        && !Self::is_windjammer_text_param_type(param_type)
+                    {
+                        // fall through to default Borrowed
+                    } else {
+                        return Ok(OwnershipMode::Owned);
+                    }
+                }
             }
         }
 
@@ -319,11 +404,13 @@ impl<'ast> Analyzer<'ast> {
         // and the compiler infers `&Vec<f32>` when data is only read.
         // Call sites naturally pass `&self.data` which matches `&Vec<f32>`.
         //
-        // Dogfooding evidence: 6+ E0308 errors in game-host-editor
+        // Dogfooding evidence: 6+ E0308 errors in a game engine project
         // from read-only params generating owned types while call sites pass &T.
         //
-        // Module-level `string`: owned when passed to calls or used in comparisons;
-        // Phase-2 `&str` for read-only receiver usage (`text.len()`) and struct-literal storage.
+        // Module-level `string`: Phase-2 `&str` for read-only usage including
+        // equality (`pattern == path`) so loop reuse can borrow (wj-glob filter).
+        // Concat (`+`) is arithmetic and stays Owned via step 2.x / concat paths.
+        // Consuming call/store paths above keep Owned.
         if Self::is_windjammer_text_param_type(param_type) && func.parent_type.is_none() {
             // Function/method calls only — macro args (format!/println!) are Display reads, not moves.
             if self.is_passed_by_value_as_function_call_arg(param_name, body) {
@@ -341,11 +428,29 @@ impl<'ast> Analyzer<'ast> {
                 // (codegen may lower to &str). Owned is for consuming callees resolved above.
                 return Ok(OwnershipMode::Borrowed);
             }
-            if self.is_used_in_binary_op(param_name, body)
-                && !self.is_used_in_arithmetic_op(param_name, body)
+            // Unused **pub** `string` formals keep Owned (API/FFI contract) — same
+            // policy as unused Vec / multipass siblings.
+            // Unused **private** helpers (`start(line, key)` that never reads `line`)
+            // demote to Borrowed so callers can reuse `line` without `.clone()`.
+            if !body
+                .iter()
+                .any(|stmt| self.statement_uses_identifier(param_name, stmt))
             {
+                if func.is_pub {
+                    return Ok(OwnershipMode::Owned);
+                }
+                return Ok(OwnershipMode::Borrowed);
+            }
+            // Pub free APIs: interpolation-only `string` formals stay Owned
+            // (`join(base, relative)` + `Ok("${base}/${relative}")` must not
+            // inherit `strings::join` `&str` demotion). Display reads are not
+            // a reason to peel the WJ `string` contract.
+            if func.is_pub && self.param_used_only_in_string_interpolation(param_name, body) {
                 return Ok(OwnershipMode::Owned);
             }
+            // Comparisons (`==`, `!=`, ordering) are PartialEq/Ord reads — do NOT force
+            // Owned. Forcing Owned here wiped str_ref_optimizable (retain drops Owned)
+            // and broke loop reuse of demoted `&str` formals.
             // param_needs_string_ref == false → can use &str → Borrowed
             // param_needs_string_ref == true → needs &String (e.g. Vec::contains) → still Borrowed
             // (consuming patterns like push/insert are caught by is_stored above)
@@ -354,10 +459,9 @@ impl<'ast> Analyzer<'ast> {
         }
         // Copy aggregates used only via readonly field chains (e.g. `handle.id`,
         // `through.value`) stay Owned. Formal generation keeps pass-by-value for
-        // Copy aggregates (DB-060); demoting to Borrowed here made cross-module
-        // call sites emit `&handle` into owned `BatchHandle` formals (db-types).
-        if self.is_copy_type(param_type)
-            && self.is_field_access_only_param_usage(param_name, body)
+        // Copy aggregates (regression-060); demoting to Borrowed here made cross-module
+        // call sites emit `&handle` into owned `BatchHandle` formals (types-crate).
+        if self.is_copy_type(param_type) && self.is_field_access_only_param_usage(param_name, body)
         {
             return Ok(OwnershipMode::Owned);
         }
@@ -386,7 +490,16 @@ impl<'ast> Analyzer<'ast> {
         // binding; demoting to `&AppDeps` breaks call sites that still pass owned.
         if !self.is_copy_type(param_type)
             && matches!(param_type, Type::Custom(_))
-            && self.param_projected_field_consumed_in_arithmetic(param_name, body)
+            && self.param_projected_field_consumed_in_arithmetic(param_name, param_type, body)
+        {
+            return Ok(OwnershipMode::Owned);
+        }
+        // Composition facades (`deps.writer.append` on a user Custom port) stay Owned
+        // so callers can forward the bag by value. Data wrappers whose fields are
+        // stdlib collections (`csr.out_offsets.len()`) still Borrowed.
+        if !self.is_copy_type(param_type)
+            && matches!(param_type, Type::Custom(_))
+            && self.param_is_owned_custom_port_facade(param_name, body, registry, func)
         {
             return Ok(OwnershipMode::Owned);
         }
@@ -395,17 +508,67 @@ impl<'ast> Analyzer<'ast> {
         // to Borrowed solely because the body is `Err("not implemented")` — that made
         // call sites emit `&vec![...]` (E0308). Broader unused non-text stays Borrowed
         // so readonly field/format uses still demote (`object: &SceneObject`).
-        if matches!(param_type, Type::Vec(_))
-            || matches!(param_type, Type::Parameterized(name, _) if name == "Vec")
-        {
+        //
+        // P3.609: discard-only stubs (`let _ = data`) are the same contract — demoting
+        // to `&Vec<u8>` forced `add(..., &vec![…])` at call sites (engine component_storage).
+        if crate::type_classification::type_is_vec_container(param_type) {
             if !body
                 .iter()
                 .any(|stmt| self.statement_uses_identifier(param_name, stmt))
+                || self.param_only_used_in_discarding_lets(param_name, body)
             {
                 return Ok(OwnershipMode::Owned);
             }
         }
         Ok(OwnershipMode::Borrowed)
+    }
+
+    /// True when every use of `param_name` is a discarding `let _ = …` binding
+    /// (`let _ = data` / `let _ = (data,)`). Not a real read — keep Vec Owned.
+    fn param_only_used_in_discarding_lets(
+        &self,
+        param_name: &str,
+        body: &[&'ast Statement<'ast>],
+    ) -> bool {
+        use crate::parser::{Expression, Pattern, Statement};
+        let mut saw = false;
+        for stmt in body {
+            match stmt {
+                Statement::Let {
+                    pattern: Pattern::Wildcard,
+                    value,
+                    ..
+                } => {
+                    if !self.expression_uses_identifier(param_name, value) {
+                        continue;
+                    }
+                    let discard_ok = match value {
+                        Expression::Identifier { name, .. } => name == param_name,
+                        Expression::Tuple { elements, .. } => {
+                            elements.iter().all(|el| {
+                                matches!(
+                                    el,
+                                    Expression::Identifier { name, .. } if name == param_name
+                                ) || !self.expression_uses_identifier(param_name, el)
+                            }) && elements.iter().any(|el| {
+                                matches!(
+                                    el,
+                                    Expression::Identifier { name, .. } if name == param_name
+                                )
+                            })
+                        }
+                        _ => false,
+                    };
+                    if !discard_ok {
+                        return false;
+                    }
+                    saw = true;
+                }
+                _ if self.statement_uses_identifier(param_name, stmt) => return false,
+                _ => {}
+            }
+        }
+        saw
     }
 
     /// True when `param_name` appears as a bare identifier argument in a **function** call
@@ -604,24 +767,132 @@ impl<'ast> Analyzer<'ast> {
     fn is_map_or_set_collection_param_type(param_type: &Type) -> bool {
         match param_type {
             Type::Parameterized(name, _) => {
-                let base = name
-                    .split('<')
-                    .next()
-                    .unwrap_or(name.as_str())
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or(name.as_str());
-                matches!(
-                    base,
-                    "HashMap"
-                        | "BTreeMap"
-                        | "IndexMap"
-                        | "Map"
-                        | "HashSet"
-                        | "BTreeSet"
-                        | "Set"
-                )
+                crate::type_classification::is_map_or_set_type_name(name)
             }
+            _ => false,
+        }
+    }
+
+    /// Pub `join(base, relative)` + `Ok("${base}/${relative}")`: `base` is only a
+    /// format!/interpolation Display read. That must not demote the WJ `string` formal.
+    fn param_used_only_in_string_interpolation(
+        &self,
+        param_name: &str,
+        body: &[&Statement],
+    ) -> bool {
+        let used = body
+            .iter()
+            .any(|stmt| self.statement_uses_identifier(param_name, stmt));
+        used && !body
+            .iter()
+            .any(|stmt| self.statement_uses_ident_outside_format(param_name, stmt))
+    }
+
+    fn statement_uses_ident_outside_format(&self, name: &str, stmt: &Statement) -> bool {
+        match stmt {
+            Statement::Expression { expr, .. } | Statement::Let { value: expr, .. } => {
+                self.expr_uses_ident_outside_format(name, expr)
+            }
+            Statement::Assignment { target, value, .. } => {
+                self.expr_uses_ident_outside_format(name, target)
+                    || self.expr_uses_ident_outside_format(name, value)
+            }
+            Statement::Return {
+                value: Some(expr), ..
+            } => self.expr_uses_ident_outside_format(name, expr),
+            Statement::If {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
+                self.expr_uses_ident_outside_format(name, condition)
+                    || then_block
+                        .iter()
+                        .any(|s| self.statement_uses_ident_outside_format(name, s))
+                    || else_block.as_ref().is_some_and(|b| {
+                        b.iter()
+                            .any(|s| self.statement_uses_ident_outside_format(name, s))
+                    })
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                self.expr_uses_ident_outside_format(name, condition)
+                    || body
+                        .iter()
+                        .any(|s| self.statement_uses_ident_outside_format(name, s))
+            }
+            Statement::For { iterable, body, .. } => {
+                self.expr_uses_ident_outside_format(name, iterable)
+                    || body
+                        .iter()
+                        .any(|s| self.statement_uses_ident_outside_format(name, s))
+            }
+            Statement::Match { value, arms, .. } => {
+                self.expr_uses_ident_outside_format(name, value)
+                    || arms
+                        .iter()
+                        .any(|arm| self.expr_uses_ident_outside_format(name, arm.body))
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_uses_ident_outside_format(&self, name: &str, expr: &Expression) -> bool {
+        match expr {
+            Expression::Identifier { name: id, .. } => id == name,
+            Expression::MacroInvocation {
+                name: macro_name, ..
+            } if matches!(
+                macro_name.as_str(),
+                "format" | "println" | "print" | "eprintln" | "eprint"
+            ) =>
+            {
+                false
+            }
+            Expression::MacroInvocation { args, .. } => args
+                .iter()
+                .any(|arg| self.expr_uses_ident_outside_format(name, arg)),
+            Expression::Binary { left, right, .. } => {
+                self.expr_uses_ident_outside_format(name, left)
+                    || self.expr_uses_ident_outside_format(name, right)
+            }
+            Expression::Unary { operand, .. } => self.expr_uses_ident_outside_format(name, operand),
+            Expression::Call { arguments, .. } => arguments
+                .iter()
+                .any(|(_, arg)| self.expr_uses_ident_outside_format(name, arg)),
+            Expression::MethodCall {
+                object, arguments, ..
+            } => {
+                self.expr_uses_ident_outside_format(name, object)
+                    || arguments
+                        .iter()
+                        .any(|(_, arg)| self.expr_uses_ident_outside_format(name, arg))
+            }
+            Expression::FieldAccess { object, .. } => {
+                self.expr_uses_ident_outside_format(name, object)
+            }
+            Expression::Index { object, index, .. } => {
+                self.expr_uses_ident_outside_format(name, object)
+                    || self.expr_uses_ident_outside_format(name, index)
+            }
+            Expression::StructLiteral { fields, .. } => fields
+                .iter()
+                .any(|(_, v)| self.expr_uses_ident_outside_format(name, v)),
+            Expression::Tuple { elements, .. } | Expression::Array { elements, .. } => elements
+                .iter()
+                .any(|el| self.expr_uses_ident_outside_format(name, el)),
+            Expression::Cast { expr, .. }
+            | Expression::TryOp { expr, .. }
+            | Expression::Await { expr, .. } => self.expr_uses_ident_outside_format(name, expr),
+            Expression::Block { statements, .. } => statements
+                .iter()
+                .any(|s| self.statement_uses_ident_outside_format(name, s)),
+            Expression::MapLiteral { pairs, .. } => pairs.iter().any(|(k, v)| {
+                self.expr_uses_ident_outside_format(name, k)
+                    || self.expr_uses_ident_outside_format(name, v)
+            }),
             _ => false,
         }
     }
@@ -630,26 +901,24 @@ impl<'ast> Analyzer<'ast> {
         match param_type {
             Type::Vec(_) => true,
             Type::Parameterized(name, _) => {
-                let base = name
-                    .split('<')
-                    .next()
-                    .unwrap_or(name.as_str())
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or(name.as_str());
-                matches!(
-                    base,
-                    "HashMap"
-                        | "BTreeMap"
-                        | "IndexMap"
-                        | "Map"
-                        | "HashSet"
-                        | "BTreeSet"
-                        | "Set"
-                        | "Vec"
-                        | "VecDeque"
-                        | "LinkedList"
-                )
+                crate::type_classification::is_stdlib_collection_type_name(name)
+            }
+            _ => false,
+        }
+    }
+
+    /// HashMap / BTreeMap / WJ `Map` — for-in scans borrow like impl `&self.notes`.
+    fn is_map_collection_param_type(param_type: &Type) -> bool {
+        match param_type {
+            Type::Parameterized(name, _) => {
+                let base = name.split('<').next().unwrap_or(name);
+                let base = base.rsplit("::").next().unwrap_or(base);
+                matches!(base, "HashMap" | "BTreeMap" | "Map")
+            }
+            Type::Custom(name) => {
+                let base = name.split('<').next().unwrap_or(name);
+                let base = base.rsplit("::").next().unwrap_or(base);
+                matches!(base, "HashMap" | "BTreeMap" | "Map")
             }
             _ => false,
         }
@@ -727,9 +996,9 @@ impl<'ast> Analyzer<'ast> {
                     _ => self.expr_param_only_borrowed(param_name, value, false),
                 };
                 value_ok
-                    && arms.iter().all(|arm| {
-                        self.expr_param_only_borrowed(param_name, arm.body, false)
-                    })
+                    && arms
+                        .iter()
+                        .all(|arm| self.expr_param_only_borrowed(param_name, arm.body, false))
             }
             _ => true,
         }
@@ -826,7 +1095,7 @@ impl<'ast> Analyzer<'ast> {
     /// before passthrough ownership is applied. Prevents short names like `contains` / `len`
     /// from unrelated impls forcing Owned on `str` / `string` parameters (E0382).
     pub(super) fn passthrough_types_compatible(&self, sig_ty: &Type, decl_ty: &Type) -> bool {
-        if self.types_equal(sig_ty, decl_ty) {
+        if self.types_equal(sig_ty, decl_ty) || Self::generic_instance_of(sig_ty, decl_ty) {
             return true;
         }
         // Windjammer `string` formals passthrough to extern `String` / owned string callees.
@@ -845,6 +1114,33 @@ impl<'ast> Analyzer<'ast> {
         let decl_str = matches!(decl_ty, Type::String);
         let sig_str = matches!(sig_ty, Type::String);
         decl_str && sig_str
+    }
+
+    /// `h = step(h)`: the value moves through the parameter (an owned `mut` binding), it is not written through a
+    /// borrow the caller would observe. Copy parameters keep their existing handling.
+    fn param_is_moved_through_rebinding(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        body: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+    ) -> bool {
+        !self.is_copy_type(param_type)
+            && self.is_rebound(param_name, body)
+            && !self.is_mutated_in_place(param_name, body, registry, Some(param_type))
+    }
+
+    /// `decl` is an instance of the generic formal `sig`: `Handle<int>` for `Handle<T>`
+    /// (a callee's type parameter matches any argument; the constructor and arity must agree).
+    fn generic_instance_of(sig: &Type, decl: &Type) -> bool {
+        match (sig, decl) {
+            (x, _) if Self::is_generic_type_param(x) => true,
+            (Type::Parameterized(a, xs), Type::Parameterized(b, ys)) => {
+                a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| Self::generic_instance_of(x, y))
+            }
+            (Type::Vec(x), Type::Vec(y)) | (Type::Option(x), Type::Option(y)) => Self::generic_instance_of(x, y),
+            (x, y) => x == y,
+        }
     }
 
     pub(crate) fn types_equal(&self, a: &Type, b: &Type) -> bool {
@@ -884,6 +1180,344 @@ impl<'ast> Analyzer<'ast> {
                         .iter()
                         .zip(args_b.iter())
                         .all(|(a, b)| self.types_equal(a, b))
+            }
+            _ => false,
+        }
+    }
+
+    /// True when every use of `param_name` is `param.field.method(...)` on a nested
+    /// user Custom type with shared (`&self`) receiver — AppDeps-style port bags.
+    fn param_is_owned_custom_port_facade(
+        &self,
+        param_name: &str,
+        body: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+        func: &FunctionDecl<'ast>,
+    ) -> bool {
+        let mut saw_port_method = false;
+        for stmt in body {
+            if !self.stmt_owned_custom_port_facade_ok(
+                param_name,
+                stmt,
+                registry,
+                func,
+                &mut saw_port_method,
+            ) {
+                return false;
+            }
+        }
+        saw_port_method
+    }
+
+    fn stmt_owned_custom_port_facade_ok(
+        &self,
+        param_name: &str,
+        stmt: &Statement<'ast>,
+        registry: &SignatureRegistry,
+        func: &FunctionDecl<'ast>,
+        saw_port_method: &mut bool,
+    ) -> bool {
+        match stmt {
+            Statement::Expression { expr, .. }
+            | Statement::Return {
+                value: Some(expr), ..
+            } => self.expr_owned_custom_port_facade_ok(
+                param_name,
+                expr,
+                registry,
+                func,
+                saw_port_method,
+            ),
+            Statement::Let {
+                value, else_block, ..
+            } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    value,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && else_block.as_ref().is_none_or(|b| {
+                    b.iter().all(|s| {
+                        self.stmt_owned_custom_port_facade_ok(
+                            param_name,
+                            s,
+                            registry,
+                            func,
+                            saw_port_method,
+                        )
+                    })
+                })
+            }
+            Statement::Assignment { target, value, .. } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    target,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    value,
+                    registry,
+                    func,
+                    saw_port_method,
+                )
+            }
+            Statement::If {
+                condition,
+                then_block,
+                else_block,
+                ..
+            } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    condition,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && then_block.iter().all(|s| {
+                    self.stmt_owned_custom_port_facade_ok(
+                        param_name,
+                        s,
+                        registry,
+                        func,
+                        saw_port_method,
+                    )
+                }) && else_block.as_ref().is_none_or(|b| {
+                    b.iter().all(|s| {
+                        self.stmt_owned_custom_port_facade_ok(
+                            param_name,
+                            s,
+                            registry,
+                            func,
+                            saw_port_method,
+                        )
+                    })
+                })
+            }
+            Statement::While {
+                condition, body, ..
+            } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    condition,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && body.iter().all(|s| {
+                    self.stmt_owned_custom_port_facade_ok(
+                        param_name,
+                        s,
+                        registry,
+                        func,
+                        saw_port_method,
+                    )
+                })
+            }
+            Statement::For { iterable, body, .. } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    iterable,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && body.iter().all(|s| {
+                    self.stmt_owned_custom_port_facade_ok(
+                        param_name,
+                        s,
+                        registry,
+                        func,
+                        saw_port_method,
+                    )
+                })
+            }
+            Statement::Match { value, arms, .. } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    value,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && arms.iter().all(|arm| {
+                    self.expr_owned_custom_port_facade_ok(
+                        param_name,
+                        arm.body,
+                        registry,
+                        func,
+                        saw_port_method,
+                    )
+                })
+            }
+            _ => true,
+        }
+    }
+
+    fn expr_owned_custom_port_facade_ok(
+        &self,
+        param_name: &str,
+        expr: &Expression<'ast>,
+        registry: &SignatureRegistry,
+        func: &FunctionDecl<'ast>,
+        saw_port_method: &mut bool,
+    ) -> bool {
+        match expr {
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                ..
+            } => {
+                if Self::expr_is_param_field_chain(object, param_name) {
+                    if !self.nested_field_is_shared_self_user_port(object, method, registry, func) {
+                        return false;
+                    }
+                    *saw_port_method = true;
+                    arguments.iter().all(|(_, arg)| {
+                        self.expr_owned_custom_port_facade_ok(
+                            param_name,
+                            arg,
+                            registry,
+                            func,
+                            saw_port_method,
+                        )
+                    })
+                } else {
+                    self.expr_owned_custom_port_facade_ok(
+                        param_name,
+                        object,
+                        registry,
+                        func,
+                        saw_port_method,
+                    ) && arguments.iter().all(|(_, arg)| {
+                        self.expr_owned_custom_port_facade_ok(
+                            param_name,
+                            arg,
+                            registry,
+                            func,
+                            saw_port_method,
+                        )
+                    })
+                }
+            }
+            Expression::Identifier { name, .. } if name == param_name => false,
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
+                if Self::expr_rooted_at_param(object, param_name) {
+                    false
+                } else {
+                    self.expr_owned_custom_port_facade_ok(
+                        param_name,
+                        object,
+                        registry,
+                        func,
+                        saw_port_method,
+                    )
+                }
+            }
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    function,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && arguments.iter().all(|(_, arg)| {
+                    self.expr_owned_custom_port_facade_ok(
+                        param_name,
+                        arg,
+                        registry,
+                        func,
+                        saw_port_method,
+                    )
+                })
+            }
+            Expression::Binary { left, right, .. } => {
+                self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    left,
+                    registry,
+                    func,
+                    saw_port_method,
+                ) && self.expr_owned_custom_port_facade_ok(
+                    param_name,
+                    right,
+                    registry,
+                    func,
+                    saw_port_method,
+                )
+            }
+            Expression::Unary { operand, .. } => self.expr_owned_custom_port_facade_ok(
+                param_name,
+                operand,
+                registry,
+                func,
+                saw_port_method,
+            ),
+            Expression::Block { statements, .. } => statements.iter().all(|s| {
+                self.stmt_owned_custom_port_facade_ok(
+                    param_name,
+                    s,
+                    registry,
+                    func,
+                    saw_port_method,
+                )
+            }),
+            _ => true,
+        }
+    }
+
+    fn nested_field_is_shared_self_user_port(
+        &self,
+        object: &Expression<'ast>,
+        method: &str,
+        registry: &SignatureRegistry,
+        func: &FunctionDecl<'ast>,
+    ) -> bool {
+        let Some(recv) = self.infer_receiver_type_base(object, func) else {
+            return false;
+        };
+        if crate::type_classification::is_stdlib_collection_or_wrapper(&Type::Custom(recv.clone()))
+        {
+            return false;
+        }
+        let qname = format!("{}::{}", recv, method);
+        if let Some(sig) = registry
+            .get_signature(&qname)
+            .or_else(|| registry.lookup_method(&qname))
+            .or_else(|| registry.get_signature(method))
+        {
+            if sig.has_self_receiver {
+                return !matches!(
+                    sig.param_ownership.first(),
+                    Some(OwnershipMode::MutBorrowed)
+                );
+            }
+        }
+        !super::stdlib_method_traits::method_mutates_receiver_qualified(
+            method,
+            Some(recv.as_str()),
+            registry,
+        )
+    }
+
+    fn expr_is_param_field_chain(expr: &Expression<'ast>, param_name: &str) -> bool {
+        match expr {
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
+                Self::expr_rooted_at_param(object, param_name)
+            }
+            _ => false,
+        }
+    }
+
+    fn expr_rooted_at_param(expr: &Expression<'ast>, param_name: &str) -> bool {
+        match expr {
+            Expression::Identifier { name, .. } => name == param_name,
+            Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => {
+                Self::expr_rooted_at_param(object, param_name)
             }
             _ => false,
         }

@@ -1,0 +1,21 @@
+#[inline]
+fn is_perfect(n: i64) -> bool {
+    let mut s = 0_i64;
+    for d in 1_i64..n {
+        if n % d == 0_i64 {
+            s += d;
+        }
+    }
+    s == n
+}
+
+fn main() {
+    let mut found: Vec<String> = vec![];
+    for n in 2_i64..500_i64 {
+        if is_perfect(n as i64) {
+            found.push(n.to_string());
+        }
+    }
+    println!("perfect: {}", found.join(" "));
+}
+

@@ -24,13 +24,13 @@ fn compile_with_external_sigs(source: &str, external_sigs: &SignatureRegistry) -
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize_with_locations();
     let parser = Box::leak(Box::new(Parser::new(tokens)));
-    let program = parser.parse().unwrap();
+    let program = Box::leak(Box::new(parser.parse().unwrap()));
     let mut analyzer = Analyzer::new();
     let (analyzed_fns, registry, _) = analyzer
-        .analyze_program_with_global_signatures(&program, external_sigs)
+        .analyze_program_with_global_signatures(program, external_sigs)
         .unwrap();
     let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
-    codegen.generate_program(&program, &analyzed_fns)
+    codegen.generate_program(program, &analyzed_fns)
 }
 
 #[test]
@@ -49,6 +49,7 @@ fn test_passthrough_to_owned_callee_keeps_param_owned() {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },
@@ -116,6 +117,7 @@ fn test_string_passthrough_to_borrowed_callee_stays_borrowed() {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
         forwarding_borrow_params: None,
         },

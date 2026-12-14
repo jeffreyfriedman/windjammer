@@ -49,7 +49,7 @@ struct GameState {
 
 impl GameState {
     pub fn set_flag(self, flag_id: string, value: bool) {
-        for (id, val) in self.flags {
+        for (id, val) in mut self.flags {
             if *id == flag_id {
                 *val = value
                 return
@@ -60,7 +60,7 @@ impl GameState {
 
 pub fn main() {
     let mut state = GameState { flags: Vec::new() }
-    state.set_flag("test".to_string(), true)
+    state.set_flag("test", true)
 }
 "#;
 
@@ -100,7 +100,7 @@ impl GameState {
 
 pub fn main() {
     let state = GameState { flags: Vec::new() }
-    let result = state.has_flag("test".to_string())
+    let result = state.has_flag("test")
 }
 "#;
 

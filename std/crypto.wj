@@ -25,7 +25,7 @@ fn base64_decode_bytes(data: string) -> Result<Vec<u8>, string> {
     Err("Base64 decoding requires base64 crate (auto-added)")
 }
 
-// Password Hashing (bcrypt)
+// Password Hashing (argon2id preferred; bcrypt verified for migration)
 
 fn hash_password(password: string) -> Result<string, string> {
     // Implementation wraps: bcrypt::hash(password, DEFAULT_COST)
@@ -37,9 +37,21 @@ fn hash_password_with_cost(password: string, cost: int) -> Result<string, string
     Err("Password hashing requires bcrypt crate (auto-added)")
 }
 
+/// Verify against a stored hash: bcrypt (`$2b$...`) or Argon2 PHC (`$argon2id$...`).
 fn verify_password(password: string, hash: string) -> Result<bool, string> {
-    // Implementation wraps: bcrypt::verify(password, hash)
+    // Implementation wraps: bcrypt::verify / argon2 PHC verification
     Err("Password verification requires bcrypt crate (auto-added)")
+}
+
+/// Argon2id with OWASP defaults (19 MiB, 2 iterations, 1 lane) and a random salt; returns a PHC string.
+fn hash_password_argon2id(password: string) -> Result<string, string> {
+    Err("Password hashing requires argon2 crate (auto-added)")
+}
+
+/// True for `$argon2id$...` hashes. After a successful `verify_password` on a hash where this is
+/// false, call `hash_password_argon2id` and store the result to migrate on login.
+fn password_hash_is_argon2id(hash: string) -> bool {
+    false
 }
 
 // SHA-256 Hashing
@@ -59,6 +71,11 @@ fn sha256_hex(data: string) -> string {
     ""
 }
 
+fn sha1_bytes(data: Vec<u8>) -> Vec<u8> {
+    // Implementation wraps: sha1::Sha1::digest(&data).to_vec()
+    vec![]
+}
+
 // SHA-512 Hashing
 
 fn sha512(data: string) -> string {
@@ -71,9 +88,33 @@ fn sha512_bytes(data: Vec<u8>) -> Vec<u8> {
     vec![]
 }
 
-// HMAC (coming in future version)
-// fn hmac_sha256(key: string, data: string) -> string
-// fn verify_hmac_sha256(key: string, data: string, expected: string) -> bool
+// HMAC-SHA-256 (RFC 2104; RFC 4231 test vectors). Pure computation: no capability needed.
+
+/// HMAC-SHA-256 of `data` under `key`, as lowercase hex. Any key length is accepted.
+fn hmac_sha256(key: string, data: string) -> string {
+    // Implementation wraps: hmac::Hmac::<Sha256>::new_from_slice(key) + finalize + hex::encode
+    ""
+}
+
+/// HMAC-SHA-256 over raw bytes; returns the 32-byte tag.
+fn hmac_sha256_bytes(key: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
+    // Implementation wraps: hmac::Hmac::<Sha256> over &[u8]
+    vec![]
+}
+
+/// True when `expected_hex` (hex, any case) is the HMAC-SHA-256 of `data` under `key`.
+/// The comparison is constant-time; malformed or wrong-length hex is `false`.
+fn verify_hmac_sha256(key: string, data: string, expected_hex: string) -> bool {
+    // Implementation wraps: hmac::Mac::verify_slice (constant-time)
+    false
+}
+
+/// Constant-time string equality: time depends on the lengths only, never on where the strings
+/// first differ. Use it to compare tokens, signatures and other secrets.
+fn constant_time_eq(a: string, b: string) -> bool {
+    // Implementation wraps: subtle::ConstantTimeEq
+    false
+}
 
 // Random Bytes (for cryptographic use)
 // fn random_bytes(len: int) -> Vec<u8>

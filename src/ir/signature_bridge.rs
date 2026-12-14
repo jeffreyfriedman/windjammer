@@ -1,11 +1,17 @@
 //! Bridge analyzer signatures to IR `SafetyType` values.
 
 use crate::analyzer::{FunctionSignature, OwnershipMode};
+use crate::ir::formal_predicates::{
+    formal_is_plain_windjammer_string, is_windjammer_text_type, param_is_rust_str_ref,
+    param_is_rust_string_ref,
+};
 use crate::ir::node::parser_type_to_base_type;
-use crate::ir::safety_type::{BaseType, EffectSet, OwnedType, Region, SafetyType, TaintStatus, ConstEval};
+use crate::ir::safety_type::{
+    BaseType, ConstEval, EffectSet, OwnedType, Region, SafetyType, TaintStatus,
+};
 use crate::parser::Type;
 
-pub fn bare_wj_formal_type<'a>(sig: &'a FunctionSignature, param_idx: usize) -> Option<&'a Type> {
+pub fn bare_wj_formal_type(sig: &FunctionSignature, param_idx: usize) -> Option<&Type> {
     sig.formal_param_type(param_idx).map(|t| match t {
         Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
         other => other,
@@ -44,17 +50,14 @@ pub fn safety_type_from_parser_type(ty: &Type, fallback_mode: Option<OwnershipMo
 }
 
 fn is_bare_vec_type(ty: &Type) -> bool {
-    matches!(ty, Type::Vec(_)) || matches!(ty, Type::Parameterized(name, _) if name == "Vec")
+    crate::type_classification::type_is_vec_container(ty)
 }
 
 fn is_bare_map_type(ty: &Type) -> bool {
     match ty {
         Type::Parameterized(name, _) => {
-            let base = name.split('<').next().unwrap_or(name.as_str());
-            matches!(
-                base,
-                "HashMap" | "BTreeMap" | "IndexMap" | "Map" | "HashSet" | "BTreeSet" | "Set"
-            )
+            crate::type_classification::is_map_type_name(name)
+                || crate::type_classification::is_set_type_name(name)
         }
         _ => false,
     }
@@ -62,8 +65,8 @@ fn is_bare_map_type(ty: &Type) -> bool {
 
 fn is_wj_owned_non_text_bare_formal(ty: &Type) -> bool {
     !is_plain_windjammer_string_type(ty)
-        && !crate::codegen::rust::string_utilities::param_is_rust_str_ref(ty)
-        && !crate::codegen::rust::types::is_windjammer_text_type(ty)
+        && !param_is_rust_str_ref(ty)
+        && !is_windjammer_text_type(ty)
         && !matches!(ty, Type::Reference(_) | Type::MutableReference(_))
         && !crate::codegen::rust::type_analysis::is_copy_type(ty)
 }
@@ -76,27 +79,35 @@ fn is_wj_owned_non_text_bare_formal(ty: &Type) -> bool {
 /// When the registry marks a plain `string` param as `Owned`, that contract wins over a
 /// stale `Reference(str)` wrap left from body-inferred borrow analysis.
 pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usize) -> SafetyType {
+    // Bare Copy / usize formals usually expect Owned at call sites (`quantity: i32`),
+    // even when analyzer left Borrowed — emitted Rust is pass-by-value.
+    // Exception: MutBorrowed Copy scalars still emit `&mut T` (`increment(x: int)` →
+    // `x: &mut i64`). Forcing Owned here makes call sites Deref+MutBorrow → `&mut *x`.
+    if let Some(formal) = sig
+        .formal_param_type(param_idx)
+        .or_else(|| sig.param_types.get(param_idx))
+    {
+        if !matches!(formal, Type::Reference(_) | Type::MutableReference(_))
+            && (crate::type_classification::is_copy_pass_by_value_formal(formal)
+                || crate::codegen::rust::type_casting::type_is_usize(formal))
+            && !matches!(
+                sig.param_ownership.get(param_idx),
+                Some(OwnershipMode::MutBorrowed)
+            )
+        {
+            return safety_type_from_parser_type(formal, Some(OwnershipMode::Owned));
+        }
+    }
     if matches!(
         sig.param_ownership.get(param_idx),
         Some(OwnershipMode::MutBorrowed)
     ) {
-        // Analyzer MutBorrowed covers both true `&mut T` and owned `mut T` bindings
-        // (field mutation on bare Custom). Prefer codegen emission / owned contract.
-        let emits_owned_mut_binding = crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-            sig, param_idx,
-        ) || (sig
-            .emitted_rust_ref_params
-            .as_ref()
-            .and_then(|flags| flags.get(param_idx))
-            .copied()
-            == Some(false)
-            && !sig
-                .param_types
-                .get(param_idx)
-                .is_some_and(|t| matches!(t, Type::MutableReference(_)))
-            && !sig
-                .formal_param_type(param_idx)
-                .is_some_and(|t| matches!(t, Type::MutableReference(_))));
+        // Analyzer MutBorrowed is `&mut T` at call sites (`apply_rotation` /
+        // `fill_grid`). Owned `mut T` bindings (AppDeps) sync ownership to Owned
+        // after bare emission — they do not stay MutBorrowed. Only a confirmed
+        // owned-emission contract may treat this slot as owned-mut.
+        let emits_owned_mut_binding =
+            crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx);
         if !emits_owned_mut_binding {
             if let Some(formal) = sig.formal_param_type(param_idx) {
                 return safety_type_from_parser_type(
@@ -127,9 +138,9 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
     // body-converged wrapping of a bare owned formal (`MemoryEngine::put` pattern).
     if let Some(formal) = bare_wj_formal_type(sig, param_idx) {
         if is_wj_owned_non_text_bare_formal(formal) && !is_bare_vec_type(formal) {
-            let formal_is_explicit_ref = sig.formal_param_type(param_idx).is_some_and(|t| {
-                matches!(t, Type::Reference(_) | Type::MutableReference(_))
-            });
+            let formal_is_explicit_ref = sig
+                .formal_param_type(param_idx)
+                .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)));
             if !formal_is_explicit_ref {
                 let emits_ref = sig
                     .emitted_rust_ref_params
@@ -150,7 +161,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                         OwnershipMode::Borrowed | OwnershipMode::MutBorrowed
                     ) {
                         // Codegen recorded owned emission (`other: Lsn`) — beats stale
-                        // body-converged Borrowed even for bool-returning helpers (DB-060).
+                        // body-converged Borrowed even for bool-returning helpers (regression-060).
                         if sig
                             .emitted_rust_ref_params
                             .as_ref()
@@ -165,12 +176,16 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                         }
                         // Fall through to converged borrow handling below.
                     } else {
-                        let readonly_compare_helper = sig.return_type.as_ref().is_some_and(|t| {
-                            matches!(t, Type::Bool)
-                                || matches!(t, Type::Custom(name) if name == "bool")
-                        }) && matches!(effective_own, OwnershipMode::Borrowed);
+                        let readonly_compare_helper =
+                            sig.return_type.as_ref().is_some_and(|t| {
+                                matches!(t, Type::Bool)
+                                    || matches!(t, Type::Custom(name) if name == "bool")
+                            }) && matches!(effective_own, OwnershipMode::Borrowed);
                         if !readonly_compare_helper {
-                            return safety_type_from_parser_type(formal, Some(OwnershipMode::Owned));
+                            return safety_type_from_parser_type(
+                                formal,
+                                Some(OwnershipMode::Owned),
+                            );
                         }
                     }
                 }
@@ -182,6 +197,21 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
     if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx) {
         if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
             return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+        }
+        // metadata may omit formal/param types while ownership + emission flags
+        // already say owned — still report Owned so call sites do not over-borrow.
+        if matches!(
+            sig.param_ownership.get(param_idx),
+            Some(OwnershipMode::Owned)
+        ) {
+            return SafetyType {
+                base: BaseType::Custom("T".into()),
+                ownership: OwnedType::Owned,
+                effects: EffectSet::pure(),
+                taint: TaintStatus::Clean,
+                const_eval: ConstEval::Runtime,
+                exec_mode: None,
+            };
         }
     }
 
@@ -251,8 +281,9 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
     // regardless of body-convergence (which may set param_ownership to Borrowed).
     // Exceptions:
     // - `emitted_rust_ref_params == Some(true)` → shared-ref formal was actually emitted
-    // - analyzer Borrowed + `Reference(Vec)` with no owned-emission contract → trust borrow
-    // (cross-crate readonly `upload_svo(svo: Vec)` → `&Vec` at call sites)
+    // - analyzer Borrowed/MutBorrowed without an owned-emission record → trust borrow
+    //   (cross-file readonly `check_collisions(walls: Vec)` / `upload_svo(svo: Vec)`),
+    //   even when `param_types` still holds a bare `Vec` (no Reference wrap yet)
     if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
         if is_bare_vec_type(bare) || is_bare_map_type(bare) {
             let ref_emission = sig
@@ -268,27 +299,40 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
             {
                 return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
             } else {
-                let analyzer_borrows = matches!(
-                    sig.param_ownership.get(param_idx),
-                    Some(OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
-                ) && sig.param_types.get(param_idx).is_some_and(|t| {
-                    matches!(t, Type::Reference(_) | Type::MutableReference(_))
-                });
-                if !analyzer_borrows {
-                    return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+                let analyzer_mode = sig.param_ownership.get(param_idx).copied();
+                match analyzer_mode {
+                    Some(OwnershipMode::Borrowed) => {
+                        // Explicit owned emission (`emitted=false`) keeps owned `Vec`
+                        // (contains(items) → clone, not `&items`). Analysis-only
+                        // Borrowed with no emission slot (cross-file `check_collisions`)
+                        // must stay Ref → `&walls`.
+                        if ref_emission == Some(false) {
+                            return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+                        }
+                        return safety_type_from_parser_type(
+                            &Type::Reference(Box::new(bare.clone())),
+                            Some(OwnershipMode::Borrowed),
+                        );
+                    }
+                    Some(OwnershipMode::MutBorrowed) => {
+                        return safety_type_from_parser_type(
+                            &Type::MutableReference(Box::new(bare.clone())),
+                            Some(OwnershipMode::MutBorrowed),
+                        );
+                    }
+                    _ => {
+                        return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+                    }
                 }
-                // Fall through — treat as shared/mut borrow at the call site.
             }
         }
     }
 
     // Plain WJ `string` with stale converged `&str` stays owned until codegen confirms emission.
-    if crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
-        sig, param_idx,
-    ) && !crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(sig, param_idx)
+    if formal_is_plain_windjammer_string(sig, param_idx)
+        && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
         && sig.param_types.get(param_idx).is_some_and(|t| {
-            crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
-                || matches!(t, Type::Reference(_) | Type::MutableReference(_))
+            param_is_rust_str_ref(t) || matches!(t, Type::Reference(_) | Type::MutableReference(_))
         })
     {
         return SafetyType {
@@ -302,12 +346,36 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
     }
 
     // Registry-emitted shared-ref contract (text and converged `Reference(T)` formals).
-    if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(sig, param_idx) {
-        if crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
-            sig, param_idx,
-        ) || sig.param_types.get(param_idx).is_some_and(|t| {
-            crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
-        }) {
+    // Runtime-scanned sigs often have empty `param_types`/`formal_param_types` but still
+    // set `emitted_rust_ref_params` + Borrowed (`&str` / `AsRef<str>`) — treat as String Ref
+    // only when types are absent or already text; never force String Ref over `&Custom`.
+    if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx) {
+        if let Some(ty) = sig.param_types.get(param_idx) {
+            if param_is_rust_string_ref(ty) {
+                return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
+            }
+            if param_is_rust_str_ref(ty) {
+                return SafetyType {
+                    base: BaseType::String,
+                    ownership: OwnedType::Ref(Region::fresh(3)),
+                    effects: EffectSet::pure(),
+                    taint: TaintStatus::Clean,
+                    const_eval: crate::ir::safety_type::ConstEval::Runtime,
+                    exec_mode: None,
+                };
+            }
+            if matches!(ty, Type::Reference(_) | Type::MutableReference(_)) {
+                return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
+            }
+        }
+        if formal_is_plain_windjammer_string(sig, param_idx)
+            || (sig.param_types.get(param_idx).is_none()
+                && sig.formal_param_type(param_idx).is_none()
+                && matches!(
+                    sig.param_ownership.get(param_idx),
+                    Some(OwnershipMode::Borrowed)
+                ))
+        {
             return SafetyType {
                 base: BaseType::String,
                 ownership: OwnedType::Ref(Region::fresh(3)),
@@ -316,11 +384,6 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                 const_eval: crate::ir::safety_type::ConstEval::Runtime,
                 exec_mode: None,
             };
-        }
-        if let Some(ty) = sig.param_types.get(param_idx) {
-            if matches!(ty, Type::Reference(_) | Type::MutableReference(_)) {
-                return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
-            }
         }
     }
 
@@ -332,7 +395,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
             sig.param_ownership.get(param_idx),
             Some(OwnershipMode::Borrowed)
         )
-        && crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(sig, param_idx)
+        && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
     {
         return SafetyType {
             base: BaseType::String,
@@ -344,17 +407,20 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
         };
     }
 
-    // Copy aggregates: converged `Reference(T)` borrows at call sites (DB-053 `&through`)
+    // Copy aggregates: converged `Reference(T)` borrows at call sites (regression-053 `&through`)
     // only when codegen did NOT emit an owned formal. Owned Copy aggregates (Lsn) pass by
     // value — over-borrow (`&through` into `other: Lsn`) must not be forced here.
     if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
         if crate::codegen::rust::type_analysis::is_copy_type(bare)
             && !crate::type_classification::is_copy_pass_by_value_formal(bare)
-            && !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx)
-            && crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(sig, param_idx)
-            && sig.param_types.get(param_idx).is_some_and(|t| {
-                matches!(t, Type::Reference(_) | Type::MutableReference(_))
-            })
+            && !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                sig, param_idx,
+            )
+            && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
+            && sig
+                .param_types
+                .get(param_idx)
+                .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
         {
             if let Some(ty) = sig.param_types.get(param_idx) {
                 return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
@@ -362,29 +428,40 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
         }
     }
 
-    // Converged readonly formals emit shared borrows at call sites (DB-049 path field/text).
+    // Converged readonly formals emit shared borrows at call sites (regression-049 path field/text).
     let effective_own =
         crate::codegen::rust::call_signature_resolution::effective_param_ownership(sig, param_idx);
     if matches!(effective_own, OwnershipMode::Borrowed)
         && !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx)
     {
         if let Some(ty) = sig.param_types.get(param_idx) {
-            if crate::codegen::rust::string_utilities::param_is_rust_str_ref(ty) {
+            if param_is_rust_str_ref(ty) {
                 return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
             }
             if matches!(ty, Type::Reference(_) | Type::MutableReference(_))
-                && crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                    sig, param_idx,
-                )
+                && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
             {
                 return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
             }
         }
         if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
             if is_plain_windjammer_string_type(bare) {
+                // Analyzer Borrowed alone must not force `&field` — owned until codegen
+                // confirms shared-ref emission (struct-field → owned `string` formal gate).
+                if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
+                {
+                    return SafetyType {
+                        base: BaseType::String,
+                        ownership: OwnedType::Ref(Region::fresh(3)),
+                        effects: EffectSet::pure(),
+                        taint: TaintStatus::Clean,
+                        const_eval: ConstEval::Runtime,
+                        exec_mode: None,
+                    };
+                }
                 return SafetyType {
                     base: BaseType::String,
-                    ownership: OwnedType::Ref(Region::fresh(3)),
+                    ownership: OwnedType::Owned,
                     effects: EffectSet::pure(),
                     taint: TaintStatus::Clean,
                     const_eval: ConstEval::Runtime,
@@ -392,21 +469,22 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                 };
             }
             if !crate::type_classification::is_copy_pass_by_value_formal(bare)
-                && !matches!(bare, Type::Vec(_))
-                && !matches!(bare, Type::Parameterized(ref name, _) if name == "Vec")
+                && !is_bare_vec_type(bare)
                 && !is_bare_map_type(bare)
             {
                 if matches!(bare, Type::Custom(_)) {
                     // Bare Custom: shared-ref when codegen confirmed `&T`, or analyzer
-                    // converged Borrowed + Reference(T) for non-Copy (`MemoryEngine::put`).
-                    // Owned Copy aggregates (`other: Lsn`) must not inherit stale Borrowed (DB-060).
-                    if sig
+                    // Borrowed on a bare (non-Reference) formal for non-Copy (`DenseCsr`,
+                    // `QuestId`) — same cold-meta rule as Borrowed bare Vec.
+                    // Stale body-converged `Reference(T)` on *methods* without emission
+                    // (MemoryEngine::put) stays owned until codegen confirms `&T`.
+                    // Free-fn / bare-param Borrowed (`keys_equal`, DenseCsr) stay Ref.
+                    let emits_shared = sig
                         .emitted_rust_ref_params
                         .as_ref()
                         .and_then(|flags| flags.get(param_idx))
-                        .copied()
-                        == Some(true)
-                    {
+                        .copied();
+                    if emits_shared == Some(true) {
                         return safety_type_from_parser_type(
                             &Type::Reference(Box::new(bare.clone())),
                             Some(OwnershipMode::Borrowed),
@@ -414,14 +492,49 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                     }
                     if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
                         sig, param_idx,
-                    ) {
+                    ) || emits_shared == Some(false)
+                    {
                         return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
                     }
-                    if sig.param_types.get(param_idx).is_some_and(|t| {
+                    if crate::codegen::rust::type_analysis::is_copy_type(bare)
+                        || matches!(
+                            bare,
+                            Type::Custom(name)
+                                if crate::type_classification::is_known_copy_aggregate(name)
+                        )
+                    {
+                        return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+                    }
+                    let param_is_bare_custom = sig
+                        .param_types
+                        .get(param_idx)
+                        .is_some_and(|t| matches!(t, Type::Custom(_)))
+                        || sig.param_types.get(param_idx).is_none();
+                    let param_is_ref_wrap = sig.param_types.get(param_idx).is_some_and(|t| {
                         matches!(t, Type::Reference(_) | Type::MutableReference(_))
-                    }) && crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                        sig, param_idx,
-                    ) {
+                    });
+                    if param_is_bare_custom {
+                        return safety_type_from_parser_type(
+                            &Type::Reference(Box::new(bare.clone())),
+                            Some(OwnershipMode::Borrowed),
+                        );
+                    }
+                    if param_is_ref_wrap
+                        && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+                            sig, param_idx,
+                        )
+                    {
+                        return safety_type_from_parser_type(
+                            &Type::Reference(Box::new(bare.clone())),
+                            Some(OwnershipMode::Borrowed),
+                        );
+                    }
+                    // Method + stale Reference wrap (put Key): owned until emission confirms.
+                    // Free functions with Reference wrap (keys_equal): shared borrow.
+                    if param_is_ref_wrap && sig.has_self_receiver {
+                        return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+                    }
+                    if param_is_ref_wrap {
                         return safety_type_from_parser_type(
                             &Type::Reference(Box::new(bare.clone())),
                             Some(OwnershipMode::Borrowed),
@@ -437,7 +550,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
         }
     }
 
-    // Copy aggregates with converged borrow ownership emit `&T` at call sites (DB-053)
+    // Copy aggregates with converged borrow ownership emit `&T` at call sites (regression-053)
     // unless codegen recorded an owned Rust formal (Lsn / Copy aggregates stay by-value).
     if matches!(effective_own, OwnershipMode::Borrowed)
         && !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx)
@@ -449,7 +562,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
             {
                 if let Some(ty) = sig.param_types.get(param_idx) {
                     if matches!(ty, Type::Reference(_) | Type::MutableReference(_))
-                        && crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
+                        && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
                             sig, param_idx,
                         )
                     {
@@ -461,14 +574,11 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
     }
 
     // Plain WJ `string` formals pass owned `String` until codegen confirms `&str`.
-    if crate::codegen::rust::call_site_borrow::plain_string_formal_passes_owned_at_call_site(
-        sig, param_idx,
-    ) {
+    if crate::ir::emission_contract::plain_string_formal_passes_owned_at_call_site(sig, param_idx) {
         // Stale Owned metadata must not beat converged `&str` emission.
         if let Some(ty) = sig.param_types.get(param_idx) {
-            if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                sig, param_idx,
-            ) || crate::codegen::rust::string_utilities::param_is_rust_str_ref(ty)
+            if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
+                || param_is_rust_str_ref(ty)
                 || matches!(ty, Type::Reference(_))
             {
                 return SafetyType {
@@ -493,8 +603,12 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
 
     // Converged Rust param types (Reference/MutableReference) are the emitted contract.
     if let Some(ty) = sig.param_types.get(param_idx) {
-        if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(sig, param_idx)
-            && crate::codegen::rust::string_utilities::param_is_rust_str_ref(ty)
+        if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+            sig, param_idx,
+        ) && param_is_rust_str_ref(ty)
+            && !crate::codegen::rust::call_signature_resolution::plain_string_owned_consumer_at_call_site(
+                sig, param_idx,
+            )
         {
             return SafetyType {
                 base: BaseType::String,
@@ -506,9 +620,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
             };
         }
         if matches!(ty, Type::Reference(_) | Type::MutableReference(_))
-            && crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                sig, param_idx,
-            )
+            && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
         {
             return safety_type_from_parser_type(ty, None);
         }
@@ -527,19 +639,23 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
         };
     }
 
-    let effective = crate::codegen::rust::call_signature_resolution::effective_param_ownership(
-        sig,
-        param_idx,
-    );
+    let effective =
+        crate::codegen::rust::call_signature_resolution::effective_param_ownership(sig, param_idx);
     let mode = Some(effective);
     if matches!(effective, OwnershipMode::Owned) {
         if let Some(ty) = sig.param_types.get(param_idx) {
-            if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
+            if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+                sig, param_idx,
+            ) && !crate::codegen::rust::call_signature_resolution::plain_string_owned_consumer_at_call_site(
                 sig, param_idx,
             ) {
                 return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
             }
-            if crate::codegen::rust::string_utilities::param_is_rust_str_ref(ty) {
+            if param_is_rust_str_ref(ty)
+                && !crate::codegen::rust::call_signature_resolution::plain_string_owned_consumer_at_call_site(
+                    sig, param_idx,
+                )
+            {
                 return safety_type_from_parser_type(ty, Some(OwnershipMode::Borrowed));
             }
         }
@@ -553,10 +669,11 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
         if is_plain_string {
             if !sig.has_self_receiver {
                 // Stale converged Reference(str) without codegen confirmation stays owned.
-                if sig.param_types.get(param_idx).is_some_and(|t| {
-                    crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
-                        || matches!(t, Type::Reference(_))
-                }) {
+                if sig
+                    .param_types
+                    .get(param_idx)
+                    .is_some_and(|t| param_is_rust_str_ref(t) || matches!(t, Type::Reference(_)))
+                {
                     return SafetyType {
                         base: BaseType::String,
                         ownership: OwnedType::Owned,
@@ -566,7 +683,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                         exec_mode: None,
                     };
                 }
-                // Readonly free-fn string APIs borrow as &str at call sites (DB-049 replay_all).
+                // Readonly free-fn string APIs borrow as &str at call sites (regression-049 replay_all).
                 return SafetyType {
                     base: BaseType::String,
                     ownership: OwnedType::Ref(Region::fresh(3)),
@@ -594,9 +711,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
     }
 
     if let Some(ty) = sig.param_types.get(param_idx) {
-        if !crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-            sig, param_idx,
-        ) {
+        if !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx) {
             if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx)
             {
                 if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
@@ -604,7 +719,7 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                 }
             }
             // Stale `Reference(T)` in param_types must not beat codegen-owned bare formals
-            // when refresh recorded shared-ref was NOT emitted (DB-060 `through: Lsn`).
+            // when refresh recorded shared-ref was NOT emitted (regression-060 `through: Lsn`).
             if sig
                 .emitted_rust_ref_params
                 .as_ref()
@@ -620,13 +735,14 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
             }
             // Copy aggregates emit owned formals — stale `Reference(Lsn)` must not force Ref.
             if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
-                let is_copy_aggregate = (crate::codegen::rust::type_analysis_pure::is_copy_type(bare)
-                    || matches!(
-                        bare,
-                        Type::Custom(name)
-                            if crate::type_classification::is_known_copy_aggregate(name)
-                    ))
-                    && !crate::type_classification::is_copy_pass_by_value_formal(bare);
+                let is_copy_aggregate =
+                    (crate::codegen::rust::type_analysis_pure::is_copy_type(bare)
+                        || matches!(
+                            bare,
+                            Type::Custom(name)
+                                if crate::type_classification::is_known_copy_aggregate(name)
+                        ))
+                        && !crate::type_classification::is_copy_pass_by_value_formal(bare);
                 if is_copy_aggregate
                     && sig
                         .emitted_rust_ref_params
@@ -638,9 +754,10 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                     return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
                 }
             }
-            // Bare non-text Custom without shared-ref emission: owned Rust formal
-            // (field-extract keep-owned / recursive ReBAC `policy: Policy`). Stale
-            // analyzer Borrowed must not become Ref → `&policy` at call sites.
+            // Bare non-text Custom without shared-ref emission:
+            // - confirmed owned emission (`false`) / Owned ownership → owned
+            // - analyzer Borrowed + bare param type → shared `&T` (DenseCsr)
+            // - stale Reference wrap (put Key / Policy) without emission → owned
             if let Some(bare) = bare_wj_formal_type(sig, param_idx) {
                 if matches!(bare, Type::Custom(_))
                     && !is_plain_windjammer_string_type(bare)
@@ -651,6 +768,41 @@ pub fn safety_type_from_signature_param(sig: &FunctionSignature, param_idx: usiz
                         .copied()
                         != Some(true)
                 {
+                    let emits_shared = sig
+                        .emitted_rust_ref_params
+                        .as_ref()
+                        .and_then(|flags| flags.get(param_idx))
+                        .copied();
+                    let analyzer_borrows = matches!(
+                        sig.param_ownership.get(param_idx),
+                        Some(OwnershipMode::Borrowed)
+                    );
+                    let param_is_bare_custom = sig
+                        .param_types
+                        .get(param_idx)
+                        .is_some_and(|t| matches!(t, Type::Custom(_)));
+                    let param_is_ref_wrap = sig.param_types.get(param_idx).is_some_and(|t| {
+                        matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                    });
+                    let is_copy_aggregate = crate::codegen::rust::type_analysis::is_copy_type(bare)
+                        || matches!(
+                            bare,
+                            Type::Custom(name)
+                                if crate::type_classification::is_known_copy_aggregate(name)
+                        );
+                    if analyzer_borrows && emits_shared.is_none() && !is_copy_aggregate {
+                        // Method + stale Reference wrap → owned (MemoryEngine::put).
+                        // Otherwise Borrowed Custom → shared `&T` (DenseCsr / keys_equal).
+                        if sig.has_self_receiver && param_is_ref_wrap {
+                            return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
+                        }
+                        if param_is_bare_custom || param_is_ref_wrap {
+                            return safety_type_from_parser_type(
+                                &Type::Reference(Box::new(bare.clone())),
+                                Some(OwnershipMode::Borrowed),
+                            );
+                        }
+                    }
                     return safety_type_from_parser_type(bare, Some(OwnershipMode::Owned));
                 }
             }
@@ -677,11 +829,168 @@ pub fn call_site_expects_shared_borrow(sig: &FunctionSignature, param_idx: usize
     )
 }
 
+pub fn call_site_expects_mut_borrow(sig: &FunctionSignature, param_idx: usize) -> bool {
+    matches!(
+        safety_type_from_signature_param(sig, param_idx).ownership,
+        OwnedType::MutRef(_)
+    )
+}
+
 pub fn call_site_expects_owned_pass(sig: &FunctionSignature, param_idx: usize) -> bool {
+    if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx) {
+        return false;
+    }
     matches!(
         safety_type_from_signature_param(sig, param_idx).ownership,
         OwnedType::Owned
     )
+}
+
+/// Defining-crate metadata: param only forwards into borrowing callees (`append_put` →
+/// `WalRecord::put`). Cross-crate callers borrow temporaries (`&vec![…]`, `&helper()`)
+/// even when the exported formal still emits owned `Vec` (P3.586).
+///
+/// Distinct from [`call_site_needs_shared_ref_at_emit`]: P3.589 denies stale forwarding
+/// on owned-Vec emit in the bridge; this flag is authoritative for dependency callees
+/// in `maybe_borrow_vec_or_helper` and owned-formal peel guards.
+pub fn forwarding_borrow_metadata_requests_call_site_borrow(
+    sig: &FunctionSignature,
+    param_idx: usize,
+) -> bool {
+    sig.forwarding_borrow_params
+        .as_ref()
+        .and_then(|flags| flags.get(param_idx))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Unified shared-ref contract: IR bridge + codegen emission oracle.
+///
+/// Replaces repeated `call_site_expects_shared_borrow || callee_emits_shared_rust_ref_param`
+/// at call sites. The two sources can diverge on edge cases (documented in parity gates);
+/// this helper preserves the conservative union both previously encoded.
+pub fn call_site_needs_shared_ref_at_emit(sig: &FunctionSignature, param_idx: usize) -> bool {
+    if sig
+        .formal_param_type(param_idx)
+        .or_else(|| sig.param_types.get(param_idx))
+        .is_some_and(|t| {
+            matches!(t, Type::Custom(n) if crate::type_classification::CallableTrait::of(n).is_some())
+                || matches!(t, Type::FunctionPointer { .. })
+        })
+    {
+        return false;
+    }
+    // e0308: bare Copy / usize formals (Vec::remove; `quantity: i32`) never
+    // need a shared-ref borrow at emit — even when analyzer left Borrowed while codegen
+    // emitted owned `i32` (`&item.quantity` → E0308).
+    let formal = sig
+        .formal_param_type(param_idx)
+        .or_else(|| sig.param_types.get(param_idx));
+    if formal.is_some_and(|t| {
+        !matches!(t, Type::Reference(_) | Type::MutableReference(_)) && {
+            let bare = t;
+            crate::codegen::rust::type_casting::type_is_usize(bare)
+                || crate::type_classification::is_copy_pass_by_value_formal(bare)
+                || (matches!(
+                    sig.param_ownership.get(param_idx),
+                    Some(OwnershipMode::Owned)
+                ) && crate::codegen::rust::type_analysis_pure::is_copy_type(bare))
+        }
+    }) {
+        return false;
+    }
+    // P3.390: shared emission before bare-Vec owned denial.
+    if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx) {
+        return true;
+    }
+    if sig
+        .emitted_rust_ref_params
+        .as_ref()
+        .and_then(|flags| flags.get(param_idx))
+        .copied()
+        == Some(true)
+    {
+        return true;
+    }
+    // P3.586: defining-crate `forwarding_borrow_params` (WAL `append_put` Vec
+    // facades) means cross-crate callers borrow even when the formal still emits
+    // owned `Vec` / Owned ownership. Must beat `emitted_owned_arg_contract` and
+    // bare-Vec owned denial below.
+    //
+    // P3.588 / do **not** apply that to owned WJ `string` formals that
+    // emit `String` (`emitted_rust_ref_params[i] == false`). AsRef-runtime bodies
+    // (`strings::is_empty`) set forwarding_borrow while codegen keeps owned
+    // `String` — callers must pass owned / `.clone()`, not `&String`.
+    //
+    // P3.589: same for bare owned `Vec`/`Map` formals (`ComponentRegistry::add`
+    // `data: Vec<u8>`). Readonly body use sets forwarding_borrow while codegen
+    // keeps owned `Vec` — callers must pass `vec![…]`, not `&vec![…]`.
+    //
+    // P3.647b: trust codegen `emitted_rust_ref_params[i] == false` even when
+    // analyzer ownership still reads Borrowed (recursive `BlendTree::evaluate_node`
+    // forwards into demoted `sample_clip_pose(&Vec)` but emits `clips: Vec<_>`).
+    if sig
+        .forwarding_borrow_params
+        .as_ref()
+        .and_then(|flags| flags.get(param_idx))
+        .copied()
+        .unwrap_or(false)
+    {
+        let codegen_not_shared_ref = sig
+            .emitted_rust_ref_params
+            .as_ref()
+            .and_then(|flags| flags.get(param_idx))
+            .copied()
+            == Some(false);
+        let mut_borrow_slot = matches!(
+            sig.param_ownership.get(param_idx),
+            Some(OwnershipMode::MutBorrowed)
+        ) || sig
+            .param_types
+            .get(param_idx)
+            .is_some_and(|t| matches!(t, Type::MutableReference(_)));
+        let owned_text_emit = codegen_not_shared_ref
+            && !mut_borrow_slot
+            && sig.formal_param_type(param_idx).is_some_and(|t| {
+                crate::codegen::rust::types::is_windjammer_text_type(t)
+                    && !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+            });
+        let owned_vec_emit = codegen_not_shared_ref
+            && !mut_borrow_slot
+            && crate::codegen::rust::signature_promotion::bare_formal_is_vec_or_map(sig, param_idx);
+        // Copy / owned Custom formals emit `id: NodeId`, not `&NodeId`.
+        // `forwarding_borrow_params` is for Vec facades whose Rust API takes `&T`
+        // while the WJ formal stays owned. It must not borrow a pass-by-value struct
+        // (`find_index(&id)` when the formal is `id: NodeId`).
+        let owned_custom_emit = codegen_not_shared_ref
+            && !mut_borrow_slot
+            && sig
+                .formal_param_type(param_idx)
+                .or_else(|| sig.param_types.get(param_idx))
+                .is_some_and(|t| {
+                    matches!(t, Type::Custom(_))
+                        && !crate::codegen::rust::types::is_windjammer_text_type(t)
+                });
+        if !owned_text_emit && !owned_vec_emit && !owned_custom_emit {
+            return true;
+        }
+    }
+    if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, param_idx) {
+        return false;
+    }
+    if crate::codegen::rust::signature_promotion::bare_formal_is_vec_or_map(sig, param_idx) {
+        return false;
+    }
+    call_site_expects_shared_borrow(sig, param_idx)
+}
+
+/// Text callees: shared-ref from bridge, emission oracle, or registry `&str` param type.
+pub fn call_site_wants_shared_text_ref(sig: &FunctionSignature, param_idx: usize) -> bool {
+    call_site_needs_shared_ref_at_emit(sig, param_idx)
+        || sig
+            .param_types
+            .get(param_idx)
+            .is_some_and(param_is_rust_str_ref)
 }
 
 pub fn ownership_mode_to_owned(mode: OwnershipMode) -> OwnedType {
@@ -789,6 +1098,11 @@ fn merge_actual_safety_types(emit: SafetyType, ir: SafetyType) -> SafetyType {
     }
 }
 
+/// Merge emit-text / AST actual type with a solver-resolved binding type.
+pub fn merge_call_arg_actual_with_ir(emit: SafetyType, ir: SafetyType) -> SafetyType {
+    merge_actual_safety_types(emit, ir)
+}
+
 /// Map solver-resolved IR ownership back to analyzer `OwnershipMode` for the signature registry.
 pub fn owned_type_to_ownership_mode(ownership: &OwnedType) -> OwnershipMode {
     match ownership {
@@ -823,7 +1137,10 @@ pub fn sync_ir_ownership_to_registry(
         let Some(mut sig) = registry.get_signature(&base_key).cloned() else {
             continue;
         };
-        for (idx, param) in af.decl.parameters.iter().enumerate() {
+        // An implicit `self` (used, not declared) has a receiver slot in the signature but no declared parameter.
+        let implicit_self = usize::from(sig.has_self_receiver_slot() && !af.decl.parameters.iter().any(|p| p.name == "self"));
+        for (decl_idx, param) in af.decl.parameters.iter().enumerate() {
+            let idx = decl_idx + implicit_self;
             let Some(st) = ir_fn.param_types.get(&param.name) else {
                 continue;
             };
@@ -845,6 +1162,17 @@ pub fn sync_ir_ownership_to_registry(
                     crate::codegen::rust::call_signature_resolution::formal_type_honors_converged_borrow(
                         bare,
                     )
+                })
+            {
+                continue;
+            }
+            // Inverse: bare-pass / field-forward restore already set Owned Custom —
+            // do not let IR MutRef (field moves misread as mutation) clobber it.
+            if matches!(prior, OwnershipMode::Owned)
+                && matches!(mode, OwnershipMode::MutBorrowed)
+                && sig.formal_param_type(idx).is_some_and(|t| {
+                    matches!(t, Type::Custom(_))
+                        && !matches!(t, Type::Reference(_) | Type::MutableReference(_))
                 })
             {
                 continue;
@@ -881,6 +1209,57 @@ fn is_plain_windjammer_string_type(ty: &Type) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn borrowed_bare_dense_csr_expects_shared_ref_at_call_site() {
+        // cold meta: analyzer Borrowed + bare Custom, no emission flags.
+        let sig = FunctionSignature {
+            name: "graph_bfs_run_dense".into(),
+            param_types: vec![Type::Custom("DenseCsr".into()), Type::Custom("i64".into())],
+            formal_param_types: vec![Type::Custom("DenseCsr".into()), Type::Custom("i64".into())],
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+            return_type: Some(Type::Custom("i64".into())),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        assert!(
+            call_site_expects_shared_borrow(&sig, 0),
+            "Borrowed bare DenseCsr must be Ref at call sites, got {:?}",
+            safety_type_from_signature_param(&sig, 0).ownership
+        );
+    }
+
+    #[test]
+    fn borrowed_bare_vec_expects_shared_ref_at_call_site() {
+        use crate::analyzer::{FunctionSignature, OwnershipMode};
+        use crate::parser::Type;
+        let sig = FunctionSignature {
+            name: "check_collisions".into(),
+            param_types: vec![Type::Vec(Box::new(Type::Custom("AABB".into())))],
+            formal_param_types: vec![Type::Vec(Box::new(Type::Custom("AABB".into())))],
+            param_ownership: vec![OwnershipMode::Borrowed],
+            return_type: Some(Type::Bool),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let st = safety_type_from_signature_param(&sig, 0);
+        assert!(
+            matches!(st.ownership, OwnedType::Ref(_)),
+            "Borrowed bare Vec must be Ref at call sites, got {:?}",
+            st.ownership
+        );
+        assert!(call_site_expects_shared_borrow(&sig, 0));
+    }
+
     use super::*;
     use crate::analyzer::FunctionSignature;
 
@@ -895,6 +1274,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         }
@@ -923,6 +1303,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -930,6 +1311,213 @@ mod tests {
         assert!(
             matches!(expected.ownership, OwnedType::Owned),
             "plain string formal must stay owned at call site until &str is emitted"
+        );
+    }
+
+    #[test]
+    fn analyzer_borrowed_bare_string_formal_stays_owned_without_emission() {
+        // escape_html(s: string) with .replace keeps owned String; analyzer may still
+        // mark Borrowed — call sites must move/clone fields, not `&link.href`.
+        let sig = FunctionSignature {
+            name: "escape_html".into(),
+            formal_param_types: vec![Type::String],
+            param_types: vec![Type::String],
+            param_ownership: vec![OwnershipMode::Borrowed],
+            return_type: Some(Type::String),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let expected = safety_type_from_signature_param(&sig, 0);
+        assert!(
+            matches!(expected.ownership, OwnedType::Owned),
+            "Borrowed plain string without emission must stay Owned, got {:?}",
+            expected.ownership
+        );
+        assert!(call_site_expects_owned_pass(&sig, 0));
+        assert!(!call_site_needs_shared_ref_at_emit(&sig, 0));
+    }
+
+    /// P3.586: WAL `append_put` metadata keeps owned Vec emission but marks
+    /// `forwarding_borrow_params` so cross-crate callers pass `&vec![…]`.
+    #[test]
+    fn forwarding_borrow_beats_emitted_owned_vec_contract() {
+        let sig = FunctionSignature {
+            name: "WalSegment::append_put".into(),
+            formal_param_types: vec![
+                Type::Custom("Self".into()),
+                Type::Vec(Box::new(Type::Custom("u8".into()))),
+                Type::Vec(Box::new(Type::Custom("u8".into()))),
+            ],
+            param_types: vec![
+                Type::Reference(Box::new(Type::Custom("Self".into()))),
+                Type::Vec(Box::new(Type::Custom("u8".into()))),
+                Type::Vec(Box::new(Type::Custom("u8".into()))),
+            ],
+            param_ownership: vec![
+                OwnershipMode::Borrowed,
+                OwnershipMode::Owned,
+                OwnershipMode::Owned,
+            ],
+            return_type: Some(Type::Custom("Lsn".into())),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false, false, false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: Some(vec![false, true, true]),
+        };
+        assert!(
+            forwarding_borrow_metadata_requests_call_site_borrow(&sig, 1),
+            "key forwarding_borrow metadata must request borrow at emit"
+        );
+        assert!(
+            forwarding_borrow_metadata_requests_call_site_borrow(&sig, 2),
+            "value forwarding_borrow metadata must request borrow at emit"
+        );
+        assert!(!forwarding_borrow_metadata_requests_call_site_borrow(
+            &sig, 0
+        ));
+    }
+
+    // P3.588 / AsRef-owned `string` keeps `String` emit + forwarding_borrow;
+    /// call sites must still pass owned (not `&String`).
+    #[test]
+    fn forwarding_borrow_must_not_borrow_owned_string_emit() {
+        let sig = FunctionSignature {
+            name: "run_parquet_load".into(),
+            formal_param_types: vec![Type::String, Type::String],
+            param_types: vec![Type::String, Type::String],
+            param_ownership: vec![OwnershipMode::Owned, OwnershipMode::Owned],
+            return_type: Some(Type::Custom("u64".into())),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false, false]),
+            string_ref_string_formal_params: Some(vec![false, false]),
+            field_extract_params: None,
+            forwarding_borrow_params: Some(vec![true, true]),
+        };
+        assert!(
+            !call_site_needs_shared_ref_at_emit(&sig, 0),
+            "owned String emit must not share-ref despite forwarding_borrow"
+        );
+        assert!(!call_site_needs_shared_ref_at_emit(&sig, 1));
+    }
+
+    /// P3.590c: stale engine metadata may record `emitted_rust_ref_params[i]=true`
+    /// + Borrowed for a WJ `string` that codegen emits as owned `String` (product
+    ///   `BuildFingerprint::validate`). Call sites must still move, not `&source_dir`.
+    #[test]
+    fn stale_metadata_emitted_ref_must_not_borrow_owned_string_formal() {
+        let sig = FunctionSignature {
+            name: "BuildFingerprint::validate".into(),
+            formal_param_types: vec![Type::Custom("Self".into()), Type::String],
+            param_types: vec![
+                Type::Reference(Box::new(Type::Custom("Self".into()))),
+                Type::String, // codegen emit — not Reference(str)
+            ],
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+            return_type: Some(Type::Custom("ValidationResult".into())),
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            // Stale metadata claimed shared-ref; defining-module emit is owned.
+            emitted_rust_ref_params: Some(vec![false, false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: Some(vec![false, true]),
+        };
+        assert!(
+            !call_site_needs_shared_ref_at_emit(&sig, 1),
+            "owned String emit must beat stale forwarding_borrow / metadata ref"
+        );
+        assert!(call_site_expects_owned_pass(&sig, 1));
+    }
+
+    /// P3.647b: recursive BlendTree keeps analyzer Borrowed + forwarding while codegen
+    /// emits owned `Vec` (`emitted_rust_ref_params[i]=false`). Must not share-ref.
+    #[test]
+    fn forwarding_borrow_must_not_borrow_codegen_owned_vec_when_analyzer_still_borrowed() {
+        let sig = FunctionSignature {
+            name: "BlendTree::evaluate_node".into(),
+            formal_param_types: vec![
+                Type::Custom("BlendTree".into()),
+                Type::Custom("u32".into()),
+                Type::Vec(Box::new(Type::Custom("AnimationClip".into()))),
+                Type::Custom("f32".into()),
+                Type::Custom("u32".into()),
+            ],
+            param_types: vec![
+                Type::Custom("BlendTree".into()),
+                Type::Custom("u32".into()),
+                Type::Vec(Box::new(Type::Custom("AnimationClip".into()))),
+                Type::Custom("f32".into()),
+                Type::Custom("u32".into()),
+            ],
+            param_ownership: vec![
+                OwnershipMode::Borrowed,
+                OwnershipMode::Owned,
+                OwnershipMode::Borrowed, // analyzer lag
+                OwnershipMode::Owned,
+                OwnershipMode::Owned,
+            ],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false, false, false, false, false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: Some(vec![false, false, true, false, false]),
+        };
+        assert!(
+            !call_site_needs_shared_ref_at_emit(&sig, 2),
+            "codegen-owned Vec must beat forwarding_borrow even when ownership is Borrowed"
+        );
+    }
+
+    /// P3.589: owned `Vec<u8>` emit + forwarding_borrow must not share-ref
+    /// (`&vec![…]` → E0308 into `data: Vec<u8>`).
+    #[test]
+    fn forwarding_borrow_must_not_borrow_owned_vec_emit() {
+        let sig = FunctionSignature {
+            name: "ComponentRegistry::add".into(),
+            formal_param_types: vec![
+                Type::Custom("ComponentRegistry".into()),
+                Type::Int,
+                Type::Custom("ComponentId".into()),
+                Type::Vec(Box::new(Type::Custom("u8".into()))),
+            ],
+            param_types: vec![
+                Type::Custom("ComponentRegistry".into()),
+                Type::Int,
+                Type::Custom("ComponentId".into()),
+                Type::Vec(Box::new(Type::Custom("u8".into()))),
+            ],
+            param_ownership: vec![
+                OwnershipMode::MutBorrowed,
+                OwnershipMode::Owned,
+                OwnershipMode::Owned,
+                OwnershipMode::Owned,
+            ],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![true, false, false, false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: Some(vec![false, false, false, true]),
+        };
+        assert!(
+            !call_site_needs_shared_ref_at_emit(&sig, 3),
+            "owned Vec emit must not share-ref despite forwarding_borrow"
         );
     }
 
@@ -957,6 +1545,7 @@ mod tests {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -989,6 +1578,7 @@ mod tests {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1017,6 +1607,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1028,20 +1619,15 @@ mod tests {
     fn quest_manager_bare_quest_id_param_types_expects_shared_borrow() {
         let sig = FunctionSignature {
             name: "QuestManager::is_quest_active".into(),
-            formal_param_types: vec![
-                Type::Custom("Self".into()),
-                Type::Custom("QuestId".into()),
-            ],
-            param_types: vec![
-                Type::Custom("Self".into()),
-                Type::Custom("QuestId".into()),
-            ],
+            formal_param_types: vec![Type::Custom("Self".into()), Type::Custom("QuestId".into())],
+            param_types: vec![Type::Custom("Self".into()), Type::Custom("QuestId".into())],
             param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
             return_type: Some(Type::Bool),
             return_ownership: OwnershipMode::Owned,
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1066,6 +1652,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1078,15 +1665,16 @@ mod tests {
         let sig = FunctionSignature {
             name: "keys_equal".into(),
             formal_param_types: vec![Type::Vec(Box::new(Type::Custom("u8".into())))],
-            param_types: vec![Type::Reference(Box::new(Type::Vec(Box::new(Type::Custom(
-                "u8".into(),
-            )))))],
+            param_types: vec![Type::Reference(Box::new(Type::Vec(Box::new(
+                Type::Custom("u8".into()),
+            ))))],
             param_ownership: vec![OwnershipMode::Owned],
             return_type: Some(Type::Bool),
             return_ownership: OwnershipMode::Owned,
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: Some(vec![false]),
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1095,19 +1683,20 @@ mod tests {
     }
 
     #[test]
-    fn mut_borrowed_bare_custom_with_owned_emission_stays_owned() {
-        // create_export_job mutates deps fields → MutBorrowed analysis, but
-        // codegen emits `mut deps: AppDeps` (owned). Call sites must pass by value.
+    fn owned_bare_custom_after_owned_mut_emission_stays_owned() {
+        // create_export_job mutates deps fields, but codegen emits `mut deps: AppDeps`
+        // and syncs ownership to Owned. Call sites must pass by value.
         let sig = FunctionSignature {
             name: "create_export_job".into(),
             formal_param_types: vec![Type::Custom("AppDeps".into())],
             param_types: vec![Type::Custom("AppDeps".into())],
-            param_ownership: vec![OwnershipMode::MutBorrowed],
+            param_ownership: vec![OwnershipMode::Owned],
             return_type: Some(Type::Custom("ExportJobView".into())),
             return_ownership: OwnershipMode::Owned,
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: Some(vec![false]),
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1115,6 +1704,36 @@ mod tests {
         assert!(
             matches!(expected.ownership, OwnedType::Owned),
             "owned mut binding must not force MutRef at call sites"
+        );
+    }
+
+    #[test]
+    fn mut_borrowed_bare_custom_expects_mut_ref_at_call_site() {
+        // apply_rotation / fill_grid: analyzer MutBorrowed on bare Custom before
+        // formal emission wraps MutableReference. Call sites need `&mut self.field`.
+        let sig = FunctionSignature {
+            name: "apply_rotation".into(),
+            formal_param_types: vec![Type::Custom("Transform".into())],
+            param_types: vec![Type::Custom("Transform".into())],
+            param_ownership: vec![OwnershipMode::MutBorrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let expected = safety_type_from_signature_param(&sig, 0);
+        assert!(
+            matches!(expected.ownership, OwnedType::MutRef(_)),
+            "MutBorrowed bare Custom must stay MutRef (not owned-mut). Got {:?}",
+            expected.ownership
+        );
+        assert!(!crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(&sig, 0));
+        assert!(
+            !crate::codegen::rust::signature_promotion::bare_formal_is_owned_user_type(&sig, 0)
         );
     }
 
@@ -1134,11 +1753,70 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: Some(vec![false]),
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
         let expected = safety_type_from_signature_param(&sig, 0);
         assert!(matches!(expected.ownership, OwnedType::MutRef(_)));
+    }
+
+    #[test]
+    fn mut_borrowed_bare_vec_stays_mut_ref_at_call_site() {
+        // auto_mut: analyzer MutBorrowed on bare `Vec` (before MutableReference wrap)
+        // must still expect MutRef so call sites emit `&mut buf`, not `&buf` / clone.
+        let sig = FunctionSignature {
+            name: "Filler::fill".into(),
+            formal_param_types: vec![
+                Type::Custom("Filler".into()),
+                Type::Vec(Box::new(Type::Custom("f32".into()))),
+            ],
+            param_types: vec![
+                Type::Custom("Filler".into()),
+                Type::Vec(Box::new(Type::Custom("f32".into()))),
+            ],
+            param_ownership: vec![OwnershipMode::MutBorrowed, OwnershipMode::MutBorrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let expected = safety_type_from_signature_param(&sig, 1);
+        assert!(
+            matches!(expected.ownership, OwnedType::MutRef(_)),
+            "MutBorrowed bare Vec must be MutRef, got {:?}",
+            expected.ownership
+        );
+    }
+
+    #[test]
+    fn mut_borrowed_bare_copy_int_expects_mut_ref_at_call_site() {
+        // `fn increment(x: int)` with MutBorrowed must not be forced Owned by the
+        // bare-Copy early return — call sites need `&mut counter`, not `&mut *counter`.
+        let sig = FunctionSignature {
+            name: "increment".into(),
+            formal_param_types: vec![Type::Int],
+            param_types: vec![Type::Int],
+            param_ownership: vec![OwnershipMode::MutBorrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let expected = safety_type_from_signature_param(&sig, 0);
+        assert!(
+            matches!(expected.ownership, OwnedType::MutRef(_)),
+            "MutBorrowed bare int must stay MutRef, got {:?}",
+            expected.ownership
+        );
     }
 
     #[test]
@@ -1161,6 +1839,7 @@ mod tests {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };

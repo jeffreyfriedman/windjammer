@@ -6,13 +6,15 @@ A library built with Windjammer.
 
 ### Run tests
 
-```bash
+<!-- ignore: template for a new project: commands run inside a generated project with cargo -->
+```bash,ignore
 wj test
 ```
 
 ### Build the library
 
-```bash
+<!-- ignore: template for a new project: commands run inside a generated project with cargo -->
+```bash,ignore
 wj build --release
 ```
 
@@ -38,15 +40,16 @@ Add this library to another project's `wj.toml`:
 
 Then use it:
 
-```windjammer
+<!-- ignore: template: `{{PROJECT_NAME}}` is substituted by `wj new` -->
+```windjammer,ignore
 use {{PROJECT_NAME}}
 
 fn main() {
     let greeting = {{PROJECT_NAME}}.hello("World")
-    println!("{}", greeting)
+    println("${greeting}")
     
     let sum = {{PROJECT_NAME}}.add(2, 3)
-    println!("Sum: {}", sum)
+    println("Sum: ${sum}")
 }
 ```
 
@@ -68,13 +71,15 @@ fn main() {
 
 Run the test suite:
 
-```bash
+<!-- ignore: template for a new project: commands run inside a generated project with cargo -->
+```bash,ignore
 wj test
 ```
 
 Run specific tests:
 
-```bash
+<!-- ignore: template for a new project: commands run inside a generated project with cargo -->
+```bash,ignore
 wj test --filter test_hello
 ```
 

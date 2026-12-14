@@ -44,7 +44,13 @@ impl<'ast> CodeGenerator<'ast> {
                     } else {
                         let field_strs: Vec<String> = fields
                             .iter()
-                            .map(|(name, pat)| format!("{}: {}", name, self.pattern_to_rust(pat)))
+                            .map(|(name, pat)| match pat {
+                                Pattern::Identifier(binding) if binding == name => name.clone(),
+                                Pattern::MutBinding(binding) if binding == name => {
+                                    format!("mut {}", name)
+                                }
+                                _ => format!("{}: {}", name, self.pattern_to_rust(pat)),
+                            })
                             .collect();
                         if *has_wildcard {
                             format!("{} {{ {}, .. }}", variant, field_strs.join(", "))
@@ -55,6 +61,21 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             },
             Pattern::Literal(lit) => self.generate_literal(lit),
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let lo = start
+                    .as_ref()
+                    .map(|l| self.generate_literal(l))
+                    .unwrap_or_default();
+                let hi = end
+                    .as_ref()
+                    .map(|l| self.generate_literal(l))
+                    .unwrap_or_default();
+                format!("{}{}{}", lo, if *inclusive { "..=" } else { ".." }, hi)
+            }
             Pattern::Or(patterns) => {
                 let rust_patterns: Vec<String> =
                     patterns.iter().map(|p| self.pattern_to_rust(p)).collect();
@@ -77,12 +98,13 @@ impl<'ast> CodeGenerator<'ast> {
         use crate::parser::EnumPatternBinding;
         match pattern {
             Pattern::Wildcard => "_".to_string(),
-            Pattern::Identifier(name) => {
-                self.qualify_enum_variant_path(name, scrutinee_ty)
-            }
+            Pattern::Identifier(name) => self.qualify_enum_variant_path(name, scrutinee_ty),
             Pattern::MutBinding(name) => format!("mut {}", name),
             Pattern::Reference(inner) => {
-                format!("&{}", self.generate_pattern_with_scrutinee(inner, scrutinee_ty))
+                format!(
+                    "&{}",
+                    self.generate_pattern_with_scrutinee(inner, scrutinee_ty)
+                )
             }
             Pattern::Ref(name) => format!("ref {}", name),
             Pattern::RefMut(name) => format!("ref mut {}", name),
@@ -105,17 +127,16 @@ impl<'ast> CodeGenerator<'ast> {
                         } else {
                             let field_strs: Vec<String> = fields
                                 .iter()
-                                .map(|(n, pat)| {
-                                    if let Pattern::Identifier(binding) = pat {
-                                        if binding == n {
-                                            return n.clone();
-                                        }
+                                .map(|(n, pat)| match pat {
+                                    Pattern::Identifier(binding) if binding == n => n.clone(),
+                                    Pattern::MutBinding(binding) if binding == n => {
+                                        format!("mut {}", n)
                                     }
-                                    format!(
+                                    _ => format!(
                                         "{}: {}",
                                         n,
                                         self.generate_pattern_with_scrutinee(pat, None)
-                                    )
+                                    ),
                                 })
                                 .collect();
                             if *has_wildcard {
@@ -128,6 +149,21 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             Pattern::Literal(lit) => self.generate_literal(lit),
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let lo = start
+                    .as_ref()
+                    .map(|l| self.generate_literal(l))
+                    .unwrap_or_default();
+                let hi = end
+                    .as_ref()
+                    .map(|l| self.generate_literal(l))
+                    .unwrap_or_default();
+                format!("{}{}{}", lo, if *inclusive { "..=" } else { ".." }, hi)
+            }
             Pattern::Tuple(patterns) => {
                 let pattern_strs: Vec<String> = patterns
                     .iter()
@@ -146,6 +182,25 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// When `variant` is an unqualified enum variant matching `scrutinee_ty`, emit `Enum::Variant`.
+    /// `Enum::Variant` when exactly one user enum declares a variant of this name. A scrutinee whose type is
+    /// not known (a `match` over a `match`) still resolves a bare unit-variant pattern, as the interpreter does.
+    fn unique_enum_variant_key(&self, variant: &str) -> Option<String> {
+        if matches!(variant, "Some" | "None" | "Ok" | "Err") {
+            return None;
+        }
+        let suffix = format!("::{variant}");
+        let mut found = self
+            .enum_variant_types
+            .keys()
+            .chain(self.enum_variant_struct_fields.keys())
+            .filter(|k| k.ends_with(&suffix));
+        let first = found.next()?;
+        if found.any(|k| k != first) {
+            return None;
+        }
+        Some(first.clone())
+    }
+
     fn qualify_enum_variant_path(&self, variant: &str, scrutinee_ty: Option<&Type>) -> String {
         if variant.contains("::") {
             return variant.to_string();
@@ -163,7 +218,7 @@ impl<'ast> CodeGenerator<'ast> {
             return variant.to_string();
         }
         let Some(ty) = scrutinee_ty else {
-            return variant.to_string();
+            return self.unique_enum_variant_key(variant).unwrap_or_else(|| variant.to_string());
         };
         let inner = match ty {
             Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
@@ -183,7 +238,7 @@ impl<'ast> CodeGenerator<'ast> {
             return variant.to_string();
         }
         let Some(key) = self.enum_pattern_registry_key(variant, inner) else {
-            return variant.to_string();
+            return self.unique_enum_variant_key(variant).unwrap_or_else(|| variant.to_string());
         };
         // Only rewrite when this is a known user enum variant — never invent
         // `u8::TAG_NULL` / primitive associated paths for const patterns.
@@ -212,10 +267,10 @@ impl<'ast> CodeGenerator<'ast> {
         variant.to_string()
     }
 
-    pub(super) fn extract_pattern_bindings(
+    pub(super) fn extract_pattern_bindings<B: BindingSet>(
         &self,
         pattern: &Pattern,
-        bindings: &mut std::collections::HashSet<String>,
+        bindings: &mut B,
     ) {
         use crate::parser::EnumPatternBinding;
         match pattern {
@@ -224,25 +279,21 @@ impl<'ast> CodeGenerator<'ast> {
                 // not variable bindings. Treating them as bindings makes match arms emit
                 // `None.clone()` when the scrutinee is behind a reference (E0614-ish noise /
                 // nonsense for Option::None).
-                if name
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_uppercase())
-                {
+                if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
                     // not a binding
                 } else {
-                    bindings.insert(name.clone());
+                    bindings.add(name.clone());
                 }
             }
             Pattern::Reference(inner) => {
                 self.extract_pattern_bindings(inner, bindings);
             }
             Pattern::Ref(name) | Pattern::RefMut(name) => {
-                bindings.insert(name.clone());
+                bindings.add(name.clone());
             }
             Pattern::EnumVariant(_name, binding) => match binding {
                 EnumPatternBinding::Single(var_name) => {
-                    bindings.insert(var_name.clone());
+                    bindings.add(var_name.clone());
                 }
                 EnumPatternBinding::Tuple(patterns) => {
                     for pat in patterns {
@@ -295,7 +346,11 @@ impl<'ast> CodeGenerator<'ast> {
             if field_mut {
                 return true;
             }
-            if let (Some(body), Some(ty)) = (body_expr, binding_type_for(name)) {
+            // Nested Option/enum matches may not infer the payload type
+            // (`route_match` → `fetch` → `Some(note)`). Still consult the arm
+            // body: free `note_get_reply(note)` does not need `ty`.
+            if let Some(body) = body_expr {
+                let ty = binding_type_for(name).unwrap_or(Type::Custom(String::new()));
                 if self.binding_receives_mutating_call_with_sig_check(body, name, &ty) {
                     return true;
                 }
@@ -370,13 +425,14 @@ impl<'ast> CodeGenerator<'ast> {
     pub(super) fn match_expression_binds_refs(&self, expr: &Expression) -> bool {
         match expr {
             Expression::Identifier { name, .. } => {
+                // A parameter or loop binding emitted as a reference (`b: &Val`) binds its payloads by reference.
+                if name != "self" && (self.emitted_rust_ref_formals.contains(name) || self.borrowed_iterator_vars.contains(name)) {
+                    return true;
+                }
                 if let Some(ty) = self.local_var_types.get(name) {
                     return matches!(ty, Type::Reference(_) | Type::MutableReference(_));
                 }
-                if name == "self" && self.inferred_borrowed_params.contains("self") {
-                    return true;
-                }
-                false
+                name == "self" && self.inferred_borrowed_params.contains("self")
             }
             Expression::FieldAccess { object, .. } => {
                 if let Expression::Identifier { name: obj_name, .. } = &**object {
@@ -402,43 +458,46 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             Expression::MethodCall { method, object, .. } => {
-                // .get() on HashMap/BTreeMap always returns Option<&V> in Rust.
-                // Check object type via both type inference and struct field lookup.
-                if method == "get" {
-                    if let Some(obj_ty) = self.infer_expression_type(object) {
-                        if Self::is_hashmap_like_type(&obj_ty) {
-                            return true;
-                        }
-                    }
-                    // Fallback: check struct field types when object is self.field
-                    if let Expression::FieldAccess {
-                        object: fa_obj,
-                        field: fa_field,
-                        ..
-                    } = object
-                    {
-                        if let Expression::Identifier { name, .. } = fa_obj {
-                            if name == "self" {
-                                if let Some(ft) = self.get_struct_field_type(fa_field) {
-                                    if Self::is_hashmap_like_type(&ft) {
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 if let Some(ty) = self.infer_expression_type(expr) {
                     if matches!(ty, Type::Reference(_) | Type::MutableReference(_)) {
                         return true;
                     }
-                    if method == "get" {
-                        if let Type::Option(inner) = &ty {
-                            if matches!(
-                                inner.as_ref(),
-                                Type::Reference(_) | Type::MutableReference(_)
-                            ) {
-                                return true;
+                    if let Type::Option(inner) = &ty {
+                        if matches!(
+                            inner.as_ref(),
+                            Type::Reference(_) | Type::MutableReference(_)
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+                let receiver_type = self
+                    .infer_type_name(object)
+                    .or_else(|| self.infer_indexed_element_type_name(object));
+                if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                    method,
+                    receiver_type.as_deref(),
+                    &self.signature_registry,
+                ) {
+                    return true;
+                }
+                // Fallback: self.field when infer_type_name missed the map receiver type
+                if let Expression::FieldAccess {
+                    object: fa_obj,
+                    field: fa_field,
+                    ..
+                } = object
+                {
+                    if matches!(&**fa_obj, Expression::Identifier { name, .. } if name == "self") {
+                        if let Some(ft) = self.get_struct_field_type(fa_field) {
+                            if let Some(receiver_type) = Self::map_receiver_type_name(&ft) {
+                                if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                    method,
+                                    Some(&receiver_type),
+                                    &self.signature_registry,
+                                ) {
+                                    return true;
+                                }
                             }
                         }
                     }
@@ -456,17 +515,31 @@ impl<'ast> CodeGenerator<'ast> {
                         ..
                     } = function
                     {
-                        if field == "get" {
-                            if let Type::Option(inner) = &ty {
-                                if matches!(
-                                    inner.as_ref(),
-                                    Type::Reference(_) | Type::MutableReference(_)
-                                ) {
-                                    return true;
-                                }
+                        if let Type::Option(inner) = &ty {
+                            if matches!(
+                                inner.as_ref(),
+                                Type::Reference(_) | Type::MutableReference(_)
+                            ) {
+                                return true;
                             }
-                            if let Some(obj_ty) = self.infer_expression_type(fa_obj) {
-                                if Self::is_hashmap_like_type(&obj_ty) {
+                        }
+                        let receiver_type = self
+                            .infer_type_name(fa_obj)
+                            .or_else(|| self.infer_indexed_element_type_name(fa_obj));
+                        if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                            field,
+                            receiver_type.as_deref(),
+                            &self.signature_registry,
+                        ) {
+                            return true;
+                        }
+                        if let Some(obj_ty) = self.infer_expression_type(fa_obj) {
+                            if let Some(receiver_type) = Self::map_receiver_type_name(&obj_ty) {
+                                if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                    field,
+                                    Some(&receiver_type),
+                                    &self.signature_registry,
+                                ) {
                                     return true;
                                 }
                             }
@@ -485,16 +558,40 @@ impl<'ast> CodeGenerator<'ast> {
         field_types.get(field_name).cloned()
     }
 
-    fn is_hashmap_like_type(ty: &Type) -> bool {
+    fn map_receiver_type_name(ty: &Type) -> Option<String> {
         match ty {
+            Type::Parameterized(name, _)
+                if crate::codegen::rust::stdlib_method_traits::is_map_type_name(name) =>
+            {
+                Some(name.clone())
+            }
             Type::Custom(name) => {
-                // Bare "Map" without type params could be a user struct, not a HashMap alias
-                matches!(name.as_str(), "HashMap" | "BTreeMap" | "IndexMap")
+                let base = name.split('<').next().unwrap_or(name);
+                if crate::codegen::rust::stdlib_method_traits::is_map_type_name(base) {
+                    Some(base.to_string())
+                } else {
+                    None
+                }
             }
-            Type::Parameterized(name, _) => {
-                matches!(name.as_str(), "HashMap" | "BTreeMap" | "Map" | "IndexMap")
-            }
-            _ => false,
+            _ => None,
         }
+    }
+}
+
+/// A set the pattern-binding walk can add names to. Callers that go on to iterate the names use a `BTreeSet`
+/// (deterministic order); callers that only test membership may keep a `HashSet`.
+pub(super) trait BindingSet {
+    fn add(&mut self, name: String);
+}
+
+impl BindingSet for std::collections::HashSet<String> {
+    fn add(&mut self, name: String) {
+        self.insert(name);
+    }
+}
+
+impl BindingSet for std::collections::BTreeSet<String> {
+    fn add(&mut self, name: String) {
+        self.insert(name);
     }
 }

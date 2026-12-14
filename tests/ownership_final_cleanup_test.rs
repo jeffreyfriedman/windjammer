@@ -103,7 +103,7 @@ pub struct Manager {
 impl Manager {
     pub fn tick(self, dt: f32) {
         self.paused = false
-        for system in self.systems {
+        for system in mut self.systems {
             system.update(dt)
         }
     }
@@ -113,15 +113,8 @@ fn main() {}
 "#;
 
     let rust = test_utils::compile_single_result(source).expect("wj compile");
-    // Ideal: `for` over `&mut self.systems` so `system` is `&mut Box<dyn System>`.
-    // Current compiler may move `self.systems` by value; still assert the output builds.
-    let _uses_mut_iter = rust.contains("&mut self.systems");
-    let _moves_vec = rust.contains("in self.systems");
-    assert!(
-        _uses_mut_iter || _moves_vec,
-        "Expected loop over `self.systems` in some form; got:\n{}",
-        rust
-    );
+    // The writing loop (ADR-0049) lends each boxed system: `system` is `&mut Box<dyn System>`.
+    assert!(rust.contains("&mut self.systems"), "expected a loop over `&mut self.systems`; got:\n{}", rust);
     assert!(rust_lib_compiles(&rust), "rustc:\n{}", rust);
 }
 

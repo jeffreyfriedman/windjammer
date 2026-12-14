@@ -7,7 +7,34 @@
 //!
 //! This follows the Rust/Clippy model: code compiles, but warnings guide toward better patterns.
 
+pub mod clone_use;
+pub mod codes;
+pub mod dollar_escape;
 pub mod rust_leakage;
+pub mod surface_syntax;
+pub mod missing_value;
+pub mod mixed_int_width;
+pub mod redundant_as_str;
+pub mod trailing_return;
+pub mod trait_receiver;
+
+/// The single lint entry point shared by `wj lint`, `wj build` diagnostics and `wj run --interpret`:
+/// parse `source` and run every Rust-leakage / surface-syntax / diagnostics lint. `None` when it does not parse.
+pub fn lint_text(file_name: &str, source: &str) -> Option<Vec<LintDiagnostic>> {
+    let (n, t) = (file_name.to_string(), source.to_string());
+    std::panic::catch_unwind(move || {
+        let tokens = crate::lexer::Lexer::new(&t).tokenize_with_locations();
+        let mut parser = crate::parser::Parser::new_with_source(tokens, n.clone(), t.clone());
+        parser.enable_span_log();
+        let program = parser.parse().ok()?;
+        let mut linter = rust_leakage::RustLeakageLinter::new(&n).with_receiver_spans(parser.span_snapshot()).with_source(&t);
+        linter.lint_program(&program);
+        linter.lint_source(&t);
+        Some(linter.into_diagnostics())
+    })
+    .ok()
+    .flatten()
+}
 
 use crate::analyzer::AnalyzedFunction;
 use crate::error::SourceLocation;
@@ -90,7 +117,10 @@ impl LintCollector {
         }
     }
 
-    pub fn add(&mut self, diagnostic: LintDiagnostic) {
+    pub fn add(&mut self, mut diagnostic: LintDiagnostic) {
+        // an expression inside `${..}` is located by an interpolation key column (`source_map::INTERP_COLUMN_BASE`, a
+        // million and up): report the column a reader sees, never the key (W0005 printed `326:1171590075`)
+        diagnostic.location.column = crate::source_map::display_column(diagnostic.location.column);
         self.diagnostics.push(diagnostic);
     }
 
@@ -107,11 +137,6 @@ impl LintCollector {
         self.diagnostics.iter().any(|d| d.level == LintLevel::Error)
     }
 
-    pub fn has_warnings(&self) -> bool {
-        self.diagnostics
-            .iter()
-            .any(|d| d.level == LintLevel::Warning)
-    }
 }
 
 /// Linter for Windjammer code
@@ -274,14 +299,6 @@ impl<'ast> Linter<'ast> {
         self.collector.diagnostics
     }
 
-    /// Get diagnostics by level
-    pub fn diagnostics_by_level(&self, level: LintLevel) -> Vec<&LintDiagnostic> {
-        self.collector
-            .diagnostics
-            .iter()
-            .filter(|d| d.level == level)
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -337,6 +354,7 @@ mod owned_but_not_returned_tests {
             returned_parameters: HashSet::new(),
             field_extract_parameters: HashSet::new(),
             field_mutated_parameters: HashSet::new(),
+            field_moved_parameters: HashSet::new(),
             auto_clone_analysis: AutoCloneAnalysis::default(),
             clone_optimizations: vec![],
             struct_mapping_optimizations: vec![],
@@ -348,6 +366,10 @@ mod owned_but_not_returned_tests {
             cow_optimizations: vec![],
             cache_locality: crate::analyzer::CacheLocalityAnalysis::default(),
             str_ref_optimizable_params: HashSet::new(),
+            module_path: Vec::new(),
+            module_const_types: Default::default(),
+            type_aliases: Default::default(),
+            imported_paths: Default::default(), param_traits: Default::default(),
         };
 
         let mut linter = Linter::new();
@@ -360,5 +382,23 @@ mod owned_but_not_returned_tests {
             "expected owned-but-not-returned, got: {:?}",
             diags
         );
+    }
+}
+
+#[cfg(test)]
+mod span_sanity_tests {
+    /// Span sanity: every lint's column is within its line (plus one past the end), including a `.clone()` inside a
+    /// `${..}` interpolation, whose expression is keyed by a column no line reaches.
+    #[test]
+    fn lint_columns_never_exceed_the_line() {
+        let src = "struct P {\n    name: string,\n}\n\nfn main() {\n    let p = P { name: \"a\" }\n    let q = p\n    println(\"${p.name.clone()} and ${q.name.clone()}\")\n    let v = vec![1, 2]\n    for x in v.iter() {\n        println(\"${x}\")\n    }\n}\n";
+        let lints = super::lint_text("t.wj", src).expect("lints");
+        assert!(lints.iter().any(|d| d.lint_name == "W0005"), "the interpolated clone is linted: {lints:?}");
+        let lines: Vec<&str> = src.lines().collect();
+        for d in &lints {
+            let (l, c) = (d.location.line, d.location.column);
+            let len = lines.get(l.saturating_sub(1)).map_or(0, |t| t.chars().count());
+            assert!(c <= len + 1, "{} at {l}:{c} is past the end of line {l} ({len} characters)", d.lint_name);
+        }
     }
 }

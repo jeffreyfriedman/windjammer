@@ -9,6 +9,32 @@ use super::path_utilities::{is_submodule_output_dir, source_dir_for_output};
 
 use crate::test_module_gate::is_test_module;
 
+/// Post-transpile steps shared by `wj build --library` and `wj test --module-file`.
+///
+/// Generates scoped `mod.rs` when requested and strips `main()` for library crates.
+pub fn apply_library_build_post_steps(
+    input_path: &Path,
+    output_dir: &Path,
+    library: bool,
+    module_file: bool,
+) -> Result<()> {
+    let multipass_handled_mod = input_path.is_dir() && library;
+    if module_file && !multipass_handled_mod {
+        if let Some((out_root, src_root)) = mod_file_layout_for_build(input_path, output_dir) {
+            generate_mod_file_with_layout(
+                output_dir,
+                Some((out_root.as_path(), src_root.as_path())),
+            )?;
+        } else {
+            generate_mod_file(output_dir)?;
+        }
+    }
+    if library {
+        super::file_operations::strip_main_functions(output_dir)?;
+    }
+    Ok(())
+}
+
 /// Parse `pub mod name;` lines from mod.wj (subset of module_system parsing; keeps build_utils free of `module_system`).
 fn pub_mod_names_from_mod_wj(content: &str) -> HashSet<String> {
     let mut names = HashSet::new();
@@ -44,6 +70,46 @@ fn mod_declared_in(content: &str, name: &str) -> bool {
     content.contains(&pub_mod)
         || content.contains(&plain)
         || content.contains(&format!("pub mod {} {{", name))
+}
+
+/// `#![cfg(...)]` on the first lines of a generated/hand-written `.rs` module file.
+fn rs_inner_cfg_predicate(rs_path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(rs_path).ok()?;
+    let head: String = content.chars().take(512).collect();
+    let start = head.find("#![cfg(")?;
+    let rest = &head[start + "#![cfg(".len()..];
+    let end = rest.find(')')?;
+    let predicate = rest[..end].trim();
+    if predicate.is_empty() {
+        None
+    } else {
+        Some(predicate.to_string())
+    }
+}
+
+/// Emit `#[cfg(...)]` + `pub mod name;` honoring test gates, `#![cfg]` in `name.rs`, and the project's
+/// `[module_features]` declarations.
+fn push_pub_mod_declaration(out: &mut String, output_dir: &Path, module: &str, features: &crate::config::ModuleFeatures) {
+    if is_test_module(module) {
+        out.push_str("#[cfg(test)]\n");
+    }
+    let rs_path = output_dir.join(format!("{module}.rs"));
+    if let Some(predicate) = rs_inner_cfg_predicate(&rs_path) {
+        out.push_str(&format!("#[cfg({predicate})]\n"));
+    } else {
+        out.push_str(&features.cfg_line(module));
+    }
+    out.push_str(&format!("pub mod {module};\n"));
+}
+
+/// The `[module_features]` that apply to a generated directory: those of the project its sources come from, else
+/// of the project that contains the output.
+fn module_features_for(output_dir: &Path, layout: Option<(&Path, &Path)>) -> crate::config::ModuleFeatures {
+    let from_source = layout.map(|(_, src)| crate::config::ModuleFeatures::near(src)).unwrap_or_default();
+    if from_source != crate::config::ModuleFeatures::default() {
+        return from_source;
+    }
+    crate::config::ModuleFeatures::near(output_dir)
 }
 
 /// When `mod.wj` exists, stub-merge must not re-add stale `.rs` files for modules no longer
@@ -106,7 +172,7 @@ fn should_merge_extra_module(
 }
 
 /// Hand-written module declared in crate-root `lib.rs` and living beside the transpile output
-/// (e.g. `db-types/ffi/` + `lib.rs` with `mod ffi; include!("gen/mod.rs")`). Must not be
+/// (e.g. `types-crate/ffi/` + `lib.rs` with `mod ffi; include!("gen/mod.rs")`). Must not be
 /// re-declared inside `gen/mod.rs` or rustc reports E0428 duplicate definitions.
 fn is_crate_root_handwritten_module(output_dir: &Path, name: &str) -> bool {
     let Some(crate_root) = output_dir.parent() else {
@@ -246,6 +312,8 @@ pub(crate) fn generate_mod_file_with_layout(
                 let _ = std::fs::remove_file(&lib_items_path);
             }
             std::fs::write(&lib_rs, cleaned + "\n")?;
+            // Regenerating lib.rs drops the `tests/lib.rs` hook; restore it for crates that have one.
+            crate::rust_integration_tests::wire_tests_lib_into_crate_root(output_dir)?;
 
             if lib_rs.exists() {
                 let cargo_toml_path = output_dir.join("Cargo.toml");
@@ -267,9 +335,15 @@ pub(crate) fn generate_mod_file_with_layout(
 
 /// Recursively generate mod.rs for a directory and all its subdirectories.
 /// Processes subdirectories first (depth-first) so parent mod.rs can reference child modules.
+/// The `mod.rs` of one directory module (and its subdirectories), written as a project build writes it.
+pub(crate) fn generate_directory_mod_file(dir: &Path, layout: Option<(&Path, &Path)>) -> Result<()> {
+    generate_mod_file_recursive(dir, layout)
+}
+
 fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>) -> Result<()> {
     use colored::*;
     use std::fs;
+    let features = module_features_for(output_dir, layout);
 
     // Step 1: Recursively generate mod.rs for subdirectories that have .rs files
     let subdirs: Vec<_> = fs::read_dir(output_dir)?
@@ -359,7 +433,11 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                             if !is_reserved_cargo_layout_dir(dir_name)
                                 && path.join("mod.rs").exists()
                                 && !mod_declared_in(&content, dir_name)
-                                && should_merge_extra_module(dir_name, sibling_src.as_deref(), output_dir)
+                                && should_merge_extra_module(
+                                    dir_name,
+                                    sibling_src.as_deref(),
+                                    output_dir,
+                                )
                             {
                                 extra_modules.push(dir_name.to_string());
                             }
@@ -399,12 +477,10 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                 if !extra_modules.is_empty() {
                     extra_modules.sort();
                     for m in &extra_modules {
-                        if is_test_module(m) {
-                            updated.push_str("\n#[cfg(test)]");
-                            updated.push_str(&format!("\npub mod {};", m));
-                        } else {
-                            updated.push_str(&format!("\npub mod {};", m));
-                            updated.push_str(&format!("\npub use {}::*;", m));
+                        updated.push('\n');
+                        push_pub_mod_declaration(&mut updated, output_dir, m, &features);
+                        if !is_test_module(m) {
+                            updated.push_str(&format!("pub use {m}::*;\n"));
                         }
                     }
                     updated.push('\n');
@@ -533,7 +609,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
         }
     }
 
-    if modules.is_empty() {
+    if modules.is_empty() && !output_dir.join("_mod_items.rs").exists() {
         return Ok(());
     }
 
@@ -545,7 +621,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
     // in mod.rs because its .rs file persists from the previous build.
     modules.retain(|m| should_merge_extra_module(m, sibling_src.as_deref(), output_dir));
 
-    if modules.is_empty() {
+    if modules.is_empty() && !output_dir.join("_mod_items.rs").exists() {
         return Ok(());
     }
 
@@ -633,23 +709,43 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
             }
         }
     }
+
+    // When `_mod_items.rs` is absent (incremental regen), fall back to source `mod.wj`
+    // so cross-crate `pub use other_crate::Item` survives into auto-generated mod.rs.
+    if user_reexports.is_empty() {
+        if let Some(ref src_dir) = sibling_src {
+            let mod_wj = src_dir.join("mod.wj");
+            if mod_wj.exists() {
+                if let Ok(wj_content) = fs::read_to_string(&mod_wj) {
+                    let local_modules: std::collections::HashSet<&str> =
+                        modules.iter().map(|s| s.as_str()).collect();
+                    let (_, pub_uses) =
+                        crate::module_system::import_resolution::parse_mod_declarations(
+                            &wj_content,
+                        );
+                    for path in pub_uses {
+                        let first = path.split("::").next().unwrap_or("");
+                        if is_test_module(first) {
+                            continue;
+                        }
+                        if local_modules.contains(first) {
+                            user_reexports.push(format!("pub use self::{};", path));
+                        } else {
+                            // External crate (e.g. search_index::Bm25Index) — keep absolute path.
+                            user_reexports.push(format!("pub use {};", path));
+                        }
+                    }
+                }
+            }
+        }
+    }
     let has_user_reexports = !user_reexports.is_empty();
 
     let mut content = String::from("// Auto-generated mod.rs by Windjammer CLI\n");
     content.push_str("// This file declares all generated Windjammer modules\n\n");
 
     for module in &modules {
-        let needs_desktop_gate = module.starts_with("desktop_")
-            || (module.starts_with("app_") && module != "app_reactive");
-        let needs_test_gate = is_test_module(module);
-
-        if needs_test_gate {
-            content.push_str("#[cfg(test)]\n");
-        }
-        if needs_desktop_gate {
-            content.push_str("#[cfg(feature = \"desktop\")]\n");
-        }
-        content.push_str(&format!("pub mod {};\n", module));
+        push_pub_mod_declaration(&mut content, output_dir, module, &features);
     }
 
     content.push_str("\n// Re-export public items\n");
@@ -667,30 +763,29 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                 continue;
             }
 
-            let needs_desktop_gate = module.starts_with("desktop_")
-                || (module.starts_with("app_") && module != "app_reactive");
+            let gate = features.cfg_line(module);
 
             if modules_with_conflicts.contains(module) {
                 if let Some(exports) = type_exports.get(module) {
                     for symbol in exports {
                         if !conflicting_symbols.contains(symbol) {
-                            if needs_desktop_gate {
-                                content.push_str("#[cfg(feature = \"desktop\")]\n");
-                            }
+                            content.push_str(&gate);
                             content.push_str(&format!("pub use {}::{};\n", module, symbol));
                         }
                     }
                 }
             } else {
-                if needs_desktop_gate {
-                    content.push_str("#[cfg(feature = \"desktop\")]\n");
-                }
+                content.push_str(&gate);
                 content.push_str(&format!("pub use {}::*;\n", module));
             }
         }
     }
 
     // Append real code from mod.wj (traits, structs, impls, functions).
+    // P3.572: `--module-file` may call generate_mod_file twice. The first pass
+    // merges `_mod_items.rs` then deletes it; the second must not drop the
+    // already-merged "// Code from mod.wj" section from the existing file.
+    let mut appended_mod_wj_code = false;
     if has_real_code {
         if let Some(ref items_content) = mod_items_content {
             content.push_str("\n// Code from mod.wj (traits, structs, impls)\n");
@@ -714,6 +809,18 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                 content.push_str(line);
                 content.push('\n');
             }
+            appended_mod_wj_code = true;
+        }
+    }
+    if !appended_mod_wj_code {
+        if let Ok(existing) = fs::read_to_string(&existing_mod_rs) {
+            if let Some(preserved) = extract_mod_wj_code_section(&existing) {
+                content.push_str("\n// Code from mod.wj (traits, structs, impls)\n");
+                content.push_str(&preserved);
+                if !preserved.ends_with('\n') {
+                    content.push('\n');
+                }
+            }
         }
     }
 
@@ -732,6 +839,28 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
     );
 
     Ok(())
+}
+
+/// Body after `// Code from mod.wj (traits, structs, impls)` in a prior mod.rs.
+/// Used when `_mod_items.rs` was already consumed by an earlier `--module-file` pass.
+fn extract_mod_wj_code_section(existing_mod_rs: &str) -> Option<String> {
+    const MARKER: &str = "// Code from mod.wj (traits, structs, impls)";
+    let mut lines = existing_mod_rs.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() == MARKER {
+            let mut body = String::new();
+            for rest in lines {
+                body.push_str(rest);
+                body.push('\n');
+            }
+            let has_code = body.lines().any(|l| {
+                let t = l.trim();
+                !t.is_empty() && !t.starts_with("//")
+            });
+            return has_code.then_some(body);
+        }
+    }
+    None
 }
 
 /// Cleanup stale .rs files that conflict with generated directory modules.
@@ -786,4 +915,105 @@ pub fn cleanup_stale_module_files_recursive(dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod cfg_gated_module_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn rs_inner_cfg_predicate_reads_wasm_arch_gate() {
+        let temp = tempfile::tempdir().unwrap();
+        let rs = temp.path().join("examples_wasm.rs");
+        fs::write(
+            &rs,
+            "#![cfg(target_arch = \"wasm32\")]\n\npub fn run() {}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            rs_inner_cfg_predicate(&rs).as_deref(),
+            Some("target_arch = \"wasm32\"")
+        );
+    }
+
+    #[test]
+    fn push_pub_mod_declaration_emits_matching_cfg() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("desktop_app.rs"),
+            "#![cfg(feature = \"desktop\")]\npub struct DesktopApp;\n",
+        )
+        .unwrap();
+        let mut out = String::new();
+        push_pub_mod_declaration(&mut out, temp.path(), "desktop_app", &crate::config::ModuleFeatures::default());
+        assert!(
+            out.contains("#[cfg(feature = \"desktop\")]\n")
+                && out.contains("pub mod desktop_app;\n"),
+            "got:\n{out}"
+        );
+    }
+
+    #[test]
+    fn extract_mod_wj_code_section_keeps_inline_struct() {
+        let existing = r#"// Auto-generated mod.rs by Windjammer CLI
+pub mod host_helpers;
+pub use host_helpers::*;
+
+// Code from mod.wj (traits, structs, impls)
+pub struct Host {
+    pub ticks: i64,
+}
+"#;
+        let body = extract_mod_wj_code_section(existing).expect("section");
+        assert!(
+            body.contains("pub struct Host"),
+            "P3.572: preserved section must include Host; got:\n{body}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cross_crate_pub_use_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn regenerates_cross_crate_pub_use_from_mod_wj_without_mod_items() {
+        let temp = tempfile::tempdir().unwrap();
+        let out = temp.path().join("gen/observability");
+        let src = temp.path().join("src/observability");
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("mod.wj"),
+            "pub mod observability_layer\npub use observability_layer::ObservabilityLayer\npub use search_index::Bm25Index\npub use search_index::PartTextStats\n",
+        )
+        .unwrap();
+        fs::write(
+            out.join("observability_layer.rs"),
+            "pub struct ObservabilityLayer;\n",
+        )
+        .unwrap();
+        // Auto-generated mod.rs WITHOUT cross-crate re-exports (bug state).
+        fs::write(
+            out.join("mod.rs"),
+            "// Auto-generated mod.rs by Windjammer CLI\npub mod observability_layer;\n\n// Re-export public items\npub use observability_layer::*;\n",
+        )
+        .unwrap();
+
+        let out_root = temp.path().join("gen");
+        let src_root = temp.path().join("src");
+        generate_mod_file_with_layout(&out, Some((&out_root, &src_root))).unwrap();
+
+        let regenerated = fs::read_to_string(out.join("mod.rs")).unwrap();
+        assert!(
+            regenerated.contains("pub use search_index::Bm25Index"),
+            "expected cross-crate Bm25Index re-export, got:\n{regenerated}"
+        );
+        assert!(
+            regenerated.contains("pub use search_index::PartTextStats"),
+            "expected cross-crate PartTextStats re-export, got:\n{regenerated}"
+        );
+    }
 }

@@ -19,7 +19,17 @@ impl<'ast> CodeGenerator<'ast> {
                     return_type,
                 ));
             } else {
-                output.push_str(&self.type_to_rust(return_type));
+                let rendered = self.type_to_rust(return_type);
+                // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
+                match rendered.strip_prefix("fn(") {
+                    Some(rest)
+                        if matches!(return_type, Type::FunctionPointer { .. }) && !func.is_extern =>
+                    {
+                        output.push_str("impl Fn(");
+                        output.push_str(rest);
+                    }
+                    _ => output.push_str(&rendered),
+                }
             }
         }
 
@@ -40,6 +50,20 @@ impl<'ast> CodeGenerator<'ast> {
         self.indent_level += 1;
     }
 
+    /// ADR-0021: the program's capability grant, installed before anything else in `main` runs. Present only when the
+    /// compiler could not prove every sink call inside the grant (computed paths, hosts, names).
+    pub(in crate::codegen::rust) fn capability_install_statement(&self, func: &FunctionDecl<'ast>) -> Option<String> {
+        let install = self.config.capability_install.as_ref()?;
+        (func.name == "main" && !self.is_module).then(|| format!("{}{};\n", self.indent(), install))
+    }
+
+    /// Same, for a `main` that has wrapping decorators (`@timeout`, `@bench`, ...).
+    pub(in crate::codegen::rust) fn push_capability_install(&self, func: &FunctionDecl<'ast>, output: &mut String) {
+        if let Some(stmt) = self.capability_install_statement(func) {
+            output.push_str(&stmt);
+        }
+    }
+
     pub(in crate::codegen::rust) fn append_regular_function_body_and_close(
         &mut self,
         func: &FunctionDecl<'ast>,
@@ -49,8 +73,18 @@ impl<'ast> CodeGenerator<'ast> {
         // Set flag to enable implicit return for last statement
         let old_in_function_body = self.in_function_body;
         self.in_function_body = true;
+        let import_scope = self.push_function_local_import_scope(&func.body);
         let mut body_code = self.generate_block(&func.body);
+        // ADR-0021: install the program's capability grant before anything else in `main` runs (only present when
+        // the compiler could not prove every sink call inside the grant)
+        if let Some(stmt) = self.capability_install_statement(func) {
+            body_code = format!("{stmt}{body_code}");
+        }
+        self.pop_function_local_import_scope(import_scope);
         self.in_function_body = old_in_function_body;
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::Durable)) {
+            body_code = self.wrap_durable_body(func, body_code); // ADR-0021 E4b
+        }
 
         // PHASE 6 OPTIMIZATION: Add defer drop logic before function returns
         // This defers heavy deallocations to a background thread for 10,000x speedup
@@ -64,4 +98,72 @@ impl<'ast> CodeGenerator<'ast> {
         self.indent_level -= 1;
         output.push('}');
     }
+
+    /// File-scope `use std::strings` is recorded before any body runs. A
+    /// function-local import is only in scope for that body, so call sites
+    /// (`strings.len`) see the module and emit `strings::len`.
+    fn push_function_local_import_scope(
+        &mut self,
+        body: &[&Statement<'ast>],
+    ) -> FunctionLocalImportScope {
+        let mut added_modules = Vec::new();
+        let mut added_alias_keys = Vec::new();
+        let mut added_roots = Vec::new();
+        for stmt in body {
+            let Statement::Use { path, alias, .. } = stmt else {
+                continue;
+            };
+            if let Some(alias_name) = alias {
+                if !self.module_alias_map.contains_key(alias_name) {
+                    if let Some(last) = path.last() {
+                        self.module_alias_map
+                            .insert(alias_name.clone(), last.clone());
+                        added_alias_keys.push(alias_name.clone());
+                    }
+                }
+            }
+            if path.first().is_some_and(|p| p == "std") {
+                if path.len() >= 2 {
+                    let module = &path[1];
+                    if module
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_lowercase())
+                        && self.runtime_std_module_imports.insert(module.clone())
+                    {
+                        added_modules.push(module.clone());
+                    }
+                }
+            } else if let Some(first) = path.first() {
+                if !matches!(first.as_str(), "crate" | "super" | "self")
+                    && self.imported_path_roots.insert(first.clone())
+                {
+                    added_roots.push(first.clone());
+                }
+            }
+        }
+        FunctionLocalImportScope {
+            added_modules,
+            added_alias_keys,
+            added_roots,
+        }
+    }
+
+    fn pop_function_local_import_scope(&mut self, scope: FunctionLocalImportScope) {
+        for name in scope.added_modules {
+            self.runtime_std_module_imports.remove(&name);
+        }
+        for name in scope.added_alias_keys {
+            self.module_alias_map.remove(&name);
+        }
+        for name in scope.added_roots {
+            self.imported_path_roots.remove(&name);
+        }
+    }
+}
+
+struct FunctionLocalImportScope {
+    added_modules: Vec<String>,
+    added_alias_keys: Vec<String>,
+    added_roots: Vec<String>,
 }

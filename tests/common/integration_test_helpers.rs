@@ -27,6 +27,9 @@ use windjammer::{build_project_ext, CompilationTarget};
 const CARGO_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Serializes `cargo check` invocations to reduce flakes when the suite runs with high parallelism.
+/// Set after the first completed `cargo check` (the shared target then holds the dependency build).
+static CARGO_TARGET_WARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 static CARGO_CHECK_LOCK: Mutex<()> = Mutex::new(());
 
 /// Temporary Windjammer project: `src/**/*.wj` → `build/**/*.rs` via multipass compilation.
@@ -35,6 +38,8 @@ pub struct MultiFileTest {
     project_root: PathBuf,
     src_root: PathBuf,
     build_dir: PathBuf,
+    /// Extra `windjammer-runtime` Cargo features for [`Self::cargo_check`] (e.g. `"db"`).
+    runtime_features: Vec<String>,
     _temp_dir: TempDir,
 }
 
@@ -56,8 +61,15 @@ impl MultiFileTest {
             project_root,
             src_root,
             build_dir,
+            runtime_features: Vec::new(),
             _temp_dir: temp_dir,
         }
+    }
+
+    /// Enable `windjammer-runtime` features for subsequent [`Self::cargo_check`] (e.g. `"db"`).
+    pub fn with_runtime_features(mut self, features: &[&str]) -> Self {
+        self.runtime_features = features.iter().map(|s| (*s).to_string()).collect();
+        self
     }
 
     /// Path to the generated output directory (`build/`).
@@ -138,55 +150,80 @@ impl MultiFileTest {
     /// **Scope:** Supports **flat** `build/*.rs` layouts (typical for `src/*.wj`-only projects).
     /// Nested module trees are not wired automatically; use [`Self::compile`] and string asserts, or
     /// extend this helper.
-    pub fn assert_compiles_without_error(&self) {
+    ///
+    /// Returns `Err` with stderr on failure (prefer over panic for `?`-style gate tests).
+    pub fn cargo_check(&self) -> Result<(), String> {
         self.compile()
-            .unwrap_or_else(|e| panic!("compile failed before cargo check: {}", e));
+            .map_err(|e| format!("compile failed before cargo check: {e}"))?;
 
-        write_flat_lib_rs(&self.build_dir).expect("write lib.rs");
-        write_verify_cargo_toml(&self.build_dir).expect("write Cargo.toml for cargo check");
+        // Nested multipass emits `mod.rs` + `subdir/mod.rs`. Prefer that tree over a
+        // flat `lib.rs` that only sees top-level `.rs` files (drops `adapters/request.rs`).
+        if self.build_dir.join("mod.rs").exists() {
+            fs::copy(self.build_dir.join("mod.rs"), self.build_dir.join("lib.rs"))
+                .map_err(|e| format!("copy mod.rs → lib.rs: {e}"))?;
+        } else {
+            write_flat_lib_rs(&self.build_dir).map_err(|e| format!("write lib.rs: {e}"))?;
+        }
+        write_verify_cargo_toml(&self.build_dir, &self.runtime_features)
+            .map_err(|e| format!("write Cargo.toml for cargo check: {e}"))?;
 
         let _guard = CARGO_CHECK_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-
         let shared_target = shared_cargo_target_dir();
 
         let mut child = Command::new("cargo")
             .current_dir(&self.build_dir)
             .env("CARGO_TARGET_DIR", &shared_target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
             .args(["check", "--quiet"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            // Files, not pipes: an undrained pipe blocks cargo once it fills, which looks like a hang.
+            .stdout(Stdio::from(fs::File::create(self.build_dir.join("cargo.stdout")).map_err(|e| e.to_string())?))
+            .stderr(Stdio::from(fs::File::create(self.build_dir.join("cargo.stderr")).map_err(|e| e.to_string())?))
             .spawn()
-            .unwrap_or_else(|e| panic!("failed to spawn cargo check: {}", e));
+            .map_err(|e| format!("failed to spawn cargo check: {e}"))?;
 
+        // The timeout is a hang guard. The first check in a process may compile the shared target's
+        // dependencies from scratch (minutes on a loaded machine), so only warm checks are timed.
+        let warm = CARGO_TARGET_WARM.load(std::sync::atomic::Ordering::SeqCst);
         let deadline = Instant::now() + CARGO_TIMEOUT;
         loop {
             match child.try_wait() {
                 Ok(Some(_)) => break,
                 Ok(None) => {
-                    if Instant::now() >= deadline {
+                    if warm && Instant::now() >= deadline {
                         let _ = child.kill();
                         let _ = child.wait();
-                        panic!(
+                        return Err(format!(
                             "cargo check TIMED OUT after {}s in {}",
                             CARGO_TIMEOUT.as_secs(),
                             self.build_dir.display()
-                        );
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
-                Err(e) => panic!("error waiting for cargo check: {}", e),
+                Err(e) => return Err(format!("error waiting for cargo check: {e}")),
             }
         }
 
-        let output = child.wait_with_output()
-            .unwrap_or_else(|e| panic!("failed to collect cargo check output: {}", e));
+        let status = child.wait().map_err(|e| format!("failed to wait for cargo check: {e}"))?;
+        CARGO_TARGET_WARM.store(true, std::sync::atomic::Ordering::SeqCst);
 
-        assert!(
-            output.status.success(),
-            "cargo check failed in {}.\nstderr:\n{}",
-            self.build_dir.display(),
-            String::from_utf8_lossy(&output.stderr),
-        );
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "cargo check failed in {}.\nstderr:\n{}",
+                self.build_dir.display(),
+                fs::read_to_string(self.build_dir.join("cargo.stderr")).unwrap_or_default(),
+            ))
+        }
+    }
+
+    /// Compile then `cargo check` the generated Rust (panics on failure).
+    /// Prefer [`Self::cargo_check`] when the test wants a `Result`.
+    pub fn assert_compiles_without_error(&self) {
+        self.cargo_check()
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -242,9 +279,14 @@ fn path_to_toml_string(path: &Path) -> String {
     s.replace('\\', "/")
 }
 
-fn write_verify_cargo_toml(build_dir: &Path) -> io::Result<()> {
+fn write_verify_cargo_toml(build_dir: &Path, runtime_features: &[String]) -> io::Result<()> {
     let runtime = windjammer_runtime_path_for_integration_tests();
     let runtime_display = path_to_toml_string(&runtime.canonicalize().unwrap_or(runtime));
+    let features_toml = {
+        let mut quoted: Vec<String> = vec!["\"full\"".to_string()];
+        quoted.extend(runtime_features.iter().map(|f| format!("\"{}\"", f.replace('"', ""))));
+        format!(", features = [{}]", quoted.join(", "))
+    };
     let cargo = format!(
         r#"[package]
 name = "wj_multi_file_integration_verify"
@@ -254,7 +296,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-windjammer-runtime = {{ path = "{}", default-features = false }}
+windjammer-runtime = {{ path = "{}", default-features = false{} }}
 smallvec = "1.13"
 serde = {{ version = "1.0", features = ["derive"] }}
 
@@ -262,7 +304,7 @@ serde = {{ version = "1.0", features = ["derive"] }}
 path = "lib.rs"
 name = "wj_multi_file_integration_verify"
 "#,
-        runtime_display
+        runtime_display, features_toml
     );
     fs::write(build_dir.join("Cargo.toml"), cargo)
 }
@@ -274,7 +316,5 @@ fn windjammer_runtime_path_for_integration_tests() -> PathBuf {
 
 /// Shared target directory so integration tests don't rebuild deps from scratch.
 fn shared_cargo_target_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("wj_integration_verify")
+    windjammer::cargo_cache::verify_target_dir()
 }

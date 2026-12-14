@@ -54,6 +54,115 @@ jobs:
             -W clippy::complexity \
             -W clippy::perf
 
+  clippy-ratchet:
+    # Lint counts depend on cfg(target_os) code, so each OS keeps its own baseline (scripts/ci/clippy-baseline-<os>.toml).
+    # The toolchain is pinned to the nightly the baselines were measured with (rustc 1.100.0-nightly, 2026-09-01):
+    # a new clippy release adds lints, which would move every count at once and be mistaken for a regression.
+    name: Clippy ratchet (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-09-01
+          components: clippy
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Clippy ratchet (counts may only go down)
+        run: scripts/ci/clippy-ratchet.sh
+
+  orphan-tests:
+    name: Orphan Test Files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Check out the ecosystem packages (the scripts under scripts/wj use them)
+        uses: actions/checkout@v6
+        with:
+          repository: jeffreyfriedman/windjammer-ecosystem
+          path: windjammer-ecosystem
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Build wj
+        run: cargo build --release --bin wj
+
+      - name: Fail on test files no runner reaches
+        run: ./target/release/wj run scripts/wj/check_orphan_tests.wj
+
+      - name: Script ports match their recorded originals (tests/py_ports)
+        run: ./target/release/wj run scripts/wj/port_gates.wj --wj $PWD/target/release/wj
+
+      - name: Economics D7 counts match the recorded suite (docs/economics/DEFINITION.md)
+        run: ./target/release/wj run scripts/wj/economics.wj --static --check bench/economics/results/static.json
+
+      - name: Every economics measuring path on this runner measures a known command (time, rusage helper, wall, callgrind)
+        run: ./target/release/wj run scripts/wj/economics.wj --selftest
+
+      - name: The advantages docs/economics claims hold in the committed measured run
+        run: ./target/release/wj run scripts/wj/economics_report.wj bench/economics/results/mac-20261116.json --gate
+
+  docs-truth:
+    name: Docs Truth (generated docs, examples, links)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Build wj and wj-docs
+        run: cargo build --release --bin wj --bin wj-docs
+
+      - name: Verify generated docs, doc examples, links, claims, freshness, EBNF, README quickstart (sh,verify fences run with this wj)
+        run: WJ_DOCS_REQUIRE_EXEC=1 WJ_BIN=$PWD/target/release/wj scripts/docs_gen.sh --verify
+
+      - name: Docs-truth mutation self-tests
+        run: cargo test --release --features cli --test docs_truth
+
+      - name: Interpreter feature registry, parser arena soundness, error-catalog determinism
+        run: cargo test --release --test interpreter_features --test parser_arena_soundness && cargo test --release --lib error_catalog
+
+  examples-gate:
+    name: Examples (every example runs or checks, or does not exist)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Run examples/EXAMPLES.toml (interpreter runs with expect, in-process checks)
+        run: cargo test --release --features cli --test examples_gate
+
   version-check:
     name: Version Alignment
     runs-on: ubuntu-latest
@@ -257,7 +366,9 @@ jobs:
       
       - name: Build tests (release mode)
         shell: bash
-        run: cargo test --release --all-features --no-run
+        # NEVER --all-features here: it enables every *_tests suite feature and compiles out the
+        # ~120 files gated with #![cfg(not(any(...))). tests/feature_gate_guard_test.rs fails if it happens.
+        run: cargo test --release --workspace --no-run
       
       - name: Clean debug artifacts before running tests
         shell: bash
@@ -270,7 +381,7 @@ jobs:
         run: |
           export PATH="$PWD/target/release:$PATH"
           set +e
-          cargo nextest run --release --all-features \
+          cargo nextest run --release --workspace \
             --profile ci \
             --failure-output immediate-final \
             --success-output never 2>&1 | tee /tmp/nextest-output.txt
@@ -288,15 +399,16 @@ jobs:
             sed 's/.*FAIL \[[^]]*\] [^ ]* //' | \
             sort > /tmp/actual-failures.txt
           
-          # Compare against known failures
+          # Compare against known failures (ignore # comments / blank lines)
           KNOWN=".config/known-test-failures.txt"
           if [ ! -f "$KNOWN" ]; then
             echo "❌ No known-failures file found and tests failed"
             exit 1
           fi
+          grep -vE '^\s*(#|$)' "$KNOWN" | sort > /tmp/known-failures.txt || true
           
           # Find NEW failures (in actual but not in known)
-          NEW_FAILURES=$(comm -23 /tmp/actual-failures.txt "$KNOWN")
+          NEW_FAILURES=$(comm -23 /tmp/actual-failures.txt /tmp/known-failures.txt)
           
           if [ -n "$NEW_FAILURES" ]; then
             echo "❌ NEW test failures detected (not in known-test-failures.txt):"
@@ -307,19 +419,24 @@ jobs:
           fi
           
           # Find FIXED tests (in known but not in actual — celebrate!)
-          FIXED=$(comm -23 "$KNOWN" /tmp/actual-failures.txt)
+          FIXED=$(comm -23 /tmp/known-failures.txt /tmp/actual-failures.txt)
           if [ -n "$FIXED" ]; then
             echo "🎉 Tests that are now PASSING (remove from known-test-failures.txt):"
             echo "$FIXED"
           fi
           
           ACTUAL_COUNT=$(wc -l < /tmp/actual-failures.txt | tr -d ' ')
-          KNOWN_COUNT=$(wc -l < "$KNOWN" | tr -d ' ')
+          KNOWN_COUNT=$(wc -l < /tmp/known-failures.txt | tr -d ' ')
           echo "✅ No new failures. Known: $KNOWN_COUNT, Actual: $ACTUAL_COUNT"
       
       - name: Run doctests
         shell: bash
         run: cargo test --release --doc
+
+      - name: Test scripts parse
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./target/release/wj check scripts/wj/check_test_ratchet.wj
       
       - name: Test examples (Unix)
         if: matrix.rust == 'stable' && runner.os != 'Windows'

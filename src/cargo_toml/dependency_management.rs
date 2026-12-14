@@ -21,109 +21,25 @@ pub(crate) fn sanitize_path_for_toml(path: &Path) -> String {
 
 /// Find windjammer-runtime path for Cargo.toml dependency
 pub(crate) fn find_windjammer_runtime_path() -> PathBuf {
-    if let Ok(path) = std::env::var("WINDJAMMER_RUNTIME_PATH") {
-        let p = PathBuf::from(path);
-        if p.join("Cargo.toml").exists() {
-            return p;
-        }
-    }
-
-    // Baked in when the wj binary was built — works for cargo install and dev builds
-    let compiler_runtime =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-    if compiler_runtime.join("Cargo.toml").exists() {
-        return compiler_runtime;
-    }
-
-    let mut current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let original_cwd = current.clone();
-
-    // Try current directory first (if we're in windjammer repo)
-    if current
-        .join("crates/windjammer-runtime/Cargo.toml")
-        .exists()
-    {
-        return current.join("crates/windjammer-runtime");
-    }
-
-    // Also check windjammer/ subdirectory (running from workspace root)
-    if current
-        .join("windjammer/crates/windjammer-runtime/Cargo.toml")
-        .exists()
-    {
-        return current.join("windjammer/crates/windjammer-runtime");
-    }
-
-    // Search upward (up to 8 levels — covers src/wj/windjammer from unrelated projects)
-    for _ in 0..8 {
-        if let Some(parent) = current.parent() {
-            if parent
-                .join("wj/windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return parent.join("wj/windjammer/crates/windjammer-runtime");
-            }
-            if parent
-                .join("windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return parent.join("windjammer/crates/windjammer-runtime");
-            }
-            if parent.join("crates/windjammer-runtime/Cargo.toml").exists() {
-                return parent.join("crates/windjammer-runtime");
-            }
-            current = parent.to_path_buf();
-        } else {
-            break;
-        }
-    }
-
-    // Try the compiler executable location (wj in target/release/ or ~/.cargo/bin/)
-    if let Ok(exe_path) = std::env::current_exe() {
-        let mut search = exe_path
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_default();
-        for _ in 0..6 {
-            if search.join("crates/windjammer-runtime/Cargo.toml").exists() {
-                return search.join("crates/windjammer-runtime");
-            }
-            if search
-                .join("windjammer/crates/windjammer-runtime/Cargo.toml")
-                .exists()
-            {
-                return search.join("windjammer/crates/windjammer-runtime");
-            }
-            if !search.pop() {
-                break;
-            }
-        }
-    }
-
-    // Fallback: relative paths from original cwd
-    for rel in [
-        "../windjammer/crates/windjammer-runtime",
-        "../../wj/windjammer/crates/windjammer-runtime",
-        "../../../wj/windjammer/crates/windjammer-runtime",
-    ] {
-        let candidate = original_cwd.join(rel);
-        if candidate.join("Cargo.toml").exists() {
-            return candidate;
-        }
-    }
-
-    panic!(
-        "windjammer-runtime not found. Set WINDJAMMER_RUNTIME_PATH or install wj from the Windjammer source tree."
-    )
+    find_windjammer_runtime_path_with(None)
 }
 
-/// Convert a `DependencySpec` into a Cargo.toml dependency line.
-///
-/// Relative `path` entries are resolved against `base_dir` (the directory containing
-/// `wj.toml` / source `Cargo.toml`) and emitted as absolute paths so they remain valid
-/// when the generated manifest lives in `gen/` rather than the crate root.
-pub(crate) fn dep_spec_to_cargo_line(name: &str, spec: &crate::config::DependencySpec) -> String {
-    dep_spec_to_cargo_line_with_base(name, spec, None)
+/// Like [`find_windjammer_runtime_path`], honoring an explicit override
+/// (`CompilerConfig::runtime_path`) when it points at a crate.
+pub(crate) fn find_windjammer_runtime_path_with(override_path: Option<&Path>) -> PathBuf {
+    if let Some(p) = override_path {
+        if p.join("Cargo.toml").exists() {
+            return p.to_path_buf();
+        }
+    }
+
+    // Installed/embedded runtime crate (baked into the binary, materialized into the
+    // wj cache). Never discovered via the cwd, the checkout the binary was built from,
+    // or directories next to the executable.
+    // Persistent root: the compiled runtime lives in the shared cargo tree, so its source must outlive OS temp purges.
+    let root = crate::cargo_cache::cache_root().join("embedded");
+    crate::embedded_assets::materialize_in(crate::embedded_assets::Asset::RuntimeCrate, &root)
+        .unwrap_or_else(|e| panic!("cannot materialize embedded windjammer-runtime: {e}"))
 }
 
 pub(crate) fn dep_spec_to_cargo_line_with_base(
@@ -141,6 +57,7 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
             path,
             git,
             branch,
+            package,
             registry: _,
         } => {
             let mut parts = Vec::new();
@@ -152,8 +69,19 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
                 parts.push(format!("features = [{}]", feat_str.join(", ")));
             }
             if let Some(p) = path {
-                let resolved = resolve_dep_path_for_gen_manifest(p, base_dir);
+                let resolved = windjammer_package_build_dir(resolve_dep_path_for_gen_manifest(&crate::package::graph::expand_path_vars(p).unwrap_or_else(|_| p.clone()), base_dir));
                 parts.push(format!("path = \"{}\"", resolved));
+                // Cargo matches a dependency to a package by name. A generated Windjammer crate is named with
+                // underscores (`foo_core`) whatever its `wj.toml` says (`foo-core`), so the name the crate at
+                // this path declares is stated when it is not the dependency's key.
+                if package.is_none() {
+                    let declared = std::fs::read_to_string(Path::new(&resolved).join("Cargo.toml"))
+                        .ok()
+                        .and_then(|manifest| super::toml_generation::read_package_name_from_package_section(&manifest));
+                    if let Some(declared) = declared.filter(|d| d != name) {
+                        parts.push(format!("package = \"{declared}\""));
+                    }
+                }
             }
             if let Some(g) = git {
                 parts.push(format!("git = \"{}\"", g));
@@ -161,8 +89,44 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
             if let Some(b) = branch {
                 parts.push(format!("branch = \"{}\"", b));
             }
+            if let Some(pkg) = package {
+                parts.push(format!("package = \"{}\"", pkg));
+            }
             format!("{} = {{ {} }}", name, parts.join(", "))
         }
+    }
+}
+
+/// A path dependency on a Windjammer *source* package (`wj.toml`, no `Cargo.toml`) links its generated crate
+/// in `gen/` (written by `wj build <dep>/src -o <dep>/gen`, which `wj run --compiled` does for every
+/// Windjammer dependency first). Other paths are returned unchanged.
+pub(crate) fn windjammer_package_build_dir(resolved: String) -> String {
+    package_build_dir(resolved, crate::compiler::incremental::is_compiler_stamp_fresh)
+}
+
+/// [`windjammer_package_build_dir`] for a build whose lint mode is stated by the caller: `wj run --compiled` asks in
+/// its own (strict) process what the manifest its dependency builds write (with lint errors as warnings) links.
+pub(crate) fn windjammer_package_build_dir_for(resolved: String, warn_build: bool) -> String {
+    package_build_dir(resolved, |gen| crate::compiler::incremental::is_compiler_stamp_fresh_for(gen, warn_build))
+}
+
+fn package_build_dir(resolved: String, gen_usable: impl Fn(&Path) -> bool) -> String {
+    let dir = Path::new(&resolved);
+    if !dir.join("wj.toml").is_file() || dir.join("Cargo.toml").is_file() {
+        return resolved;
+    }
+    // `gen/` counts when this build may use it: a strict build (`wj build`) does not link a crate generated with lint
+    // errors downgraded to warnings (`wj run`), it derives the crate from the sources like a fresh checkout.
+    let gen = dir.join("gen");
+    if gen.join("Cargo.toml").is_file() && gen_usable(&gen) {
+        return sanitize_path_for_toml(&gen);
+    }
+    // No generated crate of its own: the crate derived from its sources for this build (its signatures).
+    let source_dir = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
+    let derived = std::fs::read_to_string(crate::cargo_cache::path_dep_crate_index(&source_dir)).ok().map(std::path::PathBuf::from);
+    match derived.filter(|d| d.join("Cargo.toml").is_file()) {
+        Some(d) => sanitize_path_for_toml(&d),
+        None => resolved,
     }
 }
 
@@ -481,27 +445,16 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn find_runtime_uses_compiler_manifest_when_cwd_unrelated() {
-        let compiler_runtime =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-        assert!(
-            compiler_runtime.join("Cargo.toml").exists(),
-            "test requires windjammer-runtime crate in tree"
-        );
-
-        let temp = tempfile::TempDir::new().expect("tempdir");
-        let prev = std::env::current_dir().expect("cwd");
-        std::env::set_current_dir(temp.path()).expect("chdir");
+    fn find_runtime_ignores_cwd_and_checkout() {
         let found = find_windjammer_runtime_path();
-        std::env::set_current_dir(&prev).expect("restore cwd");
 
-        let found_canon = found.canonicalize().unwrap_or(found);
-        let expected_canon = compiler_runtime.canonicalize().unwrap();
-        assert_eq!(found_canon, expected_canon);
+        let manifest = fs::read_to_string(found.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("windjammer-runtime"), "{manifest}");
+        assert!(!found.starts_with(env!("CARGO_MANIFEST_DIR")));
     }
 
     #[test]
-    fn find_runtime_respects_windjammer_runtime_path_env() {
+    fn find_runtime_respects_explicit_runtime_path_override() {
         let compiler_runtime =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
         let temp = tempfile::TempDir::new().expect("tempdir");
@@ -513,9 +466,7 @@ mod tests {
         )
         .expect("write");
 
-        std::env::set_var("WINDJAMMER_RUNTIME_PATH", fake.to_str().unwrap());
-        let found = find_windjammer_runtime_path();
-        std::env::remove_var("WINDJAMMER_RUNTIME_PATH");
+        let found = find_windjammer_runtime_path_with(Some(&fake));
 
         assert_eq!(found, fake);
 

@@ -5,20 +5,62 @@
 
 use crate::parser::Literal;
 
+/// Rust text of a suffixed integer literal. The AST stores the two's-complement bit pattern, so
+/// a `u64`/`usize` above `i64::MAX` arrives as a negative `i64` and must print as unsigned.
+pub fn int_suffixed_literal(i: i64, suffix: &str) -> String {
+    if i < 0 && matches!(suffix, "u64" | "usize") {
+        format!("{}_{}", i as u64, suffix)
+    } else {
+        format!("{}_{}", i, suffix)
+    }
+}
+
+/// A literal at a declared 128-bit width (`let h: u128 = 18446744073709551615`): the declared width wins,
+/// decided by the one conversion table. `None` when the literal does not convert there (or `to` is
+/// narrower than 128 bits, which the width-suffix machinery already handles).
+pub fn literal_for_declared_width(
+    lit: &Literal,
+    to: crate::type_inference::int_conversion_table::IntWidth,
+) -> Option<String> {
+    use crate::type_inference::int_conversion_table::{conversion, Conversion, IntWidth};
+    if to.bits() != 128 {
+        return None;
+    }
+    let name = to.rust_name();
+    match lit {
+        Literal::Int(i) => (*i >= 0 || to.is_signed()).then(|| format!("{i}_{name}")),
+        Literal::IntSuffixed(i, suf) => {
+            let from = IntWidth::from_name(suf)?;
+            if conversion(from, to) == Conversion::Error {
+                return None;
+            }
+            // `u64`/`usize` payloads above i64::MAX are stored as their bit pattern.
+            let v = if from.is_signed() { *i as i128 } else { *i as u64 as i128 };
+            (v >= 0 || to.is_signed()).then(|| format!("{v}_{name}"))
+        }
+        Literal::Wide(v) => match to {
+            IntWidth::U128 => Some(format!("{v}_u128")),
+            _ if *v <= i128::MAX as u128 => Some(format!("{v}_{name}")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Convert a Windjammer literal to Rust source code
 pub fn generate_literal(lit: &Literal) -> String {
     match lit {
         Literal::Int(i) => i.to_string(),
-        Literal::IntSuffixed(i, suffix) => format!("{}_{}", i, suffix),
+        Literal::Wide(v) => v.to_string(),
+        Literal::IntSuffixed(i, suffix) => int_suffixed_literal(*i, suffix),
         Literal::Float(f) => {
             let s = f.to_string();
-            // Windjammer convention: unconstrained float literals default to f32
-            // (game/graphics standard — most APIs use f32).
-            // Context-sensitive inference in expression_generation.rs may override this.
+            // ADR-0015 #1: unconstrained float literals are `float` = f64 (the interpreter and the
+            // portable backends agree); annotations/inference that fix f32 override this downstream.
             if !s.contains('.') && !s.contains('e') && !s.contains('E') {
-                format!("{}.0_f32", s)
+                format!("{}.0_f64", s)
             } else {
-                format!("{}_f32", s)
+                format!("{}_f64", s)
             }
         }
         Literal::String(s) => format!("\"{}\"", escape_string(s)),
@@ -86,12 +128,12 @@ mod tests {
 
     #[test]
     fn test_float_literal() {
-        assert_eq!(generate_literal(&Literal::Float(2.5)), "2.5_f32");
-        assert_eq!(generate_literal(&Literal::Float(42.0)), "42.0_f32");
+        assert_eq!(generate_literal(&Literal::Float(2.5)), "2.5_f64");
+        assert_eq!(generate_literal(&Literal::Float(42.0)), "42.0_f64");
         let result = generate_literal(&Literal::Float(10.0));
         assert!(
-            result.contains('.') && result.contains("f32"),
-            "Float literal should have decimal point and f32 suffix: {}",
+            result.contains('.') && result.contains("f64"),
+            "Float literal should have decimal point and f64 suffix: {}",
             result
         );
     }

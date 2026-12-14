@@ -18,11 +18,12 @@ fn lint_file(path: &Path, strict: bool) -> Result<(), Box<dyn std::error::Error>
 
     let mut lexer = Lexer::new(&source);
     let tokens = lexer.tokenize_with_locations();
-    let mut parser = Parser::new_with_source(tokens, file_name.clone(), source);
+    let mut parser = Parser::new_with_source(tokens, file_name.clone(), source.clone());
     let program = parser.parse().map_err(|e| format!("Parse error: {}", e))?;
 
-    let mut linter = RustLeakageLinter::new(&file_name);
+    let mut linter = RustLeakageLinter::new(&file_name).with_spans(parser.span_snapshot()).with_source(&source);
     linter.lint_program(&program);
+    linter.lint_source(&source);
     let warnings = linter.into_diagnostics();
 
     if warnings.is_empty() {
@@ -33,12 +34,20 @@ fn lint_file(path: &Path, strict: bool) -> Result<(), Box<dyn std::error::Error>
     for warning in &warnings {
         println!("{}", warning);
     }
+    let errors = warnings
+        .iter()
+        .filter(|w| w.level == windjammer::linter::LintLevel::Error)
+        .count();
     println!(
-        "\n⚠  {} warning(s) found in {}",
-        warnings.len(),
+        "\n⚠  {} error(s), {} warning(s) found in {}",
+        errors,
+        warnings.len() - errors,
         path.display()
     );
 
+    if errors > 0 {
+        return Err(format!("Linter failed: {} error(s) found", errors).into());
+    }
     if strict {
         return Err(format!("Linter failed: {} warning(s) found", warnings.len()).into());
     }

@@ -10,8 +10,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// Expressions inside `${..}` are lexed on their own and keyed (numeric inference, the span log) by a column that no
+/// source line reaches: `INTERP_COLUMN_BASE + (string key * 64 + part) * INTERP_KEY_STRIDE + the real column`.
+pub const INTERP_COLUMN_BASE: usize = 1_000_000;
+pub const INTERP_KEY_STRIDE: usize = 10_000;
+
+/// The column a user reads in the source for a (possibly interpolation-keyed) column.
+pub fn display_column(column: usize) -> usize {
+    if column >= INTERP_COLUMN_BASE {
+        (column - INTERP_COLUMN_BASE) % INTERP_KEY_STRIDE
+    } else {
+        column
+    }
+}
+
 /// Location in a Windjammer source file
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Location {
     /// Path to the Windjammer file
     pub file: PathBuf,
@@ -19,6 +33,39 @@ pub struct Location {
     pub line: usize,
     /// Column number (1-indexed)  
     pub column: usize,
+}
+
+/// The `Formatter` precision that asks `Location`'s `Debug` to print an empty file path (`file: ""`). Derived `Debug`
+/// passes the formatter (and so its precision) to every child unchanged, so the request reaches each `Location` in an
+/// AST with no global state; integers, strings and unit variants ignore precision, floats print 7 decimals (a number
+/// is no identifier). Use `elided_debug`; 7 is above the length of `false`, which `bool`'s `Debug` pads to precision.
+pub const ELIDE_PATH_PRECISION: usize = 7;
+
+/// `format!("{:?}")` of `x` with every `Location`'s file path left out. The interpreter reads the identifiers out of an
+/// AST's `Debug` text; the path of the source file is no identifier, and formatting and hashing it made that text's
+/// cost depend on the working directory's length.
+pub fn elided_debug(x: &dyn std::fmt::Debug) -> String {
+    format!("{:.7?}", x)
+}
+
+impl std::fmt::Debug for Location {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let elide = f.precision() == Some(ELIDE_PATH_PRECISION);
+        let mut d = f.debug_struct("Location");
+        if elide {
+            d.field("file", &"");
+        } else {
+            d.field("file", &self.file);
+        }
+        d.field("line", &self.line).field("column", &self.column).finish()
+    }
+}
+
+impl Location {
+    /// Column for messages: the real source column even inside an interpolated expression.
+    pub fn display_column(&self) -> usize {
+        display_column(self.column)
+    }
 }
 
 /// A mapping from a location in generated Rust code to original Windjammer source
@@ -205,21 +252,18 @@ impl SourceMap {
             .collect()
     }
 
-    /// Get the Windjammer location for a given Rust line (backward compatibility)
-    ///
-    /// This is a convenience method that returns a Location struct instead of a Mapping.
-    /// Used by error_mapper.rs for translating Rust compiler errors.
-    pub fn get_location(&self, rust_line: usize) -> Option<Location> {
-        // Try to find any mapping with this line number (assumes single file project for now)
-        // TODO: Make this file-aware for multi-file projects
-        self.mappings_vec
-            .iter()
-            .find(|m| m.rust_line == rust_line)
-            .map(|m| Location {
-                file: m.wj_file.clone(),
-                line: m.wj_line,
-                column: m.wj_column,
-            })
+    /// The recorded Rust file a reported path names: the path itself when recorded, else the only
+    /// recorded file whose trailing path components equal a relative `file`.
+    pub fn recorded_rust_file(&self, file: &Path) -> Option<PathBuf> {
+        if self.mappings_vec.iter().any(|m| m.rust_file == file) {
+            return Some(file.to_path_buf());
+        }
+        if file.is_absolute() {
+            return None;
+        }
+        let mut hits = self.mappings_vec.iter().map(|m| &m.rust_file).filter(|r| r.ends_with(file));
+        let first = hits.next()?.clone();
+        hits.all(|r| *r == first).then_some(first)
     }
 
     /// Map a Rust location to a Windjammer location
@@ -227,6 +271,16 @@ impl SourceMap {
     /// This is the primary method used by error_mapper.rs to translate
     /// Rust compiler errors back to Windjammer source locations.
     pub fn map_rust_to_windjammer(&self, rust_location: &Location) -> Option<Location> {
+        // cargo reports a span relative to the package root (`main.rs`) while the map records the
+        // path the compiler wrote (`/…/run/<hash>/main.rs`): use the one recorded file it names.
+        let resolved;
+        let rust_location = match self.recorded_rust_file(&rust_location.file) {
+            Some(file) if file != rust_location.file => {
+                resolved = Location { file, ..rust_location.clone() };
+                &resolved
+            }
+            _ => rust_location,
+        };
         // Try exact match first
         if let Some(mapping) = self.lookup(&rust_location.file, rust_location.line) {
             return Some(Location {
@@ -245,7 +299,13 @@ impl SourceMap {
             });
         }
 
-        None
+        // No mapping within reach: the closest preceding mapped line of the same Rust file is the
+        // enclosing statement or item; the raw Rust line number means nothing in the Windjammer file.
+        self.mappings_vec
+            .iter()
+            .filter(|m| m.rust_file == rust_location.file && m.rust_line <= rust_location.line)
+            .max_by_key(|m| m.rust_line)
+            .map(|m| Location { file: m.wj_file.clone(), line: m.wj_line, column: m.wj_column })
     }
 }
 
@@ -264,6 +324,18 @@ mod tests {
         let source_map = SourceMap::new();
         assert_eq!(source_map.len(), 0);
         assert!(source_map.is_empty());
+    }
+
+    /// cargo reports `main.rs` relative to the package; the map records the absolute path written.
+    #[test]
+    fn package_relative_rust_path_maps_to_the_recorded_file() {
+        let mut m = SourceMap::new();
+        m.add_mapping("/cache/run/abc/main.rs", 19, 0, "main.wj", 14, 0);
+        let got = m.map_rust_to_windjammer(&Location { file: PathBuf::from("main.rs"), line: 19, column: 28 });
+        assert_eq!(got.map(|l| l.line), Some(14));
+        // Two recorded files with that name: ambiguous, so no guess.
+        m.add_mapping("/cache/run/def/main.rs", 19, 0, "other.wj", 3, 0);
+        assert_eq!(m.recorded_rust_file(Path::new("main.rs")), None);
     }
 
     #[test]
@@ -353,5 +425,20 @@ mod tests {
 
         let lib_mappings = source_map.mappings_for_rust_file(Path::new("output/lib.rs"));
         assert_eq!(lib_mappings.len(), 1);
+    }
+
+    #[test]
+    fn unmapped_line_maps_to_the_closest_preceding_mapped_line() {
+        let mut m = SourceMap::new();
+        m.add_mapping("out/m.rs", 15, 1, "m.wj", 12, 1);
+        m.add_mapping("out/m.rs", 30, 1, "m.wj", 40, 1);
+        let at = |line| {
+            m.map_rust_to_windjammer(&Location { file: PathBuf::from("out/m.rs"), line, column: 23 })
+                .map(|l| l.line)
+        };
+        assert_eq!(at(15), Some(12));
+        assert_eq!(at(24), Some(12), "beyond the fuzzy window the enclosing item, not the raw Rust line");
+        assert_eq!(at(31), Some(40));
+        assert_eq!(at(3), None, "nothing precedes line 3");
     }
 }

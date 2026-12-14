@@ -1,3 +1,10 @@
+// expect: Color: red
+// expect: Is primary color: true
+// expect: Circle with radius 5
+// expect: Area: 75
+// expect: Square with side 4
+// expect: Area: 16
+// expect: Result 1: 52
 // Example 3: Enums and Pattern Matching
 
 // Simple enum
@@ -20,14 +27,14 @@ enum Maybe {
 }
 
 impl Shape {
-    fn area(&self) -> int {
+    fn area(self) -> int {
         match self {
             Shape.Circle(r) => 3 * r * r,  // Approximate π as 3
             Shape.Square(s) => s * s,
         }
     }
     
-    fn describe(&self) -> string {
+    fn describe(self) -> string {
         match self {
             Shape.Circle(r) => "Circle with radius ${r}",
             Shape.Square(s) => "Square with side ${s}",
@@ -60,19 +67,19 @@ fn is_primary_color(c: Color) -> bool {
 fn main() {
     // Simple enum matching
     let color = Color.Red
-    println!("Color: ${color_to_string(color)}")
+    println("Color: ${color_to_string(color)}")
     
-    println!("Is primary color: ${is_primary_color(color)}")
+    println("Is primary color: ${is_primary_color(color)}")
     
     // Enum with data
     let circle = Shape.Circle(5)
     let square = Shape.Square(4)
     
-    println!("${circle.describe()}")
-    println!("Area: ${circle.area()}")
+    println("${circle.describe()}")
+    println("Area: ${circle.area()}")
     
-    println!("${square.describe()}")
-    println!("Area: ${square.area()}")
+    println("${square.describe()}")
+    println("Area: ${square.area()}")
     
     // Option-like enum
     let some_val = Maybe.Some(42)
@@ -82,8 +89,8 @@ fn main() {
     let result2 = maybe_add_ten(none_val)
     
     match result1 {
-        Maybe.Some(n) => println!("Result 1: ${n}"),
-        Maybe.None => println!("Result 1: None"),
+        Maybe.Some(n) => println("Result 1: ${n}"),
+        Maybe.None => println("Result 1: None"),
     }
 }
 

@@ -11,16 +11,7 @@ impl<'ast> Analyzer<'ast> {
         registry: Option<&super::SignatureRegistry>,
         visited: &mut HashSet<String>,
     ) -> bool {
-        thread_local! {
-            static DEPTH_SM: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-        }
-        let cur = DEPTH_SM.with(|d| {
-            let v = d.get();
-            d.set(v + 1);
-            v
-        });
-        if cur > 1000 {
-            DEPTH_SM.with(|d| d.set(d.get() - 1));
+        if !super::RecursionDepths::enter(&self.recursion_depths.self_field_stmt) {
             return false;
         }
         let result = match stmt {
@@ -48,9 +39,11 @@ impl<'ast> Analyzer<'ast> {
                             .any(|s| self.statement_modifies_self_fields(s, registry, visited))
                     })
             }
-            Statement::While { body, .. } => body
-                .iter()
-                .any(|s| self.statement_modifies_self_fields(s, registry, visited)),
+            Statement::While { condition, body, .. } => {
+                self.expression_mutates_self_fields(condition, registry, visited)
+                    || body.iter().any(|s| self.statement_modifies_self_fields(s, registry, visited))
+            }
+            Statement::Loop { body, .. } => body.iter().any(|s| self.statement_modifies_self_fields(s, registry, visited)),
             Statement::For {
                 pattern,
                 iterable,
@@ -79,7 +72,7 @@ impl<'ast> Analyzer<'ast> {
             }
             _ => false,
         };
-        DEPTH_SM.with(|d| d.set(d.get() - 1));
+        super::RecursionDepths::leave(&self.recursion_depths.self_field_stmt);
         result
     }
 
@@ -140,20 +133,11 @@ impl<'ast> Analyzer<'ast> {
         registry: Option<&super::SignatureRegistry>,
         visited: &mut HashSet<String>,
     ) -> bool {
-        thread_local! {
-            static DEPTH_EM: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-        }
-        let cur = DEPTH_EM.with(|d| {
-            let v = d.get();
-            d.set(v + 1);
-            v
-        });
-        if cur > 1000 {
-            DEPTH_EM.with(|d| d.set(d.get() - 1));
+        if !super::RecursionDepths::enter(&self.recursion_depths.self_field_expr) {
             return false;
         }
         let result = self.expression_mutates_self_fields_inner(expr, registry, visited);
-        DEPTH_EM.with(|d| d.set(d.get() - 1));
+        super::RecursionDepths::leave(&self.recursion_depths.self_field_expr);
         result
     }
 
@@ -165,22 +149,23 @@ impl<'ast> Analyzer<'ast> {
     ) -> bool {
         match expr {
             Expression::MethodCall { object, method, .. } => {
-                let is_field = self.expression_is_self_field_access(object);
-                let is_mut_method = self.is_mutating_method(method);
-                if is_field && is_mut_method {
-                    return true;
-                }
-
-                if self.expression_is_self_field_index_access(object)
-                    && self.is_mutating_method(method)
-                {
-                    return true;
-                }
-
+                // Signature lookup only when the receiver is `self` or traces to `self`.
+                // Locals (`out.push(self.slot)`) must not inherit unqualified stdlib
+                // mutating consensus for `push`/`insert`/….
                 if let Expression::Identifier { name, .. } = &**object {
                     if name == "self" {
-                        if self.is_mutating_method(method) {
-                            return true;
+                        if let Some(reg) = registry {
+                            let receiver_base = self
+                                .self_impl_context
+                                .as_ref()
+                                .map(|ctx| ctx.impl_type_base.clone());
+                            if super::stdlib_method_traits::method_call_mutates_receiver(
+                                method,
+                                receiver_base.as_deref(),
+                                reg,
+                            ) {
+                                return true;
+                            }
                         }
                         if let Some(impl_functions) = &self.current_impl_functions {
                             if let Some(called_func) = impl_functions.get(method) {
@@ -189,38 +174,6 @@ impl<'ast> Analyzer<'ast> {
                                     registry,
                                     visited,
                                 );
-                            }
-                        }
-                        if !Self::is_known_readonly_method(method) {
-                            if let Some(reg) = registry {
-                                if let Some(sig) = reg.get_signature(method) {
-                                    if sig.has_self_receiver {
-                                        if let Some(&ownership) = sig.param_ownership.first() {
-                                            if matches!(
-                                                ownership,
-                                                super::OwnershipMode::MutBorrowed
-                                            ) {
-                                                return true;
-                                            }
-                                        }
-                                    }
-                                }
-                                // Qualified lookup for self.method() using impl type
-                                if let Some(ctx) = &self.self_impl_context {
-                                    let qkey = format!("{}::{}", ctx.impl_type_base, method);
-                                    if let Some(sig) = reg.get_signature(&qkey) {
-                                        if sig.has_self_receiver {
-                                            if let Some(&ownership) = sig.param_ownership.first() {
-                                                if matches!(
-                                                    ownership,
-                                                    super::OwnershipMode::MutBorrowed
-                                                ) {
-                                                    return true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -277,19 +230,213 @@ impl<'ast> Analyzer<'ast> {
         arg_idx: usize,
         reg: &super::SignatureRegistry,
     ) -> bool {
-        let sig = reg
-            .get_signature(func_name)
-            .or_else(|| reg.get_signature(&format!("Self::{}", func_name)));
-        let Some(sig) = sig else {
-            return false;
-        };
-        let param_idx = if sig.has_self_receiver {
-            arg_idx + 1
-        } else {
-            arg_idx
-        };
-        sig.param_ownership
-            .get(param_idx)
-            .is_some_and(|o| *o == super::OwnershipMode::MutBorrowed)
+        let impl_ty = self
+            .self_impl_context
+            .as_ref()
+            .map(|c| c.impl_type_base.as_str());
+        super::stdlib_method_traits::callable_arg_expects_mut_borrow(
+            func_name, impl_ty, arg_idx, true, reg,
+        )
+    }
+}
+
+#[cfg(test)]
+mod local_push_does_not_mutate_self_tests {
+    use crate::analyzer::{Analyzer, OwnershipMode};
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+
+    fn parse_program(src: &str) -> crate::parser::Program<'static> {
+        let mut lexer = Lexer::new(src);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        parser.parse().expect("parse")
+    }
+
+    #[test]
+    fn local_vec_push_of_self_field_keeps_self_borrowed() {
+        let src = r#"
+pub struct MaterialPalette {
+    pub slot: f32,
+}
+
+impl MaterialPalette {
+    pub fn to_gpu_buffer(self) -> Vec<f32> {
+        let mut out = Vec::new()
+        out.push(self.slot)
+        out
+    }
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, _, _) = analyzer.analyze_program(&program).expect("analyze");
+        let func = analyzed
+            .iter()
+            .find(|f| f.decl.name == "to_gpu_buffer")
+            .expect("to_gpu_buffer");
+        let mode = func
+            .inferred_ownership
+            .get("self")
+            .copied()
+            .expect("self ownership");
+        assert_eq!(
+            mode,
+            OwnershipMode::Borrowed,
+            "local Vec::push must not infer &mut self; got {mode:?}"
+        );
+    }
+
+    #[test]
+    fn ctor_arg_self_field_then_write_other_field_owns_self() {
+        // `Vox::new(self.scene); self.grid = 1` must be owned `self`.
+        let src = r#"
+pub struct Scene {
+    pub label: string,
+}
+
+pub struct Vox {
+    pub scene: Scene,
+}
+
+impl Vox {
+    pub fn new(scene: Scene) -> Vox {
+        Vox { scene: scene }
+    }
+}
+
+pub struct Demo {
+    pub scene: Scene,
+    pub grid: i32,
+}
+
+impl Demo {
+    pub fn initialize(self) {
+        let v = Vox::new(self.scene)
+        self.grid = 1
+    }
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, _, _) = analyzer.analyze_program(&program).expect("analyze");
+        let func = analyzed
+            .iter()
+            .find(|f| f.decl.name == "initialize")
+            .expect("initialize");
+        let mode = func
+            .inferred_ownership
+            .get("self")
+            .copied()
+            .expect("self ownership");
+        assert_eq!(
+            mode,
+            OwnershipMode::Owned,
+            "initialize must own self to move scene; got {mode:?}"
+        );
+    }
+
+    #[test]
+    fn string_field_arg_plus_field_mut_method_keeps_mut_borrowed_self() {
+        // P3.570: `created_note_reply(..., self.config.public_base_url)` +
+        // `self.store.create(...)` must be `&mut self`, not owned `mut self`.
+        let src = r#"
+struct Config {
+    public_base_url: string,
+}
+
+struct NoteStore {
+    next_id: int,
+}
+
+impl NoteStore {
+    fn create(self, title: string) -> string {
+        self.next_id = self.next_id + 1
+        title
+    }
+}
+
+fn created_note_reply(title: string, base_url: string) -> string {
+    base_url
+}
+
+struct NotesApp {
+    store: NoteStore,
+    config: Config,
+}
+
+impl NotesApp {
+    fn dispatch(self, title: string) -> string {
+        let t = self.store.create(title)
+        created_note_reply(t, self.config.public_base_url)
+    }
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, _, _) = analyzer.analyze_program(&program).expect("analyze");
+        let func = analyzed
+            .iter()
+            .find(|f| f.decl.name == "dispatch")
+            .expect("dispatch");
+        let mode = func
+            .inferred_ownership
+            .get("self")
+            .copied()
+            .expect("self ownership");
+        assert_eq!(
+            mode,
+            OwnershipMode::MutBorrowed,
+            "P3.570: string field + store.create must be MutBorrowed; got {mode:?}"
+        );
+    }
+
+    #[test]
+    fn stored_string_and_value_set_formals_stay_owned() {
+        // `set(name, value)` stores both into Binding / field assign.
+        let src = r#"
+pub enum Val {
+    N(i32),
+}
+
+pub struct Binding {
+    pub name: string,
+    pub value: Val,
+}
+
+pub struct Scope {
+    pub bindings: Vec<Binding>,
+}
+
+impl Scope {
+    pub fn set(self, name: string, value: Val) {
+        let mut i: usize = 0
+        while i < self.bindings.len() {
+            if self.bindings[i].name == name {
+                self.bindings[i].value = value
+                return
+            }
+            i = i + 1
+        }
+        self.bindings.push(Binding { name: name, value: value })
+    }
+}
+"#;
+        let program = parse_program(src);
+        let mut analyzer = Analyzer::new();
+        let (analyzed, _, _) = analyzer.analyze_program(&program).expect("analyze");
+        let func = analyzed.iter().find(|f| f.decl.name == "set").expect("set");
+        assert_eq!(
+            func.inferred_ownership.get("name").copied(),
+            Some(OwnershipMode::Owned),
+            "stored name must stay Owned; got {:?}",
+            func.inferred_ownership.get("name")
+        );
+        assert_eq!(
+            func.inferred_ownership.get("value").copied(),
+            Some(OwnershipMode::Owned),
+            "stored value must stay Owned; got {:?}",
+            func.inferred_ownership.get("value")
+        );
     }
 }

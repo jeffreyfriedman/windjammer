@@ -1,0 +1,36 @@
+// Length bounds (`jit/ovf_elide.rs`): an untyped counter against an immutable local bound to a `Vec`'s length, and
+// against `v.len()` in the condition. A length is at most `isize::MAX`, so the counters' `+ 1` cannot overflow: each
+// unit elides its check. The counters start negative so they stay `i64`s (a counter the walker compared at zero or
+// above may hold `usize` by the time its loop compiles, and the same-width rule would cover it instead).
+fn neg(v: Vec<int>) -> int {
+    let mut s = 0
+    let mut rep = 0
+    while rep <= 1 {
+        let n = v.len()
+        let mut j = -3
+        while j < n {
+            s += j
+            j += 1
+        }
+        rep += 1
+    }
+    s
+}
+
+fn direct(v: Vec<int>) -> int {
+    let mut s = 0
+    let mut j = -2
+    while j < v.len() {
+        s += j
+        j += 1
+    }
+    s + j
+}
+
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    v.push(4)
+    v.push(5)
+    println("${neg(v)}")
+    println("${direct(v)}")
+}

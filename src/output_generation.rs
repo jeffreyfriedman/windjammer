@@ -87,7 +87,7 @@ pub(crate) fn generate_main_rust_code<'ast>(
         }
 
         let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
-        numeric_inference.set_source_root(source_root);
+        numeric_inference.set_source_root(source_root, &module_compiler.config.cache_root());
         numeric_inference.set_global_struct_field_types(&module_compiler.global_struct_field_types);
         numeric_inference.set_debug_source(source);
         numeric_inference.infer_program(program);
@@ -109,16 +109,22 @@ pub(crate) fn generate_main_rust_code<'ast>(
         let mut generator_signatures = module_compiler.global_signatures.clone();
         generator_signatures.merge(signatures);
 
-        let mut generator = if is_multi_file_project {
+        let is_crate_root_main = is_bin_entry(input_path, source_root, source);
+
+        let mut generator = if is_multi_file_project && !is_crate_root_main {
             codegen::CodeGenerator::new_for_module(generator_signatures, target)
         } else {
             codegen::CodeGenerator::new(generator_signatures, target)
         };
+        generator.set_config(module_compiler.config.clone());
         generator.set_numeric_inference(numeric_inference);
         generator.set_inferred_bounds(inferred_bounds_map);
         generator.set_analyzed_trait_methods(analyzed_trait_methods);
         generator.set_global_struct_field_types(module_compiler.global_struct_field_types.clone());
         generator.set_copy_types_registry(module_compiler.copy_structs_registry.clone());
+        generator.set_global_signature_registry(std::sync::Arc::new(
+            module_compiler.global_signatures.clone(),
+        ));
 
         generator.set_source_file(input_path);
         let output_file_path =
@@ -126,32 +132,25 @@ pub(crate) fn generate_main_rust_code<'ast>(
         if let Some(parent) = output_file_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        generator.set_output_file(&output_file_path);
+        generator.set_output_position(&output_file_path, output_dir, source_root);
 
-        if let Ok(cwd) = std::env::current_dir() {
-            generator.set_workspace_root(cwd);
-        }
+        let auto_arena = generator.config.auto_arena;
+        let result = crate::optimizer::run_with_auto_arena(auto_arena, &generator.generate_program(program, analyzed));
+        let result = rewrite_bin_crate_imports(result, source_root, is_crate_root_main);
 
-        let result = generator.generate_program(program, analyzed);
+        generator.apply_self_receiver_upgrades(&mut module_compiler.global_signatures);
+        module_compiler
+            .global_signatures
+            .merge(&generator.signature_registry);
 
-        if is_multi_file_project {
-            generator.apply_self_receiver_upgrades(&mut module_compiler.global_signatures);
-            module_compiler
-                .global_signatures
-                .merge(&generator.signature_registry);
-        }
-
-        let source_map_path = output_file_path.with_extension("rs.map");
-        if let Err(e) = generator.get_source_map().save_to_file(&source_map_path) {
-            eprintln!("Warning: Failed to save source map: {}", e);
-        }
+        codegen::rust::source_map_align::write_if_enabled(module_compiler.config.emit_source_maps, input_path, source, &output_file_path, &result);
 
         return Ok(MainCodegenOutcome::RustCode(result));
     }
 
     // Rust target (and any non-Wasm non-Go path)
     let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
-    numeric_inference.set_source_root(source_root);
+    numeric_inference.set_source_root(source_root, &module_compiler.config.cache_root());
     numeric_inference.set_global_struct_field_types(&module_compiler.global_struct_field_types);
     numeric_inference.set_debug_source(source);
     numeric_inference.infer_program(program);
@@ -172,28 +171,47 @@ pub(crate) fn generate_main_rust_code<'ast>(
 
     let mut generator_signatures = module_compiler.global_signatures.clone();
     generator_signatures.merge(signatures);
-    let mut generator = if is_multi_file_project {
+    let import_aliases =
+        crate::codegen::rust::program_generation::collect_import_fn_alias_map(program);
+    crate::codegen::rust::program_generation::install_import_alias_path_dep_signatures(
+        &mut generator_signatures,
+        &import_aliases,
+    );
+    let is_crate_root_main = is_bin_entry(input_path, source_root, source);
+    let mut generator = if is_multi_file_project && !is_crate_root_main {
         codegen::CodeGenerator::new_for_module(generator_signatures, target)
     } else {
         codegen::CodeGenerator::new(generator_signatures, target)
     };
+    generator.set_config(module_compiler.config.clone());
     generator.set_numeric_inference(numeric_inference);
     generator.set_inferred_bounds(inferred_bounds_map);
     generator.set_analyzed_trait_methods(analyzed_trait_methods);
     generator.set_global_struct_field_types(module_compiler.global_struct_field_types.clone());
     generator.set_copy_types_registry(module_compiler.copy_structs_registry.clone());
+    let mut global_with_aliases = module_compiler.global_signatures.clone();
+    crate::codegen::rust::program_generation::install_import_alias_path_dep_signatures(
+        &mut global_with_aliases,
+        &import_aliases,
+    );
+    generator.set_global_signature_registry(std::sync::Arc::new(global_with_aliases));
 
     // IR cutover: when any cutover flag is enabled, run the IR pipeline and
     // attach the IrModule so codegen can read from SafetyType.
-    let run_ir_pipeline = !generator.ir_cutover.all_disabled()
-        || crate::ir::shadow::shadow_validate_strict();
+    let run_ir_pipeline =
+        !generator.ir_cutover.all_disabled() || generator.config.shadow_validate_strict;
     if run_ir_pipeline {
         let mut ir_pipeline = crate::ir::IrPipeline::new();
-        let ir_module = ir_pipeline.lower_to_ir(analyzed, signatures, None);
+        // Same registry as codegen: path-dep ABI + import aliases overwrite
+        // analyzer Owned stubs (`qs_get` → `wj_querystring::get`).
+        let ir_module = ir_pipeline.lower_to_ir(analyzed, &generator.signature_registry, None);
 
         // Shadow validation: compare solver results against legacy analyzer.
         let shadow_result = crate::ir::shadow::validate_shadow_module(&ir_module, analyzed);
-        if let Err(e) = crate::ir::shadow::finish_shadow_validation(&shadow_result) {
+        if let Err(e) = crate::ir::shadow::finish_shadow_validation(
+            &shadow_result,
+            generator.config.shadow_validate_strict,
+        ) {
             return Err(anyhow::anyhow!("{}", e));
         }
 
@@ -204,11 +222,7 @@ pub(crate) fn generate_main_rust_code<'ast>(
                     let allowed = caps.to_effect_set();
                     let violations = ir_module.check_capabilities(&allowed);
                     for v in &violations {
-                        eprintln!(
-                            "{}: {}",
-                            "error".red().bold(),
-                            v.message,
-                        );
+                        eprintln!("{}: {}", "error".red().bold(), v.message,);
                     }
                     if !violations.is_empty() {
                         return Err(anyhow::anyhow!(
@@ -229,27 +243,42 @@ pub(crate) fn generate_main_rust_code<'ast>(
     if let Some(parent) = output_file_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    generator.set_output_file(&output_file_path);
+    generator.set_output_position(&output_file_path, output_dir, source_root);
 
-    if let Ok(cwd) = std::env::current_dir() {
-        generator.set_workspace_root(cwd);
-    }
+    let auto_arena = generator.config.auto_arena;
+    let result = crate::optimizer::run_with_auto_arena(auto_arena, &generator.generate_program(program, analyzed));
+    let result = rewrite_bin_crate_imports(result, source_root, is_crate_root_main);
 
-    let result = generator.generate_program(program, analyzed);
+    generator.apply_self_receiver_upgrades(&mut module_compiler.global_signatures);
+    module_compiler
+        .global_signatures
+        .merge(&generator.signature_registry);
 
-    if is_multi_file_project {
-        generator.apply_self_receiver_upgrades(&mut module_compiler.global_signatures);
-        module_compiler
-            .global_signatures
-            .merge(&generator.signature_registry);
-    }
-
-    let source_map_path = output_file_path.with_extension("rs.map");
-    if let Err(e) = generator.get_source_map().save_to_file(&source_map_path) {
-        eprintln!("Warning: Failed to save source map: {}", e);
-    }
+    codegen::rust::source_map_align::write_if_enabled(module_compiler.config.emit_source_maps, input_path, source, &output_file_path, &result);
 
     Ok(MainCodegenOutcome::RustCode(result))
+}
+
+/// The crate's binary entry: the root `main.wj`, or any other root-level file with its own `fn main` (a runner or
+/// script that lives beside the library modules; it builds as its own `[[bin]]`).
+fn is_bin_entry(input_path: &Path, source_root: &Path, source: &str) -> bool {
+    input_path.parent() == Some(source_root)
+        && (input_path.file_name().and_then(|n| n.to_str()) == Some("main.wj")
+            || crate::module_system::module_graph::source_has_top_level_main(source))
+}
+
+fn rewrite_bin_crate_imports(code: String, source_root: &Path, is_crate_root_main: bool) -> String {
+    if !is_crate_root_main {
+        return code;
+    }
+    // Only rewrite when `wj.toml` / `game.toml` names the package. Directory-name
+    // fallback invents `tmpXXXX` for tempfile integration trees; those builds are
+    // verified as a single lib crate and must keep `use crate::`.
+    let Some(lib_name) = crate::cargo_toml::infer_configured_package_name(source_root) else {
+        return code;
+    };
+    let lib_name = lib_name.replace('-', "_");
+    code.replace("use crate::", &format!("use {}::", lib_name))
 }
 
 #[allow(clippy::too_many_arguments)] // Mirrors `generate_main_rust_code` callers
@@ -357,10 +386,13 @@ pub(crate) fn write_single_file_outputs<'ast>(
             match item {
                 parser::Item::Function { decl, .. } => {
                     if let Some(sig) = signatures.get_signature(&decl.name) {
-                        meta.functions.insert(
-                            decl.name.clone(),
-                            metadata_function_sig_from_analyzer(sig, false, None),
+                        let mut meta_sig = metadata_function_sig_from_analyzer(sig, false, None);
+                        crate::metadata::stamp_trait_method_flag(
+                            signatures,
+                            &decl.name,
+                            &mut meta_sig,
                         );
+                        meta.functions.insert(decl.name.clone(), meta_sig);
                     }
                 }
                 parser::Item::Impl { block, .. } => {
@@ -368,14 +400,31 @@ pub(crate) fn write_single_file_outputs<'ast>(
                     for func_decl in &block.functions {
                         let full_name = format!("{}::{}", type_name, func_decl.name);
                         if let Some(sig) = signatures.get_signature(&full_name) {
-                            meta.functions.insert(
-                                full_name,
-                                metadata_function_sig_from_analyzer(
-                                    sig,
-                                    true,
-                                    Some(type_name.clone()),
-                                ),
+                            let mut meta_sig = metadata_function_sig_from_analyzer(
+                                sig,
+                                true,
+                                Some(type_name.clone()),
                             );
+                            crate::metadata::stamp_trait_method_flag(
+                                signatures,
+                                &full_name,
+                                &mut meta_sig,
+                            );
+                            meta.functions.insert(full_name, meta_sig);
+                        }
+                    }
+                }
+                parser::Item::Trait { decl, .. } => {
+                    for method in &decl.methods {
+                        let full_name = format!("{}::{}", decl.name, method.name);
+                        if let Some(sig) = signatures.get_signature(&full_name) {
+                            let mut meta_sig = metadata_function_sig_from_analyzer(
+                                sig,
+                                true,
+                                Some(decl.name.clone()),
+                            );
+                            meta_sig.is_trait_method = true;
+                            meta.functions.insert(full_name, meta_sig);
                         }
                     }
                 }
@@ -393,7 +442,7 @@ pub(crate) fn write_single_file_outputs<'ast>(
             }
         }
 
-        let meta_path = crate::metadata::meta_cache_path(input_path);
+        let meta_path = crate::metadata::meta_cache_path(input_path, &module_compiler.config.cache_root());
         if let Some(parent) = meta_path.parent() {
             std::fs::create_dir_all(parent)?;
         }

@@ -27,9 +27,23 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(fields) = self.struct_field_types.get(struct_name) {
             return Some(fields);
         }
+        // impl `ObjectPool<T>` uses parent_type `ObjectPool<T>` but struct
+        // field maps are keyed by the declared name `ObjectPool`.
+        let base_without_generics = struct_name.split('<').next().unwrap_or(struct_name);
+        if base_without_generics != struct_name {
+            if let Some(fields) = self.struct_field_types.get(base_without_generics) {
+                return Some(fields);
+            }
+        }
         if let Some(short) = struct_name.rsplit("::").next() {
+            let short_base = short.split('<').next().unwrap_or(short);
             if short != struct_name {
                 if let Some(fields) = self.struct_field_types.get(short) {
+                    return Some(fields);
+                }
+            }
+            if short_base != short {
+                if let Some(fields) = self.struct_field_types.get(short_base) {
                     return Some(fields);
                 }
             }
@@ -62,6 +76,32 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Inside `S { field: [...] }`, returns element type `T` when `field` is `[T; N]`.
+    /// Struct-literal field whose declared type is a `Vec`/list (ADR-0014 list literal).
+    pub(in crate::codegen::rust) fn struct_field_expects_vec(&self) -> bool {
+        if !self.in_struct_literal_field {
+            return false;
+        }
+        let (Some(sn), Some(fnm)) = (
+            self.current_struct_literal_name.as_deref(),
+            self.current_struct_field_name.as_deref(),
+        ) else {
+            return false;
+        };
+        self.lookup_struct_field_types(sn)
+            .and_then(|fields| fields.get(fnm))
+            .is_some_and(Self::wraps_vec_payload)
+    }
+
+    /// A `Vec`/list type, or an `Option`/`Result` whose payload is one (`tags: Some([..])` on an `Option<Vec<T>>` field:
+    /// the list literal inside the constructor is the field's `Vec`).
+    fn wraps_vec_payload(t: &Type) -> bool {
+        match t {
+            Type::Option(inner) => Self::wraps_vec_payload(inner),
+            Type::Result(ok, _) => Self::wraps_vec_payload(ok),
+            other => crate::type_classification::type_is_vec_container(other),
+        }
+    }
+
     pub(in crate::codegen::rust) fn struct_array_field_element_type(&self) -> Option<Type> {
         if !self.in_struct_literal_field {
             return None;
@@ -94,6 +134,34 @@ impl<'ast> CodeGenerator<'ast> {
                     {
                         let s = self.generate_literal_with_context(lit, expr);
                         return format!("-{}", s);
+                    }
+                }
+
+                // Strip `*` for owned Copy bindings (HashMap::get + `.copied()`
+                // then user-written `Some(*v)` — same policy as `generate_unary`).
+                if matches!(op, UnaryOp::Deref) {
+                    if let Expression::Identifier { name, .. } = &**operand {
+                        let pointee_is_copy = self
+                            .infer_expression_type(operand)
+                            .as_ref()
+                            .is_some_and(|t| match t {
+                                Type::Reference(inner) | Type::MutableReference(inner) => {
+                                    self.is_type_copy(inner.as_ref())
+                                }
+                                other => self.is_type_copy(other),
+                            });
+                        let is_borrowed = self.inferred_borrowed_params.contains(name.as_str())
+                            || self.borrowed_iterator_vars.contains(name);
+                        let is_local_ref =
+                            self.local_var_types.get(name.as_str()).is_some_and(|t| {
+                                matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                            });
+                        if pointee_is_copy && (is_borrowed || is_local_ref) {
+                            return format!("*{name}");
+                        }
+                        if !is_borrowed && !is_local_ref && pointee_is_copy {
+                            return self.generate_expression_immut(operand);
+                        }
                     }
                 }
 
@@ -165,23 +233,51 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut left_str = self.generate_expression_immut(left);
                 let mut right_str = self.generate_expression_immut(right);
 
-                // Auto-deref borrowed bool operands in logical ops (&&, ||).
-                // Rust requires `bool`, not `&bool`, for these operators.
-                if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                    let deref_if_borrowed_bool = |expr: &Expression, s: &str| -> String {
+                // Auto-deref borrowed Copy operands in logical/comparison/arithmetic ops.
+                // Rust match ergonomics on `&self` bind `HasGold(amount)` as `&i32`;
+                // `amount > 0_i32` needs `*amount` (P3.583). Same for `&bool` in &&/||.
+                if matches!(
+                    op,
+                    BinaryOp::And
+                        | BinaryOp::Or
+                        | BinaryOp::Eq
+                        | BinaryOp::Ne
+                        | BinaryOp::Lt
+                        | BinaryOp::Le
+                        | BinaryOp::Gt
+                        | BinaryOp::Ge
+                        | BinaryOp::Add
+                        | BinaryOp::Sub
+                        | BinaryOp::Mul
+                        | BinaryOp::Div
+                        | BinaryOp::Mod
+                ) {
+                    let deref_if_borrowed_copy = |expr: &Expression, s: &str| -> String {
                         if let Expression::Identifier { name, .. } = expr {
-                            if self.inferred_borrowed_params.contains(name.as_str())
-                                || self.borrowed_iterator_vars.contains(name)
-                            {
-                                if !s.starts_with('*') {
+                            let borrowed = self.inferred_borrowed_params.contains(name.as_str())
+                                || self.borrowed_iterator_vars.contains(name);
+                            if borrowed && !s.starts_with('*') {
+                                let is_copy = self
+                                    .local_var_types
+                                    .get(name)
+                                    .map(|ty| {
+                                        let inner = match ty {
+                                            Type::Reference(inner)
+                                            | Type::MutableReference(inner) => inner.as_ref(),
+                                            other => other,
+                                        };
+                                        self.is_type_copy(inner)
+                                    })
+                                    .unwrap_or(true);
+                                if is_copy {
                                     return format!("*{}", s);
                                 }
                             }
                         }
                         s.to_string()
                     };
-                    left_str = deref_if_borrowed_bool(left, &left_str);
-                    right_str = deref_if_borrowed_bool(right, &right_str);
+                    left_str = deref_if_borrowed_copy(left, &left_str);
+                    right_str = deref_if_borrowed_copy(right, &right_str);
                 }
 
                 // Mixed int/float promotion in const/immutable expressions
@@ -217,25 +313,73 @@ impl<'ast> CodeGenerator<'ast> {
 
                 let obj_str = self.generate_expression_immut(object);
 
-                // TDD FIX: For stdlib methods like HashMap::insert that expect owned String,
-                // convert &str parameters to String automatically
-                let args_str = arguments
+                let receiver_type_name = self
+                    .mc_infer_method_receiver_type_name(object)
+                    .or_else(|| self.infer_type_name(object));
+                let method_signature =
+                    self.mc_resolve_method_call_signature(object, method, arguments);
+                let receiver_is_text = receiver_type_name.as_deref().is_some_and(|rt| {
+                    rt == "String"
+                        || rt == "string"
+                        || rt == "str"
+                        || rt.ends_with("::String")
+                        || rt.ends_with("::str")
+                }) || matches!(
+                    object,
+                    Expression::Identifier { name, .. }
+                        if self.local_var_types.get(name).is_some_and(|t| {
+                            crate::codegen::rust::types::is_windjammer_text_type(t)
+                        }) || self.str_ref_optimized_params.contains(name)
+                            || self.emitted_rust_ref_formals.contains(name)
+                            || self.inferred_borrowed_params.contains(name.as_str())
+                            || self.current_function_params.iter().any(|p| {
+                                p.name == *name
+                                    && crate::codegen::rust::types::is_windjammer_text_type(
+                                        &p.type_,
+                                    )
+                            })
+                ) || self
+                    .infer_expression_type(object)
+                    .as_ref()
+                    .is_some_and(crate::codegen::rust::types::is_windjammer_text_type);
+
+                let mut args: Vec<String> = arguments
                     .iter()
                     .map(|(_label, arg)| self.generate_expression_immut(arg))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                    .collect();
+                for (i, arg_str) in args.iter_mut().enumerate() {
+                    let (_, arg_expr) = &arguments[i];
+                    if crate::codegen::rust::string_utilities::method_call_arg_expects_pattern_str(
+                        method,
+                        i,
+                        method_signature.as_ref(),
+                        receiver_type_name.as_deref(),
+                        receiver_is_text,
+                        &self.signature_registry,
+                    ) {
+                        crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
+                            arg_expr,
+                            arg_str,
+                        );
+                    }
+                    // P3.402: peel `&'.'` even when Pattern formal lookup missed.
+                    crate::codegen::rust::string_utilities::peel_amp_from_char_literal_arg(
+                        arg_expr, arg_str,
+                    );
+                }
 
-                format!("{}.{}({})", obj_str, method, args_str)
+                format!("{}.{}({})", obj_str, method, args.join(", "))
             }
             Expression::Call {
                 function,
                 arguments,
                 ..
             } => {
-                let func_str = self.generate_expression_immut(function);
+                let mut func_str = self.generate_expression_immut(function);
+                if matches!(function, Expression::Closure { .. }) {
+                    func_str = format!("({})", func_str);
+                }
 
-                // TDD FIX: Check if this is a stdlib method that needs usize parameters
-                // e.g., Vec::with_capacity(size) where size: int should generate: Vec::with_capacity(size as usize)
                 let func_name = match function {
                     Expression::Identifier { name, .. } => Some(name.as_str()),
                     Expression::FieldAccess { object, field, .. } => {
@@ -251,43 +395,42 @@ impl<'ast> CodeGenerator<'ast> {
                     _ => None,
                 };
 
-                let needs_usize_first_arg = func_name.is_some_and(|name| {
-                    let method_part = name.rsplit("::").next().unwrap_or(name);
-                    matches!(method_part, "with_capacity" | "reserve")
-                });
-
-                // Unified signature resolution for immut path.
+                // Unified signature resolution for immut path (global + imported-runtime homonyms).
                 let receiver_type = match function {
                     Expression::FieldAccess { object, .. } => self.infer_type_name(object),
                     _ => None,
                 };
 
-                let resolved_sig = func_name.and_then(|name| {
-                    crate::codegen::rust::call_signature_resolution::resolve_call_signature(
-                        &self.signature_registry,
-                        name,
-                        receiver_type.as_deref(),
-                        arguments.len(),
-                        &self.module_alias_map,
-                        self.library_source_root.as_ref().and_then(|root| {
-                            if self.current_wj_file.as_os_str().is_empty() {
-                                None
-                            } else {
-                                crate::analyzer::type_collector::wj_file_to_module_path(
-                                    root,
-                                    &self.current_wj_file,
-                                )
-                                .map(|parts| parts.join("::"))
-                            }
-                        })
-                        .as_deref(),
-                    )
-                    .filter(|r| {
-                        !matches!(
-                            r.resolution_method,
-                            crate::codegen::rust::call_signature_resolution::ResolutionMethod::ArgCountValidated
+                let resolved_sig = match function {
+                    Expression::Identifier { name, .. } => self.resolve_bare_free_call_signature(name, arguments.len()),
+                    Expression::FieldAccess { object, field, .. } => {
+                        if let Expression::Identifier {
+                            name: type_name, ..
+                        } = &**object
+                        {
+                            let qname = format!("{}::{}", type_name, field);
+                            self.resolve_call_signature_with_global(
+                                &qname,
+                                receiver_type.as_deref(),
+                                arguments.len(),
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                    _ => func_name.and_then(|name| {
+                        self.resolve_call_signature_with_global(
+                            name,
+                            receiver_type.as_deref(),
+                            arguments.len(),
                         )
-                    })
+                    }),
+                }
+                .filter(|r| {
+                    !matches!(
+                        r.resolution_method,
+                        crate::codegen::rust::call_signature_resolution::ResolutionMethod::ArgCountValidated
+                    )
                 });
 
                 let param_types: Option<Vec<Type>> =
@@ -339,11 +482,14 @@ impl<'ast> CodeGenerator<'ast> {
                     // Restore suppress flag
                     self.suppress_string_conversion.set(old_suppress);
 
-                    // For first argument to with_capacity/reserve, cast int to usize if it's an identifier
-                    if idx == 0 && needs_usize_first_arg {
-                        if matches!(arg, Expression::Identifier { .. }) {
-                            arg_str = format!("{} as usize", arg_str);
-                        }
+                    // Signature-driven: coerce into `usize` formals (no method-name lists).
+                    if let Some(ref r) = resolved_sig {
+                        let sig = &r.sig;
+                        let sig_param_idx = sig.arg_param_index(idx);
+                        let formal = sig
+                            .formal_param_type(sig_param_idx)
+                            .or_else(|| sig.param_types.get(sig_param_idx));
+                        self.coerce_usize_then_i32_arg(arg, &mut arg_str, formal);
                     }
 
                     // Ownership-based string coercion for instance method calls
@@ -399,11 +545,9 @@ impl<'ast> CodeGenerator<'ast> {
                 format!("{}({})", func_str, args_str)
             }
             Expression::Index { object, index, .. } => {
-                format!(
-                    "{}[{}]",
-                    self.generate_expression_immut(object),
-                    self.generate_expression_immut(index)
-                )
+                let mut idx_str = self.generate_expression_immut(index);
+                self.maybe_cast_index_to_usize(&mut idx_str, index);
+                format!("{}[{}]", self.generate_expression_immut(object), idx_str)
             }
             // For complex expressions, just output a placeholder
             // Decorators are primarily documentation/runtime checks
@@ -447,25 +591,39 @@ impl<'ast> CodeGenerator<'ast> {
             return arg_str;
         }
         // Owned/`string` formal metadata must not block FieldAccess borrow when codegen
-        // confirmed the callee emits `&str` / shared ref (DB-049 `replay_all(self.path)`).
-        let callee_confirmed_shared_ref = method_signature.as_ref().is_some_and(|sig| {
-            crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
+        // confirmed the callee emits `&str` / shared ref (regression-049 `replay_all(self.path)`).
+        // Exception: owned plain WJ `string` contracts (trait authenticate) always pass by value.
+        let owned_plain_string_formal = method_signature.as_ref().is_some_and(|sig| {
+            crate::codegen::rust::call_site_borrow::plain_string_formal_passes_owned_at_call_site(
                 sig, sig_param_idx,
-            )
+            ) || (crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
+                sig, sig_param_idx,
+            ) && matches!(
+                sig.param_ownership.get(sig_param_idx),
+                Some(OwnershipMode::Owned)
+            ))
+                || crate::ir::signature_bridge::call_site_expects_owned_pass(sig, sig_param_idx)
+        });
+        if owned_plain_string_formal {
+            return arg_str;
+        }
+        let callee_confirmed_shared_ref = method_signature.as_ref().is_some_and(|sig| {
+            crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, sig_param_idx)
         });
         if !callee_confirmed_shared_ref
             && method_signature.as_ref().is_some_and(|sig| {
-            sig.formal_param_type(sig_param_idx).is_some_and(|t| {
-                !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-                    && crate::codegen::rust::types::is_windjammer_text_type(t)
-            }) || matches!(
-                sig.param_ownership.get(sig_param_idx),
-                Some(OwnershipMode::Owned)
-            ) || sig.param_types.get(sig_param_idx).is_some_and(|t| {
-                matches!(t, Type::String)
-                    || matches!(t, Type::Custom(n) if n == "string" || n == "String")
+                sig.formal_param_type(sig_param_idx).is_some_and(|t| {
+                    !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                        && crate::codegen::rust::types::is_windjammer_text_type(t)
+                }) || matches!(
+                    sig.param_ownership.get(sig_param_idx),
+                    Some(OwnershipMode::Owned)
+                ) || sig.param_types.get(sig_param_idx).is_some_and(|t| {
+                    matches!(t, Type::String)
+                        || matches!(t, Type::Custom(n) if n == "string" || n == "String")
+                })
             })
-        }) {
+        {
             return arg_str;
         }
         if arg_str.starts_with('&') {
@@ -540,6 +698,22 @@ impl<'ast> CodeGenerator<'ast> {
         let Expression::Identifier { name, .. } = expr else {
             return generated.to_string();
         };
+        // P3.583: `match self` (&self) Copy bindings are in borrowed_iterator_vars even when
+        // local_var_types keeps the owned pointee (Int32) — still need `*amount > 0`.
+        let borrowed_copy_binding = self.borrowed_iterator_vars.contains(name)
+            && self.local_var_types.get(name).is_some_and(|ty| {
+                let inner = match ty {
+                    Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+                    other => other,
+                };
+                self.is_type_copy(inner)
+            });
+        if borrowed_copy_binding {
+            if generated == *name {
+                return format!("*{generated}");
+            }
+            return format!("*({generated})");
+        }
         let Some(ty) = self.infer_expression_type(expr) else {
             return generated.to_string();
         };
@@ -547,7 +721,8 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
             _ => return generated.to_string(),
         };
-        if !self.is_type_copy(pointee) {
+        // `&str` is itself the value: `*s` would be the unsized `str`.
+        if !self.is_type_copy(pointee) || matches!(pointee, Type::Custom(n) if n == "str") {
             return generated.to_string();
         }
         if self.match_arm_bindings.contains(name.as_str()) {
@@ -664,9 +839,42 @@ impl<'ast> CodeGenerator<'ast> {
         let folded_expr = constant_folding::try_fold_constant(expr);
         let expr_to_generate = folded_expr.as_ref().unwrap_or(expr);
 
-        let result = self.generate_expression_impl(expr_to_generate);
+        let result = self
+            .folded_float_literal_with_solver_width(expr, folded_expr.as_ref())
+            .unwrap_or_else(|| {
+                let text = self.generate_expression_impl(expr_to_generate);
+                // a folded constant stands for the source expression: its printed width is the expression's
+                if let Some(folded) = folded_expr.as_ref() {
+                    self.note_printed_as(expr, folded);
+                }
+                text
+            });
+        let result = self.apply_solver_conversion(expr, result);
+        let result = self.wrap_durable_step(expr, result);
         self.exit_recursion();
         result
+    }
+
+    /// A float literal produced by folding (`2.0 / 32768.0`) is a fresh node, so the solver's width fact for the
+    /// source literals is keyed to a position the folded node does not have. Read it from the leftmost source literal.
+    fn folded_float_literal_with_solver_width(
+        &self,
+        original: &Expression<'ast>,
+        folded: Option<&Expression<'ast>>,
+    ) -> Option<String> {
+        let Some(Expression::Literal { value: Literal::Float(f), .. }) = folded else { return None };
+        let mut leaf = original;
+        loop {
+            match leaf {
+                Expression::Binary { left, .. } => leaf = left,
+                Expression::Unary { operand, .. } => leaf = operand,
+                Expression::Literal { .. } => break,
+                _ => return None,
+            }
+        }
+        let (text, width) = self.solver_float_literal(leaf, *f)?;
+        self.note_printed_literal(original, Some(width));
+        Some(text)
     }
 
     fn generate_expression_impl(&mut self, expr_to_generate: &Expression<'ast>) -> String {
@@ -694,6 +902,12 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::FieldAccess { object, field, .. } => {
                 self.generate_field_access(object, field, expr_to_generate)
             }
+            // `start..` (the parser lowers an open-ended range to `std::ops::RangeFrom { start }`)
+            Expression::StructLiteral { name, fields, .. }
+                if name == "std::ops::RangeFrom" && fields.len() == 1 =>
+            {
+                format!("({}..)", self.generate_expression(fields[0].1))
+            }
             Expression::StructLiteral { name, fields, .. } => {
                 self.generate_struct_literal(name, fields)
             }
@@ -702,10 +916,8 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::Await { expr: inner, .. } => self.generate_await(inner),
             Expression::AsyncCall { expr: inner, .. } => self.generate_async_call(inner),
             Expression::SpawnCall { expr: inner, .. } => self.generate_spawn_call(inner),
-            Expression::ChannelSend { channel, value, .. } => {
-                self.generate_channel_send(channel, value)
-            }
-            Expression::ChannelRecv { channel, .. } => self.generate_channel_recv(channel),
+            Expression::Scope { body, .. } => self.generate_scope(body),
+            Expression::Select { arms, .. } => self.generate_select(arms),
             Expression::Range {
                 start,
                 end,
@@ -730,13 +942,26 @@ impl<'ast> CodeGenerator<'ast> {
                 args,
                 delimiter,
                 ..
-            } => self.generate_macro_invocation(*is_repeat, name, args, delimiter),
+            } => {
+                // `vec![("a", "b")]` is a list literal like `[("a", "b")]`: the tuples in it take the slot types of the
+                // declared list type (formal, return type), so a literal in a `string` slot is owned.
+                let is_vec = !*is_repeat && !args.is_empty() && name == "vec";
+                if is_vec {
+                    let slots = self.idiom.list_elem_tuple_slots.take().or_else(|| self.return_or_argument_element_tuple_slots(args));
+                    let outer = std::mem::replace(&mut self.idiom.list_elem_tuple_slots, slots);
+                    let generated = self.generate_macro_invocation(*is_repeat, name, args, delimiter);
+                    self.idiom.list_elem_tuple_slots = outer;
+                    generated
+                } else {
+                    self.generate_macro_invocation(*is_repeat, name, args, delimiter)
+                }
+            }
             Expression::Cast { expr, type_, .. } => self.generate_cast(expr, type_),
             Expression::Block {
                 statements: stmts,
                 is_unsafe,
                 ..
-            } => self.generate_block_expr(stmts, *is_unsafe),
+            } => self.generate_block_expr_scoped(stmts, *is_unsafe),
         }
     }
 
@@ -752,33 +977,129 @@ impl<'ast> CodeGenerator<'ast> {
         lit: &Literal,
         expr: &Expression<'ast>,
     ) -> String {
+        let (text, width) = self.literal_text_and_width(lit, expr);
+        if matches!(lit, Literal::Int(_) | Literal::IntSuffixed(..) | Literal::Wide(_) | Literal::Float(_)) {
+            self.note_printed_literal(expr, width);
+        }
+        text
+    }
+
+    /// A literal's Rust text and the numeric width its suffix names (`None`: printed bare).
+    fn literal_text_and_width<'s>(
+        &'s self,
+        lit: &'s Literal,
+        expr: &Expression<'ast>,
+    ) -> (String, Option<&'s str>) {
         // Expression-level type inference for numeric literals via UnifiedNumericInference.
         match lit {
             Literal::String(_) => {
                 let base = crate::codegen::rust::literals::generate_literal(lit);
                 if self.should_coerce_string_literal_to_owned() {
-                    crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(&base)
+                    (crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(&base), None)
                 } else {
-                    base
+                    (base, None)
                 }
             }
+            Literal::Wide(_) | Literal::IntSuffixed(..) | Literal::Int(_)
+                if self
+                    .declared_wide_literal_width()
+                    .and_then(|w| crate::codegen::rust::literals::literal_for_declared_width(lit, w))
+                    .is_some() =>
+            {
+                let w = self.declared_wide_literal_width().expect("checked above");
+                (crate::codegen::rust::literals::literal_for_declared_width(lit, w)
+                    .expect("checked above"), Some(w.rust_name()))
+            }
+            Literal::Wide(v) => (v.to_string(), None),
             Literal::IntSuffixed(i, suffix) => {
-                format!("{}_{}", i, suffix)
+                (crate::codegen::rust::literals::int_suffixed_literal(*i, suffix), Some(suffix.as_str()))
             }
             Literal::Int(i) => {
+                // Index positions infer `usize` from context — bare literals avoid `_usize`.
+                if self.in_index_context {
+                    return (crate::codegen::rust::literals::generate_literal(lit), None);
+                }
+                // NUM-LITERAL-WIDTH: the solver fixed this literal's width from its uses.
+                if let Some(suffix) =
+                    self.solver_literal_width(expr).and_then(crate::codegen::rust::solver_widths::rust_int_name)
+                {
+                    return (crate::codegen::rust::literals::int_suffixed_literal(*i, suffix), Some(suffix));
+                }
                 use crate::type_inference::IntType;
+                // Priority 0: explicit int/usize target from let/assign/call-arg / binary peer
+                // must beat struct-field width. Otherwise `total_triangles: (total / 3) as u64`
+                // leaks `u64` onto the divisor → `3_u64` while `total` is i64.
+                if let Some(ctx_ty) = self
+                    .assignment_int_target_type
+                    .as_ref()
+                    .or(self.call_arg_expected_type.as_ref())
+                {
+                    if let Some(it) = Self::int_type_from_assignment_target(ctx_ty) {
+                        if it != IntType::Unknown {
+                            return (crate::codegen::rust::literals::int_suffixed_literal(*i, it.rust_suffix()), Some(it.rust_suffix()));
+                        }
+                    }
+                }
+                if self.in_struct_literal_field {
+                    if let (Some(struct_name), Some(field_name)) = (
+                        &self.current_struct_literal_name,
+                        &self.current_struct_field_name,
+                    ) {
+                        if let Some(field_type) = self
+                            .lookup_struct_field_types(struct_name)
+                            .and_then(|fields| fields.get(field_name))
+                        {
+                            if let Some(it) = Self::int_type_from_assignment_target(field_type) {
+                                if it != IntType::Unknown {
+                                    return (crate::codegen::rust::literals::int_suffixed_literal(*i, it.rust_suffix()), Some(it.rust_suffix()));
+                                }
+                            }
+                        }
+                    }
+                }
+                // Priority 1: UnifiedNumericInference (after explicit peer/assign targets).
                 let inferred = if let Some(ni) = &self.numeric_inference {
                     ni.get_int_type(expr)
                 } else {
                     IntType::Unknown
                 };
+                // Branch unification may pick `usize` from `json::len` / `.len()` while the
+                // enclosing WJ `int` return casts those arms with `as i64`. Prefer `_i64`
+                // literals so if/else arms stay consistent (never `0_usize` vs `len as i64`).
+                // Skip when an explicit int/usize slot is in force.
+                let inferred = if inferred == IntType::Usize
+                    && self.assignment_int_target_type.is_none()
+                    && self
+                        .call_arg_expected_type
+                        .as_ref()
+                        .is_none_or(|t| !crate::codegen::rust::type_casting::type_is_usize(t))
+                {
+                    if self.current_function_return_type.as_ref().is_some_and(|t| {
+                        matches!(t, Type::Int32) || matches!(t, Type::Custom(n) if n == "i32")
+                    }) {
+                        IntType::I32
+                    } else if self.current_function_return_type.as_ref().is_some_and(|t| {
+                        matches!(t, Type::Int)
+                            || matches!(t, Type::Custom(n) if n == "int" || n == "i64")
+                    }) {
+                        IntType::I64
+                    } else {
+                        inferred
+                    }
+                } else {
+                    inferred
+                };
                 if inferred != IntType::Unknown {
                     let suffix = inferred.rust_suffix();
-                    return format!("{}_{}", i, suffix);
+                    return (crate::codegen::rust::literals::int_suffixed_literal(*i, suffix), Some(suffix));
                 }
-                crate::codegen::rust::literals::generate_literal(lit)
+                (crate::codegen::rust::literals::generate_literal(lit), None)
             }
             Literal::Float(f) => {
+                // NUM-LITERAL-WIDTH (float class): the solver fixed this literal's width from a use.
+                if let Some((s, width)) = self.solver_float_literal(expr, *f) {
+                    return (s, Some(width));
+                }
                 // Struct field annotations beat float inference (avoids `100.0_f64` in `f32` slots).
                 if self.in_struct_literal_field {
                     if let (Some(struct_name), Some(field_name)) = (
@@ -793,14 +1114,29 @@ impl<'ast> CodeGenerator<'ast> {
                                 float_type_utilities::try_extract_float_type(field_type)
                             {
                                 let s = f.to_string();
-                                return if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                                return (if !s.contains('.') && !s.contains('e') && !s.contains('E') {
                                     format!("{}.0_{}", s, suffix)
                                 } else {
                                     format!("{}_{}", s, suffix)
-                                };
+                                }, Some(suffix));
                             }
                         }
                     }
+                }
+
+                // Priority 0: explicit float target from assignment / method-call arg context
+                // (receiver-driven f32 vs f64 for `.clamp(0.0, 1.0)` etc.)
+                if let Some(suffix) = self
+                    .assignment_float_target_type
+                    .as_ref()
+                    .and_then(float_type_utilities::float_literal_suffix_from_assignment_lhs)
+                {
+                    let s = f.to_string();
+                    return (if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                        format!("{}.0_{}", s, suffix)
+                    } else {
+                        format!("{}_{}", s, suffix)
+                    }, Some(suffix));
                 }
 
                 // Priority 1: Use inference engine results (most accurate)
@@ -842,24 +1178,25 @@ impl<'ast> CodeGenerator<'ast> {
                                 from_assignment
                                     .or(from_struct_field)
                                     .or(from_return)
-                                    .unwrap_or("f32"),
+                                    .unwrap_or("f64"),
                             )
                         }
                     };
 
                     if let Some(suffix) = suffix {
                         let s = f.to_string();
-                        return if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                        return (if !s.contains('.') && !s.contains('e') && !s.contains('E') {
                             format!("{}.0_{}", s, suffix)
                         } else {
                             format!("{}_{}", s, suffix)
-                        };
+                        }, Some(suffix));
                     }
                 }
 
-                self.generate_literal_context_sensitive(lit)
+                let suffix = self.context_float_literal_suffix();
+                (self.generate_literal_context_sensitive(lit), Some(suffix))
             }
-            _ => crate::codegen::rust::literals::generate_literal(lit),
+            _ => (crate::codegen::rust::literals::generate_literal(lit), None),
         }
     }
 
@@ -902,16 +1239,95 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// Collect root `self.<field>` names reachable from `expr`.
+    ///
+    /// Returns `false` when a bare `self` appears (overlaps every field). Used so
+    /// `self.recording.add_event(InputEvent::key_down(self.current_frame, …))` sees
+    // nested `current_frame` inside the call.
+    pub(in crate::codegen::rust) fn collect_self_access_root_fields<'a>(
+        expr: &'a Expression<'a>,
+        out: &mut std::collections::HashSet<&'a str>,
+    ) -> bool {
+        match expr {
+            Expression::Identifier { name, .. } if name == "self" => false,
+            Expression::FieldAccess { .. } | Expression::Index { .. } => {
+                if let Some(f) = Self::self_access_root_field(expr) {
+                    out.insert(f);
+                }
+                true
+            }
+            Expression::Unary {
+                op: UnaryOp::Ref | UnaryOp::MutRef,
+                operand,
+                ..
+            } => Self::collect_self_access_root_fields(operand, out),
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
+                if !Self::collect_self_access_root_fields(function, out) {
+                    return false;
+                }
+                for (_, arg) in arguments {
+                    if !Self::collect_self_access_root_fields(arg, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Expression::MethodCall {
+                object, arguments, ..
+            } => {
+                if !Self::collect_self_access_root_fields(object, out) {
+                    return false;
+                }
+                for (_, arg) in arguments {
+                    if !Self::collect_self_access_root_fields(arg, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Expression::Binary { left, right, .. } => {
+                Self::collect_self_access_root_fields(left, out)
+                    && Self::collect_self_access_root_fields(right, out)
+            }
+            Expression::StructLiteral { fields, .. } => {
+                for (_, e) in fields {
+                    if !Self::collect_self_access_root_fields(e, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Expression::Tuple { elements, .. } | Expression::Array { elements, .. } => {
+                for e in elements {
+                    if !Self::collect_self_access_root_fields(e, out) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
     /// Rust split-borrow: `self.a.method(self.b)` on different fields needs no temp extraction.
+    // Also covers nested self-fields inside call args.
     pub(in crate::codegen::rust) fn disjoint_self_field_accesses(
         &self,
         receiver: &Expression,
         arg: &Expression,
     ) -> bool {
-        match (Self::self_access_root_field(receiver), Self::self_access_root_field(arg)) {
-            (Some(r), Some(a)) if r != a => true,
-            _ => false,
+        let Some(r) = Self::self_access_root_field(receiver) else {
+            return false;
+        };
+        let mut fields = std::collections::HashSet::new();
+        if !Self::collect_self_access_root_fields(arg, &mut fields) {
+            return false;
         }
+        !fields.is_empty() && fields.iter().all(|a| *a != r)
     }
 
     /// Check if an expression involves borrowing `self` — including method calls on self.
@@ -959,7 +1375,39 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::FieldAccess { object, .. } => {
                 self.field_access_root_is_behind_reference(object)
             }
+            Expression::Index { object, .. } => {
+                // `rows[0]` when `rows: &Vec<T>` — root is behind a reference.
+                self.field_access_root_is_behind_reference(object)
+            }
             Expression::Identifier { name, .. } => {
+                // owned `mut self` is not behind a reference — only `&self` /
+                // `&mut self` emit. Prefer emit/type truth over OwnershipHint::Mut alone.
+                let self_emits_owned = name == "self"
+                    && !self.emitted_rust_ref_formals.contains("self")
+                    && !self.current_function_params.iter().any(|p| {
+                        p.name == "self"
+                            && matches!(p.type_, Type::Reference(_) | Type::MutableReference(_))
+                    });
+                if name == "self"
+                    && !self_emits_owned
+                    && (self.inferred_borrowed_params.contains("self")
+                        || self.inferred_mut_borrowed_params.contains("self")
+                        || self.emitted_rust_ref_formals.contains("self")
+                        || self.current_function_params.iter().any(|p| {
+                            p.name == "self"
+                                && matches!(
+                                    p.ownership,
+                                    crate::parser::OwnershipHint::Ref
+                                        | crate::parser::OwnershipHint::Mut
+                                )
+                        })
+                        // P3.636: multipass may emit `&mut self` via `self_receiver_upgrades`
+                        // / registry refresh without re-seeding inferred_* during the body
+                        // pass — still treat `self.field` as behind a reference.
+                        || self.current_method_self_emits_borrowed_receiver())
+                {
+                    return true;
+                }
                 if self.emitted_rust_ref_formals.contains(name)
                     || self.inferred_borrowed_params.contains(name.as_str())
                     || self.inferred_mut_borrowed_params.contains(name)
@@ -967,22 +1415,24 @@ impl<'ast> CodeGenerator<'ast> {
                 {
                     return true;
                 }
-                if self.local_var_types.get(name.as_str()).is_some_and(|t| {
-                    matches!(t, Type::Reference(_) | Type::MutableReference(_))
-                }) {
+                if self
+                    .local_var_types
+                    .get(name.as_str())
+                    .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
+                {
                     return true;
                 }
                 // Read-only non-Copy formals are emitted as `&T` even when AST declares owned `T`.
                 if name != "self" {
-                    if let Some(param) = self.current_function_params.iter().find(|p| p.name == *name)
+                    if let Some(param) = self
+                        .current_function_params
+                        .iter()
+                        .find(|p| p.name == *name)
                     {
                         if !self.is_type_copy(&param.type_)
                             && !self.inferred_mut_borrowed_params.contains(name)
                             && (self.inferred_borrowed_params.contains(name.as_str())
-                                || matches!(
-                                    param.ownership,
-                                    crate::parser::OwnershipHint::Ref
-                                ))
+                                || matches!(param.ownership, crate::parser::OwnershipHint::Ref))
                         {
                             return true;
                         }
@@ -992,5 +1442,70 @@ impl<'ast> CodeGenerator<'ast> {
             }
             _ => false,
         }
+    }
+
+    /// True when the current method emits `&self` / `&mut self` (inferred, upgraded, or
+    /// registry-confirmed) — used so `self.field` into owned formals still `.clone()`.
+    pub(in crate::codegen::rust) fn current_method_self_emits_borrowed_receiver(&self) -> bool {
+        let Some(fn_name) = self.current_function_name.as_deref() else {
+            return false;
+        };
+        // Prefer inferred/emitted sets already seeded for this body.
+        if self.inferred_borrowed_params.contains("self")
+            || self.inferred_mut_borrowed_params.contains("self")
+            || self.emitted_rust_ref_formals.contains("self")
+        {
+            return true;
+        }
+        let suffix = format!("::{fn_name}");
+        let upgrade_borrowed = self.self_receiver_upgrades.iter().any(|(key, mode)| {
+            (key == fn_name || key.ends_with(&suffix))
+                && matches!(
+                    mode,
+                    crate::analyzer::OwnershipMode::Borrowed
+                        | crate::analyzer::OwnershipMode::MutBorrowed
+                )
+        });
+        if upgrade_borrowed {
+            return true;
+        }
+        let mut keys = vec![fn_name.to_string()];
+        if let Some(sn) = self.current_struct_name.as_deref() {
+            keys.push(format!("{sn}::{fn_name}"));
+        }
+        for key in &keys {
+            for reg in [&self.signature_registry]
+                .into_iter()
+                .chain(self.global_signature_registry())
+            {
+                if let Some(sig) = reg.get_signature(key) {
+                    if !sig.has_self_receiver {
+                        continue;
+                    }
+                    if matches!(
+                        sig.param_ownership.first(),
+                        Some(crate::analyzer::OwnershipMode::Borrowed)
+                            | Some(crate::analyzer::OwnershipMode::MutBorrowed)
+                    ) {
+                        return true;
+                    }
+                    if sig
+                        .emitted_rust_ref_params
+                        .as_ref()
+                        .and_then(|f| f.first())
+                        .copied()
+                        == Some(true)
+                    {
+                        return true;
+                    }
+                    if sig.param_types.first().is_some_and(|t| {
+                        matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                    }) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }

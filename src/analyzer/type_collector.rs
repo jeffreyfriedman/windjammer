@@ -77,6 +77,14 @@ pub fn collect_type_references(ty: &Type, out: &mut HashSet<String>) {
             }
         }
         Type::TraitObject(_) => {}
+        Type::ClosureTrait { params, return_type, .. } => {
+            for p in params {
+                collect_type_references(p, out);
+            }
+            if let Some(rt) = return_type {
+                collect_type_references(rt, out);
+            }
+        }
         Type::ImplTrait(_) => {}
         Type::Associated(_, _) => {}
         Type::Generic(_) | Type::Infer => {}
@@ -165,50 +173,85 @@ pub fn collect_local_type_names<'ast>(program: &Program<'ast>) -> HashSet<String
     local
 }
 
-/// Every type path referenced from type positions in the program (before filtering).
+/// Names of the generic parameters an item declares (its own, and its methods'): they are in scope inside it and
+/// are not types to import (`fn show<F: Named>(fe: F)` must not become `use super::F;`).
+fn declared_generic_names<'ast>(item: &Item<'ast>) -> HashSet<String> {
+    let names = |ps: &[TypeParam]| ps.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    let mut declared: Vec<String> = Vec::new();
+    match item {
+        Item::Struct { decl, .. } => declared.extend(names(&decl.type_params)),
+        Item::Enum { decl, .. } => declared.extend(names(&decl.type_params)),
+        Item::Trait { decl, .. } => {
+            declared.extend(decl.generics.iter().cloned());
+            for m in &decl.methods {
+                declared.extend(names(&m.type_params));
+            }
+        }
+        Item::Impl { block, .. } => {
+            declared.extend(names(&block.type_params));
+            for f in &block.functions {
+                declared.extend(names(&f.type_params));
+            }
+        }
+        Item::Function { decl, .. } => declared.extend(names(&decl.type_params)),
+        _ => {}
+    }
+    declared.into_iter().collect()
+}
+
+/// Every type path referenced from type positions in the program (before filtering). A generic parameter of the
+/// item that mentions it is not a type path.
 pub fn collect_referenced_type_paths<'ast>(program: &Program<'ast>) -> HashSet<String> {
     let mut out = HashSet::new();
     for item in &program.items {
+        let mut item_out = HashSet::new();
+        collect_item_type_paths(item, &mut item_out);
+        let generics = declared_generic_names(item);
+        item_out.retain(|p| !generics.contains(p));
+        out.extend(item_out);
+    }
+    out
+}
+
+fn collect_item_type_paths<'ast>(item: &Item<'ast>, out: &mut HashSet<String>) {
+    {
         match item {
-            Item::Struct { decl, .. } => collect_from_struct_decl(decl, &mut out),
+            Item::Struct { decl, .. } => collect_from_struct_decl(decl, out),
             Item::Enum { decl, .. } => {
-                collect_from_type_params(&decl.type_params, &mut out);
+                collect_from_type_params(&decl.type_params, out);
                 for v in &decl.variants {
                     match &v.data {
                         EnumVariantData::Unit => {}
                         EnumVariantData::Tuple(types) => {
                             for t in types {
-                                collect_type_references(t, &mut out);
+                                collect_type_references(t, out);
                             }
                         }
                         EnumVariantData::Struct(fields) => {
                             for (_, t) in fields {
-                                collect_type_references(t, &mut out);
+                                collect_type_references(t, out);
                             }
                         }
                     }
                 }
             }
-            Item::Trait { decl, .. } => collect_from_trait_decl(decl, &mut out),
-            Item::Impl { block, .. } => collect_from_impl_block(block, &mut out),
-            Item::Function { decl, .. } => collect_from_function_decl(decl, &mut out),
+            Item::Trait { decl, .. } => collect_from_trait_decl(decl, out),
+            Item::Impl { block, .. } => collect_from_impl_block(block, out),
+            Item::Function { decl, .. } => collect_from_function_decl(decl, out),
             Item::Const { type_, .. }
             | Item::Static { type_, .. }
             | Item::ExternLet { type_, .. } => {
-                collect_type_references(type_, &mut out);
+                collect_type_references(type_, out);
             }
-            Item::TypeAlias { target, .. } => collect_type_references(target, &mut out),
+            Item::TypeAlias { target, .. } => collect_type_references(target, out),
             Item::Mod { items, .. } => {
-                let nested = Program {
-                    items: items.clone(),
-                };
+                let nested = Program::new(items.clone());
                 out.extend(collect_referenced_type_paths(&nested));
             }
             Item::Use { .. } | Item::BoundAlias { .. } => {}
             Item::Macro { .. } => {}
         }
     }
-    out
 }
 
 /// Type paths that should become `use super::...` lines (not defined locally).
@@ -362,9 +405,28 @@ pub fn rust_use_path_from_module_to_type(
     if defining_module.is_empty() || type_name.is_empty() {
         return None;
     }
+    // P3.566: `lib.wj` / `main.wj` map to module segments `["lib"]` / `["main"]`, but
+    // those files are the crate root (inlined into `lib.rs` / `main.rs`) — not Rust
+    // submodules. Emitting `super::lib::Type` → E0432. Point at the crate root instead.
+    if defining_module.len() == 1
+        && matches!(defining_module[0].as_str(), "lib" | "main")
+        && current_module != defining_module
+    {
+        return Some(format!("crate::{type_name}"));
+    }
     let lcp = longest_common_prefix_len(current_module, defining_module);
     let ups = current_module.len().saturating_sub(lcp);
     let down = &defining_module[lcp..];
+    // Crate-root files importing nested modules (e.g. `main.wj` → `math::vec2::Vec2`) use
+    // `crate::…`. Flat siblings at the same depth (`manager.wj` → `user::User`) use `super::…`
+    // so auto-imports match library module layout when a user glob suppresses `use super::*`.
+    if lcp == 0 && ups == current_module.len() && down.len() > 1 {
+        let mut path = String::from("crate::");
+        path.push_str(&down.join("::"));
+        path.push_str("::");
+        path.push_str(type_name);
+        return Some(path);
+    }
     let mut parts: Vec<&str> = vec!["super"; ups];
     for seg in down {
         parts.push(seg.as_str());
@@ -526,6 +588,28 @@ pub struct Manager {
         );
     }
 
+    fn auto_super_paths_of(src: &str) -> Vec<String> {
+        let owned = src.to_string();
+        let mut lexer = Lexer::new(&owned);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new_with_source(tokens, "test.wj".to_string(), owned);
+        let program = parser.parse().expect("parse");
+        auto_super_type_import_paths(&program)
+    }
+
+    #[test]
+    pub(crate) fn generic_parameters_are_not_imports() {
+        // `F` is the function's own parameter (a glob import, so no explicit name hides it); `Report` is a sibling's type
+        let paths = auto_super_paths_of("use crate::tr::*\n\npub fn show<F: Named>(fe: F) -> Report {\n    Report { n: 1 }\n}\n");
+        assert_eq!(paths, vec!["Report".to_string()], "{paths:?}");
+        // impl-level and method-level parameters, struct parameters
+        let paths = auto_super_paths_of("pub struct Holder<T> { pub item: T, pub other: Sibling }\n\nimpl<T> Holder<T> {\n    pub fn map<U>(self, f: fn(T) -> U) -> Box<U> {\n        panic(\"x\")\n    }\n}\n");
+        assert_eq!(paths, vec!["Sibling".to_string()], "{paths:?}");
+        // a real sibling type that shares a letter with another item's parameter is still imported
+        let paths = auto_super_paths_of("pub fn id<F>(x: F) -> F {\n    x\n}\n\npub struct Wrap { pub inner: F }\n");
+        assert_eq!(paths, vec!["F".to_string()], "{paths:?}");
+    }
+
     #[test]
     pub(crate) fn rust_use_path_sibling_submodule() {
         let cur = vec!["achievement".into(), "manager".into()];
@@ -543,6 +627,27 @@ pub struct Manager {
         assert_eq!(
             rust_use_path_from_module_to_type(&cur, &def, "User").as_deref(),
             Some("super::user::User")
+        );
+    }
+
+    #[test]
+    pub(crate) fn rust_use_path_crate_root_file_to_subdir_module() {
+        let cur = vec!["main".into()];
+        let def = vec!["math".into(), "vec2".into()];
+        assert_eq!(
+            rust_use_path_from_module_to_type(&cur, &def, "Vec2").as_deref(),
+            Some("crate::math::vec2::Vec2")
+        );
+    }
+
+    #[test]
+    pub(crate) fn rust_use_path_sibling_of_crate_root_lib_wj_uses_crate() {
+        // P3.566: status.wj → Item defined in lib.wj must not be `super::lib::Item`.
+        let cur = vec!["status".into()];
+        let def = vec!["lib".into()];
+        assert_eq!(
+            rust_use_path_from_module_to_type(&cur, &def, "Item").as_deref(),
+            Some("crate::Item")
         );
     }
 

@@ -3,6 +3,7 @@
 use crate::analyzer::OwnershipMode;
 use crate::parser::*;
 
+use super::function_pointer_signature::function_pointer_param_signature;
 use super::super::CodeGenerator;
 
 /// Apply `&mut` at call sites from emitted callee metadata and converged registry signatures.
@@ -15,21 +16,10 @@ fn apply_callee_mut_borrow_to_call_args<'ast>(
 ) {
     let simple_name = func_name.rsplit("::").next().unwrap_or(func_name);
     let registry_sig = gen
-        .signature_registry
-        .get_signature(func_name)
+        .get_signature_with_global(func_name)
         .cloned()
-        .or_else(|| gen.signature_registry.get_signature(simple_name).cloned())
-        .or_else(|| signature.as_ref().cloned())
-        .or_else(|| {
-            gen.global_signature_registry
-                .as_ref()
-                .and_then(|g| g.get_signature(func_name).cloned())
-        })
-        .or_else(|| {
-            gen.global_signature_registry
-                .as_ref()
-                .and_then(|g| g.get_signature(simple_name).cloned())
-        });
+        .or_else(|| gen.get_signature_with_global(simple_name).cloned())
+        .or_else(|| signature.as_ref().cloned());
     let emitted_indices = gen
         .function_emitted_mut_arg_indices
         .get(func_name)
@@ -39,42 +29,118 @@ fn apply_callee_mut_borrow_to_call_args<'ast>(
         let Some((_, arg_expr)) = arguments.get(i) else {
             continue;
         };
+        let string_literal =
+            crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr);
+        if !string_literal && !matches!(arg_expr, Expression::Identifier { .. }) {
+            continue;
+        }
+        let refreshed_sig =
+            gen.refresh_call_site_signature_for_arg(registry_sig.clone(), func_name, i);
         let local_emitted_mut = emitted_indices.is_some_and(|indices| indices.contains(&i));
+        let callee_expects_mut = refreshed_sig.as_ref().is_some_and(|sig| {
+            crate::codegen::rust::call_signature_resolution::callee_user_arg_expects_mut_borrow(
+                sig, i,
+            )
+        });
+        let is_mutable_raw_pointer_formal = refreshed_sig
+            .as_ref()
+            .is_some_and(|sig| {
+                let pidx = sig.arg_param_index(i);
+                sig.formal_param_type(pidx)
+                    .or_else(|| sig.param_types.get(pidx))
+                    .is_some_and(
+                        crate::codegen::rust::call_signature_resolution::param_type_is_mutable_raw_pointer,
+                    )
+            })
+            || gen.get_signature_with_global(func_name).is_some_and(|sig| {
+                let pidx = sig.arg_param_index(i);
+                sig.formal_param_type(pidx)
+                    .or_else(|| sig.param_types.get(pidx))
+                    .is_some_and(
+                        crate::codegen::rust::call_signature_resolution::param_type_is_mutable_raw_pointer,
+                    )
+            })
+            || gen.get_signature_with_global(simple_name).is_some_and(|sig| {
+                let pidx = sig.arg_param_index(i);
+                sig.formal_param_type(pidx)
+                    .or_else(|| sig.param_types.get(pidx))
+                    .is_some_and(
+                        crate::codegen::rust::call_signature_resolution::param_type_is_mutable_raw_pointer,
+                    )
+            });
+        let owned_contract = !is_mutable_raw_pointer_formal
+            && (refreshed_sig
+                .as_ref()
+                .is_some_and(|sig| {
+                    let pidx = sig.arg_param_index(i);
+                    crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                        sig, pidx,
+                    ) || matches!(
+                        crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
+                            sig, i,
+                        ),
+                        OwnershipMode::Owned,
+                    )
+                })
+                || gen.get_signature_with_global(func_name).is_some_and(|sig| {
+                    let pidx = sig.arg_param_index(i);
+                    crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                        sig, pidx,
+                    ) || matches!(
+                        crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
+                            sig, i,
+                        ),
+                        OwnershipMode::Owned,
+                    )
+                })
+                || gen.get_signature_with_global(simple_name).is_some_and(|sig| {
+                    let pidx = sig.arg_param_index(i);
+                    crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                        sig, pidx,
+                    ) || matches!(
+                        crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
+                            sig, i,
+                        ),
+                        OwnershipMode::Owned,
+                    )
+                }));
         if !local_emitted_mut
+            && !callee_expects_mut
             && crate::codegen::rust::call_signature_resolution::has_ownership_collision_for_call(
                 gen, func_name,
             )
         {
             continue;
         }
-        if !matches!(arg_expr, Expression::Identifier { .. }) {
+        // Owned defining-module formals win over stale mut-arg index bookkeeping.
+        let needs_mut = (local_emitted_mut || callee_expects_mut) && !owned_contract;
+        if owned_contract && arg_str.starts_with("&mut ") {
+            *arg_str =
+                crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str).to_string();
             continue;
         }
-        let needs_mut = emitted_indices.is_some_and(|indices| indices.contains(&i))
-            || registry_sig.as_ref().is_some_and(|sig| {
-                let pidx = sig.arg_param_index(i);
-                sig.param_types
-                    .get(pidx)
-                    .is_some_and(|t| matches!(t, Type::MutableReference(_)))
-                    || matches!(
-                        crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
-                            sig, i,
-                        ),
-                        OwnershipMode::MutBorrowed,
-                    )
-            });
-        if needs_mut && !arg_str.starts_with("&mut ") {
+        if needs_mut {
+            // Always peel `&mut place.clone()` temps, even when already `&mut`-prefixed.
+            crate::codegen::rust::expression_utilities::sanitize_mut_borrow_clone_temp(arg_str);
+            if arg_str.starts_with("&mut ") {
+                continue;
+            }
             if let Expression::Identifier { name, .. } = arg_expr {
-                if gen.identifier_already_mut_ref(name) {
+                if gen.identifier_already_mut_ref(name)
+                    || gen.emitted_rust_ref_formals.contains(name)
+                {
+                    // Binding is already `&mut T` / `&T` — peel stale shared `&`.
+                    *arg_str = gen.bare_mut_ref_arg(arg_expr, std::mem::take(arg_str));
                     continue;
                 }
             }
+            CodeGenerator::own_string_literal_text(arg_expr, arg_str);
             // Skip re-borrow when user wrote `&mut x` or arg already carries a borrow.
             if arg_str.starts_with('&') {
                 continue;
             }
-            let stripped = crate::codegen::rust::expression_utilities::borrow_base_expr(arg_str);
-            *arg_str = format!("&mut {stripped}");
+            // Mut borrow needs an lvalue — never `&mut binding.clone()`.
+            crate::codegen::rust::expression_utilities::apply_mut_borrow_prefix(arg_str);
         }
     }
 }
@@ -87,17 +153,34 @@ fn apply_owned_string_literal_coercion<'ast>(
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
     args: &mut [String],
 ) {
-    if gen.inline_module_qualified_call(func_name)
-        || crate::codegen::rust::call_signature_resolution::is_lowercase_user_module_qualified_call(
-            func_name,
-        )
-    {
-        return;
+    own_string_literal_args(gen, func_name, signature, arguments, args);
+    // A literal an owned formal takes is spelled `"x".to_string()` (the IR call-site encoding) whichever pass owned it: the
+    // literal-generation context (`String::from("x")`) or the call-site coercion. Which one ran depends on the order the
+    // files were analyzed in; the output must not.
+    let free_fn_call = func_name.rsplit("::").nth(1).is_none_or(|owner| !owner.starts_with(|c: char| c.is_ascii_uppercase()));
+    for ((_, arg_expr), arg_str) in arguments.iter().zip(args.iter_mut()) {
+        if let (true, Expression::Literal { value: lit @ Literal::String(_), .. }) = (free_fn_call, arg_expr) {
+            if !arg_str.starts_with('&') && crate::codegen::rust::string_utilities::already_owned_string_expr(arg_str) {
+                *arg_str = format!("{}.to_string()", crate::codegen::rust::literals::generate_literal(lit));
+            }
+        }
     }
+    // Last, after the terminal shared-borrow sanitize: a borrowed field argument whose root a later argument moves.
+    super::argument_generation::copy_fields_borrowed_across_a_move(arguments, signature, args);
+}
 
+fn own_string_literal_args<'ast>(
+    gen: &CodeGenerator<'ast>,
+    func_name: &str,
+    signature: &Option<crate::analyzer::FunctionSignature>,
+    arguments: &[(Option<String>, &'ast Expression<'ast>)],
+    args: &mut [String],
+) {
+    // Signature-driven for all callees — including inline `mod` and lowercase
+    // `module::fn` paths. Do not blanket-skip by module spelling.
     let simple_name = func_name.rsplit("::").next().unwrap_or(func_name);
-    let allow_simple_fallback =
-        !crate::codegen::rust::call_signature_resolution::is_lowercase_user_module_qualified_call(
+    let allow_simple_fallback = gen.inline_module_qualified_call(func_name)
+        || !crate::codegen::rust::call_signature_resolution::is_lowercase_user_module_qualified_call(
             func_name,
         );
 
@@ -105,6 +188,65 @@ fn apply_owned_string_literal_coercion<'ast>(
         let Some((_, arg_expr)) = arguments.get(i) else {
             continue;
         };
+        // P3.666: path-dep / import-alias demoted `&str` must keep bare lits
+        // (notes-api `qs_get(query, "pretty")` → not `"pretty".to_string()`).
+        // Also peel when the already-refreshed `signature` slot emits shared —
+        // `coerce_string_literals_to_owned` may have owned the lit before call-site
+        // passes, and the old early-continue on `.to_string()` left E0308.
+        let lookup = gen.signature_lookup_callee_name(func_name);
+        // Shared-ref emit only — Borrowed WJ `string` alone is not enough when the
+        // callee still emits owned `String` (`parse_rows` moves into `vec![json]`).
+        let slot_shared = |sig: &crate::analyzer::FunctionSignature| {
+            let pidx = sig.arg_param_index(i);
+            crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, pidx)
+                || sig
+                    .emitted_rust_ref_params
+                    .as_ref()
+                    .and_then(|f| f.get(pidx))
+                    .copied()
+                    == Some(true)
+                || sig
+                    .param_types
+                    .get(pidx)
+                    .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+                || sig
+                    .formal_param_type(pidx)
+                    .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+        };
+        // AsRef-runtime bodies preregister `path: String`. A stale analyzer
+        // `Reference(str)` must not peel the literal.
+        let prereg_owned_string = gen.preregistered_free_call_arg_emits_owned_string(func_name, i);
+        // `Type::f` of an impl this file declares: its emitted formals (the resolved `signature`) are the contract;
+        // a global or dependency entry under the same key is another snapshot, not this declaration.
+        let own_impl_fn = func_name.rsplit_once("::").is_some_and(|(ty, f)| gen.type_defines_own_method(Some(ty), f));
+        let path_dep_shared = !prereg_owned_string
+            && (signature.as_ref().is_some_and(slot_shared)
+                || !own_impl_fn && gen
+                    .resolve_cross_crate_dep_signature(func_name)
+                    .as_ref()
+                    .is_some_and(slot_shared)
+                || !own_impl_fn && gen
+                    .global_signature_registry
+                    .as_ref()
+                    .and_then(|g| {
+                        g.get_signature(lookup.as_ref())
+                            .or_else(|| g.get_signature(func_name))
+                    })
+                    .is_some_and(slot_shared)
+                || gen
+                    .signature_registry
+                    .get_signature(lookup.as_ref())
+                    .or_else(|| gen.signature_registry.get_signature(func_name))
+                    .is_some_and(slot_shared)
+                || !own_impl_fn && gen.cross_crate_dep_arg_confirms_shared(func_name, i));
+        if path_dep_shared {
+            if crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
+                crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
+                    arg_expr, arg_str,
+                );
+            }
+            continue;
+        }
         if !matches!(
             arg_expr,
             Expression::Literal {
@@ -112,57 +254,122 @@ fn apply_owned_string_literal_coercion<'ast>(
                 ..
             }
         ) || arg_str.ends_with(".to_string()")
+            || arg_str.contains("string_to_ffi(")
         {
             continue;
         }
-        let runtime_module = func_name.split("::").next();
-        if runtime_module
-            .is_some_and(crate::codegen::rust::stdlib_method_traits::runtime_std_module_uses_asref_str)
-        {
+        // Prefer defining-module / scanned-runtime `&str` over multipass WJ stubs
+        // (`std/strings.wj` owned `delimiter: string` shadowing runtime `&str`).
+        let stdlib = crate::analyzer::SignatureRegistry::stdlib();
+        let lookup = gen.signature_lookup_callee_name(func_name);
+        if crate::codegen::rust::stdlib_method_traits::runtime_or_str_ref_formal_skips_literal_owned(
+            stdlib
+                .get_signature(func_name)
+                .or_else(|| stdlib.get_signature(lookup.as_ref())),
+            i,
+        ) {
             continue;
         }
-        // Prefer defining-module refreshed `&str` over stale analyzer stubs.
-        let mut sig = crate::codegen::rust::signature_promotion::pick_codegen_refreshed_signature([
-            gen.global_signature_registry
-                .as_ref()
-                .and_then(|g| g.get_signature(func_name).cloned()),
-            if allow_simple_fallback {
-                gen.global_signature_registry
-                    .as_ref()
-                    .and_then(|g| g.get_signature(simple_name).cloned())
-            } else {
-                None
-            },
-            gen.signature_registry.get_signature(func_name).cloned(),
-            if allow_simple_fallback {
-                gen.signature_registry.get_signature(simple_name).cloned()
-            } else {
-                None
-            },
-            signature.clone(),
-        ]);
-        let pidx = sig.as_ref().map(|s| s.arg_param_index(i)).unwrap_or(i);
-        for challenger in [
-            gen.global_signature_registry
-                .as_ref()
-                .and_then(|g| g.get_signature(func_name)),
-            if allow_simple_fallback {
-                gen.global_signature_registry
-                    .as_ref()
-                    .and_then(|g| g.get_signature(simple_name))
-            } else {
-                None
-            },
-            gen.signature_registry.get_signature(func_name),
-            if allow_simple_fallback {
-                gen.signature_registry.get_signature(simple_name)
-            } else {
-                None
-            },
-        ] {
-            sig = crate::codegen::rust::signature_promotion::prefer_shared_text_ref_signature(
-                sig, challenger, pidx,
-            );
+        let sig = gen.refresh_call_site_signature_for_arg(
+            signature.clone().or_else(|| {
+                crate::codegen::rust::signature_promotion::pick_codegen_refreshed_signature([
+                    stdlib.get_signature(func_name).cloned(),
+                    stdlib.get_signature(lookup.as_ref()).cloned(),
+                    gen.global_signature_registry
+                        .as_ref()
+                        .and_then(|g| g.get_signature(func_name).cloned()),
+                    if allow_simple_fallback {
+                        gen.global_signature_registry
+                            .as_ref()
+                            .and_then(|g| g.get_signature(simple_name).cloned())
+                    } else {
+                        None
+                    },
+                    if allow_simple_fallback {
+                        gen.global_signature_registry
+                            .as_ref()
+                            .and_then(|g| g.find_unique_signature_ending_with(simple_name).cloned())
+                    } else {
+                        None
+                    },
+                    gen.get_signature_with_global(func_name).cloned(),
+                    gen.signature_registry.get_signature(func_name).cloned(),
+                    if allow_simple_fallback {
+                        gen.signature_registry.get_signature(simple_name).cloned()
+                    } else {
+                        None
+                    },
+                ])
+            }),
+            func_name,
+            i,
+        );
+        if prereg_owned_string {
+            let base = arg_str.trim_start_matches('&');
+            *arg_str = crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(base);
+            continue;
+        }
+        if gen.preregistered_free_call_arg_expects_borrow(func_name, i) {
+            continue;
+        }
+        // Borrowed WJ `string` often demotes to Rust `&str` — skip `.to_string()`.
+        // But when emission keeps owned `String` (e.g. `parse_rows(json: String)` because
+        // the body moves into `vec![json]`), call-site must still own the literal.
+        if sig.as_ref().is_some_and(|s| {
+            let pidx = s.arg_param_index(i);
+            let emits_shared =
+                crate::ir::emission_contract::callee_emits_shared_rust_ref_param(s, pidx)
+                    || s.emitted_rust_ref_params
+                        .as_ref()
+                        .and_then(|f| f.get(pidx))
+                        .copied()
+                        == Some(true)
+                    || s.param_types
+                        .get(pidx)
+                        .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+                    || s.formal_param_type(pidx)
+                        .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref);
+            emits_shared
+                && matches!(
+                    s.param_ownership.get(pidx),
+                    Some(crate::analyzer::OwnershipMode::Borrowed)
+                )
+                && s.formal_param_type(pidx).is_some_and(|t| {
+                    crate::codegen::rust::types::is_windjammer_text_type(t)
+                        && !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                })
+        }) {
+            continue;
+        }
+        if crate::codegen::rust::stdlib_method_traits::runtime_or_str_ref_formal_skips_literal_owned(
+            sig.as_ref(),
+            i,
+        ) {
+            continue;
+        }
+        if sig.as_ref().is_some_and(|s| {
+            let idx = s.arg_param_index(i);
+            crate::ir::signature_bridge::call_site_expects_shared_borrow(s, idx)
+                || crate::ir::emission_contract::callee_emits_shared_rust_ref_param(s, idx)
+                || crate::codegen::rust::stdlib_method_traits::method_arg_expects_rust_str_ref_from_sig(
+                    s, i,
+                )
+        }) {
+            continue;
+        }
+        // `@string_ref` / `&String`: `"lit"` → `&"lit".to_string()`.
+        let is_string_ref_formal = sig.as_ref().is_some_and(|s| {
+            s.string_ref_string_formal_for_arg(i)
+                || s.param_type_for_arg(i)
+                    .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_string_ref)
+                || s.formal_param_type_for_arg(i)
+                    .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_string_ref)
+        });
+        if is_string_ref_formal {
+            let base = arg_str.trim_start_matches('&');
+            let owned = crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(base);
+            *arg_str = format!("&{owned}");
+            continue;
         }
         if crate::codegen::rust::string_utilities::string_literal_needs_owned_coercion_with_enum(
             sig.as_ref(),
@@ -172,11 +379,28 @@ fn apply_owned_string_literal_coercion<'ast>(
                 .split("::")
                 .next()
                 .filter(|q| q.chars().next().is_some_and(|c| c.is_ascii_uppercase())),
-            Some(&gen.enum_variant_types),
-            runtime_module,
+            Some(gen.enum_variant_types.as_map()),
         ) || sig.as_ref().is_some_and(|s| {
             let idx = s.arg_param_index(i);
-            if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(s, idx) {
+            if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(s, idx) {
+                return false;
+            }
+            // Analyzer Borrowed on a WJ `string` formal is `&str` only when
+            // emission agrees. AsRef-runtime bodies (`strings::is_empty` + `.len()`)
+            // keep `String` (`emitted_rust_ref_params == false`) — the literal
+            // must still `.to_string()`.
+            if matches!(
+                s.param_ownership.get(idx),
+                Some(crate::analyzer::OwnershipMode::Borrowed)
+            ) && crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string_for_call_arg(
+                s, i,
+            ) && !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(s, idx)
+            {
+                return false;
+            }
+            if !crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(s, idx)
+                && !crate::codegen::rust::string_utilities::string_literal_needs_to_string(s, i)
+            {
                 return false;
             }
             let text_formal = s
@@ -185,15 +409,18 @@ fn apply_owned_string_literal_coercion<'ast>(
             let owned_contract = matches!(
                 crate::codegen::rust::call_signature_resolution::effective_param_ownership(s, idx),
                 OwnershipMode::Owned,
-            ) || matches!(s.param_ownership.get(idx), Some(OwnershipMode::Owned));
+            ) || matches!(
+                s.param_ownership.get(idx),
+                Some(OwnershipMode::Owned)
+            );
             let not_str_ref = !s
                 .param_types
                 .get(idx)
                 .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref);
             text_formal && owned_contract && not_str_ref
-        })
-        {
-            *arg_str = format!("{}.to_string()", arg_str.trim_start_matches('&'));
+        }) {
+            let base = arg_str.trim_start_matches('&');
+            *arg_str = crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(base);
         }
     }
 }
@@ -207,6 +434,7 @@ fn apply_owned_string_literal_coercion<'ast>(
 fn signature_lookup_for_call<'ast>(
     gen: &CodeGenerator<'ast>,
     func_name: &str,
+    function: &Expression<'ast>,
 ) -> (String, Option<String>) {
     if gen.in_impl_block {
         if let Some(ref tn) = gen.current_struct_name {
@@ -232,7 +460,12 @@ fn signature_lookup_for_call<'ast>(
             return (func_name.to_string(), Some(receiver.to_string()));
         }
     }
-    (func_name.to_string(), None)
+    // C3: the resolver's definition path is the identity; names are the fallback.
+    if let Some(path) = gen.resolved_callee_path(function) {
+        return (path.to_string(), None);
+    }
+    let lookup = gen.signature_lookup_callee_name(func_name);
+    (lookup.into_owned(), None)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -242,7 +475,33 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     function: &Expression<'ast>,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
 ) -> String {
-    let mut func_str = gen.generate_expression(function);
+    let mut func_str = gen.generate_callee_expression(function, func_name);
+    // A closure literal in callee position (`x |> |v| ..` => `(|v| ..)(x)`) needs parens.
+    if matches!(function, Expression::Closure { .. }) {
+        func_str = format!("({})", func_str);
+    }
+
+    if let Some(rt_method) = {
+        let normalized = func_name
+            .replace('.', "::")
+            .strip_prefix("std::")
+            .unwrap_or(func_name)
+            .to_string();
+        crate::analyzer::SignatureRegistry::resolve_runtime_emit_method_name_chain(
+            &normalized,
+            &gen.signature_registry,
+            gen.global_signature_registry.as_deref(),
+        )
+    } {
+        let normalized = func_name.replace('.', "::");
+        let module = normalized
+            .strip_prefix("std::")
+            .unwrap_or(normalized.as_str())
+            .rsplit_once("::")
+            .map(|(m, _)| m)
+            .unwrap_or("random");
+        func_str = format!("{module}::{rt_method}");
+    }
 
     // Bare `min(a, b)` on floats → Rust float min (no unqualified `min` in scope).
     if func_name == "min" && arguments.len() == 2 {
@@ -255,39 +514,45 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         };
     }
 
-    // E0282 turbofish: Vec::new() / HashSet::new() → Vec::<T>::new() / HashSet::<T>::new()
-    // when the function return type provides the element type.
+    // E0282 turbofish: `Type::new()` → `Type::<T>::new()` when return type provides args.
     // Skip when suppress_collection_turbofish is set (let binding already has type ascription).
     // Skip in call-argument position: the callee's parameter type is the source of truth
-    // (DB-060: `decode_records(Vec::new())` must not become `Vec::<WalRecord>::new()`).
+    // (regression-060: `decode_records(Vec::new())` must not become `Vec::<WalRecord>::new()`).
     if arguments.is_empty()
         && !gen.suppress_collection_turbofish
         && !gen.in_call_argument_generation
     {
-        if func_str == "Vec::new" {
-            if let Some(Type::Vec(inner)) = &gen.current_function_return_type {
-                func_str = format!("Vec::<{}>::new", gen.type_to_rust(inner));
-            }
-        } else if func_str == "HashSet::new" {
-            if let Some(Type::Parameterized(base, args)) = &gen.current_function_return_type {
-                if base == "HashSet" && args.len() == 1 {
-                    func_str = format!("HashSet::<{}>::new", gen.type_to_rust(&args[0]));
+        if let Some((type_name, "new")) = func_str.rsplit_once("::") {
+            if crate::type_classification::type_name_leaf(type_name) == "Vec" {
+                if let Some(Type::Vec(inner)) = &gen.current_function_return_type {
+                    func_str = format!("Vec::<{}>::new", gen.type_to_rust(inner));
                 }
-            }
-        } else if func_str == "HashMap::new" || func_str == "Map::new" {
-            if let Some(Type::Parameterized(base, args)) = &gen.current_function_return_type {
-                if (base == "HashMap" || base == "Map") && args.len() == 2 {
-                    let map_name = if gen.import_aliases.contains("Map") {
-                        "Map"
-                    } else {
-                        "HashMap"
-                    };
-                    func_str = format!(
-                        "{}::<{}, {}>::new",
-                        map_name,
-                        gen.type_to_rust(&args[0]),
-                        gen.type_to_rust(&args[1])
-                    );
+            } else if crate::type_classification::is_set_type_name(type_name) {
+                if let Some(Type::Parameterized(base, args)) = &gen.current_function_return_type {
+                    if crate::type_classification::is_set_type_name(base) && args.len() == 1 {
+                        let leaf = crate::type_classification::type_name_leaf(type_name);
+                        func_str = format!("{leaf}::<{}>::new", gen.type_to_rust(&args[0]));
+                    }
+                }
+            } else if crate::type_classification::is_map_type_name(type_name) {
+                if let Some(Type::Parameterized(base, args)) = &gen.current_function_return_type {
+                    if crate::type_classification::is_map_type_name(base) && args.len() == 2 {
+                        let map_name = if gen.import_aliases.contains("Map")
+                            && crate::type_classification::type_name_leaf(type_name) == "Map"
+                        {
+                            "Map"
+                        } else if crate::type_classification::type_name_leaf(type_name) == "Map" {
+                            "HashMap"
+                        } else {
+                            crate::type_classification::type_name_leaf(type_name)
+                        };
+                        func_str = format!(
+                            "{}::<{}, {}>::new",
+                            map_name,
+                            gen.type_to_rust(&args[0]),
+                            gen.type_to_rust(&args[1])
+                        );
+                    }
                 }
             }
         }
@@ -298,7 +563,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     // Static methods → Self::method(args)
     if gen.in_impl_block
         && !func_name.contains("::")
-        && gen.current_impl_methods.contains(func_name)
+        && gen.current_impl_methods.contains(func_name) && gen.resolved_callee_path(function).is_none() && !gen.imported_fn_names.contains_key(func_name)
     {
         if gen.current_impl_instance_methods.contains(func_name) {
             func_str = format!("self.{}", func_str);
@@ -331,48 +596,25 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     // Err("literal") -> Err("literal".to_string())
     // Also: Some(borrowed_iterator_var) -> Some(borrowed_iterator_var.clone())
 
-    // TDD FIX (Bug #2): Detect ALL enum constructors AND tuple struct constructors
-    // Pattern: Some/Ok/Err, Module::Variant, or TupleStruct(args)
-    let is_std_enum = matches!(func_name, "Some" | "Ok" | "Err");
-    let is_custom_enum = func_name.contains("::") && {
-        let parts: Vec<&str> = func_name.split("::").collect();
-        parts.len() == 2
-            && parts[0].chars().next().is_some_and(|c| c.is_uppercase())
-            && parts[1].chars().next().is_some_and(|c| c.is_uppercase())
-    };
-    // Tuple struct constructors: Point(x, y), Id(42)
-    // Uppercase name without :: that is a known tuple struct
-    let is_tuple_struct_constructor = !is_std_enum
-        && !is_custom_enum
+    // Language-level payload constructors (`Some`/`Ok`/`Err`, `Type::Variant`) and
+    // tuple structs need owned values. Signature-driven for named calls; AST for
+    // Option/Result/enum (not a method-name ownership heuristic).
+    let is_payload_ctor =
+        crate::type_classification::is_language_level_payload_call_name(func_name);
+    let is_tuple_struct_constructor = !is_payload_ctor
         && !func_name.contains("::")
         && func_name.chars().next().is_some_and(|c| c.is_uppercase())
         && gen.tuple_struct_names.contains(func_name);
 
-    if is_std_enum || is_custom_enum || is_tuple_struct_constructor {
+    if is_payload_ctor || is_tuple_struct_constructor {
         // Enum variant constructors need owned values (Some(T), Ok(T), Err(E)).
         // Set owned context so index expressions use .clone() instead of &,
         // BUT only for arguments that aren't already explicit references.
         let prev_owned_context = gen.in_owned_value_context;
         let generated_args: Vec<String> = arguments
             .iter()
-            .map(|(_label, arg)| {
-                let is_explicit_ref = matches!(
-                    arg,
-                    Expression::Unary {
-                        op: crate::parser::UnaryOp::Ref | crate::parser::UnaryOp::MutRef,
-                        ..
-                    }
-                );
-                if !is_explicit_ref {
-                    gen.in_owned_value_context = true;
-                }
-                let prev_in_call_arg = gen.in_call_argument_generation;
-                gen.in_call_argument_generation = true;
-                let result = gen.generate_expression(arg);
-                gen.in_call_argument_generation = prev_in_call_arg;
-                gen.in_owned_value_context = prev_owned_context;
-                result
-            })
+            .enumerate()
+            .map(|(i, (_label, arg))| gen.generate_payload_constructor_argument(func_name, i, arg, prev_owned_context))
             .collect();
 
         let has_format_arg = generated_args
@@ -428,7 +670,21 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                 let arg = &arguments[i].1;
                 let result = arg_str.clone();
 
-                // Auto-convert string literals to String for Option/Result wrappers
+                // Auto-convert string literals / &str slices to String for Option/Result
+                // wrappers when the payload is owned string (`Option<string>`, `Result<string, _>`).
+                let payload_wants_owned_string =
+                    match (&gen.current_function_return_type, func_name) {
+                        (Some(Type::Option(inner)), "Some") => {
+                            crate::codegen::rust::string_utilities::type_is_owned_string(inner)
+                        }
+                        (Some(Type::Result(ok, _)), "Ok") => {
+                            crate::codegen::rust::string_utilities::type_is_owned_string(ok)
+                        }
+                        (Some(Type::Result(_, err)), "Err") => {
+                            crate::codegen::rust::string_utilities::type_is_owned_string(err)
+                        }
+                        _ => false,
+                    };
                 if matches!(
                     arg,
                     Expression::Literal {
@@ -436,7 +692,15 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                         ..
                     }
                 ) {
-                    format!("{}.to_string()", result)
+                    // `coerce_string_literals_to_owned` may already emit
+                    // `String::from("…")` — never stack `.to_string()` on top.
+                    crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(&result)
+                } else if payload_wants_owned_string
+                    && !crate::codegen::rust::string_utilities::already_owned_string_expr(&result)
+                    && result.starts_with('&')
+                {
+                    // `Some(&s[i..j])` → owned String payload (type-driven, not method names)
+                    crate::codegen::rust::string_utilities::coerce_expr_to_owned_string(&result)
                 } else if let Expression::Identifier { name, .. } = arg {
                     // BUGFIX: Don't clone if function returns Option<&T>, Option<&mut T>, or Result<&T, E>
                     // When returning Option<&Squad>, Some(squad) should NOT become Some(squad.clone())
@@ -484,77 +748,61 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                         result
                     }
                 } else {
-                    result
+                    owned_field_payload(gen, arg, result)
                 }
             })
             .collect();
+        // usize (`.len()`) into `Option<int>` / `Result<int, _>` payloads (P3.681).
+        // `Some` already cast; `Ok` must share the same width encode (not method names).
+        let cast_suffix = gen.current_function_return_type.as_ref().and_then(|t| {
+            let inner = match (t, func_name) {
+                (Type::Option(inner), "Some") => Some(inner.as_ref()),
+                (Type::Result(ok, _), "Ok") => Some(ok.as_ref()),
+                _ => None,
+            }?;
+            match inner {
+                Type::Int => Some(" as i64"),
+                Type::Int32 => Some(" as i32"),
+                Type::Custom(n) if n == "int" || n == "i64" => Some(" as i64"),
+                Type::Custom(n) if n == "i32" => Some(" as i32"),
+                _ => None,
+            }
+        });
+        let args = if let Some(suffix) = cast_suffix {
+            let is_int_payload_ctor = arguments.len() == 1
+                && (func_str == "Some"
+                    || func_str.starts_with("Some::<")
+                    || func_str == "Ok"
+                    || func_str.starts_with("Ok::<"));
+            if is_int_payload_ctor {
+                let (_, inner) = &arguments[0];
+                if gen.expression_produces_usize(inner) || gen.infer_expression_type_is_usize(inner)
+                {
+                    args.into_iter()
+                        .map(|a| format!("{a}{suffix}"))
+                        .collect::<Vec<_>>()
+                } else {
+                    args
+                }
+            } else {
+                args
+            }
+        } else {
+            args
+        };
         return format!("{}({})", func_str, args.join(", "));
     }
 
     // Function pointer signature extraction: when calling a function pointer
     // parameter (e.g., has_item(arg1, arg2)), build the signature from the
     // parameter's type instead of registry lookup.
-    let mut signature = gen
-        .current_function_params
-        .iter()
-        .find(|p| p.name == func_name)
-        .and_then(|param| {
-            if let Type::FunctionPointer {
-                params,
-                return_type,
-            } = &param.type_
-            {
-                let param_ownership: Vec<OwnershipMode> = params
-                    .iter()
-                    .map(|ty| match ty {
-                        Type::String => OwnershipMode::Borrowed,
-                        Type::Custom(name) if name == "string" => OwnershipMode::Borrowed,
-                        Type::Reference(_) | Type::MutableReference(_) => OwnershipMode::Borrowed,
-                        Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => {
-                            OwnershipMode::Owned
-                        }
-                        Type::Custom(name)
-                            if matches!(
-                                name.as_str(),
-                                "i32"
-                                    | "i64"
-                                    | "u32"
-                                    | "u64"
-                                    | "f32"
-                                    | "f64"
-                                    | "bool"
-                                    | "char"
-                                    | "usize"
-                                    | "isize"
-                            ) =>
-                        {
-                            OwnershipMode::Owned
-                        }
-                        _ => OwnershipMode::Owned,
-                    })
-                    .collect();
-
-                Some(crate::analyzer::FunctionSignature {
-                    name: func_name.to_string(),
-                    param_types: params.clone(),
-                    formal_param_types: params.clone(),
-                    param_ownership,
-                    return_type: return_type.as_ref().map(|t| (**t).clone()),
-                    return_ownership: OwnershipMode::Owned,
-                    has_self_receiver: false,
-                    is_extern: false,
-            emitted_rust_ref_params: None,
-            field_extract_params: None,
-            forwarding_borrow_params: None,
-                })
-            } else {
-                None
-            }
-        });
+    // A let-bound closure with annotated parameters names its formals, and shadows any function of its name.
+    let closure_signature = gen.local_closure_sigs.get(func_name).cloned();
+    let mut signature = closure_signature.clone().or_else(|| function_pointer_param_signature(gen, func_name));
 
     // Unified signature resolution: local registry first, then converged library-wide registry.
     let mut resolved_via_fallback = false;
-    let (sig_lookup_name, sig_receiver_type) = signature_lookup_for_call(gen, func_name);
+    let (sig_lookup_name, sig_receiver_type) = signature_lookup_for_call(gen, func_name, function);
     if signature.is_none() {
         if let Some(ref tn) = sig_receiver_type {
             let method = sig_lookup_name.rsplit("::").next().unwrap_or(func_name);
@@ -562,11 +810,11 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
     if signature.is_none() {
-        if let Some(r) = gen.resolve_call_signature_with_global(
-            &sig_lookup_name,
-            sig_receiver_type.as_deref(),
-            arguments.len(),
-        ) {
+        let resolved = match function {
+            Expression::Identifier { .. } if sig_receiver_type.is_none() => gen.resolve_bare_free_call_signature(&sig_lookup_name, arguments.len()),
+            _ => gen.resolve_call_signature_with_global(&sig_lookup_name, sig_receiver_type.as_deref(), arguments.len()),
+        };
+        if let Some(r) = resolved {
             let method = sig_lookup_name.rsplit("::").next().unwrap_or(func_name);
             let accept = sig_receiver_type.as_ref().is_none_or(|tn| {
                 crate::codegen::rust::call_signature_resolution::accept_method_resolution_for_receiver(
@@ -615,23 +863,41 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                 if let Some(ref mut sig) = signature {
                     // Prefer defining-module codegen refresh from the converged global registry.
                     if let Some(global) = gen.global_signature_registry.as_ref() {
+                        let import_alias = gen.is_import_alias_cross_crate_call(func_name);
+                        let skip_bare = crate::codegen::rust::call_signature_resolution::qualified_callee_skips_bare_homonym_lookup(
+                            func_name,
+                        ) || import_alias;
+                        let refresh_keys =
+                            crate::codegen::rust::call_signature_resolution::codegen_refresh_lookup_keys(
+                                func_name,
+                                &sig_lookup_name,
+                                import_alias,
+                                skip_bare,
+                            );
+                        let mut keys = vec![r.qualified_key.clone()];
+                        keys.extend(refresh_keys);
                         crate::codegen::rust::signature_promotion::merge_registry_codegen_refresh_if_present(
                             sig,
                             global,
-                            &[
-                                r.qualified_key.clone(),
-                                sig_lookup_name.clone(),
-                                func_name.to_string(),
-                                func_name
-                                    .rsplit("::")
-                                    .next()
-                                    .unwrap_or(func_name)
-                                    .to_string(),
-                            ],
+                            &keys,
                         );
                     }
                 }
             }
+        }
+    }
+
+    // Bare same-module user API beats stdlib homonym (`join` vs `strings::join`).
+    // Import aliases (`qs_get` → `wj_querystring::get`) are path-dep ABI, not local APIs.
+    if !func_name.contains("::") && !gen.is_import_alias_cross_crate_call(func_name) && closure_signature.is_none() {
+        if let Some(ref sig) = signature {
+            signature = Some(
+                crate::codegen::rust::signature_promotion::local_user_fn_beats_runtime_std_homonym(
+                    &gen.signature_registry,
+                    func_name,
+                    sig.clone(),
+                ),
+            );
         }
     }
 
@@ -673,212 +939,91 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     };
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
-        gen,
-        func_name,
-        func_str.as_str(),
-        arguments,
-        &signature,
-        resolved_via_fallback,
-        is_extern_call,
+        gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,
     );
+    gen.convert_slice_args_to_vec_formals(arguments, signature.as_ref(), &mut args);
 
-    // Legacy heuristic auto-borrow — superseded by IR call-site coercion when enabled.
-    if !gen.ir_cutover.call_sites {
-    let has_ownership_collision =
-        crate::codegen::rust::call_signature_resolution::has_ownership_collision_for_call(
-            gen, func_name,
-        );
-    if let Some(ref sig) = signature {
-        // When there's a genuine explicit ownership collision (two modules define
-        // the same function with different ownership), skip auto-borrow entirely.
-        // But when the collision is only from method_name_collision (unrelated types
-        // share a method suffix), MutBorrowed auto-borrow is still safe since
-        // MutBorrowed is inferred from mutation analysis.
-        let simple_name = func_name.rsplit("::").next().unwrap_or(func_name);
-        let explicit_ownership_collision =
-            gen.has_explicit_ownership_collision_with_global(simple_name);
-        if has_ownership_collision && explicit_ownership_collision {
-            // Genuine collision — skip all auto-borrow.
-        } else if has_ownership_collision {
-            // Soft collision (method name collision only) — still apply MutBorrowed.
-            let has_mut_borrowed_param = sig
-                .param_ownership
-                .iter()
-                .any(|o| matches!(o, OwnershipMode::MutBorrowed));
-            if has_mut_borrowed_param {
-                args = args
-                    .iter()
-                    .enumerate()
-                    .map(|(i, arg_str)| {
-                        if is_extern_call || sig.is_extern || arg_str.contains("string_to_ffi(") {
-                            return arg_str.clone();
-                        }
-                        let ownership =
-                            crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
-                                sig, i,
-                            );
-                        if matches!(ownership, OwnershipMode::MutBorrowed)
-                            && !arg_str.starts_with("&mut ")
-                        {
-                            let arg_already_mut_ref = if let Some((_, arg_expr)) = arguments.get(i) {
-                                if let Expression::Identifier { name, .. } = arg_expr {
-                                    gen.identifier_already_mut_ref(name)
-                                } else {
-                                    false
-                                }
-                            } else {
-                                false
-                            };
-                            if arg_already_mut_ref {
-                                return arg_str.clone();
-                            }
-                            let mut s = arg_str.clone();
-                            crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut s);
-                            if s.starts_with('&') && !s.starts_with("&mut ") {
-                                format!("&mut {}", s.trim_start_matches('&'))
-                            } else {
-                                format!("&mut {s}")
-                            }
-                        } else {
-                            arg_str.clone()
-                        }
-                    })
-                    .collect();
+    // Path-dep import aliases: dependency metadata `Borrowed` / `emitted_rust_ref_params`
+    // must auto-borrow owned locals at the cross-crate boundary (apps/wj-find).
+    // Mixed formals (`field: &str`, `value: String`) must peel `&` only on owned slots
+    // (apps/wj-todo-cli → wj-validate) — never blanket-borrow every string arg.
+    let lookup_callee = gen.signature_lookup_callee_name(func_name);
+    let lookup_ref = lookup_callee.as_ref();
+    let import_alias = gen.is_import_alias_cross_crate_call(func_name);
+    // Same-crate bare names (`touch`) must not be treated as path-dep just because
+    // the global/multipass registry also lists them — that re-prefixes `&` onto
+    // already-`&T` caller formals (`touch(&csr)`).
+    let cross_crate_import = import_alias || lookup_ref.contains("::");
+    if cross_crate_import && !is_extern_call { // an extern's arguments are converted at its declared boundary
+        let resolved_dep = gen.resolve_cross_crate_dep_signature(func_name);
+        let dep_sig = resolved_dep.as_ref().or(signature.as_ref());
+        if let Some(gs) = dep_sig {
+            for (i, (_, arg)) in arguments.iter().enumerate() {
+                let Some(arg_str) = args.get_mut(i) else {
+                    continue;
+                };
+                let Expression::Identifier { name, .. } = arg else {
+                    continue;
+                };
+                let pidx = gs.arg_param_index(i);
+                // Shared-ref emission (`parse_level` / `slugify` → `&str`) beats stale
+                // analyzer `Owned` on bare WJ `string` — never peel then skip borrow.
+                if gen.cross_crate_dep_arg_confirms_shared(func_name, i)
+                    || crate::ir::emission_contract::callee_emits_shared_rust_ref_param(gs, pidx)
+                    || gen.preregistered_free_call_arg_expects_borrow(func_name, i)
+                {
+                    if !arg_str.starts_with('&')
+                        && !arg_str.starts_with("&mut ")
+                        && !gen.identifier_binding_already_rust_ref(name)
+                    {
+                        *arg_str = format!("&{name}");
+                    }
+                    continue;
+                }
+                if gen.cross_crate_dep_arg_confirms_owned(func_name, i)
+                    || crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                        gs, pidx,
+                    )
+                    || gen.preregistered_free_call_arg_emits_owned(func_name, i)
+                {
+                    if arg_str.starts_with('&') && !arg_str.starts_with("&mut ") {
+                        *arg_str = crate::codegen::rust::expression_utilities::coerce_borrowed_arg_to_owned(
+                            arg_str,
+                        );
+                    }
+                    continue;
+                }
             }
-        } else {
-            args = args
-            .iter()
-            .enumerate()
-            .map(|(i, arg_str)| {
-                if is_extern_call || sig.is_extern || arg_str.contains("string_to_ffi(") {
-                    return arg_str.clone();
-                }
-                let mut ownership =
-                    crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
-                        sig, i,
-                    );
-                if matches!(ownership, OwnershipMode::Owned) {
-                    if let Some(method) = func_name.strip_prefix("Self::") {
-                        if let Some(ref tn) = gen.current_struct_name {
-                            if let Some(ms) = gen.lookup_method_signature(tn, method) {
-                                let local_sig = ms.to_function_signature();
-                                if crate::codegen::rust::call_signature_resolution::validate_arg_count(
-                                    &local_sig,
-                                    arguments.len(),
-                                ) {
-                                    ownership =
-                                        crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
-                                            &local_sig, i,
-                                        );
-                                }
-                            }
-                        }
-                    }
-                }
-                if crate::codegen::rust::call_site_borrow::is_stale_borrow_on_owned_copy_formal(
-                    sig, i,
-                ) {
-                    if let Some((_, arg_expr)) = arguments.get(i) {
-                        if let Expression::Identifier { name, .. } = arg_expr {
-                            if gen.inferred_borrowed_params.contains(name)
-                                || gen.inferred_mut_borrowed_params.contains(name)
-                                || gen.identifier_already_ref(name)
-                            {
-                                return arg_str.clone();
-                            }
-                        }
-                    }
-                    let mut s = arg_str.clone();
-                    if s.starts_with("&mut ") {
-                        s = s.strip_prefix("&mut ").unwrap_or(&s).to_string();
-                    } else if s.starts_with('&') {
-                        s = s.trim_start_matches('&').to_string();
-                    }
-                    if !s.ends_with(".clone()") {
-                        s = format!("{s}.clone()");
-                    }
-                    return s;
-                }
-                match ownership {
-                    OwnershipMode::MutBorrowed if !arg_str.starts_with("&mut ") =>
-                    {
-                        let arg_already_mut_ref = if let Some((_, arg_expr)) = arguments.get(i) {
-                            if let Expression::Identifier { name, .. } = arg_expr {
-                                gen.identifier_already_mut_ref(name)
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if arg_already_mut_ref {
-                            return arg_str.clone();
-                        }
-                        let mut s = arg_str.clone();
-                        crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut s);
-                        if s.starts_with('&') && !s.starts_with("&mut ") {
-                            format!("&mut {}", s.trim_start_matches('&'))
-                        } else {
-                            format!("&mut {s}")
-                        }
-                    }
-                    OwnershipMode::Borrowed
-                        if !arg_str.starts_with('&') && !arg_str.starts_with('"') =>
-                    {
-                        let param_idx_b = sig.arg_param_index(i);
-                        if crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
-                            sig, param_idx_b,
-                        ) && !crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                            sig, param_idx_b,
-                        ) {
-                            return arg_str.clone();
-                        }
-                        let callee_formal_copy = sig
-                            .formal_param_type(param_idx_b)
-                            .is_some_and(|t| gen.is_type_copy(t));
-                        if callee_formal_copy {
-                            return arg_str.clone();
-                        }
-                        let mut s = arg_str.clone();
-                        crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut s);
-                        let arg_already_ref = if let Some((_, arg_expr)) = arguments.get(i) {
-                            if let Expression::Identifier { name, .. } = arg_expr {
-                                gen.identifier_already_ref(name)
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if arg_already_ref {
-                            s
-                        } else {
-                            format!("&{s}")
-                        }
-                    }
-                    OwnershipMode::Owned => {
-                        let param_idx = sig.arg_param_index(i);
-                        if sig.formal_param_type(param_idx).is_some_and(|t| {
-                            !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-                                && crate::codegen::rust::types::is_windjammer_text_type(t)
-                        }) && arg_str.starts_with('&')
-                            && !arg_str.starts_with("&mut ")
-                        {
-                            arg_str.trim_start_matches('&').to_string()
-                        } else {
-                            arg_str.clone()
-                        }
-                    }
-                    _ => arg_str.clone(),
-                }
-            })
-            .collect();
         }
     }
-    } // When ir_cutover.call_sites is on, collect_regular_function_arguments already
-      // applied IR coercion + post-IR borrow passes; a second IR pass here double-borrows.
+
+    // Legacy heuristic auto-borrow deleted (Phase 5): IR call-site coercion owns this.
 
     apply_callee_mut_borrow_to_call_args(gen, func_name, &signature, arguments, &mut args);
+    // Terminal sanitize: never leave `&mut place.clone()` temps.
+    // `&x.clone()` is never a valid shared-ref encoding (Connection has no Clone).
+    // Shared-borrow last-writer must not undo Identity reborrow of `&mut T` / `&T`.
+    for (i, arg) in args.iter_mut().enumerate() {
+        crate::codegen::rust::expression_utilities::sanitize_mut_borrow_clone_temp(arg);
+        let already_rust_ref = arguments.get(i).is_some_and(|(_, expr)| {
+            matches!(
+                expr,
+                Expression::Identifier { name, .. }
+                    if gen.identifier_binding_already_rust_ref(name)
+            )
+        });
+        let stale_shared_clone =
+            arg.starts_with('&') && !arg.starts_with("&mut ") && arg.ends_with(".clone()");
+        if already_rust_ref {
+            continue;
+        }
+        if !arg.contains("string_to_ffi(")
+            && (gen.free_call_arg_expects_shared_borrow(func_name, signature.as_ref(), i)
+                || stale_shared_clone)
+        {
+            *arg = crate::ir::target_encodings::rust_shared_borrow(arg);
+        }
+    }
     apply_owned_string_literal_coercion(gen, func_name, &signature, arguments, &mut args);
 
     let needs_format_temp = |arg_str: &str| -> bool {
@@ -968,7 +1113,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             })
             .collect();
 
-        let call_expr = format!("{}({})", func_str, fixed_args.join(", "));
+        let call_expr = format!("{}({})", func_str, crate::codegen::rust::expression_utilities::join_call_arguments(&fixed_args));
 
         // Wrap in unsafe block if extern, otherwise regular block
         // Parenthesize so the block can be used as a sub-expression (e.g., in comparisons)
@@ -979,7 +1124,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     } else {
         // No format!() args - generate normally with optional unsafe wrapper
-        let call_str = format!("{}({})", func_str, args.join(", "));
+        let call_str = format!("{}({})", func_str, crate::codegen::rust::expression_utilities::join_call_arguments(&args));
         if is_extern_call && !gen.in_unsafe_block {
             format!("(unsafe {{ {} }})", call_str)
         } else {
@@ -993,4 +1138,19 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     } else {
         call_result
     }
+}
+
+/// A payload (`Some(pair.1)`) is owned: a field typed `&T` with `T` not Copy (an entry of a map iterated by
+/// reference) is cloned, unless the function returns a reference payload (`Option<&T>`).
+fn owned_field_payload(gen: &CodeGenerator<'_>, arg: &Expression<'_>, result: String) -> String {
+    let returns_ref_payload = match &gen.current_function_return_type {
+        Some(Type::Option(inner)) | Some(Type::Result(inner, _)) => matches!(**inner, Type::Reference(_) | Type::MutableReference(_)),
+        _ => false,
+    };
+    let ref_to_non_copy = matches!(arg, Expression::FieldAccess { .. })
+        && gen.infer_expression_type(arg).is_some_and(|t| matches!(&t, Type::Reference(inner) if !gen.is_type_copy(inner)));
+    if ref_to_non_copy && !returns_ref_payload && !result.ends_with(".clone()") {
+        return format!("{result}.clone()");
+    }
+    result
 }

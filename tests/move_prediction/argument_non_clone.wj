@@ -1,0 +1,21 @@
+// oracle: check
+// WJ0007: passing `inbox` to `drain` gives it away; `inbox` holds a channel end and cannot be copied.
+use std::sync::mpsc
+
+struct Inbox {
+    rx: mpsc::Receiver<int>,
+    seen: int,
+}
+
+fn drain(inbox: Inbox) -> int {
+    let r = inbox.rx
+    inbox.seen
+}
+
+fn main() {
+    let pair = mpsc::channel()
+    let inbox = Inbox { rx: pair.1, seen: 0 }
+    let n = drain(inbox)
+//~@13+5 ERROR WJ0007 `inbox` is used after the call to `drain` consumed it
+    println("${n} ${inbox.seen}")
+}

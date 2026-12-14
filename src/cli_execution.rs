@@ -9,7 +9,7 @@ use anyhow::Result;
 use std::path::Path;
 
 use crate::CompilationTarget;
-use crate::{build_project, interpreter, lexer, parser};
+use crate::{build_project, interpreter};
 
 pub fn run_file(file: &Path, target: CompilationTarget, args: &[String]) -> Result<()> {
     use colored::*;
@@ -96,143 +96,77 @@ pub fn run_file(file: &Path, target: CompilationTarget, args: &[String]) -> Resu
     Ok(())
 }
 
+/// Run a file or project directory in the interpreter: no cargo, no rustc, program stdout only.
 pub fn interpret_file(file: &Path) -> Result<()> {
-    use colored::*;
+    interpret_with_args(file, Vec::new())
+}
 
-    if !file.exists() {
-        anyhow::bail!("File not found: {:?}", file);
+pub fn interpret_with_args(file: &Path, args: Vec<String>) -> Result<()> {
+    report_build_lints(file, false);
+    let code = interpreter::runner::run_path(file, args);
+    if code != 0 {
+        std::process::exit(code);
     }
-    if file.extension().is_none_or(|ext| ext != "wj") {
-        anyhow::bail!("File must have .wj extension: {:?}", file);
-    }
-
-    println!(
-        "{} {:?} (Windjammerscript interpreter)",
-        "Interpreting".green().bold(),
-        file
-    );
-
-    let source = std::fs::read_to_string(file)?;
-    let mut lex = lexer::Lexer::new(&source);
-    let tokens = lex.tokenize_with_locations();
-    let mut parse =
-        parser::Parser::new_with_source(tokens, file.to_string_lossy().to_string(), source.clone());
-    let program = parse
-        .parse()
-        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
-
-    let mut interp = interpreter::Interpreter::new();
-    match interp.run(&program) {
-        Ok(_) => Ok(()),
-        Err(e) => {
-            eprintln!("{} {}", "Runtime error:".red().bold(), e);
-            std::process::exit(1);
-        }
-    }
+    Ok(())
 }
 
 /// Run the Windjammerscript REPL (Read-Eval-Print Loop)
 pub fn run_repl() -> Result<()> {
-    use colored::*;
-    use std::io::{self, BufRead, Write};
-
-    println!(
-        "{} {} {}",
-        "Windjammerscript".cyan().bold(),
-        "REPL".white().bold(),
-        "(type 'exit' or Ctrl-D to quit)".dimmed()
-    );
-    println!(
-        "{}",
-        "Tip: Any code you write here can be compiled with `wj build` for production.".dimmed()
-    );
-    println!();
-
-    let stdin = io::stdin();
-    let mut accumulated_source = String::new();
-    let mut line_buffer = String::new();
-    let mut in_block = false;
-    let mut brace_depth: i32 = 0;
-
-    loop {
-        // Print prompt
-        if in_block {
-            print!("{} ", "...".dimmed());
-        } else {
-            print!("{} ", "wj>".green().bold());
-        }
-        io::stdout().flush()?;
-
-        line_buffer.clear();
-        let bytes_read = stdin.lock().read_line(&mut line_buffer)?;
-        if bytes_read == 0 {
-            // EOF (Ctrl-D)
-            println!();
-            break;
-        }
-
-        let line = line_buffer.trim_end();
-
-        if line == "exit" || line == "quit" {
-            break;
-        }
-
-        // Track brace depth for multi-line input
-        for ch in line.chars() {
-            match ch {
-                '{' => brace_depth += 1,
-                '}' => brace_depth -= 1,
-                _ => {}
-            }
-        }
-
-        accumulated_source.push_str(line);
-        accumulated_source.push('\n');
-
-        if brace_depth > 0 {
-            in_block = true;
-            continue;
-        }
-
-        in_block = false;
-        brace_depth = 0;
-
-        // Wrap in main() if it's a simple expression/statement
-        let source = if accumulated_source.contains("fn main()") {
-            accumulated_source.clone()
-        } else {
-            format!("fn main() {{\n{}\n}}", accumulated_source)
-        };
-
-        // Parse and interpret
-        let mut lex = lexer::Lexer::new(&source);
-        let tokens = lex.tokenize_with_locations();
-        let mut parse = parser::Parser::new_with_source(tokens, "repl".to_string(), source.clone());
-
-        match parse.parse() {
-            Ok(program) => {
-                let mut interp = interpreter::Interpreter::new();
-                match interp.run(&program) {
-                    Ok(val) => {
-                        // Print non-unit return values
-                        let display = val.to_display_string();
-                        if display != "()" {
-                            println!("{}", display);
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("{} {}", "Error:".red().bold(), e);
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("{} {}", "Parse error:".red().bold(), e);
-            }
-        }
-
-        accumulated_source.clear();
-    }
-
-    println!("{}", "Goodbye!".dimmed());
+    // The legacy driver has no Rust-crate host (the `wj` driver wires it, ADR-0031): importing `cli` here broke the layering.
+    crate::interpreter::repl::run_repl_with(None, None);
     Ok(())
+}
+
+/// Print the lints `wj build` would apply (same `linter::lint_text` source of truth) before interpreting.
+/// Interpretation still runs. `gate_reports_errors`: the check gate prints error-level lints itself (with the
+/// source line) and stops the run, so they are not printed twice. When stderr is not a terminal (an agent or a
+/// tool reading the output), warnings are grouped per lint code on one line each.
+pub fn report_build_lints(file: &Path, gate_reports_errors: bool) {
+    use std::io::IsTerminal;
+    if !file.is_file() {
+        return;
+    }
+    let Ok(src) = std::fs::read_to_string(file) else { return };
+    let name = file.to_string_lossy().to_string();
+    let lints: Vec<_> = crate::linter::lint_text(&name, &src)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !(gate_reports_errors && d.level == crate::linter::LintLevel::Error))
+        .collect();
+    let compact = !std::io::stderr().is_terminal();
+    if !compact {
+        for d in &lints {
+            let would_fail = d.level == crate::linter::LintLevel::Error;
+            eprintln!("{}{}", d, if would_fail { "  (error in `wj build`)" } else { "" });
+        }
+        return;
+    }
+    for line in compact_lints(&lints) {
+        eprintln!("{line}");
+    }
+}
+
+/// One line per lint code: level, code, message, the first locations, and the first help.
+pub fn compact_lints(lints: &[crate::linter::LintDiagnostic]) -> Vec<String> {
+    let mut order: Vec<&str> = Vec::new();
+    for d in lints {
+        if d.level != crate::linter::LintLevel::Allow && !order.contains(&d.lint_name.as_str()) {
+            order.push(&d.lint_name);
+        }
+    }
+    order
+        .into_iter()
+        .map(|code| {
+            let all: Vec<_> = lints.iter().filter(|d| d.lint_name == code).collect();
+            let first = all[0];
+            let level = if first.level == crate::linter::LintLevel::Error { "error" } else { "warning" };
+            let file = std::path::Path::new(&first.location.file).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            let mut at: Vec<String> = all.iter().take(4).map(|d| format!("{}:{}", d.location.line, d.location.column)).collect();
+            if all.len() > 4 {
+                at.push(format!("+{} more", all.len() - 4));
+            }
+            let help = first.help.as_deref().map(|h| format!(" (help: {h})")).unwrap_or_default();
+            format!("{level}[{code}] {}: {file} {}{help}", first.message, at.join(", "))
+        })
+        .collect()
 }

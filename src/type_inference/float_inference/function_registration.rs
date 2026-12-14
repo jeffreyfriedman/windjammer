@@ -2,10 +2,10 @@ impl FloatInference {
     fn register_const_and_static<'ast>(&mut self, item: &Item<'ast>) {
         match item {
             Item::Const { name, type_, .. } => {
-                self.const_types.insert(name.clone(), type_.clone());
+                self.const_types.insert(&self.current_file_name.clone(), name.clone(), type_.clone());
             }
             Item::Static { name, type_, .. } => {
-                self.const_types.insert(name.clone(), type_.clone());
+                self.const_types.insert(&self.current_file_name.clone(), name.clone(), type_.clone());
             }
             Item::Mod { items, .. } => {
                 for sub_item in items {
@@ -40,6 +40,20 @@ impl FloatInference {
                     let full_name = format!("{}::{}", type_name, func_decl.name);
                     self.function_signatures
                         .insert(full_name, (param_types, func_decl.return_type.clone()));
+                }
+            }
+            // `mod ffi { mod api { fn f(..) } }`: register `f`, `api::f` and `ffi::api::f`.
+            Item::Mod { name, items, .. } => {
+                for sub in items.iter() {
+                    let before: std::collections::HashSet<String> = self.function_signatures.keys().cloned().collect();
+                    self.register_function_signature(sub);
+                    let added: Vec<(String, (Vec<Type>, Option<Type>))> = self
+                        .function_signatures
+                        .iter()
+                        .filter(|(k, _)| !before.contains(*k))
+                        .map(|(k, v)| (format!("{name}::{k}"), v.clone()))
+                        .collect();
+                    self.function_signatures.extend(added);
                 }
             }
             _ => {}

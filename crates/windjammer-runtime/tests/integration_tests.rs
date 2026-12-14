@@ -149,24 +149,24 @@ fn test_json_array_operations() {
 
 #[test]
 fn test_mime_from_filename() {
+    // html carries its charset (`mime::TEXT_HTML`, from the mime/yaml parity change); the other types are bare
     let mime = mime::from_filename("test.html");
-    assert_eq!(mime, "text/html");
+    assert_eq!(mime, mime::TEXT_HTML);
 
     let mime = mime::from_filename("image.png");
     assert_eq!(mime, "image/png");
 
     let mime = mime::from_filename("data.json");
-    assert_eq!(mime, "application/json");
+    assert_eq!(mime, mime::APPLICATION_JSON);
 }
 
 #[test]
 fn test_mime_from_extension() {
     let mime = mime::from_extension("js");
-    // Both are valid MIME types for JavaScript
-    assert!(mime == "application/javascript" || mime == "text/javascript");
+    assert_eq!(mime, mime::APPLICATION_JAVASCRIPT);
 
     let mime = mime::from_extension("css");
-    assert_eq!(mime, "text/css");
+    assert_eq!(mime, mime::TEXT_CSS);
 }
 
 #[test]
@@ -283,8 +283,7 @@ fn test_collections_vecdeque() {
 #[test]
 fn test_crypto_sha256() {
     let hash = crypto::sha256_bytes(b"hello world");
-    assert!(!hash.is_empty());
-    assert_eq!(hash.len(), 64); // SHA256 produces 64 hex characters
+    assert_eq!(hash.len(), 32); // SHA256 digest is 32 bytes; `sha256_hex` is its 64-character hex form
 }
 
 #[test]
@@ -309,9 +308,9 @@ fn test_crypto_password_hashing() {
 
 #[test]
 fn test_crypto_base64() {
-    let data = b"Hello, World!";
+    let data = "Hello, World!";
     let encoded = crypto::base64_encode(data);
-    assert!(!encoded.is_empty());
+    assert_eq!(encoded, "SGVsbG8sIFdvcmxkIQ==");
 
     let decoded_result = crypto::base64_decode(&encoded);
     assert!(decoded_result.is_ok());
@@ -637,36 +636,30 @@ fn test_strings_trim() {
 }
 
 // ============================================================================
-// std::testing - Test Utilities
+// std::test - Test Utilities
 // ============================================================================
 
 #[test]
-fn test_testing_assert() {
-    testing::assert(true, "Should not panic");
+fn test_test_assert() {
+    test::assert(true, "Should not panic");
 }
 
 #[test]
 #[should_panic]
-fn test_testing_assert_fail() {
-    testing::assert(false, "Should panic");
+fn test_test_assert_fail() {
+    test::assert(false, "Should panic");
 }
 
 #[test]
-fn test_testing_assert_eq() {
-    testing::assert_eq(5, 5, "Should be equal");
+fn test_test_assert_eq() {
+    test::assert_eq(5, 5);
 }
 
 #[test]
-fn test_testing_should_panic() {
-    let panics = testing::should_panic(|| {
+fn test_test_assert_panics() {
+    test::assert_panics(|| {
         panic!("test");
     });
-    assert!(panics);
-
-    let no_panic = testing::should_panic(|| {
-        // do nothing
-    });
-    assert!(!no_panic);
 }
 
 // ============================================================================
@@ -675,7 +668,7 @@ fn test_testing_should_panic() {
 
 #[test]
 fn test_time_now() {
-    let _instant = time::now(); // Returns Instant, not i64
+    let _instant = time::instant_now(); // Instant, not i64
                                 // Instant doesn't implement PartialOrd<i64>, use now_millis() instead
     let timestamp = time::now_millis();
     assert!(timestamp > 0);

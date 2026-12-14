@@ -1,0 +1,52 @@
+{
+  "command": "run",
+  "diagnostics": [
+    {
+      "category": "runtime",
+      "code": "WJ0171",
+      "docs": {
+        "explain": "wj explain WJ0171",
+        "url": "https://windjammer.dev/errors/WJ0171"
+      },
+      "locals": [],
+      "maturity": "proven",
+      "message": "main returned an error: \"config missing\"",
+      "origin": "runtime",
+      "primary_span": {
+        "byte_end": 65,
+        "byte_start": 64,
+        "col_end": 9,
+        "col_start": 8,
+        "file": "main_err.wj",
+        "line_end": 3,
+        "line_start": 3
+      },
+      "severity": "error",
+      "stack": [
+        {
+          "function": "main",
+          "span": {
+            "byte_end": 65,
+            "byte_start": 64,
+            "col_end": 9,
+            "col_start": 8,
+            "file": "main_err.wj",
+            "line_end": 3,
+            "line_start": 3
+          }
+        }
+      ]
+    }
+  ],
+  "exit_code": 1,
+  "schema_version": 2,
+  "success": false,
+  "summary": {
+    "elapsed_ms": 0,
+    "errors": 1,
+    "files_cached": 0,
+    "files_checked": 0,
+    "warnings": 0
+  },
+  "windjammer_version": "X"
+}

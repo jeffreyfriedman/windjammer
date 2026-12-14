@@ -26,6 +26,8 @@ pub struct ConstDecl {
     pub ty: Option<Type>,
     /// Raw initializer expression text (passed through to WGSL)
     pub initializer: String,
+    /// `// from file.wjsl:LINE` comment printed above an imported item (modules only)
+    pub origin: Option<String>,
 }
 
 /// Address space for module-level variables
@@ -48,6 +50,8 @@ pub struct PrivateVar {
 pub struct StructDecl {
     pub name: String,
     pub fields: Vec<StructField>,
+    /// origin comment of an imported item (modules only)
+    pub origin: Option<String>,
 }
 
 /// Field in a struct
@@ -119,6 +123,8 @@ pub struct EntryPoint {
     pub return_type: Option<ReturnType>,
     /// Raw function body (for Phase 1)
     pub body: String,
+    /// 1-based source line where the body starts (for diagnostics)
+    pub body_line: usize,
 }
 
 /// Helper function (non-entry-point)
@@ -128,6 +134,10 @@ pub struct Function {
     pub params: Vec<Param>,
     pub return_type: Option<Type>, // None = void (no return type in WGSL)
     pub body: String,
+    /// origin comment of an imported item (modules only)
+    pub origin: Option<String>,
+    /// 1-based source line where the body starts (for diagnostics)
+    pub body_line: usize,
 }
 
 /// Function parameter with optional attributes

@@ -12,7 +12,7 @@
 
 // TDD Test: Test framework should compile libraries that tests can import from
 //
-// Problem: Tests that import from the library (e.g., `use game_host_core::GameLoop`)
+// Problem: Tests that import from the library (e.g., `use a game engine project::GameLoop`)
 // fail because the library isn't being compiled as a proper Rust crate.
 //
 // This test validates that:
@@ -36,12 +36,7 @@ fn test_library_compilation_creates_linkable_crate() {
     // Relative paths don't work from temporary directories
     // NOTE: Convert to forward slashes for TOML compatibility on Windows
     // (backslashes are interpreted as escape sequences in TOML strings)
-    let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("windjammer")
-        .join("crates")
-        .join("windjammer-runtime");
+    let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
     let runtime_path_str = runtime_path.to_string_lossy().replace('\\', "/");
 
     // Create wj.toml
@@ -97,7 +92,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-windjammer-runtime = {{ path = "{}", default-features = false }}
+windjammer-runtime = {{ path = "{}", default-features = false, features = ["full"] }}
 
 [lib]
 name = "test_lib"

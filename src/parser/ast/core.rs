@@ -25,6 +25,30 @@ pub struct Parameter<'ast> {
     pub decorators: Vec<Decorator<'ast>>, // GPU builtins, etc.
 }
 
+impl Parameter<'_> {
+    /// The user pinned this text formal to `&String` with `@string_ref` (a declaration, not an inference).
+    pub fn pins_string_ref(&self) -> bool {
+        self.has_decorator("string_ref")
+    }
+
+    /// The user pinned this text formal to `&str` with `@str_ref`.
+    pub fn pins_str_ref(&self) -> bool {
+        self.has_decorator("str_ref")
+    }
+
+    pub fn has_decorator(&self, name: &str) -> bool {
+        self.decorators.iter().any(|d| d.name == name)
+    }
+}
+
+// ============================================================================
+// DESUGARED FORMS
+// ============================================================================
+
+/// The method the parser lowers a range index to: `x[a..b]` is the call `x.<this>(a, b)`. A receiver whose own type
+/// declares a method of this name is calling that method; the deciding layers ask the receiver's declaration.
+pub const SLICE_SUGAR_METHOD: &str = "slice";
+
 // ============================================================================
 // DECORATORS
 // ============================================================================
@@ -168,33 +192,33 @@ pub enum Statement<'ast> {
         pattern: Pattern<'ast>,
         iterable: &'ast Expression<'ast>,
         body: Vec<&'ast Statement<'ast>>,
+        /// Loop label without the quote: `'outer: for ...` is `Some("outer")`.
+        label: Option<String>,
         location: SourceLocation,
     },
     Loop {
         body: Vec<&'ast Statement<'ast>>,
+        label: Option<String>,
         location: SourceLocation,
     },
     While {
         condition: &'ast Expression<'ast>,
         body: Vec<&'ast Statement<'ast>>,
-        location: SourceLocation,
-    },
-    Thread {
-        body: Vec<&'ast Statement<'ast>>,
-        location: SourceLocation,
-    },
-    Async {
-        body: Vec<&'ast Statement<'ast>>,
+        label: Option<String>,
         location: SourceLocation,
     },
     Defer {
         statement: &'ast Statement<'ast>,
         location: SourceLocation,
     },
+    /// `break`, `break 'label`, `break value`, `break 'label value` (value only for `loop`).
     Break {
+        label: Option<String>,
+        value: Option<&'ast Expression<'ast>>,
         location: SourceLocation,
     },
     Continue {
+        label: Option<String>,
         location: SourceLocation,
     },
     Use {
@@ -220,8 +244,6 @@ impl<'ast> Statement<'ast> {
             Statement::For { location, .. } => location.clone(),
             Statement::Loop { location, .. } => location.clone(),
             Statement::While { location, .. } => location.clone(),
-            Statement::Thread { location, .. } => location.clone(),
-            Statement::Async { location, .. } => location.clone(),
             Statement::Defer { location, .. } => location.clone(),
             Statement::Break { location, .. } => location.clone(),
             Statement::Continue { location, .. } => location.clone(),
@@ -234,6 +256,30 @@ impl<'ast> Statement<'ast> {
 pub struct MatchArm<'ast> {
     pub pattern: Pattern<'ast>,
     pub guard: Option<&'ast Expression<'ast>>, // Optional guard: if condition
+    pub body: &'ast Expression<'ast>,
+}
+
+/// What a `select` arm waits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SelectKind {
+    /// `pat = rx.recv()`: `source` is the receiver.
+    Recv,
+    /// `pat = t.wait()`: `source` is the task.
+    Wait,
+    /// `_ = timeout(d)`: `source` is the duration.
+    Timeout,
+    /// `else`: runs when no arm is ready; `source` is `None`.
+    Else,
+}
+
+/// One arm of `select { }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SelectArm<'ast> {
+    pub kind: SelectKind,
+    /// Bound to the received value / the task's value (`_` for a timeout); `Wildcard` for `else`.
+    pub pattern: Pattern<'ast>,
+    /// The receiver, task or duration expression (`None` for `else`).
+    pub source: Option<&'ast Expression<'ast>>,
     pub body: &'ast Expression<'ast>,
 }
 
@@ -256,6 +302,12 @@ pub enum Pattern<'ast> {
     Identifier(String),
     EnumVariant(String, EnumPatternBinding<'ast>), // Enum name, binding type
     Literal(Literal),
+    /// Range pattern over integer / float / char literals: `1..=9`, `..=9`, `1..`, `'a'..'z'`.
+    Range {
+        start: Option<Literal>,
+        end: Option<Literal>,
+        inclusive: bool,
+    },
     Tuple(Vec<Pattern<'ast>>),      // Tuple pattern: (a, b, c)
     Or(Vec<Pattern<'ast>>),         // Or pattern: pattern1 | pattern2 | pattern3
     Reference(&'ast Pattern<'ast>), // Reference pattern: &x
@@ -359,23 +411,28 @@ pub enum Expression<'ast> {
         expr: &'ast Expression<'ast>, // The .await
         location: SourceLocation,
     },
-    /// Caller-controlled async: `async fetch_user(1)` returns `Future<T>`
+    /// ADR-0004: `async f(x)` / `async { ... }` overlaps work on the current executor; evaluates to a `Task<T>`.
+    /// `expr` is the call or the `Block`.
     AsyncCall {
         expr: &'ast Expression<'ast>,
         location: SourceLocation,
     },
-    /// Caller-controlled spawn: `spawn fetch_user(1)` returns `JoinHandle<T>`
+    /// ADR-0004: `spawn f(x)` / `spawn { ... }` runs work in parallel; evaluates to a `Task<T>`.
+    /// `expr` is the call or the `Block`.
     SpawnCall {
         expr: &'ast Expression<'ast>,
         location: SourceLocation,
     },
-    ChannelSend {
-        channel: &'ast Expression<'ast>,
-        value: &'ast Expression<'ast>,
+    /// ADR-0004 structured concurrency: `scope { ... }` runs its block, then waits for every task started inside it
+    /// (also by those tasks); a task's panic propagates out of the scope. `body` is a `Block`; its value is the scope's.
+    Scope {
+        body: &'ast Expression<'ast>,
         location: SourceLocation,
     },
-    ChannelRecv {
-        channel: &'ast Expression<'ast>,
+    /// ADR-0004 `select { pat = rx.recv() => .., pat = t.wait() => .., _ = timeout(d) => .., else => .. }`: waits until
+    /// one arm's source is ready and evaluates that arm (the first ready one in source order).
+    Select {
+        arms: Vec<SelectArm<'ast>>,
         location: SourceLocation,
     },
     Block {
@@ -409,8 +466,8 @@ impl<'ast> Expression<'ast> {
             Expression::Await { location, .. } => location.clone(),
             Expression::AsyncCall { location, .. } => location.clone(),
             Expression::SpawnCall { location, .. } => location.clone(),
-            Expression::ChannelSend { location, .. } => location.clone(),
-            Expression::ChannelRecv { location, .. } => location.clone(),
+            Expression::Scope { location, .. } => location.clone(),
+            Expression::Select { location, .. } => location.clone(),
             Expression::Block { location, .. } => location.clone(),
         }
     }
@@ -423,6 +480,10 @@ impl std::hash::Hash for Literal {
             Literal::Int(i) => {
                 0u8.hash(state);
                 i.hash(state);
+            }
+            Literal::Wide(v) => {
+                6u8.hash(state);
+                v.hash(state);
             }
             Literal::IntSuffixed(i, suffix) => {
                 5u8.hash(state);
@@ -462,16 +523,22 @@ pub struct TraitDecl<'ast> {
     pub associated_types: Vec<AssociatedType>, // Associated type declarations: type Item;
     pub methods: Vec<TraitMethod<'ast>>,
     pub doc_comment: Option<String>, // Documentation comment (/// lines)
+    /// Attributes on the trait: `@go(widen = "f64")` on a std surface trait (docs/design/table-driven-std-surface.md).
+    pub decorators: Vec<Decorator<'ast>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TraitMethod<'ast> {
     pub name: String,
+    /// Generic parameters of the method itself: `fn map<U: Clone>(self, ..)`.
+    pub type_params: Vec<TypeParam>,
     pub parameters: Vec<Parameter<'ast>>,
     pub return_type: Option<Type>,
     pub is_async: bool,
     pub body: Option<Vec<&'ast Statement<'ast>>>, // None for trait definitions, Some for default impls
     pub doc_comment: Option<String>,              // Documentation comment (/// lines)
+    /// Attributes on the method: `@uses(fs.read)`, `@pure` (ADR-0021 effect bounds), `@deprecated`, ...
+    pub decorators: Vec<Decorator<'ast>>,
 }
 
 // ============================================================================
@@ -564,6 +631,8 @@ pub enum Item<'ast> {
     }, // bound Printable = Display + Debug
     TypeAlias {
         name: String,
+        /// `type Pair<T> = (T, T)`: the alias's own generic parameters.
+        type_params: Vec<TypeParam>,
         target: Type,
         is_pub: bool,
         location: SourceLocation,
@@ -598,4 +667,32 @@ impl<'ast> Item<'ast> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Program<'ast> {
     pub items: Vec<Item<'ast>>,
+    /// Keeps the arenas `items` borrow from alive (see `owner.rs`). Not part of equality or printing.
+    pub(crate) owner: super::owner::AstOwner,
+}
+
+impl<'ast> Program<'ast> {
+    /// A program whose items borrow from no arena (empty programs, hand-built test fixtures).
+    pub fn new(items: Vec<Item<'ast>>) -> Self {
+        Program { items, owner: super::owner::AstOwner::none() }
+    }
+
+    /// A program built from items that borrow from the arenas `owner` keeps alive.
+    pub fn with_owner(items: Vec<Item<'ast>>, owner: super::owner::AstOwner) -> Self {
+        Program { items, owner }
+    }
+
+    /// A program assembled from the items of `sources` (merged modules, filtered copies): it co-owns every
+    /// arena the sources own, so the items cannot outlive their storage.
+    pub fn from_items_of<'p>(items: Vec<Item<'ast>>, sources: impl IntoIterator<Item = &'p Program<'ast>>) -> Self
+    where
+        'ast: 'p,
+    {
+        Program { items, owner: super::owner::AstOwner::merge(sources.into_iter().map(|p| &p.owner)) }
+    }
+
+    /// The owner handle; clone it to keep this program's arenas alive past the program itself.
+    pub fn owner(&self) -> &super::owner::AstOwner {
+        &self.owner
+    }
 }

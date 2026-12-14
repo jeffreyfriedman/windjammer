@@ -11,13 +11,14 @@
 //! The core invariant: **one call to `compute_arg_coercion` per argument, one coercion
 //! applied**. No sequential phases that add-then-strip-then-re-add.
 
+use crate::compiler_config::CompilerConfig;
 use crate::analyzer::{FunctionSignature, OwnershipMode};
 use crate::codegen::rust::call_signature_resolution::effective_param_ownership;
 use crate::codegen::rust::string_utilities;
 use crate::codegen::rust::types;
 use crate::ir::coercion::{compute_coercion, CoercionKind};
-use crate::ir::signature_bridge::safety_type_from_signature_param;
 use crate::ir::safety_type::{BaseType, Region, SafetyType};
+use crate::ir::signature_bridge::safety_type_from_signature_param;
 use crate::parser::{Expression, Literal, Type};
 
 /// What coercion to apply to a generated argument expression.
@@ -57,23 +58,33 @@ impl ArgCoercion {
                 if expr.starts_with("&mut ") {
                     return;
                 }
+                // Mut borrow needs an lvalue — never `&mut binding.clone()`.
+                crate::codegen::rust::expression_utilities::strip_trailing_clone(expr);
                 let base = crate::codegen::rust::expression_utilities::borrow_base_expr(expr);
                 *expr = format!("&mut {base}");
             }
             ArgCoercion::Clone => {
+                // Never append `.clone()` onto an `&mut` place.
+                if expr.starts_with("&mut ") {
+                    return;
+                }
                 if !expr.ends_with(".clone()") {
                     *expr = format!("{}.clone()", expr);
                 }
             }
             ArgCoercion::Deref => {
-                if !expr.starts_with('*') {
-                    *expr = format!("*{}", expr);
+                // Copy pointee only — strip stale auto-clone (`*w1.clone()`).
+                crate::codegen::rust::expression_utilities::strip_trailing_clone(expr);
+                if expr.starts_with('*') {
+                    let mut inner = expr.trim_start_matches('*').to_string();
+                    crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut inner);
+                    *expr = format!("*{inner}");
+                } else {
+                    *expr = format!("*{expr}");
                 }
             }
             ArgCoercion::ToOwnedString => {
-                if !expr.ends_with(".to_string()") && !expr.ends_with(".to_owned()") {
-                    *expr = format!("{}.to_string()", expr);
-                }
+                *expr = string_utilities::coerce_expr_to_owned_string(expr);
             }
             ArgCoercion::BorrowString => {
                 if !expr.starts_with('&') {
@@ -88,7 +99,7 @@ impl ArgCoercion {
                 }
             }
             ArgCoercion::CastNumeric(target) => {
-                *expr = format!("{} as {}", expr, target);
+                *expr = crate::ir::target_encodings::rust_numeric_cast(expr, target);
             }
         }
     }
@@ -118,13 +129,6 @@ pub struct ArgContext<'a> {
     pub method_name: &'a str,
 }
 
-/// Whether to use the shared IR coercion engine inside `compute_arg_coercion`.
-pub fn use_ir_coercion_engine() -> bool {
-    std::env::var("WJ_IR_COERCION_ENGINE")
-        .map(|v| v == "1")
-        .unwrap_or(false)
-}
-
 fn coercion_kind_to_arg(kind: CoercionKind) -> ArgCoercion {
     match kind {
         CoercionKind::Identity => ArgCoercion::PassThrough,
@@ -142,6 +146,8 @@ fn coercion_kind_to_arg(kind: CoercionKind) -> ArgCoercion {
                 BaseType::I64 => "i64",
                 BaseType::U32 => "u32",
                 BaseType::U64 => "u64",
+                BaseType::Usize => "usize",
+                BaseType::Isize => "isize",
                 _ => "f64",
             };
             ArgCoercion::CastNumeric(cast.to_string())
@@ -158,7 +164,9 @@ fn safety_type_from_arg_context(ctx: &ArgContext) -> SafetyType {
             _ => SafetyType::owned(BaseType::Inferred),
         },
         Expression::Identifier { .. } => SafetyType::owned(BaseType::Inferred),
-        Expression::FieldAccess { .. } => SafetyType::borrowed(BaseType::Inferred, Region::fresh(1)),
+        Expression::FieldAccess { .. } => {
+            SafetyType::borrowed(BaseType::Inferred, Region::fresh(1))
+        }
         _ => SafetyType::owned(BaseType::Inferred),
     }
 }
@@ -178,8 +186,8 @@ pub fn compute_arg_coercion_ir(ctx: &ArgContext) -> ArgCoercion {
 /// 1. What the generated Rust formal parameter expects (type + ownership)
 /// 2. What the argument expression provides
 /// 3. Copy semantics
-pub fn compute_arg_coercion(ctx: &ArgContext) -> ArgCoercion {
-    if use_ir_coercion_engine() {
+pub fn compute_arg_coercion(ctx: &ArgContext, config: &CompilerConfig) -> ArgCoercion {
+    if config.ir_coercion_engine {
         return compute_arg_coercion_ir(ctx);
     }
 
@@ -190,11 +198,10 @@ pub fn compute_arg_coercion(ctx: &ArgContext) -> ArgCoercion {
     let converged_type = ctx.sig.param_types.get(param_idx);
 
     let formal_is_text = formal_type.is_some_and(types::is_windjammer_text_type);
-    let formal_is_ref = formal_type
-        .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)));
+    let formal_is_ref =
+        formal_type.is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)));
     let formal_is_str_ref = formal_type.is_some_and(string_utilities::param_is_rust_str_ref);
-    let converged_is_str_ref = converged_type
-        .is_some_and(string_utilities::param_is_rust_str_ref);
+    let converged_is_str_ref = converged_type.is_some_and(string_utilities::param_is_rust_str_ref);
     let callee_expects_str_ref = formal_is_str_ref || converged_is_str_ref;
 
     // Rule 0: Copy literals (int/float/bool) never need coercion.
@@ -212,7 +219,13 @@ pub fn compute_arg_coercion(ctx: &ArgContext) -> ArgCoercion {
 
     // Rule 2: String literal handling.
     if ctx.is_string_literal {
-        return coerce_string_literal(ctx, effective, formal_is_text, callee_expects_str_ref, formal_is_ref);
+        return coerce_string_literal(
+            ctx,
+            effective,
+            formal_is_text,
+            callee_expects_str_ref,
+            formal_is_ref,
+        );
     }
 
     // Rule 3: Copy formal types pass by value — strip spurious &, never add &.
@@ -309,180 +322,9 @@ fn coerce_string_literal(
     ArgCoercion::PassThrough
 }
 
-/// Whether the typed lowering engine is enabled (default: true).
-/// Set `WJ_TYPED_LOWERING=0` to fall back to the legacy heuristic pipeline.
-pub fn is_typed_lowering_enabled() -> bool {
-    std::env::var("WJ_TYPED_LOWERING")
-        .map(|v| v != "0")
-        .unwrap_or(true)
-}
-
-/// Post-hoc correction pass: fix known bad patterns left by the legacy pipeline.
-///
-/// This runs AFTER the legacy heuristic pipeline has produced an arg_str. It only
-/// corrects specific known-bad patterns, leaving correct output untouched. This is
-/// the bridge to eventual full replacement of the pipeline.
-///
-/// Returns true if a correction was applied.
-pub fn correct_legacy_output(
-    sig: &FunctionSignature,
-    arg_index: usize,
-    arg_expr: &Expression,
-    arg_str: &mut String,
-    is_formal_copy: bool,
-    is_collection_key: bool,
-) -> bool {
-    let param_idx = sig.arg_param_index(arg_index);
-    let formal_type = sig.formal_param_type(param_idx);
-    let effective = effective_param_ownership(sig, param_idx);
-
-    // Correction 1: Strip spurious & on Copy-type formals (except collection keys).
-    // The legacy pipeline sometimes adds & via auto-borrow heuristics even when
-    // the formal type is a Copy type that should be passed by value.
-    //
-    // Never strip when:
-    // - codegen confirmed shared-ref (`emitted_rust_ref_params`)
-    // - analyzer/param_types already encode `Reference(T)` / Borrowed
-    // Otherwise `check(item: &Item)` loses `&` when `Item` is briefly misclassified
-    // as Copy before field analysis settles (bug_e0308).
-    if is_formal_copy
-        && !is_collection_key
-        && arg_str.starts_with('&')
-        && !arg_str.starts_with("&mut ")
-        && effective == OwnershipMode::Owned
-    {
-        let param_is_ref = sig.param_types.get(param_idx).is_some_and(|t| {
-            matches!(t, Type::Reference(_) | Type::MutableReference(_))
-        });
-        let ownership_borrows = matches!(
-            sig.param_ownership.get(param_idx),
-            Some(OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
-        );
-        if formal_type.is_some_and(|t| {
-            !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-        }) && !param_is_ref
-            && !ownership_borrows
-            && !crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-                sig, param_idx,
-            )
-        {
-            *arg_str = arg_str[1..].to_string();
-            return true;
-        }
-    }
-
-    // Correction 2: Strip spurious .clone() when callee expects &str.
-    // Legacy pipeline sometimes adds .clone() to String args when &str is expected.
-    let converged_is_str_ref = sig
-        .param_types
-        .get(param_idx)
-        .is_some_and(string_utilities::param_is_rust_str_ref);
-    let formal_is_str_ref = formal_type
-        .is_some_and(string_utilities::param_is_rust_str_ref);
-
-    let formal_is_wj_text = formal_type
-        .is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(t));
-    if (converged_is_str_ref || formal_is_str_ref || formal_is_wj_text)
-        && effective == OwnershipMode::Borrowed
-        && arg_str.ends_with(".clone()")
-        && !arg_str.starts_with('&')
-    {
-        *arg_str = arg_str[..arg_str.len() - ".clone()".len()].to_string();
-        if !arg_str.starts_with('&') {
-            *arg_str = format!("&{}", arg_str);
-        }
-        return true;
-    }
-
-    // Correction 3: Add & when effective ownership is Borrowed but arg doesn't have it.
-    // This fixes cross-file calls where the callee's signature specifies Borrowed
-    // but the legacy pipeline didn't add & (common with Vec<T> params in metadata).
-    // IMPORTANT: Only for constructor expressions (Vec::new(), vec![...]) where we KNOW
-    // the argument is owned and the callee expects a reference. Don't touch identifiers
-    // or field accesses — they might already be references or handle auto-reborrow.
-    if effective == OwnershipMode::Borrowed
-        && !arg_str.starts_with('&')
-        && !is_collection_key
-    {
-        let is_string_lit =
-            crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr);
-        let formal_is_text = formal_type
-            .is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(t));
-
-        // Only add & to constructor calls and struct literals — never to identifiers
-        // or field accesses, which may already be references.
-        let is_constructor_expr = arg_str.starts_with("Vec::new()")
-            || arg_str.starts_with("vec![")
-            || arg_str.starts_with("HashMap::new()")
-            || arg_str.starts_with("HashSet::new()");
-
-        if is_constructor_expr && !is_string_lit && !formal_is_text && !is_formal_copy {
-            *arg_str = format!("&{}", arg_str);
-            return true;
-        }
-    }
-
-    // Correction 4: Add .to_string() when callee expects owned String but arg is a
-    // string literal. Skip when the callee emits `&str`/`&String`, or when
-    // `param_types` already encodes a text borrow — stale Owned `effective` must
-    // not re-introduce `"lit".to_string()` into `&str` formals.
-    if effective == OwnershipMode::Owned
-        && !arg_str.starts_with('&')
-        && !crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-            sig, param_idx,
-        )
-        && !sig.param_types.get(param_idx).is_some_and(|t| {
-            string_utilities::param_is_rust_str_ref(t)
-                || string_utilities::param_is_rust_string_ref(t)
-                || matches!(t, Type::Reference(_))
-        })
-    {
-        let is_string_lit =
-            crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr);
-        let formal_is_text = formal_type
-            .is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(t));
-        let already_converted = arg_str.ends_with(".to_string()")
-            || arg_str.starts_with("String::from(")
-            || arg_str.ends_with(".to_owned()");
-
-        if is_string_lit && formal_is_text && !already_converted {
-            *arg_str = format!("{}.to_string()", arg_str);
-            return true;
-        }
-    }
-
-    // Correction 5: Strip spurious & on struct literals when callee takes owned.
-    // The legacy pipeline sometimes adds & to struct literals when the formal type is owned.
-    if effective == OwnershipMode::Owned
-        && arg_str.starts_with("&(")
-        && !is_collection_key
-    {
-        if formal_type.is_some_and(|t| {
-            !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-        }) {
-            // Strip the leading & — the struct literal is already owned
-            *arg_str = arg_str[1..].to_string();
-            return true;
-        }
-    }
-    // Also strip &TypeName { ... } patterns
-    if effective == OwnershipMode::Owned
-        && arg_str.starts_with('&')
-        && !arg_str.starts_with("&mut ")
-        && !is_collection_key
-    {
-        if matches!(arg_expr, Expression::StructLiteral { .. }) {
-            if formal_type.is_some_and(|t| {
-                !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-            }) {
-                *arg_str = arg_str[1..].to_string();
-                return true;
-            }
-        }
-    }
-
-    false
-}
+// Phase 5: `correct_legacy_output` / `is_typed_lowering_enabled` deleted.
+// Call-site coercion is owned by `ir_call_site::apply_ir_call_site_coercion`.
+// Unit tests below still exercise `compute_arg_coercion` (IR coercion engine).
 
 #[cfg(test)]
 mod tests {
@@ -507,6 +349,7 @@ mod tests {
             has_self_receiver: has_self,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         }
@@ -539,7 +382,10 @@ mod tests {
     fn owned_string_to_borrowed_str_ref_adds_borrow() {
         let sig = make_sig(
             "SceneManager::is_registered",
-            vec![Type::Custom("Self".into()), Type::Reference(Box::new(Type::Custom("str".into())))],
+            vec![
+                Type::Custom("Self".into()),
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+            ],
             vec![Type::Custom("Self".into()), Type::String],
             vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
             true,
@@ -557,9 +403,12 @@ mod tests {
             is_collection_key: false,
             method_name: "is_registered",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::BorrowString,
-            "owned String to &str param should borrow, not clone");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::BorrowString,
+            "owned String to &str param should borrow, not clone"
+        );
     }
 
     // --- Class 2: Excessive & — ref where owned expected ---
@@ -568,8 +417,14 @@ mod tests {
     fn owned_param_with_ref_arg_passes_through_for_copy() {
         let sig = make_sig(
             "Renderer::upload",
-            vec![Type::Custom("Self".into()), Type::Custom("VoxelWorldData".into())],
-            vec![Type::Custom("Self".into()), Type::Custom("VoxelWorldData".into())],
+            vec![
+                Type::Custom("Self".into()),
+                Type::Custom("VoxelWorldData".into()),
+            ],
+            vec![
+                Type::Custom("Self".into()),
+                Type::Custom("VoxelWorldData".into()),
+            ],
             vec![OwnershipMode::MutBorrowed, OwnershipMode::Owned],
             true,
         );
@@ -586,9 +441,12 @@ mod tests {
             is_collection_key: false,
             method_name: "upload",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::StripRef,
-            "Copy formal with & arg should strip the &");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::StripRef,
+            "Copy formal with & arg should strip the &"
+        );
     }
 
     // --- Class 3: String literal missing .to_string() ---
@@ -615,9 +473,12 @@ mod tests {
             is_collection_key: false,
             method_name: "set_name",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::ToOwnedString,
-            "string literal to owned String param needs .to_string()");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::ToOwnedString,
+            "string literal to owned String param needs .to_string()"
+        );
     }
 
     // --- Class 4: Copy type over-borrowed ---
@@ -644,9 +505,12 @@ mod tests {
             is_collection_key: false,
             method_name: "render_voxels",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::PassThrough,
-            "Copy type with owned formal should pass through");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::PassThrough,
+            "Copy type with owned formal should pass through"
+        );
     }
 
     // --- Class 5: Inverse string coercion ---
@@ -655,7 +519,10 @@ mod tests {
     fn string_literal_to_str_ref_passes_through() {
         let sig = make_sig(
             "contains",
-            vec![Type::Custom("Self".into()), Type::Reference(Box::new(Type::Custom("str".into())))],
+            vec![
+                Type::Custom("Self".into()),
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+            ],
             vec![Type::Custom("Self".into()), Type::Custom("string".into())],
             vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
             true,
@@ -673,9 +540,12 @@ mod tests {
             is_collection_key: false,
             method_name: "contains",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::PassThrough,
-            "string literal to &str should pass through (Rust auto-coerces)");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::PassThrough,
+            "string literal to &str should pass through (Rust auto-coerces)"
+        );
     }
 
     // --- Collection key: HashMap::get needs & ---
@@ -684,7 +554,10 @@ mod tests {
     fn collection_key_adds_borrow() {
         let sig = make_sig(
             "HashMap::get",
-            vec![Type::Custom("Self".into()), Type::Reference(Box::new(Type::Custom("str".into())))],
+            vec![
+                Type::Custom("Self".into()),
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+            ],
             vec![Type::Custom("Self".into()), Type::String],
             vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
             true,
@@ -702,9 +575,12 @@ mod tests {
             is_collection_key: true,
             method_name: "get",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::BorrowString,
-            "collection key lookup should borrow the string");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::BorrowString,
+            "collection key lookup should borrow the string"
+        );
     }
 
     // --- Int literal passes through ---
@@ -731,7 +607,7 @@ mod tests {
             is_collection_key: false,
             method_name: "push",
         };
-        let coercion = compute_arg_coercion(&ctx);
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
         assert_eq!(coercion, ArgCoercion::PassThrough);
     }
 
@@ -742,12 +618,14 @@ mod tests {
         // Free function (not type-qualified) with Vec<String> param that converged to Borrowed
         let sig = make_sig(
             "check_collisions",
-            vec![
-                Type::Parameterized("Vec".into(), vec![Type::Custom("AABB".into())]),
-            ],
-            vec![
-                Type::Parameterized("Vec".into(), vec![Type::Custom("AABB".into())]),
-            ],
+            vec![Type::Parameterized(
+                "Vec".into(),
+                vec![Type::Custom("AABB".into())],
+            )],
+            vec![Type::Parameterized(
+                "Vec".into(),
+                vec![Type::Custom("AABB".into())],
+            )],
             vec![OwnershipMode::Borrowed],
             false,
         );
@@ -764,8 +642,11 @@ mod tests {
             is_collection_key: false,
             method_name: "check_collisions",
         };
-        let coercion = compute_arg_coercion(&ctx);
-        assert_eq!(coercion, ArgCoercion::Borrow,
-            "borrowed Vec param should add &");
+        let coercion = compute_arg_coercion(&ctx, &CompilerConfig::default());
+        assert_eq!(
+            coercion,
+            ArgCoercion::Borrow,
+            "borrowed Vec param should add &"
+        );
     }
 }

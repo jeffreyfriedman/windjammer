@@ -64,7 +64,7 @@
 //   - parser/items.rs - Top-level item parsing
 
 use crate::lexer::Token;
-use typed_arena::Arena;
+use std::sync::Arc;
 
 // Import all AST types from the new parser::ast module
 pub use crate::parser::ast::*;
@@ -91,22 +91,61 @@ pub struct Parser {
     #[allow(dead_code)]
     pub(crate) source: String,
     pub(crate) warnings: Vec<ParseWarning>,
+    /// ADR-0002: names a `for` pattern declares `mut` (`for mut x in`, `for (k, mut v) in`), by the location the
+    /// `for` statement records (line, column). The pattern itself carries plain names: how a loop binds its variable
+    /// is inferred, `mut` is the source's visible sign that the loop writes to it (read by `wj check`, WJ0051).
+    pub(crate) loop_mut_bindings: Vec<(usize, usize, String)>,
     /// True when parsing inside an `extern fn` declaration (FFI boundary).
     /// Suppresses W0010 warnings since FFI signatures must match Rust types exactly.
     pub(crate) in_extern_fn: bool,
-    // Arena allocators for AST nodes (eliminates recursive Drop)
-    // When Parser is dropped, these arenas drop all allocated AST nodes at once
-    // without recursive calls to Drop, solving the Windows stack overflow issue
+    /// True while parsing a `|>` stage: `_` is then a placeholder expression.
+    pub(crate) in_pipe_stage: bool,
+    /// Number of `_` placeholders produced in the current pipe stage.
+    pub(crate) pipe_placeholders: Vec<usize>,
+    /// `_` shorthand-closure frames, one per call argument being parsed (ADR-0018, `parser/shorthand_closure.rs`).
+    pub(crate) shorthand_frames: Vec<crate::parser::shorthand_closure::ShorthandFrame>,
+    /// Explicit closures being parsed (a `_` inside one, in the same argument, is an error).
+    pub(crate) closure_depth: usize,
+    /// Named-argument lowering table (second parse pass only; `parser/named_args.rs`).
+    pub(crate) call_table: Option<crate::parser::named_args::CallTable>,
+    /// A labeled call argument (`f(x: 1)`) was parsed.
+    pub(crate) saw_label: bool,
+    // Arena allocators for AST nodes (no recursive Drop: Windows stack-overflow fix).
     //
-    // SAFETY: We use 'static here because the arena owns the memory. The actual
-    // lifetime is tied to Parser through the parse() method signature. References
-    // returned from parse() will have lifetime 'parser tied to &'parser self.
-    pub(crate) expr_arena: Arena<Expression<'static>>,
-    pub(crate) stmt_arena: Arena<Statement<'static>>,
-    pub(crate) pattern_arena: Arena<Pattern<'static>>,
+    // SOUNDNESS: nodes are handed out as `'static` references, so the type system cannot tie them to this
+    // arena bundle. Instead, `parse()` *seals* the bundle: it moves the `Arc` into the returned `Program`
+    // (as its `AstOwner`) and installs a fresh bundle here. The arenas live exactly as long as the last
+    // program (or merged program) that borrows them; the parser can be dropped at any time.
+    pub(crate) arenas: Arc<AstArenas>,
+    /// `AstArenas` is `Sync` only once sealed; a parser allocates through `&self`, so it must not be shared.
+    _not_sync: std::marker::PhantomData<std::cell::Cell<()>>,
+    /// Errors already reported and recovered from (statement-level recovery); `parse()` fails
+    /// with all of them plus the final one.
+    pub(crate) recovered_errors: Vec<String>,
+    /// Removed concurrency forms met while parsing (WJ0191, `parser/task_prefix.rs`), with their migration edits.
+    pub(crate) removed_forms: Vec<crate::parser::task_prefix::RemovedForm>,
+    /// Statement-level error recovery is only on inside `parse()`, which reports the errors.
+    pub(crate) recovering: bool,
+    /// True while parsing the operand of a prefix operator (stops before `as`).
+    pub(crate) in_unary_operand: bool,
+    /// Node spans (on for `new_with_source`, off for `new` unless `enable_span_log()` is called).
+    pub(crate) span_log: std::cell::RefCell<Option<crate::parser::span_log::SpanLog>>,
 }
 
 impl Parser {
+    /// Index of the next unconsumed token (tests use it to check a parse consumed its input).
+    pub fn token_position(&self) -> usize {
+        self.position
+    }
+
+    /// 1-based (line, column) of the token the parser stopped at (for error reporting).
+    pub fn error_position(&self) -> Option<(usize, usize)> {
+        self.tokens
+            .get(self.position)
+            .or_else(|| self.tokens.last())
+            .map(|t| (t.src_line, t.src_column))
+    }
+
     /// Check if there was a newline before the current token (for ASI - Automatic Semicolon Insertion)
     pub(crate) fn had_newline_before_current(&self) -> bool {
         if self.position == 0 {
@@ -131,10 +170,21 @@ impl Parser {
             filename: String::new(),
             source: String::new(),
             warnings: Vec::new(),
+            loop_mut_bindings: Vec::new(),
             in_extern_fn: false,
-            expr_arena: Arena::new(),
-            stmt_arena: Arena::new(),
-            pattern_arena: Arena::new(),
+            in_pipe_stage: false,
+            pipe_placeholders: Vec::new(),
+            shorthand_frames: Vec::new(),
+            closure_depth: 0,
+            call_table: None,
+            saw_label: false,
+            arenas: Arc::new(AstArenas::new()),
+            _not_sync: std::marker::PhantomData,
+            recovered_errors: Vec::new(),
+            removed_forms: Vec::new(),
+            recovering: false,
+            in_unary_operand: false,
+            span_log: std::cell::RefCell::new(None),
         }
     }
 
@@ -149,15 +199,159 @@ impl Parser {
             filename,
             source,
             warnings: Vec::new(),
+            loop_mut_bindings: Vec::new(),
             in_extern_fn: false,
-            expr_arena: Arena::new(),
-            stmt_arena: Arena::new(),
-            pattern_arena: Arena::new(),
+            in_pipe_stage: false,
+            pipe_placeholders: Vec::new(),
+            shorthand_frames: Vec::new(),
+            closure_depth: 0,
+            call_table: None,
+            saw_label: false,
+            arenas: Arc::new(AstArenas::new()),
+            _not_sync: std::marker::PhantomData,
+            recovered_errors: Vec::new(),
+            removed_forms: Vec::new(),
+            recovering: false,
+            in_unary_operand: false,
+            span_log: std::cell::RefCell::new(Some(crate::parser::span_log::SpanLog::default())),
         }
+    }
+
+    /// `line L, column C` of the current token (the last token when past the end).
+    pub(crate) fn pos_desc(&self) -> String {
+        match self.tokens.get(self.position).or_else(|| self.tokens.last()) {
+            Some(t) => format!("line {}, column {}", t.src_line, t.src_column),
+            None => "end of input".to_string(),
+        }
+    }
+
+    /// Guarantee `line L, column C` in a parse error (many call sites build bare messages).
+    /// The position is that of the token the parser stopped at.
+    pub(crate) fn with_position(&self, message: String) -> String {
+        if message.contains("line ") && message.contains(", column ") {
+            message
+        } else {
+            format!("{} (at {})", message, self.pos_desc())
+        }
+    }
+
+    /// Position + diagnostics watermark for speculative parsing; pair with `rewind`.
+    pub(crate) fn mark(&self) -> (usize, usize) {
+        (self.position, self.recovered_errors.len())
+    }
+
+    /// Undo everything since `mark` (tokens consumed and errors recovered inside a speculation).
+    pub(crate) fn rewind(&mut self, mark: (usize, usize)) {
+        self.position = mark.0;
+        self.recovered_errors.truncate(mark.1);
+    }
+
+    /// One message per `Token::Invalid` in the stream, each with line and column.
+    pub fn lexical_errors(&self) -> Vec<String> {
+        self.tokens
+            .iter()
+            .filter_map(|t| match &t.token {
+                Token::Invalid(m) => Some(format!(
+                    "Lexical error: {} (at line {}, column {})",
+                    m, t.src_line, t.src_column
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Skip to a safe resume point after a failed statement that began at `start`: the next
+    /// token that starts a new line with all brackets opened since `start` closed, or a `;`
+    /// (consumed), or the `}` that ends the enclosing block (not consumed). Always makes progress.
+    pub(crate) fn recover_to_statement_boundary(&mut self, start: usize) {
+        let mut depth: i32 = 0;
+        let fail_at = self.position.max(start);
+        let mut i = start;
+        while i < self.tokens.len() {
+            let t = &self.tokens[i].token;
+            match t {
+                Token::Eof => break,
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    if depth == 0 && i >= fail_at && *t == Token::RBrace {
+                        break; // end of the enclosing block
+                    }
+                    depth -= 1;
+                }
+                Token::Semicolon if depth <= 0 && i >= fail_at => {
+                    i += 1;
+                    break;
+                }
+                _ => {}
+            }
+            let next_starts_line = self
+                .tokens
+                .get(i + 1)
+                .is_some_and(|n| n.line > self.tokens[i].line);
+            if i >= fail_at && depth <= 0 && next_starts_line && i + 1 > start {
+                i += 1;
+                break;
+            }
+            i += 1;
+        }
+        self.position = i.max(start + 1).min(self.tokens.len().saturating_sub(1));
+    }
+
+    /// Skip to the next top-level item after a failed item that began at `start`.
+    fn recover_to_item_boundary(&mut self, start: usize) {
+        let fail_at = self.position.max(start);
+        let mut depth: i32 = 0;
+        let mut i = start;
+        while i < self.tokens.len() {
+            let t = &self.tokens[i].token;
+            match t {
+                Token::Eof => break,
+                Token::LBrace => depth += 1,
+                Token::RBrace => {
+                    depth -= 1;
+                    if depth <= 0 && i >= fail_at {
+                        i += 1;
+                        break;
+                    }
+                }
+                Token::Fn
+                | Token::Struct
+                | Token::Enum
+                | Token::Trait
+                | Token::Impl
+                | Token::Use
+                | Token::Mod
+                | Token::Pub
+                | Token::Const
+                | Token::Static
+                | Token::Extern
+                | Token::Decorator(_)
+                    if depth <= 0
+                        && i > start
+                        && i >= fail_at
+                        && self.tokens[i].line > self.tokens[i - 1].line =>
+                {
+                    break;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        self.position = i.max(start + 1).min(self.tokens.len().saturating_sub(1));
+    }
+
+    /// Removed concurrency forms (`thread { }`, `<-`) this parse met; each is also a parse error (WJ0191).
+    pub fn removed_forms(&self) -> &[crate::parser::task_prefix::RemovedForm] {
+        &self.removed_forms
     }
 
     pub fn warnings(&self) -> &[ParseWarning] {
         &self.warnings
+    }
+
+    /// Names declared `mut` in `for` patterns, by the `for` statement's recorded (line, column).
+    pub fn loop_mut_bindings(&self) -> &[(usize, usize, String)] {
+        &self.loop_mut_bindings
     }
 
     pub(crate) fn emit_warning(
@@ -167,6 +361,9 @@ impl Parser {
         line: Option<usize>,
         column: Option<usize>,
     ) {
+        if let (Some(l), Some(c)) = (line, column) {
+            crate::error::span_check::assert_location("parser diagnostic", l, c);
+        }
         self.warnings.push(ParseWarning {
             message,
             file,
@@ -183,6 +380,9 @@ impl Parser {
         line: Option<usize>,
         column: Option<usize>,
     ) {
+        if let (Some(l), Some(c)) = (line, column) {
+            crate::error::span_check::assert_location("parser diagnostic", l, c);
+        }
         self.warnings.push(ParseWarning {
             message,
             file,
@@ -192,33 +392,55 @@ impl Parser {
         });
     }
 
-    /// Allocate an expression in the arena
-    /// SAFETY: We transmute the lifetime from 'static (arena storage) to 'ast (result lifetime)
-    /// This is safe because:
-    /// 1. Parser owns the arena, so references live as long as Parser does
-    /// 2. We use a separate 'ast lifetime (not tied to &self borrow) to allow multiple allocations
-    /// 3. The arena uses interior mutability (Cell), so &self is sufficient
+    /// A sub-parser (string interpolation) that allocates into `parent`'s arena bundle, so its nodes are owned
+    /// by the `Program` the parent's `parse()` returns. Only used synchronously on the parent's thread.
+    pub(crate) fn new_sharing_arenas(tokens: Vec<crate::lexer::TokenWithLocation>, parent: &Parser) -> Self {
+        let mut p = Parser::new(tokens);
+        p.arenas = parent.arenas.clone();
+        p
+    }
+
+    /// Ledger of the arena bundle currently being filled (the one the next `parse()` will seal).
+    pub fn arena_ledger(&self) -> ArenaLedger {
+        self.arenas.ledger()
+    }
+
+    /// Hand the filled arena bundle to the caller and start a fresh one.
+    fn seal_arenas(&mut self) -> AstOwner {
+        AstOwner::of(std::mem::replace(&mut self.arenas, Arc::new(AstArenas::new())))
+    }
+
+    /// Mutation-test hook: re-introduce the old behavior (arenas are never freed) for `program`'s storage.
+    #[doc(hidden)]
+    pub fn leak_arenas_for_mutation_test(&self, program: &Program<'static>) {
+        std::mem::forget(program.owner().clone());
+    }
+
+    /// Allocate an expression in the arena.
+    /// SAFETY of the lifetime extension: the reference points into `self.arenas`, which `parse()` moves into
+    /// the resulting `Program`'s `AstOwner`; the nodes are only observable through that program (or a program
+    /// built with `Program::from_items_of`), which keeps the arena alive. Boxed arena chunks never move.
     pub(crate) fn alloc_expr<'ast>(&self, expr: Expression<'static>) -> &'ast Expression<'ast> {
         unsafe {
-            let ptr = self.expr_arena.alloc(expr);
+            let ptr = self.arenas.expr.alloc(expr);
+            self.record_span(ptr as *const Expression<'static> as usize);
             std::mem::transmute(ptr)
         }
     }
 
-    /// Allocate a statement in the arena
-    /// SAFETY: Same as alloc_expr
+    /// Allocate a statement in the arena (same argument as `alloc_expr`).
     pub(crate) fn alloc_stmt<'ast>(&self, stmt: Statement<'static>) -> &'ast Statement<'ast> {
         unsafe {
-            let ptr = self.stmt_arena.alloc(stmt);
+            let ptr = self.arenas.stmt.alloc(stmt);
+            self.record_span(ptr as *const Statement<'static> as usize);
             std::mem::transmute(ptr)
         }
     }
 
-    /// Allocate a pattern in the arena
-    /// SAFETY: Same as alloc_expr
+    /// Allocate a pattern in the arena (same argument as `alloc_expr`).
     pub(crate) fn alloc_pattern<'ast>(&self, pattern: Pattern<'static>) -> &'ast Pattern<'ast> {
         unsafe {
-            let ptr = self.pattern_arena.alloc(pattern);
+            let ptr = self.arenas.pattern.alloc(pattern);
             std::mem::transmute(ptr)
         }
     }
@@ -241,6 +463,12 @@ impl Parser {
             })
     }
 
+    /// The (line, column) a user reads in the source for the current token: tokens inside `${..}` carry keyed
+    /// `line`/`column` (unique per interpolation, not positions), so diagnostics read `src_line`/`src_column`.
+    pub(crate) fn current_src_position(&self) -> Option<(usize, usize)> {
+        self.tokens.get(self.position).map(|t| (t.src_line, t.src_column))
+    }
+
     pub(crate) fn advance(&mut self) {
         if self.position < self.tokens.len() {
             self.position += 1;
@@ -253,10 +481,10 @@ impl Parser {
             Ok(())
         } else {
             Err(format!(
-                "Expected {:?}, got {:?} (at token position {})",
+                "Expected {:?}, got {:?} (at {})",
                 expected,
                 self.current_token(),
-                self.position
+                self.pos_desc()
             ))
         }
     }
@@ -271,15 +499,21 @@ impl Parser {
             Token::Shr => {
                 // Split >> into two > tokens
                 // We consume one > and insert another > after it
-                let current_location = self.tokens[self.position].clone();
-                let mut gt_token = current_location.clone();
-                gt_token.token = Token::Gt;
+                // The two halves partition the `>>` span: `>` at [s, s+1) and `>` at [s+1, s+2).
+                let shr = self.tokens[self.position].clone();
+                let mut first = shr.clone();
+                first.token = Token::Gt;
+                first.byte_end = shr.byte_start + 1;
+                first.end_line = shr.src_line;
+                first.end_column = shr.src_column + 1;
+                let mut second = shr;
+                second.token = Token::Gt;
+                second.byte_start += 1;
+                second.column += 1;
+                second.src_column += 1;
 
-                // Replace current Shr with Gt
-                self.tokens[self.position] = gt_token.clone();
-
-                // Insert another Gt right after this position
-                self.tokens.insert(self.position + 1, gt_token);
+                self.tokens[self.position] = first;
+                self.tokens.insert(self.position + 1, second);
 
                 // Advance to consume the first >
                 self.advance();
@@ -287,9 +521,9 @@ impl Parser {
                 Ok(true) // Was a split >>
             }
             _ => Err(format!(
-                "Expected '>' or '>>', got {:?} (at token position {})",
+                "Expected '>' or '>>', got {:?} (at {})",
                 self.current_token(),
-                self.position
+                self.pos_desc()
             )),
         }
     }
@@ -299,13 +533,58 @@ impl Parser {
     // ========================================================================
 
     pub fn parse(&mut self) -> Result<Program<'static>, String> {
+        crate::debug_env::count(crate::debug_env::Stage::Parse);
         let mut items = Vec::new();
 
-        while self.current_token() != &Token::Eof {
-            items.push(self.parse_item()?);
+        // Lexical errors first, each with line:column. Parsing a stream with invalid tokens
+        // would only add cascading noise.
+        let lexical = self.lexical_errors();
+        if !lexical.is_empty() {
+            return Err(lexical.join("\n"));
         }
 
-        Ok(Program { items })
+        self.recovering = true;
+        const MAX_ERRORS: usize = 25;
+        let mut errors: Vec<String> = Vec::new();
+        while self.current_token() != &Token::Eof {
+            let start = self.position;
+            match self.parse_item() {
+                Ok(item) => items.push(item),
+                Err(e) => {
+                    errors.append(&mut self.recovered_errors);
+                    errors.push(self.with_position(e));
+                    if errors.len() >= MAX_ERRORS {
+                        break;
+                    }
+                    self.recover_to_item_boundary(start);
+                }
+            }
+        }
+        self.recovering = false;
+        errors.append(&mut self.recovered_errors);
+        // a removed form is always an error, also when a speculative parse that met it was rewound
+        for f in &self.removed_forms {
+            let text = f.error_text();
+            if !errors.contains(&text) {
+                errors.push(text);
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("\n"));
+        }
+
+        let program = Program::new(items);
+        // ADR-0018 named arguments / defaults: parse again with the file's callee table (parser/named_args.rs).
+        if self.call_table.is_none() {
+            if let Some(table) = crate::parser::named_args::call_table(&program, self.saw_label) {
+                self.call_table = Some(table);
+                self.position = 0;
+                self.warnings.clear();
+                return self.parse();
+            }
+        }
+        self.emit_surface_syntax_warnings();
+        Ok(Program::with_owner(program.items, self.seal_arenas()))
     }
 
     pub(crate) fn parse_item(&mut self) -> Result<Item<'static>, String> {
@@ -362,6 +641,11 @@ impl Parser {
             false
         };
 
+        // `durable fn`: a contextual keyword; it becomes the `@durable` marker attribute (ADR-0021 section 9)
+        if matches!(self.current_token(), Token::Ident(n) if n == "durable") && self.peek(1) == Some(&Token::Fn) {
+            self.advance();
+            decorators.push(Decorator { name: "durable".to_string(), arguments: Vec::new() });
+        }
         match self.current_token() {
             Token::Fn => {
                 self.advance(); // Consume the Fn token
@@ -416,6 +700,7 @@ impl Parser {
                 self.advance();
                 let mut trait_decl = self.parse_trait()?;
                 trait_decl.doc_comment = doc_comment;
+                trait_decl.decorators = decorators;
                 Ok(Item::Trait {
                     decl: trait_decl,
                     location: self.current_location(),
@@ -545,8 +830,12 @@ impl Parser {
                     location: self.current_location(),
                 })
             }
-            Token::Bound => {
-                self.advance(); // consume 'bound'
+            Token::Ident(name)
+                if name == "bound"
+                    && matches!(self.peek(1), Some(Token::Ident(_)))
+                    && self.peek(2) == Some(&Token::Assign) =>
+            {
+                self.advance(); // consume soft-keyword `bound`
                 self.parse_bound_alias()
             }
             Token::Mod => {
@@ -568,6 +857,7 @@ impl Parser {
                 } else {
                     return Err("Expected type alias name".to_string());
                 };
+                let type_params = self.parse_type_params()?;
                 self.expect(Token::Assign)?;
                 let target = self.parse_type()?;
                 // Semicolon optional (ASI)
@@ -576,6 +866,7 @@ impl Parser {
                 }
                 Ok(Item::TypeAlias {
                     name,
+                    type_params,
                     target,
                     is_pub,
                     location: self.current_location(),
@@ -590,9 +881,9 @@ impl Parser {
                 })
             }
             _ => Err(format!(
-                "Unexpected token: {:?} (at token position {})",
+                "Unexpected token: {:?} (at {}); expected an item: one of `fn`, `struct`, `enum`, `trait`, `impl`, `use`, `mod`, `const`, `static`, `type`, `extern`, `pub`, `async`, a decorator such as `@derive(..)`, or a doc comment",
                 self.current_token(),
-                self.position
+                self.pos_desc()
             )),
         }
     }
@@ -655,12 +946,4 @@ impl Parser {
 
     // Helper: Extract a name from a pattern for backward compatibility
 
-    // Public wrapper methods for component compiler
-    pub fn parse_expression_public(&mut self) -> Result<&'static Expression<'static>, String> {
-        self.parse_expression()
-    }
-
-    pub fn parse_function_public(&mut self) -> Result<FunctionDecl<'static>, String> {
-        self.parse_function()
-    }
 }

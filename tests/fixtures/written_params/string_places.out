@@ -1,0 +1,19 @@
+in a! 1
+local a! 2
+in a!! 1
+after a!!
+in f! 1
+field f!
+in q! 1
+field elem p q!
+in x! 1
+elem x! y
+in l! 1
+in y! 1
+in l!! 1
+in y!! 1
+in l!!! 1
+in y!!! 1
+loop l!!! x! y!!!
+in w! 1
+copy w w!

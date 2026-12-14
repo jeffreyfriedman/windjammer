@@ -2,7 +2,21 @@ use anyhow::Result;
 use colored::Colorize;
 use std::path::{Path, PathBuf};
 
-pub fn execute(all: bool) -> Result<()> {
+pub fn execute(all: bool, sidecars: bool, tmp: bool, generated: bool, older_than_hours: u64, yes: bool, wait: bool) -> Result<()> {
+    if generated {
+        return super::clean_generated::run(&std::env::current_dir()?, yes);
+    }
+    if tmp {
+        return super::tmp_janitor::run(older_than_hours, yes);
+    }
+    if sidecars {
+        remove_sidecars(&std::env::current_dir()?);
+        return Ok(());
+    }
+    if all {
+        // `--all` deletes the shared target trees: never under a running build
+        crate::cargo_cache::require_trees_free(wait).map_err(|e| anyhow::anyhow!(e))?;
+    }
     println!("{}", "Cleaning Windjammer build artifacts...".cyan().bold());
     println!();
 
@@ -10,8 +24,16 @@ pub fn execute(all: bool) -> Result<()> {
 
     total_freed += clean_temp_artifacts()?;
 
+    // Always soft-prune the shared cache when disk is low.
+    let prune_report = crate::cargo_cache::reclaim();
+    total_freed += prune_report.freed_bytes;
+    for p in &prune_report.removed_paths {
+        println!("  {} pruned {}", "cleaned".green(), p.display());
+    }
+
     if all {
         total_freed += clean_local_target()?;
+        total_freed += clean_shared_cache_prompt()?;
     }
 
     println!();
@@ -28,12 +50,32 @@ pub fn execute(all: bool) -> Result<()> {
     Ok(())
 }
 
+/// `wj clean --sidecars`: delete legacy `*.wj.meta` files next to sources under `root`.
+fn remove_sidecars(root: &Path) {
+    let removed = crate::metadata::legacy_sidecars::remove(root);
+    for p in &removed {
+        println!("  {} {}", "removed".green(), p.display());
+    }
+    println!("  {} {} legacy sidecar(s) removed", "done".green().bold(), removed.len());
+}
+
+/// Temp dirs younger than this are left alone (another process may be using them).
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
+fn is_stale(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > STALE_AFTER)
+}
+
 fn clean_temp_artifacts() -> Result<u64> {
     let mut freed = 0u64;
     let temp = std::env::temp_dir();
 
     let windjammer_test = temp.join("windjammer-test");
-    if windjammer_test.exists() {
+    if windjammer_test.exists() && is_stale(&windjammer_test) {
         let size = dir_size(&windjammer_test);
         std::fs::remove_dir_all(&windjammer_test)?;
         println!(
@@ -50,7 +92,8 @@ fn clean_temp_artifacts() -> Result<u64> {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
-            if stale_prefixes.iter().any(|p| name_str.starts_with(p)) && entry.path().is_dir() {
+            // Only stale dirs: a recently touched one may belong to a build or test that is running now.
+            if stale_prefixes.iter().any(|p| name_str.starts_with(p)) && entry.path().is_dir() && is_stale(&entry.path()) {
                 let size = dir_size(&entry.path());
                 if let Err(e) = std::fs::remove_dir_all(entry.path()) {
                     eprintln!(
@@ -110,6 +153,27 @@ fn clean_local_target() -> Result<u64> {
         }
     }
 
+    Ok(freed)
+}
+
+fn clean_shared_cache_prompt() -> Result<u64> {
+    // Non-interactive deep clean of shared+verify trees (user passed --all).
+    let shared = crate::cargo_cache::shared_target_dir();
+    let verify = crate::cargo_cache::verify_target_dir();
+    let mut freed = 0u64;
+    for dir in [shared, verify] {
+        if dir.exists() {
+            let size = dir_size(&dir);
+            println!(
+                "  {} removing shared cache {} ({})",
+                "cleaning".yellow(),
+                dir.display(),
+                format_size(size)
+            );
+            std::fs::remove_dir_all(&dir)?;
+            freed += size;
+        }
+    }
     Ok(freed)
 }
 

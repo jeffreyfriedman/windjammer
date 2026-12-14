@@ -38,29 +38,33 @@ fn collection_generic_subst(receiver_ty: &Type) -> Option<Vec<(String, Type)>> {
         ]),
         Type::Parameterized(name, args) => {
             let base = name.split('<').next().unwrap_or(name.as_str());
-            match base {
-                "Vec" | "VecDeque" | "LinkedList" | "HashSet" | "BTreeSet" | "Set" => {
-                    let elem = args.first()?.clone();
-                    Some(vec![("T".into(), elem.clone()), ("E".into(), elem)])
-                }
-                "HashMap" | "BTreeMap" | "IndexMap" | "Map" | "OrderedMap" | "SlotMap"
-                | "ConcurrentMap" => {
-                    let key = args.first()?.clone();
-                    let val = args.get(1).cloned().unwrap_or_else(|| Type::Custom("V".into()));
-                    Some(vec![
-                        ("K".into(), key),
-                        ("V".into(), val),
-                        ("T".into(), args.first()?.clone()),
-                    ])
-                }
-                _ => None,
+            if crate::type_classification::is_medium_collection(base)
+                || crate::type_classification::is_set_type_name(base)
+            {
+                let elem = args.first()?.clone();
+                Some(vec![("T".into(), elem.clone()), ("E".into(), elem)])
+            } else if crate::type_classification::is_map_type_name(base) {
+                let key = args.first()?.clone();
+                let val = args
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Custom("V".into()));
+                Some(vec![
+                    ("K".into(), key),
+                    ("V".into(), val),
+                    ("T".into(), args.first()?.clone()),
+                ])
+            } else {
+                None
             }
         }
+        // `Option<T>` / `Result<T, E>` declare the generics their methods use (`unwrap_or(default: T)`).
+        Type::Option(inner) => Some(vec![("T".into(), inner.as_ref().clone())]),
+        Type::Result(ok, err) => Some(vec![("T".into(), ok.as_ref().clone()), ("E".into(), err.as_ref().clone())]),
         Type::Custom(name) => {
             // `Vec<String>` may appear as a single Custom name from type_to_name.
-            parse_angled_type_args(name).and_then(|(base, args)| {
-                collection_generic_subst(&Type::Parameterized(base, args))
-            })
+            parse_angled_type_args(name)
+                .and_then(|(base, args)| collection_generic_subst(&Type::Parameterized(base, args)))
         }
         _ => None,
     }
@@ -163,11 +167,11 @@ fn substitute_type(ty: &Type, subst: &[(String, Type)]) -> Type {
     }
 }
 
-/// Infer a concrete receiver `Type` for specialization when only a type name is known.
-pub fn receiver_type_from_name_and_hint(
+/// A concrete receiver `Type` for specialization: the inferred type, or the type the name spells (`Vec<int>`). A bare
+/// name is not completed from other context (the enclosing function's return type says nothing about a receiver).
+pub fn receiver_type_from_name(
     receiver_type_name: Option<&str>,
     inferred: Option<&Type>,
-    return_type_hint: Option<&Type>,
 ) -> Option<Type> {
     if let Some(ty) = inferred {
         if collection_generic_subst(ty).is_some() {
@@ -177,28 +181,6 @@ pub fn receiver_type_from_name_and_hint(
     if let Some(name) = receiver_type_name {
         if let Some((base, args)) = parse_angled_type_args(name) {
             return Some(Type::Parameterized(base, args));
-        }
-        // Unparameterized `Vec` / `HashMap`: recover args from function return type.
-        if let Some(ret) = return_type_hint {
-            if let Some(subst_src) = match (name, peel_ref(ret)) {
-                ("Vec", Type::Vec(_)) => Some(ret.clone()),
-                ("Vec", Type::Parameterized(n, _)) if n == "Vec" => Some(ret.clone()),
-                (map, Type::Parameterized(n, _))
-                    if map == n
-                        || (matches!(
-                            map,
-                            "HashMap" | "Map" | "BTreeMap" | "IndexMap" | "OrderedMap"
-                        ) && matches!(
-                            n.as_str(),
-                            "HashMap" | "Map" | "BTreeMap" | "IndexMap" | "OrderedMap"
-                        )) =>
-                {
-                    Some(ret.clone())
-                }
-                _ => None,
-            } {
-                return Some(subst_src);
-            }
         }
         // Bare name only — insufficient for substitution.
         return Some(Type::Custom(name.to_string()));
@@ -228,10 +210,7 @@ mod tests {
     #[test]
     fn specialize_vec_string_push_makes_owned_string_formal() {
         let mut sig = vec_push_sig();
-        specialize_signature_for_receiver(
-            &mut sig,
-            &Type::Vec(Box::new(Type::String)),
-        );
+        specialize_signature_for_receiver(&mut sig, &Type::Vec(Box::new(Type::String)));
         let idx = sig.arg_param_index(0);
         assert!(
             matches!(sig.param_types.get(idx), Some(Type::String)),
@@ -244,7 +223,6 @@ mod tests {
                 0,
                 Some("push"),
                 Some("Vec"),
-                None,
                 None,
             ),
             "specialized push must coerce string literals to owned String"
@@ -264,10 +242,7 @@ mod tests {
         .to_function_signature();
         specialize_signature_for_receiver(
             &mut sig,
-            &Type::Parameterized(
-                "HashMap".into(),
-                vec![Type::String, Type::Int],
-            ),
+            &Type::Parameterized("HashMap".into(), vec![Type::String, Type::Int]),
         );
         let key_idx = sig.arg_param_index(0);
         let val_idx = sig.arg_param_index(1);
@@ -278,7 +253,6 @@ mod tests {
             0,
             Some("insert"),
             Some("HashMap"),
-            None,
             None,
         ));
     }
@@ -295,19 +269,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn receiver_hint_from_return_type_vec_string() {
-        let hint = receiver_type_from_name_and_hint(
-            Some("Vec"),
-            None,
-            Some(&Type::Vec(Box::new(Type::String))),
-        );
-        assert!(matches!(hint, Some(Type::Vec(_))));
-        let mut sig = vec_push_sig();
-        specialize_signature_for_receiver(&mut sig, &hint.unwrap());
-        assert!(matches!(
-            sig.param_types.get(sig.arg_param_index(0)),
-            Some(Type::String)
-        ));
-    }
 }

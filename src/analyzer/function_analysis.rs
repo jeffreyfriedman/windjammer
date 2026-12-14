@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use crate::auto_clone::AutoCloneAnalysis;
 use crate::parser::*;
 
-use super::{
-    AnalyzedFunction, Analyzer, FunctionSignature, ImplSelfFieldContext, OwnershipMode,
+use super::{written_params::writes_through,
+    AnalyzedFunction, Analyzer, FunctionSignature, OwnershipMode,
     SignatureRegistry,
 };
 
@@ -59,17 +59,7 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> Result<AnalyzedFunction<'ast>, String> {
         // Same-type impl merge: trait impl methods can call inherent helpers on the same type.
-        self.current_impl_functions = Some(Self::merged_impl_methods_for_type(
-            program,
-            &impl_block.type_name,
-        ));
-        let impl_base = impl_block
-            .type_name
-            .split('<')
-            .next()
-            .unwrap_or(impl_block.type_name.as_str())
-            .to_string();
-        self.self_impl_context = Some(ImplSelfFieldContext::new(impl_base, program));
+        self.enter_impl_body(impl_block, program);
         let mut analyzed = self.analyze_function(func, registry)?;
 
         // Inherent impls: `for x in self.field` + `x.foo()` where `foo` is `&mut self` on a trait object
@@ -94,8 +84,7 @@ impl<'ast> Analyzer<'ast> {
         }
 
         // Clear impl block after analysis
-        self.self_impl_context = None;
-        self.current_impl_functions = None;
+        self.leave_impl_body();
 
         Ok(analyzed)
     }
@@ -134,14 +123,13 @@ impl<'ast> Analyzer<'ast> {
         let modifies_fields =
             self.function_modifies_self_fields_with_registry(func, Some(registry));
         let returns_self = self.function_returns_self(func);
-        let body_moves_fields = self.function_body_moves_non_copy_self_fields(func);
+        let body_moves_fields = self.function_body_moves_non_copy_self_fields(func, Some(registry));
         let snapshot_factory = self.function_returns_new_instance_from_self_fields(func);
 
         let consumes_self = if has_multi_recursive {
             false
         } else {
-            body_moves_fields
-                || self.function_moves_self_into_return(func)
+            body_moves_fields || self.function_moves_self_into_return(func)
                 || (!snapshot_factory
                     && (returns_self
                         || self.function_body_consumes_bare_self(func)
@@ -175,25 +163,21 @@ impl<'ast> Analyzer<'ast> {
         )
     }
 
-    fn resolve_impl_self_receiver_ownership(
+    pub(super) fn resolve_impl_self_receiver_ownership(
         &self,
         func: &FunctionDecl<'ast>,
         modifies_fields: bool,
-        returns_self: bool,
-        body_moves_fields: bool,
+        _returns_self: bool,
+        _body_moves_fields: bool,
         consumes_self: bool,
         calls_mutating: bool,
         calls_owned_on_self: bool,
     ) -> OwnershipMode {
-        // In-place mutation without returning/consuming self → &mut self, not owned self.
-        // Dogfooding: RenderPort::render_frame mutates fields but must not take owned self.
-        // Skip when the method calls another method with owned `self` (e.g. evaluate → evaluate_node).
-        if (modifies_fields || calls_mutating)
-            && !returns_self
-            && !body_moves_fields
-            && !self.function_moves_self_into_return(func)
-            && !calls_owned_on_self
-        {
+        // In-place mutation → &mut self, not owned self — including `returns self` builders
+        // (`append_edge`: mutates `self.buffer` then returns `self`).
+        // Skip when the method calls another method with owned `self` (evaluate → evaluate_node).
+        // A non-Copy field read out of a mutated `self` is cloned at the read (C5: the receiver stays `&mut`).
+        if (modifies_fields || calls_mutating) && !calls_owned_on_self {
             return OwnershipMode::MutBorrowed;
         }
 
@@ -201,11 +185,39 @@ impl<'ast> Analyzer<'ast> {
             OwnershipMode::Owned
         } else if modifies_fields || calls_mutating {
             OwnershipMode::MutBorrowed
-        } else if self.is_used_in_binary_op("self", &func.body) {
+        } else if self.is_used_in_binary_op("self", &func.body) || self.copy_value_method_returning_own_type(func) {
             OwnershipMode::Owned
         } else {
             OwnershipMode::Borrowed
         }
+    }
+
+    /// Parameters returned, returned through a field, or written through a field, each judged on the part of the
+    /// body where the name still denotes the parameter.
+    fn param_return_and_field_facts(&self, func: &FunctionDecl<'ast>) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
+        let (mut returned, mut extract, mut field_mutated) = (HashSet::new(), HashSet::new(), HashSet::new());
+        for param in &func.parameters {
+            let live_body = Self::param_live_body(&param.name, &func.body);
+            let body = &*live_body;
+            if self.is_returned(&param.name, body) {
+                returned.insert(param.name.clone());
+            }
+            if self.is_field_extract_returned(&param.name, body) {
+                extract.insert(param.name.clone());
+            }
+            if self.is_field_mutated(&param.name, body) {
+                field_mutated.insert(param.name.clone());
+            }
+        }
+        (returned, extract, field_mutated)
+    }
+
+    /// A Copy type's method that produces a new value of the same type (`fn double(self) -> Point`) takes
+    /// `self` by value: free for Copy, and the receiver mode its callers read.
+    fn copy_value_method_returning_own_type(&self, func: &FunctionDecl<'ast>) -> bool {
+        let Some(parent) = func.parent_type.as_deref() else { return false };
+        let own = matches!(&func.return_type, Some(Type::Custom(n)) if n == "Self" || n == parent);
+        own && self.is_copy_type(&Type::Custom(parent.to_string()))
     }
 
     pub(crate) fn analyze_function(
@@ -214,15 +226,10 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> Result<AnalyzedFunction<'ast>, String> {
         let mut inferred_ownership = HashMap::new();
+        self.enter_type_bounds(func);
 
-        // Check if this is a game decorator function
-        let is_game_decorator = func.decorators.iter().any(|d| {
-            matches!(
-                d.name.as_str(),
-                "init" | "update" | "render" | "render3d" | "input" | "cleanup"
-            )
-        });
-        let is_render3d = func.decorators.iter().any(|d| d.name == "render3d");
+        let is_game_decorator = func.decorators.iter().any(|d| d.kind().is_some_and(DecoratorKind::is_game_lifecycle));
+        let is_render3d = func.decorators.iter().any(|d| d.is(DecoratorKind::Render3d));
 
         // THE WINDJAMMER WAY: Auto-Self Inference
         // If a method uses `self` in its body but doesn't declare it as a parameter,
@@ -235,11 +242,11 @@ impl<'ast> Analyzer<'ast> {
             let modifies_fields =
                 self.function_modifies_self_fields_with_registry(func, Some(registry));
             let returns_self = self.function_returns_self(func);
-            let body_moves_fields = self.function_body_moves_non_copy_self_fields(func);
+            let body_moves_fields =
+                self.function_body_moves_non_copy_self_fields(func, Some(registry));
             let snapshot_factory = self.function_returns_new_instance_from_self_fields(func);
 
-            let consumes_self = body_moves_fields
-                || self.function_moves_self_into_return(func)
+            let consumes_self = body_moves_fields || self.function_moves_self_into_return(func)
                 || (!snapshot_factory
                     && (returns_self
                         || self.function_body_consumes_bare_self(func)
@@ -255,7 +262,7 @@ impl<'ast> Analyzer<'ast> {
             );
             let calls_owned_on_self = self.function_calls_consuming_method_on_self(func, registry)
                 || self.function_calls_explicit_owned_self_method(func, registry);
-            let self_ownership = self.resolve_impl_self_receiver_ownership(
+            let self_ownership = self.resolve_implicit_self_receiver_ownership(
                 func,
                 modifies_fields,
                 returns_self,
@@ -271,6 +278,8 @@ impl<'ast> Analyzer<'ast> {
 
         // Analyze each parameter to infer ownership mode
         for (i, param) in func.parameters.iter().enumerate() {
+            let live_body = Self::param_live_body(&param.name, &func.body);
+            let body = &*live_body;
             let mode = match param.ownership {
                 OwnershipHint::Owned => {
                     // Windjammer writes `self` without & — in impl methods, infer receiver
@@ -279,44 +288,47 @@ impl<'ast> Analyzer<'ast> {
                         self.infer_impl_self_receiver_ownership(func, registry)
                     } else if func.parent_type.is_some()
                         && !self.is_copy_type(&param.type_)
-                        && self.is_field_access_only_param_usage(&param.name, &func.body)
-                        && !self.is_only_hashmap_lookup_key_param(
-                            &param.name,
-                            &func.body,
-                            func,
-                        )
+                        && self.is_field_access_only_param_usage(&param.name, body)
+                        && !self.is_only_hashmap_lookup_key_param(&param.name, body, func)
                     {
                         // Read-only field chains (e.g. key.bytes.len()) → &Key at API and registry.
                         self.infer_parameter_ownership(
                             &param.name,
                             &param.type_,
-                            &func.body,
+                            body,
                             &func.return_type,
                             registry,
                             &func.name,
                             func,
                         )?
                     } else if func.parent_type.is_none()
-                        && self.is_field_access_only_param_usage(&param.name, &func.body)
-                        && !self.is_only_hashmap_lookup_key_param(
-                            &param.name,
-                            &func.body,
-                            func,
-                        )
+                        && self.is_field_access_only_param_usage(&param.name, body)
+                        && !self.is_only_hashmap_lookup_key_param(&param.name, body, func)
                     {
                         // Free helpers (e.g. replay_to_lsn, keys_equal) with readonly field
                         // access emit borrowed formals; IR/analyzer stay aligned.
                         self.infer_parameter_ownership(
                             &param.name,
                             &param.type_,
-                            &func.body,
+                            body,
                             &func.return_type,
                             registry,
                             &func.name,
                             func,
                         )?
                     } else {
-                        OwnershipMode::Owned
+                        // Body-driven inference for all other params (readonly Vec via `.len()` /
+                        // `[i]`, passthrough wrappers, consuming moves). Forcing Owned here
+                        // skipped inference and broke read-only `data: Vec<f32>` → `&Vec<f32>`.
+                        self.infer_parameter_ownership(
+                            &param.name,
+                            &param.type_,
+                            body,
+                            &func.return_type,
+                            registry,
+                            &func.name,
+                            func,
+                        )?
                     }
                 }
                 OwnershipHint::Mut => {
@@ -353,13 +365,10 @@ impl<'ast> Analyzer<'ast> {
                             let modifies_fields = self
                                 .function_modifies_self_fields_with_registry(func, Some(registry));
                             let returns_self = self.function_returns_self(func);
-                            let body_moves_fields =
-                                self.function_body_moves_non_copy_self_fields(func);
                             let snapshot_factory =
                                 self.function_returns_new_instance_from_self_fields(func);
 
-                            let consumes_self = body_moves_fields
-                                || self.function_moves_self_into_return(func)
+                            let consumes_self = self.function_body_moves_non_copy_self_fields(func, Some(registry)) || self.function_moves_self_into_return(func)
                                 || (!snapshot_factory
                                     && (returns_self
                                         || self.function_body_consumes_bare_self(func)
@@ -378,7 +387,7 @@ impl<'ast> Analyzer<'ast> {
                                 OwnershipMode::Owned
                             } else if modifies_fields {
                                 OwnershipMode::MutBorrowed
-                            } else if self.is_used_in_binary_op("self", &func.body) {
+                            } else if self.is_used_in_binary_op("self", body) {
                                 OwnershipMode::Owned
                             } else {
                                 OwnershipMode::Borrowed
@@ -395,7 +404,7 @@ impl<'ast> Analyzer<'ast> {
                         } else if is_copy {
                             let mutated = self.is_mutated(
                                 &param.name,
-                                &func.body,
+                                body,
                                 registry,
                                 Some(&param.type_),
                             );
@@ -403,28 +412,28 @@ impl<'ast> Analyzer<'ast> {
                                 self.infer_passthrough_ownership(
                                     &param.name,
                                     &param.type_,
-                                    &func.body,
+                                    body,
                                     registry,
                                     &func.name,
                                     func,
                                 ),
                                 Some(OwnershipMode::MutBorrowed)
                             );
-                            if std::env::var("WJ_DEBUG_OWNERSHIP").is_ok() {
+                            if crate::debug_env::enabled("WJ_DEBUG_OWNERSHIP") {
                                 eprintln!(
                                     "  [OWNERSHIP-COPY] {} in {}: is_copy=true mutated={} passthrough_mut={} (type: {:?})",
                                     param.name, func.name, mutated, passthrough_mut, param.type_
                                 );
                             }
                             if (mutated || passthrough_mut)
-                                && !self.is_returned(&param.name, &func.body)
+                                && !self.is_returned(&param.name, body)
                             {
                                 OwnershipMode::MutBorrowed
                             } else {
                                 self.infer_parameter_ownership(
                                     &param.name,
                                     &param.type_,
-                                    &func.body,
+                                    body,
                                     &func.return_type,
                                     registry,
                                     &func.name,
@@ -436,7 +445,7 @@ impl<'ast> Analyzer<'ast> {
                             let inferred_mode = self.infer_parameter_ownership(
                                 &param.name,
                                 &param.type_,
-                                &func.body,
+                                body,
                                 &func.return_type,
                                 registry,
                                 &func.name,
@@ -444,7 +453,7 @@ impl<'ast> Analyzer<'ast> {
                             )?;
 
                             // DEBUG: Log ownership inference for non-Copy parameters
-                            if std::env::var("WJ_DEBUG_OWNERSHIP").is_ok() {
+                            if crate::debug_env::enabled("WJ_DEBUG_OWNERSHIP") {
                                 eprintln!(
                                     "  [OWNERSHIP] {} in {}: {:?} (type: {:?})",
                                     param.name, func.name, inferred_mode, param.type_
@@ -480,7 +489,6 @@ impl<'ast> Analyzer<'ast> {
             cow_optimizations,
             cache_locality,
             mut str_ref_optimizable_params,
-            mut inferred_param_types,
         ) = if self.convergence_only {
             // str_ref analysis is cheap and affects signatures (param_types change
             // from String to &str), so it MUST run during convergence.
@@ -488,35 +496,25 @@ impl<'ast> Analyzer<'ast> {
             let str_ref_optimizable_params =
                 self.analyze_str_ref_optimizable_params(func, registry);
             let mut str_ref_optimizable_params = str_ref_optimizable_params;
-            str_ref_optimizable_params
-                .retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
-            let inferred_param_types: Vec<Type> = func
-                .parameters
-                .iter()
-                .map(|param| {
-                    if str_ref_optimizable_params.contains(&param.name) {
-                        Type::Reference(Box::new(Type::Custom("str".to_string())))
-                    } else if param.decorators.iter().any(|d| d.name == "string_ref") {
-                        Type::Reference(Box::new(Type::String))
-                    } else {
-                        param.type_.clone()
-                    }
-                })
-                .collect();
-            let mut returned_parameters = HashSet::new();
-            let mut field_extract_parameters = HashSet::new();
-            let mut field_mutated_parameters = HashSet::new();
             for param in &func.parameters {
-                if self.is_returned(&param.name, &func.body) {
-                    returned_parameters.insert(param.name.clone());
-                }
-                if self.is_field_extract_returned(&param.name, &func.body) {
-                    field_extract_parameters.insert(param.name.clone());
-                }
-                if self.is_field_mutated(&param.name, &func.body) {
-                    field_mutated_parameters.insert(param.name.clone());
+                let live_body = Self::param_live_body(&param.name, &func.body);
+                let body = &*live_body;
+                if self.param_used_in_consuming_string_concat_expression(&param.name, body) {
+                    str_ref_optimizable_params.remove(&param.name);
+                    inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
                 }
             }
+            // `analyze_str_ref_optimizable_params` already dropped stored, returned,
+            // and concat formals. A prior Owned default must not erase that `&str`
+            // decision (`println!("{}", s)` was staying `String` + `.to_string()`).
+            for name in &str_ref_optimizable_params {
+                if inferred_ownership.get(name) == Some(&OwnershipMode::Owned) {
+                    inferred_ownership.insert(name.clone(), OwnershipMode::Borrowed);
+                }
+            }
+            str_ref_optimizable_params
+                .retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
+            let (returned_parameters, field_extract_parameters, field_mutated_parameters) = self.param_return_and_field_facts(func);
             (
                 Vec::new(),
                 Vec::new(),
@@ -525,7 +523,8 @@ impl<'ast> Analyzer<'ast> {
                 Vec::new(),
                 AutoCloneAnalysis::default(),
                 HashSet::new(),
-                HashSet::new(),
+                // Nothing else in this pass says a bound-typed formal is lent (it is `Owned` above).
+                self.written_parameters(func, registry, |p| Self::is_generic_type_param(&p.type_)),
                 returned_parameters,
                 field_extract_parameters,
                 field_mutated_parameters,
@@ -534,7 +533,6 @@ impl<'ast> Analyzer<'ast> {
                 Vec::new(),
                 super::CacheLocalityAnalysis::default(),
                 str_ref_optimizable_params,
-                inferred_param_types,
             )
         } else {
             let clone_optimizations = self.detect_unnecessary_clones(func);
@@ -542,29 +540,14 @@ impl<'ast> Analyzer<'ast> {
             let string_optimizations = self.detect_string_optimizations(func);
             let assignment_optimizations = self.detect_assignment_optimizations(func);
             let defer_drop_optimizations = self.detect_defer_drop_opportunities(func, registry);
-            let auto_clone_analysis = AutoCloneAnalysis::analyze_function_with_registry(func, Some(registry));
+            let auto_clone_analysis =
+                AutoCloneAnalysis::analyze_function_with_registry(func, Some(registry));
 
             self.track_mutations(&func.body, registry);
             let mutated_variables = self.mutated_variables.clone();
 
-            let mut mutated_parameters = HashSet::new();
-            let mut returned_parameters = HashSet::new();
-            let mut field_extract_parameters = HashSet::new();
-            let mut field_mutated_parameters = HashSet::new();
-            for param in &func.parameters {
-                if self.is_mutated(&param.name, &func.body, registry, Some(&param.type_)) {
-                    mutated_parameters.insert(param.name.clone());
-                }
-                if self.is_returned(&param.name, &func.body) {
-                    returned_parameters.insert(param.name.clone());
-                }
-                if self.is_field_extract_returned(&param.name, &func.body) {
-                    field_extract_parameters.insert(param.name.clone());
-                }
-                if self.is_field_mutated(&param.name, &func.body) {
-                    field_mutated_parameters.insert(param.name.clone());
-                }
-            }
+            let mutated_parameters = self.written_parameters(func, registry, |_| true);
+            let (returned_parameters, field_extract_parameters, field_mutated_parameters) = self.param_return_and_field_facts(func);
 
             let const_static_optimizations = Vec::new();
             let smallvec_optimizations = Vec::new();
@@ -573,22 +556,24 @@ impl<'ast> Analyzer<'ast> {
             let str_ref_optimizable_params =
                 self.analyze_str_ref_optimizable_params(func, registry);
             let mut str_ref_optimizable_params = str_ref_optimizable_params;
+            for param in &func.parameters {
+                let live_body = Self::param_live_body(&param.name, &func.body);
+                let body = &*live_body;
+                if self.param_used_in_consuming_string_concat_expression(&param.name, body) {
+                    str_ref_optimizable_params.remove(&param.name);
+                    inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
+                }
+            }
+            // `analyze_str_ref_optimizable_params` already dropped stored, returned,
+            // and concat formals. A prior Owned default must not erase that `&str`
+            // decision (`println!("{}", s)` was staying `String` + `.to_string()`).
+            for name in &str_ref_optimizable_params {
+                if inferred_ownership.get(name) == Some(&OwnershipMode::Owned) {
+                    inferred_ownership.insert(name.clone(), OwnershipMode::Borrowed);
+                }
+            }
             str_ref_optimizable_params
                 .retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
-
-            let inferred_param_types: Vec<Type> = func
-                .parameters
-                .iter()
-                .map(|param| {
-                    if str_ref_optimizable_params.contains(&param.name) {
-                        Type::Reference(Box::new(Type::Custom("str".to_string())))
-                    } else if param.decorators.iter().any(|d| d.name == "string_ref") {
-                        Type::Reference(Box::new(Type::String))
-                    } else {
-                        param.type_.clone()
-                    }
-                })
-                .collect();
 
             (
                 clone_optimizations,
@@ -607,7 +592,6 @@ impl<'ast> Analyzer<'ast> {
                 cow_optimizations,
                 cache_locality,
                 str_ref_optimizable_params,
-                inferred_param_types,
             )
         };
 
@@ -624,13 +608,15 @@ impl<'ast> Analyzer<'ast> {
         // owned `String` at the API boundary with borrow at `.get()` call sites.
         if func.parent_type.is_none() {
             for param in &func.parameters {
+                let live_body = Self::param_live_body(&param.name, &func.body);
+                let body = &*live_body;
                 if Self::trait_param_is_owned_string(&param.type_) {
-                    if param.decorators.iter().any(|d| d.name == "str_ref") {
+                    if param.pins_str_ref() {
                         inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
                         str_ref_optimizable_params.insert(param.name.clone());
                         continue;
                     }
-                    if param.decorators.iter().any(|d| d.name == "string_ref") {
+                    if param.pins_string_ref() {
                         inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
                         str_ref_optimizable_params.remove(&param.name);
                         continue;
@@ -646,10 +632,42 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
                 if Self::trait_param_is_owned_string(&param.type_)
-                    && !str_ref_optimizable_params.contains(&param.name)
+                    && (!str_ref_optimizable_params.contains(&param.name)
+                        || (func.is_pub
+                            && self.param_used_in_consuming_string_concat_expression(
+                                &param.name,
+                                body,
+                            )))
                 {
-                    if self.param_needs_string_ref(&param.name, &func.body, registry) {
-                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
+                    if self.string_param_consumed_owned(&param.name, body, registry) {
+                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
+                        str_ref_optimizable_params.remove(&param.name);
+                        continue;
+                    }
+                    if self.param_needs_string_ref(&param.name, body, registry) {
+                        if func.is_pub
+                            && self.param_used_in_consuming_string_concat_expression(
+                                &param.name,
+                                body,
+                            )
+                        {
+                            inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
+                        } else {
+                            inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
+                        }
+                        str_ref_optimizable_params.remove(&param.name);
+                        continue;
+                    }
+                    // Free-function AsRef runtime forwards (`strings::substring(line)`): keep
+                    // owned WJ `string` so callers pass by value (CSV while-index gate).
+                    if func.parent_type.is_none()
+                        && self.param_only_forwarded_to_asref_str_runtime_modules(
+                            &param.name,
+                            body,
+                            func,
+                        )
+                    {
+                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
                         str_ref_optimizable_params.remove(&param.name);
                         continue;
                     }
@@ -662,7 +680,7 @@ impl<'ast> Analyzer<'ast> {
                     if let Some(passthrough_mode) = self.infer_passthrough_ownership(
                         &param.name,
                         &param.type_,
-                        &func.body,
+                        body,
                         registry,
                         &func.name,
                         func,
@@ -695,45 +713,70 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
+        str_ref_optimizable_params.retain(|name| inferred_ownership.get(name) != Some(&OwnershipMode::Owned));
+
         // Signature-registry passthrough: readonly/mut-borrow callees win over stale Owned stubs.
         for param in &func.parameters {
+            let live_body = Self::param_live_body(&param.name, &func.body);
+            let body = &*live_body;
             if param.name == "self" {
                 continue;
             }
             if Self::trait_param_is_owned_string(&param.type_) {
-                if self.param_needs_string_ref(&param.name, &func.body, registry) {
-                    inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
+                if self.string_param_consumed_owned(&param.name, body, registry) {
+                    inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
                     str_ref_optimizable_params.remove(&param.name);
                     continue;
                 }
-                if self.is_stored(&param.name, &func.body, registry)
-                    || self.is_returned(&param.name, &func.body)
-                    || self.param_is_consumed_into_return(&param.name, &func.body)
-                {
+                if self.param_needs_string_ref(&param.name, body, registry) {
+                    if func.is_pub
+                        && func.parent_type.is_none()
+                        && self.param_used_bare_in_string_concat_expression(&param.name, body)
+                    {
+                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
+                    } else if inferred_ownership.get(&param.name) != Some(&OwnershipMode::Owned) {
+                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
+                    }
+                    str_ref_optimizable_params.remove(&param.name);
                     continue;
                 }
                 if matches!(
                     self.infer_passthrough_ownership(
                         &param.name,
                         &param.type_,
-                        &func.body,
+                        body,
                         registry,
                         &func.name,
                         func,
                     ),
                     Some(OwnershipMode::Borrowed)
                 ) {
-                    inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
-                    str_ref_optimizable_params.insert(param.name.clone());
+                    // Do not demote free-function AsRef-only forwards to `&str` — callers
+                    // must pass owned `String` (parse_vertex_line(line) after index clone).
+                    if func.parent_type.is_none()
+                        && self.param_only_forwarded_to_asref_str_runtime_modules(
+                            &param.name,
+                            body,
+                            func,
+                        )
+                    {
+                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Owned);
+                        str_ref_optimizable_params.remove(&param.name);
+                    } else {
+                        inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
+                        str_ref_optimizable_params.insert(param.name.clone());
+                    }
                 }
                 continue;
             }
             if !self.is_copy_type(&param.type_)
+                && !returned_parameters.contains(&param.name)
+                && !self.is_stored_requiring_owned(&param.name, &param.type_, body, registry)
                 && matches!(
                     self.infer_passthrough_ownership(
                         &param.name,
                         &param.type_,
-                        &func.body,
+                        body,
                         registry,
                         &func.name,
                         func,
@@ -741,11 +784,14 @@ impl<'ast> Analyzer<'ast> {
                     Some(OwnershipMode::MutBorrowed)
                 )
             {
+                // Mutating method calls (`items.sort`) must not demote mutated+returned
+                // formals that reconcile already marked Owned.
                 inferred_ownership.insert(param.name.clone(), OwnershipMode::MutBorrowed);
             }
         }
 
-        inferred_param_types = func
+        self.settle_written_params(func, registry, &mut inferred_ownership, &returned_parameters);
+        let inferred_param_types: Vec<Type> = func
             .parameters
             .iter()
             .map(|param| {
@@ -754,8 +800,8 @@ impl<'ast> Analyzer<'ast> {
                 if str_ref_optimizable_params.contains(&param.name) {
                     Type::Reference(Box::new(Type::Custom("str".to_string())))
                 } else if is_string
-                    && (param.decorators.iter().any(|d| d.name == "string_ref")
-                        || self.param_needs_string_ref(&param.name, &func.body, registry))
+                    && (param.pins_string_ref()
+                        || self.param_needs_string_ref(&param.name, &Self::param_live_body(&param.name, &func.body), registry))
                 {
                     Type::Reference(Box::new(Type::String))
                 } else {
@@ -773,6 +819,7 @@ impl<'ast> Analyzer<'ast> {
             returned_parameters,
             field_extract_parameters,
             field_mutated_parameters,
+            field_moved_parameters: self.field_moved_parameters(func),
             auto_clone_analysis,
             clone_optimizations,
             struct_mapping_optimizations,
@@ -784,6 +831,7 @@ impl<'ast> Analyzer<'ast> {
             cow_optimizations,
             cache_locality,
             str_ref_optimizable_params,
+            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), imported_paths: self.imported_paths.clone(), param_traits: self.param_traits(func),
         })
     }
 
@@ -798,20 +846,9 @@ impl<'ast> Analyzer<'ast> {
         registry: &SignatureRegistry,
     ) -> Result<AnalyzedFunction<'ast>, String> {
         // Trait impl bodies may call `self.inherent_helper()` from `impl Type` — merge those decls.
-        self.current_impl_functions = Some(Self::merged_impl_methods_for_type(
-            program,
-            &impl_block.type_name,
-        ));
-        let impl_base = impl_block
-            .type_name
-            .split('<')
-            .next()
-            .unwrap_or(impl_block.type_name.as_str())
-            .to_string();
-        self.self_impl_context = Some(ImplSelfFieldContext::new(impl_base, program));
+        self.enter_impl_body(impl_block, program);
         let analyzed_base = self.analyze_function(func, registry);
-        self.self_impl_context = None;
-        self.current_impl_functions = None;
+        self.leave_impl_body();
         let mut analyzed = analyzed_base?;
 
         // Look up the trait definition
@@ -890,7 +927,11 @@ impl<'ast> Analyzer<'ast> {
                             // E0053: `fn foo(self, key: string)` in the trait item is owned `String`
                             // in Rust — merged borrow hints from read-only impl bodies must not
                             // downgrade to `&str` when the trait declaration uses plain `string`.
-                            if Self::trait_param_is_owned_string(&trait_param.type_) {
+                            // A Copy formal of a trait method is emitted by value (trait item and impl alike), so
+                            // a borrow there would make call sites pass `&x` to a by-value formal.
+                            if Self::trait_param_is_owned_string(&trait_param.type_)
+                                || (mode == OwnershipMode::Borrowed && self.is_copy_type(&trait_param.type_))
+                            {
                                 OwnershipMode::Owned
                             } else {
                                 mode
@@ -933,6 +974,28 @@ impl<'ast> Analyzer<'ast> {
                     &method_name,
                     receiver,
                 );
+            }
+        } else if let Some(contract) =
+            Self::declared_trait_method_contract(registry, trait_name, trait_key, &func.name)
+        {
+            // The trait is declared in another file of this crate or in a dependency, so this
+            // file's analyzer has no `TraitDecl` for it. Its declared signature is still in the
+            // registry (declaration stub or dependency metadata). Non-self formals follow that
+            // contract by position, exactly as above: callers that resolve `Type::method` must
+            // pass what the trait-shaped formal takes (owned `Graph`, not `&Graph`).
+            if contract.param_ownership.len() == func.parameters.len() {
+                // The receiver is position 0 of both lists; its mode is settled by the trait receiver join.
+                let skip_receiver = usize::from(contract.has_self_receiver);
+                for (impl_param, mode) in
+                    func.parameters.iter().zip(contract.param_ownership.iter()).skip(skip_receiver)
+                {
+                    let mode = if *mode == OwnershipMode::Borrowed && self.is_copy_type(&impl_param.type_) {
+                        OwnershipMode::Owned
+                    } else {
+                        *mode
+                    };
+                    analyzed.inferred_ownership.insert(impl_param.name.clone(), mode);
+                }
             }
         }
 
@@ -1000,6 +1063,11 @@ impl<'ast> Analyzer<'ast> {
                 continue;
             }
             if mutated_parameters.contains(&param.name) {
+                // Infer already chose Owned (move `self.scene` into a ctor
+                // then write a remaining field). Do not demote back to MutBorrowed.
+                if inferred_ownership.get(&param.name) == Some(&OwnershipMode::Owned) {
+                    continue;
+                }
                 // Explicit `mut x: T` without field writes stays Owned (`mut x: T`):
                 // Owned already satisfies `&mut self` method receivers.
                 // Field mutation (or non-explicit mut) → MutBorrowed (`&mut T`).
@@ -1015,6 +1083,25 @@ impl<'ast> Analyzer<'ast> {
                 );
             }
         }
+    }
+
+    /// The declared signature of `Trait::method` when the trait is declared outside this file: a
+    /// key the registry recorded from a trait definition (declaration stub of a sibling module,
+    /// or dependency metadata). `None` for anything that is not a trait-definition key.
+    fn declared_trait_method_contract<'r>(
+        registry: &'r SignatureRegistry,
+        trait_name: &str,
+        trait_key: &str,
+        method: &str,
+    ) -> Option<&'r FunctionSignature> {
+        [trait_name, trait_key].iter().find_map(|t| {
+            let key = format!("{t}::{method}");
+            if registry.is_trait_method_key(&key) {
+                registry.signature_declared_at(&key)
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn build_signature(
@@ -1134,8 +1221,8 @@ impl<'ast> Analyzer<'ast> {
                 continue;
             }
             if func.mutated_parameters.contains(&param.name) {
-                let owned_explicit_mut = param.is_mutable
-                    && !func.field_mutated_parameters.contains(&param.name);
+                let owned_explicit_mut =
+                    param.is_mutable && !func.field_mutated_parameters.contains(&param.name);
                 if let Some(slot) = param_ownership.get_mut(idx) {
                     *slot = if owned_explicit_mut {
                         OwnershipMode::Owned
@@ -1153,12 +1240,7 @@ impl<'ast> Analyzer<'ast> {
                 .copied()
                 .unwrap_or(OwnershipMode::Borrowed);
             param_ownership.insert(0, self_mode);
-            let self_ty = func
-                .decl
-                .parent_type
-                .as_ref()
-                .map(|n| Type::Custom(n.clone()))
-                .unwrap_or(Type::Custom("Self".to_string()));
+            let self_ty = func.decl.parent_type.as_ref().map(|n| Type::Custom(n.clone())).unwrap_or(Type::Custom("Self".to_string()));
             param_types.insert(0, self_ty);
         }
 
@@ -1170,9 +1252,11 @@ impl<'ast> Analyzer<'ast> {
         // Rust lowers these parameters as `&T` / `&mut T` — call-site helpers that key off
         // `param_ownership` must agree or we emit `.clone()` / `.to_string()` incorrectly.
         use crate::parser::Type as PType;
+        // An implicit `self` occupies slot 0 of the signature but is not a declared parameter.
+        let decl_offset = usize::from(synthetic_self_receiver);
         for idx in 0..param_types.len() {
             let ty = &param_types[idx];
-            let Some(formal) = func.decl.parameters.get(idx).map(|p| &p.type_) else {
+            let Some(formal) = idx.checked_sub(decl_offset).and_then(|d| func.decl.parameters.get(d)).map(|p| &p.type_) else {
                 continue;
             };
             // Copy scalars pass by value. Copy aggregates borrow only for field-enum-match
@@ -1186,20 +1270,17 @@ impl<'ast> Analyzer<'ast> {
                     ) {
                         param_types[idx] = formal.clone();
                     }
-                    if let Some(slot) = param_ownership.get_mut(idx) {
+                    if let Some(slot) = param_ownership.get_mut(idx).filter(|_| !func.decl.parameters.get(idx - decl_offset).is_some_and(|p| writes_through(func, p))) {
                         *slot = OwnershipMode::Owned;
                     }
                     continue;
                 }
-                if matches!(
-                    param_ownership.get(idx),
-                    Some(OwnershipMode::MutBorrowed)
-                ) {
+                if matches!(param_ownership.get(idx), Some(OwnershipMode::MutBorrowed)) {
                     param_types[idx] = PType::MutableReference(Box::new(formal.clone()));
                     continue;
                 }
                 if !self.param_only_used_as_field_enum_match_scrutinee(
-                    &func.decl.parameters[idx].name,
+                    &func.decl.parameters[idx - decl_offset].name,
                     &func.decl.body,
                 ) {
                     if matches!(
@@ -1229,7 +1310,7 @@ impl<'ast> Analyzer<'ast> {
         // Emit `Reference(T)` in converged signatures when ownership is borrowed but the
         // AST type is bare `T` — call-site IR + should_borrow key off param_types.
         for (idx, own) in param_ownership.iter().enumerate() {
-            let Some(formal) = func.decl.parameters.get(idx).map(|p| &p.type_) else {
+            let Some(formal) = idx.checked_sub(decl_offset).and_then(|d| func.decl.parameters.get(d)).map(|p| &p.type_) else {
                 continue;
             };
             if Self::is_generic_type_param(formal) {
@@ -1243,7 +1324,7 @@ impl<'ast> Analyzer<'ast> {
                     OwnershipMode::MutBorrowed => {}
                     OwnershipMode::Borrowed
                         if self.param_only_used_as_field_enum_match_scrutinee(
-                            &func.decl.parameters[idx].name,
+                            &func.decl.parameters[idx - decl_offset].name,
                             &func.decl.body,
                         ) => {}
                     _ => continue,
@@ -1256,7 +1337,9 @@ impl<'ast> Analyzer<'ast> {
                 continue;
             }
             match own {
-                OwnershipMode::Borrowed if !matches!(param_types.get(idx), Some(PType::Reference(_))) => {
+                OwnershipMode::Borrowed
+                    if !matches!(param_types.get(idx), Some(PType::Reference(_))) =>
+                {
                     param_types[idx] = PType::Reference(Box::new(formal.clone()));
                 }
                 OwnershipMode::MutBorrowed
@@ -1292,7 +1375,7 @@ impl<'ast> Analyzer<'ast> {
             } else {
                 std::collections::HashSet::new()
             };
-            for (idx, param) in func.decl.parameters.iter().enumerate() {
+            for (idx, param) in func.decl.parameters.iter().enumerate().filter(|(_, p)| Self::is_windjammer_text_param_type(&p.type_) && !writes_through(func, p)) {
                 if self.module_string_in_mutual_recursion_owned_contract(
                     &param.name,
                     &func.decl,
@@ -1312,12 +1395,38 @@ impl<'ast> Analyzer<'ast> {
                 if Self::trait_param_is_owned_string(&param.type_)
                     && !str_ref_optimized.contains(&param.name)
                 {
-                    if self.param_needs_string_ref(&param.name, &func.decl.body, registry) {
+                    if self.string_param_consumed_owned(&param.name, &func.decl.body, registry) {
                         if idx < param_ownership.len() {
-                            param_ownership[idx] = OwnershipMode::Borrowed;
+                            param_ownership[idx] = OwnershipMode::Owned;
                         }
                         if idx < param_types.len() {
-                            param_types[idx] = PType::Reference(Box::new(PType::String));
+                            param_types[idx] = param.type_.clone();
+                        }
+                        continue;
+                    }
+                    if self.param_needs_string_ref(&param.name, &func.decl.body, registry) {
+                        // Pub module APIs keep owned `String` for concat/builder APIs
+                        // (`a + &b`) while read-only helpers still demote (`parse_body`).
+                        if func.decl.parent_type.is_none()
+                            && func.decl.is_pub
+                            && self.param_used_bare_in_string_concat_expression(
+                                &param.name,
+                                &func.decl.body,
+                            )
+                        {
+                            if idx < param_ownership.len() {
+                                param_ownership[idx] = OwnershipMode::Owned;
+                            }
+                            if idx < param_types.len() {
+                                param_types[idx] = param.type_.clone();
+                            }
+                        } else {
+                            if idx < param_ownership.len() {
+                                param_ownership[idx] = OwnershipMode::Borrowed;
+                            }
+                            if idx < param_types.len() {
+                                param_types[idx] = PType::Reference(Box::new(PType::String));
+                            }
                         }
                         continue;
                     }
@@ -1334,6 +1443,15 @@ impl<'ast> Analyzer<'ast> {
                     }
                     if idx < param_types.len() {
                         param_types[idx] = param.type_.clone();
+                    }
+                } else if Self::trait_param_is_owned_string(&param.type_)
+                    && str_ref_optimized.contains(&param.name)
+                {
+                    // Phase-2 `&str` optimization already decided this formal is only
+                    // borrowed (`println!("{}", s)`). Leaving the inferred Owned slot
+                    // made call sites emit `name.to_string()` into a String formal.
+                    if idx < param_ownership.len() {
+                        param_ownership[idx] = OwnershipMode::Borrowed;
                     }
                 }
             }
@@ -1371,7 +1489,7 @@ impl<'ast> Analyzer<'ast> {
         };
         // Extern FFI non-text parameters are owned at the C boundary (`Vec<u8>`, structs, etc.).
         // Empty extern declarations have no body — inference may mark them Borrowed and wrap
-        // param_types in Reference(T), which breaks call-site move/clone (DB-043).
+        // param_types in Reference(T), which breaks call-site move/clone (regression-043).
         if func.decl.is_extern {
             for (idx, ty) in formal_param_types.iter().enumerate() {
                 if has_self_receiver && idx == 0 {
@@ -1391,6 +1509,27 @@ impl<'ast> Analyzer<'ast> {
                     if let Some(owned) = unwrapped {
                         *slot = owned;
                     }
+                }
+            }
+        }
+
+        for (idx, param) in func.decl.parameters.iter().enumerate() {
+            if has_self_receiver && idx == 0 && param.name == "self" {
+                continue;
+            }
+            if !self.is_copy_type(&param.type_)
+                && self.is_stored_requiring_owned(
+                    &param.name,
+                    &param.type_,
+                    &func.decl.body,
+                    registry,
+                )
+            {
+                if let Some(slot) = param_ownership.get_mut(idx) {
+                    *slot = OwnershipMode::Owned;
+                }
+                if let Some(ty) = param_types.get_mut(idx) {
+                    *ty = param.type_.clone();
                 }
             }
         }
@@ -1429,9 +1568,7 @@ impl<'ast> Analyzer<'ast> {
                         PType::Reference(Box::new(ty.clone()))
                     };
                 }
-                OwnershipMode::MutBorrowed
-                    if !matches!(ty, PType::MutableReference(_)) =>
-                {
+                OwnershipMode::MutBorrowed if !matches!(ty, PType::MutableReference(_)) => {
                     *ty = PType::MutableReference(Box::new(ty.clone()));
                 }
                 _ => {}
@@ -1448,7 +1585,6 @@ impl<'ast> Analyzer<'ast> {
                 .map(|p| func.field_extract_parameters.contains(&p.name))
                 .collect(),
         );
-
         FunctionSignature {
             name: func.decl.name.clone(),
             param_types,
@@ -1459,6 +1595,7 @@ impl<'ast> Analyzer<'ast> {
             has_self_receiver,
             is_extern: func.decl.is_extern,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params,
             forwarding_borrow_params: None,
         }
@@ -1478,6 +1615,7 @@ impl<'ast> Analyzer<'ast> {
             for (method_name, analyzed_func) in methods {
                 let sig = self.build_signature(analyzed_func, registry);
                 let qualified_name = format!("{}::{}", trait_name, method_name);
+                registry.record_trait_method_key(qualified_name.clone());
                 registry.add_function(qualified_name, sig);
             }
         }

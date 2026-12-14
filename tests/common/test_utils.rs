@@ -87,9 +87,7 @@ where
 /// Caching deps here avoids recompiling `windjammer-runtime`, `serde`, etc.
 /// from scratch in every fresh temp directory.
 fn shared_cargo_target_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("wj_integration_verify")
+    windjammer::cargo_cache::verify_target_dir()
 }
 
 /// Type-check generated Rust code via `cargo check` with a shared dependency cache.
@@ -105,6 +103,8 @@ pub fn cargo_check_generated(build_dir: &Path) {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(build_dir)
         .env("CARGO_TARGET_DIR", &shared_target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["check", "--quiet"]);
 
     let output = run_with_timeout(cmd, SUBPROCESS_TIMEOUT)
@@ -130,6 +130,8 @@ pub fn cargo_build_generated(build_dir: &Path) -> PathBuf {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(build_dir)
         .env("CARGO_TARGET_DIR", &shared_target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["build", "--quiet"]);
 
     let output = run_with_timeout(cmd, SUBPROCESS_TIMEOUT)
@@ -181,14 +183,14 @@ pub fn compile_with_external_sigs(
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize_with_locations();
     let parser = Box::leak(Box::new(Parser::new(tokens)));
-    let program = parser.parse().unwrap();
+    let program = Box::leak(Box::new(parser.parse().unwrap()));
     let mut analyzer = Analyzer::new();
     let (analyzed_fns, registry, _) = analyzer
-        .analyze_program_with_global_signatures(&program, external_sigs)
+        .analyze_program_with_global_signatures(program, external_sigs)
         .unwrap();
     let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
     codegen.set_global_signature_registry(std::sync::Arc::new(external_sigs.clone()));
-    codegen.generate_program(&program, &analyzed_fns)
+    codegen.generate_program(program, &analyzed_fns)
 }
 
 /// Compile a single `.wj` source string and return (generated_rust, success).
@@ -203,6 +205,79 @@ pub fn compile_single_check(source: &str) -> (String, bool) {
 
     let generated = fs::read_to_string(out_dir.join("test.rs")).unwrap_or_default();
     (generated, success)
+}
+
+/// Stdlib wiring gate for adoption repros.
+///
+/// Substring-only checks false-green when codegen emits
+/// `compile_error!("missing boundary signature for …")` plus a bare
+/// `yaml::to_json` / `jwt::sign_hs256` call — transpile succeeds, rustc never links.
+///
+/// This helper requires:
+/// 1. Transpile success
+/// 2. No fail-closed `compile_error!` / missing boundary signature
+/// 3. Each `required_runtime_needles` substring present (prefer `windjammer_runtime::…`)
+/// 4. `cargo check` of the generated crate against `windjammer-runtime`
+pub fn assert_stdlib_runtime_links(source: &str, required_runtime_needles: &[&str]) -> String {
+    assert_stdlib_runtime_links_impl(source, required_runtime_needles, false)
+}
+
+/// Like [`assert_stdlib_runtime_links`], but passes when **any** needle matches
+/// (useful when runtime export names vary, e.g. `utc_now` vs `now`).
+pub fn assert_stdlib_runtime_links_any(source: &str, needles: &[&str]) -> String {
+    assert_stdlib_runtime_links_impl(source, needles, true)
+}
+
+fn assert_stdlib_runtime_links_impl(
+    source: &str,
+    runtime_needles: &[&str],
+    any_needle: bool,
+) -> String {
+    let tmp = TempDir::new().expect("tempdir");
+    let wj_file = tmp.path().join("test.wj");
+    fs::write(&wj_file, source).unwrap();
+    let out_dir = tmp.path().join("build");
+
+    build_project(&wj_file, &out_dir, CompilationTarget::Rust, false).unwrap_or_else(|e| {
+        panic!("stdlib transpile failed:\n{e}");
+    });
+
+    let generated = fs::read_to_string(out_dir.join("test.rs")).unwrap_or_else(|_| {
+        fs::read_to_string(out_dir.join("main.rs")).unwrap_or_default()
+    });
+
+    assert!(
+        !generated.contains("compile_error!")
+            && !generated.contains("missing boundary signature"),
+        "stdlib must not emit fail-closed compile_error!, got:\n{generated}"
+    );
+
+    if !runtime_needles.is_empty() {
+        if any_needle {
+            assert!(
+                runtime_needles
+                    .iter()
+                    .any(|needle| generated.contains(*needle)),
+                "stdlib wiring must emit one of {:?}, got:\n{generated}",
+                runtime_needles
+            );
+        } else {
+            for needle in runtime_needles {
+                assert!(
+                    generated.contains(*needle),
+                    "stdlib wiring must emit `{needle}`, got:\n{generated}"
+                );
+            }
+        }
+    }
+
+    assert!(
+        out_dir.join("Cargo.toml").exists(),
+        "expected generated Cargo.toml for cargo check in {}",
+        out_dir.display()
+    );
+    cargo_check_generated(&out_dir);
+    generated
 }
 
 // =============================================================================
@@ -471,6 +546,7 @@ pub fn verify_rust_compiles(rust_code: &str) -> Result<(), String> {
     fs::write(&rs_file, rust_code).unwrap();
 
     let output = Command::new("rustc")
+        .current_dir(tmp.path()) // never inherit the process directory (another test's deleted temp dir)
         .arg("--edition=2021")
         .arg("--crate-type=lib")
         .arg("--emit=metadata")
@@ -497,7 +573,8 @@ pub fn verify_rust_compiles_with_deps(
     fs::write(&rs_file, rust_code).unwrap();
 
     let mut cmd = Command::new("rustc");
-    cmd.arg("--edition=2021")
+    cmd.current_dir(tmp.path())
+        .arg("--edition=2021")
         .arg("--crate-type=lib")
         .arg("--emit=metadata")
         .arg("-o")
@@ -544,6 +621,20 @@ pub fn compile_fixture(fixture_name: &str) -> Result<String, String> {
         .map_err(|e| format!("Failed to read generated {}: {}", rs_name, e))
 }
 
+/// Compile inline source as `{name}.wj` inside a private temp dir (nothing is written into the repository).
+pub fn compile_source(name: &str, source: &str) -> Result<String, String> {
+    let tmp = TempDir::new().expect("tempdir");
+    let src_dir = tmp.path().join("src");
+    fs::create_dir_all(&src_dir).map_err(|e| e.to_string())?;
+    let file = src_dir.join(format!("{}.wj", name));
+    fs::write(&file, source).map_err(|e| e.to_string())?;
+    let out_dir = tmp.path().join("build");
+    build_project(&file, &out_dir, CompilationTarget::Rust, false).map_err(|e| e.to_string())?;
+    let rs_name = format!("{}.rs", name);
+    fs::read_to_string(out_dir.join(&rs_name))
+        .map_err(|e| format!("Failed to read generated {}: {}", rs_name, e))
+}
+
 // =============================================================================
 // Path helpers
 // =============================================================================
@@ -555,7 +646,7 @@ pub fn path_to_toml_string(path: &Path) -> String {
     s.replace('\\', "/")
 }
 
-/// Get the path to the `wj` compiler binary.
+/// Get the path to the `wj` compiler binary (tip / dev build under test).
 pub fn wj_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_wj"))
+    PathBuf::from(std::env::var("CARGO_BIN_EXE_wj").unwrap_or_else(|_| env!("CARGO_BIN_EXE_wj").to_string()))
 }

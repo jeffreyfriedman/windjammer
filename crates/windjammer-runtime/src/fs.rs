@@ -6,12 +6,20 @@ use std::path::Path;
 
 /// Read entire file as a string
 pub fn read_to_string<P: AsRef<Path>>(path: P) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    use std::io::Read;
+    let mut file = crate::caps::open_read(path).map_err(|e| e.to_string())?;
+    let mut s = String::new();
+    file.read_to_string(&mut s).map_err(|e| e.to_string())?;
+    Ok(s)
 }
 
 /// Read entire file as bytes
 pub fn read<P: AsRef<Path>>(path: P) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| e.to_string())
+    use std::io::Read;
+    let mut file = crate::caps::open_read(path).map_err(|e| e.to_string())?;
+    let mut b = Vec::new();
+    file.read_to_end(&mut b).map_err(|e| e.to_string())?;
+    Ok(b)
 }
 
 /// Alias for read() for clarity  
@@ -21,7 +29,88 @@ pub fn read_bytes<P: AsRef<Path>>(path: P) -> Result<Vec<u8>, String> {
 
 /// Write to file (accepts bytes or strings)
 pub fn write<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> Result<(), String> {
-    std::fs::write(path, contents).map_err(|e| e.to_string())
+    use std::io::Write;
+    let mut f = crate::caps::open_write(path, false).map_err(|e| e.to_string())?;
+    f.write_all(contents.as_ref()).map_err(|e| e.to_string())
+}
+
+/// Write bytes to a file
+pub fn write_bytes<P: AsRef<Path>>(path: P, contents: &[u8]) -> Result<(), String> {
+    write(path, contents)
+}
+
+/// The absolute, symlink-free form of a path
+pub fn canonicalize<P: AsRef<Path>>(path: P) -> Result<String, String> {
+    crate::caps::fs_read(&path);
+    std::fs::canonicalize(path).map(|p| p.to_string_lossy().to_string()).map_err(|e| e.to_string())
+}
+
+/// Change the working directory (changes what every relative path means, so it is an environment write)
+pub fn set_current_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
+    crate::caps::env_write("cwd");
+    std::env::set_current_dir(path).map_err(|e| e.to_string())
+}
+
+/// What `fs::metadata` knows about a path
+#[derive(Debug, Clone)]
+pub struct Metadata {
+    len: u64,
+    file: bool,
+    dir: bool,
+    readonly: bool,
+}
+
+impl Metadata {
+    pub fn size(&self) -> u64 {
+        self.len
+    }
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    pub fn is_file(&self) -> bool {
+        self.file
+    }
+    pub fn is_dir(&self) -> bool {
+        self.dir
+    }
+    pub fn is_readonly(&self) -> bool {
+        self.readonly
+    }
+}
+
+/// Size and kind of a file or directory
+pub fn metadata<P: AsRef<Path>>(path: P) -> Result<Metadata, String> {
+    crate::caps::fs_read(&path);
+    std::fs::metadata(path)
+        .map(|m| Metadata { len: m.len(), file: m.is_file(), dir: m.is_dir(), readonly: m.permissions().readonly() })
+        .map_err(|e| e.to_string())
+}
+
+/// Append to a file, creating it when missing (accepts bytes or strings)
+pub fn append<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = crate::caps::open_write(path, true).map_err(|e| e.to_string())?;
+    f.write_all(contents.as_ref()).map_err(|e| e.to_string())
+}
+
+/// Append bytes to a file, creating it when missing
+pub fn append_bytes<P: AsRef<Path>>(path: P, contents: &[u8]) -> Result<(), String> {
+    append(path, contents)
+}
+
+/// Flush a file's or directory's data and metadata to the storage device (fsync). Windows opens no directory as a
+/// file, so a directory is a no-op there; a file needs write access to be flushed there.
+pub fn sync<P: AsRef<Path>>(path: P) -> Result<(), String> {
+    crate::caps::fs_write(&path);
+    let p = path.as_ref();
+    if cfg!(windows) && p.is_dir() {
+        return Ok(());
+    }
+    let f = if cfg!(windows) { std::fs::OpenOptions::new().write(true).open(p) } else { std::fs::File::open(p) };
+    f.and_then(|f| f.sync_all()).map_err(|e| e.to_string())
 }
 
 /// Write string to file (helper for common case)
@@ -31,52 +120,56 @@ pub fn write_string<P: AsRef<Path>>(path: P, contents: &str) -> Result<(), Strin
 
 /// Check if path exists
 pub fn exists<P: AsRef<Path>>(path: P) -> bool {
+    crate::caps::fs_read(&path);
     path.as_ref().exists()
 }
 
 /// Check if path is a file
 pub fn is_file<P: AsRef<Path>>(path: P) -> bool {
+    crate::caps::fs_read(&path);
     path.as_ref().is_file()
 }
 
 /// Check if path is a directory
 pub fn is_dir<P: AsRef<Path>>(path: P) -> bool {
+    crate::caps::fs_read(&path);
     path.as_ref().is_dir()
 }
 
 /// Create a directory
 pub fn create_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
-    std::fs::create_dir(path).map_err(|e| e.to_string())
+    crate::caps::entry_op(path, crate::caps_core::grant::EntryOp::MakeDir).map_err(|e| e.to_string())
 }
 
 /// Create a directory and all parent directories
 pub fn create_dir_all<P: AsRef<Path>>(path: P) -> Result<(), String> {
-    std::fs::create_dir_all(path).map_err(|e| e.to_string())
+    crate::caps::dir_all(path, crate::caps_core::grant::DirAllOp::Create).map_err(|e| e.to_string())
 }
 
 /// Remove a file
 pub fn remove_file<P: AsRef<Path>>(path: P) -> Result<(), String> {
-    std::fs::remove_file(path).map_err(|e| e.to_string())
+    crate::caps::entry_op(path, crate::caps_core::grant::EntryOp::RemoveFile).map_err(|e| e.to_string())
 }
 
 /// Remove a directory
 pub fn remove_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
-    std::fs::remove_dir(path).map_err(|e| e.to_string())
+    crate::caps::entry_op(path, crate::caps_core::grant::EntryOp::RemoveDir).map_err(|e| e.to_string())
 }
 
 /// Remove a directory and all its contents
 pub fn remove_dir_all<P: AsRef<Path>>(path: P) -> Result<(), String> {
-    std::fs::remove_dir_all(path).map_err(|e| e.to_string())
+    crate::caps::dir_all(path, crate::caps_core::grant::DirAllOp::Remove).map_err(|e| e.to_string())
 }
 
-/// Copy a file
-pub fn copy<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> Result<u64, String> {
-    std::fs::copy(from, to).map_err(|e| e.to_string())
+/// Copy a file (Windjammer `std::fs::copy(from, to) -> Result<(), string>`: the declaration is the contract, the byte
+/// count is not part of it)
+pub fn copy<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> Result<(), String> {
+    crate::caps::copy(from, to).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Rename a file or directory
 pub fn rename<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> Result<(), String> {
-    std::fs::rename(from, to).map_err(|e| e.to_string())
+    crate::caps::rename(from, to).map_err(|e| e.to_string())
 }
 
 /// Directory entry wrapper
@@ -113,6 +206,7 @@ impl DirEntry {
 
 /// List directory entries
 pub fn read_dir<P: AsRef<Path>>(path: P) -> Result<Vec<DirEntry>, String> {
+    crate::caps::fs_read(&path);
     let entries = std::fs::read_dir(path).map_err(|e| e.to_string())?;
     let mut result = Vec::new();
     for entry in entries {
@@ -130,6 +224,27 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> Result<Vec<DirEntry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_append_creates_then_extends() {
+        let temp = std::env::temp_dir().join(format!("windjammer_append_{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&temp);
+        append(&temp, "a\n").unwrap();
+        append(&temp, "b\n").unwrap();
+        assert_eq!(read_to_string(&temp).unwrap(), "a\nb\n");
+        remove_file(&temp).unwrap();
+    }
+
+    #[test]
+    fn test_metadata_canonicalize_and_bytes() {
+        let temp = std::env::temp_dir().join(format!("windjammer_meta_{}.bin", std::process::id()));
+        write_bytes(&temp, &[1, 2, 3]).unwrap();
+        let m = metadata(&temp).unwrap();
+        assert!(m.len() == 3 && m.is_file() && !m.is_dir());
+        assert!(canonicalize(&temp).unwrap().ends_with(temp.file_name().unwrap().to_str().unwrap()));
+        assert!(metadata(temp.with_extension("missing")).is_err());
+        remove_file(&temp).unwrap();
+    }
 
     #[test]
     fn test_read_write() {

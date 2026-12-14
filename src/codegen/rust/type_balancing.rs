@@ -10,7 +10,8 @@ use crate::parser::{Expression, Literal, OwnershipHint, Type};
 use crate::type_inference::FloatType;
 
 use super::{
-    expression_utilities, float_type_utilities, type_classification_utilities, CodeGenerator,
+    expression_utilities, float_type_utilities, string_analysis, type_classification_utilities,
+    CodeGenerator,
 };
 
 impl<'ast> CodeGenerator<'ast> {
@@ -107,8 +108,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
         );
 
-        let mut lc = self.float_class_for_binary_operand(left);
-        let mut rc = self.float_class_for_binary_operand(right);
+        let mut lc = self.float_class_for_binary_operand(left).filter(|_| !self.is_declared_integer_operand(left));
+        let mut rc = self.float_class_for_binary_operand(right).filter(|_| !self.is_declared_integer_operand(right));
 
         // GUARD: Non-scalar types (Vec3, Color, etc.) must NEVER be cast to f32/f64.
         // Float inference may classify expressions involving these types as F32 due to
@@ -253,11 +254,11 @@ impl<'ast> CodeGenerator<'ast> {
         // Both classified as f32 but a literal still has `_f64` suffix in generated Rust (inference
         // vs literal codegen mismatch) — cast the literal side down (mesh3d / trading patterns).
         if matches!((lc, rc), (Some(FloatType::F32), Some(FloatType::F32))) {
-            if left_float_lit && left_str.contains("_f64") {
+            if left_float_lit && self.contains_printed(left, crate::ir::safety_type::BaseType::F64) {
                 *left_str = cast_to_f32(left_str, left);
                 return;
             }
-            if right_float_lit && right_str.contains("_f64") {
+            if right_float_lit && self.contains_printed(right, crate::ir::safety_type::BaseType::F64) {
                 *right_str = cast_to_f32(right_str, right);
                 return;
             }
@@ -357,8 +358,8 @@ impl<'ast> CodeGenerator<'ast> {
                     .is_some_and(is_confirmed_float)
                     || matches!(left, Expression::Cast { type_, .. }
                         if matches!(type_, Type::Custom(n) if n == "f32" || n == "f64"))
-                    || left_str.contains("_f32")
-                    || left_str.contains("_f64")
+                    || self.contains_printed(left, crate::ir::safety_type::BaseType::F32)
+                    || self.contains_printed(left, crate::ir::safety_type::BaseType::F64)
                     || left_str.contains(" as f32")
                     || left_str.contains(" as f64");
 
@@ -428,8 +429,8 @@ impl<'ast> CodeGenerator<'ast> {
                     .is_some_and(is_confirmed_float)
                     || matches!(right, Expression::Cast { type_, .. }
                         if matches!(type_, Type::Custom(n) if n == "f32" || n == "f64"))
-                    || right_str.contains("_f32")
-                    || right_str.contains("_f64")
+                    || self.contains_printed(right, crate::ir::safety_type::BaseType::F32)
+                    || self.contains_printed(right, crate::ir::safety_type::BaseType::F64)
                     || right_str.contains(" as f32")
                     || right_str.contains(" as f64");
 
@@ -540,19 +541,19 @@ impl<'ast> CodeGenerator<'ast> {
             }
             // One side is typed (int), other side is a float literal (generated with _f32/_f64)
             (Some(l), None) if type_classification_utilities::is_integer_type(l) => {
-                if right_str.contains("_f32") || right_str.ends_with("f32") {
+                if self.contains_printed(right, crate::ir::safety_type::BaseType::F32) || right_str.ends_with("f32") {
                     *left_str =
                         type_classification_utilities::cast_int_to_float(left_str, left, "f32");
-                } else if right_str.contains("_f64") || right_str.ends_with("f64") {
+                } else if self.contains_printed(right, crate::ir::safety_type::BaseType::F64) || right_str.ends_with("f64") {
                     *left_str =
                         type_classification_utilities::cast_int_to_float(left_str, left, "f64");
                 }
             }
             (None, Some(r)) if type_classification_utilities::is_integer_type(r) => {
-                if left_str.contains("_f32") || left_str.ends_with("f32") {
+                if self.contains_printed(left, crate::ir::safety_type::BaseType::F32) || left_str.ends_with("f32") {
                     *right_str =
                         type_classification_utilities::cast_int_to_float(right_str, right, "f32");
-                } else if left_str.contains("_f64") || left_str.ends_with("f64") {
+                } else if self.contains_printed(left, crate::ir::safety_type::BaseType::F64) || left_str.ends_with("f64") {
                     *right_str =
                         type_classification_utilities::cast_int_to_float(right_str, right, "f64");
                 }
@@ -601,6 +602,7 @@ impl<'ast> CodeGenerator<'ast> {
         right: &Expression<'ast>,
         left_str: &mut String,
         right_str: &mut String,
+        is_ordering_compare: bool,
     ) {
         let lt = self.infer_expression_type(left);
         let rt = self.infer_expression_type(right);
@@ -856,21 +858,13 @@ impl<'ast> CodeGenerator<'ast> {
 
             // Check if type is owned String (not &String, not &str)
             let is_owned_string = |t: Option<&Type>| -> bool {
-                match t {
-                    Some(Type::String) => true,
-                    Some(Type::Custom(s)) => s == "String" || s == "string",
-                    _ => false,
-                }
+                t.is_some_and(crate::ir::formal_predicates::type_is_owned_string)
             };
 
             // Check if type is &String (not String, not &str)
             let is_ref_string = |t: Option<&Type>| -> bool {
                 match t {
-                    Some(Type::Reference(inner)) => match &**inner {
-                        Type::String => true,
-                        Type::Custom(s) => s == "String" || s == "string",
-                        _ => false,
-                    },
+                    Some(Type::Reference(inner)) => crate::ir::formal_predicates::type_is_owned_string(inner),
                     _ => false,
                 }
             };
@@ -890,20 +884,22 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             };
 
-            // Check if identifier is an owned String variable (match arm binding, local var)
+            // Check if identifier is an owned String variable (match arm binding, local var).
+            // Do NOT treat `&str` / `Reference(text)` as owned — `is_windjammer_text_type`
+            // matches references and would spuriously emit `.as_str()` on already-slice
+            // locals (`let fmt = s.trim(); fmt.as_str() == "csv"` → E0658).
             let is_owned_string_var = |expr: &Expression| -> bool {
                 if let Expression::Identifier { name, .. } = expr {
-                    // Check local_var_types for owned String
                     if let Some(var_type) = self.local_var_types.get(name.as_str()) {
-                        return crate::codegen::rust::types::is_windjammer_text_type(var_type);
+                        return crate::ir::formal_predicates::type_is_owned_string(var_type);
                     }
                 }
                 false
             };
 
             // Determine ownership explicitly, being careful about match arm bindings
-            let left_is_owned = is_owned_string(lt.as_ref()) || is_owned_string_var(left);
-            let right_is_owned = is_owned_string(rt.as_ref()) || is_owned_string_var(right);
+            let left_is_owned = !expression_utilities::is_string_literal(left) && (is_owned_string(lt.as_ref()) || is_owned_string_var(left));
+            let right_is_owned = !expression_utilities::is_string_literal(right) && (is_owned_string(rt.as_ref()) || is_owned_string_var(right));
             let left_is_ref = is_ref_string(lt.as_ref());
             let right_is_ref = is_ref_string(rt.as_ref());
             let right_is_borrowed_param = is_borrowed_string_param(right);
@@ -970,7 +966,58 @@ impl<'ast> CodeGenerator<'ast> {
                 return;
             }
 
-            // All other string combinations work natively (&str, etc.)
+            // All other string combinations work natively (&str, etc.).
+            // Owned `String` vs `&str` literal needs `.as_str()` only for PartialOrd
+            // (`<`/`>`/`<=`/`>=`). PartialEq (`==`/`!=`) handles `String == &str` natively —
+            // never emit `.as_str()` on already-`&str` locals (`trim()` → E0658).
+            if !is_ordering_compare {
+                return;
+            }
+            let left_is_str_lit = matches!(
+                left,
+                Expression::Literal {
+                    value: Literal::String(_),
+                    ..
+                }
+            );
+            let right_is_str_lit = matches!(
+                right,
+                Expression::Literal {
+                    value: Literal::String(_),
+                    ..
+                }
+            );
+            let left_is_shared_text_ref = left_is_ref
+                || matches!(lt.as_ref(), Some(Type::Reference(_)))
+                || matches!(
+                    left,
+                    Expression::Identifier { name, .. }
+                        if self.local_var_types.get(name.as_str()).is_some_and(|t| {
+                            matches!(t, Type::Reference(_))
+                        })
+                );
+            let right_is_shared_text_ref = right_is_ref
+                || matches!(rt.as_ref(), Some(Type::Reference(_)))
+                || matches!(
+                    right,
+                    Expression::Identifier { name, .. }
+                        if self.local_var_types.get(name.as_str()).is_some_and(|t| {
+                            matches!(t, Type::Reference(_))
+                        })
+                );
+            if left_is_owned
+                && !left_is_shared_text_ref
+                && right_is_str_lit
+                && !left_str.contains(".as_str()")
+            {
+                *left_str = format!("{}.as_str()", left_str);
+            } else if right_is_owned
+                && !right_is_shared_text_ref
+                && left_is_str_lit
+                && !right_str.contains(".as_str()")
+            {
+                *right_str = format!("{}.as_str()", right_str);
+            }
             return;
         }
 
@@ -1026,5 +1073,97 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Note: Explicit &str parameters are handled by the early return in the string comparison block above
         // No cleanup needed here since they never get * derefs in the first place
+
+        if is_ordering_compare {
+            self.balance_owned_text_against_str_literal(
+                left,
+                right,
+                lt.as_ref(),
+                rt.as_ref(),
+                left_str,
+                right_str,
+            );
+        }
+    }
+
+    /// PartialOrd/PartialEq: owned `String` (or text-producing expr) vs `"lit"` needs `.as_str()`.
+    fn balance_owned_text_against_str_literal(
+        &self,
+        left: &Expression<'ast>,
+        right: &Expression<'ast>,
+        lt: Option<&Type>,
+        rt: Option<&Type>,
+        left_str: &mut String,
+        right_str: &mut String,
+    ) {
+        let left_is_str_lit = matches!(
+            left,
+            Expression::Literal {
+                value: Literal::String(_),
+                ..
+            }
+        );
+        let right_is_str_lit = matches!(
+            right,
+            Expression::Literal {
+                value: Literal::String(_),
+                ..
+            }
+        );
+        if left_is_str_lit == right_is_str_lit {
+            return;
+        }
+
+        let is_owned_text_expr = |expr: &Expression, ty: Option<&Type>| -> bool {
+            ty.is_some_and(crate::ir::formal_predicates::type_is_owned_string) || string_analysis::expression_produces_string(expr)
+        };
+
+        let ident_is_borrowed_text = |expr: &Expression| -> bool {
+            let Expression::Identifier { name, .. } = expr else {
+                return false;
+            };
+            self.inferred_borrowed_params.contains(name.as_str())
+                || self.str_ref_optimized_params.contains(name.as_str())
+                || self.emitted_rust_ref_formals.contains(name.as_str())
+                || self.borrowed_iterator_vars.contains(name)
+        };
+
+        let should_as_str = |expr: &Expression, s: &str, ty: Option<&Type>| -> bool {
+            if s.contains(".as_str()") || s.starts_with('&') {
+                return false;
+            }
+            if ident_is_borrowed_text(expr) {
+                return false;
+            }
+            // Already a shared text ref — never `.as_str()` (E0658 on `&str`).
+            if matches!(ty, Some(Type::Reference(_))) {
+                return false;
+            }
+            if let Expression::Identifier { name, .. } = expr {
+                if self
+                    .local_var_types
+                    .get(name.as_str())
+                    .is_some_and(|t| matches!(t, Type::Reference(_)))
+                {
+                    return false;
+                }
+                // Only owned-String identifiers — not every binding.
+                if self
+                    .local_var_types
+                    .get(name.as_str())
+                    .is_some_and(crate::ir::formal_predicates::type_is_owned_string)
+                {
+                    return true;
+                }
+                return is_owned_text_expr(expr, ty);
+            }
+            is_owned_text_expr(expr, ty)
+        };
+
+        if right_is_str_lit && should_as_str(left, left_str, lt) {
+            *left_str = format!("{}.as_str()", left_str);
+        } else if left_is_str_lit && should_as_str(right, right_str, rt) {
+            *right_str = format!("{}.as_str()", right_str);
+        }
     }
 }

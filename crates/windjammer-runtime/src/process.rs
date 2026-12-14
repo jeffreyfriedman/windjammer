@@ -6,6 +6,7 @@ use std::process::Command;
 
 /// Run a command and return output
 pub fn run(program: &str, args: &[String]) -> Result<String, String> {
+    crate::caps::process(program);
     let output = Command::new(program)
         .args(args)
         .output()
@@ -18,8 +19,14 @@ pub fn run(program: &str, args: &[String]) -> Result<String, String> {
     }
 }
 
+/// Run a program with arguments and return its standard output (the same call as `run`)
+pub fn run_with_args(program: &str, args: &[String]) -> Result<String, String> {
+    run(program, args)
+}
+
 /// Run a command and return full output
 pub fn run_with_output(program: &str, args: &[String]) -> Result<ProcessOutput, String> {
+    crate::caps::process(program);
     let output = Command::new(program)
         .args(args)
         .output()
@@ -32,9 +39,28 @@ pub fn run_with_output(program: &str, args: &[String]) -> Result<ProcessOutput, 
     })
 }
 
+/// Run a command that shares this process's stdout, stderr and stdin; the result is its exit status
+pub fn run_inherit(program: &str, args: &[String]) -> Result<i32, String> {
+    crate::caps::process(program);
+    let status = Command::new(program).args(args).status().map_err(|e| e.to_string())?;
+    Ok(status.code().unwrap_or(-1))
+}
+
 /// Exit the current process
 pub fn exit(code: i32) -> ! {
+    #[cfg(target_arch = "wasm32")]
+    panic!("process::exit({code}): a browser page has no process to exit");
+    #[cfg(not(target_arch = "wasm32"))]
     std::process::exit(code);
+}
+
+/// Current process id (`int` in Windjammer).
+pub fn pid() -> i64 {
+    // wasm32-unknown-unknown has no process id (`process::id` panics there)
+    #[cfg(target_arch = "wasm32")]
+    return 0;
+    #[cfg(not(target_arch = "wasm32"))]
+    return std::process::id() as i64;
 }
 
 /// Process output
@@ -50,12 +76,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_pid_is_this_process() {
+        assert_eq!(pid(), std::process::id() as i64);
+        assert!(pid() > 0);
+    }
+
+    #[test]
     fn test_run_echo() {
         #[cfg(unix)]
         {
             let result = run("echo", &["hello".to_string()]);
             assert!(result.is_ok());
             assert_eq!(result.unwrap().trim(), "hello");
+        }
+    }
+
+    #[test]
+    fn test_run_inherit_reports_the_exit_status() {
+        #[cfg(unix)]
+        {
+            assert_eq!(run_inherit("sh", &["-c".to_string(), "exit 3".to_string()]), Ok(3));
+            assert!(run_inherit("definitely-not-a-program-xyz", &[]).is_err());
         }
     }
 

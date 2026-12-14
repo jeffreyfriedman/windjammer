@@ -67,7 +67,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Remove the @test_cases decorator from the impl function
         impl_func_decl
             .decorators
-            .retain(|d| d.name != "test_cases" && d.name != "test");
+            .retain(|d| !d.is(DecoratorKind::TestCases) && !d.is(DecoratorKind::Test));
 
         // Create a modified AnalyzedFunction for the implementation
         let mut impl_analyzed = analyzed.clone();
@@ -143,7 +143,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if is_string_type {
                     // Phase 2: if the param was optimized to &str, string literals are already
                     // &str — no .to_string() needed. Only add for Owned or &String params.
-                    !analyzed.str_ref_optimizable_params.contains(&param.name)
+                    !self.str_ref_optimizable_param(analyzed, &param.name)
                 } else {
                     false
                 }

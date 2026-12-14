@@ -1,0 +1,19 @@
+fn f(x: int) -> int {
+    x = x * 2
+    x + 1
+}
+fn s(t: string) {
+    t = t + "!"
+}
+fn main() {
+    let mut a = 3
+    let c = a
+    let r = f(a)
+    let mut t = "q"
+    let u = t
+    for i in 0..2 {
+        s(t)
+        f(a)
+    }
+    println("${a} ${c} ${r} ${t} ${u}")
+}

@@ -140,31 +140,36 @@ pub(crate) fn build_type_defining_modules_for_library_with_programs(
 /// Resolve `gen/` (or crate-root) directories that contain `metadata.json` for each
 /// `wj.toml` path dependency under `build_path`'s project.
 ///
-/// Keys use Rust crate naming (`db-substrate` → `db_substrate`) so they match
+/// Keys use Rust crate naming (`substrate-crate` → `substrate_crate`) so they match
 /// `--metadata` / `external_paths` conventions. Explicit CLI `--metadata` entries
 /// should override these when merged.
+/// `Err` names each path dependency with Windjammer sources whose signatures could not be derived: its call sites
+/// would otherwise be guessed, so the build stops.
 pub(crate) fn discover_wj_toml_path_dependency_metadata(
     build_path: &Path,
-) -> HashMap<String, PathBuf> {
+) -> Result<HashMap<String, PathBuf>, String> {
     let mut out = HashMap::new();
+    let mut errors = Vec::new();
     let search_from = if build_path.is_file() {
         build_path.parent().unwrap_or(build_path)
     } else {
         build_path
     };
     let Some(project_root) = crate::metadata::find_project_root(search_from) else {
-        return out;
+        return Ok(out);
     };
     let wj_toml = project_root.join("wj.toml");
     let Ok(config) = crate::config::WjConfig::load_from_file(&wj_toml) else {
-        return out;
+        return Ok(out);
     };
 
-    for (name, spec) in config.dependencies.iter().chain(config.dev_dependencies.iter()) {
+    for (name, spec) in config
+        .dependencies
+        .iter()
+        .chain(config.dev_dependencies.iter())
+    {
         let path_str = match spec {
-            crate::config::DependencySpec::Detailed {
-                path: Some(p), ..
-            } => p.as_str(),
+            crate::config::DependencySpec::Detailed { path: Some(p), .. } => p.as_str(),
             _ => continue,
         };
         let dep_root = if Path::new(path_str).is_absolute() {
@@ -174,16 +179,11 @@ pub(crate) fn discover_wj_toml_path_dependency_metadata(
         };
         let key = name.replace('-', "_");
         // Prefer library gen/ output (post-codegen ownership + emitted_rust_ref_params).
-        let candidates = [
-            dep_root.join("gen"),
-            dep_root.clone(),
-            dep_root.join("src"),
-        ];
-        for candidate in candidates {
+        let candidates = [dep_root.join("gen"), dep_root.clone(), dep_root.join("src")];
+        let mut found = None;
+        for candidate in &candidates {
             let meta_file = if candidate.is_file()
-                && candidate
-                    .file_name()
-                    .is_some_and(|n| n == "metadata.json")
+                && candidate.file_name().is_some_and(|n| n == "metadata.json")
             {
                 candidate.clone()
             } else {
@@ -193,18 +193,44 @@ pub(crate) fn discover_wj_toml_path_dependency_metadata(
                 let root = meta_file
                     .parent()
                     .map(Path::to_path_buf)
-                    .unwrap_or(candidate);
-                out.insert(key, root);
+                    .unwrap_or_else(|| candidate.clone());
+                found = Some(root);
                 break;
             }
         }
+        // No metadata.json: a dependency with Windjammer sources is analyzed from them (never guessed).
+        if found.is_none() {
+            // `path = "../pkg/build"` names a package's generated output: its declarations are the package's sources.
+            let source_root = super::path_dep_metadata::source_package_of(&dep_root);
+            match super::path_dep_metadata::derive(&key, source_root.as_deref().unwrap_or(&dep_root)) {
+                Some(Ok(root)) => found = Some(root),
+                Some(Err(e)) => errors.push(format!("{e}; its call sites would have no signatures")),
+                None => {}
+            }
+        }
+        // Ecosystem `path = "…/build"` often has generated `lib.rs` and no metadata.json.
+        if found.is_none() {
+            for candidate in &candidates {
+                if candidate.join("lib.rs").is_file() {
+                    found = Some(candidate.clone());
+                    break;
+                }
+            }
+        }
+        if let Some(root) = found {
+            out.insert(key, root);
+        }
     }
-    out
+    if errors.is_empty() {
+        Ok(out)
+    } else {
+        Err(errors.join("\n"))
+    }
 }
 
 /// Discover `metadata.json` roots for crates imported via `use crate_name::...` in `.wj`
 /// sources — covers deps present in generated Cargo.toml but missing from `wj.toml`
-/// (e.g. `db-substrate` → `db_wal` via `use db_wal::WalSegment`).
+/// (e.g. `substrate-crate` → `wal_crate` via `use wal_crate::WalSegment`).
 pub(crate) fn discover_wj_import_dependency_metadata(
     build_path: &Path,
 ) -> HashMap<String, PathBuf> {
@@ -217,12 +243,19 @@ pub(crate) fn discover_wj_import_dependency_metadata(
     let Ok(wj_files) = find_wj_files(&src_root) else {
         return out;
     };
-    let project_root = crate::metadata::find_project_root(&src_root)
-        .unwrap_or_else(|| src_root.clone());
+    let project_root =
+        crate::metadata::find_project_root(&src_root).unwrap_or_else(|| src_root.clone());
     let output_hint = project_root.join("gen");
 
     let builtin = [
-        "std", "core", "alloc", "crate", "self", "super", "windjammer_runtime", "serde",
+        "std",
+        "core",
+        "alloc",
+        "crate",
+        "self",
+        "super",
+        "windjammer_runtime",
+        "serde",
     ];
 
     for file in &wj_files {
@@ -270,6 +303,19 @@ pub(crate) fn discover_wj_import_dependency_metadata(
     out
 }
 
+/// [`find_dependency_metadata_roots`] with the crates named explicitly (`--metadata`; the library a
+/// test crate imports) last: later roots overwrite bare keys, so a transitive path dependency's
+/// homonym cannot take the slot of the crate the program imports from.
+pub(crate) fn metadata_roots_explicit_last(
+    file_parent: &Path,
+    external_paths: &HashMap<String, PathBuf>,
+    explicit: &[(&str, &Path)],
+) -> Vec<PathBuf> {
+    let mut roots = find_dependency_metadata_roots(file_parent, external_paths);
+    roots.sort_by_key(|root| explicit.iter().any(|(_, p)| *p == root.as_path()));
+    roots
+}
+
 /// Find dependency metadata roots for cross-crate inference.
 ///
 /// Merge order matters: non-`engine` metadata is loaded first, then `engine` last so
@@ -282,11 +328,10 @@ pub(crate) fn find_dependency_metadata_roots(
     let mut roots = Vec::new();
 
     let engine_path = external_paths.get("engine").cloned();
-    for (name, path) in external_paths {
-        if name != "engine" {
-            roots.push(path.clone());
-        }
-    }
+    // Name order, not hash order: later roots overwrite bare keys, so the order decides homonyms.
+    let mut named: Vec<_> = external_paths.iter().filter(|(name, _)| *name != "engine").collect();
+    named.sort();
+    roots.extend(named.into_iter().map(|(_, path)| path.clone()));
     if let Some(engine) = engine_path {
         roots.push(engine);
     }
@@ -325,6 +370,7 @@ pub(crate) fn find_dependency_metadata_roots(
 
         // Peer `src/` trees within the same crate only (e.g. cross-module `.wj.meta`).
         if current.starts_with(&root) && current != root {
+            crate::metadata::scan_stats::dir_listed();
             if let Ok(entries) = std::fs::read_dir(parent) {
                 for entry in entries.flatten() {
                     let p = entry.path();
@@ -338,6 +384,7 @@ pub(crate) fn find_dependency_metadata_roots(
                     if src_dir.is_dir() {
                         roots.push(src_dir);
                     }
+                    crate::metadata::scan_stats::dir_listed();
                     if let Ok(sub_entries) = std::fs::read_dir(&p) {
                         for sub_entry in sub_entries.flatten() {
                             let sub = sub_entry.path();
@@ -359,25 +406,46 @@ pub(crate) fn find_dependency_metadata_roots(
     roots
 }
 
-pub(crate) fn find_wj_files(path: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    if path.is_file() {
-        if path.extension().and_then(|s| s.to_str()) == Some("wj") {
-            if path.file_name().and_then(|n| n.to_str()) == Some("mod.wj") {
-                if let Some(parent) = path.parent() {
-                    find_wj_files_recursive(parent, &mut files)?;
-                } else {
-                    files.push(path.to_path_buf());
-                }
-            } else {
-                files.push(path.to_path_buf());
-            }
-        }
-    } else if path.is_dir() {
-        find_wj_files_recursive(path, &mut files)?;
+/// After a build of some of a directory's files: remove the `mod`/`pub use` lines for the root-level siblings this
+/// build left out (a file build declares the modules it imported, not every `.wj` beside it).
+pub(crate) fn drop_unbuilt_sibling_modules(output: &Path, base_path: &Path, built: &[PathBuf]) {
+    let stem = |p: &Path| p.file_stem().and_then(|s| s.to_str()).map(str::to_string);
+    let built: HashSet<String> = built.iter().filter_map(|p| stem(p)).collect();
+    let Ok(rd) = std::fs::read_dir(base_path) else { return };
+    let left_out: HashSet<String> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wj"))
+        .filter_map(|p| stem(&p))
+        .filter(|n| n != "mod" && !built.contains(n))
+        .collect();
+    if left_out.is_empty() {
+        return;
     }
-    files.sort();
-    Ok(files)
+    for f in ["lib.rs", "mod.rs"] {
+        let file = output.join(f);
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                let name = t
+                    .strip_prefix("pub mod ")
+                    .or_else(|| t.strip_prefix("mod "))
+                    .and_then(|r| r.strip_suffix(';'))
+                    .or_else(|| t.strip_prefix("pub use ").and_then(|r| r.strip_suffix("::*;")));
+                name.is_none_or(|n| !left_out.contains(n))
+            })
+            .collect();
+        if kept.len() != text.lines().count() {
+            let _ = std::fs::write(&file, kept.join("\n") + "\n");
+        }
+    }
+}
+
+/// The `.wj` files a build of `path` starts from ([`crate::module_system::sources::entry_files`]).
+pub(crate) fn find_wj_files(path: &Path) -> Result<Vec<PathBuf>> {
+    Ok(crate::module_system::sources::entry_files(path)?)
 }
 
 #[cfg(test)]
@@ -415,31 +483,11 @@ dep-crate = { path = "../dep_crate" }
         )
         .unwrap();
 
-        let found = discover_wj_toml_path_dependency_metadata(&root.join("src"));
+        let found = discover_wj_toml_path_dependency_metadata(&root.join("src")).unwrap();
         assert_eq!(
             found.get("dep_crate").map(|p| p.file_name().unwrap()),
             Some(std::ffi::OsStr::new("gen")),
             "expected gen/ metadata root, got {found:?}"
         );
     }
-}
-
-fn find_wj_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("wj") {
-            files.push(path);
-        } else if path.is_dir() {
-            let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(
-                dir_name,
-                "build" | "gen" | "target" | ".git" | "node_modules"
-            ) {
-                continue;
-            }
-            find_wj_files_recursive(&path, files)?;
-        }
-    }
-    Ok(())
 }

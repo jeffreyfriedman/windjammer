@@ -1,0 +1,9 @@
+error[W0003]: explicit .iter() call
+  --> lint_iter.wj:4:16
+  |
+4 |     for x in v.iter() {
+  |                ^^^^
+  = help: write `for x in items` instead of `for x in items.iter()`
+  = note: Windjammer supports direct iteration
+  = fix (auto-fixable): remove `.iter()`
+  = explain: wj explain W0003

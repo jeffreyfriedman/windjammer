@@ -13,7 +13,8 @@ impl<'ast> CodeGenerator<'ast> {
                 Type::Vec(inner) => return Some(inner.as_ref()),
                 Type::Array(inner, _) => return Some(inner.as_ref()),
                 Type::Parameterized(name, params)
-                    if (name == "Vec" || name == "VecDeque") && !params.is_empty() =>
+                    if crate::type_classification::is_single_elem_iterable_base(name)
+                        && !params.is_empty() =>
                 {
                     return Some(&params[0]);
                 }
@@ -108,6 +109,12 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                 }
+                // MutexGuard locals (`Ok(g) => g.data.get`) — expression inference unwraps guards.
+                if let Some(ty) = self.infer_expression_type(expr) {
+                    if let Some(name) = Self::type_to_name(&ty) {
+                        return Some(name);
+                    }
+                }
                 None
             }
             Expression::Unary {
@@ -124,7 +131,10 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::MethodCall { object, method, .. } => {
                 // For method chains, try to resolve the return type of the method.
                 // If the method returns Self (or the same type), the type propagates.
-                let obj_type = self.infer_type_name(object);
+                let obj_type = self.infer_type_name(object).or_else(|| {
+                    self.infer_expression_type(object)
+                        .and_then(|t| Self::type_to_name(&t))
+                });
                 if let Some(ref tn) = obj_type {
                     let qualified = format!("{}::{}", tn, method);
                     if let Some(sig) = self.get_signature_with_global(&qualified) {
@@ -220,28 +230,19 @@ impl<'ast> CodeGenerator<'ast> {
                     _ => None,
                 }
             }
+            // Chained `Type { .. }.method(...)` must resolve like let-bound struct literals
+            // (signature-driven string coercion).
+            Expression::StructLiteral { name, .. } => Some(name.clone()),
+            Expression::Binary { .. } => self
+                .infer_expression_type(expr)
+                .and_then(|t| Self::type_to_name(&t)),
             _ => None,
         }
     }
 
     /// Extract a type name from a Type enum (for signature lookup)
     pub(in crate::codegen::rust) fn type_to_name(type_: &Type) -> Option<String> {
-        match type_ {
-            // WJ `string` / `String` must resolve to the stdlib registry key "String" so
-            // `infer_type_name` can find e.g. `String::contains` (Pattern/&str) signatures.
-            Type::String => Some("String".to_string()),
-            Type::Custom(name) if name == "string" => Some("String".to_string()),
-            Type::Custom(name) => Some(name.clone()),
-            Type::Parameterized(name, _) => Some(name.clone()),
-            Type::Reference(inner) | Type::MutableReference(inner) => Self::type_to_name(inner),
-            // TDD FIX: Handle stdlib container types for method signature lookup
-            // Without this, self.dense (Vec<T>) can't resolve to "Vec" for Vec::remove lookup
-            Type::Vec(_) => Some("Vec".to_string()),
-            Type::Option(_) => Some("Option".to_string()),
-            Type::Result(_, _) => Some("Result".to_string()),
-            Type::Array(_, _) => Some("Array".to_string()),
-            _ => None,
-        }
+        crate::type_classification::type_to_registry_base(type_)
     }
 
     /// Extract the element type from an iterable type.
@@ -255,7 +256,65 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Reference(inner) | Type::MutableReference(inner) => {
                 Self::extract_iterator_element_type(inner)
             }
+            // `Vec<T>` / `HashSet<T>` may be `Parameterized` depending on parse path.
+            // Maps yield `(K, V)` — `for (k, v) in &map` binds `&K` / `&V` (P3.597).
+            Type::Parameterized(name, args) if !args.is_empty() => {
+                if crate::type_classification::is_single_elem_iterable_base(name) {
+                    Some(args[0].clone())
+                } else if crate::type_classification::is_map_type_name(name) && args.len() >= 2 {
+                    Some(Type::Tuple(vec![args[0].clone(), args[1].clone()]))
+                } else {
+                    None
+                }
+            }
             _ => None,
+        }
+    }
+
+    /// The type of a whole loop binding over a borrowed iterable: `&T` for a sequence, `(&K, &V)` for a
+    /// map (its entries are pairs of references), so `pair.0 == key` sees a `&K`.
+    pub(in crate::codegen::rust) fn wrap_for_loop_binding_as_borrowed(&self, iterable: &Expression, elem_type: Type) -> Type {
+        use crate::codegen::rust::stdlib_method_traits::is_map_type;
+        let over_map = self.infer_expression_type(iterable).is_some_and(|t| match &t {
+            Type::Reference(inner) | Type::MutableReference(inner) => is_map_type(inner),
+            other => is_map_type(other),
+        });
+        if over_map {
+            Self::wrap_for_loop_element_as_borrowed(elem_type)
+        } else {
+            Self::wrap_for_loop_whole_binding_as_borrowed(elem_type)
+        }
+    }
+
+    /// Borrowed for-in over a whole element binding (`for pair in &vec`): `&T`.
+    /// For tuple elements this is `&(K, V)` — matching Rust `for pair in &Vec<(K,V)>`.
+    /// Do not use for map/tuple destructure (`for (k, v) in …`); that needs
+    /// [`Self::wrap_for_loop_element_as_borrowed`].
+    pub(in crate::codegen::rust) fn wrap_for_loop_whole_binding_as_borrowed(
+        elem_type: Type,
+    ) -> Type {
+        match elem_type {
+            Type::Reference(_) | Type::MutableReference(_) => elem_type,
+            other => Type::Reference(Box::new(other)),
+        }
+    }
+
+    /// Borrowed for-in with tuple destructure (`for (k, v) in &map`): `(&K, &V)`.
+    /// Wrapping the whole tuple as `&(K, V)` breaks XOR Copy-key deref
+    /// (`k == id` with `k: &i64`, P3.597).
+    pub(in crate::codegen::rust) fn wrap_for_loop_element_as_borrowed(elem_type: Type) -> Type {
+        match elem_type {
+            Type::Reference(_) | Type::MutableReference(_) => elem_type,
+            Type::Tuple(elems) => Type::Tuple(
+                elems
+                    .into_iter()
+                    .map(|t| match t {
+                        Type::Reference(_) | Type::MutableReference(_) => t,
+                        other => Type::Reference(Box::new(other)),
+                    })
+                    .collect(),
+            ),
+            other => Type::Reference(Box::new(other)),
         }
     }
 

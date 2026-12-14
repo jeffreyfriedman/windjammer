@@ -1,0 +1,8 @@
+error[W0002]: explicit .unwrap() call
+  --> lint_unwrap.wj:4:18
+  |
+4 |     println("${v.unwrap()}")
+  |                  ^^^^^^
+  = help: write `x ?? default` instead of `x.unwrap()`; or propagate with `x?`, or handle it with `match` / `if let`
+  = note: `.unwrap()` stops the program when the value is absent; `??` supplies a fallback instead
+  = explain: wj explain W0002

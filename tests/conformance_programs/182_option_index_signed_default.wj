@@ -1,0 +1,60 @@
+// Option<int> results of find()/index_of() with signed defaults: `?? -1` and `.unwrap_or(-1)` yield -1
+// (not usize::MAX), the result compares against 0 as a signed int, passes to an `int` param, and
+// `?? 0` stays usable as a slice index. Expected output derived by hand from the semantics.
+// expect: 4 -1 4 -1
+// expect: false true
+// expect: true false
+// expect: true true false
+// expect: 5 -5
+// expect: hello
+// expect: wor
+// expect: 3 -1
+// expect: -9 4
+// expect: found 7
+// expect: missing
+fn double_it(n: int) -> int {
+    n * 2
+}
+
+fn describe(i: int) -> string {
+    if i >= 0 {
+        "found ${i}"
+    } else {
+        "missing"
+    }
+}
+
+fn main() {
+    let text = "hello, world"
+    let a = text.find("o") ?? -1
+    let b = text.find("z") ?? -1
+    let c = text.find("o").unwrap_or(-1)
+    let d = text.find("z").unwrap_or(-1)
+    println("${a} ${b} ${c} ${d}")
+
+    println("${a < 0} ${b < 0}")
+    println("${a >= 0} ${b >= 0}")
+    let w = text.find("world") ?? -1
+    println("${a >= 0 && a < w} ${w >= 0 && a < w} ${b >= 0 && b < w}")
+
+    println("${double_it(3 + 2 - 0) / 2 + 0} ${double_it(b) - 3}")
+
+    let start = text.find("z") ?? 0
+    let comma = text.find(",") ?? 0
+    println("${text[start..comma]}")
+    let wi = text.find("w") ?? 0
+    println("${text[wi..wi + 3]}")
+
+    let items = [10, 20, 30, 40]
+    let hit = items.index_of(40) ?? -1
+    let miss = items.index_of(99) ?? -1
+    println("${hit} ${miss}")
+
+    let dflt = -9
+    let e = text.find("q") ?? dflt
+    let f = text.find("o").unwrap_or(dflt)
+    println("${e} ${f}")
+
+    println(describe(text.find("world") ?? -1))
+    println(describe(text.find("nope") ?? -1))
+}

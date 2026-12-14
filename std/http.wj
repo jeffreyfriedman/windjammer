@@ -7,11 +7,52 @@
 use std::collections::HashMap
 
 //===============================================
+// HTTP METHOD
+//===============================================
+
+pub enum HttpMethod {
+    GET,
+    POST,
+    PUT,
+    DELETE,
+    PATCH,
+    HEAD,
+    OPTIONS,
+}
+
+impl HttpMethod {
+    pub fn as_str(self) -> string {
+        match self {
+            HttpMethod::GET => "GET",
+            HttpMethod::POST => "POST",
+            HttpMethod::PUT => "PUT",
+            HttpMethod::DELETE => "DELETE",
+            HttpMethod::PATCH => "PATCH",
+            HttpMethod::HEAD => "HEAD",
+            HttpMethod::OPTIONS => "OPTIONS",
+        }
+    }
+
+    pub fn from_str(s: string) -> Option<HttpMethod> {
+        match s {
+            "GET" | "get" | "Get" => Some(HttpMethod::GET),
+            "POST" | "post" | "Post" => Some(HttpMethod::POST),
+            "PUT" | "put" | "Put" => Some(HttpMethod::PUT),
+            "DELETE" | "delete" | "Delete" => Some(HttpMethod::DELETE),
+            "PATCH" | "patch" | "Patch" => Some(HttpMethod::PATCH),
+            "HEAD" | "head" | "Head" => Some(HttpMethod::HEAD),
+            "OPTIONS" | "options" | "Options" => Some(HttpMethod::OPTIONS),
+            _ => None,
+        }
+    }
+}
+
+//===============================================
 // CLIENT TYPES
 //===============================================
 
 struct Response {
-    status: int,
+    status: u16,
 }
 
 struct RequestBuilder {
@@ -31,21 +72,33 @@ fn get(url: string) -> Result<Response, string> {
 }
 
 @async
-fn post(url: string) -> RequestBuilder {
-    // Implementation wraps: reqwest::Client::new().post(url)
-    RequestBuilder {}
+fn post(url: string, body: string) -> Result<Response, string> {
+    // Implementation wraps: reqwest::Client::new().post(url).body(body)
+    Err("HTTP client requires reqwest (auto-added)")
 }
 
 @async
-fn put(url: string) -> RequestBuilder {
-    // Implementation wraps: reqwest::Client::new().put(url)
-    RequestBuilder {}
+fn put(url: string, body: string) -> Result<Response, string> {
+    // Implementation wraps: reqwest::Client::new().put(url).body(body)
+    Err("HTTP client requires reqwest (auto-added)")
 }
 
 @async
-fn delete(url: string) -> RequestBuilder {
+fn patch(url: string, body: string) -> Result<Response, string> {
+    // Implementation wraps: reqwest::Client::new().patch(url).body(body)
+    Err("HTTP client requires reqwest (auto-added)")
+}
+
+@async
+fn delete(url: string) -> Result<Response, string> {
     // Implementation wraps: reqwest::Client::new().delete(url)
-    RequestBuilder {}
+    Err("HTTP client requires reqwest (auto-added)")
+}
+
+@async
+fn head(url: string) -> Result<Response, string> {
+    // Implementation wraps: reqwest::Client::new().head(url)
+    Err("HTTP client requires reqwest (auto-added)")
 }
 
 // Response Methods
@@ -69,8 +122,8 @@ impl Response {
         Err("Not yet implemented")
     }
     
-    fn status_code(self) -> int {
-        // Wraps: response.status().as_u16()
+    fn status_code(self) -> u16 {
+        // Wraps: response.status_code() (HTTP status is 16-bit)
         self.status
     }
     
@@ -82,6 +135,35 @@ impl Response {
     fn is_success(self) -> bool {
         // Wraps: response.status().is_success()
         self.status >= 200 && self.status < 300
+    }
+}
+
+// Request with options: `http.request("GET", url).header(k, v).timeout_secs(5).send()`
+
+struct ClientRequest {
+    // Private: wraps the method, url, headers, body and timeout
+}
+
+fn request(method: string, url: string) -> ClientRequest {
+    // Implementation wraps: reqwest::Client::builder().timeout(..).build()?.request(method, url)
+    ClientRequest {}
+}
+
+impl ClientRequest {
+    fn header(self, key: string, value: string) -> ClientRequest {
+        self
+    }
+
+    fn body(self, body: string) -> ClientRequest {
+        self
+    }
+
+    fn timeout_secs(self, secs: int) -> ClientRequest {
+        self
+    }
+
+    fn send(self) -> Result<Response, string> {
+        Err("HTTP client requires reqwest (auto-added)")
     }
 }
 
@@ -184,7 +266,7 @@ impl Headers {
 //===============================================
 
 struct Request {
-    method: string,
+    method: HttpMethod,
     path: string,
     // Private: Wraps axum::extract::Request
 }
@@ -194,8 +276,10 @@ struct Router {
 }
 
 struct ServerResponse {
-    status: int,
-    headers: Vec<(string, string)>,
+    status: u16,
+    // The runtime's `ServerResponse.headers` is a `HashMap<String, String>` (windjammer-runtime http.rs), and so is the
+    // interpreter's: `r.headers.insert(k, v)` is the spelling that builds and runs in both.
+    headers: HashMap<string, string>,
     body: string,
     binary_body: Option<Vec<u8>>,
 }
@@ -262,8 +346,8 @@ impl Router {
 // Request - Extract Data from Requests
 
 impl Request {
-    fn method(self) -> string {
-        // Wraps: request.method().as_str()
+    fn method(self) -> HttpMethod {
+        // Wraps: request.method() → HttpMethod
         self.method
     }
     
@@ -303,10 +387,18 @@ impl Request {
 // ServerResponse - Build Responses
 
 impl ServerResponse {
+    // A one-entry `Content-Type` header map (a method, so the module's free-function table stays the runtime's own).
+    fn type_header(value: string) -> HashMap<string, string> {
+        let mut h = HashMap::new()
+        h.insert("Content-Type", value)
+        h
+    }
+
+    // Match windjammer-runtime: status is Windjammer `int` (i64); field stays u16.
     fn new(status: int, body: string) -> ServerResponse {
         ServerResponse {
-            status: status,
-            headers: vec![],
+            status: status as u16,
+            headers: HashMap::new(),
             body: body,
             binary_body: None,
         }
@@ -316,7 +408,7 @@ impl ServerResponse {
         ServerResponse {
             status: 200,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -324,7 +416,7 @@ impl ServerResponse {
     fn json(body: string) -> ServerResponse {
         ServerResponse {
             status: 200,
-            headers: vec![("Content-Type", "application/json")],
+            headers: Self::type_header("application/json"),
             body: body,
             binary_body: None,
         }
@@ -334,7 +426,7 @@ impl ServerResponse {
         ServerResponse {
             status: 200,
             body: "",
-            headers: vec![("Content-Type", "application/json")],
+            headers: Self::type_header("application/json"),
             binary_body: None,
         }
     }
@@ -343,7 +435,7 @@ impl ServerResponse {
         ServerResponse {
             status: 201,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -352,7 +444,7 @@ impl ServerResponse {
         ServerResponse {
             status: 204,
             body: "",
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -361,7 +453,7 @@ impl ServerResponse {
         ServerResponse {
             status: 400,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -370,7 +462,7 @@ impl ServerResponse {
         ServerResponse {
             status: 401,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -379,7 +471,34 @@ impl ServerResponse {
         ServerResponse {
             status: 403,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
+            binary_body: None,
+        }
+    }
+
+    fn payload_too_large(body: string) -> ServerResponse {
+        ServerResponse {
+            status: 413,
+            body: body,
+            headers: HashMap::new(),
+            binary_body: None,
+        }
+    }
+
+    fn too_many_requests(body: string) -> ServerResponse {
+        ServerResponse {
+            status: 429,
+            body: body,
+            headers: HashMap::new(),
+            binary_body: None,
+        }
+    }
+
+    fn service_unavailable(body: string) -> ServerResponse {
+        ServerResponse {
+            status: 503,
+            body: body,
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -388,15 +507,15 @@ impl ServerResponse {
         ServerResponse {
             status: 404,
             body: "Not Found",
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
 
     fn error(status: int, message: string) -> ServerResponse {
         ServerResponse {
-            status: status,
-            headers: vec![("Content-Type", "text/plain")],
+            status: status as u16,
+            headers: Self::type_header("text/plain"),
             body: message,
             binary_body: None,
         }
@@ -404,8 +523,8 @@ impl ServerResponse {
 
     fn binary(status: int, data: Vec<u8>) -> ServerResponse {
         ServerResponse {
-            status: status,
-            headers: vec![],
+            status: status as u16,
+            headers: HashMap::new(),
             body: "",
             binary_body: Some(data),
         }
@@ -414,7 +533,7 @@ impl ServerResponse {
     fn html(body: string) -> ServerResponse {
         ServerResponse {
             status: 200,
-            headers: vec![("Content-Type", "text/html")],
+            headers: Self::type_header("text/html"),
             body: body,
             binary_body: None,
         }
@@ -424,16 +543,16 @@ impl ServerResponse {
         ServerResponse {
             status: 500,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
     
-    fn with_status(status: int, body: string) -> ServerResponse {
+    fn with_status(status: u16, body: string) -> ServerResponse {
         ServerResponse {
             status: status,
             body: body,
-            headers: vec![],
+            headers: HashMap::new(),
             binary_body: None,
         }
     }
@@ -451,7 +570,7 @@ impl ServerResponse {
 // Implementation: windjammer_runtime::http (axum + tokio block_on, hidden from users)
 
 struct ServerRequest {
-    method: string,
+    method: HttpMethod,
     path: string,
     query: HashMap<string, string>,
     headers: Vec<(string, string)>,

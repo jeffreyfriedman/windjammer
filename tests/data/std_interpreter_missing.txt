@@ -1,0 +1,2 @@
+# std/<mod>.wj and std/<mod>/mod.wj top-level fns and consts with no interpreter builtin. Ratchet: only shrinks.
+# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement

@@ -1,0 +1,4 @@
+# Files allowed to contain a forbidden term (see docs/public-hygiene-patterns.txt).
+# This is known debt, not a license: each entry is production code that special-cases a
+# private project's crate or directory names. The list may only shrink; an entry whose file
+# no longer matches fails the test so stale entries get removed.

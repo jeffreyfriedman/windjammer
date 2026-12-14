@@ -17,8 +17,10 @@ static STDLIB_TRAITS_BOOTSTRAP: OnceLock<StdlibTraitsBootstrap> = OnceLock::new(
 
 fn stdlib_traits_bootstrap() -> &'static StdlibTraitsBootstrap {
     STDLIB_TRAITS_BOOTSTRAP.get_or_init(|| {
+        crate::debug_env::phase("bootstrap-start");
         let mut analyzer: Analyzer<'static> = Analyzer::new_empty(HashSet::new());
         build_stdlib_trait_definitions(&mut analyzer.trait_definitions);
+        crate::debug_env::phase("bootstrap-traits");
         analyzer
             .hydrate_prelude_trait_method_signatures()
             .expect("prelude trait method analysis (Drop, etc.)");
@@ -85,6 +87,11 @@ impl<'ast> Analyzer<'ast> {
         self.global_struct_field_types = types;
     }
 
+    /// Cross-file / same-file struct field type registry (name → field → Type).
+    pub fn global_struct_field_types(&self) -> &HashMap<String, HashMap<String, Type>> {
+        self.global_struct_field_types.as_ref()
+    }
+
     /// Module paths for each struct name (enables `dialogue::tree::DialogueNodeTree` field lookup).
     /// Accepts Arc to enable O(1) sharing across many files without deep cloning.
     pub fn set_struct_defining_module_paths(
@@ -106,6 +113,30 @@ impl<'ast> Analyzer<'ast> {
         analyzer.global_struct_field_types = struct_fields;
         analyzer.struct_defining_module_paths = module_paths;
         analyzer
+    }
+
+    /// The free function a bare call `name(..)` names when the analyzed file imports `name` with `use`
+    /// (C3 identity by declaration: a same-named trait method is not that function).
+    pub(crate) fn imported_free_function<'r>(&self, registry: &'r SignatureRegistry, name: &str) -> Option<&'r super::FunctionSignature> {
+        let path = self.imported_paths.get(name)?;
+        registry.imported_free_function(path).map(|(_, sig)| sig)
+    }
+
+    /// Declared types of the `const` / `static` items of the other files of a library (by name, only names
+    /// every file declares with one type). The analyzed file's own items are recorded over these.
+    pub fn seed_module_const_types(&mut self, consts: Arc<HashMap<String, Type>>) {
+        self.module_const_types = consts;
+    }
+
+    /// The declared types of every top-level `const` / `static` in `programs` (the crate-wide pre-pass, read from the
+    /// parsed files and not from cached metadata): a bare name when every declaration of it agrees, and each
+    /// constant as `module::NAME` (`small::LIMIT`) by the file that declares it. A bare name declared with two
+    /// different types is left out: a use resolves it by its own file's declaration or by `module::NAME`.
+    pub fn library_const_types(programs: &[crate::parser::Program<'_>]) -> HashMap<String, Type> {
+        let table = crate::type_inference::const_table::ConstTable::from_programs(programs);
+        let mut out = table.agreed();
+        out.extend(table.qualified());
+        out
     }
 
     fn new_with_shared_copy_structs(copy_structs: Arc<HashSet<String>>) -> Self {
@@ -148,6 +179,7 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
             generics: vec!["Rhs".to_string()],
             supertraits: vec![],
             methods: vec![TraitMethod {
+                type_params: vec![],
                 name: method.to_string(),
                 parameters: vec![
                     Parameter {
@@ -171,12 +203,14 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
                 is_async: false,
                 body: None,
                 doc_comment: None,
+                decorators: Vec::new(),
             }],
             associated_types: vec![AssociatedType {
                 name: "Output".to_string(),
                 concrete_type: None,
             }],
             doc_comment: None,
+            decorators: Vec::new(),
         }
     };
 
@@ -196,6 +230,7 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
             generics: vec![],
             supertraits: vec![],
             methods: vec![TraitMethod {
+                type_params: vec![],
                 name: "neg".to_string(),
                 parameters: vec![Parameter {
                     name: "self".to_string(),
@@ -209,12 +244,14 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
                 is_async: false,
                 body: None,
                 doc_comment: None,
+                decorators: Vec::new(),
             }],
             associated_types: vec![AssociatedType {
                 name: "Output".to_string(),
                 concrete_type: None,
             }],
             doc_comment: None,
+            decorators: Vec::new(),
         },
     );
 
@@ -227,6 +264,7 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
             generics: vec![],
             supertraits: vec![],
             methods: vec![TraitMethod {
+                type_params: vec![],
                 name: "drop".to_string(),
                 parameters: vec![Parameter {
                     name: "self".to_string(),
@@ -240,9 +278,11 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
                 is_async: false,
                 body: None,
                 doc_comment: None,
+                decorators: Vec::new(),
             }],
             associated_types: vec![],
             doc_comment: None,
+            decorators: Vec::new(),
         },
     );
 }

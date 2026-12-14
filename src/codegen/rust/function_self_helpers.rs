@@ -6,7 +6,105 @@ use crate::parser::*;
 
 use super::CodeGenerator;
 
+/// Where the declared parameters start among the emitted formal strings: after an implicit receiver
+/// (`fn set(x: T) { self.a = x }` emits `&mut self, x: T` but declares only `x`), else at 0. A declared
+/// `self` is skipped by the callers' own loops.
+pub(super) fn first_declared_formal_index(func: &FunctionDecl, emitted: &[String]) -> usize {
+    let implicit = !func.parameters.iter().any(|p| p.name == "self")
+        && emitted.first().is_some_and(|s| s.trim_start_matches('&').trim_start_matches("'a ").trim_start_matches("mut ") == "self");
+    usize::from(implicit)
+}
+
+/// A receiver the source declares (`&self` / `&mut self`): the contract of a trait method and its impls (W0016).
+pub(super) fn declared_receiver(param: &Parameter) -> Option<&'static str> {
+    match param.ownership {
+        _ if param.name != "self" => None,
+        OwnershipHint::Ref => Some("&self"),
+        OwnershipHint::Mut => Some("&mut self"),
+        _ => None,
+    }
+}
+
 impl<'ast> CodeGenerator<'ast> {
+    /// The one receiver decision codegen makes (convergence C5): spell a mode, never re-decide it.
+    /// Outside trait impls the mode is the IR solver's (the analyzer's only when no IR exists: isolated
+    /// unit tests); in a trait impl it is the trait's. `Owned` becomes `mut self` when the body writes
+    /// through `self`. `None` only when there is no mode at all.
+    pub(super) fn self_receiver(&mut self, analyzed: &AnalyzedFunction<'ast>) -> Option<&'static str> {
+        let func = &analyzed.decl;
+        let (mode, modifies) = if self.in_trait_impl {
+            (self.get_effective_self_ownership(&func.name, analyzed)?, self.function_modifies_self(func))
+        } else {
+            let mode = self
+                .ir_param_ownership_definitive("self")
+                .or_else(|| analyzed.inferred_ownership.get("self").copied())?;
+            (mode, self.function_modifies_self_or_derived(func))
+        };
+        let receiver = match mode {
+            OwnershipMode::Borrowed => "&self",
+            OwnershipMode::MutBorrowed => "&mut self",
+            OwnershipMode::Owned if modifies => "mut self",
+            OwnershipMode::Owned => "self",
+        };
+        self.sync_self_borrow_tracking_from_emitted_params(&[receiver.to_string()]);
+        self.record_self_receiver_upgrade(&func.name, None, receiver);
+        Some(receiver)
+    }
+
+    /// The formal the IR decides: the receiver spelling for `self`, else the value-formal mode.
+    pub(super) fn ir_decided_formal(&mut self, param: &Parameter<'ast>, analyzed: &AnalyzedFunction<'ast>, unused: &std::collections::HashSet<String>) -> Option<String> {
+        if param.name == "self" {
+            return Some(self.self_receiver(analyzed).unwrap_or("&self").to_string());
+        }
+        self.written_scalar_formal(param, analyzed).or_else(|| self.ir_value_formal(param, analyzed, unused))
+    }
+
+    /// O4 (convergence C5): a plain value formal (a non-Copy user type or a `Vec`, declared by value,
+    /// no pattern or pin) is spelled from the IR mode: `&T`, `&mut T` or `T`. Text, Copy, generic and
+    /// trait-impl formals keep their own spelling rules for now, and so do maps and sets: codegen still
+    /// lowers element comparisons in a loop over them for owned entries. `None` when the IR has no mode.
+    fn ir_value_formal(&mut self, param: &Parameter<'ast>, analyzed: &AnalyzedFunction<'ast>, unused: &std::collections::HashSet<String>) -> Option<String> {
+        let plain = crate::ir::formal_predicates::ir_spells_value_formal(param)
+            && !self.is_type_copy(&param.type_)
+            && !matches!(&param.type_, Type::Custom(n) if crate::analyzer::Analyzer::is_generic_type_param(&Type::Custom(n.clone())));
+        // Public formals too: other crates' call sites read the emitted formals from `metadata.json`.
+        if self.in_trait_impl || !plain {
+            return None;
+        }
+        let ty = self.type_to_rust(&param.type_);
+        let name = param.name.clone();
+        // The IR's mode; the analyzer's only where no IR exists (isolated unit tests).
+        let mode = self.ir_param_ownership_definitive(&name).or_else(|| analyzed.inferred_ownership.get(&name).copied())?;
+        // `mut p: T` declares an owned, rebindable binding (`p = next(p)`), whatever the body writes through it.
+        let mode = if param.is_mutable { OwnershipMode::Owned } else { mode };
+        let shown = if unused.contains(&name) { format!("_{name}") } else { name.clone() };
+        Some(match mode {
+            OwnershipMode::Borrowed => {
+                self.emitted_rust_ref_formals.insert(name.clone());
+                self.inferred_borrowed_params.insert(name.clone());
+                self.inferred_mut_borrowed_params.remove(&name);
+                format!("{shown}: &{ty}")
+            }
+            OwnershipMode::MutBorrowed => {
+                self.emitted_rust_ref_formals.insert(name.clone());
+                self.inferred_mut_borrowed_params.insert(name.clone());
+                self.inferred_borrowed_params.remove(&name);
+                format!("{shown}: &mut {ty}")
+            }
+            OwnershipMode::Owned => {
+                self.emitted_rust_ref_formals.remove(&name);
+                self.inferred_borrowed_params.remove(&name);
+                self.inferred_mut_borrowed_params.remove(&name);
+                // An owned binding the body writes through (`volume.push(x)`, a field store) is `mut`.
+                let rebinds = param.is_mutable
+                    || analyzed.mutated_parameters.contains(&name)
+                    || analyzed.field_mutated_parameters.contains(&name)
+                    || self.variable_needs_mut(&name);
+                format!("{}{shown}: {ty}", if rebinds { "mut " } else { "" })
+            }
+        })
+    }
+
     pub(super) fn method_returns_impl_struct(&self, func: &FunctionDecl) -> bool {
         use crate::parser::Type;
         let returns_self_type = match &func.return_type {
@@ -25,6 +123,14 @@ impl<'ast> CodeGenerator<'ast> {
         if self.function_returns_self_type(func) {
             return true;
         }
+        // Mutate-then-rebuild (`self.fields.push(x); Type { fields: self.fields }`) is a
+        // consuming builder, not a snapshot. Check mutation/moves before the clone-factory path.
+        if self.function_modifies_self(func)
+            || super::self_analysis::function_return_moves_self_fields(func)
+            || super::self_analysis::function_flows_self_through_local(func)
+        {
+            return true;
+        }
         if super::self_analysis::function_returns_new_instance_from_self_fields(
             func,
             Some(&self.signature_registry),
@@ -33,15 +139,6 @@ impl<'ast> CodeGenerator<'ast> {
             // Non-Copy: field-read rebuild is snapshot/clone (`&self`). Copy types use
             // cheap by-value receivers for consuming transforms like `double(self) -> Point`.
             return self.current_struct_is_copy();
-        }
-        if super::self_analysis::function_flows_self_through_local(func) {
-            return true;
-        }
-        if self.function_modifies_self(func) {
-            return true;
-        }
-        if super::self_analysis::function_return_moves_self_fields(func) {
-            return true;
         }
         false
     }
@@ -92,29 +189,27 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    /// Resolve the Rust receiver for a method whose analyzer ownership is `Owned`.
-    ///
-    /// The analyzer sets Owned for several reasons: match-on-self, consuming field
-    /// iteration, builder pattern, returning Self type, bare self consumption,
-    /// consuming method calls on self, non-Copy field moves, etc.
-    /// Codegen refines Owned into the appropriate Rust receiver:
-    /// - `mut self` — builder pattern (modifies + returns Self)
-    /// - `&mut self` — mutates fields only (e.g., set field to None, increment)
-    /// - `self` — all other Owned cases (the analyzer already validated consumption)
-    pub(super) fn owned_self_receiver(&self, func: &FunctionDecl) -> &'static str {
-        let body_modifies = self.function_modifies_self_or_derived(func);
-        let returns_impl_struct = self.method_returns_impl_struct(func);
-
-        if body_modifies && returns_impl_struct {
-            "mut self"
-        } else if body_modifies {
-            "&mut self"
-        } else if super::self_analysis::function_consumes_self(func) {
-            "self"
-        } else {
-            "&self"
-        }
+    /// Copy `self.field` reads (`pos_x: f32` into `Vec3::new`) are not partial moves.
+    // Missing field types stay moves so non-Copy ctor moves keep `mut self`.
+    pub(super) fn self_field_partial_move_needs_owned_receiver(&self, func: &FunctionDecl) -> bool {
+        let struct_name = self.current_struct_name.clone();
+        super::self_analysis::function_partial_moves_self_field_then_assigns_other_if(
+            func,
+            |field| {
+                let Some(sn) = struct_name.as_deref() else {
+                    return true;
+                };
+                let Some(fields) = self.lookup_struct_field_types(sn) else {
+                    return true;
+                };
+                match fields.get(field) {
+                    Some(ty) => !self.is_type_copy(ty),
+                    None => true,
+                }
+            },
+        )
     }
+
 
     /// Check if the struct currently being implemented is a Copy type.
     /// For Copy types, `self` (by value) is preferred over `&self` since
@@ -179,10 +274,13 @@ impl<'ast> CodeGenerator<'ast> {
         analyzer_ownership: Option<OwnershipMode>,
         actual_receiver: &str,
     ) {
+        // `mut self` is by-value owned (builder / partial move) — not `&mut self`.
+        // Collapsing it into MutBorrowed made the upgrade table force `&mut self` on
+        // re-emit and broke owned field moves (P3.584).
         let actual_mode = match actual_receiver {
-            "&mut self" | "mut self" => OwnershipMode::MutBorrowed,
+            "&mut self" => OwnershipMode::MutBorrowed,
             "&self" => OwnershipMode::Borrowed,
-            "self" => OwnershipMode::Owned,
+            "self" | "mut self" => OwnershipMode::Owned,
             _ => return,
         };
 
@@ -223,11 +321,16 @@ impl<'ast> CodeGenerator<'ast> {
                 self.expression_calls_self_method_with_recorded_receiver(value, struct_name, mode)
             }
             Statement::If {
+                condition,
                 then_block,
                 else_block,
                 ..
             } => {
-                then_block.iter().any(|s| {
+                self.expression_calls_self_method_with_recorded_receiver(
+                    condition,
+                    struct_name,
+                    mode,
+                ) || then_block.iter().any(|s| {
                     self.statement_calls_self_method_with_recorded_receiver(s, struct_name, mode)
                 }) || else_block.as_ref().is_some_and(|b| {
                     b.iter().any(|s| {
@@ -239,26 +342,40 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                 })
             }
-            Statement::For { body, .. } | Statement::While { body, .. } => body.iter().any(|s| {
+            Statement::For { body, .. } => body.iter().any(|s| {
                 self.statement_calls_self_method_with_recorded_receiver(s, struct_name, mode)
             }),
-            Statement::Match { arms, .. } => arms.iter().any(|arm| {
-                if let Expression::Block { statements, .. } = arm.body {
-                    statements.iter().any(|s| {
-                        self.statement_calls_self_method_with_recorded_receiver(
-                            s,
-                            struct_name,
-                            mode,
-                        )
+            Statement::While {
+                condition, body, ..
+            } => {
+                self.expression_calls_self_method_with_recorded_receiver(
+                    condition,
+                    struct_name,
+                    mode,
+                ) || body.iter().any(|s| {
+                    self.statement_calls_self_method_with_recorded_receiver(s, struct_name, mode)
+                })
+            }
+            Statement::Match { value, arms, .. } => {
+                self.expression_calls_self_method_with_recorded_receiver(value, struct_name, mode)
+                    || arms.iter().any(|arm| {
+                        if let Expression::Block { statements, .. } = arm.body {
+                            statements.iter().any(|s| {
+                                self.statement_calls_self_method_with_recorded_receiver(
+                                    s,
+                                    struct_name,
+                                    mode,
+                                )
+                            })
+                        } else {
+                            self.expression_calls_self_method_with_recorded_receiver(
+                                arm.body,
+                                struct_name,
+                                mode,
+                            )
+                        }
                     })
-                } else {
-                    self.expression_calls_self_method_with_recorded_receiver(
-                        arm.body,
-                        struct_name,
-                        mode,
-                    )
-                }
-            }),
+            }
             _ => false,
         }
     }
@@ -319,6 +436,11 @@ impl<'ast> CodeGenerator<'ast> {
         analyzed: &AnalyzedFunction<'ast>,
     ) -> Option<OwnershipMode> {
         if self.in_trait_impl {
+            // A receiver the impl method declares is its contract with the trait (W0016); a homonym trait in
+            // another module (two `InputPort`s) must not replace it.
+            if let Some(receiver) = analyzed.decl.parameters.first().filter(|p| declared_receiver(p).is_some()) {
+                return Some(if matches!(receiver.ownership, OwnershipHint::Mut) { OwnershipMode::MutBorrowed } else { OwnershipMode::Borrowed });
+            }
             if let Some(trait_name) = &self.current_trait_impl_name {
                 let methods = self.analyzed_trait_methods.get(trait_name).or_else(|| {
                     trait_name
@@ -327,7 +449,13 @@ impl<'ast> CodeGenerator<'ast> {
                         .and_then(|key| self.analyzed_trait_methods.get(key))
                 });
                 if let Some(trait_method) = methods.and_then(|m| m.get(func_name)) {
-                    if let Some(ownership) = trait_method.inferred_ownership.get("self").copied() {
+                    // The trait's declared receiver is the contract (W0016).
+                    match trait_method.decl.parameters.first().and_then(declared_receiver) {
+                        Some("&self") => return Some(OwnershipMode::Borrowed),
+                        Some(_) => return Some(OwnershipMode::MutBorrowed),
+                        None => {}
+                    }
+                    if let Some(ownership)= trait_method.inferred_ownership.get("self").copied() {
                         return Some(ownership);
                     }
                     if let Some(reg_own) =
@@ -525,12 +653,12 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Never inline test functions
-        if func.decorators.iter().any(|d| d.name == "test") {
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::Test)) {
             return false;
         }
 
         // Don't inline async functions (they're already state machines)
-        if func.decorators.iter().any(|d| d.name == "async") {
+        if func.decorators.iter().any(|d| d.is(DecoratorKind::Async)) {
             return false;
         }
 
@@ -560,5 +688,38 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Default: don't inline large functions
         false
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// A trait impl's non-`self` formal is the trait's (E0053): the trait method's mode for the parameter at the
+    /// same position, raised to `&mut` when an impl body mutates it (SPEC-OWN-004). `None` when the trait has no
+    /// analysis for the method.
+    pub(super) fn trait_formal_mode(&self, method: &str, param_idx: usize) -> Option<OwnershipMode> {
+        let trait_name = self.current_trait_impl_name.as_deref()?;
+        let key = trait_name.rsplit("::").next().unwrap_or(trait_name);
+        let trait_fn = self.analyzed_trait_methods.get(trait_name).or_else(|| self.analyzed_trait_methods.get(key))?.get(method)?;
+        let trait_param = trait_fn.decl.parameters.get(param_idx)?;
+        trait_fn.inferred_ownership.get(&trait_param.name).copied()
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// `mut p: P` declares the callee's own copy (SPEC-OWN-008, OWN-MUT-PARAM-COPY): an owned, mutable binding,
+    /// whatever the body writes through it. Trait impls keep the trait's formal (E0053).
+    pub(super) fn declared_mut_copy_formal(&mut self, param: &Parameter<'ast>, func: &FunctionDecl<'ast>) -> Option<String> {
+        if !param.is_mutable || param.name == "self" || param.pattern.is_some() || self.in_trait_impl
+            || matches!(param.type_, Type::Reference(_) | Type::MutableReference(_))
+        {
+            return None;
+        }
+        self.inferred_borrowed_params.remove(&param.name);
+        self.inferred_mut_borrowed_params.remove(&param.name);
+        self.emitted_rust_ref_formals.remove(&param.name);
+        self.str_ref_optimized_params.remove(&param.name);
+        if let Some(i) = func.parameters.iter().filter(|p| p.name != "self").position(|p| p.name == param.name) {
+            self.current_fn_emitted_mut_arg_indices.remove(&i);
+        }
+        Some(format!("mut {}: {}", param.name, self.type_to_rust(&param.type_)))
     }
 }

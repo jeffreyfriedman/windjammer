@@ -19,28 +19,43 @@ pub mod analyzer;
 pub mod auto_clone;
 pub mod auto_fix;
 pub mod cargo_toml;
+pub mod check;
+#[cfg(feature = "cli")]
+pub mod reduce; // `wj reduce`: automatic test-case reducer
+pub mod diagnostics;
 pub mod codegen;
 pub mod component_analyzer;
+pub mod compiler_config;
 pub mod config;
+pub mod debug_env;
+pub mod doctest; // ADR-0018 fenced examples and doctests
 pub mod error;
 pub mod error_codes;
 pub mod errors;
 pub mod ffi;
+pub mod formatter;
 pub mod fuzzy_matcher;
 pub mod ide_analysis;
 pub mod inference;
 pub mod interpreter;
+pub mod intrinsics;
 pub mod ir;
 pub mod lexer;
 pub mod linter;
+pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
+pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata;
 pub mod module_system;
+pub mod optimizer;
 pub mod package;
 pub mod parser;
 pub mod parser_impl;
 pub mod project_paths;
+pub mod resolve;
 pub mod source_map;
+pub mod embedded_assets;
 pub mod stdlib_scanner;
+pub mod stdlib_surface; // ADR-0018 declarative std surface tables
 #[cfg(feature = "highlighting")]
 pub mod syntax_highlighter;
 #[cfg(not(feature = "highlighting"))]
@@ -52,19 +67,18 @@ pub mod compiler_database;
 pub mod decorator_registry;
 pub mod ejector;
 pub mod error_mapper;
-pub mod lib_rs_generator;
-pub mod shader;
+pub mod toolchain; // identity, pin, stale warning, doctor, install-dev
 pub mod test_utils;
 pub mod type_classification;
 pub mod type_display;
 pub mod type_inference;
+pub mod typing;
 pub mod type_registry;
 pub mod wjsl;
 
 // CLI-related modules (required for wj binary)
-#[cfg(feature = "cli")]
 pub mod build_utils;
-#[cfg(feature = "cli")]
+pub mod cargo_cache; // Shared Cargo target dir outside repos
 pub mod cargo_integration; // Cargo build system integration
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -93,7 +107,7 @@ pub mod test_runner;
 
 /// Build a Windjammer project - compiles .wj files to Rust.
 /// Used by integration tests and CLI.
-pub use compiler::{build_project, build_project_ext};
+pub use compiler::{build_project, build_project_ext, build_project_with_config};
 
 pub use rust_integration_tests::sync_rust_integration_tests;
 
@@ -101,7 +115,7 @@ pub use rust_integration_tests::sync_rust_integration_tests;
 #[cfg(feature = "cli")]
 pub use build_utils::{generate_mod_file, strip_main_functions};
 #[cfg(feature = "cli")]
-pub use test_runner::run_tests;
+pub use test_runner::{run_tests, run_tests_with_options, TestRunOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum CompilationTarget {

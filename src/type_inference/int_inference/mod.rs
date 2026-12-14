@@ -6,10 +6,11 @@ use crate::parser::ast::core::{Expression, Item, Statement};
 use crate::parser::ast::operators::BinaryOp;
 use crate::parser::ast::types::Type;
 use crate::parser::Program;
-use crate::type_inference::int_implicit_casts::is_safe_implicit_cast;
+use crate::type_inference::int_implicit_casts::{is_safe_implicit_cast, promote_types};
 use crate::type_inference::struct_field_registry;
 use crate::type_inference::ExprId;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// Integer type (i32, i64, u32, u64, usize, etc.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,12 +59,18 @@ pub enum IntConstraint {
 pub struct IntInference {
     pub inferred_types: HashMap<ExprId, IntType>,
     constraints: Vec<IntConstraint>,
+    /// Nesting depth of block expressions whose value is used (`x += if c { a } else { b }`): the tails of
+    /// those blocks are values of the enclosing expression, not the function's implicit return.
+    value_block_depth: usize,
     pub errors: Vec<String>,
-    function_signatures: HashMap<String, (Vec<Type>, Option<Type>)>,
+    function_signatures: crate::type_inference::sig_table::SigTable,
     var_assignments: HashMap<String, ExprId>,
+    /// Element expr ids of `let v = vec![…]` / `[…]` so later `push`/`insert` args share that width.
+    var_collection_elements: HashMap<String, Vec<ExprId>>,
     var_types: HashMap<String, Type>,
     next_seq_id: usize,
-    struct_field_types: HashMap<String, HashMap<String, Type>>,
+    /// Shared between per-file clones; written via make_mut.
+    struct_field_types: std::sync::Arc<HashMap<String, HashMap<String, Type>>>,
     /// Library multipass: module path for the current `.wj` file (`dialogue/examples` → `["dialogue","examples"]`).
     current_file_module_path: Vec<String>,
     /// For each bare struct name, all module prefixes where that name is defined (disambiguate duplicates).
@@ -72,13 +79,19 @@ pub struct IntInference {
     imported_type_registry_keys: HashMap<String, String>,
     /// `pub use` from each module (`module_path` as `a::b` or `""` for crate root) → exported name → qualified struct key.
     module_re_exports: HashMap<String, HashMap<String, String>>,
+    /// External crate → directory (or file) containing `metadata.json` for cross-crate formals.
+    external_crate_metadata_paths: HashMap<String, PathBuf>,
+    /// Declared types of each dependency crate's constants (crate key -> name -> type).
+    external_crate_consts: HashMap<String, HashMap<String, Type>>,
     expr_id_cache: HashMap<(usize, usize, usize), ExprId>,
     current_file_id: usize,
     file_name_to_id: HashMap<String, usize>,
     id_to_file_name: HashMap<usize, String>,
     next_file_id: usize,
     current_impl_type: Option<String>,
-    const_types: HashMap<String, Type>,
+    const_types: crate::type_inference::const_table::ConstTable,
+    /// File being collected (const lookups resolve to this file's own declarations first).
+    current_file_name: String,
 }
 
 impl Default for IntInference {
@@ -92,23 +105,28 @@ impl IntInference {
         let mut inference = IntInference {
             inferred_types: HashMap::new(),
             constraints: Vec::new(),
+            value_block_depth: 0,
             errors: Vec::new(),
-            function_signatures: HashMap::new(),
+            function_signatures: crate::type_inference::sig_table::SigTable::default(),
             var_assignments: HashMap::new(),
+            var_collection_elements: HashMap::new(),
             var_types: HashMap::new(),
             next_seq_id: 1,
-            struct_field_types: HashMap::new(),
+            struct_field_types: Default::default(),
             current_file_module_path: Vec::new(),
             struct_defining_module_paths: HashMap::new(),
             imported_type_registry_keys: HashMap::new(),
             module_re_exports: HashMap::new(),
+            external_crate_metadata_paths: HashMap::new(),
+            external_crate_consts: HashMap::new(),
             expr_id_cache: HashMap::new(),
             current_file_id: 0,
             file_name_to_id: HashMap::new(),
             id_to_file_name: HashMap::new(),
             next_file_id: 1,
             current_impl_type: None,
-            const_types: HashMap::new(),
+            const_types: Default::default(),
+            current_file_name: String::new(),
         };
 
         // TDD FIX: Register stdlib method signatures (Vec, HashMap, etc.)
@@ -117,40 +135,30 @@ impl IntInference {
         inference
     }
 
-    /// Register common stdlib method signatures for type inference
+    /// Register stdlib method signatures from the shared SignatureRegistry baseline.
     fn register_stdlib_signatures(&mut self) {
-        use crate::parser::Type;
-
-        // Vec<T> methods
-        self.function_signatures.insert(
-            "Vec::with_capacity".to_string(),
-            (vec![Type::Custom("usize".to_string())], None),
-        );
-        self.function_signatures.insert(
-            "Vec::reserve".to_string(),
-            (vec![Type::Custom("usize".to_string())], None),
-        );
-        self.function_signatures.insert(
-            "Vec::resize".to_string(),
-            (vec![Type::Custom("usize".to_string()), Type::Int], None), // (new_len: usize, value: T)
-        );
-        self.function_signatures.insert(
-            "Vec::truncate".to_string(),
-            (vec![Type::Custom("usize".to_string())], None),
-        );
-
-        // HashMap<K,V> methods - REMOVED: Now auto-collected from std/collections.wj!
-        // The Windjammer stdlib defines HashMap, and the compiler automatically
-        // discovers its methods during analysis. No hard-coding needed!
-
-        // String methods
-        self.function_signatures.insert(
-            "String::with_capacity".to_string(),
-            (vec![Type::Custom("usize".to_string())], None),
-        );
+        // the stdlib's part is shared by every inference of the process and built on first use (`sig_table`)
+        fn stdlib() -> &'static std::collections::BTreeMap<String, crate::type_inference::sig_table::Sig> {
+            struct IntStdlibSigs(std::collections::BTreeMap<String, crate::type_inference::sig_table::Sig>);
+            let reg = crate::analyzer::SignatureRegistry::stdlib();
+            &reg.derived().get_or_build(|| IntStdlibSigs({
+                let mut table = std::collections::BTreeMap::new();
+                for (name, sig) in reg.all_signatures_for_suffix_search() {
+                    let param_types = if !sig.formal_param_types.is_empty() {
+                        sig.formal_param_types.clone()
+                    } else {
+                        sig.param_types.clone()
+                    };
+                    table.insert(name.clone(), (param_types, sig.return_type.clone()));
+                }
+                table
+            })).0
+        }
+        self.function_signatures = crate::type_inference::sig_table::SigTable::over(stdlib);
     }
 
     pub fn set_current_file(&mut self, file: String) -> usize {
+        self.current_file_name = file.clone();
         if let Some(&id) = self.file_name_to_id.get(&file) {
             self.current_file_id = id;
             id
@@ -179,7 +187,7 @@ impl IntInference {
         field_types: &HashMap<String, HashMap<String, Type>>,
     ) {
         for (struct_name, fields) in field_types {
-            self.struct_field_types
+            std::sync::Arc::make_mut(&mut self.struct_field_types)
                 .insert(struct_name.clone(), fields.clone());
         }
     }
@@ -199,6 +207,56 @@ impl IntInference {
         self.module_re_exports = re_exports;
     }
 
+    /// Register external crate metadata roots so imported callees (e.g. `use lib::double`
+    /// with `double(x: i32)`) constrain int literals via `metadata.json`.
+    pub fn set_external_crate_metadata_paths(&mut self, paths: &HashMap<String, PathBuf>) {
+        self.external_crate_metadata_paths = paths.clone();
+    }
+
+    pub fn add_external_crate_consts(&mut self, crate_key: &str, consts: HashMap<String, Type>) {
+        self.external_crate_consts.insert(crate_key.to_string(), consts);
+    }
+
+    /// Load function signatures from external `metadata.json` when the program imports
+    /// that crate (`use prebuilt_i32_lib::double`). Signature-driven — no name heuristics.
+    fn load_imported_external_function_signatures<'ast>(&mut self, program: &Program<'ast>) {
+        use crate::parser::ast::core::Item;
+
+        for item in &program.items {
+            let Item::Use { path, .. } = item else {
+                continue;
+            };
+            for path in crate::type_inference::expand_use_group(path) {
+            let mut module_path: Vec<String> = path
+                .iter()
+                .skip_while(|s| {
+                    s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super"
+                })
+                .cloned()
+                .collect();
+            if module_path.len() < 2 {
+                continue;
+            }
+            let imported_name = module_path.pop();
+            let Some(crate_name) = module_path.first() else {
+                continue;
+            };
+            let crate_key = crate_name.replace('-', "_");
+            let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key) else {
+                continue;
+            };
+            for (func_name, sig) in
+                crate::metadata::load_function_signatures_from_metadata(meta_dir)
+            {
+                self.function_signatures.insert(func_name, sig);
+            }
+            if let (Some(consts), Some(imported)) = (self.external_crate_consts.get(&crate_key), imported_name.as_deref()) {
+                self.const_types.load_imported_crate_consts(&crate_key, consts, imported);
+            }
+            }
+        }
+    }
+
     /// Register signatures/metadata from a program (no constraint collection).
     pub fn prepare_program<'ast>(&mut self, program: &Program<'ast>) {
         if let Some(first_item) = program.items.first() {
@@ -214,7 +272,19 @@ impl IntInference {
             self.register_const_and_static(item);
         }
 
+        self.load_imported_external_function_signatures(program);
+        self.register_own_functions(program);
         self.register_use_imports_from_items(&program.items);
+    }
+
+    /// A function this file declares is the contract for its bare calls: a same-named function of another module or
+    /// of a dependency (`is_row_key(k: u8)` beside this file's `is_row_key(prefix_len: usize, key)`) never replaces it.
+    pub fn register_own_functions<'ast>(&mut self, program: &Program<'ast>) {
+        for item in &program.items {
+            if matches!(item, crate::parser::ast::core::Item::Function { .. }) {
+                self.register_function_signature(item);
+            }
+        }
     }
 
     /// Collect integer constraints from a program (call [`Self::finish_solve`] after merging).
@@ -289,6 +359,18 @@ impl IntInference {
             .iter()
             .map(|(name, ty)| (name.clone(), format_type_for_ide(ty)))
             .collect()
+    }
+
+    /// Library-wide `const` / `static` name → type (merged across multipass files).
+    /// Codegen imports these into `module_const_types` so `use crate::m::VIEWER_GRID`
+    /// peers range literals correctly (P3.280).
+    pub fn export_const_types(&self) -> HashMap<String, Type> {
+        self.const_types.agreed()
+    }
+
+    /// Imported `const string` (metadata) lowers to `&'static str`.
+    pub fn register_string_const(&mut self, name: String) {
+        self.const_types.insert("", name, Type::String);
     }
 
     /// TDD FIX: Substitute generic type parameters with concrete types
@@ -389,7 +471,7 @@ impl IntInference {
                 for field in &decl.fields {
                     field_map.insert(field.name.clone(), field.field_type.clone());
                 }
-                self.struct_field_types.insert(key, field_map);
+                std::sync::Arc::make_mut(&mut self.struct_field_types).insert(key, field_map);
             }
             Item::Mod { name, items, .. } => {
                 let mut next = module_prefix.to_vec();
@@ -475,6 +557,18 @@ impl IntInference {
                         .insert(full_name, (param_types, func_decl.return_type.clone()));
                 }
             }
+            Item::Enum { decl, .. } => {
+                // Tuple variants are constructor functions: `Maybe::Some(10)` must type its
+                // payload from the declaration (`int` → i64), not default to i32.
+                for variant in &decl.variants {
+                    if let crate::parser::EnumVariantData::Tuple(payload) = &variant.data {
+                        self.function_signatures.insert(
+                            format!("{}::{}", decl.name, variant.name),
+                            (payload.clone(), Some(Type::Custom(decl.name.clone()))),
+                        );
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -482,10 +576,10 @@ impl IntInference {
     fn register_const_and_static<'ast>(&mut self, item: &Item<'ast>) {
         match item {
             Item::Const { name, type_, .. } => {
-                self.const_types.insert(name.clone(), type_.clone());
+                self.const_types.insert(&self.current_file_name.clone(), name.clone(), type_.clone());
             }
             Item::Static { name, type_, .. } => {
-                self.const_types.insert(name.clone(), type_.clone());
+                self.const_types.insert(&self.current_file_name.clone(), name.clone(), type_.clone());
             }
             Item::Mod { items, .. } => {
                 for sub_item in items {
@@ -501,6 +595,7 @@ impl IntInference {
             Item::Function { decl, .. } => {
                 self.expr_id_cache.clear();
                 self.var_assignments.clear(); // TDD FIX: Clear per-function scope
+                self.var_collection_elements.clear();
                 let saved_var_types = self.var_types.clone(); // TDD FIX: Save for later restore
                 for param in &decl.parameters {
                     self.var_types
@@ -509,6 +604,8 @@ impl IntInference {
                 // TDD FIX: Pre-pass - populate var_types from return statements
                 // e.g. "return count" with return type u32 → var_types["count"] = u32
                 // Enables compound assignment "count += 1" to infer 1_u32 before we process it
+                // do NOT stamp `-> i32` onto a `while i < …len()` counter — that
+                // forces `let mut i: i32` + `(i as usize)` vs `.len()`. Prefer usize; cast at return.
                 if let Some(return_type) = &decl.return_type {
                     for stmt in &decl.body {
                         if let Statement::Return {
@@ -516,7 +613,9 @@ impl IntInference {
                             ..
                         } = stmt
                         {
-                            self.var_types.insert(name.clone(), return_type.clone());
+                            if !Self::body_has_len_while_counter(&decl.body, name) {
+                                self.var_types.insert(name.clone(), return_type.clone());
+                            }
                         }
                     }
                 }
@@ -528,6 +627,8 @@ impl IntInference {
                 for stmt in &decl.body {
                     self.collect_statement_constraints(stmt, decl.return_type.as_ref());
                 }
+                // After body constraints, drop return MustBe conflicts for len-while counters
+                // by not having stamped return type in the pre-pass.
                 // TDD FIX: Restore saved var_types (clear function-local variables)
                 self.var_types = saved_var_types;
             }
@@ -536,12 +637,14 @@ impl IntInference {
                 for func in &block.functions {
                     self.expr_id_cache.clear();
                     self.var_assignments.clear(); // TDD FIX: Clear per-function scope
+                    self.var_collection_elements.clear();
                     let saved_var_types = self.var_types.clone(); // TDD FIX: Save for later restore
                     for param in &func.parameters {
                         self.var_types
                             .insert(param.name.clone(), param.type_.clone());
                     }
                     // TDD FIX: Pre-pass - populate var_types from return statements (same as Function)
+                    // skip `-> i32` stamp on `while i < …len()` counters.
                     if let Some(return_type) = &func.return_type {
                         for stmt in &func.body {
                             if let Statement::Return {
@@ -549,7 +652,9 @@ impl IntInference {
                                 ..
                             } = stmt
                             {
-                                self.var_types.insert(name.clone(), return_type.clone());
+                                if !Self::body_has_len_while_counter(&func.body, name) {
+                                    self.var_types.insert(name.clone(), return_type.clone());
+                                }
                             }
                         }
                     }
@@ -603,6 +708,98 @@ impl IntInference {
         }
     }
 
+    // True when `name` is the left side of `while name < … .len()`.
+    fn body_has_len_while_counter(body: &[&Statement<'_>], name: &str) -> bool {
+        for stmt in body {
+            match stmt {
+                Statement::While {
+                    condition:
+                        Expression::Binary {
+                            left: Expression::Identifier { name: n, .. },
+                            right,
+                            ..
+                        },
+                    body: while_body,
+                    ..
+                } if n == name => {
+                    if Self::expr_contains_len_call(right) {
+                        return true;
+                    }
+                    if Self::body_has_len_while_counter(while_body.as_slice(), name) {
+                        return true;
+                    }
+                }
+                Statement::While {
+                    body: while_body, ..
+                }
+                | Statement::For {
+                    body: while_body, ..
+                }
+                | Statement::Loop {
+                    body: while_body, ..
+                } => {
+                    if Self::body_has_len_while_counter(while_body.as_slice(), name) {
+                        return true;
+                    }
+                }
+                Statement::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    if Self::body_has_len_while_counter(then_block.as_slice(), name) {
+                        return true;
+                    }
+                    if let Some(b) = else_block {
+                        if Self::body_has_len_while_counter(b.as_slice(), name) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn expr_contains_len_call(expr: &Expression<'_>) -> bool {
+        match expr {
+            Expression::MethodCall { method, object, .. } => {
+                crate::codegen::rust::stdlib_method_traits::method_returns_usize_qualified(
+                    method,
+                    None,
+                    crate::analyzer::SignatureRegistry::stdlib(),
+                ) || Self::expr_contains_len_call(object)
+            }
+            Expression::MethodCall { object, .. } => Self::expr_contains_len_call(object),
+            Expression::FieldAccess { object, .. } => Self::expr_contains_len_call(object),
+            Expression::Call { function, .. } => Self::expr_contains_len_call(function),
+            _ => false,
+        }
+    }
+
+    /// ExprIds for value-producing tails of a statement list (if/else int unification).
+    fn branch_tail_expression_ids<'ast>(&mut self, stmts: &[&'ast Statement<'ast>]) -> Vec<ExprId> {
+        let Some(last) = stmts.last().copied() else {
+            return Vec::new();
+        };
+        match last {
+            Statement::Expression { expr, .. } => vec![self.get_expr_id(expr)],
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                let mut ids = self.branch_tail_expression_ids(then_block);
+                if let Some(else_b) = else_block {
+                    ids.extend(self.branch_tail_expression_ids(else_b));
+                }
+                ids
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn constrain_expr_to_int_type<'ast>(&mut self, expr: &Expression<'ast>, ty: &Type) {
         if let Some(int_ty) = self.extract_int_type(ty) {
             let expr_id = self.get_expr_id(expr);
@@ -613,6 +810,53 @@ impl IntInference {
             ));
         }
         self.collect_expression_constraints(expr, Some(ty));
+    }
+
+    /// `for` loop: constrain the iterable and the body. NUM-PROPAGATE (D-NUM-FOR-ACC): the loop
+    /// variable has the width of the elements of a local collection literal it iterates
+    /// (`let v = [1, 2]; for x in v { acc += x }`).
+    fn collect_for_constraints<'ast>(
+        &mut self,
+        pattern: &crate::parser::ast::core::Pattern<'ast>,
+        iterable: &Expression<'ast>,
+        body: &[&'ast Statement<'ast>],
+        return_type: Option<&Type>,
+    ) {
+        self.collect_expression_constraints(iterable, return_type);
+        let coll = match iterable {
+            Expression::Identifier { name, .. } => Some(name.as_str()),
+            Expression::Unary {
+                op: crate::parser::UnaryOp::Ref | crate::parser::UnaryOp::MutRef,
+                operand: Expression::Identifier { name, .. },
+                ..
+            } => Some(name.as_str()),
+            _ => None,
+        };
+        let loop_var = match pattern {
+            crate::parser::ast::core::Pattern::Identifier(n)
+            | crate::parser::ast::core::Pattern::MutBinding(n) => Some(n.clone()),
+            _ => None,
+        };
+        let elem_id = coll
+            .and_then(|c| self.var_collection_elements.get(c))
+            .and_then(|ids| ids.first().copied());
+        let saved = match (&loop_var, elem_id) {
+            (Some(n), Some(id)) => Some((n.clone(), self.var_assignments.insert(n.clone(), id))),
+            _ => None,
+        };
+        for s in body {
+            self.collect_statement_constraints(s, return_type);
+        }
+        if let Some((n, prev)) = saved {
+            match prev {
+                Some(p) => {
+                    self.var_assignments.insert(n, p);
+                }
+                None => {
+                    self.var_assignments.remove(&n);
+                }
+            }
+        }
     }
 
     fn collect_statement_constraints<'ast>(
@@ -632,14 +876,36 @@ impl IntInference {
                 // Don't pass return_type to let statement values - they have their own types!
                 self.collect_expression_constraints(value, type_.as_ref());
 
-                if let crate::parser::ast::core::Pattern::Identifier(var_name) = pattern {
+                let bound_name = match pattern {
+                    crate::parser::ast::core::Pattern::Identifier(var_name)
+                    | crate::parser::ast::core::Pattern::MutBinding(var_name) => {
+                        Some(var_name.as_str())
+                    }
+                    _ => None,
+                };
+                if let Some(var_name) = bound_name {
                     let value_id = self.get_expr_id(value);
-                    self.var_assignments.insert(var_name.clone(), value_id);
+                    self.var_assignments.insert(var_name.to_string(), value_id);
+                    if let Some(elems) = Self::collection_element_exprs(value) {
+                        let ids: Vec<crate::type_inference::ExprId> =
+                            elems.iter().map(|e| self.get_expr_id(e)).collect();
+                        if !ids.is_empty() {
+                            self.var_collection_elements
+                                .insert(var_name.to_string(), ids);
+                        }
+                    }
                     if let Some(ty) = type_ {
-                        self.var_types.insert(var_name.clone(), ty.clone());
+                        self.var_types.insert(var_name.to_string(), ty.clone());
                     } else if let Some(inferred_ty) = self.infer_type_from_expression(value) {
                         // TDD: Infer var type from StructLiteral, Call, etc. for method receiver resolution
-                        self.var_types.insert(var_name.clone(), inferred_ty);
+                        self.var_types.insert(var_name.to_string(), inferred_ty);
+                    } else if let Some(elem_ty) = Self::collection_literal_element_type(value) {
+                        // `let mut v = vec![1, 2, 3]` is `Vec<int>` so `v.push(4)` shares i64.
+                        self.var_types
+                            .insert(var_name.to_string(), Type::Vec(Box::new(elem_ty)));
+                    } else {
+                        // A new binding of the name shadows the earlier one: its type is not the earlier binding's.
+                        self.var_types.remove(var_name);
                     }
                     if let Some(int_ty) = explicit_type {
                         self.constraints.push(IntConstraint::MustBe(
@@ -656,7 +922,7 @@ impl IntInference {
             }
             Statement::Expression { expr, .. } => {
                 self.collect_expression_constraints(expr, return_type);
-                if let Some(ret_ty) = return_type {
+                if let Some(ret_ty) = return_type.filter(|_| self.value_block_depth == 0) {
                     if let Some(int_ty) = self.extract_int_type(ret_ty) {
                         let expr_id = self.get_expr_id(expr);
                         self.constraints.push(IntConstraint::MustBe(
@@ -671,14 +937,19 @@ impl IntInference {
                 value: Some(expr), ..
             } => {
                 self.collect_expression_constraints(expr, return_type);
-                if let Some(ret_ty) = return_type {
-                    if let Some(int_ty) = self.extract_int_type(ret_ty) {
-                        let expr_id = self.get_expr_id(expr);
-                        self.constraints.push(IntConstraint::MustBe(
-                            expr_id,
-                            int_ty,
-                            "return type".to_string(),
-                        ));
+                // Identifier returns must not MustBe-retype `.len()` while counters
+                // (`return i` with `-> i32` keeps `i: usize` from the while peer; codegen casts).
+                // Non-counter cases still get return width via the pre-pass `var_types` stamp.
+                if !matches!(expr, Expression::Identifier { .. }) {
+                    if let Some(ret_ty) = return_type {
+                        if let Some(int_ty) = self.extract_int_type(ret_ty) {
+                            let expr_id = self.get_expr_id(expr);
+                            self.constraints.push(IntConstraint::MustBe(
+                                expr_id,
+                                int_ty,
+                                "return type".to_string(),
+                            ));
+                        }
                     }
                 }
             }
@@ -699,6 +970,17 @@ impl IntInference {
                     for s in else_stmts {
                         self.collect_statement_constraints(s, return_type);
                     }
+                    let then_tails = self.branch_tail_expression_ids(then_block);
+                    let else_tails = self.branch_tail_expression_ids(else_stmts);
+                    for &t_id in &then_tails {
+                        for &e_id in &else_tails {
+                            self.constraints.push(IntConstraint::MustMatch(
+                                t_id,
+                                e_id,
+                                "if/else branches must have same integer type".to_string(),
+                            ));
+                        }
+                    }
                 }
             }
             Statement::While {
@@ -709,12 +991,12 @@ impl IntInference {
                     self.collect_statement_constraints(s, return_type);
                 }
             }
-            Statement::For { iterable, body, .. } => {
-                self.collect_expression_constraints(iterable, return_type);
-                for s in body {
-                    self.collect_statement_constraints(s, return_type);
-                }
-            }
+            Statement::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => self.collect_for_constraints(pattern, iterable, body, return_type),
             Statement::Assignment {
                 target,
                 value,
@@ -801,30 +1083,40 @@ impl IntInference {
                 // e.g. count += 1 where count: u32 → 1 must be u32, not i32
                 if compound_op.is_some() || is_compound_pattern {
                     let target_type = self.infer_type_from_expression(target);
-                    if let Some(ref tt) = target_type {
-                        if let Some(int_ty) = self.extract_int_type(tt) {
-                            // For compound pattern (x = x + 1), constrain the RHS of the binary op
-                            if is_compound_pattern {
-                                if let Expression::Binary { right, .. } = value {
-                                    let right_id = self.get_expr_id(right);
-                                    self.constraints.push(IntConstraint::MustBe(
-                                        right_id,
-                                        int_ty,
-                                        format!(
-                                            "compound pattern RHS must match LHS type {:?}",
-                                            int_ty
-                                        ),
-                                    ));
-                                }
-                            } else {
-                                // Explicit compound_op: constrain the value directly
+                    let mut int_ty_from_target = target_type
+                        .as_ref()
+                        .and_then(|tt| self.extract_int_type(tt));
+                    // For compound pattern (x = x + 1), constrain the RHS of the binary op
+                    if is_compound_pattern {
+                        if let Expression::Binary { left, right, .. } = value {
+                            let left_id = self.get_expr_id(left);
+                            let right_id = self.get_expr_id(right);
+                            self.constraints.push(IntConstraint::MustMatch(
+                                right_id,
+                                left_id,
+                                "compound pattern RHS must match LHS operand width".to_string(),
+                            ));
+                            if int_ty_from_target.is_none() {
+                                int_ty_from_target = self.resolve_expression_int_type(left);
+                            }
+                            if let Some(int_ty) = int_ty_from_target {
                                 self.constraints.push(IntConstraint::MustBe(
-                                    value_id,
+                                    right_id,
                                     int_ty,
-                                    format!("compound assignment target has type {:?}", int_ty),
+                                    format!(
+                                        "compound pattern RHS must match LHS type {:?}",
+                                        int_ty
+                                    ),
                                 ));
                             }
                         }
+                    } else if let Some(int_ty) = int_ty_from_target {
+                        // Explicit compound_op: constrain the value directly
+                        self.constraints.push(IntConstraint::MustBe(
+                            value_id,
+                            int_ty,
+                            format!("compound assignment target has type {:?}", int_ty),
+                        ));
                     }
                 }
             }
@@ -857,5 +1149,6 @@ include!("literal_inference.rs");
 include!("get_expr_id.rs");
 include!("binary_op_inference.rs");
 include!("expression_constraints.rs");
+include!("closure_unary_constraints.rs");
 include!("constraint_solving.rs");
 include!("get_int_type.rs");

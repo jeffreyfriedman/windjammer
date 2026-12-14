@@ -5,6 +5,22 @@ use super::CodeGenerator;
 
 #[allow(clippy::collapsible_match, clippy::collapsible_if)]
 impl<'ast> CodeGenerator<'ast> {
+    /// `object.method(..)` is an iterator adapter on a sequence (the sequence does not declare `method`, `Iterator`
+    /// does), possibly behind element-preserving adapters (`v.skip(1).take(2)`): its items borrow the sequence.
+    fn adapter_chain_on_collection(&self, object: &Expression, method: &str) -> bool {
+        let surface = self.core_surface();
+        if let Expression::MethodCall { object: inner, method: inner_method, .. } = object {
+            return surface.adapter_preserves_item(method) && self.adapter_chain_on_collection(inner, inner_method);
+        }
+        self.infer_expression_type(object).is_some_and(|ty| {
+            let container = match &ty {
+                Type::Reference(t) | Type::MutableReference(t) => t.as_ref(),
+                other => other,
+            };
+            surface.is_adapter_on_type(container, method)
+        })
+    }
+
     /// TDD FIX for E0507: Check if for-loop should borrow the iterable
     /// Only borrow if the base object is borrowed (not owned)
     pub(crate) fn should_borrow_for_iteration(&self, iterable: &Expression) -> bool {
@@ -31,12 +47,19 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Expression::FieldAccess { .. } = &**object {
                     return self.should_borrow_for_iteration(object);
                 }
-                if matches!(&**object, Expression::Index { .. }) {
-                    return true;
-                }
-                false
+                matches!(&**object, Expression::Index { .. })
             }
-            Expression::Identifier { name, .. } => self.for_loop_borrow_needed.contains(name),
+            Expression::Identifier { name, .. } => {
+                // `for_loop_borrow_needed` marks reuse after/in the loop, but demoted
+                // `&Vec`/`&Map` formals are already shared refs — prepending another
+                // `&` yields `&&Vec` (E0277). P3.614 headers_meta after `.len()` reuse.
+                self.for_loop_borrow_needed.contains(name)
+                    && !self.emitted_rust_ref_formals.contains(name)
+                    && !self.inferred_borrowed_params.contains(name)
+                    && !self.local_var_types.get(name).is_some_and(|t| {
+                        matches!(t, Type::Reference(_) | Type::MutableReference(_))
+                    })
+            }
             _ => false,
         }
     }
@@ -63,6 +86,10 @@ impl<'ast> CodeGenerator<'ast> {
                 false
             }
             Expression::Identifier { name, .. } => {
+                // P3.613: demoted `&Vec`/`&Map` formals (`emitted_rust_ref_formals`)
+                // iterate by shared ref even when the WJ AST still says owned `Vec` —
+                // loop bindings must be tracked as borrowed so `pair.0` clones (E0507)
+                // and compare sites do not star-deref into `str == &str` (E0277).
                 self.current_function_params.iter().any(|p| {
                     &p.name == name
                         && (matches!(p.ownership, crate::parser::OwnershipHint::Ref)
@@ -72,6 +99,7 @@ impl<'ast> CodeGenerator<'ast> {
                                     | crate::parser::Type::MutableReference(_)
                             ))
                 }) || self.inferred_borrowed_params.contains(name)
+                    || self.emitted_rust_ref_formals.contains(name)
                     || self.borrowed_iterator_vars.contains(name)
                     || self.local_var_types.get(name).is_some_and(|t| {
                         matches!(
@@ -81,11 +109,7 @@ impl<'ast> CodeGenerator<'ast> {
                         )
                     })
             }
-            Expression::MethodCall {
-                object,
-                method,
-                ..
-            } => {
+            Expression::MethodCall { object, method, .. } => {
                 let receiver = self
                     .mc_infer_method_receiver_type_name(object)
                     .or_else(|| self.infer_type_name(object));
@@ -96,6 +120,12 @@ impl<'ast> CodeGenerator<'ast> {
                     &self.signature_registry,
                 ) {
                     return false;
+                }
+                // An `Iterator<T>` adapter called on a sequence iterates it by reference (`v.skip(1)` is
+                // `v.iter().skip(1)`, items `&T`), decided by the receiver's declared type and the surface's
+                // declarations, link by link (`v.into_iter().rev()` yields what `v.into_iter()` yields).
+                if self.adapter_chain_on_collection(object, method) {
+                    return true;
                 }
                 crate::codegen::rust::stdlib_method_traits::method_returns_iterable_qualified(
                     method,
@@ -147,6 +177,38 @@ impl<'ast> CodeGenerator<'ast> {
         Self::variable_used_in_statements(body, "self")
     }
 
+    /// `for x in owner.field` / `owner.a.b` must borrow to avoid partial moves
+    // (`index.graph.nodes` while body reuses `index`, including `&Index`).
+    pub(crate) fn field_iterable_needs_borrow_when_owner_used_in_body(
+        &self,
+        iterable: &Expression,
+        body: &[&'ast Statement<'ast>],
+    ) -> bool {
+        let Expression::FieldAccess { object, .. } = iterable else {
+            return false;
+        };
+        // Nested `owner.a.b`: always borrow (cannot move Vec out of Graph).
+        if matches!(
+            &**object,
+            Expression::FieldAccess { .. } | Expression::Index { .. }
+        ) {
+            return true;
+        }
+        if let Expression::Identifier { name, .. } = &**object {
+            if name == "self" {
+                return false;
+            }
+            if self.inferred_borrowed_params.contains(name)
+                || self.inferred_mut_borrowed_params.contains(name)
+            {
+                return false;
+            }
+            return self.for_loop_field_owner_borrow_needed.contains(name)
+                || Self::variable_used_in_statements(body, name);
+        }
+        false
+    }
+
     /// For `for x in coll` when `coll` is borrowed (`&self.field`): if the body calls a method on
     /// `x` whose inferred receiver is `&mut self` (e.g. `System::update` on `Box<dyn System>`),
     /// the iterable must be `&mut coll`, not `&coll`.
@@ -158,24 +220,27 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> bool {
         if let Some(iter_t) = self.infer_expression_type(iterable) {
             if let Some(elem) = Self::extract_iterator_element_type(&iter_t) {
-                if body
+                // Known element type: only that type's method signatures. Do not
+                // scan every `::{method}` in the registry (`Section::render` is
+                // `&self`; an unrelated `Foo::render` must not force `&mut` iter).
+                return body
                     .iter()
-                    .any(|s| self.stmt_contains_mut_dispatch_on_var(s, loop_var, &elem))
-                {
-                    return true;
-                }
+                    .any(|s| self.stmt_contains_mut_dispatch_on_var(s, loop_var, &elem));
             }
         }
 
-        // Fallback: when element type inference fails, check if the loop body
-        // calls any method on the loop variable whose signature (from any type)
-        // has &mut self. This handles cases where metadata isn't available.
+        // Unknown element type: unique/consensus `&mut self`, not "any type
+        // has this method name".
         let mut methods_on_var = Vec::new();
         for stmt in body {
             Self::collect_methods_called_on(stmt, loop_var, &mut methods_on_var);
         }
         for method_name in &methods_on_var {
-            if self.any_signature_has_mut_self_for_method(method_name) {
+            if crate::analyzer::stdlib_method_traits::method_mutates_receiver_qualified(
+                method_name,
+                None,
+                &self.signature_registry,
+            ) {
                 return true;
             }
         }
@@ -257,34 +322,6 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn any_signature_has_mut_self_for_method(&self, method_name: &str) -> bool {
-        let suffix = format!("::{}", method_name);
-        for (name, sig) in self.signature_registry.all_signatures() {
-            if name.ends_with(&suffix) && sig.has_self_receiver {
-                if sig
-                    .param_ownership
-                    .first()
-                    .is_some_and(|o| *o == crate::analyzer::OwnershipMode::MutBorrowed)
-                {
-                    return true;
-                }
-            }
-        }
-        // Also check analyzed trait methods
-        for (_trait_name, methods) in &self.analyzed_trait_methods {
-            if let Some(af) = methods.get(method_name) {
-                if af
-                    .inferred_ownership
-                    .get("self")
-                    .is_some_and(|o| *o == crate::analyzer::OwnershipMode::MutBorrowed)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     fn peel_dispatch_element_type(ty: &Type) -> &Type {
         match ty {
             Type::Parameterized(name, args) if Self::type_base_is_box(name) && args.len() == 1 => {
@@ -337,12 +374,14 @@ impl<'ast> CodeGenerator<'ast> {
             Type::TraitObject(trait_name) => self
                 .trait_method_self_ownership_for_loop(trait_name, method)
                 .is_some_and(|o| o == crate::analyzer::OwnershipMode::MutBorrowed),
-            Type::Custom(type_name) => self
-                .signature_registry
-                .get_signature(&format!("{}::{}", type_name, method))
-                .filter(|s| s.has_self_receiver)
-                .and_then(|s| s.param_ownership.first().copied())
-                .is_some_and(|o| o == crate::analyzer::OwnershipMode::MutBorrowed),
+            Type::Custom(type_name) | Type::Parameterized(type_name, _) => {
+                let base = type_name.split('<').next().unwrap_or(type_name.as_str());
+                crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+                    method,
+                    Some(base),
+                    &self.signature_registry,
+                )
+            }
             _ => false,
         }
     }
@@ -405,9 +444,7 @@ impl<'ast> CodeGenerator<'ast> {
                         .iter()
                         .any(|s| self.stmt_contains_mut_dispatch_on_var(s, loop_var, elem))
             }
-            Statement::Loop { body, .. }
-            | Statement::Thread { body, .. }
-            | Statement::Async { body, .. } => body
+            Statement::Loop { body, .. } => body
                 .iter()
                 .any(|s| self.stmt_contains_mut_dispatch_on_var(s, loop_var, elem)),
             Statement::Match { value, arms, .. } => {
@@ -443,6 +480,38 @@ impl<'ast> CodeGenerator<'ast> {
                         && self.method_requires_mut_receiver_for_element_type(elem, method)
                     {
                         return true;
+                    }
+                }
+                // `x.child.method()` where `x` is the loop variable: resolve the receiver type
+                // through the struct field registry (same walk as the analyzer's `&mut self` rule).
+                if let Expression::FieldAccess { .. } = &**object {
+                    let mut fields: Vec<&str> = Vec::new();
+                    let mut cur: &Expression = object;
+                    while let Expression::FieldAccess { object: inner, field, .. } = cur {
+                        fields.push(field.as_str());
+                        cur = inner;
+                    }
+                    if matches!(cur, Expression::Identifier { name, .. } if name == loop_var) {
+                        fields.reverse();
+                        let mut ty = Some(elem.clone());
+                        for f in fields {
+                            ty = ty.and_then(|t| {
+                                let name = match t {
+                                    Type::Custom(n) | Type::Parameterized(n, _) => n,
+                                    Type::Reference(i) | Type::MutableReference(i) => match *i {
+                                        Type::Custom(n) | Type::Parameterized(n, _) => n,
+                                        _ => return None,
+                                    },
+                                    _ => return None,
+                                };
+                                let base = name.split('<').next().unwrap_or(&name).to_string();
+                                self.lookup_struct_field_types(&base)
+                                    .and_then(|m| m.get(f).cloned())
+                            });
+                        }
+                        if ty.is_some_and(|t| self.method_requires_mut_receiver_for_element_type(&t, method)) {
+                            return true;
+                        }
                     }
                 }
                 if self.expr_contains_mut_dispatch_on_var(object, loop_var, elem) {
@@ -505,13 +574,14 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::MacroInvocation { args, .. } => args
                 .iter()
                 .any(|a| self.expr_contains_mut_dispatch_on_var(a, loop_var, elem)),
-            Expression::ChannelSend { channel, value, .. } => {
-                self.expr_contains_mut_dispatch_on_var(channel, loop_var, elem)
-                    || self.expr_contains_mut_dispatch_on_var(value, loop_var, elem)
+            Expression::Scope { body, .. } => {
+                self.expr_contains_mut_dispatch_on_var(body, loop_var, elem)
             }
-            Expression::ChannelRecv { channel, .. } => {
-                self.expr_contains_mut_dispatch_on_var(channel, loop_var, elem)
-            }
+            Expression::Select { arms, .. } => arms.iter().any(|a| {
+                a.source
+                    .is_some_and(|s| self.expr_contains_mut_dispatch_on_var(s, loop_var, elem))
+                    || self.expr_contains_mut_dispatch_on_var(a.body, loop_var, elem)
+            }),
             _ => false,
         }
     }

@@ -3,7 +3,7 @@
 //! Separated from `file_compiler` so `ModuleCompiler` and path resolution stay in one place.
 
 use anyhow::Result;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::CompilationTarget;
@@ -231,15 +231,24 @@ fn compile_file_impl(
 
     // Cross-file ownership: load peer `*.wj.meta` (from prior `wj build` runs) into the registry
     // before analysis so call sites get `&` / `&mut` for callees defined in other files.
-    metadata::merge_wj_meta_signatures_from_dir(
-        source_root,
-        &mut module_compiler.global_signatures,
-    );
+    metadata::merge_wj_meta_signatures_from_dir_reaching(source_root, &module_compiler.config.cache_root(), Some(metadata::use_segments(&program)), &mut module_compiler.global_signatures);
+
+    // App `--module-file` (no `--library` / `--metadata`): load wj.toml path-dep
+    // signatures so mixed formals are visible at call sites. Compiler multipass
+    // already does this; ModuleCompiler previously skipped it.
+    if !module_compiler.path_dep_signatures_loaded {
+        crate::compiler::load_path_dep_signatures_into_registry(
+            source_root,
+            &mut module_compiler.global_signatures,
+            Some(&mut module_compiler.analyzer),
+        )?;
+        module_compiler.path_dep_signatures_loaded = true;
+    }
 
     // Rust leakage linter: warn about &self, .unwrap(), .iter(), & in calls
     if module_compiler.enable_lint {
         let file_name = input_path.to_string_lossy().to_string();
-        let mut rust_leakage = linter::rust_leakage::RustLeakageLinter::new(&file_name);
+        let mut rust_leakage = linter::rust_leakage::RustLeakageLinter::new(&file_name).with_spans(wj_parser.span_snapshot()).with_source(&source);
         rust_leakage.lint_program(&program);
         for diag in rust_leakage.diagnostics() {
             eprintln!("{}", diag);
@@ -247,7 +256,7 @@ fn compile_file_impl(
     }
 
     // DEBUG: Print Item::Mod entries in the AST
-    if std::env::var("WJ_DEBUG_AST").is_ok() {
+    if crate::debug_env::enabled("WJ_DEBUG_AST") {
         let file_name = input_path.file_name().unwrap().to_string_lossy();
         eprintln!("\n=== AST for {} ===", file_name);
         for (idx, item) in program.items.iter().enumerate() {
@@ -293,13 +302,13 @@ fn compile_file_impl(
     // ARENA FIX: ALWAYS store the parser to keep arena alive
     // The shared analyzer accumulates AST references from all files,
     // so we must keep all parsers alive for the entire compilation
-    module_compiler._parsers.push(wj_parser);
+    module_compiler._arena_owners.push(program.owner().clone());
     // Note: wj_parser has been moved and can't be used after this
 
     // Compile dependencies first (both use statements and mod declarations)
     for item in &program.items {
         // Handle use statements
-        if let parser::Item::Use { path, alias: _, .. } = item {
+        if let parser::Item::Use { path, .. } = item {
             let module_path = path.join("::");
 
             // Handle item imports: ./main::Args -> compile ./main, not ./main::Args
@@ -380,13 +389,7 @@ fn compile_file_impl(
         }
         // CROSS-MODULE STRUCT FIELD TYPES: Register struct field types for imported type inference
         if let parser::Item::Struct { decl, .. } = item {
-            let mut field_types = HashMap::new();
-            for field in &decl.fields {
-                field_types.insert(field.name.clone(), field.field_type.clone());
-            }
-            module_compiler
-                .global_struct_field_types
-                .insert(decl.name.clone(), field_types);
+            module_compiler.register_struct_field_types(input_path, decl);
         }
     }
 
@@ -406,12 +409,10 @@ fn compile_file_impl(
 
     // Register any newly discovered traits
     for trait_decl in module_compiler.trait_registry.values() {
-        let dummy_program = parser::Program {
-            items: vec![parser::Item::Trait {
-                decl: trait_decl.clone(),
-                location: parser::SourceLocation::default(),
-            }],
-        };
+        let dummy_program = parser::Program::new(vec![parser::Item::Trait {
+            decl: trait_decl.clone(),
+            location: parser::SourceLocation::default(),
+        }]);
         module_compiler
             .analyzer
             .register_traits_from_program(&dummy_program)
@@ -522,17 +523,20 @@ fn compile_file_impl(
         &source,
     )? {
         MainCodegenOutcome::EarlySuccess => Ok((HashSet::new(), Vec::new())),
-        MainCodegenOutcome::RustCode(rust_code) => write_single_file_outputs(
-            target,
-            source_root,
-            input_path,
-            output_dir,
-            module_compiler,
-            is_multi_file_project,
-            &program,
-            &signatures,
-            rust_code,
-        ),
+        MainCodegenOutcome::RustCode(rust_code) => {
+            let converged_signatures = module_compiler.global_signatures.clone();
+            write_single_file_outputs(
+                target,
+                source_root,
+                input_path,
+                output_dir,
+                module_compiler,
+                is_multi_file_project,
+                &program,
+                &converged_signatures,
+                rust_code,
+            )
+        }
     };
 
     if has_lint_errors {

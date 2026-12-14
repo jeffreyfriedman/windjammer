@@ -145,7 +145,14 @@ impl WindjammerLanguageServer {
                 let source_file = db.set_source_text(uri.clone(), content.clone());
                 let analysis = db.get_ide_analysis(source_file);
                 let symbols = db.get_symbols(source_file).clone();
-                let diagnostics = crate::ide_queries::to_lsp_diagnostics(&analysis.diagnostics);
+                // One schema for every consumer: the same records `wj check --json` prints.
+                let _ = &analysis.diagnostics;
+                let file = uri.to_file_path().map(|p| p.display().to_string()).unwrap_or_else(|_| uri.to_string());
+                let schema = windjammer::check::check_sources(
+                    std::path::Path::new("."),
+                    &[(file, content.clone())],
+                );
+                let diagnostics = crate::ide_queries::to_lsp_from_schema(&uri, &schema);
                 let inlay_hints = crate::ide_queries::to_inlay_hints(&analysis, &symbols, &content);
 
                 let mut inlay_hints_provider = InlayHintsProvider::new();
@@ -378,9 +385,12 @@ impl WindjammerLanguageServer {
         }
 
         let line = lines[position.line as usize];
-        let char_pos = position.character as usize;
+        // `character` is UTF-16 code units, not chars or bytes (LSP spec).
+        let byte_in_line =
+            windjammer::error::span_check::lsp_position_to_byte(line, 0, position.character)?;
+        let char_pos = line[..byte_in_line].chars().count();
 
-        if char_pos >= line.len() {
+        if char_pos >= line.chars().count() {
             return None;
         }
 
@@ -469,6 +479,7 @@ impl LanguageServer for WindjammerLanguageServer {
 
                 // Formatting
                 document_formatting_provider: Some(OneOf::Left(true)),
+                document_range_formatting_provider: Some(OneOf::Left(true)),
 
                 // Inlay hints (ownership annotations)
                 inlay_hint_provider: Some(OneOf::Left(true)),
@@ -861,13 +872,26 @@ impl LanguageServer for WindjammerLanguageServer {
     }
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
-        tracing::debug!("Format document: {}", params.text_document.uri);
+        let uri = params.text_document.uri;
+        tracing::debug!("Format document: {}", uri);
+        let Some(text) = self.documents.get(&uri).map(|d| d.clone()) else {
+            return Ok(None);
+        };
+        let opts = crate::formatting::options_for(&uri, &params.options);
+        Ok(crate::formatting::format_document(&text, &opts))
+    }
 
-        // TODO: Integrate with `wj fmt`
-        // - Format the document
-        // - Return text edits
-
-        Ok(None)
+    async fn range_formatting(
+        &self,
+        params: DocumentRangeFormattingParams,
+    ) -> Result<Option<Vec<TextEdit>>> {
+        let uri = params.text_document.uri;
+        tracing::debug!("Format range: {} {:?}", uri, params.range);
+        let Some(text) = self.documents.get(&uri).map(|d| d.clone()) else {
+            return Ok(None);
+        };
+        let opts = crate::formatting::options_for(&uri, &params.options);
+        Ok(crate::formatting::format_range(&text, &opts, params.range))
     }
 
     async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
@@ -932,12 +956,13 @@ impl LanguageServer for WindjammerLanguageServer {
         };
 
         // Find function at cursor position (simplified - look for function name before cursor)
-        let line_start = content
-            .lines()
-            .take(position.line as usize)
-            .map(|l| l.len() + 1)
-            .sum::<usize>();
-        let cursor_offset = line_start + position.character as usize;
+        let Some(cursor_offset) = windjammer::error::span_check::lsp_position_to_byte(
+            &content,
+            position.line,
+            position.character,
+        ) else {
+            return Ok(None);
+        };
 
         // Look backward for function call pattern
         let before_cursor = &content[..cursor_offset];

@@ -4,7 +4,7 @@
 //! - Type casts (expr as Type)
 //! - Unary operators (!expr, -expr, *expr, &expr, &mut expr)
 
-use crate::parser::{Expression, OwnershipHint, Type};
+use crate::parser::{Expression, Literal, OwnershipHint, Type, UnaryOp};
 
 use super::{operators, CodeGenerator};
 
@@ -16,15 +16,79 @@ impl<'ast> CodeGenerator<'ast> {
         expr: &Expression<'ast>,
         type_: &Type,
     ) -> String {
+        // collapse `(e as i32|i64) as usize` → `e as usize`.
+        // Terrain / frame_analysis wrote mid-width truncations; a single `as usize`
+        // is enough for non-negative index coords (and drops redundant mid casts).
+        if Self::cast_target_is_usize(type_) {
+            if let Expression::Cast {
+                expr: inner,
+                type_: mid,
+                ..
+            } = expr
+            {
+                if Self::cast_target_is_i32(mid) || Self::cast_target_is_i64(mid) {
+                    return self.generate_cast(inner, type_);
+                }
+            }
+        }
+
+        // P3.250: outer call-arg / assignment int targets (e.g. `Vec<u8>::push`) must not
+        // suffix nested bitop/shift literals as `_u8`. The cast result carries the target
+        // width; the operand is typed from its own peers (i64 & 0xff → 255_i64).
+        // also clear struct-field width so `field: (total / 3) as u64` does not
+        // force `3_u64` inside the division.
+        let prev_call_arg = self.call_arg_expected_type.take();
+        let prev_assign_int = self.assignment_int_target_type.take();
+        let prev_in_struct_field = self.in_struct_literal_field;
+        self.in_struct_literal_field = false;
+        // The cast applies to the WHOLE operand: an index-position `usize` expectation belongs to the
+        // cast's result, never to the operand's peers (`items[((i + 1) % n) as usize]` keeps `i` an
+        // `i64`; pushing `as usize` onto `i` mixes widths against `n`).
+        // A bare literal operand has no peers: in an index position it stays unsuffixed (`mask[0 as usize]`, not
+        // `mask[0_i64 as usize]`).
+        let operand_is_bare_int_literal = matches!(expr, Expression::Literal { value: Literal::Int(_), .. });
+        let prev_in_index = self.in_index_context;
+        if !operand_is_bare_int_literal {
+            self.in_index_context = false;
+        }
+
         // Add parentheses around binary expressions for correct precedence
         // because `as` has higher precedence than arithmetic in Rust:
         // `a + b as usize` is parsed as `a + (b as usize)`, not `(a + b) as usize`
         let mut expr_str = match expr {
+            // `-1 as u8`: Rust would type the literal from the cast target (E0600 on unsigned);
+            // Windjammer's unsuffixed literal is `int` (i64), so the operand is `(-1_i64)`.
+            Expression::Unary {
+                op: UnaryOp::Neg,
+                operand:
+                    Expression::Literal {
+                        value: Literal::Int(n),
+                        ..
+                    },
+                ..
+            } => format!("(-{}_i64)", n),
             Expression::Binary { .. } => {
                 format!("({})", self.generate_expression(expr))
             }
             _ => self.generate_expression(expr),
         };
+
+        self.call_arg_expected_type = prev_call_arg;
+        self.assignment_int_target_type = prev_assign_int;
+        self.in_struct_literal_field = prev_in_struct_field;
+        self.in_index_context = prev_in_index;
+        // Copy cast targets must not keep a stale shared borrow on the operand
+        // (`&idx as usize` → E0606). Strip leading `&` before composing the cast.
+        // also strip operand `.clone()` — Copy cast results never need it
+        // (`children_copy[c].clone() as u64` → `children_copy[c] as u64`).
+        if self.is_type_copy(type_) {
+            if let Some(rest) = expr_str.strip_prefix('&') {
+                if !rest.starts_with("mut ") {
+                    expr_str = rest.to_string();
+                }
+            }
+            crate::codegen::rust::expression_utilities::strip_trailing_clone(&mut expr_str);
+        }
         // E0606 FIX: Cannot cast &T as U (e.g. &i32 as usize).
         // When the cast source is a borrowed parameter or a borrowed match arm
         // binding, auto-deref first.
@@ -54,7 +118,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         let type_str = self.type_to_rust(type_);
-        format!("{} as {}", expr_str, type_str)
+        let cast = format!("{} as {}", expr_str, type_str);
+        crate::codegen::rust::expression_utilities::sanitize_cast_trailing_clone(&cast)
     }
 
     /// Generate code for unary expression (!expr, -expr, *expr, &expr, &mut expr)
@@ -116,6 +181,13 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
+        // `&v[a..b]`: the desugared slice already generates `&v[a..b]`.
+        if matches!(op, crate::parser::UnaryOp::Ref)
+            && self.expr_is_slice_sugar(operand)
+        {
+            return self.generate_expression(operand);
+        }
+
         let op_str = operators::unary_op_to_rust(op);
 
         // BORROW CONTEXT: When generating &expr or &mut expr, suppress Vec index
@@ -145,12 +217,25 @@ impl<'ast> CodeGenerator<'ast> {
         // CRITICAL: Preserve parentheses for binary expressions in unary context
         // !(a || b) should generate !(a || b), not !a || b
         // Binary operators have lower precedence than unary operators, so we need parens
-        let needs_parens = matches!(operand, Expression::Binary { .. });
+        // A cast operand too: `-(x as i64)` must not become `-x as i64` (`as` binds looser).
+        let needs_parens = matches!(operand, Expression::Binary { .. } | Expression::Cast { .. });
 
         if needs_parens {
             format!("{}({})", op_str, operand_str)
         } else {
             format!("{}{}", op_str, operand_str)
         }
+    }
+
+    fn cast_target_is_usize(type_: &Type) -> bool {
+        matches!(type_, Type::Custom(n) if n == "usize")
+    }
+
+    fn cast_target_is_i32(type_: &Type) -> bool {
+        crate::ir::node::parser_type_to_base_type(type_) == crate::ir::safety_type::BaseType::I32
+    }
+
+    fn cast_target_is_i64(type_: &Type) -> bool {
+        matches!(type_, Type::Int) || matches!(type_, Type::Custom(n) if n == "i64" || n == "int")
     }
 }

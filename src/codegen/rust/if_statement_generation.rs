@@ -34,12 +34,14 @@ impl<'ast> CodeGenerator<'ast> {
         output.push_str("if ");
         let prev_if_cond = self.in_if_condition;
         self.in_if_condition = true;
-        let cond_str = self.generate_expression(condition);
+        let cond_str = self.generate_value_operand(condition);
         self.in_if_condition = prev_if_cond;
         let cond_str = self.coerce_forward_ref_params_in_if_condition(condition, cond_str);
+        let cond_str = self.coerce_owned_params_clone_in_if_condition(condition, cond_str);
         // Auto-deref borrowed bool in if-condition: `if r` where r: &bool → `if *r`
         let cond_str = if let Expression::Identifier { name, .. } = condition {
             if self.inferred_borrowed_params.contains(name.as_str())
+                || self.inferred_mut_borrowed_params.contains(name)
                 || self.borrowed_iterator_vars.contains(name)
             {
                 let inferred_type = self.infer_expression_type(condition);
@@ -99,6 +101,33 @@ impl<'ast> CodeGenerator<'ast> {
             ) || (self.in_expression_context && any_branch_suggests_owned_coercion));
         if coerce_string_in_branches {
             self.coerce_string_literals_to_owned = true;
+            // A sibling branch yields an owned `String`, so this value is owned even inside
+            // `format!` arguments (which otherwise keep literals as `&str`).
+            if !any_branch_has_as_str {
+                self.suppress_string_conversion.set(false);
+            }
+        }
+
+        // P3.370: `mean_a = if c { mean_a / n as f32 } else { 0.0 }` — else must not stay `_f64`
+        // when the then-branch (or sibling else tail) is concrete `f32`.
+        let mut prev_if_float_target = None;
+        if self.in_expression_context && else_body.is_some() {
+            let then_f = self.branch_tail_float_type(then_body);
+            let else_f = else_body
+                .as_ref()
+                .and_then(|eb| self.branch_tail_float_type(eb));
+            let pick_f32 = |t: &Type| {
+                crate::codegen::rust::type_classification_utilities::float_target(t) == "f32"
+            };
+            let unified = match (&then_f, &else_f) {
+                (Some(t), _) if pick_f32(t) => Some(t.clone()),
+                (_, Some(t)) if pick_f32(t) => Some(t.clone()),
+                _ => None,
+            };
+            if let Some(f32_ty) = unified {
+                prev_if_float_target = Some(self.assignment_float_target_type.clone());
+                self.assignment_float_target_type = Some(f32_ty);
+            }
         }
 
         self.indent_level += 1;
@@ -121,6 +150,10 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         self.in_void_block = old_in_void_block;
+
+        if let Some(prev) = prev_if_float_target {
+            self.assignment_float_target_type = prev;
+        }
 
         self.coerce_string_literals_to_owned = old_coerce_lit;
 

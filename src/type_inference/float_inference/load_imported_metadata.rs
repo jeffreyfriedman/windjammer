@@ -5,6 +5,7 @@ impl FloatInference {
 
         for item in &program.items {
             if let Item::Use { path, .. } = item {
+              for path in &crate::type_inference::expand_use_group(path) {
                 // Convert import path to file path
                 // e.g., "crate::math::vec3::Vec3" → "math/vec3.wj.meta" (skip type name!)
                 // e.g., "mylib::vec3::Vec3" → external crate, load from metadata.json
@@ -27,7 +28,11 @@ impl FloatInference {
                 if let (Some(crate_name), Some(ref ty_name)) = (module_path.first(), &type_name) {
                     let crate_key = crate_name.replace('-', "_");
                     if let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key) {
-                        let metadata_path = meta_dir.join("metadata.json");
+                        let Some(metadata_path) =
+                            crate::metadata::resolve_metadata_json_path(meta_dir)
+                        else {
+                            continue;
+                        };
                         if let Ok(meta_json) = std::fs::read_to_string(&metadata_path) {
                             if let Ok(crate_meta) =
                                 serde_json::from_str::<CrateMetadata>(&meta_json)
@@ -43,22 +48,19 @@ impl FloatInference {
                                         }
                                     }
                                     if !field_map.is_empty() {
-                                        self.struct_field_types.insert(ty_name.clone(), field_map);
+                                        std::sync::Arc::make_mut(&mut self.struct_field_types).insert(ty_name.clone(), field_map);
                                     }
                                 }
-                                // Load function signatures
-                                for (func_name, sig) in &crate_meta.functions {
-                                    let params: Vec<Type> = sig
-                                        .params
-                                        .iter()
-                                        .filter_map(|s| ModuleMetadata::deserialize_type(s))
-                                        .collect();
-                                    let return_type = sig
-                                        .return_type
-                                        .as_ref()
-                                        .and_then(|s| ModuleMetadata::deserialize_type(s));
-                                    self.function_signatures
-                                        .insert(func_name.clone(), (params, return_type));
+                                // Load function signatures (shared helper with int inference)
+                                for (func_name, sig) in
+                                    crate::metadata::load_function_signatures_from_metadata(
+                                        meta_dir,
+                                    )
+                                {
+                                    self.function_signatures.insert(func_name, sig);
+                                }
+                                if let Some(consts) = self.external_crate_consts.get(&crate_key) {
+                                    self.const_types.load_imported_crate_consts(&crate_key, consts, ty_name);
                                 }
                                 continue; // Handled, skip .wj.meta lookup
                             }
@@ -148,27 +150,15 @@ impl FloatInference {
                 }
 
                 // Try each candidate until we find one that exists.
-                // Check .wj-cache/ first, then fall back to colocated (legacy).
+                // Analysis metadata lives in the cache only; colocated sidecars are never read.
                 let mut found_metadata = false;
                 for candidate in &candidates {
-                    let cache_path = if let Some(ref root) = self.source_root {
-                        crate::metadata::meta_cache_root(root).join(candidate)
-                    } else {
-                        std::path::PathBuf::from(".wj-cache").join(candidate)
-                    };
-                    let legacy_path = if let Some(ref root) = self.source_root {
-                        root.join(candidate)
-                    } else {
-                        candidate.clone()
-                    };
-                    let full_meta_path = if cache_path.exists() {
-                        cache_path
-                    } else {
-                        legacy_path
-                    };
-
-                    if let Ok(meta_json) = std::fs::read_to_string(&full_meta_path) {
-                        if let Ok(meta) = serde_json::from_str::<ModuleMetadata>(&meta_json) {
+                    // only a current entry (fingerprinted by this compiler, its source unchanged) feeds inference
+                    if let Some(meta) = crate::metadata::read_current_cached_meta(
+                        self.source_root.as_ref().map(|(root, cache)| (root.as_path(), cache.as_path())),
+                        candidate,
+                    ) {
+                        {
                             // Load all function signatures from metadata
                             for (func_name, sig) in meta.functions {
                                 // Convert serialized types back to Type enum
@@ -198,7 +188,7 @@ impl FloatInference {
                                     }
                                 }
                                 if !field_map.is_empty() {
-                                    self.struct_field_types.insert(struct_name, field_map);
+                                    std::sync::Arc::make_mut(&mut self.struct_field_types).insert(struct_name, field_map);
                                 }
                             }
                             found_metadata = true;
@@ -208,6 +198,7 @@ impl FloatInference {
                 }
 
                 if !found_metadata {}
+              }
             }
         }
     }

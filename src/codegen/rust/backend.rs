@@ -11,12 +11,33 @@ use anyhow::Result;
 
 /// Rust code generation backend
 pub struct RustBackend {
-    // Future: Move CodeGenerator internals here
+    /// Where the `windjammer-runtime` crate lives, given by the driver (never guessed from a sibling
+    /// checkout or a directory name). `None`: the registry release matching this compiler.
+    runtime_path: Option<std::path::PathBuf>,
+    /// Path dependencies by crate name (`-` form), given by the driver. Absent: the registry.
+    crate_paths: std::collections::BTreeMap<String, std::path::PathBuf>,
+}
+
+fn toml_path(p: &std::path::Path) -> String {
+    p.display().to_string().replace('\\', "/")
 }
 
 impl RustBackend {
     pub fn new() -> Self {
-        Self {}
+        Self { runtime_path: None, crate_paths: Default::default() }
+    }
+
+    /// Point generated manifests at a `windjammer-runtime` checkout or the compiler's embedded copy.
+    pub fn with_runtime_path(mut self, path: std::path::PathBuf) -> Self {
+        self.runtime_path = Some(path);
+        self
+    }
+
+    /// Point generated manifests at a local checkout of the crate `name` (`-` or `_` spelling).
+    #[cfg(test)]
+    pub fn with_crate_path(mut self, name: &str, path: std::path::PathBuf) -> Self {
+        self.crate_paths.insert(name.replace('_', "-"), path);
+        self
     }
 
     /// Extract external crate dependencies from generated Rust code
@@ -69,18 +90,18 @@ edition = "2021"
         // Add detected dependencies with path references
         for dep in deps {
             let dep_line = match dep.as_str() {
-                "game_host_core" => {
-                    "game-host-core = { path = \"../game-host/game-host-core\" }\n".to_string()
-                }
-                "windjammer_app" => {
-                    "windjammer-app = { path = \"../game-host/game-host-core\" }\n".to_string()
-                }
-                "windjammer_runtime" => {
-                    "windjammer-runtime = { path = \"../windjammer/crates/windjammer-runtime\" }\n".to_string()
-                }
+                // Sibling-checkout layouts are never assumed: locations come from the driver.
+                "windjammer_runtime" => match &self.runtime_path {
+                    Some(p) => format!("windjammer-runtime = {{ path = \"{}\" }}\n", toml_path(p)),
+                    None => format!("windjammer-runtime = \"{}\"\n", env!("CARGO_PKG_VERSION")),
+                },
                 _ => {
-                    // Unknown external crate, add as crates.io dependency
-                    format!("{} = \"*\"\n", dep)
+                    let name = dep.replace('_', "-");
+                    match self.crate_paths.get(&name) {
+                        Some(p) => format!("{} = {{ path = \"{}\" }}\n", name, toml_path(p)),
+                        // Unknown external crate, add as crates.io dependency
+                        None => format!("{} = \"*\"\n", name),
+                    }
                 }
             };
             cargo_toml.push_str(&dep_line);
@@ -132,6 +153,49 @@ impl Default for RustBackend {
     }
 }
 
+impl RustBackend {
+    /// The generator half of [`CodegenBackend::generate`]: from the analyzer's and numeric inference's products to the
+    /// Rust text. Takes everything by value or reference, so a caller that already holds the products (the
+    /// `program_analysis` session of `wj check`) generates without analyzing again.
+    fn emit<'a>(
+        program: &Program<'a>,
+        compilation_target: CompilationTarget,
+        analyzed: &[crate::analyzer::AnalyzedFunction<'a>],
+        signatures: SignatureRegistry,
+        analyzed_trait_methods: std::collections::HashMap<String, std::collections::HashMap<String, crate::analyzer::AnalyzedFunction<'a>>>,
+        numeric_inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+    ) -> String {
+        let inference_ok = numeric_inference.errors.is_empty();
+        if !inference_ok {
+            for e in &numeric_inference.errors {
+                eprintln!("Numeric inference error (RustBackend): {}", e);
+            }
+        }
+
+        let mut generator = crate::codegen::CodeGenerator::new(signatures, compilation_target);
+        generator.set_analyzed_trait_methods(analyzed_trait_methods);
+        if inference_ok {
+            generator.set_numeric_inference(numeric_inference);
+        }
+
+        // Pass analyzed functions so codegen has ownership info
+        generator.generate_program(program, analyzed)
+    }
+
+    /// The Rust `generate` would produce for `program` with the default configuration, from products the caller
+    /// already computed: `analyzed`, `signatures` and `analyzed_trait_methods` of `Analyzer::analyze_program` and the
+    /// program's numeric inference. The linter pass of `generate` is left out: with lints not reported it has no output.
+    pub fn generate_from_products<'a>(
+        program: &Program<'a>,
+        analyzed: &[crate::analyzer::AnalyzedFunction<'a>],
+        signatures: SignatureRegistry,
+        analyzed_trait_methods: std::collections::HashMap<String, std::collections::HashMap<String, crate::analyzer::AnalyzedFunction<'a>>>,
+        numeric_inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+    ) -> String {
+        Self::emit(program, CompilationTarget::Rust, analyzed, signatures, analyzed_trait_methods, numeric_inference)
+    }
+}
+
 impl CodegenBackend for RustBackend {
     fn name(&self) -> &str {
         "Rust"
@@ -165,7 +229,7 @@ impl CodegenBackend for RustBackend {
             linter.lint_function(analyzed_func);
         }
         let diagnostics = linter.into_diagnostics();
-        for diagnostic in &diagnostics {
+        for diagnostic in diagnostics.iter().filter(|_| config.report_lints) {
             // Only print warnings and errors (not notes) to stderr
             if diagnostic.level != crate::linter::LintLevel::Allow {
                 eprintln!("{}", diagnostic);
@@ -174,21 +238,7 @@ impl CodegenBackend for RustBackend {
 
         let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
         numeric_inference.infer_program(program);
-        let inference_ok = numeric_inference.errors.is_empty();
-        if !inference_ok {
-            for e in &numeric_inference.errors {
-                eprintln!("Numeric inference error (RustBackend): {}", e);
-            }
-        }
-
-        let mut generator = crate::codegen::CodeGenerator::new(signatures, compilation_target);
-        generator.set_analyzed_trait_methods(analyzed_trait_methods);
-        if inference_ok {
-            generator.set_numeric_inference(numeric_inference);
-        }
-
-        // Pass analyzed functions so codegen has ownership info
-        let code = generator.generate_program(program, &analyzed);
+        let code = Self::emit(program, compilation_target, &analyzed, signatures, analyzed_trait_methods, numeric_inference);
 
         let mut output = CodegenOutput::new(code.clone(), "rs".to_string());
 
@@ -289,7 +339,7 @@ mod tests {
     fn test_dependency_tracking_extracts_external_crates() {
         // RED: This test should fail until we implement dependency tracking
         let generated_code = r#"
-use game_host_core::prelude::*;
+use acme_core::prelude::*;
 use windjammer_runtime::test::*;
 use std::collections::HashMap;
 
@@ -302,8 +352,8 @@ fn main() {
 
         // Should extract external crates, but NOT std
         assert!(
-            deps.contains(&"game_host_core".to_string()),
-            "Should extract game_host_core"
+            deps.contains(&"acme_core".to_string()),
+            "Should extract acme_core"
         );
         assert!(
             deps.contains(&"windjammer_runtime".to_string()),
@@ -319,9 +369,11 @@ fn main() {
     #[test]
     fn test_cargo_toml_includes_tracked_dependencies() {
         // GREEN: Test that Cargo.toml includes dependencies extracted from code
-        let backend = RustBackend::new();
+        let backend = RustBackend::new()
+            .with_runtime_path(std::path::PathBuf::from("/opt/wj/runtime"))
+            .with_crate_path("acme_core", std::path::PathBuf::from("/opt/wj/acme-core"));
         let generated_code = r#"
-use game_host_core::math::Vec3;
+use acme_core::math::Vec3;
 use windjammer_runtime::test::assert_eq;
 
 fn test() {}
@@ -329,10 +381,10 @@ fn test() {}
 
         let cargo_toml = backend.generate_cargo_toml_with_code(generated_code);
 
-        // Cargo.toml uses hyphens (game-host-core) not underscores
+        // Cargo.toml uses hyphens not underscores
         assert!(
-            cargo_toml.contains("game-host-core"),
-            "Cargo.toml should include game-host-core (with hyphens)"
+            cargo_toml.contains("acme-core"),
+            "Cargo.toml should include acme-core (with hyphens)"
         );
         assert!(
             cargo_toml.contains("windjammer-runtime"),
@@ -345,12 +397,21 @@ fn test() {}
 
         // Verify the actual format
         assert!(
-            cargo_toml.contains("game-host-core = { path = "),
+            cargo_toml.contains("acme-core = { path = "),
             "Should have proper dependency declaration for game-core"
         );
         assert!(
             cargo_toml.contains("windjammer-runtime = { path = "),
             "Should have proper dependency declaration for runtime"
         );
+    }
+
+    #[test]
+    fn test_cargo_toml_never_assumes_a_sibling_checkout() {
+        let cargo_toml = RustBackend::new().generate_cargo_toml_with_code(
+            "use acme_core::math::Vec3;\nuse windjammer_runtime::test::assert_eq;\n",
+        );
+        assert!(!cargo_toml.contains("../"), "no relative sibling paths:\n{cargo_toml}");
+        assert!(!cargo_toml.contains("path = "), "no path unless the driver gave one:\n{cargo_toml}");
     }
 }

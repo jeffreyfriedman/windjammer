@@ -110,6 +110,10 @@ pub enum BaseType {
     U32,
     U64,
     U128,
+    /// `usize`: a declared `usize`, or an index class (ADR-0028 NUM-USIZE).
+    Usize,
+    /// `isize`.
+    Isize,
     F32,
     F64,
     String,
@@ -153,6 +157,14 @@ pub enum BaseType {
     },
     /// Inferred — not yet determined by the solver.
     Inferred,
+}
+
+impl BaseType {
+    /// A number, `bool` or `char`: a value that holds no borrow.
+    pub fn is_scalar(&self) -> bool {
+        use BaseType::*;
+        matches!(self, Bool | I8 | I16 | I32 | I64 | I128 | U8 | U16 | U32 | U64 | U128 | Usize | Isize | F32 | F64 | Char)
+    }
 }
 
 /// Ownership mode for an IR node.
@@ -228,7 +240,7 @@ impl EffectSet {
 }
 
 /// Individual effect capabilities (WJ-SEC-01).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     FsRead,
     FsWrite,

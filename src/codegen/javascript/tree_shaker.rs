@@ -2,7 +2,7 @@
 //!
 //! Removes unused functions, variables, and imports from JavaScript output.
 
-use crate::parser::{Expression, Item, Program, Statement};
+use crate::parser::{DecoratorKind, Expression, Item, Program, Statement};
 use std::collections::HashSet;
 
 /// Tree shaker for JavaScript code
@@ -29,11 +29,6 @@ impl TreeShaker {
         }
     }
 
-    /// Add an entry point (function that should always be preserved)
-    pub fn add_entry_point(&mut self, name: String) {
-        self.entry_points.insert(name);
-    }
-
     /// Shake the tree - remove unused code from the program
     pub fn shake<'ast>(&mut self, program: &Program<'ast>) -> Program<'ast> {
         // Phase 1: Mark all used items starting from entry points
@@ -47,7 +42,7 @@ impl TreeShaker {
             .cloned()
             .collect();
 
-        Program { items }
+        Program::from_items_of(items, [program])
     }
 
     /// Mark all used items starting from entry points
@@ -194,7 +189,7 @@ impl TreeShaker {
             Item::Function { decl: func, .. } => {
                 // Keep if it's used or exported
                 self.used_functions.contains(&func.name)
-                    || func.decorators.iter().any(|d| d.name == "export")
+                    || func.decorators.iter().any(|d| d.is(DecoratorKind::Export))
             }
             Item::Struct { .. } => true, // Keep all structs for now (may be used in types)
             Item::Enum { .. } => true,   // Keep all enums for now
@@ -263,6 +258,7 @@ mod tests {
     #[test]
     fn test_tree_shaker_basic() {
         let program = Program {
+            owner: Default::default(),
             items: vec![
                 Item::Function {
                     decl: FunctionDecl {
@@ -344,6 +340,7 @@ mod tests {
     #[test]
     fn test_analyze_usage() {
         let program = Program {
+            owner: Default::default(),
             items: vec![
                 Item::Function {
                     decl: FunctionDecl {

@@ -1,451 +1,290 @@
-# Windjammer Programming Language
+# Windjammer
 
-**Write simple code. Run it fast. Debug it easily.**
+**Write it like a script. Ship it like Rust.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org)
+*80% of Rust's power with 20% of its complexity.* 
 
-A high-level programming language that combines Go's ergonomics with Rust's safety and performance—plus world-class IDE support.
+Windjammer is a clean, expressive language that compiles to
+Rust, with ergonomics as its first priority and performance close behind. You write plain values and functions; the
+compiler works out the borrows, moves and clones. Iterate instantly in the interpreter, then ship native Rust, or
+target Go, JavaScript and WebAssembly from the same code. Designed for developers and their coding agents alike.
 
-> **🎯 The 80/20 Language**: 80% of Rust's power with 20% of the complexity  
-> **🛠️ Production-Ready Tooling**: Complete LSP, debugging, and editor integration  
-> **📊 [Read the detailed comparison: Windjammer vs Rust vs Go](docs/COMPARISON.md)**
+[![CI](https://github.com/jeffreyfriedman/windjammer/actions/workflows/test.yml/badge.svg)](https://github.com/jeffreyfriedman/windjammer/actions/workflows/test.yml)
+![Version](https://img.shields.io/badge/version-0.50.0-blue)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg)](#license)
 
----
+## Why Windjammer
 
-## What is Windjammer?
+1. **Ownership, handled for you.** Parameters and `self` become `&`, `&mut` or moves automatically, and you can always
+   see what was chosen: `wj build --no-cargo FILE` writes out the Rust. See the [side-by-side](#same-program-less-noise).
+2. **Instant feedback, native output.** `wj run` starts a whole multi-module project in milliseconds, like `go run`:
+   it interprets by default and switches to the compiled path on its own when a program needs it. `wj build` and
+   `wj run --release` compile the same source to native Rust, with Go, JavaScript and WebAssembly backends alongside.
+3. **Made for agents.** Structured JSON diagnostics, offline docs search, an MCP server and a compact agent guide give
+   coding agents a fast, reliable write-check-run loop. See [For AI agents](#for-ai-agents).
 
-Windjammer is a pragmatic systems programming language that compiles to **Rust, JavaScript, and WebAssembly**, giving you:
+## For AI agents
 
-✅ **Memory safety** without garbage collection  
-✅ **Rust-level performance** (99%+ measured)  
-✅ **Multi-target compilation** - Rust, JavaScript (ES2020+), WebAssembly  
-✅ **276x faster compilation** with incremental builds  
-✅ **Automatic ownership inference** - no manual borrowing  
-✅ **Go-style concurrency** - familiar `go` keyword and channels  
-✅ **Modern syntax** - string interpolation, pipe operator, pattern matching  
-✅ **100% Rust compatibility** - use any Rust crate  
-✅ **World-class IDE support** - LSP, debugging, refactoring in VSCode/Vim/IntelliJ  
-✅ **AI-powered development** - MCP server for Claude, [consumer] code assistance  
-✅ **Production-ready** - comprehensive testing, fuzzing, security audit (A+ rating)  
-✅ **No lock-in** - `wj eject` converts your project to pure Rust anytime
+Windjammer is young, so start from its own docs rather than Rust or Python habits:
 
-**Perfect for:** Web APIs, CLI tools, microservices, data processing, learning systems programming
+- Read [docs/agent/WINDJAMMER_FOR_AGENTS.md](docs/agent/WINDJAMMER_FOR_AGENTS.md): a 2 KB sheet; the full [reference](docs/agent/WINDJAMMER_REFERENCE.md) is searchable with `wj docs <terms>`. Its code runs in CI.
+- Machine-readable index: [llms.txt](llms.txt). Everything inline: [llms-full.txt](llms-full.txt). Both are generated and drift-checked.
+- Check with `wj check --json FILE`, run with `wj run FILE` (or `wj run` inside a project), look things up with `wj docs <terms>`.
+- MCP server: [crates/windjammer-mcp](crates/windjammer-mcp/README.md) (check, run, test, format, docs search, explain error, more).
+- Changing the compiler itself: [AGENTS.md](AGENTS.md).
+- Benchmark: [bench/agent-dx](bench/agent-dx/README.md) runs the same task suite across six languages so agent results
+  can be compared directly.
 
-**Philosophy:** Provide 80% of developers with 80% of Rust's power while eliminating 80% of its complexity.
+## Quickstart
 
----
+Requires Rust 1.90 or newer.
 
-## Quick Start
-
-### Install
-
-```bash
-# macOS / Linux
-brew install windjammer
-
-# Or via Cargo
-cargo install windjammer
-
-# Or from source
+<!-- ignore: builds the compiler itself; CI builds wj before running the verified fences below -->
+```bash,ignore
 git clone https://github.com/jeffreyfriedman/windjammer.git
-cd windjammer
-cargo build --release
-./target/release/wj --version
+cd windjammer && cargo build --release
+export PATH="$PWD/target/release:$PATH"
 ```
 
-### Hello World
+Write a program and run it with no build step:
 
-Create `hello.wj`:
-
-```windjammer
+```sh,verify
+$ wj --version
+wj
+$ cat > hello.wj <<'EOF'
 fn main() {
     let name = "World"
-    println!("Hello, ${name}!")  // String interpolation!
+    println("Hello, ${name}!")
 }
+EOF
+$ wj run hello.wj
+Hello, World!
+$ wj check --json hello.wj
+{
+  "schema_version": 2,
+  "windjammer_version": "0.50.0",
+  "success": true,
+  "diagnostics": []
+}
+$ wj build --no-cargo hello.wj -o out
+$ cat out/hello.rs
+println!("Hello, {}!", name);
 ```
 
-Run it:
+`wj check --json` prints diagnostics for tools; `wj build --no-cargo` shows the Rust the program compiles to.
 
-```bash
-wj run hello.wj
-```
+`wj run` interprets: no build step, whole projects included (`wj run` in any directory of a project finds its
+`wj.toml`; `--bin NAME` picks a binary; `--watch` re-runs on save). `wj run --release` and `wj build` take the
+production path: transpile to Rust, then build with cargo. Details: [docs/INTERPRETER.md](docs/INTERPRETER.md).
 
-### HTTP Server Example
+## Same program, less noise
+
+A playlist with one mutating and two reading functions. Windjammer has no `&`, `&mut`, `.to_string()` or `format!` here;
+the compiler infers them. The generated Rust has exactly the signatures `fn add_song(list: &mut Playlist, song: String)`,
+`fn count(list: &Playlist)` and `fn describe(list: &Playlist)`. Both programs below are compiled and compared by
+[tests/readme_samples_test.rs](tests/readme_samples_test.rs); each prints `Road trip: Africa, Hey Jude` then `2 songs`.
 
 ```windjammer
-use std::http
+struct Playlist {
+    name: string,
+    songs: Vec<string>,
+}
+
+fn add_song(list: Playlist, song: string) {
+    list.songs.push(song)
+}
+
+fn count(list: Playlist) -> int {
+    list.songs.len()
+}
+
+fn describe(list: Playlist) -> string {
+    "${list.name}: ${list.songs.join(", ")}"
+}
 
 fn main() {
-    let server = http::Server::new()
-    
-    server.get("/", |req| {
-        http::Response::ok("Hello from Windjammer!")
-    })
-    
-    server.get("/user/:name", |req| {
-        let name = req.param("name")
-        http::Response::ok("Hello, ${name}!")
-    })
-    
-    println!("Server running on http://localhost:3000")
-    server.listen(3000)
+    let mut list = Playlist { name: "Road trip", songs: [] }
+    add_song(list, "Africa")
+    add_song(list, "Hey Jude")
+    println(describe(list))
+    println("${count(list)} songs")
 }
 ```
-
----
-
-## Key Features
-
-### 1. Memory Safety Without the Complexity
-
-Windjammer infers ownership and lifetimes automatically:
-
-```windjammer
-// No lifetime annotations needed!
-fn longest(s1: str, s2: str) -> str {
-    if s1.len() > s2.len() { s1 } else { s2 }
-}
-```
-
-Compiles to safe Rust:
 
 ```rust
-fn longest<'a>(s1: &'a str, s2: &'a str) -> &'a str {
-    if s1.len() > s2.len() { s1 } else { s2 }
+struct Playlist {
+    name: String,
+    songs: Vec<String>,
+}
+
+fn add_song(list: &mut Playlist, song: &str) {
+    list.songs.push(song.to_string());
+}
+
+fn count(list: &Playlist) -> usize {
+    list.songs.len()
+}
+
+fn describe(list: &Playlist) -> String {
+    format!("{}: {}", list.name, list.songs.join(", "))
+}
+
+fn main() {
+    let mut list = Playlist { name: "Road trip".to_string(), songs: vec![] };
+    add_song(&mut list, "Africa");
+    add_song(&mut list, "Hey Jude");
+    println!("{}", describe(&list));
+    println!("{} songs", count(&list));
 }
 ```
 
-### 2. Go-Style Concurrency
+You keep Rust's performance and safety; the ceremony goes away.
+
+## Tour
+
+Every snippet is executed in CI by the interpreter and its output checked.
+
+String interpolation with format specs, and `if` as an expression:
 
 ```windjammer
+// expect: Ada is 36, pi=3.14, [   42], small
+fn size(n: int) -> string {
+    if n < 10 { "small" } else { "large" }
+}
+
 fn main() {
-    let ch = chan::new()
-    
-    go {
-        ch.send("Hello from goroutine!")
+    let name = "Ada"
+    let age = 36
+    println("${name} is ${age}, pi=${3.14159:.2}, [${42:>5}], ${size(3)}")
+}
+```
+
+Pipe operator (`x |> f(a)` is `f(x, a)`):
+
+```windjammer
+// expect: 16
+fn add(a: int, b: int) -> int { a + b }
+fn square(a: int) -> int { a * a }
+
+fn main() {
+    let r = 1 |> add(1) |> add(2) |> square
+    println("${r}")
+}
+```
+
+Enums and pattern matching with guards:
+
+```windjammer
+// expect: circle 12
+// expect: big
+enum Shape {
+    Circle(int),
+    Rect(int, int),
+}
+
+fn describe(s: Shape) -> string {
+    match s {
+        Shape::Circle(r) => "circle ${r * r * 3}",
+        Shape::Rect(w, h) if w * h > 100 => "big",
+        Shape::Rect(w, h) => "rect ${w * h}",
     }
-    
-    let msg = ch.recv()
-    println!(msg)
+}
+
+fn main() {
+    println(describe(Shape::Circle(2)))
+    println(describe(Shape::Rect(20, 20)))
 }
 ```
 
-### 3. Multi-Target Compilation
-
-```bash
-# Compile to native binary
-wj build --target=rust
-
-# Compile to JavaScript (Node.js or browser)
-wj build --target=javascript
-
-# Compile to WebAssembly
-wj build --target=wasm
-```
-
-### 4. Modern Syntax
+Traits (derives are inferred; you never write `#[derive]`):
 
 ```windjammer
-// String interpolation
-let name = "Windjammer"
-println!("Hello, ${name}!")
-
-// Pipe operator
-let result = data
-    |> parse()
-    |> validate()
-    |> process()
-
-// Pattern matching with guards
-match value {
-    Some(x) if x > 0 => println!("Positive: ${x}")
-    Some(x) => println!("Non-positive: ${x}")
-    None => println!("No value")
+// expect: Circle r=2
+trait Named {
+    fn label(self) -> string
 }
 
-// Defer statement
-fn read_file(path: str) -> Result<String, Error> {
-    let file = fs::open(path)?
-    defer file.close()
-    file.read_to_string()
+struct Circle { r: int }
+
+impl Named for Circle {
+    fn label(self) -> string { "Circle r=${self.r}" }
 }
-```
-
-### 5. World-Class IDE Support
-
-**Language Server Protocol (LSP):**
-- ✅ Real-time type checking and error highlighting
-- ✅ Auto-completion for functions, types, and variables
-- ✅ Go-to-definition and find-references
-- ✅ Hover documentation
-- ✅ Inline code hints
-- ✅ Refactoring support (rename, extract function, inline variable)
-- ✅ Integration with VS Code, IntelliJ, Neovim, Emacs
-
-**MCP Server (AI Integration):**
-- ✅ Claude, [consumer] integration for code assistance
-- ✅ Natural language to Windjammer code translation
-- ✅ Automated refactoring suggestions
-- ✅ Intelligent error diagnosis and fixes
-
-### 6. Zero Lock-In
-
-Not sure if Windjammer is right for you? No problem!
-
-```bash
-wj eject
-```
-
-Converts your entire project to pure Rust:
-- ✅ Production-quality Rust code
-- ✅ Complete `Cargo.toml` with dependencies
-- ✅ Formatted with `rustfmt`, validated with `clippy`
-- ✅ No vendor lock-in whatsoever
-
----
-
-## Language Features
-
-### Core Features
-- ✅ Ownership and lifetime inference
-- ✅ Trait bound inference
-- ✅ Pattern matching with guards
-- ✅ Go-style concurrency (channels, spawn, defer)
-- ✅ String interpolation
-- ✅ Pipe operator
-- ✅ Decorator system
-- ✅ Macro system
-- ✅ Result and Option types
-- ✅ Error propagation with `?`
-
-### Type System
-- ✅ Strong static typing
-- ✅ Type inference
-- ✅ Generics
-- ✅ Traits (like Rust traits)
-- ✅ Sum types (enums)
-- ✅ Product types (structs)
-- ✅ Newtype pattern
-
-### Safety
-- ✅ No null pointers
-- ✅ No data races
-- ✅ Memory safety without GC
-- ✅ Thread safety
-- ✅ Immutable by default
-
----
-
-## Performance
-
-**Compilation Speed:**
-- ✅ **276x faster** hot builds (incremental compilation with Salsa)
-- ✅ Cold build: ~5-10s for medium project
-- ✅ Hot build: ~50ms for single file change
-
-**Runtime Performance:**
-- ✅ **99%+ of Rust's performance** (measured in benchmarks)
-- ✅ Zero-cost abstractions
-- ✅ No garbage collection overhead
-- ✅ SIMD vectorization
-- ✅ Advanced optimizations (15-phase pipeline)
-
----
-
-## Architecture
-
-Windjammer compiles through multiple stages:
-
-```
-.wj file → Lexer → Parser → Analyzer → Optimizer → Codegen → Target Code
-                                          ↓
-                                    15 Optimization Phases:
-                                    1-10: Analysis & transformation
-                                    11: String interning
-                                    12: Dead code elimination
-                                    13: Loop optimization
-                                    14: Escape analysis
-                                    15: SIMD vectorization
-```
-
-**Targets:**
-- **Rust** → Native binaries (Linux, macOS, Windows)
-- **JavaScript** → Node.js or browser (ES2020+, tree-shaking, minification)
-- **WebAssembly** → Browser or WASI runtime
-
----
-
-## Project Status
-
-**Current Version:** 0.38.6  
-**Status:** Production-ready for early adopters
-
-**What's Complete:**
-- ✅ Core language features
-- ✅ Multi-target compilation
-- ✅ 15-phase optimization pipeline
-- ✅ LSP server with full IDE integration
-- ✅ MCP server for AI assistance
-- ✅ Standard library (fs, http, json, crypto, etc.)
-- ✅ Testing framework
-- ✅ Fuzzing infrastructure
-- ✅ Security audit (A+ rating)
-- ✅ 420+ tests passing
-
-**What's Next:**
-- 🔄 Async/await syntax
-- 🔄 Const generics
-- 🔄 More standard library modules
-- 🔄 Documentation generator (`wj doc`)
-- 🔄 Package manager
-- 🔄 More language examples
-
----
-
-## Using Windjammer from Rust
-
-Windjammer libraries (like `windjammer-runtime`) are published to [crates.io](https://crates.io) and can be used directly in Rust projects!
-
-### Windjammer Runtime
-
-The Windjammer runtime provides essential functionality that Windjammer programs depend on:
-
-```toml
-[dependencies]
-windjammer-runtime = "0.37"
-```
-
-```rust
-use windjammer_runtime::http::Server;
 
 fn main() {
-    let server = Server::new("127.0.0.1:8080");
-    server.route("/", |_req| {
-        "Hello from Rust using Windjammer runtime!"
-    });
-    server.listen();
+    println(Circle { r: 2 }.label())
 }
 ```
 
-### Windjammer Standard Library
+Tests live in `*_test.wj` files and run without a build:
 
-Windjammer's standard library modules compile to idiomatic Rust code:
+```sh,verify
+$ cat > math_test.wj <<'EOF'
+fn double(n: int) -> int { n * 2 }
 
-```windjammer
-// Windjammer code
-use std::http
-
-fn main() {
-    let server = http::Server::new("127.0.0.1:8080")
-    server.route("/", fn(req) {
-        "Hello World"
-    })
-    server.listen()
+@test
+fn doubles_numbers() {
+    assert_eq(double(21), 42)
 }
+EOF
+$ wj test --interpret .
+test result: ok. 1 passed; 0 failed
 ```
 
-Compiles to Rust that you can use in any Rust project:
+More: [agent sheet](docs/agent/WINDJAMMER_FOR_AGENTS.md), [agent reference](docs/agent/WINDJAMMER_REFERENCE.md), [grammar](docs/windjammer.ebnf),
+[keywords](docs/reference/keywords.md), [standard library](docs/reference/stdlib.md), and cheatsheets from
+[Rust](docs/agent/cheatsheet_from_rust.md), [Go](docs/agent/cheatsheet_from_go.md),
+[Python](docs/agent/cheatsheet_from_python.md) and [TypeScript](docs/agent/cheatsheet_from_typescript.md).
 
-```bash
-wj build myapp.wj --target rust
-# Generates: build/myapp.rs
-```
+## Status
 
-### Benefits for Rust Developers
+Windjammer is pre-1.0 and moving quickly. Every backend runs the shared conformance suite in
+`tests/conformance_programs/`; per-program details are in [docs/reference/targets.md](docs/reference/targets.md):
 
-- ✅ **Faster prototyping**: Write Windjammer, compile to Rust
-- ✅ **Simpler syntax**: No explicit lifetimes or borrowing
-- ✅ **Same performance**: Compiles to idiomatic Rust code
-- ✅ **Gradual adoption**: Mix Windjammer and Rust in the same project
-- ✅ **No runtime overhead**: Pure compile-time transpilation
+<!-- wj:gen name=targets_summary -->
+| Backend | Conformance programs passing | Known unsupported |
+|---|---|---|
+| `rust` | 133 | 24 |
+| `go` | 156 | 1 |
+| `js` | 157 | 0 |
+<!-- wj:end -->
 
-### Example: Using Windjammer UI in Rust
+| Area | Tier |
+|---|---|
+| Rust backend and ownership inference | Primary target |
+| Interpreter (`wj run`, default dev path) | Preview ([details](docs/INTERPRETER.md)) |
+| Go, JavaScript, TypeScript | Preview |
+| WebAssembly | Preview |
+| WGSL shaders (`.wjsl`) | Preview |
+| Package registry, async surface | On the [roadmap](ROADMAP.md) |
 
-```toml
-[dependencies]
-windjammer-ui = "0.3"
-```
+Design decisions are recorded as [ADRs](docs/adr/README.md); current work is tracked in [docs/known-gaps.md](docs/known-gaps.md).
 
-```rust
-use windjammer_ui::components::{Button, Container, Text};
-use windjammer_ui::core::Style;
+### Performance
 
-fn main() {
-    let app = Container::new()
-        .child(Text::new("Hello from Rust!").render())
-        .child(
-            Button::new("Click me")
-                .on_click(|| println!("Clicked!"))
-                .render()
-        )
-        .style(Style::new().padding("16px"))
-        .render();
-    
-    // Render to desktop, web, or mobile
-    windjammer_ui::run(app);
-}
-```
+Windjammer compiles to ordinary Rust, so it builds on the same optimizer and runtime. A benchmark suite comparing
+Windjammer with hand-written Rust lives in `benchmarks/rust_parity/`; published results will appear here as CI records
+them. See [benchmarks/README.md](benchmarks/README.md).
 
-See [windjammer-ui documentation](https://docs.rs/windjammer-ui) for more details.
+## Ecosystem
 
----
+- [windjammer-ecosystem](https://github.com/jeffreyfriedman/windjammer-ecosystem): packages and apps written in Windjammer.
+- [windjammer-ui](https://github.com/jeffreyfriedman/windjammer-ui): a reactive UI framework for Windjammer.
+- Editors: language server in [crates/windjammer-lsp](crates/windjammer-lsp), VS Code extension in [vscode-extension/](vscode-extension/).
 
-## Examples
+## The `wj` command
 
-See the [examples/](examples/) directory for more:
+`wj new`, `wj run`, `wj build`, `wj check`, `wj test`, `wj docs`, `wj explain` and more: see the generated
+[CLI reference](docs/reference/cli.md).
 
-- **HTTP Server** - RESTful API with routing
-- **CLI Tool** - Command-line argument parsing
-- **Concurrent Processing** - Channels and goroutines
-- **WebAssembly** - Browser applications
-- **Database Access** - SQL queries with connection pooling
+## Roadmap and contributing
 
----
+See [ROADMAP.md](ROADMAP.md) for what's next and [docs/WHY.md](docs/WHY.md) for how Windjammer compares with other
+languages. Contributions are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+Bug reports with a small failing example are the fastest to fix.
 
-## Documentation
-
-- [Installation Guide](docs/INSTALLATION.md)
-- [Language Guide](docs/GUIDE.md)
-- [API Reference](docs/API_REFERENCE.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Comparison with Rust and Go](docs/COMPARISON.md)
-- [Contributing](CONTRIBUTING.md)
-- [Roadmap](ROADMAP.md)
-
----
-
-## Community
-
-- **GitHub**: [github.com/jeffreyfriedman/windjammer](https://github.com/jeffreyfriedman/windjammer)
-- **Issues**: Report bugs or request features
-- **Discussions**: Ask questions and share projects
-
----
+Documentation index: [docs/index.md](docs/index.md). Changelog: [CHANGELOG.md](CHANGELOG.md). Security: [SECURITY.md](SECURITY.md).
 
 ## License
 
-Dual-licensed under MIT OR Apache-2.0
-
----
-
-## Credits
-
+Dual-licensed under MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
 Created by [Jeffrey Friedman](https://github.com/jeffreyfriedman) and contributors.
-
-**Inspiration:**
-- Rust (safety and performance)
-- Go (simplicity and concurrency)
-- Swift (developer experience)
-- TypeScript (gradual typing)
-
----
-
-## Related Projects
-
-- **[windjammer-ui](https://github.com/jeffreyfriedman/windjammer-ui)** - Cross-platform UI framework
-
----
-
-**Made with ❤️ by developers who believe programming should be both safe AND simple.**

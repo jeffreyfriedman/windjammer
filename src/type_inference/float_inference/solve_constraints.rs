@@ -38,7 +38,7 @@ impl FloatInference {
                         let current = self.inferred_types.get(&expr_id).copied();
                         match current {
                             Some(FloatType::F64) => {
-                                if std::env::var("WJ_DEBUG_FLOAT_CONFLICT").is_ok() {
+                                if crate::debug_env::enabled("WJ_DEBUG_FLOAT_CONFLICT") {
                                     let source_text = self
                                         .debug_source
                                         .as_ref()
@@ -78,7 +78,7 @@ impl FloatInference {
                         let current = self.inferred_types.get(&expr_id).copied();
                         match current {
                             Some(FloatType::F32) => {
-                                if std::env::var("WJ_DEBUG_FLOAT_CONFLICT").is_ok() {
+                                if crate::debug_env::enabled("WJ_DEBUG_FLOAT_CONFLICT") {
                                     let source_text = self
                                         .debug_source
                                         .as_ref()
@@ -209,7 +209,9 @@ impl FloatInference {
                 expr: inner, type_, ..
             } => {
                 // Cast expression provides explicit type hint
-                if let Some(float_ty) = self.extract_float_type(type_) {
+                if let Some(float_ty) = self.extract_float_type(type_).filter(|_| {
+                    matches!(inner, Expression::Literal { value: crate::parser::Literal::Float(_), .. })
+                }) {
                     let inner_id = self.get_expr_id(inner);
                     let constraint = match float_ty {
                         FloatType::F32 => {
@@ -242,7 +244,7 @@ impl FloatInference {
                     if base == "Vec" && parameters.len() == 1 {
                         self.var_element_types
                             .insert(name.clone(), parameters[0].clone());
-                    } else if matches!(base, "HashMap" | "Map" | "BTreeMap")
+                    } else if crate::type_classification::is_map_type_name(base)
                         && parameters.len() == 2
                     {
                         // Store the value type (second parameter)

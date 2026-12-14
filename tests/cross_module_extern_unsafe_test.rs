@@ -14,19 +14,16 @@ use std::path::Path;
 use std::process::Command;
 
 fn compile_wj_to_rust(source: &str) -> String {
-    let test_dir = std::env::temp_dir().join("wj_cross_extern_test");
-    let _ = std::fs::remove_dir_all(&test_dir);
-    let _ = std::fs::create_dir_all(&test_dir);
+    // a private directory per call: several tests in this file compile concurrently
+    let scratch = tempfile::tempdir().unwrap();
+    let test_dir = scratch.path().to_path_buf();
 
     let input_file = test_dir.join("test_input.wj");
     std::fs::write(&input_file, source).unwrap();
 
-    let wj_binary = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("release")
-        .join("wj");
+    let wj_binary = Path::new(env!("CARGO_BIN_EXE_wj"));
 
-    let output = Command::new(&wj_binary)
+    let output = Command::new(wj_binary)
         .arg("build")
         .arg("--no-cargo")
         .arg("test_input.wj")

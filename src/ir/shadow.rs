@@ -57,31 +57,20 @@ impl ShadowValidationResult {
     }
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
-static SHADOW_VALIDATE_STRICT: AtomicBool = AtomicBool::new(false);
-
-/// Enable strict shadow validation (fail build on IR vs analyzer discrepancies).
-pub fn set_shadow_validate_strict(enabled: bool) {
-    SHADOW_VALIDATE_STRICT.store(enabled, Ordering::Relaxed);
-}
-
-/// Whether strict shadow validation is active.
-pub fn shadow_validate_strict() -> bool {
-    SHADOW_VALIDATE_STRICT.load(Ordering::Relaxed)
-}
-
-/// Log shadow discrepancies; return an error when strict mode is enabled.
-pub fn finish_shadow_validation(result: &ShadowValidationResult) -> Result<(), String> {
+/// Log shadow discrepancies; return an error when `strict` is set (from `CompilerConfig`).
+pub fn finish_shadow_validation(
+    result: &ShadowValidationResult,
+    strict: bool,
+) -> Result<(), String> {
     for d in &result.discrepancies {
-        if shadow_validate_strict() {
+        if strict {
             eprintln!("error: {}", d);
         } else {
             eprintln!("warning: {}", d);
         }
     }
 
-    if shadow_validate_strict() && !result.is_clean() {
+    if strict && !result.is_clean() {
         return Err(format!(
             "IR shadow validation failed: {} discrepancy(ies) across {} function(s)",
             result.discrepancies.len(),
@@ -247,9 +236,9 @@ mod tests {
         let mut lexer = crate::lexer::Lexer::new(source);
         let tokens = lexer.tokenize_with_locations();
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
-        let program = parser.parse().expect("parse");
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
         let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         validate_shadow(&analyzed, &registry)
     }
 

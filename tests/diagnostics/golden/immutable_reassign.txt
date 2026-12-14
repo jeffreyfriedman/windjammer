@@ -1,0 +1,13 @@
+error[WJ0051]: `x` is assigned after its declaration but is not declared `mut`
+  --> immutable_reassign.wj:4:5
+  |
+4 |     x = 20
+  |     ^ assigned here
+  :::  immutable_reassign.wj:3:9
+  |
+3 |     let x = 10
+  |         - declared without `mut`
+  = help: declare it with `mut x`
+  = note: local bindings are immutable unless declared `mut` (ADR-0002); `wj fix` adds every missing `mut`
+  = fix (auto-fixable): declare `x` as `mut`
+  = explain: wj explain WJ0051

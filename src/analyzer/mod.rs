@@ -7,35 +7,52 @@ use crate::parser::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub mod arena_escape;
+pub mod task_captures;
+pub mod task_structure;
 mod borrow_analysis;
+mod spawn_capture;
+pub(crate) use spawn_capture::param_captured_by_spawned_closure;
 mod cache_locality;
+pub(crate) mod nested_mod_items;
+pub(crate) mod field_enum_borrow;
+mod field_moves;
 mod forbidden_patterns;
+pub mod for_in_mutation;
 mod function_analysis;
 mod generic_analysis;
 mod module_analysis;
 mod mutation_detection;
 mod optimization_detectors;
 mod parameter_analysis;
+pub(crate) mod param_scope;
 mod passthrough_inference;
+mod primitive_float_signatures;
+mod primitive_int_signatures;
 mod program_initialization;
+mod section_render_ownership_test;
 mod self_access_and_option_refs;
 mod self_analysis;
 mod self_binding_mutation;
 mod self_dispatch_for_loops;
 mod self_field_mutation;
 mod self_mutating_calls;
+mod field_cloneability;
+mod implicit_self;
 mod self_return_and_consumption;
 mod signature_registry;
+mod trait_key_set;
+pub(crate) mod trait_receivers;
 pub mod simd_loops;
 pub mod stdlib_method_traits;
 mod string_optimization;
 mod trait_analysis;
 mod type_checking;
 pub mod type_collector;
-pub(crate) mod field_enum_borrow;
 mod usage_tracking;
+pub(crate) mod written_params;
 
-pub use signature_registry::{FunctionSignature, SignatureRegistry};
+pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
 
 pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,
@@ -74,6 +91,10 @@ pub struct AnalyzedFunction<'ast> {
     pub field_extract_parameters: HashSet<String>,
     /// Parameters mutated via direct field/identifier assignment (not method-call-only).
     pub field_mutated_parameters: HashSet<String>,
+    /// Parameters a non-Copy field (or element) of which is moved out by value (`let b = p.bytes`,
+    /// `take(p.items)`, `return p.name`). Copy projections and text `let`s are reads, not moves. One
+    /// fact for the analyzer seed and codegen (C5: codegen no longer re-walks the body for it).
+    pub field_moved_parameters: HashSet<String>,
     /// Legacy: auto-clone analysis. Superseded by IR solver when `IrCutoverConfig.clones` is true.
     pub auto_clone_analysis: AutoCloneAnalysis,
     pub clone_optimizations: Vec<CloneOptimization>,
@@ -87,6 +108,37 @@ pub struct AnalyzedFunction<'ast> {
     pub cache_locality: CacheLocalityAnalysis,
     /// Legacy: str_ref optimization params. Superseded by IR solver when `IrCutoverConfig.str_ref` is true.
     pub str_ref_optimizable_params: HashSet<String>,
+    /// Inline modules that contain the definition (`["geo", "area"]`; empty at file level). With the name
+    /// (and the impl type for methods) this is the resolver's identity (`geo::area::f`, C3).
+    pub module_path: Vec<String>,
+    /// Declared types of the file's top-level `const` / `static` items (`const SIZE: i32`): a function body
+    /// that names one reads a value of that type (NUM-DECLARED for the numeric solver).
+    pub module_const_types: Arc<HashMap<String, Type>>,
+    /// The file's `type` aliases: name -> (generic parameters, target) (`type Pair<T> = (T, T)`).
+    pub type_aliases: TypeAliases,
+    /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
+    pub imported_paths: Arc<HashMap<String, String>>,
+    /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
+    pub param_traits: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// `type` aliases by name: (the alias's generic parameters, its target type).
+pub type TypeAliases = Arc<HashMap<String, (Vec<String>, Type)>>;
+
+impl<'ast> AnalyzedFunction<'ast> {
+    /// True when this is the analysis of `decl` itself, not of a same-name definition elsewhere
+    /// (another module or impl). Bodies are arena references shared with the AST, so they identify
+    /// the definition; body-less declarations fall back to the signature.
+    pub fn is_analysis_of(&self, decl: &FunctionDecl<'ast>) -> bool {
+        if self.decl.name != decl.name || self.decl.body.len() != decl.body.len() {
+            return false;
+        }
+        if decl.body.is_empty() {
+            return self.decl.parameters.len() == decl.parameters.len()
+                && self.decl.parent_type == decl.parent_type;
+        }
+        self.decl.body.iter().zip(&decl.body).all(|(a, b)| std::ptr::eq(*a, *b))
+    }
 }
 
 /// PHASE 5: Assignment operation that can be optimized to compound operator
@@ -237,7 +289,7 @@ pub enum CloneEliminationReason {
     CanMove,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum OwnershipMode {
     Owned,
     Borrowed,
@@ -266,12 +318,40 @@ impl<'ast> ImplSelfFieldContext<'ast> {
     }
 }
 
+/// Per-analyzer recursion depth counters (explicit state instead of thread-locals).
+#[derive(Debug, Default)]
+pub(crate) struct RecursionDepths {
+    pub(crate) self_field_stmt: std::cell::Cell<u32>,
+    pub(crate) self_field_expr: std::cell::Cell<u32>,
+    pub(crate) self_call_stmt: std::cell::Cell<u32>,
+    pub(crate) self_call_expr: std::cell::Cell<u32>,
+}
+
+impl RecursionDepths {
+    /// Enter a level; returns false (and leaves the counter unchanged) past the limit.
+    pub(crate) fn enter(counter: &std::cell::Cell<u32>) -> bool {
+        let cur = counter.get();
+        if cur > 1000 {
+            return false;
+        }
+        counter.set(cur + 1);
+        true
+    }
+
+    pub(crate) fn leave(counter: &std::cell::Cell<u32>) {
+        counter.set(counter.get() - 1);
+    }
+}
+
 pub struct Analyzer<'ast> {
     // Track variable ownership modes (reserved for future use)
     #[allow(dead_code)]
     variables: HashMap<String, OwnershipMode>,
     // Track enum definitions to determine if they're Copy
     copy_enums: HashSet<String>,
+    /// This program's enum declarations by name (`variant name`, payload): the types of the values a `match`
+    /// arm binds (a Copy payload is copied out of a borrowed scrutinee, not moved).
+    enum_variant_payloads: HashMap<String, Vec<(String, crate::parser::ast::EnumVariantData)>>,
     // Track struct definitions with @derive(Copy) to determine if they're Copy
     /// Arc-wrapped to avoid O(n) cloning when shared across 649+ library files.
     copy_structs: Arc<HashSet<String>>,
@@ -282,8 +362,17 @@ pub struct Analyzer<'ast> {
     // Track analyzed trait methods (trait_name -> method_name -> AnalyzedFunction)
     // PUBLIC: The generator needs this for trait signature inference
     pub analyzed_trait_methods: HashMap<String, HashMap<String, AnalyzedFunction<'ast>>>,
+    /// What the implementations seen so far do to the receivers of trait methods (the join over ALL impls: a later
+    /// program whose impls only read does not take it back). Shared by the files of a library.
+    pub(crate) trait_receivers: Arc<trait_receivers::TraitReceivers>,
+    /// Bounds of the type parameters in scope of the impl block, and of the function, being analyzed.
+    impl_type_bounds: trait_receivers::TypeBounds,
+    type_bounds: trait_receivers::TypeBounds,
     // Track which local variables are mutated (for automatic mut inference)
     mutated_variables: HashSet<String>,
+    /// `false` while asking "is this parameter mutated other than by rebinding the whole name"
+    /// (`h = step(h)` moves a value through the parameter; it does not write through a borrow).
+    pub(crate) rebind_is_mutation: std::cell::Cell<bool>,
     // Track functions in the current impl block (for cross-method analysis)
     current_impl_functions: Option<HashMap<String, crate::parser::ast::FunctionDecl<'ast>>>,
     /// Set while analyzing methods inside an `impl` block (inherent or trait impl body).
@@ -292,6 +381,12 @@ pub struct Analyzer<'ast> {
     /// Maps struct_name → { field_name → Type }.
     /// Arc-wrapped to avoid O(n) cloning when shared across 649+ files.
     global_struct_field_types: Arc<HashMap<String, HashMap<String, Type>>>,
+    /// Declared types of the program's top-level `const` / `static` items.
+    module_const_types: Arc<HashMap<String, Type>>,
+    /// The program's `type` aliases.
+    type_aliases: TypeAliases,
+    /// The analyzed file's `use` imports (bare name -> path).
+    imported_paths: Arc<HashMap<String, String>>,
     /// Unqualified struct name → module paths where it is defined (for qualified field lookup).
     /// Arc-wrapped to avoid O(n) cloning when shared across 649+ files.
     struct_defining_module_paths: Arc<HashMap<String, Vec<Vec<String>>>>,
@@ -304,6 +399,8 @@ pub struct Analyzer<'ast> {
     pub ownership_preconverged: bool,
     /// Top-level module functions in the current file (for mutual-recursion string contracts).
     top_level_functions: Option<HashMap<String, crate::parser::ast::FunctionDecl<'ast>>>,
+    /// Recursion guards for the self-mutation walkers (owned by this analyzer pass).
+    pub(crate) recursion_depths: RecursionDepths,
 }
 
 impl<'ast> Analyzer<'ast> {
@@ -315,18 +412,27 @@ impl<'ast> Analyzer<'ast> {
         Self {
             variables: HashMap::new(),
             copy_enums: HashSet::new(),
+            enum_variant_payloads: HashMap::new(),
             copy_structs,
             explicit_copy_structs: Arc::new(HashSet::new()),
             trait_definitions: HashMap::new(),
             analyzed_trait_methods: HashMap::new(),
+            trait_receivers: Arc::default(),
+            impl_type_bounds: HashMap::new(),
+            type_bounds: HashMap::new(),
             mutated_variables: HashSet::new(),
+            rebind_is_mutation: std::cell::Cell::new(true),
             current_impl_functions: None,
             self_impl_context: None,
             global_struct_field_types: Arc::new(HashMap::new()),
+            module_const_types: Arc::new(HashMap::new()),
+            type_aliases: Arc::new(HashMap::new()),
+            imported_paths: Arc::new(HashMap::new()),
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
             top_level_functions: None,
+            recursion_depths: RecursionDepths::default(),
         }
     }
 
@@ -343,8 +449,19 @@ impl<'ast> Analyzer<'ast> {
     /// Check for forbidden Rust-specific patterns that should not appear in Windjammer source.
     /// These are implementation details that the compiler should handle automatically.
     pub fn check_forbidden_rust_patterns(&self, program: &Program<'ast>) -> Result<(), String> {
-        forbidden_patterns::check_forbidden_rust_patterns(program)
+        forbidden_rust_patterns(program)
     }
+}
+
+/// `Analyzer::check_forbidden_rust_patterns` without an analyzer: the check reads only the AST, so `wj check` runs it
+/// without building the signature registry and the tables an `Analyzer` starts with.
+pub fn forbidden_rust_patterns(program: &Program<'_>) -> Result<(), String> {
+    forbidden_patterns::check_forbidden_rust_patterns(program)?;
+    arena_escape::gate(program)?;
+    // ADR-0004: every task is waited on (WJ0190); `wj check` reports it with a fix (check/tasks.rs)
+    task_structure::gate(program)?;
+    // WJ0202: a `for` loop must not change what it iterates; `wj check` reports it with spans (check/loop_mutation.rs)
+    for_in_mutation::gate(program)
 }
 
 #[cfg(test)]
@@ -380,27 +497,26 @@ mod tests {
     }
 
     #[test]
-    fn test_is_mutating_method() {
-        let analyzer = Analyzer::new();
+    fn test_mutating_method_stdlib_consensus() {
+        use crate::analyzer::stdlib_method_traits::method_mutates_receiver;
 
-        // Currently recognized mutating methods
-        assert!(analyzer.is_mutating_method("push"));
-        assert!(analyzer.is_mutating_method("push_str"));
-        assert!(analyzer.is_mutating_method("pop"));
-        assert!(analyzer.is_mutating_method("insert"));
-        assert!(analyzer.is_mutating_method("remove"));
-        assert!(analyzer.is_mutating_method("clear"));
-        assert!(analyzer.is_mutating_method("append"));
-        assert!(analyzer.is_mutating_method("take"));
-        assert!(analyzer.is_mutating_method("replace"));
-        assert!(analyzer.is_mutating_method("get_or_insert"));
+        assert!(method_mutates_receiver("push"));
+        assert!(method_mutates_receiver("push_str"));
+        assert!(method_mutates_receiver("pop"));
+        assert!(method_mutates_receiver("insert"));
+        assert!(method_mutates_receiver("remove"));
+        assert!(method_mutates_receiver("clear"));
+        assert!(method_mutates_receiver("append"));
+        assert!(method_mutates_receiver("take"));
+        assert!(method_mutates_receiver("get_or_insert"));
+        // `replace` is MutBorrowed on Option but Borrowed on String — unqualified consensus is false.
+        assert!(!method_mutates_receiver("replace"));
 
-        // Non-mutating methods
-        assert!(!analyzer.is_mutating_method("len"));
-        assert!(!analyzer.is_mutating_method("is_empty"));
-        assert!(!analyzer.is_mutating_method("get"));
-        assert!(!analyzer.is_mutating_method("iter"));
-        assert!(!analyzer.is_mutating_method("clone"));
+        assert!(!method_mutates_receiver("len"));
+        assert!(!method_mutates_receiver("is_empty"));
+        assert!(!method_mutates_receiver("get"));
+        assert!(!method_mutates_receiver("iter"));
+        assert!(!method_mutates_receiver("clone"));
     }
 
     #[test]

@@ -1,0 +1,227 @@
+//! Calendar part of `std::time` (needs the `datetime` feature and chrono): dates, formatting, parsing.
+
+use chrono::{DateTime as ChronoDateTime, Datelike, Local, Timelike, Utc};
+
+/// Windjammer `std::time::DateTime` — wraps UTC chrono datetime.
+#[derive(Debug, Clone)]
+pub struct DateTime {
+    inner: ChronoDateTime<Utc>,
+}
+
+impl DateTime {
+    pub fn timestamp(&self) -> i64 {
+        self.inner.timestamp()
+    }
+
+    pub fn timestamp_millis(&self) -> i64 {
+        self.inner.timestamp_millis()
+    }
+
+    pub fn format(&self, fmt: &str) -> String {
+        self.inner.format(fmt).to_string()
+    }
+
+    pub fn to_rfc3339(&self) -> String {
+        self.inner.to_rfc3339()
+    }
+
+    pub fn year(&self) -> i32 {
+        self.inner.year()
+    }
+
+    pub fn month(&self) -> u32 {
+        self.inner.month()
+    }
+
+    pub fn day(&self) -> u32 {
+        self.inner.day()
+    }
+
+    pub fn hour(&self) -> u32 {
+        self.inner.hour()
+    }
+
+    pub fn minute(&self) -> u32 {
+        self.inner.minute()
+    }
+
+    pub fn second(&self) -> u32 {
+        self.inner.second()
+    }
+
+    pub fn add_days(&self, days: i64) -> DateTime {
+        DateTime {
+            inner: self
+                .inner
+                .checked_add_signed(chrono::Duration::days(days))
+                .unwrap_or(self.inner),
+        }
+    }
+
+    pub fn add_hours(&self, hours: i64) -> DateTime {
+        DateTime {
+            inner: self
+                .inner
+                .checked_add_signed(chrono::Duration::hours(hours))
+                .unwrap_or(self.inner),
+        }
+    }
+
+    pub fn add_minutes(&self, minutes: i64) -> DateTime {
+        DateTime {
+            inner: self
+                .inner
+                .checked_add_signed(chrono::Duration::minutes(minutes))
+                .unwrap_or(self.inner),
+        }
+    }
+
+    pub fn add_seconds(&self, seconds: i64) -> DateTime {
+        DateTime {
+            inner: self
+                .inner
+                .checked_add_signed(chrono::Duration::seconds(seconds))
+                .unwrap_or(self.inner),
+        }
+    }
+}
+
+/// Current local datetime (Windjammer `std::time::now`, declared `-> DateTime` in `std/time.wj`).
+pub fn now() -> DateTime {
+    now_local_datetime()
+}
+
+/// Get current timestamp (seconds since epoch)
+pub fn timestamp() -> i64 {
+    Utc::now().timestamp()
+}
+
+/// Current UTC datetime (Windjammer `std::time::utc_now`).
+pub fn utc_now() -> DateTime {
+    DateTime { inner: Utc::now() }
+}
+
+/// Local datetime (Windjammer `std::time::now`).
+pub fn now_local_datetime() -> DateTime {
+    DateTime {
+        inner: Local::now().with_timezone(&Utc),
+    }
+}
+
+/// Parse RFC3339 datetime string.
+pub fn parse_rfc3339(s: &str) -> Result<DateTime, String> {
+    ChronoDateTime::parse_from_rfc3339(s)
+        .map(|dt| DateTime {
+            inner: dt.with_timezone(&Utc),
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Windjammer `std::time::now_unix()` alias.
+pub fn now_unix() -> i64 {
+    timestamp()
+}
+
+/// Get current timestamp (milliseconds since epoch)
+pub fn now_millis() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
+/// Get current date/time as string (ISO 8601)
+pub fn now_string() -> String {
+    Utc::now().to_rfc3339()
+}
+
+/// Get local date/time as string
+pub fn now_local() -> String {
+    Local::now().to_rfc3339()
+}
+
+/// Parse ISO 8601 date string  
+pub fn parse(s: &str) -> Result<i64, String> {
+    s.parse::<ChronoDateTime<Utc>>()
+        .map(|dt| dt.timestamp())
+        .map_err(|e| e.to_string())
+}
+
+/// Parse date string with custom format
+pub fn parse_format(s: &str, fmt: &str) -> Result<i64, String> {
+    ChronoDateTime::parse_from_str(s, fmt)
+        .map(|dt| dt.timestamp())
+        .map_err(|e| e.to_string())
+}
+
+/// Format timestamp as string
+pub fn format(timestamp: i64, format: &str) -> String {
+    ChronoDateTime::from_timestamp(timestamp, 0)
+        .unwrap_or_else(Utc::now)
+        .format(format)
+        .to_string()
+}
+
+/// Add seconds to timestamp
+pub fn add_seconds(timestamp: i64, seconds: i64) -> i64 {
+    ChronoDateTime::from_timestamp(timestamp, 0)
+        .and_then(|dt| dt.checked_add_signed(chrono::Duration::seconds(seconds)))
+        .map(|dt| dt.timestamp())
+        .unwrap_or(timestamp)
+}
+
+/// Add days to timestamp
+pub fn add_days(timestamp: i64, days: i64) -> i64 {
+    ChronoDateTime::from_timestamp(timestamp, 0)
+        .and_then(|dt| dt.checked_add_signed(chrono::Duration::days(days)))
+        .map(|dt| dt.timestamp())
+        .unwrap_or(timestamp)
+}
+
+/// Calculate duration in seconds between two timestamps
+pub fn duration_secs(start: i64, end: i64) -> i64 {
+    end - start
+}
+
+/// Calculate duration in milliseconds between two timestamps
+pub fn duration_millis(start: i64, end: i64) -> i64 {
+    (end - start) * 1000
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_now() {
+        let ts = timestamp();
+        assert!(ts > 1_600_000_000); // After 2020
+    }
+
+    #[test]
+    fn test_now_string() {
+        let s = now_string();
+        assert!(s.contains('T')); // ISO 8601 format has T separator
+                                  // RFC3339 format may have +00:00 instead of Z
+        assert!(s.contains('Z') || s.contains('+'));
+    }
+
+    #[test]
+    fn test_parse() {
+        let result = parse("2024-01-01T00:00:00Z");
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_add_seconds() {
+        let ts = 1_700_000_000i64;
+        let new_ts = add_seconds(ts, 3600);
+        assert_eq!(new_ts, ts + 3600);
+    }
+
+    #[test]
+    fn test_add_days() {
+        let ts = 1_700_000_000i64;
+        let new_ts = add_days(ts, 1);
+        assert_eq!(new_ts, ts + 86400);
+    }
+
+}

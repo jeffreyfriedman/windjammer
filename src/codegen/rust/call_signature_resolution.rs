@@ -9,11 +9,15 @@ use std::collections::HashMap;
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
 
+pub(crate) use super::trait_owned_string_write_back::{
+    trait_owned_string_write_back_is_noop, write_back_trait_owned_string_to_impls,
+};
+
 pub(crate) use super::signature_promotion::{
-    best_method_signature_for_receiver, body_borrow_must_not_replace_owned_copy_formal,
-    body_borrow_must_not_replace_owned_formal_stub, effective_user_arg_count,
-    has_stale_owned_non_copy_params, param_type_is_owned_non_text, pick_best_resolved_signature,
-    prefer_converged_over_stub, signature_is_declaration_stub_like,
+    best_method_signature_for_receiver, best_method_signature_for_receiver_in_module,
+    body_borrow_must_not_replace_owned_copy_formal, body_borrow_must_not_replace_owned_formal_stub,
+    effective_user_arg_count, has_stale_owned_non_copy_params, param_type_is_owned_non_text,
+    pick_best_resolved_signature, prefer_converged_over_stub, signature_is_declaration_stub_like,
 };
 
 #[derive(Debug, Clone)]
@@ -43,34 +47,9 @@ pub enum ResolutionMethod {
 /// Module-qualified user calls (`draw::draw_text`) disambiguate homonyms — keep auto-borrow.
 /// Unqualified calls still respect global ownership-collision guards.
 pub(crate) fn ownership_collision_blocks_autoborrow(callee_name: &str) -> bool {
-    if let Some((qualifier, _rest)) = callee_name.rsplit_once("::") {
-        if qualifier
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase())
-        {
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether registry metadata reports an ownership collision that should suppress
-/// auto-borrow/`&` insertion for this call (uses `global_fallback` when layered).
-pub(crate) fn registry_homonym_blocks_autoborrow(
-    registry: &crate::analyzer::SignatureRegistry,
-    callee_name: &str,
-) -> bool {
-    if !ownership_collision_blocks_autoborrow(callee_name) {
-        return false;
-    }
-    let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
-    if callee_name.contains("::") {
-        registry.has_explicit_ownership_collision(callee_name)
-            || registry.has_collision(callee_name)
-    } else {
-        registry.has_explicit_ownership_collision(simple) || registry.has_collision(simple)
-    }
+    // Any `Module::method` or `Type::method` path is disambiguated — do not strip
+    // auto-borrows. Bare `query` still blocks (http::query vs Connection::query).
+    !callee_name.contains("::")
 }
 
 /// Strip auto-borrow/coercion artifacts when homonym ownership collision forbids them.
@@ -85,6 +64,67 @@ pub(crate) fn strip_collision_blocked_call_site_coercions(coerced: &mut String) 
 }
 
 /// `draw::draw_text`-style calls where the qualifier is a user module (not runtime std).
+/// Registry lookup key for `use dep::fn as alias` — never bare homonym `alias`.
+pub(crate) fn import_alias_registry_lookup_key<'a>(
+    callee_name: &'a str,
+    import_fn_aliases: &HashMap<String, String>,
+) -> (std::borrow::Cow<'a, str>, bool) {
+    use std::borrow::Cow;
+    if !callee_name.contains("::") {
+        if let Some(qualified) = import_fn_aliases.get(callee_name) {
+            return (Cow::Owned(qualified.clone()), true);
+        }
+    }
+    (Cow::Borrowed(callee_name), false)
+}
+
+/// Defining-module codegen-refresh keys. Renamed import aliases use only the
+/// remapped fn (`qs_get` → `wj_querystring::get`) — never a foreign homonym
+/// (`query_get`, P3.283 / P3.448). Same-name sibling imports
+/// (`json_cors_error` → `http::json_cors_error`) also consult the bare
+/// defining-module key that formal-emit refresh writes.
+pub(crate) fn codegen_refresh_lookup_keys(
+    callee_name: &str,
+    remapped: &str,
+    import_alias: bool,
+    skip_bare_homonym: bool,
+) -> Vec<String> {
+    if import_alias {
+        let simple = remapped.rsplit("::").next().unwrap_or(remapped);
+        if simple == callee_name {
+            return vec![remapped.to_string(), simple.to_string()];
+        }
+        return vec![remapped.to_string()];
+    }
+    if skip_bare_homonym {
+        return vec![callee_name.to_string(), remapped.to_string()];
+    }
+    let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
+    vec![
+        callee_name.to_string(),
+        remapped.to_string(),
+        simple.to_string(),
+    ]
+}
+
+/// `local_sig` is this call's remapped callee — not a foreign fn that shares the
+/// import alias (`query_get` → `owned_pkg::get`, never `borrowed_pkg::query_get`).
+pub(crate) fn signature_matches_resolved_callee(
+    sig: &crate::analyzer::FunctionSignature,
+    callee_name: &str,
+    resolved_lookup: &str,
+) -> bool {
+    let sig_simple = sig.name.rsplit("::").next().unwrap_or(sig.name.as_str());
+    let lookup_simple = resolved_lookup
+        .rsplit("::")
+        .next()
+        .unwrap_or(resolved_lookup);
+    if resolved_lookup != callee_name {
+        return sig.name == resolved_lookup || sig_simple == lookup_simple;
+    }
+    sig.name == callee_name || (!callee_name.contains("::") && sig_simple == callee_name)
+}
+
 pub(crate) fn is_lowercase_user_module_qualified_call(callee_name: &str) -> bool {
     callee_name.rsplit_once("::").is_some_and(|(module, _)| {
         module
@@ -105,13 +145,36 @@ pub(crate) fn has_ownership_collision_for_call(
     gen: &crate::codegen::rust::generator::CodeGenerator,
     func_name: &str,
 ) -> bool {
+    if gen.import_fn_alias_map.contains_key(func_name) {
+        return false;
+    }
+    if let Some(qualified) = gen.import_fn_alias_map.get(func_name) {
+        return gen.has_explicit_ownership_collision_with_global(qualified);
+    }
+    if let Some(qualified) = gen.imported_runtime_qualified_callee(func_name) {
+        return gen.has_explicit_ownership_collision_with_global(&qualified);
+    }
     // `WalSegment::from_bytes` / `Vec::push` — the type prefix disambiguates homonyms;
     // do not block on simple-name method collisions (`from_bytes`, `new`, etc.).
     if is_type_qualified_associated_call(func_name) {
         return gen.has_explicit_ownership_collision_with_global(func_name);
     }
     let simple_name = func_name.rsplit("::").next().unwrap_or(func_name);
-    if gen.has_explicit_ownership_collision_with_global(simple_name) {
+    // Module-qualified user paths (`draw::draw_text`) disambiguate homonyms — do not
+    // treat bare `draw_text` ownership collision as blocking this call site.
+    if ownership_collision_blocks_autoborrow(func_name)
+        && gen.has_explicit_ownership_collision_with_global(simple_name)
+    {
+        return true;
+    }
+    // Simple-name ownership/type collision (e.g. two modules' `draw_text`) must
+    // block auto-borrow for `hud_render::draw_text` as well — check the simple
+    // name with the simple-name autoborrow policy, not the module-qualified key
+    // (lowercase module prefixes would otherwise skip the guard).
+    if (gen.has_collision_with_global(simple_name)
+        || gen.has_explicit_ownership_collision_with_global(simple_name))
+        && ownership_collision_blocks_autoborrow(simple_name)
+    {
         return true;
     }
     (gen.has_collision_with_global(func_name)
@@ -126,7 +189,7 @@ pub(crate) fn has_ownership_collision_for_call(
 /// 1. **Exact key** — `registry.get_signature(func_name)`
 /// 2. **Receiver-qualified** — `"{receiver_type}::{method}"` (and base-type variant)
 /// 3. **Identifier-as-qualifier** — for `Foo::bar()` parsed as `Call(FieldAccess)`,
-/// try `"{identifier}::{method}"` when identifier differs from receiver_type
+///    try `"{identifier}::{method}"` when identifier differs from receiver_type
 /// 4. **Module alias** — resolve alias, retry with resolved qualifier
 /// 5. **Progressive qualification** — for `a::b::c`, try `b::c`, then `c` qualified
 /// 6. **Arg-count-validated suffix** — `find_signature_by_name_and_arg_count`
@@ -134,12 +197,45 @@ pub(crate) fn has_ownership_collision_for_call(
 ///
 /// **Key invariant**: bare `get_signature("push")` is NEVER attempted.
 /// Shared `::`-segment prefix length between caller module and a registry key.
-fn module_path_affinity(caller_module: &str, signature_key: &str) -> usize {
+///
+/// Full-module matches (`caller=audio::audio_mixer`, key=`audio::audio_mixer::AudioChannel::new`)
+/// score far above sibling-prefix ties (`audio::mixer::…` also shares `audio`).
+/// File-stem-only callers (`audio_mixer`) still beat siblings via `::{stem}::` containment.
+pub(crate) fn module_path_affinity(caller_module: &str, signature_key: &str) -> usize {
+    if caller_module.is_empty() {
+        return 0;
+    }
+    let prefix = format!("{caller_module}::");
+    if signature_key.starts_with(&prefix) || signature_key == caller_module {
+        return caller_module
+            .split("::")
+            .filter(|s| !s.is_empty())
+            .count()
+            .saturating_mul(100);
+    }
+    // Stem-only fallback: `audio_mixer` matches `…::audio_mixer::Type::method`.
+    if !caller_module.contains("::") {
+        let needle = format!("::{caller_module}::");
+        if signature_key.contains(&needle)
+            || signature_key.starts_with(&format!("{caller_module}::"))
+        {
+            return 50;
+        }
+    }
     caller_module
         .split("::")
         .zip(signature_key.split("::"))
         .take_while(|(a, b)| a == b)
         .count()
+}
+
+pub(crate) fn best_suffix_match_for_caller(
+    registry: &SignatureRegistry,
+    suffix: &str,
+    arg_count: usize,
+    caller_module: Option<&str>,
+) -> Option<(String, FunctionSignature)> {
+    best_module_qualified_suffix_match(registry, suffix, arg_count, caller_module)
 }
 
 fn best_module_qualified_suffix_match(
@@ -177,8 +273,23 @@ fn best_module_qualified_suffix_match(
         }
     };
 
-    for (key, sig) in registry.all_signatures_for_suffix_search() {
+    // Prefer method-index: suffix is `::{Type}::{method}` or `::{method}` — index by
+    // the trailing method segment so we never scan the full registry.
+    let method_leaf = suffix
+        .rsplit("::")
+        .next()
+        .unwrap_or(suffix.trim_start_matches(':'));
+    // Indexed by bare method leaf — never fall back to a full registry scan
+    // (a large downstream application / large multipass hangs).
+    for (key, sig) in registry.signatures_matching_suffix(suffix) {
         consider(key, sig);
+    }
+    if let Some(keys) = registry.method_keys_for(method_leaf) {
+        for key in keys {
+            if let Some(sig) = registry.get_signature(key) {
+                consider(key, sig);
+            }
+        }
     }
     best.map(|(key, sig, _, _, _)| (key, sig))
 }
@@ -189,8 +300,24 @@ pub fn resolve_call_signature(
     receiver_type: Option<&str>,
     arg_count: usize,
     module_aliases: &HashMap<String, String>,
+    import_fn_aliases: &HashMap<String, String>,
     caller_module: Option<&str>,
 ) -> Option<ResolvedSignature> {
+    if !func_name.contains("::") {
+        if let Some(qualified) = import_fn_aliases.get(func_name) {
+            if let Some(sig) = registry.get_signature(qualified) {
+                if validate_arg_count(sig, arg_count) {
+                    return Some(ResolvedSignature {
+                        sig: sig.clone(),
+                        qualified_key: qualified.clone(),
+                        resolution_method: ResolutionMethod::ModuleAlias,
+                        has_collision: registry.has_collision(func_name),
+                    });
+                }
+            }
+        }
+    }
+
     // Step 1: Exact key match (handles already-qualified names like "Vec::push").
     if let Some(sig) = registry.get_signature(func_name) {
         if validate_arg_count(sig, arg_count) {
@@ -320,11 +447,11 @@ pub fn resolve_call_signature(
     // The library multipass registers these longer keys for disambiguation.
     if func_name.contains("::") && registry.has_collision(func_name) {
         let suffix = format!("::{}", func_name);
-        for (key, sig) in registry.all_signatures() {
-            if key.ends_with(&suffix) && key != func_name && validate_arg_count(sig, arg_count) {
+        for (key, sig) in registry.signatures_matching_suffix(&suffix) {
+            if key != func_name && validate_arg_count(sig, arg_count) {
                 return Some(ResolvedSignature {
                     sig: sig.clone(),
-                    qualified_key: key.clone(),
+                    qualified_key: key.to_string(),
                     resolution_method: ResolutionMethod::ProgressiveQualified,
                     has_collision: true,
                 });
@@ -439,14 +566,11 @@ pub fn resolve_call_signature(
     // but only for non-self-receiver entries (free functions, not methods).
     if !func_name.contains("::") {
         let suffix = format!("::{}", func_name);
-        for (key, sig) in registry.all_signatures() {
-            if key.ends_with(&suffix)
-                && !sig.has_self_receiver
-                && validate_arg_count(sig, arg_count)
-            {
+        for (key, sig) in registry.signatures_matching_suffix(&suffix) {
+            if !sig.has_self_receiver && validate_arg_count(sig, arg_count) {
                 return Some(ResolvedSignature {
                     sig: sig.clone(),
-                    qualified_key: key.clone(),
+                    qualified_key: key.to_string(),
                     resolution_method: ResolutionMethod::ArgCountValidated,
                     has_collision: true,
                 });
@@ -469,18 +593,37 @@ pub fn resolve_method_for_call_site(
     method: &str,
     arg_count: usize,
 ) -> Option<ResolvedSignature> {
+    resolve_method_for_call_site_in_module(local, global, receiver_type, method, arg_count, None)
+}
+
+/// Like [`resolve_method_for_call_site`], but prefers signatures whose module path
+// matches the caller (`audio::audio_mixer::AudioChannel::new` vs
+/// `audio::mixer::AudioChannel::new(name: string)`).
+pub fn resolve_method_for_call_site_in_module(
+    local: &SignatureRegistry,
+    global: Option<&SignatureRegistry>,
+    receiver_type: &str,
+    method: &str,
+    arg_count: usize,
+    caller_module: Option<&str>,
+) -> Option<ResolvedSignature> {
     let to_resolved = |registry: &SignatureRegistry| -> Option<ResolvedSignature> {
-        best_method_signature_for_receiver(registry, receiver_type, method, arg_count).map(
-            |(qualified_key, sig)| {
-                let collision_key = format!("{receiver_type}::{method}");
-                ResolvedSignature {
-                    sig,
-                    qualified_key,
-                    resolution_method: ResolutionMethod::ReceiverQualified,
-                    has_collision: registry.has_collision(&collision_key),
-                }
-            },
+        best_method_signature_for_receiver_in_module(
+            registry,
+            receiver_type,
+            method,
+            arg_count,
+            caller_module,
         )
+        .map(|(qualified_key, sig)| {
+            let collision_key = format!("{receiver_type}::{method}");
+            ResolvedSignature {
+                sig,
+                qualified_key,
+                resolution_method: ResolutionMethod::ReceiverQualified,
+                has_collision: registry.has_collision(&collision_key),
+            }
+        })
     };
 
     let local_resolved = to_resolved(local);
@@ -497,6 +640,20 @@ pub fn resolve_method_for_call_site(
             }
             if body_borrow_must_not_replace_owned_formal_stub(&l.sig, &g.sig) {
                 g_out = None;
+            }
+            // pick_best prefers local by default; when sibling leaf-name
+            // homonyms exist, higher caller-module affinity must win (bare
+            // `AudioChannel::new` affinity 0 vs `audio::audio_mixer::…` affinity 200).
+            if let Some(caller) = caller_module {
+                if let (Some(lr), Some(gr)) = (&l_out, &g_out) {
+                    let la = module_path_affinity(caller, &lr.qualified_key);
+                    let ga = module_path_affinity(caller, &gr.qualified_key);
+                    if ga > la {
+                        l_out = None;
+                    } else if la > ga {
+                        g_out = None;
+                    }
+                }
             }
             (l_out, g_out)
         }
@@ -516,26 +673,54 @@ pub fn resolve_method_for_call_site(
 
     pick_best_resolved_signature(local_filtered, global_filtered).map(|mut resolved| {
         let qualified = format!("{receiver_type}::{method}");
-        if resolved.sig.emitted_rust_ref_params.is_none() {
-            if let Some(alt) = &codegen_refresh_source {
+        // Merge defining-module shared-ref refresh even when the importer already has
+        // stale `emitted_rust_ref_params = Some([false, …])` (hexagonal App::handle path).
+        let should_merge_refresh = |from: &FunctionSignature| {
+            resolved.sig.emitted_rust_ref_params.is_none()
+                || crate::codegen::rust::signature_promotion::shared_ref_emission_beats(
+                    from, &resolved.sig,
+                )
+        };
+        if let Some(alt) = &codegen_refresh_source {
+            if should_merge_refresh(&alt.sig) {
                 crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
                     &mut resolved.sig,
                     &alt.sig,
                 );
-            } else if let Some(g) = global {
-                // Defining-module refresh may only sit on the exact qualified key when
-                // suffix/homonym resolution picked a stale body-converged borrow stub
-                // (windjammer-ui DataTable → Table owned column/row forward).
-                if let Some(refreshed) = g.get_signature(&qualified) {
-                    if refreshed.emitted_rust_ref_params.is_some() {
-                        crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
-                            &mut resolved.sig,
-                            refreshed,
-                        );
-                    }
+            }
+        } else if let Some(g) = global {
+            // Defining-module refresh may only sit on the exact qualified key when
+            // suffix/homonym resolution picked a stale body-converged borrow stub
+            // (builder `Column` → `Table` owned column/row forward).
+            if let Some(refreshed) = g.get_signature(&qualified) {
+                if refreshed.emitted_rust_ref_params.is_some() && should_merge_refresh(refreshed)
+                {
+                    crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
+                        &mut resolved.sig,
+                        refreshed,
+                    );
+                }
+            } else if let Some((_, refreshed)) =
+                crate::codegen::rust::signature_promotion::best_method_signature_for_receiver_in_module(
+                    g,
+                    receiver_type,
+                    method,
+                    arg_count,
+                    caller_module,
+                )
+            {
+                // Bare `Type::method` may have been filtered; module-qualified
+                // defining-module meta still carries `emitted_rust_ref_params`.
+                if refreshed.emitted_rust_ref_params.is_some() && should_merge_refresh(&refreshed)
+                {
+                    crate::codegen::rust::signature_promotion::merge_codegen_refresh_metadata(
+                        &mut resolved.sig,
+                        &refreshed,
+                    );
                 }
             }
         }
+        apply_trait_owned_string_call_site_contracts(local, method, &mut resolved.sig);
         if let Some(g) = global {
             apply_trait_owned_string_call_site_contracts(g, method, &mut resolved.sig);
         }
@@ -544,12 +729,69 @@ pub fn resolve_method_for_call_site(
     })
 }
 
+/// Trait item `string` (or analyzer-polluted `&str` on a trait key) is owned `String`.
+fn trait_declares_owned_text_param(sig: &FunctionSignature, idx: usize) -> bool {
+    if formal_is_plain_windjammer_string(sig, idx) {
+        return true;
+    }
+    let Some(t) = sig
+        .formal_param_type(idx)
+        .or_else(|| sig.param_types.get(idx))
+    else {
+        return false;
+    };
+    crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
+        || crate::codegen::rust::types::is_windjammer_text_type(t)
+        || matches!(
+            t,
+            Type::Reference(inner) | Type::MutableReference(inner)
+                if crate::codegen::rust::types::is_windjammer_text_type(inner)
+        )
+}
+
 /// When an impl method body converged `string` to `&str`, restore trait declaration owned
 /// `String` call-site contracts from the global registry (port traits / E0053).
 ///
 /// Only matches keys that are known trait definitions (registered via `trait_method_keys`).
 /// This prevents unrelated impl methods with the same name from incorrectly colliding
 /// (e.g. `Registry::register` must not affect `ComponentRegistry::register`).
+/// True when any trait definition in `global` declares an owned plain `string` at `arg_index`
+/// for instance method `method` (port-trait E0053 keep-owned at call sites).
+pub(super) fn trait_definition_sigs_for_method(
+    registry: &SignatureRegistry,
+    method: &str,
+) -> Vec<(String, FunctionSignature)> {
+    // P3.622: only walk `trait_method_keys` (typically tens of keys). Scanning every
+    // registry signature + `is_trait_method_key` per method call is O(|sigs|) and
+    // hung a large multi-crate project multipass (~12GB / 45m in `memcmp` on trait-key checks).
+    // Only the keys naming `method` are collected (in key order), never a sorted copy of every trait key
+    // per call: this runs per call site and per impl method, so that copy made codegen quadratic.
+    let mut out = Vec::new();
+    for tk in registry.trait_method_keys_for_method(method) {
+        if let Some(sig) = registry.get_signature(&tk).cloned() {
+            out.push((tk, sig));
+        }
+    }
+    out
+}
+
+pub(crate) fn global_trait_owned_plain_string_arg(
+    global: &SignatureRegistry,
+    method: &str,
+    arg_index: usize,
+) -> bool {
+    for (_key, trait_sig) in trait_definition_sigs_for_method(global, method) {
+            if !trait_sig.has_self_receiver {
+            continue;
+        }
+        let pidx = trait_sig.arg_param_index(arg_index);
+        if trait_declares_owned_text_param(&trait_sig, pidx) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn apply_trait_owned_string_call_site_contracts(
     global: &SignatureRegistry,
     method: &str,
@@ -557,29 +799,34 @@ pub(crate) fn apply_trait_owned_string_call_site_contracts(
 ) {
     // Trait owned-string call-site contracts apply to instance methods only (port traits /
     // E0053). Static associated methods (`Squad::new`, `BuildFingerprint::collect_wj_files`)
-    // keep body-converged `&str` — global declaration stubs must not downgrade them.
+    // keep body-converged `&str` — global declaration stubs must not downgrade them; nor do inherent homonyms.
+    if !sig.has_self_receiver || global.is_inherent_method_of(method, sig) {
+        return;
+    }
+    let trait_sigs = trait_definition_sigs_for_method(global, method);
+    apply_trait_owned_string_contracts_from(global, &trait_sigs, sig);
+}
+
+/// [`apply_trait_owned_string_call_site_contracts`] with the trait definitions of the method given.
+pub(super) fn apply_trait_owned_string_contracts_from(
+    global: &SignatureRegistry,
+    trait_sigs: &[(String, FunctionSignature)],
+    sig: &mut FunctionSignature,
+) {
     if !sig.has_self_receiver {
         return;
     }
-    let suffix = format!("::{method}");
-    for (key, trait_sig) in &global.signatures {
-        if key == &sig.name || !key.ends_with(&suffix) {
-            continue;
-        }
-        // Only apply contracts from trait definitions, not arbitrary impl methods
-        // with the same name. This prevents `Registry::register` (a regular impl)
-        // from incorrectly upgrading `ComponentRegistry::register` to Owned.
-        if !global.is_trait_method_key(key) {
-            continue;
-        }
-        if trait_sig.has_self_receiver != sig.has_self_receiver {
+    for (key, trait_sig) in trait_sigs {
+        let (key, trait_sig) = (key.as_str(), trait_sig);
+        if key == sig.name || !sig.may_implement(trait_sig) {
             continue;
         }
         for idx in 0..sig.param_ownership.len() {
             if sig.has_self_receiver && idx == 0 {
                 continue;
             }
-            if !formal_is_plain_windjammer_string(trait_sig, idx) {
+            // E0053: an impl declares text where its trait does (another trait's same-named method may not).
+            if !trait_declares_owned_text_param(trait_sig, idx) || !trait_declares_owned_text_param(sig, idx) {
                 continue;
             }
             // For trait definitions, the formal `string` type determines the contract
@@ -613,6 +860,18 @@ pub(crate) fn apply_trait_owned_string_call_site_contracts(
                 sig.formal_param_types.resize(idx + 1, Type::String);
             } else {
                 sig.formal_param_types[idx] = Type::String;
+            }
+            // Impl body may have preregistered `emitted_rust_ref_params[idx]=true` from
+            // readonly `&str` convergence — trait owned `string` wins at call sites.
+            let flag_len = sig.param_ownership.len();
+            if sig.emitted_rust_ref_params.is_none() {
+                sig.emitted_rust_ref_params = Some(vec![false; flag_len]);
+            }
+            if let Some(flags) = sig.emitted_rust_ref_params.as_mut() {
+                if flags.len() < flag_len {
+                    flags.resize(flag_len, false);
+                }
+                flags[idx] = false;
             }
         }
     }
@@ -661,40 +920,12 @@ pub(crate) fn validate_arg_count(sig: &FunctionSignature, call_arg_count: usize)
     expected == call_arg_count
 }
 
-/// When a per-file stub says `Owned`, look for a longer module-qualified global key
-/// (e.g. `dep::module::touch_grid`) with converged borrow ownership.
-pub(crate) fn global_suffix_param_ownership(
-    global: &SignatureRegistry,
-    func_name: &str,
-    arg_count: usize,
-    arg_idx: usize,
-) -> Option<OwnershipMode> {
-    let method = func_name.rsplit("::").next().unwrap_or(func_name);
-    let suffix = format!("::{method}");
-    let mut best: Option<(usize, OwnershipMode)> = None;
-    for (key, sig) in global.all_signatures() {
-        if key.ends_with(&suffix) && validate_arg_count(sig, arg_count) {
-            if let Some(own) = sig.param_ownership_for_arg(arg_idx) {
-                let key_len = key.len();
-                if best
-                    .as_ref()
-                    .is_none_or(|(best_len, _)| key_len > *best_len)
-                {
-                    best = Some((key_len, *own));
-                }
-            }
-        }
-    }
-    best.map(|(_, own)| own)
-}
-
 /// Whether a formal type should honor a body-converged borrow.
 pub(crate) fn formal_type_honors_converged_borrow(formal_ty: &Type) -> bool {
     match formal_ty {
-        Type::Parameterized(base, _) => matches!(
-            base.as_str(),
-            "Vec" | "HashMap" | "HashSet" | "Map" | "Option" | "Result"
-        ),
+        Type::Parameterized(base, _) => {
+            crate::type_classification::is_stdlib_wrapper_type_base(base)
+        }
         Type::String => true,
         Type::Custom(name) if name == "string" => true,
         Type::Custom(name)
@@ -707,14 +938,19 @@ pub(crate) fn formal_type_honors_converged_borrow(formal_ty: &Type) -> bool {
     }
 }
 
-pub(crate) fn formal_is_plain_windjammer_string(
+pub(crate) fn formal_is_plain_windjammer_string(sig: &FunctionSignature, param_idx: usize) -> bool {
+    crate::ir::formal_predicates::formal_is_plain_windjammer_string(sig, param_idx)
+}
+
+/// Like [`formal_is_plain_windjammer_string`] but for a call-site argument index (accounts for `self`).
+///
+/// Method metadata sometimes stores `formal_param_types` without a `self` slot while
+/// `arg_param_index` still offsets by `self_receiver_slot_count()` — check both layouts.
+pub(crate) fn formal_is_plain_windjammer_string_for_call_arg(
     sig: &FunctionSignature,
-    param_idx: usize,
+    arg_index: usize,
 ) -> bool {
-    sig.formal_param_type(param_idx).is_some_and(|t| {
-        !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-            && crate::codegen::rust::types::is_windjammer_text_type(t)
-    })
+    crate::ir::formal_predicates::formal_is_plain_windjammer_string_for_call_arg(sig, arg_index)
 }
 
 /// Determine effective ownership for a parameter at a call site.
@@ -747,9 +983,9 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                 && param_idx > 0
                 && formal_is_plain_windjammer_string(sig, param_idx)
                 && is_type_qualified_associated_call(&sig.name)
-                && sig.formal_param_type(param_idx).is_some_and(|t| {
-                    !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-                })
+                && sig
+                    .formal_param_type(param_idx)
+                    .is_some_and(|t| !matches!(t, Type::Reference(_) | Type::MutableReference(_)))
                 && matches!(
                     sig.param_ownership.get(param_idx),
                     Some(OwnershipMode::Owned)
@@ -780,8 +1016,7 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                 if let Some(formal) = sig.formal_param_type(param_idx) {
                     if !matches!(formal, Type::Reference(_) | Type::MutableReference(_))
                         && formal == inner.as_ref()
-                    {
-                        if matches!(
+                        && (matches!(
                             sig.param_ownership.get(param_idx),
                             Some(OwnershipMode::Owned)
                         ) || (crate::codegen::rust::type_analysis_pure::is_copy_type(formal)
@@ -790,11 +1025,10 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                                 Type::Custom(name)
                                     if crate::type_classification::is_known_copy_aggregate(name)
                             ))
-                            && !crate::type_classification::is_copy_pass_by_value_formal(formal)
+                            && !crate::type_classification::is_copy_pass_by_value_formal(formal))
                         {
                             return OwnershipMode::Owned;
                         }
-                    }
                 }
                 return OwnershipMode::Borrowed;
             }
@@ -816,13 +1050,11 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                         Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
                         other => other,
                     };
-                    let is_copy_aggregate = crate::codegen::rust::type_analysis_pure::is_copy_type(bare)
-                        && !crate::type_classification::is_copy_pass_by_value_formal(bare);
+                    let is_copy_aggregate =
+                        crate::codegen::rust::type_analysis_pure::is_copy_type(bare)
+                            && !crate::type_classification::is_copy_pass_by_value_formal(bare);
                     if is_copy_aggregate
-                        && !matches!(
-                            formal,
-                            Type::Reference(_) | Type::MutableReference(_)
-                        )
+                        && !matches!(formal, Type::Reference(_) | Type::MutableReference(_))
                         && !matches!(
                             sig.param_ownership.get(param_idx),
                             Some(OwnershipMode::MutBorrowed)
@@ -842,8 +1074,8 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
     if let Some(formal_ty) = sig.formal_param_type(param_idx) {
         if !matches!(formal_ty, Type::Reference(_) | Type::MutableReference(_)) {
             if let Some(converged_ty) = sig.param_types.get(param_idx) {
-                if matches!(converged_ty, Type::Reference(_) | Type::MutableReference(_)) {
-                    if crate::codegen::rust::types::is_windjammer_text_type(formal_ty) {
+                if matches!(converged_ty, Type::Reference(_) | Type::MutableReference(_))
+                    && crate::codegen::rust::types::is_windjammer_text_type(formal_ty) {
                         if crate::codegen::rust::call_site_borrow::plain_string_formal_passes_owned_at_call_site(
                             sig, param_idx,
                         ) {
@@ -855,7 +1087,6 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                             .copied()
                             .unwrap_or(OwnershipMode::Owned);
                     }
-                }
             }
         }
     }
@@ -872,9 +1103,9 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
         && param_idx > 0
         && formal_is_plain_windjammer_string(sig, param_idx)
         && is_type_qualified_associated_call(&sig.name)
-        && sig.formal_param_type(param_idx).is_some_and(|t| {
-            !matches!(t, Type::Reference(_) | Type::MutableReference(_))
-        })
+        && sig
+            .formal_param_type(param_idx)
+            .is_some_and(|t| !matches!(t, Type::Reference(_) | Type::MutableReference(_)))
     {
         return OwnershipMode::Owned;
     }
@@ -943,14 +1174,14 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
 
     // Plain `string` formals: honor body-inferred borrow only after codegen confirms `&str`.
     if formal_is_plain_windjammer_string(sig, param_idx) {
-        if sig.emitted_rust_ref_params.as_ref().is_some_and(|flags| {
-            flags.get(param_idx).copied() == Some(false)
-        }) {
+        if sig
+            .emitted_rust_ref_params
+            .as_ref()
+            .is_some_and(|flags| flags.get(param_idx).copied() == Some(false))
+        {
             return OwnershipMode::Owned;
         }
-        if crate::codegen::rust::call_site_borrow::callee_emits_shared_rust_ref_param(
-            sig, param_idx,
-        ) {
+        if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx) {
             return OwnershipMode::Borrowed;
         }
         if sig.emitted_rust_ref_params.is_none() {
@@ -997,7 +1228,7 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                             // Copy scalars and Copy aggregates that emit `&mut T`
                             // (`player: &mut PlayerState`) need MutBorrowed at call sites.
                             // Only demote to owned when codegen recorded an owned formal
-                            // (AppDeps / DB-060) via emitted_owned_arg_contract.
+                            // (AppDeps / regression-060) via emitted_owned_arg_contract.
                             if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
                                 sig, param_idx,
                             ) {
@@ -1049,6 +1280,35 @@ pub(crate) fn is_external_module_qualified_call(func_name: &str) -> bool {
     func_name.contains("::") && func_name.chars().next().is_some_and(|c| c.is_lowercase())
 }
 
+/// Whether registry refresh for this callee must not consult bare method-name keys.
+///
+/// Type-qualified associated calls (`ServerResponse::error`) and imported runtime-std
+/// module calls (`csv::write`, `strings::join`) are disambiguated by their qualifier.
+/// Bare homonyms in the same file (`pub fn write` forwarding to `csv.write`) must not
+/// poison the qualified callee's borrow contract.
+pub(crate) fn qualified_callee_skips_bare_homonym_lookup(callee_name: &str) -> bool {
+    if is_type_qualified_associated_call(callee_name) {
+        return true;
+    }
+    // Rust std paths (`std::thread::spawn`) never consult bare leaf keys.
+    if callee_name.starts_with("std::") {
+        return true;
+    }
+    // User crate modules (`draw::draw_text` vs `hud::draw_text`) disambiguate by prefix.
+    if is_lowercase_user_module_qualified_call(callee_name) {
+        return true;
+    }
+    // Runtime-std modules (`csv::write`, `thread::spawn` after boundary registration).
+    // Use the first path segment only — do not blanket-skip every user `helper::fn`.
+    callee_name.rsplit_once("::").is_some_and(|(module, _)| {
+        let root = module.split("::").next().unwrap_or(module);
+        root.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(root)
+    })
+}
+
 pub fn effective_param_ownership_for_arg(
     sig: &FunctionSignature,
     arg_index: usize,
@@ -1057,10 +1317,26 @@ pub fn effective_param_ownership_for_arg(
     effective_param_ownership(sig, idx)
 }
 
+/// Whether a formal type is `*mut T` (FFI out-param / mutable raw pointer).
+pub fn param_type_is_mutable_raw_pointer(ty: &Type) -> bool {
+    matches!(ty, Type::RawPointer { mutable: true, .. })
+}
+
 /// Whether resolved callee metadata expects `&mut T` for a user argument index.
 pub fn callee_user_arg_expects_mut_borrow(sig: &FunctionSignature, user_arg_index: usize) -> bool {
     let pidx = sig.arg_param_index(user_arg_index);
+    if sig
+        .param_types
+        .get(pidx)
+        .or_else(|| sig.formal_param_type(pidx))
+        .is_some_and(param_type_is_mutable_raw_pointer)
+    {
+        return true;
+    }
     if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, pidx) {
+        return false;
+    }
+    if crate::codegen::rust::signature_promotion::bare_formal_is_owned_user_type(sig, pidx) {
         return false;
     }
     // Copy aggregates that emit owned formals (`mut deps: AppDeps`) must not ask for
@@ -1079,10 +1355,7 @@ pub fn callee_user_arg_expects_mut_borrow(sig: &FunctionSignature, user_arg_inde
                 sig.param_ownership.get(pidx),
                 Some(OwnershipMode::MutBorrowed)
             )
-            && !matches!(
-                sig.param_types.get(pidx),
-                Some(Type::MutableReference(_))
-            )
+            && !matches!(sig.param_types.get(pidx), Some(Type::MutableReference(_)))
         {
             return false;
         }
@@ -1103,11 +1376,19 @@ pub(crate) fn static_impl_text_borrows_at_call_site(
     if !is_type_qualified_associated_call(&sig.name) || sig.has_self_receiver {
         return false;
     }
-    // Body-converged &str
+    if crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
+        sig, param_idx,
+    ) && !crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
+    {
+        return false;
+    }
+    // Body-converged &str — only when codegen/analyzer confirmed shared-ref emission.
+    // Stale `Reference(str)` on owned plain-WJ static factories must not force call-site borrow.
     if sig
         .param_types
         .get(param_idx)
         .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+        && crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, param_idx)
     {
         return true;
     }
@@ -1131,6 +1412,69 @@ pub fn effective_param_ownership_for_method_arg(
     effective_param_ownership(sig, idx)
 }
 
+/// Plain WJ `string` formals that move into an owned text return (not forward-only borrow pipelines).
+pub(crate) fn plain_string_owned_consumer_at_call_site(
+    sig: &FunctionSignature,
+    idx: usize,
+) -> bool {
+    let arg_index = if sig.has_self_receiver {
+        idx.saturating_sub(1)
+    } else {
+        idx
+    };
+    if !formal_is_plain_windjammer_string(sig, idx)
+        && !crate::ir::formal_predicates::formal_is_plain_windjammer_string_for_call_arg(
+            sig, arg_index,
+        )
+    {
+        return false;
+    }
+    // Codegen-confirmed `&str` / shared-ref emission beats bare WJ `string` formals
+    // (`ArrowColumnarBatch::sql_exec` / `Batch::sql_exec` demotion).
+    if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, idx) {
+        return false;
+    }
+    if sig
+        .forwarding_borrow_params
+        .as_ref()
+        .and_then(|flags| flags.get(idx))
+        .copied()
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    // Analyzer Borrowed/MutBorrowed on a plain `string` formal is a readonly/`&str`
+    // contract unless emission flags say otherwise (handled above).
+    if matches!(
+        sig.param_ownership.get(idx),
+        Some(OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
+    ) {
+        return false;
+    }
+    if sig.return_type.as_ref().is_some_and(|t| {
+        matches!(t, Type::String)
+            || matches!(t, Type::Custom(name) if name == "string")
+            || crate::codegen::rust::types::is_windjammer_text_type(t)
+    }) {
+        // Read-only params in `format!`-style builders (`temp_path(name) -> string`) stay
+        // `&str` even when the function returns owned text — only moved/owned params are
+        // owned consumers (`normalize_value(raw) -> string { raw }`).
+        return matches!(
+            sig.param_ownership.get(idx),
+            Some(OwnershipMode::Owned) | None
+        );
+    }
+    // Same-file / sparse registry stubs may omit return_type while the WJ formal
+    // is still an owned `string` consumer (normalize_value(raw) after starts_with).
+    // Require Owned (or missing ownership) — never treat Borrowed demotions as owned.
+    matches!(
+        sig.param_ownership.get(idx),
+        Some(OwnershipMode::Owned) | None
+    ) && sig
+        .formal_param_type(idx)
+        .is_some_and(|t| matches!(t, Type::String))
+}
+
 /// E0053: plain `string` trait/item formals are owned `String` at call sites even when body
 /// analysis converged `param_types` to `Reference(str)` and/or stale `param_ownership`.
 pub fn normalize_owned_string_formal_for_call_site(sig: &mut FunctionSignature) {
@@ -1144,9 +1488,12 @@ pub fn normalize_owned_string_formal_for_call_site(sig: &mut FunctionSignature) 
         }
 
         // Codegen refresh recorded an emitted shared-ref formal — keep converged borrow.
-        if sig.emitted_rust_ref_params.as_ref().is_some_and(|flags| {
-            flags.get(idx).copied().unwrap_or(false)
-        }) {
+        if sig
+            .emitted_rust_ref_params
+            .as_ref()
+            .is_some_and(|flags| flags.get(idx).copied().unwrap_or(false))
+            && !plain_string_owned_consumer_at_call_site(sig, idx)
+        {
             continue;
         }
 
@@ -1182,6 +1529,7 @@ pub fn normalize_owned_string_formal_for_call_site(sig: &mut FunctionSignature) 
                 sig.param_ownership.get(idx),
                 Some(OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
             )
+            && !plain_string_owned_consumer_at_call_site(sig, idx)
         {
             continue;
         }
@@ -1213,6 +1561,13 @@ pub fn normalize_owned_string_formal_for_call_site(sig: &mut FunctionSignature) 
                     if crate::codegen::rust::types::is_windjammer_text_type(inner)
             ) {
                 *t = Type::String;
+            }
+        }
+        if plain_string_owned_consumer_at_call_site(sig, idx) {
+            if let Some(ref mut flags) = sig.emitted_rust_ref_params {
+                if idx < flags.len() {
+                    flags[idx] = false;
+                }
             }
         }
         if formal_plain_string {
@@ -1247,6 +1602,20 @@ fn align_sig_with_emitted_rust_ref_params(sig: &mut FunctionSignature) {
             continue;
         }
         if flags.get(idx).copied() != Some(false) {
+            continue;
+        }
+        // Bare-pass multipass demotion records MutBorrowed + `MutableReference(T)` with
+        // `emitted_rust_ref_params[idx] == false` (false = not shared `&T`). Do not peel
+        // back to owned Custom.
+        if sig
+            .param_types
+            .get(idx)
+            .is_some_and(|t| matches!(t, Type::MutableReference(_)))
+            && matches!(
+                sig.param_ownership.get(idx),
+                Some(OwnershipMode::MutBorrowed)
+            )
+        {
             continue;
         }
         // Body-converged / promoted borrow metadata beats stale engine emitted-owned flags,
@@ -1294,7 +1663,9 @@ fn align_sig_with_emitted_rust_ref_params(sig: &mut FunctionSignature) {
             // body-converged `Reference(T)` wraps on the param slot.
             if let Some(t) = sig.param_types.get(idx) {
                 let bare = match t {
-                    Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref().clone(),
+                    Type::Reference(inner) | Type::MutableReference(inner) => {
+                        inner.as_ref().clone()
+                    }
                     other => other.clone(),
                 };
                 if idx < sig.param_types.len() {
@@ -1371,6 +1742,7 @@ mod tests {
             has_self_receiver: has_self,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         }
@@ -1389,6 +1761,7 @@ mod tests {
             has_self_receiver: has_self,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         }
@@ -1399,11 +1772,147 @@ mod tests {
     }
 
     #[test]
+    fn same_name_sibling_import_refresh_keys_include_bare_defining_fn() {
+        let keys =
+            codegen_refresh_lookup_keys("json_cors_error", "http::json_cors_error", true, true);
+        assert_eq!(
+            keys,
+            vec![
+                "http::json_cors_error".to_string(),
+                "json_cors_error".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn renamed_import_alias_refresh_keys_stay_remapped_only() {
+        let keys = codegen_refresh_lookup_keys("qs_get", "wj_querystring::get", true, true);
+        assert_eq!(keys, vec!["wj_querystring::get".to_string()]);
+    }
+
+    #[test]
+    fn caller_module_affinity_picks_local_audiochannel_new() {
+        let mut reg = SignatureRegistry::empty();
+        // Sibling mixer: string second formal (wrong for audio_mixer callers).
+        reg.add_function(
+            "audio::mixer::AudioChannel::new".into(),
+            make_sig_with_types("new", vec![Type::Int32, Type::String], false),
+        );
+        // Bare collision key often overwritten by last writer.
+        reg.add_function(
+            "AudioChannel::new".into(),
+            make_sig_with_types("new", vec![Type::Int32, Type::String], false),
+        );
+        // Local audio_mixer: i32 priority formal.
+        reg.add_function(
+            "audio::audio_mixer::AudioChannel::new".into(),
+            make_sig_with_types("new", vec![Type::Int32, Type::Int32], false),
+        );
+
+        assert_eq!(
+            module_path_affinity(
+                "audio::audio_mixer",
+                "audio::audio_mixer::AudioChannel::new"
+            ),
+            200
+        );
+        assert_eq!(
+            module_path_affinity("audio::audio_mixer", "audio::mixer::AudioChannel::new"),
+            1
+        );
+        assert_eq!(
+            module_path_affinity("audio_mixer", "audio::audio_mixer::AudioChannel::new"),
+            50
+        );
+        assert_eq!(
+            module_path_affinity("audio_mixer", "audio::mixer::AudioChannel::new"),
+            0
+        );
+
+        let resolved = resolve_call_signature(
+            &reg,
+            "AudioChannel::new",
+            Some("AudioChannel"),
+            2,
+            &empty_aliases(),
+            &empty_aliases(),
+            Some("audio::audio_mixer"),
+        )
+        .expect("resolve AudioChannel::new");
+        assert!(
+            matches!(resolved.sig.param_types.get(1), Some(Type::Int32)),
+            "caller-module affinity must pick i32 priority formal, got {:?}",
+            resolved.sig.param_types
+        );
+        assert!(
+            resolved.qualified_key.contains("audio_mixer"),
+            "expected audio_mixer key, got {}",
+            resolved.qualified_key
+        );
+
+        let stem_resolved = resolve_call_signature(
+            &reg,
+            "AudioChannel::new",
+            Some("AudioChannel"),
+            2,
+            &empty_aliases(),
+            &empty_aliases(),
+            Some("audio_mixer"),
+        )
+        .expect("stem-only resolve");
+        assert!(
+            matches!(stem_resolved.sig.param_types.get(1), Some(Type::Int32)),
+            "file-stem affinity must pick i32 priority, got {:?}",
+            stem_resolved.sig.param_types
+        );
+
+        // Local bare leaf key (String) must not beat global module-qualified i32 via
+        // pick_best's local-first default (IR / resolve_method path).
+        let mut local = SignatureRegistry::empty();
+        local.add_function(
+            "AudioChannel::new".into(),
+            make_sig_with_types("new", vec![Type::Int32, Type::String], false),
+        );
+        let mut global = SignatureRegistry::empty();
+        global.add_function(
+            "audio::mixer::AudioChannel::new".into(),
+            make_sig_with_types("new", vec![Type::Int32, Type::String], false),
+        );
+        global.add_function(
+            "audio::audio_mixer::AudioChannel::new".into(),
+            make_sig_with_types("new", vec![Type::Int32, Type::Int32], false),
+        );
+        let cross = resolve_method_for_call_site_in_module(
+            &local,
+            Some(&global),
+            "AudioChannel",
+            "new",
+            2,
+            Some("audio::audio_mixer"),
+        )
+        .expect("cross local/global resolve");
+        assert!(
+            matches!(cross.sig.param_types.get(1), Some(Type::Int32)),
+            "global module affinity must beat local bare String formal, got {:?} key={}",
+            cross.sig.param_types,
+            cross.qualified_key
+        );
+    }
+
+    #[test]
     fn exact_qualified_match() {
         let mut reg = SignatureRegistry::new();
         reg.add_function("Vec::push".into(), make_sig("push", 1, true));
 
-        let result = resolve_call_signature(&reg, "Vec::push", None, 1, &empty_aliases(), None);
+        let result = resolve_call_signature(
+            &reg,
+            "Vec::push",
+            None,
+            1,
+            &empty_aliases(),
+            &empty_aliases(),
+            None,
+        );
         assert!(result.is_some());
         let r = result.unwrap();
         assert_eq!(r.resolution_method, ResolutionMethod::ExactQualified);
@@ -1415,8 +1924,15 @@ mod tests {
         let mut reg = SignatureRegistry::new();
         reg.add_function("Emitter::new".into(), make_sig("new", 2, false));
 
-        let result =
-            resolve_call_signature(&reg, "new", Some("Emitter"), 2, &empty_aliases(), None);
+        let result = resolve_call_signature(
+            &reg,
+            "new",
+            Some("Emitter"),
+            2,
+            &empty_aliases(),
+            &empty_aliases(),
+            None,
+        );
         assert!(result.is_some());
         let r = result.unwrap();
         assert_eq!(r.resolution_method, ResolutionMethod::ReceiverQualified);
@@ -1450,7 +1966,15 @@ mod tests {
 
         // Looking up "new" bare with 2 args should NOT match Vec3::new (3 args)
         // and SHOULD match Emitter::new (2 args) via arg-count validation
-        let result = resolve_call_signature(&reg, "Emitter::new", None, 2, &empty_aliases(), None);
+        let result = resolve_call_signature(
+            &reg,
+            "Emitter::new",
+            None,
+            2,
+            &empty_aliases(),
+            &empty_aliases(),
+            None,
+        );
         assert!(result.is_some());
         let r = result.unwrap();
         assert_eq!(r.qualified_key, "Emitter::new");
@@ -1472,7 +1996,15 @@ mod tests {
         let mut aliases = HashMap::new();
         aliases.insert("gpu".into(), "gpu_safe".into());
 
-        let result = resolve_call_signature(&reg, "gpu::load_shader", None, 1, &aliases, None);
+        let result = resolve_call_signature(
+            &reg,
+            "gpu::load_shader",
+            None,
+            1,
+            &aliases,
+            &empty_aliases(),
+            None,
+        );
         assert!(result.is_some());
         let r = result.unwrap();
         assert_eq!(r.resolution_method, ResolutionMethod::ModuleAlias);
@@ -1492,9 +2024,10 @@ mod tests {
                 return_ownership: OwnershipMode::Owned,
                 has_self_receiver: false,
                 is_extern: false,
-            emitted_rust_ref_params: None,
-            field_extract_params: None,
-            forwarding_borrow_params: None,
+                emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
+                field_extract_params: None,
+                forwarding_borrow_params: None,
             },
         );
 
@@ -1511,6 +2044,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1525,9 +2059,223 @@ mod tests {
     }
 
     #[test]
+    fn apply_trait_owned_string_restores_polluted_str_ref_on_trait_key() {
+        let mut global = SignatureRegistry::new();
+        global.record_trait_method_key("CredentialAuthenticator::authenticate".into());
+        global.add_function(
+            "CredentialAuthenticator::authenticate".into(),
+            FunctionSignature {
+                name: "authenticate".into(),
+                param_types: vec![
+                    Type::Custom("Self".into()),
+                    Type::String,
+                    Type::Reference(Box::new(Type::Custom("str".into()))),
+                ],
+                formal_param_types: vec![
+                    Type::Custom("Self".into()),
+                    Type::String,
+                    Type::Reference(Box::new(Type::Custom("str".into()))),
+                ],
+                param_ownership: vec![
+                    OwnershipMode::Borrowed,
+                    OwnershipMode::Owned,
+                    OwnershipMode::Borrowed,
+                ],
+                return_type: None,
+                return_ownership: OwnershipMode::Owned,
+                has_self_receiver: true,
+                is_extern: false,
+                emitted_rust_ref_params: Some(vec![false, false, true]),
+                string_ref_string_formal_params: None,
+                field_extract_params: None,
+                forwarding_borrow_params: None,
+            },
+        );
+
+        let mut sig = FunctionSignature {
+            name: "SeedCredentialAuthenticator::authenticate".into(),
+            param_types: vec![
+                Type::Custom("Self".into()),
+                Type::String,
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+            ],
+            formal_param_types: vec![Type::Custom("Self".into()), Type::String, Type::String],
+            param_ownership: vec![
+                OwnershipMode::Borrowed,
+                OwnershipMode::Owned,
+                OwnershipMode::Borrowed,
+            ],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false, false, true]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+
+        apply_trait_owned_string_call_site_contracts(&global, "authenticate", &mut sig);
+        assert_eq!(
+            sig.param_ownership.get(2),
+            Some(&OwnershipMode::Owned),
+            "trait AST string must beat impl-body &str on password"
+        );
+        assert_eq!(sig.param_types.get(2), Some(&Type::String));
+        assert_eq!(
+            sig.emitted_rust_ref_params
+                .as_ref()
+                .and_then(|f| f.get(2))
+                .copied(),
+            Some(false)
+        );
+        assert!(
+            global_trait_owned_plain_string_arg(&global, "authenticate", 1),
+            "password arg must be owned on the trait key"
+        );
+    }
+
+    #[test]
+    fn apply_trait_owned_string_finds_module_qualified_alias_and_local_only_registry() {
+        let mut local = SignatureRegistry::new();
+        local.record_trait_method_key("CredentialAuthenticator::authenticate".into());
+        local.add_function(
+            "ports::CredentialAuthenticator::authenticate".into(),
+            FunctionSignature {
+                name: "authenticate".into(),
+                param_types: vec![Type::Custom("Self".into()), Type::String, Type::String],
+                formal_param_types: vec![Type::Custom("Self".into()), Type::String, Type::String],
+                param_ownership: vec![
+                    OwnershipMode::Borrowed,
+                    OwnershipMode::Owned,
+                    OwnershipMode::Owned,
+                ],
+                return_type: None,
+                return_ownership: OwnershipMode::Owned,
+                has_self_receiver: true,
+                is_extern: false,
+                emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
+                field_extract_params: None,
+                forwarding_borrow_params: None,
+            },
+        );
+        assert!(
+            local.is_trait_method_key("ports::CredentialAuthenticator::authenticate"),
+            "module-qualified alias must match recorded Trait::method key"
+        );
+        assert!(global_trait_owned_plain_string_arg(
+            &local,
+            "authenticate",
+            1
+        ));
+
+        let mut sig = FunctionSignature {
+            name: "SeedCredentialAuthenticator::authenticate".into(),
+            param_types: vec![
+                Type::Custom("Self".into()),
+                Type::String,
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+            ],
+            formal_param_types: vec![Type::Custom("Self".into()), Type::String, Type::String],
+            param_ownership: vec![
+                OwnershipMode::Borrowed,
+                OwnershipMode::Owned,
+                OwnershipMode::Borrowed,
+            ],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false, false, true]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        apply_trait_owned_string_call_site_contracts(&local, "authenticate", &mut sig);
+        assert_eq!(
+            sig.param_ownership.get(2),
+            Some(&OwnershipMode::Owned),
+            "local-only trait alias must restore owned password"
+        );
+        assert_eq!(sig.param_types.get(2), Some(&Type::String));
+        assert_eq!(
+            sig.emitted_rust_ref_params
+                .as_ref()
+                .and_then(|f| f.get(2))
+                .copied(),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn write_back_restores_trait_impl_not_inherent_homonym() {
+        let mut registry = SignatureRegistry::new();
+        registry.record_trait_method_key("ReportReader::report_lines".into());
+        registry.add_function(
+            "ReportReader::report_lines".into(),
+            FunctionSignature {
+                name: "report_lines".into(),
+                param_types: vec![Type::Custom("Self".into()), Type::String],
+                formal_param_types: vec![Type::Custom("Self".into()), Type::String],
+                param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+                return_type: None,
+                return_ownership: OwnershipMode::Owned,
+                has_self_receiver: true,
+                is_extern: false,
+                emitted_rust_ref_params: None,
+                string_ref_string_formal_params: None,
+                field_extract_params: None,
+                forwarding_borrow_params: None,
+            },
+        );
+        let borrowed_slug = FunctionSignature {
+            name: "SeedReader::report_lines".into(),
+            param_types: vec![
+                Type::Custom("Self".into()),
+                Type::Reference(Box::new(Type::Custom("str".into()))),
+            ],
+            formal_param_types: vec![Type::Custom("Self".into()), Type::String],
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: true,
+            is_extern: false,
+            emitted_rust_ref_params: Some(vec![false, true]),
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        registry.add_function("SeedReader::report_lines".into(), borrowed_slug.clone());
+        registry.add_function("DbReportReader::report_lines".into(), borrowed_slug);
+        registry.record_trait_impl_method_key("SeedReader::report_lines".into(), Some("ReportReader"));
+
+        write_back_trait_owned_string_to_impls(&mut registry);
+
+        let impl_sig = registry
+            .get_signature("SeedReader::report_lines")
+            .expect("trait impl key");
+        assert_eq!(
+            impl_sig.param_ownership.get(1),
+            Some(&OwnershipMode::Owned),
+            "trait impl must receive owned string write-back"
+        );
+        assert_eq!(impl_sig.param_types.get(1), Some(&Type::String));
+
+        let inherent = registry
+            .get_signature("DbReportReader::report_lines")
+            .expect("inherent homonym");
+        assert_eq!(
+            inherent.param_ownership.get(1),
+            Some(&OwnershipMode::Borrowed),
+            "inherent report_lines must keep body-converged &str"
+        );
+    }
+
+    #[test]
     fn normalize_preserves_body_converged_borrow_for_instance_methods() {
         let mut sig = FunctionSignature {
-            name: "PostgresTrialBalanceReader::trial_balance_lines".into(),
+            name: "DbReportReader::report_lines".into(),
             param_types: vec![
                 Type::Custom("Self".into()),
                 Type::Reference(Box::new(Type::Custom("str".into()))),
@@ -1536,12 +2284,13 @@ mod tests {
             param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
             return_type: Some(Type::Parameterized(
                 "Vec".into(),
-                vec![Type::Custom("TrialBalanceLine".into())],
+                vec![Type::Custom("ReportLine".into())],
             )),
             return_ownership: OwnershipMode::Owned,
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1570,6 +2319,7 @@ mod tests {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1604,6 +2354,7 @@ mod tests {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1615,12 +2366,65 @@ mod tests {
     }
 
     #[test]
+    fn callee_user_arg_expects_mut_borrow_for_mutable_raw_pointer_formal() {
+        let sig = FunctionSignature {
+            name: "get_value".into(),
+            param_types: vec![Type::RawPointer {
+                mutable: true,
+                pointee: Box::new(Type::Float),
+            }],
+            formal_param_types: vec![Type::RawPointer {
+                mutable: true,
+                pointee: Box::new(Type::Float),
+            }],
+            param_ownership: vec![OwnershipMode::Owned],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: true,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        assert!(
+            callee_user_arg_expects_mut_borrow(&sig, 0),
+            "*mut T extern formals must request &mut at call sites"
+        );
+        assert!(
+            !callee_user_arg_expects_mut_borrow(
+                &FunctionSignature {
+                    param_types: vec![Type::RawPointer {
+                        mutable: false,
+                        pointee: Box::new(Type::Float),
+                    }],
+                    formal_param_types: vec![Type::RawPointer {
+                        mutable: false,
+                        pointee: Box::new(Type::Float),
+                    }],
+                    ..sig
+                },
+                0
+            ),
+            "*const T must not request &mut"
+        );
+    }
+
+    #[test]
     fn arg_count_mismatch_rejects() {
         let mut reg = SignatureRegistry::new();
         reg.add_function("Foo::new".into(), make_sig("new", 3, false));
 
         // Call with 2 args should NOT match a 3-param signature
-        let result = resolve_call_signature(&reg, "Foo::new", None, 2, &empty_aliases(), None);
+        let result = resolve_call_signature(
+            &reg,
+            "Foo::new",
+            None,
+            2,
+            &empty_aliases(),
+            &empty_aliases(),
+            None,
+        );
         assert!(result.is_none());
     }
 
@@ -1644,9 +2448,26 @@ mod tests {
             ),
         );
 
-        let result = resolve_call_signature(&reg, "Emitter::new", None, 2, &empty_aliases(), None);
+        let result = resolve_call_signature(
+            &reg,
+            "Emitter::new",
+            None,
+            2,
+            &empty_aliases(),
+            &empty_aliases(),
+            None,
+        );
         assert!(result.is_some());
         assert!(result.unwrap().has_collision);
+    }
+
+    #[test]
+    fn user_module_qualified_call_skips_bare_homonym_refresh() {
+        assert!(qualified_callee_skips_bare_homonym_lookup(
+            "draw::draw_text"
+        ));
+        assert!(qualified_callee_skips_bare_homonym_lookup("hud::draw_text"));
+        assert!(!qualified_callee_skips_bare_homonym_lookup("draw_text"));
     }
 
     #[test]
@@ -1662,6 +2483,7 @@ mod tests {
             "scene::rendering::Camera::update",
             None,
             1,
+            &empty_aliases(),
             &empty_aliases(),
             None,
         );
@@ -1722,6 +2544,7 @@ impl BuildFingerprint {
             Some("BuildFingerprint"),
             1,
             &empty_aliases(),
+            &empty_aliases(),
             None,
         );
         assert!(
@@ -1748,6 +2571,7 @@ impl BuildFingerprint {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1774,6 +2598,7 @@ impl BuildFingerprint {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1800,6 +2625,7 @@ impl BuildFingerprint {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1825,6 +2651,7 @@ impl BuildFingerprint {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1850,6 +2677,7 @@ impl BuildFingerprint {
             has_self_receiver: false,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1888,6 +2716,7 @@ impl BuildFingerprint {
             has_self_receiver: true,
             is_extern: false,
             emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
         };
@@ -1986,6 +2815,255 @@ impl BuildFingerprint {
     }
 
     #[test]
+    fn draw_text_borrows_owned_string_local() {
+        use crate::analyzer::Analyzer;
+        use crate::codegen::rust::CodeGenerator;
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
+        use crate::CompilationTarget;
+
+        let source = r#"
+struct Renderer {}
+impl Renderer {
+    fn draw_text(self, text: string) {
+        println("{}", text)
+    }
+}
+fn main() {
+    let renderer = Renderer{}
+    let message = "Hello".to_string()
+    renderer.draw_text(message)
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().expect("parse");
+        // Empty `Type{}` must parse as StructLiteral (not Identifier + empty Block).
+        let renderer_let = program.items.iter().find_map(|item| {
+            if let crate::parser::Item::Function { decl, .. } = item {
+                if decl.name == "main" {
+                    return decl.body.first();
+                }
+            }
+            None
+        });
+        assert!(
+            matches!(
+                renderer_let,
+                Some(crate::parser::Statement::Let {
+                    value: crate::parser::Expression::StructLiteral { name, fields, .. },
+                    ..
+                }) if name == "Renderer" && fields.is_empty()
+            ),
+            "Renderer{{}} must be StructLiteral, got {renderer_let:?}"
+        );
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let mut codegen = CodeGenerator::new(registry, CompilationTarget::Rust);
+        let rs = codegen.generate_program(&program, &analyzed);
+        assert!(
+            rs.contains("draw_text(&message)"),
+            "owned String local → &str formal must borrow. Got:\n{rs}"
+        );
+    }
+
+    #[test]
+    fn cross_file_walls_borrow_via_layered_registry() {
+        use crate::analyzer::{Analyzer, OwnershipMode};
+        use crate::codegen::rust::CodeGenerator;
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
+        use crate::CompilationTarget;
+        use std::sync::Arc;
+
+        let file_a = r#"
+struct AABB { min_x: f32, max_x: f32 }
+fn check_collisions(walls: Vec<AABB>) -> bool {
+    let mut i = 0
+    while i < walls.len() {
+        if walls[i].min_x > 0.0 { return true }
+        i = i + 1
+    }
+    false
+}
+"#;
+        let mut lexer_a = Lexer::new(file_a);
+        let tokens_a = lexer_a.tokenize_with_locations();
+        let mut parser_a = Parser::new(tokens_a);
+        let program_a = parser_a.parse().unwrap();
+        let mut analyzer_a = Analyzer::new();
+        let (_, registry_a, _) = analyzer_a.analyze_program(&program_a).unwrap();
+        assert_eq!(
+            registry_a
+                .get_signature("check_collisions")
+                .unwrap()
+                .param_ownership[0],
+            OwnershipMode::Borrowed
+        );
+
+        let file_b = r#"
+struct AABB { min_x: f32, max_x: f32 }
+fn get_walls() -> Vec<AABB> { Vec::new() }
+fn game_update() {
+    let walls = get_walls()
+    let result = check_collisions(walls)
+}
+"#;
+        let mut lexer_b = Lexer::new(file_b);
+        let tokens_b = lexer_b.tokenize_with_locations();
+        let mut parser_b = Parser::new(tokens_b);
+        let program_b = parser_b.parse().unwrap();
+        let mut analyzer_b = Analyzer::new();
+        let (analyzed, registry, _) = analyzer_b
+            .analyze_program_with_global_signatures(&program_b, &registry_a)
+            .unwrap();
+        let found = registry
+            .get_signature("check_collisions")
+            .cloned()
+            .expect("sig");
+        assert!(crate::ir::signature_bridge::call_site_expects_shared_borrow(&found, 0));
+        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+        codegen.set_global_signature_registry(Arc::new(registry_a));
+        let rs = codegen.generate_program(&program_b, &analyzed);
+        assert!(
+            rs.contains("check_collisions(&walls)"),
+            "expected &walls. Got:\n{rs}"
+        );
+    }
+
+    #[test]
+    fn cross_file_dense_csr_borrow_via_layered_registry() {
+        use crate::analyzer::{Analyzer, OwnershipMode};
+        use crate::codegen::rust::CodeGenerator;
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
+        use crate::CompilationTarget;
+        use std::sync::Arc;
+
+        let file_a = r#"
+pub struct DenseCsr {
+    out_offsets: Vec<u32>,
+}
+pub fn graph_bfs_run_dense(csr: DenseCsr, source: i64) -> i64 {
+    (csr.out_offsets.len() as i64) + source
+}
+"#;
+        let mut lexer_a = Lexer::new(file_a);
+        let tokens_a = lexer_a.tokenize_with_locations();
+        let mut parser_a = Parser::new(tokens_a);
+        let program_a = parser_a.parse().unwrap();
+        let mut analyzer_a = Analyzer::new();
+        let (_, registry_a, _) = analyzer_a.analyze_program(&program_a).unwrap();
+        assert_eq!(
+            registry_a
+                .get_signature("graph_bfs_run_dense")
+                .unwrap()
+                .param_ownership[0],
+            OwnershipMode::Borrowed
+        );
+        assert!(
+            crate::ir::signature_bridge::call_site_expects_shared_borrow(
+                registry_a.get_signature("graph_bfs_run_dense").unwrap(),
+                0
+            )
+        );
+
+        let file_b = r#"
+pub struct DenseCsr {
+    out_offsets: Vec<u32>,
+}
+pub fn make_csr() -> DenseCsr {
+    DenseCsr { out_offsets: Vec::new() }
+}
+pub fn run_bfs(source: i64) -> i64 {
+    let csr = make_csr()
+    graph_bfs_run_dense(csr, source)
+}
+"#;
+        let mut lexer_b = Lexer::new(file_b);
+        let tokens_b = lexer_b.tokenize_with_locations();
+        let mut parser_b = Parser::new(tokens_b);
+        let program_b = parser_b.parse().unwrap();
+        let mut analyzer_b = Analyzer::new();
+        let (analyzed, registry, _) = analyzer_b
+            .analyze_program_with_global_signatures(&program_b, &registry_a)
+            .unwrap();
+        let found = registry
+            .get_signature("graph_bfs_run_dense")
+            .cloned()
+            .expect("sig");
+        assert!(
+            crate::ir::signature_bridge::call_site_expects_shared_borrow(&found, 0),
+            "merged sig must expect shared borrow"
+        );
+        let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+        codegen.set_global_signature_registry(Arc::new(registry_a));
+        let rs = codegen.generate_program(&program_b, &analyzed);
+        assert!(
+            rs.contains("graph_bfs_run_dense(&csr"),
+            "expected &csr. Got:\n{rs}"
+        );
+        assert!(
+            !rs.contains("graph_bfs_run_dense(csr.clone()"),
+            "must not clone into &DenseCsr. Got:\n{rs}"
+        );
+    }
+
+    #[test]
+    fn trait_impl_copy_camera_stays_owned() {
+        use crate::analyzer::Analyzer;
+        use crate::codegen::rust::CodeGenerator;
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
+        use crate::CompilationTarget;
+
+        let source = r#"
+struct CameraData {
+    fov: f32
+    near: f32
+    far: f32
+}
+trait RenderPort {
+    fn set_camera(camera: CameraData)
+}
+struct VoxelRenderer {
+    active: bool
+}
+impl RenderPort for VoxelRenderer {
+    fn set_camera(camera: CameraData) {
+        self.active = true
+    }
+}
+struct Editor {
+    renderer: VoxelRenderer
+}
+impl Editor {
+    pub fn update_camera(self) {
+        let camera = CameraData { fov: 60.0, near: 0.1, far: 100.0 }
+        self.renderer.set_camera(camera)
+    }
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().expect("parse");
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let mut codegen = CodeGenerator::new(registry, CompilationTarget::Rust);
+        let rs = codegen.generate_program(&program, &analyzed);
+        assert!(
+            !rs.contains("_camera: &mut CameraData") && !rs.contains("camera: &mut CameraData"),
+            "CameraData must stay owned in trait impl. Got:\\n{rs}"
+        );
+        assert!(
+            rs.contains("set_camera(camera)") && !rs.contains("set_camera(&mut camera)"),
+            "call site must pass by value. Got:\\n{rs}"
+        );
+    }
+
+    #[test]
     fn subprocess_spawn_codegen_auto_borrows_vec_args() {
         use crate::analyzer::Analyzer;
         use crate::codegen::rust::CodeGenerator;
@@ -2014,22 +3092,30 @@ impl BuildFingerprint {
             1,
         );
         assert!(resolved, "registry should require borrow for spawn args");
-        let mut generator = CodeGenerator::new_for_module(registry.clone(), CompilationTarget::Rust);
-        assert!(generator.ir_cutover.call_sites, "call_sites cutover must be on");
-        let spawn_call = program.items.iter().find_map(|item| {
-            if let crate::parser::Item::Function { decl, .. } = item {
-                decl.body.iter().find_map(|stmt| {
-                    if let crate::parser::Statement::Expression { expr, .. } = stmt {
-                        if let crate::parser::Expression::Call { arguments, .. } = expr {
-                            return arguments.get(1).map(|(_, a)| *a);
+        let mut generator =
+            CodeGenerator::new_for_module(registry.clone(), CompilationTarget::Rust);
+        assert!(
+            generator.ir_cutover.call_sites,
+            "call_sites cutover must be on"
+        );
+        let spawn_call = program
+            .items
+            .iter()
+            .find_map(|item| {
+                if let crate::parser::Item::Function { decl, .. } = item {
+                    decl.body.iter().find_map(|stmt| {
+                        if let crate::parser::Statement::Expression { expr, .. } = stmt {
+                            if let crate::parser::Expression::Call { arguments, .. } = expr {
+                                return arguments.get(1).map(|(_, a)| *a);
+                            }
                         }
-                    }
+                        None
+                    })
+                } else {
                     None
-                })
-            } else {
-                None
-            }
-        }).expect("spawn call arg");
+                }
+            })
+            .expect("spawn call arg");
         let finished = generator.finish_runtime_std_call_arg(
             "subprocess::spawn",
             1,
@@ -2038,7 +3124,10 @@ impl BuildFingerprint {
             registry.get_signature("subprocess::spawn"),
             None,
         );
-        assert_eq!(finished, "&args", "finish_runtime_std_call_arg should borrow");
+        assert_eq!(
+            finished, "&args",
+            "finish_runtime_std_call_arg should borrow"
+        );
         let ir_coerced = generator.apply_ir_call_site_coercion(
             &registry,
             "subprocess::spawn",
@@ -2046,7 +3135,6 @@ impl BuildFingerprint {
             spawn_call,
             "args",
             None,
-            false,
             None,
             Some(2),
         );
@@ -2059,6 +3147,49 @@ impl BuildFingerprint {
         assert!(
             output.contains("subprocess::spawn(\"echo\", &args)"),
             "expected runtime auto-borrow for Vec args, got:\n{output}"
+        );
+    }
+
+    #[test]
+    fn thread_spawn_must_not_borrow_closure_at_ir_or_emit() {
+        use crate::analyzer::Analyzer;
+        use crate::codegen::rust::CodeGenerator;
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
+        use crate::CompilationTarget;
+
+        let source = r#"
+use std::sync::mpsc
+
+pub fn parallel_add(a: int, b: int) -> PendingInt {
+    let pair = mpsc::channel()
+    let tx = pair.0
+    let rx = pair.1
+    std::thread::spawn(|| {
+        match tx.send(a + b) {
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    })
+    PendingInt { rx: rx }
+}
+
+pub struct PendingInt {
+    rx: mpsc::Receiver<int>,
+}
+"#;
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().expect("parse");
+        let mut analyzer = Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let mut generator =
+            CodeGenerator::new_for_module(registry.clone(), CompilationTarget::Rust);
+        let output = generator.generate_program(&program, &analyzed);
+        assert!(
+            !output.contains("spawn(&(") && !output.contains("spawn(&move"),
+            "thread::spawn must take closure by value:\n{output}"
         );
     }
 
@@ -2141,5 +3272,4 @@ pub fn parse_field(line: string) -> string {
         strip_collision_blocked_call_site_coercions(&mut s);
         assert_eq!(s, r#""recover""#);
     }
-
 }

@@ -58,7 +58,9 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn variable_needs_mut(&self, var_name: &str) -> bool {
         let statements = &self.current_function_body;
         for stmt in statements.iter() {
-            if self.statement_mutates_variable_field(stmt, var_name) {
+            if self.statement_mutates_variable_field(stmt, var_name)
+                || self.statement_nonreadonly_method_call_on_var(stmt, var_name)
+            {
                 return true;
             }
         }
@@ -194,17 +196,41 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// A call on `var_name` that is known to need `&mut self`, anywhere inside `expr` (arguments, operands,
+    /// receivers). Stricter than the statement-level check: an unknown method inside an argument is not
+    /// assumed to mutate.
+    fn nested_mutating_call_on_var(&self, expr: &Expression, var_name: &str) -> bool {
+        match expr {
+            Expression::MethodCall { object, arguments, .. } => {
+                if matches!(&**object, Expression::Identifier { name, .. } if name == var_name) {
+                    // the same signature-registry decision the statement-level check makes, for types the
+                    // program declares (the standard collections' method names are ambiguous)
+                    let declared = self.infer_type_name(object).or_else(|| self.infer_local_var_type_from_body(var_name)).is_some_and(|t| {
+                        let base = t.split('<').next().unwrap_or(&t);
+                        self.user_declared_struct_names.contains(base.rsplit("::").next().unwrap_or(base))
+                    });
+                    if declared && self.expression_mutates_variable_field(expr, var_name) {
+                        return true;
+                    }
+                }
+                self.nested_mutating_call_on_var(object, var_name)
+                    || arguments.iter().any(|(_, a)| self.nested_mutating_call_on_var(a, var_name))
+            }
+            Expression::MacroInvocation { args, .. } => args.iter().any(|a| self.nested_mutating_call_on_var(a, var_name)),
+            Expression::Call { arguments, .. } => arguments.iter().any(|(_, a)| self.nested_mutating_call_on_var(a, var_name)),
+            Expression::Binary { left, right, .. } => {
+                self.nested_mutating_call_on_var(left, var_name) || self.nested_mutating_call_on_var(right, var_name)
+            }
+            Expression::Unary { operand, .. } => self.nested_mutating_call_on_var(operand, var_name),
+            _ => false,
+        }
+    }
+
     fn expression_nonreadonly_method_call_on_var(&self, expr: &Expression, var_name: &str) -> bool {
         match expr {
             Expression::MethodCall { object, method, .. } => {
                 if let Expression::Identifier { name, .. } = &**object {
                     if name == var_name {
-                        if matches!(
-                            method.as_str(),
-                            "len" | "is_empty" | "chars" | "contains" | "starts_with" | "ends_with"
-                        ) {
-                            return false;
-                        }
                         let recv_type = self.infer_type_name(object);
                         return !crate::codegen::rust::stdlib_method_traits::is_known_readonly_qualified(
                             method,
@@ -214,6 +240,13 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
                 false
+            }
+            // `println("${w.go()}")`, `f(w.go())`: the call sits inside the arguments of a macro or a call.
+            Expression::MacroInvocation { args, .. } => {
+                args.iter().any(|a| self.nested_mutating_call_on_var(a, var_name))
+            }
+            Expression::Call { arguments, .. } => {
+                arguments.iter().any(|(_, a)| self.nested_mutating_call_on_var(a, var_name))
             }
             Expression::Block { statements, .. } => statements
                 .iter()
@@ -245,29 +278,48 @@ impl<'ast> CodeGenerator<'ast> {
         if self.has_explicit_ownership_collision_with_global(&func_name) {
             return false;
         }
-        let Some(sig) = self.get_signature_with_global(&func_name) else {
+        let emitted_mut_idxs = self
+            .function_emitted_mut_arg_indices
+            .get(&func_name)
+            .or_else(|| {
+                let simple = func_name.rsplit("::").next().unwrap_or(&func_name);
+                self.function_emitted_mut_arg_indices.get(simple)
+            });
+        let sig = self.get_signature_with_global(&func_name);
+        if sig.is_none() && emitted_mut_idxs.is_none() {
             return false;
-        };
+        }
         for (i, (_label, arg)) in arguments.iter().enumerate() {
-            let pidx = if sig.has_self_receiver {
-                i.saturating_add(1)
-            } else {
-                i
-            };
-            let needs_mut_borrow = sig
-                .param_ownership
-                .get(pidx)
-                .is_some_and(|&o| o == OwnershipMode::MutBorrowed)
-                || sig
-                    .param_types
-                    .get(pidx)
-                    .is_some_and(|t| matches!(t, crate::parser::Type::MutableReference(_)));
+            let emitted_mut_slot = emitted_mut_idxs.is_some_and(|idxs| idxs.contains(&i));
+            let pidx = sig
+                .map(|s| {
+                    if s.has_self_receiver {
+                        i.saturating_add(1)
+                    } else {
+                        i
+                    }
+                })
+                .unwrap_or(i);
+            let needs_mut_borrow = emitted_mut_slot
+                || sig.is_some_and(|s| {
+                    s.param_ownership
+                        .get(pidx)
+                        .is_some_and(|&o| o == OwnershipMode::MutBorrowed)
+                        || s.param_types
+                            .get(pidx)
+                            .is_some_and(|t| matches!(t, crate::parser::Type::MutableReference(_)))
+                });
             if !needs_mut_borrow {
                 continue;
             }
             // Owned emitted formal (`mut deps: AppDeps`) — do not force `let mut` / &mut
-            // at call sites from stale MutBorrowed analyzer metadata.
-            if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(&sig, pidx) {
+            // at call sites from stale MutBorrowed analyzer metadata. Emitted `&mut`
+            // slots already set `emitted_mut_slot` and must keep mut bindings.
+            if !emitted_mut_slot
+                && sig.is_some_and(|s| {
+                    crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(s, pidx)
+                })
+            {
                 continue;
             }
             let matches_var = |e: &Expression| match e {
@@ -277,6 +329,19 @@ impl<'ast> CodeGenerator<'ast> {
                     operand,
                     ..
                 } => matches!(&**operand, Expression::Identifier { name, .. } if name == var_name),
+                // WJ `f(v.clone())` into a MutBorrowed formal peels to `&mut v` at emit
+                // Count the clone receiver so the owned binding gets `mut`.
+                Expression::MethodCall {
+                    object,
+                    method,
+                    arguments,
+                    ..
+                } if (method == "clone" || method == "copy") && arguments.is_empty() => {
+                    matches!(
+                        &**object,
+                        Expression::Identifier { name, .. } if name == var_name
+                    )
+                }
                 _ => false,
             };
             if matches_var(arg) {
@@ -316,6 +381,17 @@ impl<'ast> CodeGenerator<'ast> {
                 &**operand,
                 Expression::Identifier { name, .. } if name == var_name
             ),
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                ..
+            } if (method == "clone" || method == "copy") && arguments.is_empty() => {
+                matches!(
+                    &**object,
+                    Expression::Identifier { name, .. } if name == var_name
+                )
+            }
             _ => false,
         };
 
@@ -335,7 +411,7 @@ impl<'ast> CodeGenerator<'ast> {
             if mut_borrow_via_ownership || mut_borrow_via_type {
                 // Emitted owned formals take the value by move/clone — caller binding stays immutable.
                 if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                    &sig,
+                    sig,
                     sig_param_idx,
                 ) {
                     continue;
@@ -349,11 +425,19 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     fn expression_is_field_of_variable(&self, expr: &Expression, var_name: &str) -> bool {
-        match expr {
-            Expression::FieldAccess { object, .. } => {
-                matches!(**object, Expression::Identifier { ref name, .. } if name == var_name)
+        // `x.f`, and a write through an element of a field (`x.f[i]`, `x.f[i].g`): all change the variable's field.
+        let mut through_field = false;
+        let mut cur = expr;
+        loop {
+            match cur {
+                Expression::FieldAccess { object, .. } => {
+                    through_field = true;
+                    cur = object;
+                }
+                Expression::Index { object, .. } if through_field || matches!(**object, Expression::FieldAccess { .. }) => cur = object,
+                Expression::Identifier { name, .. } => return through_field && name == var_name,
+                _ => return false,
             }
-            _ => false,
         }
     }
 
@@ -385,19 +469,14 @@ impl<'ast> CodeGenerator<'ast> {
                             .or_else(|| self.infer_local_var_type_from_body(var_name));
 
                         if let Some(ref type_name) = type_name {
-                            let qualified_name = format!("{}::{}", type_name, method);
-                            if let Some(sig) = self.get_signature_with_global(&qualified_name) {
-                                if sig.has_self_receiver {
-                                    if let Some(ownership) = sig.param_ownership.first() {
-                                        if matches!(
-                                            ownership,
-                                            crate::analyzer::OwnershipMode::MutBorrowed
-                                                | crate::analyzer::OwnershipMode::Owned
-                                        ) {
-                                            return true;
-                                        }
-                                    }
-                                }
+                            let base = type_name.split('<').next().unwrap_or(type_name.as_str());
+                            let short = base.rsplit("::").next().unwrap_or(base);
+                            if crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+                                method,
+                                Some(short),
+                                &self.signature_registry,
+                            ) {
+                                return true;
                             }
 
                             // Generic type param: resolve trait bounds
@@ -412,13 +491,10 @@ impl<'ast> CodeGenerator<'ast> {
                                             if sig.has_self_receiver {
                                                 if let Some(ownership) = sig.param_ownership.first()
                                                 {
-                                                    if matches!(
+                                                    return matches!(
                                                         ownership,
                                                         crate::analyzer::OwnershipMode::MutBorrowed
-                                                            | crate::analyzer::OwnershipMode::Owned
-                                                    ) {
-                                                        return true;
-                                                    }
+                                                    );
                                                 }
                                             }
                                         }
@@ -427,8 +503,11 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                         }
 
-                        // PRIORITY 2: Fallback to method_registry for stdlib methods
-                        if self.is_mutating_method(method) {
+                        if crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
+                            method,
+                            None,
+                            &self.signature_registry,
+                        ) {
                             return true;
                         }
                     }
@@ -475,10 +554,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
             _ => false,
         }
-    }
-
-    pub(crate) fn is_mutating_method(&self, method: &str) -> bool {
-        crate::codegen::rust::stdlib_method_traits::method_mutates_receiver(method)
     }
 
     pub(crate) fn variable_is_only_field_accessed(&self, var_name: &str) -> bool {

@@ -1,0 +1,26 @@
+// A step call with two vector parameters the callee mutates differently: each must bind its own argument.
+// The elements are typed `int` values (`let x: int`), so machine code's element checks hold from the first call.
+fn mix(a: Vec<int>, b: Vec<int>, k: int) {
+    let mut i = 0
+    while i < a.len() {
+        a[i] += k
+        b[i] += 2 * a[i]
+        i += 1
+    }
+}
+
+fn main() {
+    let mut a: Vec<int> = Vec::new()
+    let mut b: Vec<int> = Vec::new()
+    for i in 0..4 {
+        let x: int = i
+        a.push(x)
+        b.push(10 * x)
+    }
+    let mut s: int = 0
+    while s < 50 {
+        mix(a, b, s)
+        s += 1
+    }
+    println("${a[0]} ${a[3]} ${b[0]} ${b[3]}")
+}

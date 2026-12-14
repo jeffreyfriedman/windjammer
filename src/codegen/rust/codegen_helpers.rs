@@ -113,6 +113,11 @@ fn is_simple_rust_type_parameter_name(p: &str) -> bool {
         && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Declared struct name for field-map lookup (`ObjectPool<T>` → `ObjectPool`).
+pub fn struct_decl_base_name(type_name: &str) -> &str {
+    type_name.split('<').next().unwrap_or(type_name)
+}
+
 /// Type parameters declared on an `impl` block (explicit `impl<T>` or inferred `impl ComponentArray<T>`).
 pub fn impl_block_type_param_names(impl_block: &ImplBlock<'_>) -> Vec<String> {
     if !impl_block.type_params.is_empty() {
@@ -144,7 +149,8 @@ fn is_self_dense_access(expr: &Expression<'_>) -> bool {
     }
 }
 
-/// Receiver of `.clone()` is `self.dense` or `self.dense[index]` (typical `Vec<T>` storage in generic ECS arrays).
+/// Receiver of a method call is `self.dense` or `self.dense[index]` (typical `Vec<T>` storage).
+#[allow(dead_code)] // kept for ECS Clone-bound diagnostics / future signature-driven use
 fn clone_receiver_is_self_dense_path(expr: &Expression<'_>) -> bool {
     match expr {
         Expression::Index { object, .. } => is_self_dense_access(object),
@@ -160,21 +166,9 @@ fn expr_may_need_generic_clone_bound(expr: &Expression<'_>) -> bool {
             arguments,
             ..
         } => {
-            if matches!(
-                method.as_str(),
-                "clone" | "to_owned" | "to_vec" | "into_iter"
-            ) && clone_receiver_is_self_dense_path(object)
-            {
-                return true;
-            }
-            if matches!(method.as_str(), "clone" | "to_owned")
-                && matches!(
-                    &**object,
-                    Expression::FieldAccess { field, .. } if field == "data"
-                )
-            {
-                return true;
-            }
+            // Recurse into the receiver: `self.dense` / `self.data` already imply
+            // `T: Clone` via FieldAccess/Index arms — no method-name list.
+            let _ = method;
             if expr_may_need_generic_clone_bound(object) {
                 return true;
             }
@@ -245,10 +239,10 @@ fn expr_may_need_generic_clone_bound(expr: &Expression<'_>) -> bool {
         Expression::Range { start, end, .. } => {
             expr_may_need_generic_clone_bound(start) || expr_may_need_generic_clone_bound(end)
         }
-        Expression::ChannelSend { channel, value, .. } => {
-            expr_may_need_generic_clone_bound(channel) || expr_may_need_generic_clone_bound(value)
-        }
-        Expression::ChannelRecv { channel, .. } => expr_may_need_generic_clone_bound(channel),
+        Expression::Scope { body, .. } => expr_may_need_generic_clone_bound(body),
+        Expression::Select { arms, .. } => arms.iter().any(|a| {
+            a.source.is_some_and(expr_may_need_generic_clone_bound) || expr_may_need_generic_clone_bound(a.body)
+        }),
         _ => false,
     }
 }
@@ -312,9 +306,7 @@ fn stmt_may_need_generic_clone_bound(stmt: &Statement<'_>) -> bool {
             expr_may_need_generic_clone_bound(condition)
                 || body.iter().any(|s| stmt_may_need_generic_clone_bound(s))
         }
-        Statement::Loop { body, .. }
-        | Statement::Thread { body, .. }
-        | Statement::Async { body, .. } => {
+        Statement::Loop { body, .. } => {
             body.iter().any(|s| stmt_may_need_generic_clone_bound(s))
         }
         Statement::Break { .. } | Statement::Continue { .. } | Statement::Use { .. } => false,
@@ -326,13 +318,6 @@ fn function_may_need_dense_clone_bound(func: &FunctionDecl<'_>) -> bool {
     func.body
         .iter()
         .any(|s| stmt_may_need_generic_clone_bound(s))
-}
-
-/// When a generic `impl Foo<T>` clones `self.dense` (or `self.dense[i]`), Rust needs `T: Clone`
-/// for `Vec<T>::clone` and element clones. Infers `where T: Clone` for single-type-parameter impls.
-pub fn infer_clone_where_bounds_for_impl(impl_block: &ImplBlock<'_>) -> Vec<(String, Vec<String>)> {
-    let params = impl_block_type_param_names(impl_block);
-    infer_clone_where_bounds_for_generic_params(impl_block.functions.iter(), &params)
 }
 
 /// Per-method `T: Clone` when only that method clones generic storage/elements.
@@ -406,6 +391,13 @@ mod codegen_helpers_tests {
             infer_impl_header_type_params_from_type_name("Uniform<T>"),
             Some(vec!["T".to_string()])
         );
+    }
+
+    #[test]
+    fn struct_decl_base_name_strips_type_args() {
+        assert_eq!(struct_decl_base_name("ObjectPool<T>"), "ObjectPool");
+        assert_eq!(struct_decl_base_name("Vec<i32>"), "Vec");
+        assert_eq!(struct_decl_base_name("Foo"), "Foo");
     }
 
     #[test]

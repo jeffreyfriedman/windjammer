@@ -32,21 +32,12 @@ impl CodeGenerator<'_> {
             let norm = full_path.replace('.', "::");
             if norm.starts_with("crate::") && !norm.starts_with("crate::super::") {
                 if let Some(rest) = norm.strip_prefix("crate::") {
-                    if let Some(mod_dir) = self
-                        .current_output_file
-                        .parent()
-                        .and_then(|p| p.file_name())
-                        .and_then(|n| n.to_str())
-                    {
+                    if let Some(mod_dir) = self.output_module_dirs().and_then(|dirs| dirs.last().cloned()) {
                         let first_seg = rest.split("::").next().unwrap_or("");
                         if first_seg == mod_dir {
-                            if let Some(alias_name) = alias {
-                                return format!(
-                                    "{}use self::{} as {};\n",
-                                    pub_prefix, rest, alias_name
-                                );
+                            if let Some(line) = self_relative_use(pub_prefix, rest, first_seg, alias) {
+                                return line;
                             }
-                            return format!("{}use self::{};\n", pub_prefix, rest);
                         }
                     }
                 }
@@ -193,6 +184,17 @@ impl CodeGenerator<'_> {
             }
         }
 
+        // A crate the project's wj.toml declares (`use dep::m::T`) is that crate: the directory checks below look at the
+        // filesystem around the build output, where a dependency's own directory can sit under the same name.
+        if let Some(first_seg) = rust_path.split("::").next() {
+            if rust_path.contains("::") && self.idiom.dependency_crates.contains(first_seg) {
+                return match alias {
+                    Some(a) => format!("{}use {} as {};\n", pub_prefix, rust_path, a),
+                    None => format!("{}use {};\n", pub_prefix, rust_path),
+                };
+            }
+        }
+
         // TDD FIX: Handle imports from sibling modules (Part 2 - Nested Import Bug)
         // When in a subdirectory (e.g., rendering/sprite.wj) and importing a sibling (texture::Texture),
         // we need to detect this and rewrite to super::texture::Texture
@@ -206,22 +208,13 @@ impl CodeGenerator<'_> {
         // THE WINDJAMMER WAY: Smart defaults that work 99% of the time
         // TDD COMPILER FIX: Check INPUT file structure, not OUTPUT structure!
         // Output might be flat (build/*.rs) while input is nested (src/achievement/mod.wj)
-        let is_in_subdirectory = self
-            .current_wj_file
-            .parent()
-            .and_then(|p| p.file_name())
-            .is_some(); // If parent has a name, we're in a subdirectory
+        let is_in_subdirectory = self.current_wj_file.parent().is_some();
 
         // TDD FIX: Detect imports from parent module's re-exports
         // When in rendering/sprite.wj and seeing "use rendering::Texture",
         // this means the parent module's re-export, so convert to "use super::Texture"
         if is_in_subdirectory {
-            if let Some(parent_dir) = self
-                .current_output_file
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-            {
+            if let Some(parent_dir) = self.output_module_dirs().and_then(|dirs| dirs.last().cloned()) {
                 // Check if the import starts with our parent directory name
                 if rust_path.starts_with(&format!("{}::", parent_dir)) {
                     if self.is_output_mod_rs() {
@@ -257,14 +250,11 @@ impl CodeGenerator<'_> {
 
         // TDD FIX: Dynamically detect if first_segment is a directory by checking the generated output directory
         let is_child_of_mod_rs = self.is_child_module_of_mod_rs_dir(first_segment);
+        // A directory module beside this file's module (`use rendering::Texture` from `ui/hud.wj`; for a root file, the root's).
         let is_directory_prefix = !is_child_of_mod_rs
-            && if let Some(output_dir) = self.current_output_file.parent().and_then(|p| p.parent())
-            {
-                let potential_dir = output_dir.join(first_segment);
-                potential_dir.is_dir()
-            } else {
-                false
-            };
+            && self.output_module_dirs().is_some_and(|dirs| {
+                self.source_module_has_dir_child(&dirs[..dirs.len().saturating_sub(1)], first_segment)
+            });
 
         // Handle super::super::math::vec3::Vec3 -> super::Vec3
         if rust_path.starts_with("super::super::") {
@@ -320,34 +310,31 @@ impl CodeGenerator<'_> {
 
         if let Some(alias_name) = alias {
             if is_directory_prefix {
-                let rp = self.expand_bare_module_path_for_type(&rust_path);
-                format!(
-                    "{}use {}{} as {};\n",
-                    pub_prefix, import_prefix, rp, alias_name
-                )
-            } else if is_actual_module_file {
-                if self.is_output_mod_rs() {
-                    format!("{}use self::{} as {};\n", pub_prefix, rust_path, alias_name)
+                if let Some(resolved) = self.rust_use_path_from_current_file(&rust_path) {
+                    format!("{}use {} as {};\n", pub_prefix, resolved, alias_name)
                 } else {
+                    let rp = self.expand_bare_module_path_for_type(&rust_path);
                     format!(
-                        "{}use super::{} as {};\n",
-                        pub_prefix, rust_path, alias_name
+                        "{}use {}{} as {};\n",
+                        pub_prefix, import_prefix, rp, alias_name
                     )
                 }
+            } else if is_actual_module_file {
+                format!("{}use {}::{} as {};\n", pub_prefix, self.sibling_module_scope(), rust_path, alias_name)
             } else {
                 format!("{}use {} as {};\n", pub_prefix, rust_path, alias_name)
             }
         } else if rust_path.ends_with("::*") {
             format!("{}use {};\n", pub_prefix, rust_path)
         } else if is_directory_prefix {
-            let rp = self.expand_bare_module_path_for_type(&rust_path);
-            format!("{}use {}{};\n", pub_prefix, import_prefix, rp)
-        } else if is_actual_module_file {
-            if self.is_output_mod_rs() {
-                format!("{}use self::{};\n", pub_prefix, rust_path)
+            if let Some(resolved) = self.rust_use_path_from_current_file(&rust_path) {
+                format!("{}use {};\n", pub_prefix, resolved)
             } else {
-                format!("{}use super::{};\n", pub_prefix, rust_path)
+                let rp = self.expand_bare_module_path_for_type(&rust_path);
+                format!("{}use {}{};\n", pub_prefix, import_prefix, rp)
             }
+        } else if is_actual_module_file {
+            format!("{}use {}::{};\n", pub_prefix, self.sibling_module_scope(), rust_path)
         } else if rust_path.starts_with("crate::") {
             let path_without_crate = rust_path.strip_prefix("crate::").unwrap();
             let pwc = self.expand_bare_module_path_for_type(path_without_crate);
@@ -369,7 +356,7 @@ impl CodeGenerator<'_> {
                     }
                 } else if rust_path.contains("::") {
                     let is_likely_internal =
-                        external_imports::is_likely_internal_module(first_segment);
+                        self.source_module_declares_child(&[], first_segment);
 
                     let rp = self.expand_bare_module_path_for_type(&rust_path);
                     if is_likely_internal {
@@ -381,7 +368,7 @@ impl CodeGenerator<'_> {
                     format!("{}use {};\n", pub_prefix, rust_path)
                 }
             } else if rust_path.contains("::") {
-                let is_likely_internal = external_imports::is_likely_internal_module(first_segment);
+                let is_likely_internal = self.source_module_declares_child(&[], first_segment);
                 let is_external = external_imports::is_external_crate(first_segment);
 
                 if is_likely_internal {
@@ -397,4 +384,32 @@ impl CodeGenerator<'_> {
             }
         }
     }
+}
+
+impl CodeGenerator<'_> {
+    /// Path root under which a sibling `.wj` module file is reachable from the file being generated:
+    /// the crate root for `main.wj` (a sibling is a crate-level module, never `super::`), `self` from a
+    /// `mod.rs`, `super` from any other module file.
+    fn sibling_module_scope(&self) -> &'static str {
+        if !self.is_module {
+            "crate"
+        } else if self.is_output_mod_rs() {
+            "self"
+        } else {
+            "super"
+        }
+    }
+}
+
+/// `crate::<this_module>::X` inside that module's `mod.rs` is `self::X`: the module segment is dropped.
+/// Returns `None` when nothing remains below the module (the path names the module itself).
+fn self_relative_use(pub_prefix: &str, rest: &str, first_seg: &str, alias: Option<&str>) -> Option<String> {
+    let below = rest.strip_prefix(first_seg).unwrap_or(rest).trim_start_matches("::");
+    if below.is_empty() {
+        return None;
+    }
+    Some(match alias {
+        Some(alias_name) => format!("{}use self::{} as {};\n", pub_prefix, below, alias_name),
+        None => format!("{}use self::{};\n", pub_prefix, below),
+    })
 }

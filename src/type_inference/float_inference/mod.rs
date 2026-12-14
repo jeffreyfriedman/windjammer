@@ -49,7 +49,7 @@ pub struct FloatInference {
     /// Errors detected during inference
     pub errors: Vec<String>,
     /// Function signature registry: name → (param_types, return_type)
-    function_signatures: HashMap<String, (Vec<Type>, Option<Type>)>,
+    function_signatures: crate::type_inference::sig_table::SigTable,
     /// Variable assignment tracking: variable name → initial value ExprId
     var_assignments: HashMap<String, ExprId>,
     /// Variable type tracking: variable name → explicit Type (for let x: Type = ...)
@@ -57,7 +57,8 @@ pub struct FloatInference {
     /// Sequential ID counter for generating unique ExprIds
     next_seq_id: usize,
     /// Struct field types: struct_name → field_name → Type
-    struct_field_types: HashMap<String, HashMap<String, Type>>,
+    /// Shared between per-file clones; written via make_mut.
+    struct_field_types: std::sync::Arc<HashMap<String, HashMap<String, Type>>>,
     /// THE WINDJAMMER WAY: Cache ExprIds by location to ensure same expression = same ID
     /// Key: (file_id, line, col), Value: the first ExprId assigned to that location
     expr_id_cache: HashMap<(usize, usize, usize), ExprId>,
@@ -67,17 +68,21 @@ pub struct FloatInference {
     file_name_to_id: HashMap<String, usize>,
     /// Next file ID to assign
     next_file_id: usize,
-    /// Source root for resolving metadata file paths
-    source_root: Option<std::path::PathBuf>,
+    /// Source root for resolving metadata file paths, and the shared cache root (manifest-less trees cache under it)
+    source_root: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// Current impl block type (for resolving `self` field access)
     current_impl_type: Option<String>,
     /// Variable element types: var_name → element_type (for Vec<T>, HashMap<K,V>)
     var_element_types: HashMap<String, Type>,
     /// Const/static types: name → Type (for const F: f32 = 1.0)
-    const_types: HashMap<String, Type>,
+    const_types: crate::type_inference::const_table::ConstTable,
+    /// File being collected (const lookups resolve to this file's own declarations first).
+    current_file_name: String,
     /// External crate metadata: crate_name → path to metadata.json directory
-    /// Used for cross-crate type inference (e.g., game_host_core)
+    /// Used for cross-crate type inference (e.g., a game engine project)
     external_crate_metadata_paths: std::collections::HashMap<String, std::path::PathBuf>,
+    /// Declared types of each dependency crate's constants (crate key -> name -> type).
+    external_crate_consts: std::collections::HashMap<String, std::collections::HashMap<String, Type>>,
     /// Debug: Optional source text for error context (line extraction)
     debug_source: Option<String>,
     /// Library multipass: module path for the current `.wj` file.
@@ -98,21 +103,23 @@ impl Default for FloatInference {
 
 impl FloatInference {
     pub fn new() -> Self {
-        FloatInference {
+        let mut inference = FloatInference {
             inferred_types: HashMap::new(),
             constraints: Vec::new(),
             errors: Vec::new(),
-            function_signatures: HashMap::new(),
+            function_signatures: crate::type_inference::sig_table::SigTable::default(),
             var_assignments: HashMap::new(),
             var_types: HashMap::new(),
             next_seq_id: 1, // Start at 1, 0 reserved for "unknown"
-            struct_field_types: HashMap::new(),
+            struct_field_types: Default::default(),
             expr_id_cache: HashMap::new(),
             source_root: None,
             current_impl_type: None,
             var_element_types: HashMap::new(),
-            const_types: HashMap::new(),
+            const_types: Default::default(),
+            current_file_name: String::new(),
             external_crate_metadata_paths: std::collections::HashMap::new(),
+            external_crate_consts: std::collections::HashMap::new(),
             debug_source: None,
             current_file_module_path: Vec::new(),
             struct_defining_module_paths: HashMap::new(),
@@ -122,12 +129,36 @@ impl FloatInference {
             file_name_to_id: HashMap::new(),
             next_file_id: 1,
             type_aliases: HashMap::new(),
+        };
+        inference.register_stdlib_signatures();
+        inference
+    }
+
+    fn register_stdlib_signatures(&mut self) {
+        // the stdlib's part is shared by every inference of the process and built on first use (`sig_table`)
+        fn stdlib() -> &'static std::collections::BTreeMap<String, crate::type_inference::sig_table::Sig> {
+            struct FloatStdlibSigs(std::collections::BTreeMap<String, crate::type_inference::sig_table::Sig>);
+            let reg = crate::analyzer::SignatureRegistry::stdlib();
+            &reg.derived().get_or_build(|| FloatStdlibSigs({
+                let mut table = std::collections::BTreeMap::new();
+                for (name, sig) in reg.all_signatures() {
+                    let param_types = if !sig.formal_param_types.is_empty() {
+                        sig.formal_param_types.clone()
+                    } else {
+                        sig.param_types.clone()
+                    };
+                    table.insert(name.clone(), (param_types, sig.return_type.clone()));
+                }
+                table
+            })).0
         }
+        self.function_signatures = crate::type_inference::sig_table::SigTable::over(stdlib);
     }
 
     /// Set current file being analyzed (for file-aware ExprId generation)
     /// Returns the file_id assigned to this file
     pub fn set_current_file(&mut self, file: String) -> usize {
+        self.current_file_name = file.clone();
         if let Some(&id) = self.file_name_to_id.get(&file) {
             self.current_file_id = id;
             id
@@ -146,6 +177,12 @@ impl FloatInference {
     }
 
     /// Keys for `function_signatures` lookup on `Call` callees (`bar`, `Foo::new`).
+    /// Only an untyped float literal adopts a cast target (`1.5 as f32`); a typed operand (`w as f64`, `w: f32`)
+    /// is exactly what the cast converts.
+    fn is_float_literal(e: &Expression) -> bool {
+        matches!(e, Expression::Literal { value: crate::parser::Literal::Float(_), .. })
+    }
+
     fn call_signature_lookup_keys<'ast>(function: &Expression<'ast>) -> Vec<String> {
         match function {
             Expression::FieldAccess { object, field, .. } => {
@@ -155,10 +192,31 @@ impl FloatInference {
                 {
                     vec![format!("{}::{}", type_name, field)]
                 } else {
-                    Vec::new()
+                    // `ffi::api::f(..)` parses as a FieldAccess chain: try every trailing path suffix
+                    // (`ffi::api::f`, `api::f`, `f`) so nested-module signatures are found.
+                    let mut segs = vec![field.clone()];
+                    let mut cur: &Expression = object;
+                    loop {
+                        match cur {
+                            Expression::FieldAccess { object: o, field: f, .. } => {
+                                segs.push(f.clone());
+                                cur = o;
+                            }
+                            Expression::Identifier { name, .. } => {
+                                segs.push(name.clone());
+                                break;
+                            }
+                            _ => return Vec::new(),
+                        }
+                    }
+                    segs.reverse();
+                    (0..segs.len()).map(|i| segs[i..].join("::")).collect()
                 }
             }
-            Expression::Identifier { name, .. } => vec![name.clone()],
+            Expression::Identifier { name, .. } => {
+                let segs: Vec<&str> = name.split("::").collect();
+                (0..segs.len()).map(|i| segs[i..].join("::")).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -169,17 +227,14 @@ impl FloatInference {
         &mut self,
         signatures: HashMap<String, (Vec<Type>, Option<Type>)>,
     ) {
-        self.function_signatures = signatures;
+        for (key, value) in signatures {
+            self.function_signatures.insert(key, value);
+        }
     }
 
-    /// TDD FIX: Get all collected function signatures (for building global registry)
-    pub fn get_function_signatures(&self) -> &HashMap<String, (Vec<Type>, Option<Type>)> {
-        &self.function_signatures
-    }
-
-    /// Set source root for resolving metadata file paths
-    pub fn set_source_root(&mut self, path: &std::path::Path) {
-        self.source_root = Some(path.to_path_buf());
+    /// Set source root for resolving metadata file paths, with the shared cache root (`CompilerConfig::cache_root`)
+    pub fn set_source_root(&mut self, path: &std::path::Path, cache_root: &std::path::Path) {
+        self.source_root = Some((path.to_path_buf(), cache_root.to_path_buf()));
     }
 
     /// Pre-populate struct field types from other modules in the same project
@@ -189,7 +244,7 @@ impl FloatInference {
         field_types: &HashMap<String, HashMap<String, Type>>,
     ) {
         for (struct_name, fields) in field_types {
-            self.struct_field_types
+            std::sync::Arc::make_mut(&mut self.struct_field_types)
                 .insert(struct_name.clone(), fields.clone());
         }
     }
@@ -216,6 +271,10 @@ impl FloatInference {
         self.external_crate_metadata_paths = paths.clone();
     }
 
+    pub fn add_external_crate_consts(&mut self, crate_key: &str, consts: std::collections::HashMap<String, Type>) {
+        self.external_crate_consts.insert(crate_key.to_string(), consts);
+    }
+
     /// Register signatures/metadata from a program (no constraint collection).
     pub fn prepare_program<'ast>(&mut self, program: &Program<'ast>) {
         if let Some(first_item) = program.items.first() {
@@ -232,7 +291,18 @@ impl FloatInference {
         }
 
         self.load_imported_metadata(program);
+        self.register_own_functions(program);
         self.register_use_imports_from_items(&program.items);
+    }
+
+    /// A function this file declares is the contract for its bare calls: a same-named function of another module or
+    /// of a dependency (`is_row_key(k: u8)` beside this file's `is_row_key(prefix_len: usize, key)`) never replaces it.
+    pub fn register_own_functions<'ast>(&mut self, program: &Program<'ast>) {
+        for item in &program.items {
+            if matches!(item, crate::parser::ast::core::Item::Function { .. }) {
+                self.register_function_signature(item);
+            }
+        }
     }
 
     /// Collect float constraints from a program (call [`Self::finish_solve`] after merging).
@@ -372,7 +442,21 @@ impl FloatInference {
             .collect()
     }
 
-    /// Get inferred float type for an expression
+    /// Same source file when one path is a prefix spelling of the other
+    /// (`rendering/vgs.wj` vs `/abs/rendering/vgs.wj`). Distinct files do not match.
+    fn expr_file_matches_query(&self, expr_file_id: usize, query_file: &str) -> bool {
+        let Some(stored) = self
+            .file_name_to_id
+            .iter()
+            .find(|(_, id)| **id == expr_file_id)
+            .map(|(name, _)| name.as_str())
+        else {
+            return false;
+        };
+        source_paths_same_file(stored, query_file)
+    }
+
+    /// Get inferred float type for an expression.
     pub fn get_float_type<'ast>(&self, expr: &Expression<'ast>) -> FloatType {
         // TDD FIX: Use file-aware cache lookup to prevent cross-file collisions
         let location = expr.location();
@@ -400,12 +484,19 @@ impl FloatInference {
             }
         }
 
-        // Priority 3: line+column only. Inference records `file_id` from `set_current_file` while
-        // codegen may resolve `SourceLocation::file` to a different string (relative vs absolute), so
-        // `file_id` can disagree even within a single-file compile. Location within the file is stable.
+        // Priority 3: line+column within the same source file. Inference records
+        // `file_id` from `set_current_file` while codegen may resolve
+        // `SourceLocation::file` to a different string (relative vs absolute), so
+        // `file_id` can disagree for one file. Another file's expression at the
+        // same line and column must not win (P3.753: a `u32` field inherited `f32`).
         if line > 0 {
             for (expr_id, float_type) in &self.inferred_types {
-                if expr_id.line == line && expr_id.col == col {
+                if expr_id.line != line || expr_id.col != col {
+                    continue;
+                }
+                if expr_id.file_id == file_id
+                    || self.expr_file_matches_query(expr_id.file_id, &file)
+                {
                     return *float_type;
                 }
             }
@@ -416,11 +507,85 @@ impl FloatInference {
     }
 }
 
+fn source_paths_same_file(a: &str, b: &str) -> bool {
+    let a = a.trim_start_matches("./");
+    let b = b.trim_start_matches("./");
+    if a == b {
+        return true;
+    }
+    let (longer, shorter) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    longer.ends_with(shorter)
+        && longer
+            .as_bytes()
+            .get(longer.len() - shorter.len() - 1)
+            .copied()
+            == Some(b'/')
+}
+
 #[cfg(test)]
 mod hashmap_match_float_tests {
     use crate::lexer::Lexer;
+    use crate::parser::{Expression, Literal};
     use crate::parser_impl::Parser;
+    use crate::source_map::Location;
     use crate::type_inference::{FloatInference, FloatType};
+    use std::path::PathBuf;
+
+    #[test]
+    fn line_col_fallback_does_not_take_another_files_f32() {
+        let mut fi = FloatInference::new();
+        fi.file_name_to_id
+            .insert("rendering/vgs_rasterization.wj".to_string(), 1);
+        fi.file_name_to_id
+            .insert("rendering/other.wj".to_string(), 2);
+        fi.inferred_types.insert(
+            super::ExprId {
+                seq_id: 1,
+                file_id: 2,
+                line: 37,
+                col: 9,
+            },
+            FloatType::F32,
+        );
+        let expr = Expression::Literal {
+            value: Literal::Int(0),
+            location: Some(Location {
+                file: PathBuf::from("rendering/vgs_rasterization.wj"),
+                line: 37,
+                column: 9,
+            }),
+        };
+        assert_eq!(
+            fi.get_float_type(&expr),
+            FloatType::Unknown,
+            "a u32 field must not inherit another file's f32 at the same line and column"
+        );
+    }
+
+    #[test]
+    fn line_col_fallback_accepts_same_file_path_spelling() {
+        let mut fi = FloatInference::new();
+        fi.file_name_to_id
+            .insert("/abs/rendering/vgs_rasterization.wj".to_string(), 3);
+        fi.inferred_types.insert(
+            super::ExprId {
+                seq_id: 1,
+                file_id: 3,
+                line: 37,
+                col: 9,
+            },
+            FloatType::F32,
+        );
+        let expr = Expression::Literal {
+            value: Literal::Int(0),
+            location: Some(Location {
+                file: PathBuf::from("rendering/vgs_rasterization.wj"),
+                line: 37,
+                column: 9,
+            }),
+        };
+        assert_eq!(fi.get_float_type(&expr), FloatType::F32);
+    }
 
     #[test]
     fn match_on_hashmap_get_unifies_default_literal_to_f32() {
@@ -550,5 +715,66 @@ fn foo(g: HashMap<(i32, i32), f32>) -> i32 {
                 .take(8)
                 .collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod tile_bounds_multi_fn_tests {
+    use crate::lexer::Lexer;
+    use crate::parser_impl::Parser;
+    use crate::type_inference::FloatInference;
+
+    fn infer(src: &str) -> FloatInference {
+        let mut lexer = Lexer::new(src);
+        let tokens = lexer.tokenize_with_locations();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().expect("parse");
+        let mut fi = FloatInference::new();
+        fi.set_debug_source(src);
+        fi.infer_program(&program);
+        fi
+    }
+
+    #[test]
+    fn single_fn_tile_bounds_ok() {
+        let src = r#"
+pub fn check_bounds(x: f32, width: f32, tile_size: f32, map_width: f32) -> u32 {
+    let right_tile = ((x + width - 0.001) / tile_size).floor().min(map_width - 1.0) as u32
+    right_tile
+}
+"#;
+        let fi = infer(src);
+        assert!(fi.errors.is_empty(), "errors: {:?}", fi.errors);
+    }
+
+    #[test]
+    fn two_fn_tile_bounds_ok() {
+        let src = r#"
+pub fn check_bounds(x: f32, width: f32, tile_size: f32, map_width: f32) -> u32 {
+    let right_tile = ((x + width - 0.001) / tile_size).floor().min(map_width - 1.0) as u32
+    right_tile
+}
+
+pub fn other() {}
+"#;
+        let fi = infer(src);
+        assert!(fi.errors.is_empty(), "errors: {:?}", fi.errors);
+    }
+
+    #[test]
+    fn tile_bounds_with_call_site_literals_ok() {
+        let src = r#"
+pub fn check_bounds(x: f32, width: f32, tile_size: f32, map_width: f32) -> u32 {
+    let right_tile = ((x + width - 0.001) / tile_size).floor().min(map_width - 1.0) as u32
+    right_tile
+}
+
+pub fn test_tile_index_near_map_edge() {
+    let t = check_bounds(95.5, 1.2, 1.0, 100.0)
+    assert_eq(t, 96u32)
+}
+"#;
+        let fi = infer(src);
+        assert!(fi.errors.is_empty(), "errors: {:?}", fi.errors);
     }
 }
