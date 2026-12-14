@@ -105,10 +105,12 @@ fn panic_hook_probe_child() {
 fn panic_hook_is_only_touched_by_the_delegating_helper() {
     let ctx = real();
     let mut bad = Vec::new();
-    for dir in ["src", "tools"] {
+    // `tests/` is scanned too: a test binary runs every test as a thread of one process. This file is the one allowed
+    // mention (the needles below are its own source).
+    for dir in ["src", "tools", "tests"] {
         for f in docs_truth::util::walk(&ctx.root.join(dir)) {
             let rel = format!("{dir}/{f}");
-            if !f.ends_with(".rs") || rel == "src/quiet_panics.rs" || rel.starts_with("src/bin/") {
+            if !f.ends_with(".rs") || rel == "src/quiet_panics.rs" || rel == "tests/docs_truth_test.rs" || rel.starts_with("src/bin/") {
                 continue;
             }
             let text = ctx.read(&rel);
