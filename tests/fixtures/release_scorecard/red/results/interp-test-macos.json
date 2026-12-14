@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"total": 100, "failing": 10}}
+{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"total": 200, "failing": 11}}
