@@ -60,7 +60,7 @@ class ClaudeAgent:
             return {"json": None, "exit": -9, "log": "agent timeout", "timed_out": True, "timeout_cost_usd": usd, "cost_basis": basis}
         if use_stream:
             j, log, tools = ST.parse(out)
-            extra = ST.summarise(log, tools)
+            extra = ST.summarize(log, tools)
             extra["turn_log"] = log
             return {"json": j, "exit": code, "log": (out if j is None else "")[-1500:], "extra": extra}
         try:
@@ -91,7 +91,7 @@ PREDICTION_MARK = "the compiled build would reject this"     # ADR-0033 width/St
 RUSTC_ERR = re.compile(r"^error(\[E\d+\])?:(?! aborting| could not compile)", re.M)
 
 
-def analyse_invocations(log, lang="wj"):
+def analyze_invocations(log, lang="wj"):
     """Summaries of the shim log: per-verify-call table, invocations-to-green, mode violations, categories."""
     inv, cats = [], {}
     for e in log:
@@ -205,10 +205,10 @@ def run_trial(task, arm, agent, trial, out_dir, grader=default_grader, real_wj=N
     load1 = os.getloadavg()[0]
     final = open(os.path.join(ws, src)).read()
     g = default_grader(task, ws, lang) if grader is default_grader else grader(task, ws)
-    an = analyse_invocations(S.read_log(log, tool), lang)
+    an = analyze_invocations(S.read_log(log, tool), lang)
     u = _usage(res["json"])
     sp = getattr(agent, "stream_path", None)
-    den = DN.summarise(open(sp, errors="replace").read() if sp and os.path.exists(sp) else "", res["json"])
+    den = DN.summarize(open(sp, errors="replace").read() if sp and os.path.exists(sp) else "", res["json"])
     input_writes = DN.input_writes(open(sp, errors="replace").read() if sp and os.path.exists(sp) else "")
     stream_txt = open(sp, errors="replace").read() if sp and os.path.exists(sp) else ""
     # no compile/run/check ever succeeded: by the shim log (exit codes) AND by the tool results in the stream (shapes such as

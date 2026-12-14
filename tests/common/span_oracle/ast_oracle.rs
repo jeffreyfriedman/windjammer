@@ -153,7 +153,7 @@ impl<'a> Ctx<'a> {
         &self.src[r.0..r.1]
     }
 
-    /// A labelled loop (`'outer: for ..`) starts at its label; the loop keyword follows it.
+    /// A labeled loop (`'outer: for ..`) starts at its label; the loop keyword follows it.
     fn past_label(&self, r: Option<ByteRange>) -> Option<ByteRange> {
         let r = r?;
         let t = self.slice(r);
@@ -273,7 +273,7 @@ impl<'a> Ctx<'a> {
             _ => {}
         }
         let mut prev: Option<ByteRange> = None;
-        let mut child = |c: &Expression, f: &mut Findings, prev: &mut Option<ByteRange>| {
+        let child = |c: &Expression, f: &mut Findings, prev: &mut Option<ByteRange>| {
             self.expr(c, f, me);
             let r = self.spans.expr(c).map(|s| (s.byte_start, s.byte_end));
             self.order(r, kind, f, prev);

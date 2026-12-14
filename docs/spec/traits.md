@@ -1,6 +1,6 @@
 # Traits and generics
 
-Shared behaviour and parametric polymorphism. Generic code is monomorphised by the compiler backends and dispatched dynamically by the interpreter; the observable behaviour is the same.
+Shared behavior and parametric polymorphism. Generic code is monomorphised by the compiler backends and dispatched dynamically by the interpreter; the observable behavior is the same.
 
 Part of the [Windjammer language specification](README.md). Rule IDs are checked by `scripts/wj/spec_check.wj`; each rule's executable example is the code block below it, stored in `tests/spec/traits/`.
 
@@ -146,7 +146,7 @@ Output:
 **SPEC-TRT-007** [OPEN Q-025] A trait method may declare its own type parameters (`fn map<U>(self, f: fn(T) -> U)`). The trait parser rejects `<` after a method name in a trait body.
 
 <!-- example: tests/spec/traits/SPEC-TRT-007.wj -->
-<!-- ignore: known divergence Q-025; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-025; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 trait Conv { fn conv<T>(self, x: T) -> T }
 struct S {}
@@ -167,7 +167,7 @@ Output:
 **SPEC-TRT-008** [OPEN Q-024] A bound may carry type arguments (`T: Into<string>`, `trait A: B<int>`) and a generic trait parameter may be bounded. Today bounds are plain trait names only.
 
 <!-- example: tests/spec/traits/SPEC-TRT-008.wj -->
-<!-- ignore: known divergence Q-024; the example shows the specified behaviour, which the implementation does not have yet -->
+<!-- ignore: known divergence Q-024; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn show<T: Into<string>>(x: T) -> string { x.into() }
 fn main() {

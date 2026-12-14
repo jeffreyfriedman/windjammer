@@ -105,7 +105,7 @@ impl DeclIndex {
         found.cloned()
     }
 
-    fn pick<'a>(sigs: &'a [Sig], arity: usize) -> Option<&'a Sig> {
+    fn pick(sigs: &[Sig], arity: usize) -> Option<&Sig> {
         Self::pick_where(sigs.iter(), arity)
     }
 

@@ -10,7 +10,7 @@ last_verified: c5f404e22
   contract its option C left open), [ADR-0036](0036-runtime-errors.md) (run-time reports; this ADR replaces the
   Rust-shaped head and extends the report to compiled runs), [ADR-0030](0030-interpreter-rejects-what-rustc-rejects.md)
   (the interpreter refuses what the compiled build refuses), [ADR-0037](0037-agent-cost-levers.md) (agent error
-  format), [ADR-0007](0007-target-tiers-conformance.md) (identical behaviour on every backend),
+  format), [ADR-0007](0007-target-tiers-conformance.md) (identical behavior on every backend),
   `docs/DIAGNOSTICS.md`, `docs/diagnostics-schema.json`, `src/diagnostics/MODULE.md`
 
 ## Context
@@ -216,7 +216,7 @@ Each stage is mergeable on its own and leaves the gates green.
 | D1 | The rendering rule: rustc codes leave human output and `wj explain`; `backend` member and `--verbose` line; message-hygiene test (G5) with a shrink-only ledger of current violations | no rustc code in anything a user reads |
 | D2 | `backend_map.toml` with today's translations as rows; source map records node kinds; lookup by `(backend_code, site)`; message arguments from the checker; text tests deleted from `rustc_text.rs` as each row moves (G2) | mapping by declaration |
 | D3 | `WJ0099` wording and the `--verbose` detail; unmapped count ledger (G3) | one internal error |
-| R1 | `runtime_errors.toml`; the interpreter raises kinds; new head; goldens regenerated; drift normaliser compares the new head | Windjammer wording when interpreted |
+| R1 | `runtime_errors.toml`; the interpreter raises kinds; new head; goldens regenerated; drift normalizer compares the new head | Windjammer wording when interpreted |
 | R2 | `windjammer_runtime::failure` (typed payload, hook, site table); code generation routes each table operation through it, one kind per change, each with its G6 row | the same head when compiled |
 | R3 | Go and JavaScript runtimes follow the table; failed-run conformance cases | the same head on every backend |
 | D4 | Drain: each `rustc_mapped` row becomes a front-end check in `wj check` (the ADR-0005 direction) and its row is deleted; ordered by how often the corpus hits it | the table shrinks toward empty |
@@ -253,7 +253,7 @@ structured `backend` member gives tools and compiler developers the same informa
 
 ### C. Parse the panic text in a hook, without changing code generation
 Small change, and it would match Rust's messages by pattern at run time, in every user's binary. The same objection
-as A, with a worse failure mode: a mismatch is found by a user during a crash. Rejected in favour of typed payloads.
+as A, with a worse failure mode: a mismatch is found by a user during a crash. Rejected in favor of typed payloads.
 
 ### D. Mapping and failures by declaration (this ADR)
 More work in the source map and the runtime. The wording is ours, it is the same in every mode, and each rule has a

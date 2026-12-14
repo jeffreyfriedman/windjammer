@@ -245,7 +245,7 @@ pub fn generate_mod_rs_for_submodule(module: &Module, output_dir: &Path) -> Resu
                 && include_module_in_explicit_mod_wj(module_file, &pub_mods, false)
             {
                 // A module the project gates behind a Cargo feature (`[module_features]`).
-                let gate = features.cfg_line(&module_file);
+                let gate = features.cfg_line(module_file);
 
                 if is_test_module(module_file) {
                     content.push_str("#[cfg(test)]\n");
