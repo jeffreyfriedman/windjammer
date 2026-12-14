@@ -612,11 +612,34 @@ enforced on its own, so a row may never cite clause 1 to drop a check that claus
 at the IR's constructor and store nodes, one lowering read by every backend and both engines, so a backend cannot miss
 a path.
 
+**Every duplicate is a `clone`.** A value of an invariant type can be produced from an existing one only through the
+type's `clone`, so the `clone` row below is the one chokepoint for duplication. The rule that makes this true:
+
+- A type with `@invariant` is never `Copy`. The implicit `Copy` of SPEC-TRT-005 (`docs/spec/traits.md:107`: "Types
+  whose fields are all `Copy` are `Copy` without a derive") does not apply to it, and `@derive(Copy)` on it is a
+  compile error whose `wj fix` drops `Copy` from the derive. The same holds for any type that holds an invariant type
+  by ownership at any depth. Windjammer reports it, not rustc, so the interpreter refuses the program too.
+- With `Copy` gone, every other duplication form is a `clone`: one written in the source; one the ownership inference
+  inserts, for a move out of a borrow or a value used after it was moved (`src/ir/clone_facts.rs`); and the clones
+  that a generic `T: Clone` body, a copy-on-write `make_mut` or a fill of a collection with one value make. Each is an
+  IR duplication node that both engines execute through the type's checked `clone`. An engine that duplicates such a
+  value any other way disagrees with the other engine on the stage 1 must-fail fixtures, which run in both.
+- The one duplicate that is not a `clone` is the `old(e)` snapshot, a spec value that the program never reads (Terms).
+
+Rejected: keeping `Copy` and checking at every copy site. A copy of a small type happens at every by-value pass, return
+and `let`, so the check would sit on each of them, almost all outside any update, and every copy form would need its
+own IR node and its own row. A copy form added later without a row would reopen the gap silently, which is the
+per-row patching this section exists to end. A `clone` of a small type costs a bitwise copy plus the same shallow
+check, and it runs only where a value is really duplicated.
+
 **Terms.**
 
-- **The type's own methods** are the methods of every `impl` block for the type in the package that defines it.
-- **A write** creates a value or changes one in place: a constructor (a struct literal, a derived `Default`, a typed
-  JSON decode, an `extern` or FFI return, a `clone`), a store to a place (`p.used = n`, `p.used += 1`), or a call that
+- **The type's own methods** are the methods of every `impl` block for the type in the package that defines it. A
+  closure written inside one of them is not one of them: its body is a function of its own, so a write in it to a
+  captured `self` is checked at once (the store and call rows), and a closure that outlives the method can never write
+  to a `self` that the exit check has already passed.
+- **A write** creates a value or changes one in place: a constructor (a struct literal, a derived `Default`, a decode,
+  an `extern` or FFI return, a `clone`), a store to a place (`p.used = n`, `p.used += 1`), or a call that
   receives a place as writable (an `edit` or `MutBorrowed` argument, the receiver of a method that changes it, or the
   element of a `for edit` loop, whose write ends at the end of each iteration). An `old(e)` snapshot (section 2) is not
   a write: it is a spec value, taken on entry and read only by `@ensures` and loop invariants, never by the program, so
@@ -640,8 +663,8 @@ a path.
 1. **Where it holds.** A type invariant holds for every value of the type outside the bodies of the type's own methods.
    It is not a precondition, so no function gets an entry check for it except the `pub` boundary check below.
 2. **Checked after every write.** After a write, every value on its access path whose type has an invariant is checked,
-   innermost first, except `self` inside its own type's methods, which is checked on exit from the external entry that
-   is running.
+   innermost first, except `self` inside its own type's methods while it is the method's receiver, which is checked on
+   exit from the external entry that is running, or where the method moves it out, whichever comes first.
 3. **Assumed only where every way in is covered.** A proof assumes an invariant at an entry only if every way into that
    entry is enumerable in this build and each is checked at run time or carries a proven obligation, or a check at the
    entry itself (the `pub` boundary check) covers them all. In a build that can load code after it was built, nothing is
@@ -655,15 +678,41 @@ a path.
 | Write path | Check | From |
 |---|---|---|
 | Struct literal; derived `Default` (every all-default struct gets one, `@game` included; `docs/spec/attributes.md:10`); `extern` and FFI returns | the new value, once it is complete: after the literal, when `default()` returns, after the return | clause 2: a constructor's access path is the new value |
-| Typed JSON decode ([ADR-0027](../adr/0027-typed-json-derive.md)) | after decode; a violation is a decode error, not a panic | clause 2, as a constructor |
-| Every `clone`: `self.clone()`, `Clone::clone(x)`, a generic `T::clone`, inside the type's methods or anywhere else | the new value, after the clone. The check is emitted once, in the type's clone itself, so every call form and every caller reaches it: a derived `Clone` checks the copy before it returns, and a written `clone` builds its result with a struct literal, which the row above already checks. It is shallow, and a clone already costs the size of the value, so it adds no new order of cost. An `old(e)` snapshot is not a clone in this sense (Terms) | clause 2, as a constructor |
+| Every decode into the type: typed JSON ([ADR-0027](../adr/0027-typed-json-derive.md)) and every other `Deserialize` format (`docs/spec/attributes.md:34`), a save-game load or a network read included | after decode; a violation is a decode error, not a panic. A round trip of a mid-update `self` through bytes is therefore checked where it comes back in | clause 2, as a constructor |
+| A `Copy`, implicit or derived | none needed: refused at compile time, because a type with an invariant is never `Copy` (above). A bitwise copy runs no code, so there is nowhere to put the check | clause 2, as a constructor, closed by refusal |
+| Every `clone`: `self.clone()`, `Clone::clone(x)`, a generic `T::clone`, a clone the ownership inference inserts (a move out of a borrow, as in `keep(self)` with a borrowed receiver and `fn keep(s: Span)`), inside the type's methods or anywhere else | the new value, after the clone. The check is emitted once, in the type's clone itself, so every call form and every caller reaches it: a derived `Clone` checks the copy before it returns, and a written `clone` builds its result with a struct literal, which the row above already checks. It is shallow, and a clone already costs the size of the value, so it adds no new order of cost. An `old(e)` snapshot is not a clone in this sense (Terms) | clause 2, as a constructor |
 | A store: `p.used = n`, `p.used += 1`, `self.inner.x = 5`, `accounts[i].balance = 0` | after the statement, each value on the path whose type has an invariant, innermost first: `p`; `self.inner` and not `self`, inside `self`'s own methods; `accounts[i]`, then `accounts` if its type has one | clause 2 |
 | A call with a writable place argument: `inc(edit p.used)`, `inc(edit self.inner.n)`, a `MutBorrowed` borrow of `p.used` or `v[i]`, a mutating method on a field (`p.items.push(x)`, `self.inner.items.push(x)`), `helper(edit p)`, `helper(edit self)` | at the call site, after the call returns, each value on the argument's path whose type has an invariant, innermost first, with the same exception for `self`. The callee's parameter type (`int` in `inc`) carries no invariant, so the check is the caller's | clause 2 |
 | A `for edit a in accounts` loop | at the end of each iteration, the element's path (`accounts[i]`, then `accounts` if its type has one) | clause 2: each iteration's write ends there |
 | A call to a method of the type from outside the type (`p.add(x)`): every call except a call on `self` inside the type's own methods | for a method that changes its receiver (Terms): on exit from the method's external entry, on every return path, for the receiver. A method that cannot change its receiver, such as a getter, does no write to it and has no exit check; a value above the receiver on its path (`accounts` in `accounts[i].add(x)`) is checked at the call site, by the row above | clause 2: the call row's check of the receiver, emitted once in the external entry, which only such calls use |
 | A call on `self` inside the type's own methods (`self.recount()`) | none at the call or in the callee; the external entry that is running checks `self` on exit | clause 2's exception (Eiffel's rule, below) |
+| A move of `self` out of a method of its type, where the receiver is owned: into a `let`, a field, a collection (`log.push(self)`), a closure, or a by-value argument of any call other than a call on `self` | `self`, at the move, as the exit check would have checked it. A move into a call on `self` (`self.finish()`, or `Self::finish(self)`, the same call written another way) is a call on `self` and checks nothing; returning `self` is a return path, checked by the exit check of an external entry | clause 2's exception ends there: a moved-out `self` is no longer the receiver, and no exit check could reach it |
 | A write inside a function to its own parameter (`fn helper(edit b: Bag)` writing `b.count`) | at that write, by the store and call rows | clause 2: `b` is not `self` inside a method of `Bag` |
 | Hot reload ([ADR-0024](../adr/0024-hot-reload.md)) | not a write: a swap that changes the invariant is refused like a change to the type's layout (section 3) | clause 1: the invariant is part of the type |
+
+**An invariant reads only owned data.** An `@invariant` expression, and every spec function it calls, reads only what
+is reachable from `self` by ownership. A read through `Rc`, `RefCell`, `Cell`, an arena `Handle`, a static or a global
+is a compile error that names the read. The reason is aliasing: a write through another handle to that data (a second
+`Rc`, a `Cell::set` through a shared reference, another arena user) is on no access path of `self`, so clause 2 could
+never check it. A write through a guard on data the invariant does cover (`borrow_mut()` on a `RefCell<Span>`, a lock)
+has the guarded value on its access path and is checked like any store.
+
+**Paths that need no row**, from the sweep for duplication and aliasing:
+
+- **Destructuring** (`let Span { lo, hi } = s`, a `match` that binds fields) yields the fields, not a value of the
+  invariant type; a field of an invariant type was checked at its own writes. Rebuilding a value is a struct literal.
+- **Struct update syntax** (`Span { lo: 1, ..s }`) does not exist (`docs/spec/grammar.ebnf:241`); if it is added, it is
+  a struct literal, and the literal row covers it.
+- **Moves of any value other than a receiver `self`** carry a value that was checked at its last write, because
+  outside its own type's methods no value is ever mid-update; a move is not a duplicate.
+- **Encoding** a value (serialization, `Debug`, a send over a channel by move) only reads it; the bytes become a value
+  again only through a decode, which is checked.
+- **`Rc::clone`** copies a handle, not the value; writes through either handle are stores, and the rule above keeps
+  shared data out of every invariant.
+- **Foreign code.** An `extern` return is a constructor, an argument the declaration marks writable is a call with a
+  writable place, and a function that foreign code calls back is open (section 3). A write by foreign code through an
+  argument it received read-only is undefined behavior in the generated Rust, so it is a defect of the `extern`
+  declaration, which is in the trusted base (section 4.4), not a language path.
 
 **The entries, derived from clause 3.** At `"off"`, `"requires"` and `"all"` no entry assumes anything. At
 `"proven"`:
@@ -744,10 +793,13 @@ is not `self` of a `Bag` method, so each write there is checked (the parameter r
 left to the exit check of the running external entry. Visibility changes what such a call reports. Passing a
 mid-update `self` to a `pub` function fails at T0 at once, because that function's boundary check guards a way in for
 values from code this package does not control, and it cannot tell a caller in the same package from any other. Passing
-it to a private function reports nothing until that function writes to it or copies it, because clause 1 is not a
-precondition: a read-only call is not a write, so clause 2 checks nothing there. A copy taken in there is a constructor,
-so `fn dup(b: Bag) -> Bag { b.clone() }` called as `self.snapshots.push(dup(self))` mid-update fails at the clone (the
-`clone` row), before a broken `Bag` can be stored.
+it to a private function reports nothing until that function writes to it or duplicates it, because clause 1 is not a
+precondition: a read-only call is not a write, so clause 2 checks nothing there. A duplicate taken in there is a
+`clone`, and a `clone` is a constructor, so `fn dup(b: Bag) -> Bag { b.clone() }` called as
+`self.snapshots.push(dup(self))` mid-update fails at the clone (the `clone` row), before a broken `Bag` can be stored.
+The same holds for a small type: `Span { lo: int, hi: int }` with `@invariant(self.lo <= self.hi)` is not `Copy`, so
+`log.push(*self)` after `self.lo = 10` in a method of `Span` is a `clone` the ownership inference inserts, and it fails
+there; with an owned receiver, `log.push(self)` is a move of `self` out of the method and fails at the move.
 
 **Coverage test.** Stage 3b carries a registry fixture over every cell of (write-path row above) x (external entry,
 internal entry) x (static build, build that can load code). Each cell states its check, from clause 2, and its
@@ -757,11 +809,22 @@ allows one. The expected check of each cell is not read from the row's text. It 
 takes the IR write node the cell's program produces, computes its access path, and expects a check of every value on
 that path whose type has an invariant, minus `self` inside its own type's methods. That is the derivation rule, and the
 row is compared against it, not the other way round. The fixture fails for a cell with no stated check or assumption,
-for a row whose stated check is weaker than the computed one, for a write the IR's constructor and store nodes can
-produce that matches no row, and for a cell whose program disagrees with its classification. Deleting any one
+for a row whose stated check is weaker than the computed one, and for a cell whose program disagrees with its
+classification.
+
+The fixture does not start from the rows' list of node kinds, because a duplication form missing from that list is
+exactly the gap it must find. It walks every IR node kind with an exhaustive match that has no wildcard arm, so a node
+kind added to the IR does not compile into the fixture until it is classified. Each kind is one of: a write, with its
+row; a duplicate, which produces a value from an existing one without moving it (a copy, an explicit or inferred
+`clone`, a move out of a borrow, a decode of bytes taken from a value, and any later form), with its row; a move of a
+receiver `self`, with its row; the `old(e)` snapshot, whose result the fixture checks is read only by spec expressions;
+or a kind that cannot produce a value of an invariant type, which the fixture checks on the node's result type. A node
+that produces a value of an invariant type and has no row fails the fixture, whatever its kind. Deleting any one
 classification turns it red, and so does a weakened row: a `clone` row that checks only `self.clone()` passes a
-`dup(self)` program that agrees with it, and the computed check still fails it. Until it passes, T2 does not assume
-type invariants at all, whatever the level.
+`dup(self)` program that agrees with it, and the computed check still fails it. So does an invariant type made `Copy`
+again (the refusal deleted): the IR then holds a copy node producing a `Span` from `*self`, the `Copy` row states no
+check because it relies on the refusal, and the computed check of the new value fails it. Until it
+passes, T2 does not assume type invariants at all, whatever the level.
 
 ### 4.3 Overflow checks: coalescing without a change of meaning
 
@@ -794,6 +857,7 @@ A check is removed on the word of these components. Each one is listed with what
 | The on-disk cache | entries are content-hashed and keyed (section 5); a mismatch is a miss, never a verdict; verdicts from other machines never remove checks |
 | The interpreter that runs `wj-prove`, which ships interpreted-first | the interpreter's own parity suites; `wj-prove` gets a compiled-build parity run in CI |
 | The contracts of standard-library functions written in Rust | tested against their implementations in stage 2; stage 4 replaces them with proofs, under a ratchet that may only shrink |
+| `extern` declarations ([ADR-0012](../adr/0012-rust-interop-boundary.md)): which arguments foreign code may write | an argument declared writable is checked after the call and every return is checked as a constructor (section 4.2); a write through an argument declared read-only is undefined behavior in the generated Rust, so it is a defect of the declaration, found by the same tests against the implementation as the standard library's contracts |
 | The code generators for elided forms, and the JIT's fact consumers | mutants: a check removed without a proof must turn a must-panic program into one that does not panic, and the gate fails if that goes unnoticed |
 
 ### 4.5 Effect on optimization, and the measurement plan
@@ -1223,10 +1287,10 @@ Prerequisites, stated once:
 | Stage | Scope | Gate that can fail |
 |---|---|---|
 | 0. Fix today's contracts (pending fix PR) | the three known defects of section 0, in today's codegen | must-fail: an early `return` and a `?` that violate `@ensures` panic; must-pass: a range quantifier in `@requires` and a `Vec` parameter in `@ensures` compile and check |
-| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; for `Bag { inner: Inner }` where `Inner` has its own invariant, a write inside a method of `Bag` that breaks `Inner`'s invariant through `self.inner`, once per form (`self.inner.x = 5`, `self.inner.items.push(x)`, `inc(edit self.inner.n)`), reported at that statement and not at the exit of the method; `self.clone()` taken while `self` is mid-update; `fn dup(b: Bag) -> Bag { b.clone() }`, not a method of `Bag`, called as `self.snapshots.push(dup(self))` while `self` is mid-update, reported at the clone inside `dup`; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture); `@ensures(self.count >= old(self).count)` on a private method called on a mid-update `self` takes its snapshot with no report; a getter called from outside the type runs no exit check (a counting fixture). **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
+| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; for `Bag { inner: Inner }` where `Inner` has its own invariant, a write inside a method of `Bag` that breaks `Inner`'s invariant through `self.inner`, once per form (`self.inner.x = 5`, `self.inner.items.push(x)`, `inc(edit self.inner.n)`), reported at that statement and not at the exit of the method; `self.clone()` taken while `self` is mid-update; `fn dup(b: Bag) -> Bag { b.clone() }`, not a method of `Bag`, called as `self.snapshots.push(dup(self))` while `self` is mid-update, reported at the clone inside `dup`; `@derive(Copy)` on a type with `@invariant` (compile error, with the `wj fix` that drops `Copy`); for `@invariant(self.lo <= self.hi) struct Span { lo: int, hi: int }`, which is not `Copy` though its fields are, `self.lo = 10; log.push(*self)` in a method with a borrowed receiver, reported at the inferred clone, and `self.lo = 10; log.push(self)` with an owned receiver, reported at the move; a closure in a method of `Span` that writes `self.lo` past `self.hi`, reported at that write; an `@invariant` that reads through a `RefCell` (compile error); `fn fill(v: Vec<int>)` doing `v.push(1)` with `@ensures(v.len() == 0)`, which passes in both engines today; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture); `@ensures(self.count >= old(self).count)` on a private method called on a mid-update `self` takes its snapshot with no report; a getter called from outside the type runs no exit check (a counting fixture); the program the `wj fix` for `@derive(Copy)` produces compiles and prints the same output in both engines, with the duplicates it needs inferred as clones. **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
 | 2. Generated tests | constructive and type-directed generators, the give-up rule, shrinking, regression-case writing, `@property_test` moved onto them, T1 in `wj run --verify`, the mutation score, the handoff freeze | a seeded off-by-one in a contracted `binary_search` that the current `rand::random` generators miss is found and shrunk; a precondition that no input meets reports "could not generate", never a pass; a vacuous contract is reported; std contracts are tested against their Rust implementations. Then the pilot of section 6.9 runs |
 | 3a. Inference before SMT | an interval and octagon analysis over the IR that generalizes P10, `ovf_elide` and `bounds_elide`, publishing ranges to `numeric_facts`; inferred `@decreases` and bounds invariants for `while lo < hi` and counter loops, so diagnostics ask only for what is missing; loop versioning and JIT late checks (section 4.3) | mutants for every new elision; a versioned loop's panic line and `locals` equal the checked loop's on a must-panic fixture; the build-cost gate as in stage 1 |
-| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; in a `wj run --hot` run, a swap that makes `Bag::add` call `self.recount()` at a new point finds no fact of `recount` that assumed the invariant at its internal entry, and no fact anywhere in that run rests on an invariant assumption; the section 4.2 registry fixture over (write-path row) x (external entry, internal entry) x (static build, build that can load code), with each cell's expected check computed from clause 2 over the IR write node's access path, shown red when one classification is deleted and when a row's check is weakened (the `dup(self)` clone mutant); the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
+| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; in a `wj run --hot` run, a swap that makes `Bag::add` call `self.recount()` at a new point finds no fact of `recount` that assumed the invariant at its internal entry, and no fact anywhere in that run rests on an invariant assumption; the section 4.2 registry fixture over (write-path row) x (external entry, internal entry) x (static build, build that can load code), with each cell's expected check computed from clause 2 over the IR write node's access path, over every IR node kind by an exhaustive match, shown red when one classification is deleted, when a row's check is weakened (the `dup(self)` clone mutant) and when an invariant type is made `Copy` again (the copy mutant); the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
 | 4. Verified std core | std collection and string core proven in Windjammer | every std contract is proven or listed with a reason in a ratchet file that may only shrink, started on the first day of stage 3b |
 | 5. After measurement | proven facts emitted as `core::hint::assert_unchecked` assumptions (stable since Rust 1.81, https://blog.rust-lang.org/2024/09/05/Rust-1.81.0/) or unchecked access, measured against the per-check rewrites, keeping only the winner; locally checked proof certificates; coverage-guided `wj test --fuzz` for user code; `wj hole` | the section 4.5 benchmark shows the winner beyond noise; mutants as for every elision; certificates checked for every unchecked form |
 
