@@ -18,7 +18,10 @@
 // --smoke: 2 runs, no warm-up, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file).
 // A real run writes results/interp-vs-rust.json (schema 1: schema, generated_epoch, commit, values{...}; the scorecard
 // reads values.interp_total_s / rust_total_s; the rest is for people and the ladder). Run it on a quiet machine: the
-// 1-minute load average at start and end is recorded, and a loaded start is flagged in "load_note".
+// 1-minute load average at start and end is recorded, and a loaded start makes the run invalid.
+// A run that is not a valid measurement (failed or mismatching workload, loaded start, fewer than all workloads, --only)
+// never writes the results path: the file goes to <name>.invalid.json with "valid": false and "invalid_reasons", the exit
+// status is 1, and the scorecard refuses a file with "valid": false or a mode other than "measurement".
 // --cargo-prefix puts a gate in front of the cargo step (the Mac build slot: `slot2.sh run -k KEY --`).
 // Portable: no hardcoded paths, no sh, no /usr/bin/time; the program names come from flags and PATH.
 use std::env
@@ -31,6 +34,7 @@ use wj_json_doc::object
 use wj_json_doc::with
 use wj_json_doc::array
 use wj_json_doc::push
+use wj_json_doc::items
 use wj_json_doc::from_str
 use wj_json_doc::from_int
 use wj_json_doc::from_float
@@ -143,6 +147,9 @@ fn geomean(xs: Vec<f64>) -> f64 {
     if xs.len() == 0 {
         return 0.0
     }
+    if xs.len() == 1 {
+        return xs[0]
+    }
     let mut s = 0.0
     for x in xs {
         if x <= 0.0 {
@@ -187,12 +194,59 @@ fn class_stat(rows: Vec<Row>, class: string) -> ClassStat {
             pcts.push(pct_of_rust(r.interp_s, r.rust_s))
             it += r.interp_s
             rt += r.rust_s
-            if r.node_s >= 0.0 && pct_of_node(r.interp_s, r.node_s) < 100.0 {
+            if loses_to_node(r.interp_s, r.node_s) {
                 slow += 1
             }
         }
     }
     ClassStat { n: n, geomean_pct: geomean(pcts), worst_pct: min_of(pcts), interp_total_s: it, rust_total_s: rt, slower_than_node: slow }
+}
+
+// The interpreter loses to Node only when it is strictly slower: a tie (100% of Node) is not a loss. node_s < 0 = no twin.
+fn loses_to_node(interp_s: f64, node_s: f64) -> bool {
+    node_s >= 0.0 && pct_of_node(interp_s, node_s) < 100.0
+}
+
+// A start at or below LOAD_QUIET is quiet; above it the run is not a measurement.
+fn quiet(load: f64) -> bool {
+    load <= LOAD_QUIET
+}
+
+// Why a run is not a valid measurement (empty = valid): a failed or mismatching workload (note_count), a loaded start,
+// fewer workloads measured than the suite has, or a partial --only run. The results file is written only when this is
+// empty; otherwise it goes to <name>.invalid.json with "valid": false, and the scorecard refuses it either way.
+fn invalid_reasons(
+    note_count: int,
+    load0: f64,
+    measured: int,
+    expected: int,
+    only: string,
+) -> Vec<string> {
+    let mut why: Vec<string> = Vec::new()
+    if note_count > 0 {
+        why.push("${note_count} workload problem(s): failed run, failed build or differing outputs (see notes)")
+    }
+    if !quiet(load0) {
+        why.push("machine was loaded at start (1-minute load ${load0} > ${LOAD_QUIET})")
+    }
+    if only.len() > 0 {
+        why.push("partial run (--only ${only})")
+    } else if measured != expected {
+        why.push("${measured} of ${expected} workloads measured")
+    }
+    why
+}
+
+fn note_count(notes: Json) -> int {
+    items(notes).len() as int
+}
+
+// results/interp-vs-rust.json -> results/interp-vs-rust.invalid.json
+fn invalid_path(path: string) -> string {
+    if path.ends_with(".json") { path.substring(
+        0,
+        path.len() - 5,
+    ) + ".invalid.json" } else { path + ".invalid.json" }
 }
 
 fn meets(class: string, s: ClassStat) -> bool {
@@ -286,6 +340,79 @@ fn selftest() -> bool {
         println("FAIL geomean (a zero percent zeroes the class)")
         ok = false
     }
+    // ladder boundaries are inclusive and exact: 80.0 and 10.0 meet, just under does not; a tie with Node is not a loss
+    let lib_80 = class_stat(
+        [Row { class: LIBRARY, name: "x", interp_s: 1.25, rust_s: 1.0, node_s: -1.0 }],
+        LIBRARY,
+    )
+    let lib_79 = class_stat(
+        [Row { class: LIBRARY, name: "x", interp_s: 1.26, rust_s: 1.0, node_s: -1.0 }],
+        LIBRARY,
+    )
+    let cmp_10 = class_stat(
+        [Row { class: COMPUTE, name: "y", interp_s: 10.0, rust_s: 1.0, node_s: 10.0 }],
+        COMPUTE,
+    )
+    let cmp_9 = class_stat(
+        [Row { class: COMPUTE, name: "y", interp_s: 10.5, rust_s: 1.0, node_s: 20.0 }],
+        COMPUTE,
+    )
+    if !near(lib_80.geomean_pct, 80.0) || !meets(LIBRARY, lib_80) || meets(LIBRARY, lib_79) {
+        println("FAIL library boundary: exactly 80% meets, 79.4% does not")
+        ok = false
+    }
+    if !near(cmp_10.geomean_pct, 10.0) || !meets(COMPUTE, cmp_10) || meets(COMPUTE, cmp_9) {
+        println("FAIL compute boundary: exactly 10% meets (a tie with Node is not a loss), 9.5% does not")
+        ok = false
+    }
+    if cmp_10.slower_than_node != 0 || loses_to_node(
+        5.0,
+        5.0,
+    ) || !loses_to_node(5.0001, 5.0) || loses_to_node(5.0, -1.0) {
+        println("FAIL Node tie / loss boundary")
+        ok = false
+    }
+    // load threshold: exactly LOAD_QUIET is quiet, above it is not
+    if !quiet(LOAD_QUIET) || quiet(LOAD_QUIET + 0.001) || !quiet(0.0) {
+        println("FAIL load boundary")
+        ok = false
+    }
+    // end-of-run validity (the path every real run takes): only a clean, complete, quiet run is a result
+    let mut two = array()
+    two = push(push(two, from_str("a")), from_str("b"))
+    if note_count(array()) != 0 || note_count(two) != 2 {
+        println("FAIL note_count over a Json array")
+        ok = false
+    }
+    if invalid_reasons(0, 0.5, 10, 10, "").len() != 0 {
+        println("FAIL a clean, complete, quiet run must be valid")
+        ok = false
+    }
+    // must-fail fixtures: each of these must not produce a valid result file
+    if invalid_reasons(note_count(two), 0.5, 8, 10, "").len() != 2 {
+        println("FAIL a run with failed workloads (notes, 8 of 10) must be invalid")
+        ok = false
+    }
+    if invalid_reasons(
+        0,
+        1.6,
+        10,
+        10,
+        "",
+    ).len() != 1 || invalid_reasons(
+        0,
+        0.5,
+        9,
+        10,
+        "",
+    ).len() != 1 || invalid_reasons(0, 0.5, 1, 10, "sort_vec").len() != 1 {
+        println("FAIL loaded start / missing workload / partial run must each be invalid")
+        ok = false
+    }
+    if invalid_path("results/interp-vs-rust.json") != "results/interp-vs-rust.invalid.json" {
+        println("FAIL invalid_path")
+        ok = false
+    }
     // the executable path out of cargo's JSON lines (Windows paths escape their backslashes)
     let cj = "{\"reason\":\"compiler-artifact\",\"executable\":null}\n{\"reason\":\"compiler-artifact\",\"executable\":\"C:\\\\t\\\\app.exe\"}\n{\"reason\":\"build-finished\"}"
     if exe_from_cargo_json(cj) != "C:\\t\\app.exe" {
@@ -313,7 +440,7 @@ fn selftest() -> bool {
         println("FAIL an empty class must not meet the ladder")
         ok = false
     }
-    // must-fail fixture: a planted wrong expectation (the inverted ratio, 160 for 62.5) has to be caught
+    // must-fail fixture: a planted wrong expectation (a library geomean of 158.1139, the geomean of 200 and 125, for the true 63.2456) has to be caught
     let planted = check_fixture(rows, 158.1139, 7.0711)
     if planted.len() == 0 {
         println("FAIL must-fail fixture: a wrong library geomean was not detected")
@@ -574,7 +701,10 @@ fn main() {
     }
     let smoke = has(args, "--smoke")
     let wj = flag(args, "--wj", env.get_or("WJ_BIN", "wj"))
-    let runs = flag(args, "--runs", if smoke { "2" } else { "7" }).parse::<int>().unwrap_or(7)
+    let runs = flag(args, "--runs", if smoke { "2" } else { "7" }).parse::<int>().unwrap_or(0)
+    if runs < 1 {
+        die("--runs must be a whole number of at least 1")
+    }
     let warm = if smoke { 0 } else { 1 }
     let only = flag(args, "--only", "")
     let prefix = flag(args, "--cargo-prefix", "")
@@ -599,7 +729,7 @@ fn main() {
         if only.len() > 0 && only != name {
             continue
         }
-        let mut iargs = ["run", "--interpret"]
+        let iargs = ["run", "--interpret"]
         let mut ia: Vec<string> = Vec::new()
         for a in iargs {
             ia.push(a)
@@ -749,24 +879,33 @@ fn main() {
         from_int(runs as i64),
     )
     doc = with(with(doc, "load_avg_start", from_float(load0)), "load_avg_end", from_float(load1))
-    if load0 > LOAD_QUIET {
-        doc = with(
-            doc,
-            "load_note",
-            from_str("machine was loaded at start (1-minute load ${load0} > ${LOAD_QUIET}): not a measurement"),
-        )
-    }
     doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
     doc = with(doc, "notes", notes)
-    let _ = fs::create_dir_all(parent_of(out_path))
-    match fs::write(out_path, dumps(doc, 1, false) + "\n") {
-        Ok(_) => println("wrote ${out_path}"),
-        Err(e) => die("cannot write ${out_path}: ${e}"),
+    // a smoke run is labeled "smoke" and is never a result; only failed workloads are a problem there (load, --only and the
+    // workload count are expected to differ from a measurement)
+    let total = workloads().len() as int
+    let why = if smoke {
+        invalid_reasons(note_count(notes), 0.0, total, total, "")
+    } else {
+        invalid_reasons(note_count(notes), load0, rows.len() as int, total, only)
     }
-    let failed = notes.len()
+    let mut reasons = array()
+    for r in why {
+        reasons = push(reasons, from_str(r))
+    }
+    doc = with(with(doc, "valid", Json::Bool(why.len() == 0 && !smoke)), "invalid_reasons", reasons)
+    let final_path = if why.len() == 0 { out_path } else { invalid_path(out_path) }
+    let _ = fs::create_dir_all(parent_of(final_path))
+    match fs::write(final_path, dumps(doc, 1, false) + "\n") {
+        Ok(_) => println("wrote ${final_path}"),
+        Err(e) => die("cannot write ${final_path}: ${e}"),
+    }
     println("library ${lib.geomean_pct}% of Rust (target ${LIBRARY_TARGET_PCT}), compute ${cmp.geomean_pct}% (target ${COMPUTE_TARGET_PCT}, ${cmp.slower_than_node} slower than Node)")
-    if failed > 0 {
-        eprintln("interp_vs_rust: ${failed} workload problem(s), see notes in ${out_path}")
+    if why.len() > 0 {
+        for r in why {
+            eprintln("interp_vs_rust: INVALID run: ${r}")
+        }
+        eprintln("interp_vs_rust: not a measurement; ${out_path} was not written")
         process.exit(1)
     }
 }
