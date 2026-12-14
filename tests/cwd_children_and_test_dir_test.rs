@@ -22,6 +22,12 @@ fn text(o: &Output) -> String {
 
 /// The program prints where its children start: after `set_current_dir("sub")` and a
 /// relative write that must land in `sub`.
+/// A child that prints its own working directory: `pwd -P` on Unix, `cmd /C cd` on Windows (it has no `pwd`).
+fn child_program() -> String {
+    let (cmd, args) = if cfg!(windows) { ("cmd", "\"/C\", \"cd\"") } else { ("pwd", "\"-P\"") };
+    CHILD_PROGRAM.replace("@CMD@", cmd).replace("@ARGS@", args)
+}
+
 const CHILD_PROGRAM: &str = r#"use std::fs
 use std::process
 
@@ -30,11 +36,11 @@ fn main() {
         Ok(_) => {},
         Err(e) => println("chdir failed: ${e}"),
     }
-    match process::run_with_args("pwd", ["-P"]) {
+    match process::run_with_args("@CMD@", [@ARGS@]) {
         Ok(out) => println("child=${out.stdout.trim()}"),
         Err(e) => println("child failed: ${e}"),
     }
-    match process::run_with_args("pwd", ["-P"]) {
+    match process::run_with_args("@CMD@", [@ARGS@]) {
         Ok(out) => println("after=${out.stdout.trim()}"),
         Err(e) => println("after failed: ${e}"),
     }
@@ -43,18 +49,19 @@ fn main() {
 }
 "#;
 
-fn run_child_program(interpret: bool) -> (String, PathBuf) {
+/// The temp directory is returned too: it must outlive the comparison, which canonicalizes paths inside it.
+fn run_child_program(interpret: bool) -> (String, PathBuf, TempDir) {
     let tmp = TempDir::new().unwrap();
     let root = canon(tmp.path());
     fs::create_dir_all(root.join("sub")).unwrap();
-    fs::write(root.join("prog.wj"), CHILD_PROGRAM).unwrap();
+    fs::write(root.join("prog.wj"), child_program()).unwrap();
     let mut cmd = Command::new(WJ);
     cmd.arg("run");
     if interpret {
         cmd.arg("--interpret");
     }
     let o = cmd
-        .args(["--allow", "env.write=cwd", "--allow", "process=pwd"])
+        .args(["--allow", "env.write=cwd", "--allow", &format!("process={}", if cfg!(windows) { "cmd" } else { "pwd" })])
         .arg(root.join("prog.wj"))
         .current_dir(&root)
         .output()
@@ -63,24 +70,39 @@ fn run_child_program(interpret: bool) -> (String, PathBuf) {
     let stdout = String::from_utf8_lossy(&o.stdout).to_string();
     // the file the program wrote must be in `sub`, never beside the program
     assert!(root.join("sub/made.txt").exists() && !root.join("made.txt").exists(), "relative write went to the wrong directory:\n{stdout}");
-    (stdout, root)
+    (stdout, root, tmp)
 }
 
-fn expected_child_output(root: &Path) -> String {
+/// Two spellings of one directory are the same directory: compare what the file system says they are (on Windows a
+/// canonical path carries a `\\?\` prefix that the child's own report does not).
+fn same_dir(reported: &str, expected: &Path) -> bool {
+    match fs::canonicalize(Path::new(reported.trim())) {
+        Ok(p) => p == canon(expected),
+        Err(_) => false,
+    }
+}
+
+fn assert_child_output(out: &str, root: &Path) {
     let sub = root.join("sub");
-    format!("child={}\nafter={}\nmade_in_sub=true\n", sub.display(), sub.display())
+    let lines: Vec<&str> = out.lines().map(|l| l.trim_end_matches('\r')).collect();
+    assert_eq!(lines.len(), 3, "unexpected output:\n{out}");
+    for (line, key) in [(lines[0], "child="), (lines[1], "after=")] {
+        let dir = line.strip_prefix(key).unwrap_or_else(|| panic!("expected {key}...: {out}"));
+        assert!(same_dir(dir, &sub), "{key}{dir} is not {}\n{out}", sub.display());
+    }
+    assert_eq!(lines[2], "made_in_sub=true", "{out}");
 }
 
 #[test]
 fn interpreted_children_start_in_the_directory_set_by_set_current_dir() {
-    let (out, root) = run_child_program(true);
-    assert_eq!(out, expected_child_output(&root));
+    let (out, root, _keep) = run_child_program(true);
+    assert_child_output(&out, &root);
 }
 
 #[test]
 fn compiled_children_start_in_the_directory_set_by_set_current_dir() {
-    let (out, root) = run_child_program(false);
-    assert_eq!(out, expected_child_output(&root));
+    let (out, root, _keep) = run_child_program(false);
+    assert_child_output(&out, &root);
 }
 
 /// A project with a data file next to its test, read by a relative path.
@@ -157,6 +179,8 @@ fn wj_run_keeps_the_callers_directory_in_both_engines() {
         }
         let o = cmd.arg(&project).current_dir(&here).output().unwrap();
         assert!(o.status.success(), "wj run (interpret={interpret}) failed:\n{}", text(&o));
-        assert_eq!(String::from_utf8_lossy(&o.stdout), format!("cwd={}\n", here.display()), "interpret={interpret}");
+        let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+        let reported = stdout.trim_end().strip_prefix("cwd=").unwrap_or_else(|| panic!("interpret={interpret}: {stdout}"));
+        assert!(same_dir(reported, &here), "interpret={interpret}: cwd {reported} is not {}", here.display());
     }
 }
