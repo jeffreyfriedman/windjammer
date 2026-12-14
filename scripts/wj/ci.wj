@@ -1,6 +1,6 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]
 //        (--macos picks the runner label of the macOS shards; a shard GitHub gave no runner is retried with macos-15-intel; at most 5 macOS shards across open tickets, exit 15)
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
 //        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
@@ -586,6 +586,12 @@ fn matrix_for(job: string) -> Result<string, string> {
         for x in entries("macos", "tests", 1, 120, names) {
             e.push(x)
         }
+    } else if job.starts_with("testsmac:") {
+        let names = job[9..job.len()].to_string()
+        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
+            return Err("testsmac: needs names without spaces or quotes")
+        }
+        e = entries("macos", "tests", 1, 120, names)
     } else if job.starts_with("tests:") {
         let names = job[6..job.len()].to_string()
         if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
@@ -603,14 +609,14 @@ fn matrix_for(job: string) -> Result<string, string> {
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
-        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], tests3os:NAME[,NAME], suite:OS:N)")
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], tests3os:NAME[,NAME], testsmac:NAME[,NAME], suite:OS:N)")
     }
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
 
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
-    if first == "tests" || first == "tests3os" {
+    if first == "tests" || first == "tests3os" || first == "testsmac" {
         let rest = job[first.len() + 1..job.len()].to_string()
         let names = strings.split(rest, ",")[0]
         "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
@@ -766,7 +772,7 @@ fn lane_order(job: string, want: int) -> Vec<int> {
     if want > 0 {
         return [want]
     }
-    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("suite:") {
+    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("testsmac:") || job.starts_with("suite:") {
         return [3, 4, 1, 2]
     }
     [1, 2, 3, 4]
@@ -933,7 +939,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let want = parse_lane_arg(flag(args, "--lane", ""))
     let mac = flag(args, "--macos", "macos-latest")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
         return 4
     }
     if !mac_label_ok(mac) {
@@ -1972,6 +1978,8 @@ fn mac_case(real: Cfg, name: string) -> bool {
         ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "") && ok
         let t3 = matrix_for("tests3os:a_test") ?? ""
         ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
+        let tm = matrix_for("testsmac:a_test,b_test") ?? ""
+        ok = show("k1", "testsmac holds one macOS shard and nothing else (one half of a macOS suite shard that outgrew the 120-minute cap)", 0, if strings.split(tm, "\"kind\"").len() == 2 && mac_count(tm) == 1 && strings.contains(tm, "a_test,b_test") { 0 } else { 1 }, tm) && ok
         ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-13 (gone) and a typo are not", 0, if mac_label_ok("macos-13") || mac_label_ok("macos-15") { 1 } else { 0 }, "") && ok
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-13"])
