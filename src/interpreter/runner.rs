@@ -390,6 +390,14 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             return RunOutcome::Exited(exit_code_for(&e));
         }
         crate::debug_env::phase("load");
+        // `extern fn`s nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
+        // interpreted run proceeds, warns here, and traps at a call that executes
+        if fallback {
+            if let Some((_, e)) = it.unbridged_externs.first() {
+                return RunOutcome::NeedsCompiled(e.clone());
+            }
+        }
+        warn_unbridged_externs(&it, opts.json_errors);
         if hot {
             it.enable_hot_reload();
         }
@@ -417,6 +425,19 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         }
         RunOutcome::Exited(code)
     })
+}
+
+/// The static warning for an `extern fn` the interpreter cannot serve: the run goes on (predictions warn, never refuse) and
+/// the call traps with the same `ffi.extern_fn` diagnostic if it executes. Machine-readable runs (`--error-format json`)
+/// keep stderr to the trap's own report.
+fn warn_unbridged_externs(it: &Interpreter, json: bool) {
+    if json {
+        return;
+    }
+    for (name, e) in &it.unbridged_externs {
+        let at = e.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default();
+        eprintln!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}");
+    }
 }
 
 /// `fn main() -> Result<..>` returning `Err(e)`: like the compiled program, print `Error: {e:?}` on stderr and exit 1.
@@ -700,8 +721,6 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
-    // each test is its own program: an `extern fn` nothing serves fails the tests that call it, not every test
-    it.unbridged_externs = Some(Default::default());
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
