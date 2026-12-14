@@ -7,6 +7,10 @@
 // next to the runtime and never inside it. Each way runs --runs times (after one discarded warm-up in a real run);
 // the median is the figure, min and max the spread.
 //
+// The command line grants each program and the work dir (see the PC command in the PR / MODULE.md): --allow process=WJ
+// --allow process=node --allow process=cargo --allow process=git --allow process=uname --allow process=hostname
+// --allow process=WORK/bin/ivr_exe --allow process=WORK/bin/ivr_exe.exe --allow fs.write=TMP/** --allow fs.read=TMP/**
+// (+ fs.read of the cargo target dir when --cargo-prefix gates it elsewhere).
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ [--runs 7] [--out FILE] [--work DIR] [--only NAME]
 //                                                      [--smoke] [--no-node] [--cargo-prefix "CMD ARGS --"]
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --selftest
@@ -519,6 +523,18 @@ fn build_release(
     Ok(Built { exe: exe, transpile_s: transpile_s, cargo_s: cargo_s })
 }
 
+// A process grant names one exact path and cargo's output path is not known in advance, so every release executable is
+// copied to the one fixed path the command line grants: <work>/bin/ivr_exe (ivr_exe.exe on Windows).
+fn stage_exe(exe: string, work: string) -> Result<string, string> {
+    let dest = if exe.ends_with(".exe") { work + "/bin/ivr_exe.exe" } else { work + "/bin/ivr_exe" }
+    let _ = fs::create_dir_all(work + "/bin")
+    let _ = fs::remove_file(dest)
+    match fs::copy(exe, dest) {
+        Ok(_) => Ok(dest),
+        Err(e) => Err("cannot stage ${exe} to ${dest}: ${e}"),
+    }
+}
+
 fn civil_date(epoch: i64) -> string {
     // days since 1970-01-01 to y-m-d (Howard Hinnant's algorithm)
     let z = epoch / 86400 + 719468
@@ -609,7 +625,10 @@ fn main() {
                 from_str("${name}: compiled build failed: ${e}"),
             ); println("  ${name}: build FAILED ${e}"); continue },
         }
-        let comp = match measure(built.exe, Vec::new(), warm, runs) {
+        let comp = match stage_exe(
+            built.exe,
+            work,
+        ).and_then(|staged| measure(staged, Vec::new(), warm, runs)) {
             Ok(r) => r,
             Err(e) => { notes = push(
                 notes,
