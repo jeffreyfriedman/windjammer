@@ -741,6 +741,14 @@ fn main() {
             ia.push("fs.read=${tmp}/**")
         }
         ia.push(w.2)
+        // a workload that needs a writable directory takes it as its first program argument, the same in all three engines
+        // (the compiled runtime has no env::temp_dir)
+        let mut pargs: Vec<string> = Vec::new()
+        if w.4 {
+            ia.push("--")
+            ia.push(tmp)
+            pargs.push(tmp)
+        }
         let interp = match measure(wj, ia, warm, runs) {
             Ok(r) => r,
             Err(e) => { notes = push(
@@ -758,7 +766,7 @@ fn main() {
         let comp = match stage_exe(
             built.exe,
             work,
-        ).and_then(|staged| measure(staged, Vec::new(), warm, runs)) {
+        ).and_then(|staged| measure(staged, pargs, warm, runs)) {
             Ok(r) => r,
             Err(e) => { notes = push(
                 notes,
@@ -780,7 +788,11 @@ fn main() {
         )
         let mut node_out = comp.1
         if use_node && w.3.len() > 0 {
-            match measure("node", [w.3], warm, runs) {
+            let mut nargs: Vec<string> = vec![w.3]
+            if w.4 {
+                nargs.push(tmp)
+            }
+            match measure("node", nargs, warm, runs) {
                 Ok(n) => {
                     node_s = median(n.0)
                     node_out = n.1

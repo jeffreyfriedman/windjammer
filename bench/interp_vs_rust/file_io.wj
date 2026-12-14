@@ -3,7 +3,7 @@ use std::env
 use std::fs
 
 fn main() {
-    let path = env::temp_dir() + "/wj_ivr_file_io.txt"
+    let path = env::args()[1] + "/wj_ivr_file_io.txt"
     let mut body = String::new()
     let mut i = 0
     while i < 100000 {

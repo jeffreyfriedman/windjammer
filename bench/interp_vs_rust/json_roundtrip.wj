@@ -16,7 +16,7 @@ fn main() {
     match json::parse(text) {
         Ok(doc) => {
             let n = json::len(doc)
-            let mut total = 0
+            let mut total: int = 0
             let mut k = 0
             while k < n {
                 match json::get_index(doc, k) {
