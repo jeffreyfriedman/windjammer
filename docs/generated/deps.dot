@@ -450,7 +450,7 @@ digraph deps {
   "reduce" -> "formatter" [label="7"];
   "reduce" -> "lexer" [label="1"];
   "reduce" -> "module_system" [label="1"];
-  "resolve" -> "parser" [label="6"];
+  "resolve" -> "parser" [label="7"];
   "resolve" -> "source_map" [label="8"];
   "stdlib_scanner" -> "analyzer" [label="17",color=red,fontcolor=red];
   "stdlib_scanner" -> "codegen" [label="9",color=red,fontcolor=red];
