@@ -61,7 +61,7 @@ wj run --interpret scripts/wj/release_scorecard.wj -- --selftest   # fixtures: e
 
 The interpreter beta rows (criterion 10, defined in `docs/design/interpreter-beta-definition.md`) also read
 `pilot7.json`. Their open interpreter-correctness count comes from the task tracker itself: set `WJ_TASKS` to a tracker
-checkout (the directory holding `tools/tasks/tasks.wj`) and add `--allow "fs.read=$WJ_TASKS/**"`; `WJ_BIN` picks the `wj`
+checkout (the directory that holds the tracker script `tasks.wj` in its tools/tasks folder) and add `--allow "fs.read=$WJ_TASKS/**"`; `WJ_BIN` picks the `wj`
 that runs it. Without `WJ_TASKS` the row shows MISSING. The open GitHub `bug` issue count is read live with `gh issue list`: set `WJ_BUG_REPO` to
 the compiler repository (`owner/name`); `WJ_GH` picks the `gh`. Without `WJ_BUG_REPO` that row shows MISSING.
 
