@@ -753,7 +753,9 @@ impl Interpreter {
         }
     }
 
+    /// The gate every call passes (both engines): the stack bound and the cooperative stop (`poll_stop`).
     pub(crate) fn depth_check(&mut self) -> R<()> {
+        self.poll_stop()?;
         let over_stack = match self.stack_guard {
             Some((base, budget)) => {
                 let here = 0u8;
