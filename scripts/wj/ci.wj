@@ -538,6 +538,10 @@ fn mac_label_ok(l: string) -> bool {
 // GitHub Free allows 5 concurrent macOS jobs across all lanes
 const MAC_CAP: int = 5
 
+// macOS shards one lane (one job) may hold. 4 of the 5 platform slots: a macOS shard is slow, so a 2-shard run could hit the
+// 120-minute job limit, and more shards cut each shard's share. The platform cap above still counts every open ticket.
+const MAC_LANE_CAP: int = 4
+
 // macOS shards in a matrix (an os label starting with macos)
 fn mac_count(matrix: string) -> int {
     strings.split(matrix, "\"os\":\"macos").len() - 1
@@ -553,7 +557,7 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 2 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
+// the matrix of a job preset (a lane caps at 10 shards and 4 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -594,8 +598,8 @@ fn matrix_for(job: string) -> Result<string, string> {
             return Err("suite:OS:N with OS linux|windows|macos")
         }
         let n = p[2].parse::<int>().unwrap_or(0)
-        if n < 1 || n > 10 || (p[1] == "macos" && n > 2) {
-            return Err("suite:OS:N needs 1 <= N <= 10 (macos <= 2): a lane runs at most 10 shards and 2 macOS")
+        if n < 1 || n > 10 || (p[1] == "macos" && n > MAC_LANE_CAP) {
+            return Err("suite:OS:N needs 1 <= N <= 10 (macos <= " + MAC_LANE_CAP.to_string() + "): a lane runs at most 10 shards and " + MAC_LANE_CAP.to_string() + " macOS")
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
@@ -876,7 +880,7 @@ fn all_gates(cfg: Cfg, lane: string, local_sha: string) -> Gated {
     Gated { gate: g5, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
 }
 
-// the lane head's .ci/matrix.json: at most 10 shards and 2 macOS runners
+// the lane head's .ci/matrix.json: at most 10 shards and 4 macOS runners (the workflow's plan job checks the same numbers)
 fn gate_matrix(cfg: Cfg, mirror_j: string) -> Gate {
     let m = git_in(cfg.mirror, "show " + mirror_j + ":.ci/matrix.json")
     if m.status != 0 {
@@ -887,8 +891,8 @@ fn gate_matrix(cfg: Cfg, mirror_j: string) -> Gate {
     if total < 1 || total > 10 {
         return refuse(10, "matrix: " + total.to_string() + " shards (a lane runs 1 to 10)")
     }
-    if mac < 0 || mac > 2 {
-        return refuse(10, "matrix: " + mac.to_string() + " macOS shards (at most 2)")
+    if mac < 0 || mac > MAC_LANE_CAP {
+        return refuse(10, "matrix: " + mac.to_string() + " macOS shards (at most " + MAC_LANE_CAP.to_string() + ")")
     }
     pass()
 }
@@ -1617,12 +1621,16 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let w = world_with_matrix(real, name, "{\"include\":[" + strings.join(entries("linux", "suite", 11, 120, ""), ",") + "]}")
         let a = gate_case("m13", "a lane matrix of 11 shards is refused", gates_code(w), 10, "matrix")
         drop_world(w)
-        let all3 = entries("macos", "suite", 3, 120, "")
-        let w2 = world_with_matrix(real, "m13b", "{\"include\":[" + strings.join(all3, ",") + "]}")
-        let b = gate_case("m13", "a lane matrix of 3 macOS shards is refused", gates_code(w2), 10, "matrix")
+        let all5 = entries("macos", "suite", 5, 120, "")
+        let w2 = world_with_matrix(real, "m13b", "{\"include\":[" + strings.join(all5, ",") + "]}")
+        let b = gate_case("m13", "a lane matrix of 5 macOS shards is refused", gates_code(w2), 10, "matrix")
         drop_world(w2)
-        let c = show("m13", "matrix_for refuses suite:linux:11 and suite:macos:3", 4, match matrix_for("suite:linux:11") { Ok(_) => 0, Err(_) => match matrix_for("suite:macos:3") { Ok(_) => 0, Err(_) => 4 } }, "")
-        return a && b && c
+        let all4 = entries("macos", "suite", 4, 120, "")
+        let w3 = world_with_matrix(real, "m13c", "{\"include\":[" + strings.join(all4, ",") + "]}")
+        let d = gate_case("m13", "a lane matrix of 4 macOS shards passes the matrix gate", gates_code(w3), 0, "")
+        drop_world(w3)
+        let c = show("m13", "matrix_for refuses suite:linux:11 and suite:macos:5 and accepts suite:macos:4", 4, match matrix_for("suite:linux:11") { Ok(_) => 0, Err(_) => match matrix_for("suite:macos:5") { Ok(_) => 0, Err(_) => match matrix_for("suite:macos:4") { Ok(_) => 4, Err(_) => 0 } } }, "")
+        return a && b && c && d
     }
     if name == "a1" {
         // a shard whose parsed ok count differs from the cargo summary line's passed count (a lost or doubled result line)
