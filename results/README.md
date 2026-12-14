@@ -40,6 +40,9 @@ All files are written by the PC verification flow. Key names are the contract.
 | `ecosystem.json` | `sweep_total`, `sweep_pass`; `packages`, `packages_without_tests` (used when no ecosystem checkout is visible to the scorecard) | the ecosystem test sweep |
 | `docs.json` | `stale_or_hand_typed_numbers` (docs-truth claim violations), `orphan_tests` (`check_orphan_tests.wj`) | `scripts/docs_gen.sh --verify` and the orphan check |
 | `fmt.json` | `failing_files` | `cargo fmt --check` |
+| `interp-test-linux.json`, `interp-test-macos.json`, `interp-test-windows.json` | `total`, `failing`; `commit` = the head tested | `wj test --interpret` on the full repository suite, one file per OS (Linux and macOS lanes, the Windows PC) |
+| `interp-heuristics.json` | `sites` | the heuristic-surface scan (`tests/heuristic_surface_test.rs` patterns) run over `src/interpreter` |
+| `interp-dogfood.json` | `ecosystem_failing`, `game_failing`, `tool_failing` | the ecosystem, flagship game and dogfood tool (editor) test suites, each run with `wj test --interpret` |
 
 Names that mention the flagship engine stay generic in this public repository; the flow knows which private project they
 map to. The scorecard row for the web stage ends with `plan: <web_plan>`, so a reader finds the plan document without this
@@ -53,6 +56,11 @@ wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scoreca
 wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # CI: the committed page and JSON match the script's definition and each other (reads no results)
 wj run --interpret scripts/wj/release_scorecard.wj -- --selftest   # fixtures: every criterion turns RED, GREEN, STALE, MISSING; results files follow the schema
 ```
+
+The interpreter beta rows (criterion 10, defined in `docs/design/interpreter-beta-definition.md`) also read
+`pilot7.json`. Their open interpreter-correctness count comes from the task tracker itself: set `WJ_TASKS` to a tracker
+checkout (the directory holding `tools/tasks/tasks.wj`) and add `--allow "fs.read=$WJ_TASKS/**"`; `WJ_BIN` picks the `wj`
+that runs it. Without `WJ_TASKS` the row shows MISSING.
 
 Sibling public repos (`WJ_ECOSYSTEM`, `WJ_UI`, or checkouts/symlinks `windjammer-ecosystem/` and `windjammer-ui/` at the
 repository root) are included in the governance-file count when visible.
