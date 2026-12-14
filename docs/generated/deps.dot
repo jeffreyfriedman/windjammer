@@ -168,7 +168,7 @@ digraph deps {
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="13"];
   "check" -> "project_paths" [label="2"];
-  "check" -> "resolve" [label="6"];
+  "check" -> "resolve" [label="7"];
   "check" -> "source_map" [label="7"];
   "check" -> "stdlib_surface" [label="9"];
   "check" -> "test_module_gate" [label="1"];
