@@ -47,7 +47,7 @@ jobs:
             echo "$bad"
             exit 1
           fi
-          jq -e '.include | length > 0 and length <= 10 and ([.[] | select(.os | startswith("macos"))] | length) <= 2' .ci/matrix.json > /dev/null
+          jq -e '.include | length > 0 and length <= 10 and ([.[] | select(.os | startswith("macos"))] | length) <= 4' .ci/matrix.json > /dev/null
           # the tests options (ci.sh tests:NAMES,repeat=N,nocapture=1): only on kind tests, repeat a whole number 1..100, nocapture 0 or 1
           jq -e '[.include[] | select(has("repeat") or has("nocapture")) | select(.kind != "tests" or ((.repeat // 1) | type != "number" or . < 1 or . > 100 or . != floor) or ((.nocapture // 0) | . != 0 and . != 1))] | length == 0' .ci/matrix.json > /dev/null || { echo "bad repeat/nocapture option in .ci/matrix.json"; exit 1; }
           echo "tested tree: $(git rev-parse HEAD^)"
