@@ -259,3 +259,11 @@ Review round on PR #52 (2026-12-14): the merge takes five or more A/A runs and d
 - Made `aa_spread` return the largest run instead of the second largest: merge-reads-time-unchanged, merge-reads-time-changed and merge-one-run-cannot-set-spread go BAD (the merge refuses the raised spreads, rc=1).
 - Set `AA_MIN` to 3: merge-aa-too-few goes BAD (rc=0, wanted rc=1).
 - Restored; 29 of 29 fixtures pass.
+
+Second review round on PR #52 (2026-12-14): `--merge-spreads` writes the method lines and the reproduce command of the header itself (only the provenance lines come from the old file) and takes `--old PATH`; the gate's temp dir has a template; new fixtures merge-reproduces-base, merge-tie-refused and merge-fast-refused (fixtures/merge-tie, fixtures/merge-fast, fixtures/reason-aa5.txt).
+- `aa_spread` drops every run equal to the maximum (`found[k] < worst && found[k] > next`): merge-tie-refused and merge-fast-refused go BAD (rc=0, wanted rc=1).
+- `distance` returns `ratio - 1.0` (one-sided): merge-reproduces-base goes BAD (the output differs from kernels-base.tsv) and merge-fast-refused goes BAD (rc=0).
+- The header copies the old `# spread raised` lines: merge-reproduces-base goes BAD.
+- One word of the header prose changed: merge-reproduces-base goes BAD.
+- Restored; 32 of 32 fixtures pass.
+
