@@ -12,59 +12,98 @@
 mod platform_cfg;
 
 use platform_cfg::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
 /// Branches the merge base is looked up on, in order (bump with the release train). `WJ_PLATFORM_CFG_BASE` overrides.
+/// scripts/ci/platform-cfg-merge-base.sh names the first one too; `the_ci_step_names_the_same_base_branch` keeps them equal.
 const BASE_BRANCHES: [&str; 2] = ["next/v0.50.0", "main"];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn git(args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root()).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+/// `git -C dir args`: stdout, or the failure (spawn error, or non-zero exit with its stderr).
+fn git_in(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("git {args:?}: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(format!("git {args:?} exited {:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr).trim()))
+    }
 }
 
+#[derive(Debug)]
 enum Base {
     /// The baseline file at the merge base.
     Found(Vec<String>),
-    /// The merge base exists but has no baseline file: this change introduces the gate.
+    /// The merge base exists and the baseline path is ABSENT there: this change introduces the gate.
     Introduced,
     /// No merge base could be computed (not a git checkout, shallow clone, base branch not fetched).
     Unavailable(String),
+    /// git itself failed while reading the merge base's tree. Never "no baseline": the gate fails closed.
+    GitError(String),
 }
 
-fn base_ref() -> Option<String> {
-    if let Ok(r) = std::env::var("WJ_PLATFORM_CFG_BASE") {
-        if !r.is_empty() {
-            return Some(r);
-        }
+fn base_ref_in(dir: &Path, forced: Option<&str>) -> Option<String> {
+    if let Some(r) = forced.filter(|r| !r.is_empty()) {
+        return Some(r.to_string());
     }
-    let remotes = git(&["remote"]).unwrap_or_default();
+    let remotes = git_in(dir, &["remote"]).unwrap_or_default();
     for b in BASE_BRANCHES {
         for r in remotes.lines() {
             let cand = format!("refs/remotes/{r}/{b}");
-            if git(&["rev-parse", "--verify", "-q", &format!("{cand}^{{commit}}")]).is_some() {
+            if git_in(dir, &["rev-parse", "--verify", "-q", &format!("{cand}^{{commit}}")]).is_ok() {
                 return Some(cand);
             }
         }
         let local = format!("refs/heads/{b}");
-        if git(&["rev-parse", "--verify", "-q", &format!("{local}^{{commit}}")]).is_some() {
+        if git_in(dir, &["rev-parse", "--verify", "-q", &format!("{local}^{{commit}}")]).is_ok() {
             return Some(local);
         }
     }
     None
 }
 
+fn merge_base_baseline_in(dir: &Path, forced: Option<&str>) -> Base {
+    let Some(r) = base_ref_in(dir, forced) else { return Base::Unavailable(format!("none of {BASE_BRANCHES:?} (or WJ_PLATFORM_CFG_BASE) resolves")) };
+    let mb = match git_in(dir, &["merge-base", "HEAD", &r]) {
+        Ok(mb) if !mb.is_empty() => mb,
+        _ => return Base::Unavailable(format!("no merge base of HEAD and {r} (shallow clone?)")),
+    };
+    // absent (ls-tree succeeds and lists nothing) is not the same as a git error (ls-tree or show fails)
+    match git_in(dir, &["ls-tree", "--name-only", &mb, "--", BASELINE_PATH]) {
+        Err(e) => return Base::GitError(e),
+        Ok(listed) if listed.is_empty() => return Base::Introduced,
+        Ok(_) => {}
+    }
+    match git_in(dir, &["show", &format!("{mb}:{BASELINE_PATH}")]) {
+        Ok(text) => Base::Found(parse_baseline(&text)),
+        Err(e) => Base::GitError(e),
+    }
+}
+
 fn merge_base_baseline() -> Base {
-    let Some(r) = base_ref() else { return Base::Unavailable(format!("none of {BASE_BRANCHES:?} (or WJ_PLATFORM_CFG_BASE) resolves")) };
-    let Some(mb) = git(&["merge-base", "HEAD", &r]) else { return Base::Unavailable(format!("no merge base of HEAD and {r} (shallow clone?)")) };
-    match git(&["show", &format!("{mb}:{BASELINE_PATH}")]) {
-        Some(text) => Base::Found(parse_baseline(&text)),
-        None => Base::Introduced,
+    merge_base_baseline_in(&root(), std::env::var("WJ_PLATFORM_CFG_BASE").ok().as_deref())
+}
+
+/// What the merge-base comparison says: `Ok(problems)` (empty when green) or `Err(why it cannot decide)`.
+/// `require` is `WJ_REQUIRE_MERGE_BASE`: an unavailable base is then an error rather than a note. A git error is
+/// always an error.
+fn merge_base_verdict(base: Base, require: bool, measured: &[Site], baseline: &[String]) -> Result<Vec<String>, String> {
+    match base {
+        Base::Found(at_base) => Ok(problems(measured, baseline, Some(&at_base))),
+        Base::Introduced => {
+            eprintln!("platform-cfg-gate: the merge base has no baseline yet (this change introduces it); nothing to compare");
+            Ok(Vec::new())
+        }
+        Base::Unavailable(why) if require => Err(format!("WJ_REQUIRE_MERGE_BASE is set but the merge-base check cannot run: {why}")),
+        Base::Unavailable(why) => {
+            eprintln!("platform-cfg-gate: NOT CHECKED against the merge base: {why}");
+            Ok(Vec::new())
+        }
+        Base::GitError(e) => Err(format!("git failed while reading the merge base's baseline (the gate fails closed): {e}")),
     }
 }
 
@@ -94,19 +133,10 @@ fn every_os_branch_in_shared_code_is_in_the_baseline_and_the_baseline_is_tight()
 
 #[test]
 fn the_baseline_is_not_longer_than_the_merge_bases() {
-    match merge_base_baseline() {
-        Base::Found(base) => {
-            let p = problems(real_sites(), &real_baseline(), Some(&base));
-            assert!(p.is_empty(), "{}", p.join("\n"));
-        }
-        Base::Introduced => eprintln!("platform-cfg-gate: the merge base has no baseline yet (this change introduces it); nothing to compare"),
-        Base::Unavailable(why) => {
-            assert!(
-                std::env::var("WJ_REQUIRE_MERGE_BASE").is_err(),
-                "WJ_REQUIRE_MERGE_BASE is set but the merge-base check cannot run: {why}"
-            );
-            eprintln!("platform-cfg-gate: NOT CHECKED against the merge base: {why}");
-        }
+    let require = std::env::var("WJ_REQUIRE_MERGE_BASE").is_ok();
+    match merge_base_verdict(merge_base_baseline(), require, real_sites(), &real_baseline()) {
+        Ok(p) => assert!(p.is_empty(), "{}", p.join("\n")),
+        Err(why) => panic!("{why}"),
     }
 }
 
@@ -154,7 +184,7 @@ struct Plant {
 
 const SHARED: &str = "src/cli/silenced.rs";
 
-const PLANTS: [Plant; 10] = [
+const PLANTS: [Plant; 17] = [
     Plant { name: "1 cfg(target_os) statement", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg(target_os = \"linux\")]\n    let _p = 1;\n}\n" },
     Plant { name: "2 same-line cfg statement", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg(target_os = \"linux\")] let _p = 1;\n}\n" },
     Plant { name: "3 cfg unsafe block", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg(target_os = \"linux\")]\n    unsafe { g() };\n}\nunsafe fn g() {}\n" },
@@ -175,6 +205,18 @@ const PLANTS: [Plant; 10] = [
         src: "#[cfg(test)]\nuse std::fmt;\nfn f() {\n    #[cfg(target_os = \"macos\")]\n    let _p = 1;\n}\n",
     },
     Plant { name: "10 a new platform.rs outside the declared platform modules", path: "src/cli/x/platform.rs", expect: 'b', src: "fn f() {\n    #[cfg(unix)]\n    let _p = 1;\n}\n" },
+    Plant { name: "11 cfg(target_arch = wasm32) statement", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg(target_arch = \"wasm32\")]\n    let _p = 1;\n}\n" },
+    Plant { name: "12 cfg!(target_arch = wasm32)", path: SHARED, expect: 'c', src: "fn f() -> bool {\n    cfg!(target_arch = \"wasm32\")\n}\n" },
+    Plant { name: "13 cfg_attr lint on a let (the per-OS lint shape)", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg_attr(windows, allow(unused_mut))]\n    let mut _p = 1;\n}\n" },
+    Plant { name: "14 cfg_attr carrying a cfg", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg_attr(unix, cfg(feature = \"x\"))]\n    let _p = 1;\n}\n" },
+    Plant { name: "15 cfg inside a cfg_attr whose first argument is not a platform", path: SHARED, expect: 'b', src: "fn f() {\n    #[cfg_attr(feature = \"x\", cfg(windows))]\n    let _p = 1;\n}\n" },
+    Plant { name: "16 root build.rs (a build script tests the HOST)", path: "build.rs", expect: 'b', src: "fn main() {\n    #[cfg(windows)]\n    let _p = 1;\n}\n" },
+    Plant {
+        name: "17 caps_core/fdio.rs is not a platform module",
+        path: "crates/windjammer-runtime/src/caps_core/fdio.rs",
+        expect: 'b',
+        src: "fn f() {\n    #[cfg(target_os = \"linux\")]\n    let _p = 1;\n}\n",
+    },
 ];
 
 fn planted(p: &Plant) -> Vec<Site> {
@@ -232,6 +274,17 @@ fn must_fail_plant_plus_removing_another_site_keeps_the_count_but_not_the_sites(
     let probs = problems(&measured, &baseline, Some(&baseline));
     assert!(probs.iter().any(|l| l.starts_with("NEW OS branch")), "the swap went unnoticed: {probs:?}");
     assert!(probs.iter().any(|l| l.contains(&removed.key())), "the removed site is reported stale: {probs:?}");
+}
+
+/// 18: a repeated key reports each site's OWN line (two `cfg!(windows)` in one fn).
+#[test]
+fn a_repeated_key_prints_each_sites_own_line() {
+    let src = "fn f() -> bool {\n    let a = cfg!(windows);\n\n\n    let b = cfg!(windows);\n    a && b\n}\n";
+    let sites = counted(SHARED, src);
+    assert_eq!(sites.len(), 2);
+    let probs = problems(&sites, &[], None);
+    assert!(probs.iter().any(|l| l.contains("(line 2)")), "{probs:?}");
+    assert!(probs.iter().any(|l| l.contains("(line 5)")), "{probs:?}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -311,4 +364,228 @@ fn out_of_line_test_modules_are_hidden_by_their_declaration() {
 #[test]
 fn a_file_that_does_not_parse_is_an_error_not_a_pass() {
     assert!(scan_source(SHARED, "fn f( {").is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// registry: every cfg attribute name and every cfg key is classed, and the gate is red for each platform one
+// ---------------------------------------------------------------------------------------------
+
+/// One predicate sample per key row: `(predicate text, must the gate count it)`.
+fn samples(key: &str, class: KeyClass) -> Vec<(String, bool)> {
+    let bare = matches!(key, "unix" | "windows" | "test" | "debug_assertions" | "overflow_checks" | "ub_checks" | "contract_checks" | "doc" | "docsrs" | "miri" | "clippy" | "rustfmt" | "tarpaulin" | "proc_macro" | "fmt_debug" | "target_thread_local");
+    match class {
+        KeyClass::Platform if bare => vec![(key.to_string(), true)],
+        KeyClass::Platform => vec![(format!("{key} = \"sample\""), true)],
+        KeyClass::WasmArch => vec![
+            (format!("{key} = \"wasm32\""), true),
+            (format!("{key} = \"wasm64\""), true),
+            (format!("{key} = \"x86_64\""), false),
+            (format!("{key} = \"aarch64\""), false),
+        ],
+        KeyClass::Other if bare => vec![(key.to_string(), false)],
+        KeyClass::Other => vec![(format!("{key} = \"sample\""), false)],
+    }
+}
+
+/// The source that puts `pred` behind attribute `attr` on a statement in a shared fn.
+fn attr_source(attr: &str, pred: &str) -> String {
+    let body = if attr == "cfg" { format!("#[cfg({pred})]") } else { format!("#[{attr}({pred}, allow(unused_mut))]") };
+    format!("fn f() {{\n    {body}\n    let _p = 1;\n}}\n")
+}
+
+/// Walks every attribute name in `CFG_ATTRS` and every row of `KEYS` against the classifier built on `table`. Empty
+/// means the table agrees with `KEYS` on all of them (a row missing from `table` is a failure).
+fn registry_failures(table: &[(&str, KeyClass)]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for attr in CFG_ATTRS {
+        for (key, class) in KEYS {
+            for (pred, counted) in samples(key, *class) {
+                let wrappers = if counted { vec![pred.clone(), format!("not({pred})"), format!("any(feature = \"x\", {pred})"), format!("all({pred}, feature = \"x\")")] } else { vec![pred.clone()] };
+                for p in wrappers {
+                    let src = attr_source(attr, &p);
+                    let sites = scan_source_with(table, SHARED, &src).unwrap_or_else(|e| panic!("{e}")).sites;
+                    let got: Vec<char> = sites.iter().map(|s| s.kind).collect();
+                    let ok = if counted { got == vec!['b'] } else { got.is_empty() };
+                    if !ok {
+                        failures.push(format!("#[{attr}({p})]: expected {}, got {got:?}", if counted { "one class (b) site" } else { "no site" }));
+                    }
+                }
+                if attr == "cfg" {
+                    let src = format!("fn f() -> bool {{\n    cfg!({pred})\n}}\n");
+                    let got: Vec<char> = scan_source_with(table, SHARED, &src).unwrap().sites.iter().map(|s| s.kind).collect();
+                    let ok = if counted { got == vec!['c'] } else { got.is_empty() };
+                    if !ok {
+                        failures.push(format!("cfg!({pred}): expected {}, got {got:?}", if counted { "one class (c) site" } else { "no site" }));
+                    }
+                }
+            }
+        }
+    }
+    failures
+}
+
+#[test]
+fn registry_every_cfg_attribute_name_and_key_is_classed() {
+    let f = registry_failures(KEYS);
+    assert!(f.is_empty(), "{}", f.join("\n"));
+}
+
+/// The registry test can fail: dropping any single row of the table makes it red.
+#[test]
+fn registry_is_red_when_any_classification_is_removed() {
+    for i in 0..KEYS.len() {
+        let mut table: Vec<(&str, KeyClass)> = KEYS.to_vec();
+        let removed = table.remove(i);
+        assert!(!registry_failures(&table).is_empty(), "removing the row {removed:?} left the registry test green");
+    }
+}
+
+#[test]
+fn registry_keys_are_unique_and_attribute_names_are_the_cfg_family() {
+    let mut names: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
+    names.sort();
+    let before = names.len();
+    names.dedup();
+    assert_eq!(before, names.len(), "a key is classed twice");
+    assert_eq!(CFG_ATTRS, ["cfg", "cfg_attr"]);
+}
+
+#[test]
+fn an_unclassified_key_or_cfg_spelling_is_a_u_site_that_fails_the_gate() {
+    for src in [
+        "fn f() {\n    #[cfg(some_new_flag)]\n    let _p = 1;\n}\n",
+        "#[cfg(some_new_flag)]\nfn g() {}\n",
+        "fn f() -> bool {\n    cfg!(some_new_flag)\n}\n",
+        "fn f() {\n    #[cfg_eval]\n    let _p = 1;\n}\n",
+    ] {
+        let sites = counted(SHARED, src);
+        assert!(sites.iter().any(|s| s.kind == 'u'), "{src}: {sites:?}");
+        assert!(problems(&sites, &[], None).iter().any(|l| l.starts_with("UNCLASSIFIED")), "{src}");
+    }
+}
+
+#[test]
+fn whole_item_cfg_attr_is_not_counted_but_one_in_a_fn_is() {
+    let src = "#[cfg_attr(windows, derive(Debug))]\nstruct S;\n#[cfg_attr(unix, allow(dead_code))]\nfn g() {}\nfn f() {\n    #[cfg_attr(unix, allow(unused_variables))]\n    let _p = 1;\n}\n";
+    let sites = counted(SHARED, src);
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!(sites[0].func, "f");
+    assert!(sites[0].pred.starts_with("cfg_attr "));
+    // `cfg_attr(test, ..)` never hides the item
+    assert_eq!(counted(SHARED, "#[cfg_attr(test, derive(Debug))]\nfn f() {\n    #[cfg(unix)]\n    let _p = 1;\n}\n").len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// the merge-base comparison in real git repositories
+// ---------------------------------------------------------------------------------------------
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("wj-platform-cfg-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> String {
+    git_in(dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"].iter().chain(args).copied().collect::<Vec<_>>().as_slice())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A repo with `main` (a baseline of `base_lines`) and a `feature` branch checked out whose baseline has `feature_lines`.
+fn repo_with(name: &str, base_lines: &[&str], feature_lines: &[&str]) -> PathBuf {
+    let d = scratch(name);
+    run_git(&d, &["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(d.join("scripts/ci")).unwrap();
+    std::fs::write(d.join(BASELINE_PATH), base_lines.join("\n") + "\n").unwrap();
+    run_git(&d, &["add", "."]);
+    run_git(&d, &["commit", "-q", "-m", "base"]);
+    run_git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join(BASELINE_PATH), feature_lines.join("\n") + "\n").unwrap();
+    run_git(&d, &["commit", "-q", "--allow-empty", "-am", "feature"]);
+    d
+}
+
+/// Plant plus a baseline bump, through real git and the same verdict function the CI test uses, with the
+/// WJ_REQUIRE_MERGE_BASE rule on. Red.
+#[test]
+fn must_fail_plant_plus_bump_is_red_through_real_git_with_the_base_required() {
+    let planted = Site { kind: 'b', file: SHARED.into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 3 };
+    let d = repo_with("bump", &["b|a.rs|f|let|unix"], &["b|a.rs|f|let|unix", &planted.key()]);
+    let baseline = parse_baseline(&std::fs::read_to_string(d.join(BASELINE_PATH)).unwrap());
+    let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }, planted];
+    let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+    let probs = merge_base_verdict(base, true, &measured, &baseline).expect("the base is available");
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(probs.iter().any(|l| l.starts_with("baseline GREW")), "{probs:?}");
+}
+
+#[test]
+fn a_shrinking_baseline_is_green_against_the_merge_base() {
+    let d = repo_with("shrink", &["b|a.rs|f|let|unix", "b|a.rs|g|let|unix"], &["b|a.rs|f|let|unix"]);
+    let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+    let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }];
+    let probs = merge_base_verdict(base, true, &measured, &["b|a.rs|f|let|unix".to_string()]).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(probs.is_empty(), "{probs:?}");
+}
+
+#[test]
+fn a_baseline_absent_at_the_merge_base_is_introduced_even_when_required() {
+    let d = scratch("absent");
+    run_git(&d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("README"), "x").unwrap();
+    run_git(&d, &["add", "."]);
+    run_git(&d, &["commit", "-q", "-m", "base"]);
+    run_git(&d, &["checkout", "-q", "-b", "feature"]);
+    let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+    assert!(matches!(base, Base::Introduced), "{base:?}");
+    assert!(merge_base_verdict(base, true, &[], &[]).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A git error while reading the merge base's tree (not "path absent") fails closed, required or not.
+#[test]
+fn a_git_error_reading_the_merge_base_fails_closed() {
+    let d = repo_with("giterr", &["b|a.rs|f|let|unix"], &["b|a.rs|f|let|unix"]);
+    let tree = git_in(&d, &["rev-parse", "refs/heads/main^{tree}"]).unwrap();
+    let obj = d.join(".git/objects").join(&tree[..2]).join(&tree[2..]);
+    assert!(obj.is_file(), "the tree is a loose object in this fixture");
+    std::fs::remove_file(&obj).unwrap();
+    let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+    assert!(matches!(base, Base::GitError(_)), "a missing tree object is a git error, not an absent baseline: {base:?}");
+    for require in [true, false] {
+        let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+        assert!(merge_base_verdict(base, require, &[], &[]).is_err(), "require={require}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A shallow clone has no merge base: a note by default, an error under WJ_REQUIRE_MERGE_BASE.
+#[test]
+fn a_shallow_clone_is_not_checked_by_default_and_an_error_when_required() {
+    let src = repo_with("shallow-src", &["b|a.rs|f|let|unix"], &["b|a.rs|f|let|unix"]);
+    let d = scratch("shallow");
+    let _ = std::fs::remove_dir_all(&d);
+    let url = format!("file://{}", src.display());
+    git_in(&std::env::temp_dir(), &["clone", "-q", "--depth", "1", "--no-single-branch", &url, &d.to_string_lossy()]).unwrap();
+    let base = merge_base_baseline_in(&d, Some("refs/remotes/origin/main"));
+    assert!(matches!(base, Base::Unavailable(_)), "{base:?}");
+    assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/remotes/origin/main")), false, &[], &[]).unwrap().is_empty());
+    assert!(merge_base_verdict(base, true, &[], &[]).is_err());
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CI wiring: the merge-base check has to run somewhere that can see the base
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_ci_step_names_the_same_base_branch_and_requires_the_base() {
+    let script = std::fs::read_to_string(root().join("scripts/ci/platform-cfg-merge-base.sh")).expect("the CI step script exists");
+    assert!(script.contains(&format!("BASE=\"${{1:-{}}}\"", BASE_BRANCHES[0])), "the script's base branch differs from BASE_BRANCHES[0]");
+    assert!(script.contains("WJ_REQUIRE_MERGE_BASE=1"), "the step must require the merge base");
+    assert!(script.contains("--unshallow"), "the step must fetch the history the merge base needs");
+    let steps = std::fs::read_to_string(root().join("scripts/ci/jobs/platform-cfg.steps")).expect("the steps file exists");
+    assert!(steps.lines().any(|l| l.starts_with("linux:") && l.contains("scripts/ci/platform-cfg-merge-base.sh")), "no linux: step runs the script");
 }

@@ -21,8 +21,9 @@ Shared code compiles the same way on every OS. OS differences live behind one sm
 ## Classes
 
 - (a) whole item that is part of a platform interface: allowed.
-- (b) cfg on a statement or expression inside a shared function body: counted by the gate, the baseline only goes down.
-- (c) `cfg!(...)` runtime branch: counted by the gate; both arms compile everywhere, but the choice is still OS knowledge in shared code.
+- (b) cfg on a statement or expression inside a shared function body (also a match arm, field, variant, parameter, an item declared inside a fn body, and a `#[cfg]` or `#[cfg_attr]` written inside a macro body): counted by the gate, the baseline only goes down.
+- (c) `cfg!(...)` runtime branch, wherever it appears: counted by the gate; both arms compile everywhere, but the choice is still OS knowledge in shared code.
+- (u) a cfg key or cfg attribute name the gate's registry does not class: never baselined, it fails the gate until the key is classed.
 
 ## Moving a (b) case
 
@@ -41,13 +42,26 @@ Shared code compiles the same way on every OS. OS differences live behind one sm
 
 ## Gate
 
-`tests/platform_cfg_gate_test.rs` (in the `all` test binary) walks every non-test Rust file under `src` and `crates` with `syn` and classifies real AST nodes, so multi-line `any(...)`, same-line attributes, `unsafe` blocks, `use` inside a function and calls that merely start with `pub` are all seen. It counts class (b) (an OS cfg on a statement, expression, field, variant, parameter or arm inside shared code, or on an item nested in a function body) and class (c) (`cfg!` and `#[cfg]` inside macro bodies). OS predicates are `unix`, `windows`, `target_os`, `target_family`, `target_vendor` and `target_env`, alone or inside `any`, `all` and `not`.
+`tests/platform_cfg_gate_test.rs` (in the `all` test binary) walks every non-test Rust file under `src`, `crates` and the root `build.rs` with `syn` and classifies real AST nodes, so multi-line `any(...)`, same-line attributes, `unsafe` blocks, `use` inside a function and calls that merely start with `pub` are all seen. A build script is scanned because it runs on the host, so an OS cfg there tests the wrong machine when cross-compiling.
 
-Exclusions are exact: an item carrying `#[cfg(test)]` or `#[test]` is hidden, and so is a file declared by a test-only `mod x;` (with `#[path]`, and the files it declares in turn). Only `tests/`, `benches/`, `examples/` and `target/` are excluded by path. Platform modules are exempt only from an explicit list (`src/platform.rs`, the LSP `platform.rs`, `crates/windjammer-runtime/src/platform/`, `platform_core/` and `caps_core/fdio.rs`), so a new `platform.rs` elsewhere is checked.
+A predicate names a platform when a leaf of its `any`/`all`/`not` tree is `unix`, `windows`, `target_os`, `target_family`, `target_vendor`, `target_env`, or `target_arch` with a `wasm*` value (the web target is a platform like any OS; `target_arch = "x86_64"` is hardware and is not counted). Both attribute spellings are read: `cfg`, and `cfg_attr` (its first argument, and any `cfg(..)` nested in its attribute list, is the predicate; `#[cfg_attr(windows, allow(unused_mut))] let mut` is the per-OS lint shape that started this work). The same item-versus-statement rule applies to both.
 
-`scripts/ci/platform-cfg-baseline.txt` lists one line per site (`kind|file|enclosing fn|node|predicate`, no line numbers). The test fails on a new site, on a baseline line that is no longer a site (the baseline stays tight), and when the baseline has more lines than the merge base's copy, so a change cannot plant a site and bump the baseline in the same commit, or swap one site for another. The merge base is the fork point from `next/v0.50.0` or `main` (any remote, or `WJ_PLATFORM_CFG_BASE`); when it cannot be computed (a shallow CI clone) the test prints `NOT CHECKED against the merge base` and `WJ_REQUIRE_MERGE_BASE=1` turns that into a failure. A missing baseline file fails the test. Raising the baseline is never the fix; after removing a site run `scripts/update-platform-cfg-baseline.sh`.
+Exclusions are exact: an item carrying `#[cfg(test)]` or `#[test]` is hidden, and so is a file declared by a test-only `mod x;` (with `#[path]`, and the files it declares in turn). Only `tests/`, `benches/`, `examples/` and `target/` are excluded by path. Platform modules are exempt only from an explicit list of four (`src/platform.rs`, the LSP `platform.rs`, `crates/windjammer-runtime/src/platform/` and `platform_core/`), so a new `platform.rs` elsewhere is checked, and so is `caps_core/fdio.rs` (a unix-only module, not a platform module; its sites are baselined and tracked).
 
-The test file also holds the must-fail fixtures: ten planted sources the classifier has to catch, the plant-plus-bump and plant-plus-swap cases against the merge base, and negative controls (whole-item cfgs, test code, non-OS cfgs).
+### The registry
+
+Every cfg key is classed in `KEYS` (Platform, WasmArch or Other) and every cfg attribute name in `CFG_ATTRS` (`cfg`, `cfg_attr`). A key or `cfg*` attribute the registry does not know is a class (u) site and fails the gate until someone classes it, so the next missed key is a test failure, not a review round. `registry_every_cfg_attribute_name_and_key_is_classed` walks every attribute name against every key (bare, `not`, `any`, `all`, and `cfg!`) and demands red for each platform key and green for each other one; `registry_is_red_when_any_classification_is_removed` removes each row in turn and shows the walk go red.
+
+### The invariant, where it is enforced, and the must-fail that proves it
+
+- Invariant: the baseline (`scripts/ci/platform-cfg-baseline.txt`, one line per site) may only shrink. A change cannot add a site and add its baseline line in the same commit, and cannot swap one site for another.
+- Enforced in two places. (1) Every run of `platform_cfg_gate_test`: no new site, no stale line, and a missing baseline file fails closed. (2) The merge-base comparison `the_baseline_is_not_longer_than_the_merge_bases`, which needs git history. Lane checkouts are shallow (`fetch-depth: 2`), so that comparison runs in its own step, `linux:platform-cfg-merge-base` in `scripts/ci/jobs/platform-cfg.steps` (lane job `tests:#platform-cfg`, script `scripts/ci/platform-cfg-merge-base.sh`). The step unshallows, fetches the base branch, and sets `WJ_REQUIRE_MERGE_BASE=1`, so an unreachable base is a failure, never a note. In any other run without history the test prints `NOT CHECKED` and passes; that run is not the enforcement point.
+- Fail closed: only "the baseline path is absent at the merge base" (`git ls-tree` succeeds and lists nothing) means this change introduces the gate. Any git error while reading the merge base's tree is a failure, with or without `WJ_REQUIRE_MERGE_BASE`.
+- Must-fail: `must_fail_plant_plus_bump_is_red_through_real_git_with_the_base_required` (a scratch git repository, the same verdict function, the base required) and the same plant-plus-bump commit run through the real tree and the script; the PR shows both red.
+
+`scripts/ci/platform-cfg-baseline.txt` lists one line per site (`kind|file|enclosing fn|node|predicate`, no line numbers). A repeated key reports each site's own line. Raising the baseline is never the fix; after removing a site run `scripts/update-platform-cfg-baseline.sh`.
+
+The test file also holds the must-fail fixtures (planted sources the classifier has to catch: statements, `cfg_attr`, `target_arch = "wasm32"`, the root `build.rs`, `fdio.rs`, a new `platform.rs`), the plant-plus-bump and plant-plus-swap cases against the merge base, and negative controls (whole-item cfgs, test code, non-platform cfgs).
 
 ## Left for follow-up
 
