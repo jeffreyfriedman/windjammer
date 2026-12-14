@@ -174,6 +174,12 @@ impl Interpreter {
         if self.dup_types.is_empty() {
             return TypeKey::Written(written);
         }
+        self.scoped_key(module, written)
+    }
+
+    /// The key of the declaration `written` names through `module`'s scope (`use`, `as`, qualified paths), worked out
+    /// once per `(module, written)` and remembered.
+    fn scoped_key<'a>(&self, module: usize, written: &'a str) -> TypeKey<'a> {
         let memo = &self.type_key_memo;
         let mut by_module = memo.by_module.borrow_mut();
         let state = self.type_key_state();
@@ -249,14 +255,12 @@ impl Interpreter {
     }
 
     /// The key of the trait that `written` (`Port`, `ports::Port`, `std::fmt::Display`, a renamed import) names in
-    /// `module`. A trait name declared once is keyed by the name alone, so a path to it (`fmt::Display`) keys as its
-    /// last segment; a name several modules declare resolves through the module scope, as a struct name does.
+    /// `module`, always through the module scope, whether or not any type name is declared twice: a renamed import
+    /// (`use a::Show as S`) keys as the declaration it names (`Show`, or `a::Show` when another module declares a
+    /// `Show` too), and a path to a trait outside the program (`fmt::Display`) keys as its last segment.
     pub(crate) fn trait_key(&self, module: usize, written: &str) -> String {
         let written = written.split('<').next().unwrap_or(written).trim();
-        if self.dup_types.is_empty() {
-            return display_type_name(written).to_string();
-        }
-        self.type_key(module, written).to_string()
+        self.scoped_key(module, written).to_string()
     }
 
     /// Does the type name written in a pattern or path denote type `key`?
