@@ -1,7 +1,7 @@
 //! Error codes (`WJxxxx`).
 
 use super::codes::CodeInfo;
-use super::model::{Category as C, Origin as O, Severity::Error};
+use super::model::{Category as C, Origin as O, Severity::{Error, Warning}};
 
 pub static ERRORS: &[CodeInfo] = &[
     CodeInfo {
@@ -1083,5 +1083,35 @@ pub static ERRORS: &[CodeInfo] = &[
         example_bad: "struct P { n: int }\n\nfn add(p: P) {\n    p.n += 1\n}\n\nfn main() {\n    let mut a = P { n: 1 }\n    let f = add\n    f(a)\n    println(\"${a.n}\")\n}",
         example_good: "struct P { n: int }\n\nfn add(p: P) {\n    p.n += 1\n}\n\nfn main() {\n    let mut a = P { n: 1 }\n    add(a)\n    println(\"${a.n}\")\n}",
         front_end_checked: true,
+    },
+    CodeInfo {
+        code: "WJ0221",
+        title: "Windjammer package linked by Cargo.toml but not declared in wj.toml",
+        severity: Error,
+        category: C::Runtime,
+        origin: O::Runtime,
+        maturity: "proven",
+        rust_codes: &[],
+        explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.",
+        cause: "`Cargo.toml` has `sib = { path = \"../sib\" }` where `../sib` is a Windjammer package, and `wj.toml` has no `sib` dependency.",
+        fix: "Add `sib = { path = \"../sib\" }` under `[dependencies]` in `wj.toml` (the message gives the exact line).",
+        example_bad: "# wj.toml\n[package]\nname = \"app\"\n# Cargo.toml: sib = { path = \"../sib\" }\nfn main() {\n    println(\"x\")\n}",
+        example_good: "# wj.toml\n[package]\nname = \"app\"\n\n[dependencies]\nsib = { path = \"../sib\" }\nfn main() {\n    println(\"x\")\n}",
+        front_end_checked: false,
+    },
+    CodeInfo {
+        code: "WJ0222",
+        title: "Rust half not served: it names a sibling's generated items",
+        severity: Warning,
+        category: C::Runtime,
+        origin: O::Runtime,
+        maturity: "proven",
+        rust_codes: &[],
+        explanation: "A package's hand-written Rust half (`ffi/`) names items that the Windjammer code of a sibling package generates (types, functions), not the sibling's own `ffi` module. The interpreter's crate host serves a sibling's `ffi` module only, since the generated items exist only in a compiled build of that sibling. The package's `extern fn`s therefore stay unbridged and a call to one stops with the unbridged-extern report. Run the package compiled (`wj test --compiled`) until the host serves generated sibling items.",
+        cause: "`ffi/memory_engine.rs` uses `db_types::Key`, where `db_types` is a Windjammer package whose `Key` the compiler generates.",
+        fix: "Run the package compiled, or move the shared type behind the sibling's `ffi` module.",
+        example_bad: "// ffi/engine.rs\nuse db_types::Key;\n// wj.toml declares db-types; the host cannot build this crate\nfn main() {\n    println(\"x\")\n}",
+        example_good: "// run compiled: wj test --compiled\nfn main() {\n    println(\"x\")\n}",
+        front_end_checked: false,
     },
 ];
