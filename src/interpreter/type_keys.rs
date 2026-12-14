@@ -1,6 +1,7 @@
-//! Types are keyed by name inside the interpreter. When two modules declare a struct or enum with the same name
+//! Types are keyed by name inside the interpreter. When two modules declare a struct, enum or trait with the same name
 //! (`a::P` and `b::P`), the declaration outside the program root is keyed by its module path (`b::P`), and every
 //! written type name (`P`, `b::P`, an imported or renamed `P`) resolves to its key through the module scope.
+//! Structs, enums and traits share one namespace, as in Rust's type namespace.
 //! A program with no duplicate names pays one empty-set check; its keys are the plain names, as before.
 
 use super::engine::{Import, Interpreter};
@@ -76,7 +77,7 @@ fn join(path: &str, name: &str) -> String {
     }
 }
 
-/// Struct and enum names declared in more than one module among `files` (`(module path, items)`), and the key
+/// Struct, enum and trait names declared in more than one module among `files` (`(module path, items)`), and the key
 /// of every declaration of such a name.
 pub(crate) fn duplicate_declarations(files: &[(String, &[Item<'_>])]) -> (HashSet<String>, HashSet<String>) {
     fn walk(path: &str, items: &[Item<'_>], seen: &mut HashMap<String, HashSet<String>>) {
@@ -86,6 +87,9 @@ pub(crate) fn duplicate_declarations(files: &[(String, &[Item<'_>])]) -> (HashSe
                     seen.entry(decl.name.clone()).or_default().insert(path.to_string());
                 }
                 Item::Enum { decl, .. } => {
+                    seen.entry(decl.name.clone()).or_default().insert(path.to_string());
+                }
+                Item::Trait { decl, .. } => {
                     seen.entry(decl.name.clone()).or_default().insert(path.to_string());
                 }
                 Item::Mod { name, items, .. } => walk(&join(path, name), items, seen),
@@ -127,7 +131,7 @@ impl Interpreter {
         parts.join("::")
     }
 
-    /// The key under which module `module` declares struct/enum `name`.
+    /// The key under which module `module` declares struct, enum or trait `name`.
     pub(crate) fn declared_type_key(&self, module: usize, name: &str) -> String {
         if self.dup_types.is_empty() || !self.dup_types.contains(name) {
             return name.to_string();
@@ -242,6 +246,17 @@ impl Interpreter {
             }
         }
         name.to_string()
+    }
+
+    /// The key of the trait that `written` (`Port`, `ports::Port`, `std::fmt::Display`, a renamed import) names in
+    /// `module`. A trait name declared once is keyed by the name alone, so a path to it (`fmt::Display`) keys as its
+    /// last segment; a name several modules declare resolves through the module scope, as a struct name does.
+    pub(crate) fn trait_key(&self, module: usize, written: &str) -> String {
+        let written = written.split('<').next().unwrap_or(written).trim();
+        if self.dup_types.is_empty() {
+            return display_type_name(written).to_string();
+        }
+        self.type_key(module, written).to_string()
     }
 
     /// Does the type name written in a pattern or path denote type `key`?

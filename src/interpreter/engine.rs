@@ -151,7 +151,8 @@ pub struct Interpreter {
     pub(crate) structs: HashMap<String, StructDef>,
     pub(crate) enums: HashMap<String, EnumDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
-    pub(crate) trait_methods: HashMap<String, Vec<&'static crate::parser::TraitMethod<'static>>>,
+    /// Trait key -> the module that declares it and its methods (default bodies run in that module).
+    pub(crate) trait_methods: HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
     pub(crate) trait_impls: Vec<(String, String)>,
     /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
@@ -159,7 +160,8 @@ pub struct Interpreter {
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
-    /// Struct/enum names declared in several modules, and the key (`module::Name`) of each declaration (`type_keys.rs`).
+    /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
+    /// (`type_keys.rs`).
     pub(crate) dup_types: Tracked<HashSet<String>>,
     pub(crate) dup_decls: Tracked<HashSet<String>>,
     pub(crate) type_key_memo: TypeKeyMemo,
