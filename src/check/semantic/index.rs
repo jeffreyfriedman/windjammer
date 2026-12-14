@@ -240,11 +240,27 @@ impl Index {
         for item in items {
             match item {
                 Item::Trait { decl, .. } => {
-                    let ms = decl.methods.iter().map(|m| m.name.clone()).collect();
-                    self.traits.insert(decl.name.clone(), ms);
-                    let req = decl.methods.iter().filter(|m| m.body.is_none()).map(|m| m.name.clone()).collect();
-                    self.required.insert(decl.name.clone(), req);
-                    self.supertraits.insert(decl.name.clone(), decl.supertraits.clone());
+                    // The index is keyed by name. Two modules may declare traits of one name (`audio::Port` and
+                    // `ports::Port`); the entry then holds what is true of every declaration of the name: any method
+                    // or supertrait one of them has (the checks that read those accept more), and only the methods
+                    // that every one of them requires (an impl of either must define those).
+                    let ms: Vec<String> = decl.methods.iter().map(|m| m.name.clone()).collect();
+                    let req: Vec<String> = decl.methods.iter().filter(|m| m.body.is_none()).map(|m| m.name.clone()).collect();
+                    match self.traits.get_mut(&decl.name) {
+                        Some(have) => {
+                            have.extend(ms.into_iter().filter(|m| !have.contains(m)).collect::<Vec<_>>());
+                            if let Some(r) = self.required.get_mut(&decl.name) {
+                                r.retain(|m| req.contains(m));
+                            }
+                            let sup = self.supertraits.entry(decl.name.clone()).or_default();
+                            sup.extend(decl.supertraits.iter().filter(|t| !sup.contains(t)).cloned().collect::<Vec<_>>());
+                        }
+                        None => {
+                            self.traits.insert(decl.name.clone(), ms);
+                            self.required.insert(decl.name.clone(), req);
+                            self.supertraits.insert(decl.name.clone(), decl.supertraits.clone());
+                        }
+                    }
                 }
                 Item::Mod { items, .. } => self.collect_traits(items),
                 _ => {}

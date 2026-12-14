@@ -189,15 +189,15 @@ impl Interpreter {
                     self.enums.insert(key.clone(), EnumDef { variants, rc_name: Rc::from(key.as_str()), rc_variants });
                 }
                 Item::Trait { decl, .. } => {
-                    self.traits.insert(
-                        decl.name.clone(),
-                        TraitDef { supertraits: decl.supertraits.clone() },
-                    );
-                    self.trait_methods
-                        .insert(decl.name.clone(), decl.methods.iter().collect());
+                    let key = self.declared_type_key(module, &decl.name);
+                    self.traits.insert(key.clone(), TraitDef { supertraits: decl.supertraits.clone() });
+                    // default bodies run in the trait's module: its names, not the implementor's
+                    self.trait_methods.insert(key, (module, decl.methods.iter().collect()));
                 }
                 Item::Impl { block, .. } => {
                     let ty = self.type_key(module, &base_type_name(&block.type_name)).to_string();
+                    // the trait this block implements, keyed as its declaration is (`type_keys.rs`)
+                    let tr_key = block.trait_name.as_deref().map(|tr| self.trait_key(module, tr));
                     if block.trait_name.as_deref() == Some("Drop") {
                         self.drop_types.insert(ty.clone());
                     }
@@ -216,17 +216,17 @@ impl Interpreter {
                                 .unwrap_or_else(|| Type::Custom(block.type_name.clone()));
                             self.op_impls.entry((ty.clone(), func.name.clone())).or_default().push((rhs, f.clone()));
                         }
-                        if let Some(tr) = &block.trait_name {
+                        if let Some(tr) = &tr_key {
                             // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt
-                            self.methods.insert((ty.clone(), format!("{}::{}", base_type_name(tr), func.name)), f.clone());
+                            self.methods.insert((ty.clone(), format!("{}::{}", tr, func.name)), f.clone());
                             self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
                         } else {
                             self.methods.insert((ty.clone(), func.name.clone()), f);
                         }
                     }
-                    if let Some(tr) = &block.trait_name {
-                        self.trait_impls.push((ty.clone(), base_type_name(tr)));
-                        self.declared_traits.insert((ty.clone(), base_type_name(tr)));
+                    if let Some(tr) = tr_key {
+                        self.trait_impls.push((ty.clone(), tr.clone()));
+                        self.declared_traits.insert((ty.clone(), tr));
                     }
                 }
                 Item::Const { name, value, type_, .. } | Item::Static { name, value, type_, .. } => {
@@ -297,21 +297,19 @@ impl Interpreter {
                 format!("`impl Drop for {}`: only structs can have destructors in the interpreter", t),
             ));
         }
+        // supertrait defaults are inherited by the implementor only if it implements them itself
         let impls = self.trait_impls.clone();
         for (ty, tr) in impls {
-            let mut chain = vec![tr.clone()];
-            // supertrait defaults are inherited by the implementor only if it implements them itself
-            chain.dedup();
-            for t in chain {
-                if let Some(ms) = self.trait_methods.get(&t).cloned() {
-                    for m in ms {
-                        let key = (ty.clone(), m.name.clone());
-                        if !self.methods.contains_key(&key) {
-                            if let Some(f) = self.func_from_trait_default(m, 0, &ty) {
-                                self.methods.insert(key, f);
-                            }
-                        }
-                    }
+            let Some((trait_module, ms)) = self.trait_methods.get(&tr).cloned() else { continue };
+            for m in ms {
+                // the trait-qualified key: two traits of one type may both provide a default of this name
+                let qualified = (ty.clone(), format!("{}::{}", tr, m.name));
+                if self.methods.contains_key(&qualified) {
+                    continue;
+                }
+                if let Some(f) = self.func_from_trait_default(m, trait_module, &ty) {
+                    self.methods.insert(qualified, f.clone());
+                    self.methods.entry((ty.clone(), m.name.clone())).or_insert(f);
                 }
             }
         }
