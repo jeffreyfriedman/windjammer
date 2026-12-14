@@ -2,6 +2,7 @@
 //! `shop::item::Item`, `audio::port::Port` and `ports::port::Port`): every written name means the declaration its
 //! module sees, through `use`, `as` and qualified paths. Both interpreter engines and the compiled build must print the
 //! recorded output of each fixture in `tests/fixtures/same_name_types/`.
+//! `wj check` judges each impl against the trait declaration its scope names, never a merge of same-named traits.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,4 +79,50 @@ fn two_enums_of_one_name_keep_their_variants_in_match() {
 #[test]
 fn two_traits_of_one_name_and_one_trait_for_two_same_named_types() {
     check("traits", "3x rope | lamp @ 250\n3x rope! | SALE lamp\n8 audio played 8\nport opened 20\n20 8\n");
+}
+
+/// One trait implemented through a renamed import (`use crate::a::Show as S`, `impl S for P`) in a program that
+/// declares no name twice: the impl still gets the trait's default method, called as `p.twice()` and as `S::twice(q)`.
+#[test]
+fn renamed_trait_import_keeps_its_default_methods() {
+    check("renamed_trait", "6 8\n");
+}
+
+/// `wj check` on a copy of fixture `case`, after `edit` (when given) replaces one text in file `file` of it: the
+/// combined output and whether the check succeeded.
+fn checked(case: &str, edit: Option<(&str, &str, &str)>) -> (String, bool) {
+    let (_tmp, dir) = fixture(case);
+    if let Some((file, from, to)) = edit {
+        let path = dir.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches(from).count(), 1, "{file} must contain the edited text once");
+        std::fs::write(&path, text.replace(from, to)).unwrap();
+    }
+    let o = Command::new(WJ).arg("check").arg(dir.join("src/main.wj")).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
+    (String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr), o.status.success())
+}
+
+const SOCKET_OPEN: &str = "    fn open(self) -> bool {\n        self.opens += 1\n        true\n    }\n\n";
+
+/// `wj check` judges each impl against the trait its scope names: `impl Port for Socket` in `ports::port` must define
+/// `ports::port::Port`'s `open`, which `audio::port::Port` does not declare. Two traits of one name are never merged.
+#[test]
+fn check_reports_a_missing_item_of_the_same_named_trait_the_impl_names() {
+    let (out, ok) = checked("traits", Some(("src/ports/port.wj", SOCKET_OPEN, "")));
+    assert!(!ok && out.contains("WJ0018") && out.contains("missing: open"), "want WJ0018 missing: open:\n{out}");
+}
+
+/// The unedited fixture implements both `Port` traits completely: no WJ0018 for either one.
+#[test]
+fn check_accepts_complete_impls_of_two_same_named_traits() {
+    let (out, ok) = checked("traits", None);
+    assert!(ok && !out.contains("WJ0018"), "want no WJ0018:\n{out}");
+}
+
+/// `impl S for P` with `use crate::a::Show as S`: the check resolves the renamed import to `Show` and reports its
+/// missing required method.
+#[test]
+fn check_reports_a_missing_item_of_a_trait_implemented_through_a_renamed_import() {
+    let (out, ok) = checked("renamed_trait", Some(("src/main.wj", "    fn show(self) -> int {\n        self.x\n    }\n", "")));
+    assert!(!ok && out.contains("WJ0018") && out.contains("missing: show"), "want WJ0018 missing: show:\n{out}");
 }
