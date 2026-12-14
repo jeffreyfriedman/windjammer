@@ -90,9 +90,9 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 ## Latest run
 
 <!-- scorecard:begin run -->
-Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as stale.
+Head `16d988aed5cd`, run at epoch 1797255017, results older than 8 days count as stale.
 
-**12 green, 8 amber, 13 red, 28 stale, 10 missing** of 71 criteria.
+**11 green, 7 amber, 10 red, 9 stale, 34 missing** of 71 criteria.
 
 ### 1. Language and compiler correctness
 
@@ -104,7 +104,7 @@ Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as
 | RED | `friction_events_open`: Open agent-friction events | 9 events | green <= 0, amber <= 5 | measured.json cost.friction.events_open |
 | GREEN | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | 0 measures | green <= 0, amber <= 0 | ratchet.json against measured.json |
 | AMBER | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | 19 findings | green <= 0, amber <= 20 | tests/golden/explain_counts.txt |
-| STALE | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | n/a | green <= 0, amber <= 0 | results/explain-counts.json is 9.4 days old (limit 8) |
+| MISSING | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | n/a | green <= 0, amber <= 0 | missing: results/explain-counts.json (written by the PC verification flow) |
 | RED | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | 681 sites | green <= 0, amber <= 0 | docs/heuristic-allowlist.toml |
 | GREEN | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | 0 sites | green <= 0, amber <= 0 | published 681 vs allow-list 681 |
 | AMBER | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | 7 tests | green <= 0, amber <= 10 | named in the burn-down C5 design-conflict section |
@@ -113,10 +113,10 @@ Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 38.88 days ago (limit 14) |
-| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 38.88 days ago (limit 14) |
-| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 38.88 days ago (limit 14) |
-| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 38.88 days ago (limit 14) |
+| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
+| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
+| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
+| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
 | GREEN | `interp_startup_ms`: Interpreter startup (CPU) | 20 ms | green <= 50, amber <= 200 | measured.json book.startup.interpret_cpu_ms |
 | GREEN | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | 0 kernels | green <= 0, amber <= 3 | resolved engine vs python3, bench/interp/compare.json |
 | RED | `interp_kernels_slower_than_node`: Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time | 12 pairs | green <= 0, amber <= 2 | kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json |
@@ -127,30 +127,30 @@ Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `build_rss_growth`: Library build peak memory growth, N=200 over N=50 | n/a | green <= 4.5, amber <= 8 | results/build-meter.json is 9.4 days old (limit 8) |
-| STALE | `build_wall_growth`: Library build wall-time growth, N=200 over N=50 | n/a | green <= 4.5, amber <= 8 | results/build-meter.json is 9.4 days old (limit 8) |
-| STALE | `build_rss_n200_mb`: Library build peak memory at N=200 (8 GB laptop budget) | n/a | green <= 4096, amber <= 6144 | results/build-meter.json is 9.4 days old (limit 8) |
-| STALE | `build_wall_n200_s`: Library build wall time at N=200 (4 cores) | n/a | green <= 120, amber <= 600 | results/build-meter.json is 9.4 days old (limit 8) |
-| STALE | `engine_rss_mb`: Flagship engine library transpile peak memory | n/a | green <= 4096, amber <= 6144 | results/engine-transpile.json is 9.4 days old (limit 8) |
-| STALE | `engine_wall_s`: Flagship engine library transpile wall time | n/a | green <= 300, amber <= 900 | results/engine-transpile.json is 9.4 days old (limit 8) |
+| MISSING | `build_rss_growth`: Library build peak memory growth, N=200 over N=50 | n/a | green <= 4.5, amber <= 8 | missing: results/build-meter.json (written by the PC verification flow) |
+| MISSING | `build_wall_growth`: Library build wall-time growth, N=200 over N=50 | n/a | green <= 4.5, amber <= 8 | missing: results/build-meter.json (written by the PC verification flow) |
+| MISSING | `build_rss_n200_mb`: Library build peak memory at N=200 (8 GB laptop budget) | n/a | green <= 4096, amber <= 6144 | missing: results/build-meter.json (written by the PC verification flow) |
+| MISSING | `build_wall_n200_s`: Library build wall time at N=200 (4 cores) | n/a | green <= 120, amber <= 600 | missing: results/build-meter.json (written by the PC verification flow) |
+| MISSING | `engine_rss_mb`: Flagship engine library transpile peak memory | n/a | green <= 4096, amber <= 6144 | missing: results/engine-transpile.json (written by the PC verification flow) |
+| MISSING | `engine_wall_s`: Flagship engine library transpile wall time | n/a | green <= 300, amber <= 900 | missing: results/engine-transpile.json (written by the PC verification flow) |
 
 ### 4. Agent cost
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `agent_cost_ratio`: Pilot-7 cost per task, Windjammer over Rust | n/a | green <= 1, amber <= 1.5 | results/pilot7.json is 9.4 days old (limit 8) |
-| STALE | `agent_pass_rate`: Pilot-7 Windjammer pass rate | n/a | green >= 0.9, amber >= 0.7 | results/pilot7.json is 9.4 days old (limit 8) |
+| MISSING | `agent_cost_ratio`: Pilot-7 cost per task, Windjammer over Rust | n/a | green <= 1, amber <= 1.5 | missing: results/pilot7.json (written by the PC verification flow) |
+| MISSING | `agent_pass_rate`: Pilot-7 Windjammer pass rate | n/a | green >= 0.9, amber >= 0.7 | missing: results/pilot7.json (written by the PC verification flow) |
 | AMBER | `agent_token_ratio`: Tokens to write a task, Windjammer over Rust (reference solutions) | 1.26 x | green <= 1, amber <= 1.3 | measured.json cost.write.ref_token_ratio_wj_over_rust |
 | RED | `agent_fix_coverage`: Error codes seen with a machine fix | 0 ratio | green >= 0.8, amber >= 0.4 | measured.json cost.diag.fix_coverage |
-| STALE | `agent_ref_failing`: Pilot-7 reference solutions failing `wj run --verify` | n/a | green <= 0, amber <= 2 | results/pilot7.json is 9.4 days old (limit 8) |
+| MISSING | `agent_ref_failing`: Pilot-7 reference solutions failing `wj run --verify` | n/a | green <= 0, amber <= 2 | missing: results/pilot7.json (written by the PC verification flow) |
 
 ### 5. Targets and backends
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `engine_native_errors`: Flagship engine library native build errors | n/a | green <= 0, amber <= 50 | results/targets.json is 9.4 days old (limit 8) |
-| STALE | `web_stage`: Flagship engine web target stage reached (0a=0, 1, 2, ...) | n/a | green >= 2, amber >= 1 | results/targets.json is 9.4 days old (limit 8) |
-| STALE | `playground_parity_failures`: Playground samples that differ from the compiled run | n/a | green <= 0, amber <= 3 | results/targets.json is 9.4 days old (limit 8) |
+| MISSING | `engine_native_errors`: Flagship engine library native build errors | n/a | green <= 0, amber <= 50 | missing: results/targets.json (written by the PC verification flow) |
+| MISSING | `web_stage`: Flagship engine web target stage reached (0a=0, 1, 2, ...) | n/a | green >= 2, amber >= 1 | missing: results/targets.json (written by the PC verification flow) |
+| MISSING | `playground_parity_failures`: Playground samples that differ from the compiled run | n/a | green <= 0, amber <= 3 | missing: results/targets.json (written by the PC verification flow) |
 
 ### 6. Ecosystem
 
@@ -158,8 +158,8 @@ Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as
 |---|---|---|---|---|
 | GREEN | `eco_packages`: Ecosystem packages | 70 packages | green >= 60, amber >= 40 | live: ecosystem packages/ |
 | GREEN | `eco_without_tests`: Ecosystem packages without tests | 0 packages | green <= 0, amber <= 5 | live: ecosystem packages/ |
-| STALE | `eco_sweep_failing`: Ecosystem sweep failures | n/a | green <= 0, amber <= 3 | results/ecosystem.json is 9.4 days old (limit 8) |
-| STALE | `orphan_tests`: Orphan tests (no runner reaches them) | n/a | green <= 0, amber <= 3 | results/docs.json is 9.4 days old (limit 8) |
+| MISSING | `eco_sweep_failing`: Ecosystem sweep failures | n/a | green <= 0, amber <= 3 | missing: results/ecosystem.json (written by the PC verification flow) |
+| MISSING | `orphan_tests`: Orphan tests (no runner reaches them) | n/a | green <= 0, amber <= 3 | missing: results/docs.json (written by the PC verification flow) |
 
 ### 7. Docs
 
@@ -167,14 +167,14 @@ Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as
 |---|---|---|---|---|
 | GREEN | `book_pages`: Book pages | 62 pages | green >= 60, amber >= 40 | metrics.json book.pages |
 | GREEN | `features_uncovered`: Registry features without a book page | 0 features | green <= 0, amber <= 3 | metrics.json book.features_uncovered |
-| STALE | `docs_stale_numbers`: Stale or hand-typed numbers (docs-truth claims) | n/a | green <= 0, amber <= 5 | results/docs.json is 9.4 days old (limit 8) |
+| MISSING | `docs_stale_numbers`: Stale or hand-typed numbers (docs-truth claims) | n/a | green <= 0, amber <= 5 | missing: results/docs.json (written by the PC verification flow) |
 | AMBER | `roadmap_open_gaps`: Open or partial gaps in the ranked known-gaps table | 8 gaps | green <= 0, amber <= 10 | docs/known-gaps.md ranked table |
 
 ### 8. Public readiness
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `fmt_failing_files`: Files failing cargo fmt --check | n/a | green <= 0, amber <= 20 | results/fmt.json is 9.4 days old (limit 8) |
+| MISSING | `fmt_failing_files`: Files failing cargo fmt --check | n/a | green <= 0, amber <= 20 | missing: results/fmt.json (written by the PC verification flow) |
 | GREEN | `hygiene_allowlist`: Public hygiene allowlist entries | 0 entries | green <= 0, amber <= 10 | docs/public-hygiene-allowlist.txt |
 | AMBER | `trailer_commits`: Commits carrying a session trailer in history | 9 commits | green <= 0, amber <= 10 | git log, session or attribution trailers |
 | GREEN | `governance_missing`: Governance files missing across the public repos | 0 files | green <= 0, amber <= 0 | checked: compiler, windjammer-ecosystem |
@@ -184,27 +184,27 @@ Head `b81734fd39f4`, run at epoch 1797228948, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| AMBER | `suite_age_days`: Age of the last full-suite result | 9.4 days | green <= 7, amber <= 14 | full suite at 061924cac843 |
-| RED | `suite_commits_behind`: Commits on the head since the full-suite result | 163 commits | green <= 20, amber <= 100 | 061924cac843 .. HEAD |
-| RED | `suite_new_failures`: New failures (not in the known list) in the last full-suite result | 31 tests | green <= 0, amber <= 0 | results/suite.json, 9.4 days old |
+| MISSING | `suite_age_days`: Age of the last full-suite result | n/a | green <= 7, amber <= 14 | missing: results/suite.json (written by the PC verification flow) |
+| MISSING | `suite_commits_behind`: Commits on the head since the full-suite result | n/a | green <= 20, amber <= 100 | missing: results/suite.json (written by the PC verification flow) |
+| MISSING | `suite_new_failures`: New failures (not in the known list) in the last full-suite result | n/a | green <= 0, amber <= 0 | missing: results/suite.json (written by the PC verification flow) |
 
 ### 10. Interpreter beta
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `ib_conformance_failing`: Interpreter conformance and spec programs not passing | n/a | green <= 0, amber <= 5 | tests/conformance/backend_results.tsv last committed 20.18 days ago (limit 14) |
-| RED | `ib_correctness_bugs`: Open interpreter-correctness bugs in the task tracker | 4 bugs | green <= 0, amber <= 3 | live: tracker `list --label interp-correctness` (open items: t-d54053 t-1937ed t-ee9138 t-21adba) |
-| GREEN | `ib_bug_issues_open`: Open GitHub issues labeled `bug` on the compiler repository | 0 issues | green <= 0, amber <= 3 | live: gh `issue list --label bug --state open` on jeffreyfriedman/windjammer (none) |
+| STALE | `ib_conformance_failing`: Interpreter conformance and spec programs not passing | n/a | green <= 0, amber <= 5 | tests/conformance/backend_results.tsv last committed 20.48 days ago (limit 14) |
+| MISSING | `ib_correctness_bugs`: Open interpreter-correctness bugs in the task tracker | n/a | green <= 0, amber <= 3 | WJ_TASKS is not set (the task-tracker checkout to read) |
+| MISSING | `ib_bug_issues_open`: Open GitHub issues labeled `bug` on the compiler repository | n/a | green <= 0, amber <= 3 | WJ_BUG_REPO is not set (owner/name of the compiler repository) |
 | RED | `ib_parity_divergences`: Interpreted vs compiled divergences on the drift corpus (ledger entries) | 86 cases | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
 | MISSING | `ib_test_linux`: `wj test --interpret` failures on the full suite, Linux | n/a | green <= 0, amber <= 3 | missing: results/interp-test-linux.json (written by the PC verification flow) |
 | MISSING | `ib_test_macos`: `wj test --interpret` failures on the full suite, macOS | n/a | green <= 0, amber <= 3 | missing: results/interp-test-macos.json (written by the PC verification flow) |
 | MISSING | `ib_test_windows`: `wj test --interpret` failures on the full suite, Windows | n/a | green <= 0, amber <= 3 | missing: results/interp-test-windows.json (written by the PC verification flow) |
-| STALE | `ib_node_rows_lost`: Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU | n/a | green <= 0, amber <= 2 | bench/interp/compare-node.json last committed 18.18 days ago (limit 14) |
-| STALE | `ib_cost_vs_rust`: Pilot-7 cost per task, Windjammer over Rust | n/a | green <= 1, amber <= 1.5 | results/pilot7.json is 9.4 days old (limit 8) |
-| STALE | `ib_pass_rate`: Pilot-7 Windjammer pass rate | n/a | green >= 0.9, amber >= 0.7 | results/pilot7.json is 9.4 days old (limit 8) |
-| STALE | `ib_fix_coverage`: Error codes seen with a machine fix | n/a | green >= 0.8, amber >= 0.4 | docs/generated/measured.json last committed 30.7 days ago (limit 14) |
-| STALE | `ib_friction_open`: Open agent-friction events | n/a | green <= 0, amber <= 5 | docs/generated/measured.json last committed 30.7 days ago (limit 14) |
-| STALE | `ib_f32_vs_python3`: f32 kernel x size pairs where the interpreter's steady time is slower than python3 | n/a | green <= 0, amber <= 1 | bench/interp/scaling-node.json last committed 18.18 days ago (limit 14) |
+| STALE | `ib_node_rows_lost`: Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU | n/a | green <= 0, amber <= 2 | bench/interp/compare-node.json last committed 18.48 days ago (limit 14) |
+| MISSING | `ib_cost_vs_rust`: Pilot-7 cost per task, Windjammer over Rust | n/a | green <= 1, amber <= 1.5 | missing: results/pilot7.json (written by the PC verification flow) |
+| MISSING | `ib_pass_rate`: Pilot-7 Windjammer pass rate | n/a | green >= 0.9, amber >= 0.7 | missing: results/pilot7.json (written by the PC verification flow) |
+| STALE | `ib_fix_coverage`: Error codes seen with a machine fix | n/a | green >= 0.8, amber >= 0.4 | docs/generated/measured.json last committed 31 days ago (limit 14) |
+| STALE | `ib_friction_open`: Open agent-friction events | n/a | green <= 0, amber <= 5 | docs/generated/measured.json last committed 31 days ago (limit 14) |
+| STALE | `ib_f32_vs_python3`: f32 kernel x size pairs where the interpreter's steady time is slower than python3 | n/a | green <= 0, amber <= 1 | bench/interp/scaling-node.json last committed 18.48 days ago (limit 14) |
 | MISSING | `ib_runtime_vs_rust`: Interpreted run time over compiled Rust on the benchmark suite | n/a | target not set by owner | missing: results/interp-vs-rust.json (written by the PC verification flow) |
 | AMBER | `ib_switches_off`: Qualified switches (--for-mut-lower, --jit-inline-step) not on by default | 1 switches | green <= 0, amber <= 1 | src/interpreter/runner.rs clap defaults (off: --jit-inline-step) |
 | MISSING | `ib_switch_parity`: Switch qualification: ecosystem, game and tool kernels where the walker and the switched-on engine disagree | n/a | green <= 0, amber <= 2 | missing: results/interp-switch-qual.json (written by the PC verification flow) |

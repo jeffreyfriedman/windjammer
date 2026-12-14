@@ -44,6 +44,10 @@ use wj_proc::quote
 const PAGE: string = "docs/RELEASE_SCORECARD.md"
 const JSON_OUT: string = "docs/generated/release_scorecard.json"
 const FIXTURES: string = "tests/fixtures/release_scorecard"
+// exact RED fixture values of the bench rows (the red scaling-node.json is a real run, compare-node.json has every kernel lost)
+const F32_RED: f64 = 4.0
+const NODE_RED: f64 = 23.0
+const NODE_RED_PAIRS: f64 = 22.0
 // Committed measurement files (bench data, conformance results) older than this many days by their last commit show STALE.
 const COMMITTED_MAX_AGE: f64 = 14.0
 // Section number of the interpreter beta rows.
@@ -648,7 +652,7 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 
     let scal = json_file(c, "bench/interp/scaling-node.json")
     match (json_file(c, "bench/interp/compare-node.json"), scal) {
-        (Some(d), Some(sd)) => r = set(r, "interp_kernels_slower_than_node", node_pairs_above(d, sd), "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json"),
+        (Some(d), Some(sd)) => r = tallied(r, "interp_kernels_slower_than_node", node_pairs_above(d, sd), 0.0, "kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json"),
         (Some(_), None) => r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/scaling-node.json absent"),
         (None, _) => r = unavailable(r, "interp_kernels_slower_than_node", "missing", "bench/interp/compare-node.json absent (the timed node pass has not been recorded)"),
     }
@@ -666,7 +670,7 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 
     match scal {
         Some(sd) => {
-            r = set(r, "interp_f32_vs_python3", f32_python_rows(sd), "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json")
+            r = tallied(r, "interp_f32_vs_python3", f32_python_rows(sd), 0.0, "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, bench/interp/scaling-node.json")
         }
         None => r = unavailable(r, "interp_f32_vs_python3", "missing", "bench/interp/scaling-node.json absent"),
     }
@@ -698,56 +702,105 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     r
 }
 
+// A time at runtime/field of a bench size record, or -1 when the entry is absent, not a number or not positive (a run
+// that measured nothing). MISSING is never green: every caller turns a -1 into a gap, never into a pair "not lost".
+fn bench_time(zz: Json, runtime: string, field: string) -> f64 {
+    let x = match get(get(zz, runtime).unwrap_or(object()), field) {
+        Some(j) => num(j).unwrap_or(0.0),
+        None => 0.0,
+    }
+    if x > 0.0 { x } else { -1.0 }
+}
+
+// Pairs judged by two times: `lost` counts the slow ones; `gaps` names every pair with a time absent.
+struct PairTally {
+    lost: f64,
+    gaps: Vec<string>,
+}
+
+fn gap_note(t: PairTally) -> string {
+    let mut shown = ""
+    let mut n = 0
+    for g in t.gaps {
+        if n < 4 {
+            shown = if shown == "" { g } else { shown + ", " + g }
+        }
+        n = n + 1
+    }
+    let more = if n > 4 { " and ${n - 4} more" } else { "" }
+    "${n} expected pair(s) absent or unmeasured: ${shown}${more}"
+}
+
+// The f32 kernels the definition names; an absent kernel, size or runtime makes the row MISSING.
+const F32_KERNELS: Vec<string> = ["nbodyf32", "ecsf32"]
+// Every kernel the Node bench records: compare-node.json carries NODE_COMPARE_KERNELS at 1x (start-up is its own row),
+// scaling-node.json carries NODE_SCALING_KERNELS at 1x/10x/100x. A kernel added to the bench is added here, so a
+// dropped kernel can never make the bar easier.
+const NODE_COMPARE_KERNELS: Vec<string> = ["agent_loop", "closures", "fib30", "hashmap", "loop5m", "nbody", "sieve", "strings", "structs", "vecpass"]
+const NODE_SCALING_KERNELS: Vec<string> = ["closures", "fib30", "hashmap", "loop5m", "nbody", "sieve", "strings", "structs", "vecpass", "nbodyf32", "ecsf32"]
+
 // f32 kernel x size pairs (nbodyf32/ecsf32 x 1x/10x/100x) whose resolved steady time is above python3's.
-fn f32_python_rows(sd: Json) -> f64 {
-    let mut slow = 0.0
-    for name in ["nbodyf32", "ecsf32"] {
-        let kv = get(get(sd, "kernels").unwrap_or(object()), name).unwrap_or(object())
+fn f32_python_rows(sd: Json) -> PairTally {
+    let mut t = PairTally { lost: 0.0, gaps: Vec::new() }
+    let ks = get(sd, "kernels").unwrap_or(object())
+    for name in F32_KERNELS {
+        let kv = get(ks, name).unwrap_or(object())
         for z in ["1x", "10x", "100x"] {
             let zz = get(kv, z).unwrap_or(object())
-            let res = num(get(get(zz, "resolved").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
-            let py = num(get(get(zz, "python3").unwrap_or(object()), "steady_s").unwrap_or(from_int(0))).unwrap_or(0.0)
-            if py > 0.0 && res > py {
-                slow = slow + 1.0
+            let res = bench_time(zz, "resolved", "steady_s")
+            let py = bench_time(zz, "python3", "steady_s")
+            if res < 0.0 || py < 0.0 {
+                t.gaps.push("${name} ${z}")
+            } else if res > py {
+                t.lost = t.lost + 1.0
             }
         }
     }
-    slow
+    t
+}
+
+// The row's value (pairs lost plus `extra`), or MISSING naming every expected pair that is absent: MISSING is never green.
+fn tallied(ms: Vec<Metric>, id: string, t: PairTally, extra: f64, note: string) -> Vec<Metric> {
+    if t.gaps.len() > 0 {
+        return unavailable(ms, id, "missing", gap_note(t))
+    }
+    set(ms, id, t.lost + extra, note)
 }
 
 // Pair dedup rule: 1x of every compare kernel (startup excluded) comes from compare-node.json;
 // every scaling pair (10x, 100x, and 1x of kernels absent from compare) comes from scaling-node.json.
-// Counts the pairs whose resolved total CPU is above 0.9x Node's.
-fn node_pairs_above(d: Json, sd: Json) -> f64 {
-    let mut above = 0.0
-    let mut in_compare: Vec<string> = Vec::new()
-    for k in members(get(d, "kernels").unwrap_or(object())) {
-        if k.key == "startup" {
-            continue
-        }
-        let cpu = get(k.value, "cpu_s").unwrap_or(object())
+// Counts the pairs whose resolved total CPU is above 0.9x Node's; an expected pair with either time absent is a gap.
+fn node_pairs_above(d: Json, sd: Json) -> PairTally {
+    let mut t = PairTally { lost: 0.0, gaps: Vec::new() }
+    let ck = get(d, "kernels").unwrap_or(object())
+    for name in NODE_COMPARE_KERNELS {
+        let cpu = get(get(ck, name).unwrap_or(object()), "cpu_s").unwrap_or(object())
         let res = num(get(cpu, "resolved").unwrap_or(from_int(0))).unwrap_or(0.0)
         let nd = num(get(cpu, "node").unwrap_or(from_int(0))).unwrap_or(0.0)
-        in_compare.push(k.key)
-        if nd > 0.0 && res > 0.9 * nd {
-            above = above + 1.0
+        if res <= 0.0 || nd <= 0.0 {
+            t.gaps.push("${name} 1x (compare-node)")
+        } else if res > 0.9 * nd {
+            t.lost = t.lost + 1.0
         }
     }
-    for k in members(get(sd, "kernels").unwrap_or(object())) {
+    let sk = get(sd, "kernels").unwrap_or(object())
+    for name in NODE_SCALING_KERNELS {
+        let kv = get(sk, name).unwrap_or(object())
         for z in ["1x", "10x", "100x"] {
-            if z == "1x" && in_compare.contains(k.key) {
+            if z == "1x" && NODE_COMPARE_KERNELS.contains(name) {
                 continue
             }
-            let tot = get(get(get(k.value, z).unwrap_or(object()), "resolved").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
-            let ntot = get(get(get(k.value, z).unwrap_or(object()), "node").unwrap_or(object()), "total_cpu_s").unwrap_or(from_int(0))
-            let res = num(tot).unwrap_or(0.0)
-            let nd = num(ntot).unwrap_or(0.0)
-            if nd > 0.0 && res > 0.9 * nd {
-                above = above + 1.0
+            let zz = get(kv, z).unwrap_or(object())
+            let res = bench_time(zz, "resolved", "total_cpu_s")
+            let nd = bench_time(zz, "node", "total_cpu_s")
+            if res < 0.0 || nd < 0.0 {
+                t.gaps.push("${name} ${z}")
+            } else if res > 0.9 * nd {
+                t.lost = t.lost + 1.0
             }
         }
     }
-    above
+    t
 }
 
 // Resolved over node CPU on the startup kernel of compare-node.json; -1 when absent.
@@ -1007,7 +1060,7 @@ fn beta_switches(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 }
 
 // Inline-resume stages C0-C3 not merged, each judged by the artifact its stage adds (the definition lists them). Every
-// marker is looked for only at its root-relative path, never under tests/, so the scorecard's own fixtures (which carry
+// marker is looked for only at its root-relative path, never under tests/fixtures/, so the scorecard's own fixtures (which carry
 // the markers under tests/fixtures/release_scorecard/) cannot satisfy a live stage; the selftest checks exactly that.
 fn beta_resume(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut open = 0
@@ -1049,7 +1102,7 @@ fn beta_node(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
             }
             let lost_start = if startup > 0.9 { 1.0 } else { 0.0 }
             let pairs = node_pairs_above(d, sd)
-            set(ms, id, pairs + lost_start, "${fmt(pairs)} kernel x size pairs above 0.9x, start-up ${fmt(startup)}x; compare-node.json + scaling-node.json")
+            tallied(ms, id, pairs, lost_start, "${fmt(pairs.lost)} kernel x size pairs above 0.9x, start-up ${fmt(startup)}x; compare-node.json + scaling-node.json")
         }
         _ => unavailable(ms, id, "missing", "bench/interp/compare-node.json or scaling-node.json absent"),
     }
@@ -1062,7 +1115,7 @@ fn beta_os_suite(ms: Vec<Metric>, c: Ctx, id: string, name: string) -> Vec<Metri
         return unavailable(ms, id, f.state, f.note)
     }
     match (rv(f, "total"), rv(f, "failing")) {
-        (Some(t), Some(x)) => set(ms, id, x, "${fmt(t - x)} of ${fmt(t)} pass at ${f.commit}; ${f.note}"),
+        (Some(t), Some(x)) => if t > 0.0 { set(ms, id, x, "${fmt(t - x)} of ${fmt(t)} pass at ${f.commit}; ${f.note}") } else { unavailable(ms, id, "missing", "total ${fmt(t)}: the suite ran no tests (results/${name})") },
         _ => unavailable(ms, id, "missing", "results keys total, failing absent in results/${name}"),
     }
 }
@@ -1116,7 +1169,7 @@ fn beta_f32(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     match json_file(c, path) {
         Some(sd) => match committed_stale(ms, c, id, path) {
             Some(r) => r,
-            None => set(ms, id, f32_python_rows(sd), "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, ${path}, ${fmt(file_age_days(c, path))} days old"),
+            None => tallied(ms, id, f32_python_rows(sd), 0.0, "nbodyf32/ecsf32 x 1x/10x/100x, resolved steady vs python3 steady, ${path}, ${fmt(file_age_days(c, path))} days old"),
         },
         None => unavailable(ms, id, "missing", "${path} absent"),
     }
@@ -1362,6 +1415,45 @@ fn stage(scratch: string, name: string, bad: bool, now: int) -> string {
     dir
 }
 
+// A copy of a scaling-node.json record without the named kernels and without the named sizes (every kernel): the shape of
+// a bench run that dropped a runtime or a size. Used to plant a missing measurement.
+fn without_pairs(sd: Json, kernels: Vec<string>, sizes: Vec<string>, runtime: string) -> Json {
+    let mut ks = object()
+    for k in members(get(sd, "kernels").unwrap_or(object())) {
+        if kernels.contains(k.key) {
+            continue
+        }
+        let mut kv = object()
+        for z in members(k.value) {
+            if sizes.contains(z.key) {
+                continue
+            }
+            let mut rec = object()
+            for r in members(z.value) {
+                if r.key != runtime {
+                    rec = with(rec, r.key, r.value)
+                }
+            }
+            kv = with(kv, z.key, rec)
+        }
+        ks = with(ks, k.key, kv)
+    }
+    with(sd, "kernels", ks)
+}
+
+// Plants a missing-pair mutant on a copy of the green fixture and returns its metrics.
+fn plant_scaling(green_dir: string, one_dir: string, t: int, kernels: Vec<string>, sizes: Vec<string>, runtime: string) -> Vec<Metric> {
+    let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
+    let path = one_dir + "/bench/interp/scaling-node.json"
+    match parse(fs.read_to_string(path).unwrap_or("")) {
+        Ok(d) => {
+            let _ = fs.write(path, dumps(without_pairs(d, kernels, sizes, runtime), 1, false))
+        },
+        Err(_) => {},
+    }
+    collect(fixture_ctx(one_dir, t, ""))
+}
+
 fn selftest(base_now: int, scratch: string) -> bool {
     let mut fails: Vec<string> = Vec::new()
     let red_dir = stage(scratch, "red", true, base_now)
@@ -1403,10 +1495,50 @@ fn selftest(base_now: int, scratch: string) -> bool {
     fails = expect(status(rr[find(rr, "ib_runtime_vs_rust") as usize]) == "RED", "ib_runtime_vs_rust over a set target is not RED", fails)
     fails = expect(status(gr[find(gr, "ib_runtime_vs_rust") as usize]) == "GREEN", "ib_runtime_vs_rust under a set target is not GREEN", fails)
     // exact RED values: every key of a multi-key results file has its own value, so reading the wrong key is caught
-    for (id, want) in [("ib_dogfood_ecosystem", 4.0), ("ib_dogfood_game", 10.0), ("ib_dogfood_tool", 20.0), ("ib_switch_parity", 7.0), ("ib_switch_timing", 3.0), ("ib_bug_issues_open", 4.0), ("ib_correctness_bugs", 4.0)] {
+    for (id, want) in [("ib_dogfood_ecosystem", 4.0), ("ib_dogfood_game", 10.0), ("ib_dogfood_tool", 20.0), ("ib_switch_parity", 7.0), ("ib_switch_timing", 3.0), ("ib_bug_issues_open", 4.0), ("ib_correctness_bugs", 4.0), ("ib_test_linux", 10.0), ("ib_test_macos", 11.0), ("ib_test_windows", 12.0), ("ib_f32_vs_python3", F32_RED), ("interp_f32_vs_python3", F32_RED), ("ib_node_rows_lost", NODE_RED), ("interp_kernels_slower_than_node", NODE_RED_PAIRS)] {
         let x = red[find(red, id) as usize]
         fails = expect(x.state == "ok" && x.value == want, "${id}: RED fixture gave ${fmt(x.value)}, want ${fmt(want)} (${x.note})", fails)
     }
+    // MISSING is never green: a bench run that drops a kernel, a size or a runtime, and a suite that ran nothing, must not
+    // read as a win. Each mutant is planted on a copy of the GREEN fixture (which reads GREEN 0 on all of these rows).
+    let plant_dir = green_dir + "-planted"
+    let ids = ["ib_f32_vs_python3", "interp_f32_vs_python3", "ib_node_rows_lost", "interp_kernels_slower_than_node"]
+    for id in ids {
+        fails = expect(status(green[find(green, id) as usize]) == "GREEN", "${id}: GREEN fixture is the baseline of the planted mutants and gave ${status(green[find(green, id) as usize])}", fails)
+    }
+    let no_f32 = plant_scaling(green_dir, plant_dir, t, ["nbodyf32", "ecsf32"], Vec::new(), "")
+    for id in ["ib_f32_vs_python3", "interp_f32_vs_python3"] {
+        let x = no_f32[find(no_f32, id) as usize]
+        fails = expect(status(x) == "MISSING" && strings.contains(x.note, "nbodyf32 1x") && strings.contains(x.note, "6 expected pair(s)"), "${id}: f32 kernels deleted gave ${status(x)} ${fmt(x.value)} (${x.note})", fails)
+    }
+    let no_100 = plant_scaling(green_dir, plant_dir, t, Vec::new(), ["100x"], "")
+    for id in ["ib_f32_vs_python3", "interp_f32_vs_python3", "ib_node_rows_lost", "interp_kernels_slower_than_node"] {
+        let x = no_100[find(no_100, id) as usize]
+        fails = expect(status(x) == "MISSING" && strings.contains(x.note, "100x"), "${id}: every 100x entry deleted gave ${status(x)} ${fmt(x.value)} (${x.note})", fails)
+    }
+    let no_kernel = plant_scaling(green_dir, plant_dir, t, ["sieve"], Vec::new(), "")
+    for id in ["ib_node_rows_lost", "interp_kernels_slower_than_node"] {
+        let x = no_kernel[find(no_kernel, id) as usize]
+        fails = expect(status(x) == "MISSING" && strings.contains(x.note, "sieve 10x"), "${id}: the sieve kernel deleted gave ${status(x)} ${fmt(x.value)} (${x.note})", fails)
+    }
+    let no_runtime = plant_scaling(green_dir, plant_dir, t, Vec::new(), Vec::new(), "node")
+    for id in ["ib_node_rows_lost", "interp_kernels_slower_than_node"] {
+        let x = no_runtime[find(no_runtime, id) as usize]
+        fails = expect(status(x) == "MISSING", "${id}: the node runtime deleted from every scaling pair gave ${status(x)} ${fmt(x.value)} (${x.note})", fails)
+    }
+    let no_py = plant_scaling(green_dir, plant_dir, t, Vec::new(), Vec::new(), "python3")
+    for id in ["ib_f32_vs_python3", "interp_f32_vs_python3"] {
+        let x = no_py[find(no_py, id) as usize]
+        fails = expect(status(x) == "MISSING", "${id}: the python3 runtime deleted from every pair gave ${status(x)} ${fmt(x.value)} (${x.note})", fails)
+    }
+    for os in ["linux", "macos", "windows"] {
+        let _ = sh("rm -rf " + quote(plant_dir) + " && cp -R " + quote(green_dir) + " " + quote(plant_dir))
+        let _ = sh_in(plant_dir, "sed 's/\"total\": [0-9]*/\"total\": 0/' results/interp-test-" + os + ".json > s.tmp && mv s.tmp results/interp-test-" + os + ".json")
+        let zero = collect(fixture_ctx(plant_dir, t, ""))
+        let x = zero[find(zero, "ib_test_" + os) as usize]
+        fails = expect(status(x) == "MISSING" && strings.contains(x.note, "ran no tests"), "ib_test_${os} with total 0 and failing 0 gave ${status(x)} ${fmt(x.value)} (${x.note})", fails)
+    }
+    let _ = sh("rm -rf " + quote(plant_dir))
     // MISSING: no results at all; STALE: the green fixture far in the future (files older than the limit)
     let missing = collect(fixture_ctx(green_dir, t, ""))
     let none_dir = green_dir + "-none"
@@ -1468,7 +1600,7 @@ fn selftest(base_now: int, scratch: string) -> bool {
     }
     // the start-up row counts on its own: a Node start-up loss alone is one lost row
     let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
-    let _ = fs.write(one_dir + "/bench/interp/compare-node.json", "{\"kernels\": {\"a\": {\"cpu_s\": {\"resolved\": 0.5, \"node\": 1.0}}, \"startup\": {\"cpu_s\": {\"resolved\": 2.0, \"node\": 1.0}}}}")
+    let _ = sh_in(one_dir, "sed 's/\"startup\": {\"cpu_s\": {\"resolved\": 0.5/\"startup\": {\"cpu_s\": {\"resolved\": 2.0/' bench/interp/compare-node.json > compare-node.tmp && mv compare-node.tmp bench/interp/compare-node.json")
     let st = collect(fixture_ctx(one_dir, t, ""))
     let sx = st[find(st, "ib_node_rows_lost") as usize]
     fails = expect(sx.state == "ok" && sx.value == 1.0, "ib_node_rows_lost with only a start-up loss gave ${fmt(sx.value)} (${sx.note})", fails)

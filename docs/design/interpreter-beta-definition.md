@@ -98,7 +98,7 @@ merged when the artifact it adds is at the head:
 | C2 | the parity program `step_inline_place_poison.wj` in `tests/engine_parity/` |
 | C3 | the debug mutant hook `mutant("inlplacenone")` under `src/interpreter/resolved/jit` |
 
-Each artifact is looked for only at its own path, never under `tests/`, so the scorecard's fixtures cannot mark a stage
+Each artifact is looked for only at its own path, never under `tests/fixtures/`, so the scorecard's fixtures cannot mark a stage
 merged. `--selftest` checks this: a repository holding only the fixtures shows all four stages open. When a stage lands
 under a different artifact, update this table and the scorecard together. `--selftest` removes each artifact from the
 green fixture in turn and checks that exactly that stage opens.
@@ -113,6 +113,6 @@ page is caught.
 * AMBER: within reach.
 * RED: not yet.
 * STALE: the measurement is older than its limit, so it is not a value. Re-measure it.
-* MISSING: nobody has measured it yet. The page says which file or variable would supply it.
+* MISSING: nobody has measured it yet. The page says which file or variable would supply it. A bench row is also MISSING when any expected kernel x size pair (the 6 f32 pairs; every Node kernel at 1x, 10x and 100x) lacks a positive time on either side, and the page names the pair. An OS test row is MISSING when its suite reports `total` 0: a run that ran nothing is not green.
 
 STALE and MISSING are never green. The interpreter is at beta only when every row is GREEN in one run.
