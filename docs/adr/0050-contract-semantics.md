@@ -56,15 +56,20 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    - **assumed only where every way in is covered:** a proof assumes an invariant at an entry (external, or the internal
      entry used by calls on `self`) only if every way into that entry is enumerable in this build and each is checked at
      run time or carries a proven obligation, or the `pub` boundary check covers them all. In a build that can load code
-     after it was built, nothing is enumerable, so nothing is assumed; below `"proven"` nothing is assumed either.
+     after it was built, nothing is enumerable, and by a separate, deliberate choice nothing is assumed at a checked
+     entry either; below `"proven"` nothing is assumed either.
+
+   The first clause is what the checks of the second produce, so no rule may cite it to drop a check the second
+   requires: every `clone`, wherever it is called, is a constructor and is checked, and an `old(e)` snapshot is a spec
+   value, not a write, so it is not.
 
    At the `"requires"` level the only invariant check compiled into a release build is the `pub` boundary check.
 
 ## Consequences
 
-- Release binaries stop checking `@ensures`, loop contracts and the type-invariant write-path checks of rule 8 by
-  default (only the `pub` boundary check of type invariants stays), a behavior change listed in the design's removal
-  table; `contracts = "all"` restores them.
+- Release binaries stop checking `@ensures`, function-level `@decreases`, loop invariants and loop `@decreases`, and
+  the type-invariant write-path checks of rule 8 by default (only the `pub` boundary check of type invariants stays),
+  a behavior change listed in the design's removal table; `contracts = "all"` restores them.
 - The `edit` parameter marker is not a prerequisite: rule 2 and the design's framing rule read ownership facts today
   and the marker once it lands.
 - The runtime's public `contracts::old` and the duplicate helper set are deleted; the decorators are the one spelling.
