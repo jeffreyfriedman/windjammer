@@ -1,7 +1,8 @@
 //! `@requires` / `@ensures` (design by contract), checked by the interpreter exactly as compiled code does.
 //!
 //! `@requires` runs after the arguments are bound. `@ensures` reads the parameters as they were at entry
-//! (a snapshot taken before the body) and `result`, the value of the body. The check sits where the body's
+//! (a snapshot taken before the body) and `result`, the value of the body. `self` is never snapshotted: in
+//! `@ensures` it is the exit state, in both engines. The check sits where the body's
 //! outcome is known (after `return` and `?` are resolved), so every exit path is checked once.
 
 use super::engine::{FuncDef, Interpreter};

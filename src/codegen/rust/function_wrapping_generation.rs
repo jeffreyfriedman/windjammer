@@ -394,7 +394,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Some((_, expr)) = ens_decorator.arguments.first() {
                     let condition = self.generate_contract_condition(expr);
                     // Parameters read by the condition (whole identifiers, not substrings or fields)
-                    for param in &func.parameters {
+                    for param in func.parameters.iter().filter(|p| p.name != "self") {
                         if replace_ident(&condition, &param.name, "").is_some() {
                             params_in_ensures.insert(param.name.clone());
                         }
@@ -403,7 +403,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
 
             // Preserve @ensures access for parameters moved in the function body.
-            for param in &func.parameters {
+            for param in func.parameters.iter().filter(|p| p.name != "self") {
                 if params_in_ensures.contains(&param.name) {
                     let ownership_val = self
                         .get_param_ownership(&param.name, analyzed)
@@ -522,8 +522,8 @@ impl<'ast> CodeGenerator<'ast> {
                     if let Some(c) = replace_ident(&condition, "result", "__result") {
                         condition = c;
                     }
-                    // Parameters read the entry snapshot (`@ensures` keeps this meaning).
-                    for param in &func.parameters {
+                    // Parameters read the entry snapshot; `self` is never snapshotted (it is the exit state, as in the interpreter).
+                    for param in func.parameters.iter().filter(|p| p.name != "self") {
                         if let Some(c) = replace_ident(
                             &condition,
                             &param.name,
