@@ -1,0 +1,27 @@
+use windjammer_runtime::http;
+use windjammer_runtime::http::HttpError;
+#[inline]
+fn describe(e: http::HttpError) -> String {
+    match e {
+        http::HttpError::Status(code) => format!("status {}", code),
+        _ => String::from("other"),
+    }
+}
+
+fn main() {
+    let t = http::HttpError::Timeout;
+    windjammer_runtime::io::println(&format!("[http_timeout] {} retry={}", t, t.is_retryable()));
+    let c = http::HttpError::Connect(String::from("refused"));
+    windjammer_runtime::io::println(&format!("[http_connect] {} retry={}", c, c.is_retryable()));
+    let code: u16 = 404_u16;
+    let s = http::HttpError::Status(code);
+    windjammer_runtime::io::println(&format!("[http_status] {} retry={}", s, s.is_retryable()));
+    let busy: u16 = 503_u16;
+    let b = http::HttpError::Status(busy);
+    windjammer_runtime::io::println(&format!("[http_busy] {} retry={}", b, b.is_retryable()));
+    let x = http::HttpError::Canceled;
+    windjammer_runtime::io::println(&format!("[http_canceled] {} retry={}", x, x.is_retryable()));
+    windjammer_runtime::io::println(&format!("[http_match] {}", describe(http::HttpError::Status(code + 99_u16))));
+    windjammer_runtime::io::println("[http_all] PASSED");
+}
+

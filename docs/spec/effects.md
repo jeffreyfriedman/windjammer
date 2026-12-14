@@ -631,7 +631,7 @@ fn main() {
 ```windjammer
 use std::process
 fn listing() -> string {
-    "ls says ${process::run_with_args("ls", []).unwrap_or("")}"
+    "ls says ${process::run_with_args("ls", []).is_ok()}"
 }
 fn main() {
     println(listing())

@@ -1,0 +1,9 @@
+use windjammer_runtime::mime;
+fn main() {
+    windjammer_runtime::io::println(&format!("[mime_txt] {}", mime::from_extension("txt")));
+    windjammer_runtime::io::println(&format!("[mime_png] {}", mime::from_path("photos/cat.png")));
+    windjammer_runtime::io::println(&format!("[mime_checks] text={} image={}", mime::is_text("text/plain; charset=utf-8"), mime::is_image("image/png")));
+    windjammer_runtime::io::println(&format!("[mime_fallback] {}", mime::from_extension("xyz")));
+    windjammer_runtime::io::println("[mime_all] PASSED");
+}
+

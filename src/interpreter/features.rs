@@ -137,7 +137,7 @@ pub const FEATURES: &[Feature] = &[
     ok("std.data", "Std modules", "`csv`, `url`, `mime`, `crypto` (sha/base64/bcrypt), `yaml`, `compress`, `jwt`, `uuid`, seeded `random`",
        "use std::crypto\nfn main() {\n    println(crypto::base64_encode(\"hi\"))\n}\n", "aGk="),
     ok("std.http", "Std modules", "`std::http` client and servers (`serve`, `serve_fn`, `Server::serve`) behind a capability port: refused by default, `--mock-http FILE` replays responses/requests, `--allow-network` uses real sockets",
-       "use std::http\nfn main() {\n    match http::get(\"http://example.invalid/\") { Ok(_) => println(\"x\"), Err(e) => println(\"${e.starts_with(\"network access is disabled\")}\") }\n}\n", "true"),
+       "use std::http\nfn main() {\n    match http::get(\"http://example.invalid/\") { Ok(_) => println(\"x\"), Err(e) => { let t = \"${e}\"\n        println(\"${t.starts_with(\"network access is disabled\")}\") } }\n}\n", "true"),
     ok("std.config_db", "Std modules", "`std::config` (toml/yaml, same code as the runtime), `std::db` on SQLite, `std::subprocess` pipes, `std::cli` (clap)",
        "use std::config\nfn main() {\n    println(config::to_json(\"a = 1\", \"toml\").unwrap_or(\"\"))\n}\n", "{\"a\":1}"),
     ok("memory.moves", "Memory", "moves decide where destructors run: into collections, aggregates, `let`, partial moves, callee parameters",

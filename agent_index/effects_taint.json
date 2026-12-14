@@ -215,6 +215,14 @@
     },
     {
       "source_kind": "FileContents",
+      "var": "fs::current_dir"
+    },
+    {
+      "source_kind": "FileContents",
+      "var": "std::fs::current_dir"
+    },
+    {
+      "source_kind": "FileContents",
       "var": "fs::exists"
     },
     {
