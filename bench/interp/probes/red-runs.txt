@@ -252,4 +252,10 @@ rc=1 (expected 1)
 Quiet re-record (2026-12-10): the merge refuses an A/A output that carries a `# FAIL` line (the gate run now prints its own failures to stdout as `# FAIL <cell>: <reason>` lines), and it reads the time files it is given.
 - Disabled the refusal (`if false && aa_failed`): merge-aa-failed and merge-aa-failed-cell go BAD (rc=0, wanted rc=1).
 - Made the merge ignore `--time` (`let from_time = false`): merge-reads-time-unchanged and merge-reads-time-changed go BAD (the cell takes the Ir recordings' value instead of the time files' median).
-- Restored; 31 of 31 fixtures pass.
+- Restored; 26 of 26 fixtures passed at that point (the earlier text said 31, which was wrong).
+
+Review round on PR #52 (2026-12-14): the merge takes five or more A/A runs and drops the largest, the header lists only the raises against the base it replaces (each with its per-run A/A distances), and a real gate run is checked for its `# FAIL` line. Two more A/A runs (aa4, aa5) were recorded on a quiet PC (04:47Z-05:07Z).
+- Removed `println("# FAIL ${f}")` from the gate's `main`: gate-fail-line-emitted goes BAD (rc=1 but no `# FAIL nbody 0 1x: no time spread ...` on stdout); 28 ok, 1 BAD.
+- Made `aa_spread` return the largest run instead of the second largest: merge-reads-time-unchanged, merge-reads-time-changed and merge-one-run-cannot-set-spread go BAD (the merge refuses the raised spreads, rc=1).
+- Set `AA_MIN` to 3: merge-aa-too-few goes BAD (rc=0, wanted rc=1).
+- Restored; 29 of 29 fixtures pass.
