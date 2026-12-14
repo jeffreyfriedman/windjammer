@@ -1,3 +1,7 @@
+---
+status: current
+last_verified: 1ac25d85eec8
+---
 # Platform boundary
 
 Shared code compiles the same way on every OS. OS differences live behind one small platform interface per crate.
@@ -37,14 +41,14 @@ Shared code compiles the same way on every OS. OS differences live behind one sm
 
 ## Gate
 
-`scripts/ci/platform-cfg-gate.wj` (interpreted Windjammer). It scans `git ls-files src crates` (tests, benches, examples excluded; text after the first column-0 `#[cfg(test)]` excluded), skips platform modules (`platform.rs`, `platform/`, the unix-only `caps_core/fdio.rs`), counts classes (b) and (c), and compares with `scripts/ci/platform-cfg-baseline.txt`. It exits 1 when either count is above the baseline and `--update` lowers the baseline when counts fall. Raising the baseline is never the fix.
+`tests/platform_cfg_gate_test.rs` (in the `all` test binary) walks every non-test Rust file under `src` and `crates` with `syn` and classifies real AST nodes, so multi-line `any(...)`, same-line attributes, `unsafe` blocks, `use` inside a function and calls that merely start with `pub` are all seen. It counts class (b) (an OS cfg on a statement, expression, field, variant, parameter or arm inside shared code, or on an item nested in a function body) and class (c) (`cfg!` and `#[cfg]` inside macro bodies). OS predicates are `unix`, `windows`, `target_os`, `target_family`, `target_vendor` and `target_env`, alone or inside `any`, `all` and `not`.
 
-Run from the repository root:
+Exclusions are exact: an item carrying `#[cfg(test)]` or `#[test]` is hidden, and so is a file declared by a test-only `mod x;` (with `#[path]`, and the files it declares in turn). Only `tests/`, `benches/`, `examples/` and `target/` are excluded by path. Platform modules are exempt only from an explicit list (`src/platform.rs`, the LSP `platform.rs`, `crates/windjammer-runtime/src/platform/`, `platform_core/` and `caps_core/fdio.rs`), so a new `platform.rs` elsewhere is checked.
 
-    wj run --allow process --allow "fs.read=$PWD/**" --allow "fs.write=$PWD/**" scripts/ci/platform-cfg-gate.wj
+`scripts/ci/platform-cfg-baseline.txt` lists one line per site (`kind|file|enclosing fn|node|predicate`, no line numbers). The test fails on a new site, on a baseline line that is no longer a site (the baseline stays tight), and when the baseline has more lines than the merge base's copy, so a change cannot plant a site and bump the baseline in the same commit, or swap one site for another. The merge base is the fork point from `next/v0.50.0` or `main` (any remote, or `WJ_PLATFORM_CFG_BASE`); when it cannot be computed (a shallow CI clone) the test prints `NOT CHECKED against the merge base` and `WJ_REQUIRE_MERGE_BASE=1` turns that into a failure. A missing baseline file fails the test. Raising the baseline is never the fix; after removing a site run `scripts/update-platform-cfg-baseline.sh`.
 
-Classification is line-based: an OS cfg attribute whose next non-attribute, non-comment line starts with `fn`, `pub`, `mod`, `use`, `extern`, `impl`, `const`, `static`, `struct`, `enum`, `trait`, `type`, `unsafe` or `async` is class (a); anything else is (b).
+The test file also holds the must-fail fixtures: ten planted sources the classifier has to catch, the plant-plus-bump and plant-plus-swap cases against the merge base, and negative controls (whole-item cfgs, test code, non-OS cfgs).
 
 ## Left for follow-up
 
-See the PR description for the list of remaining (b) and (c) cases with file:line.
+Tracker items: t-ed09fa (grant.rs sites), t-14bcfb (gpu-worker home, `Conn::Up`, the (c) constants), t-f8833e (Windows `symbol()`), t-05b9e5 (cache-dir logic shared by the LSP and gpu-worker), t-d1ceb7 (the gate is Rust because wj has no Rust parser yet). The remaining sites are exactly the lines of the baseline file.
