@@ -43,6 +43,8 @@ All files are written by the PC verification flow. Key names are the contract.
 | `interp-test-linux.json`, `interp-test-macos.json`, `interp-test-windows.json` | `total`, `failing`; `commit` = the head tested | `wj test --interpret` on the full repository suite, one file per OS (Linux and macOS lanes, the Windows PC) |
 | `interp-heuristics.json` | `sites` | the heuristic-surface scan (`tests/heuristic_surface_test.rs` patterns) run over `src/interpreter` |
 | `interp-dogfood.json` | `ecosystem_failing`, `game_failing`, `tool_failing` | the ecosystem, flagship game and dogfood tool (editor) test suites, each run with `wj test --interpret` |
+| `interp-switch-qual.json` | `parity_ecosystem`, `parity_game`, `parity_tool` (kernels where the walker and the engine with both switches on disagree), `timing_regressions` | the switch-qualification run over the ecosystem, game and tool kernels |
+| `interp-vs-rust.json` | `interp_total_s`, `rust_total_s` | the benchmark suite run interpreted and as compiled Rust; the row has no threshold until the owner sets one |
 
 Names that mention the flagship engine stay generic in this public repository; the flow knows which private project they
 map to. The scorecard row for the web stage ends with `plan: <web_plan>`, so a reader finds the plan document without this
@@ -60,7 +62,8 @@ wj run --interpret scripts/wj/release_scorecard.wj -- --selftest   # fixtures: e
 The interpreter beta rows (criterion 10, defined in `docs/design/interpreter-beta-definition.md`) also read
 `pilot7.json`. Their open interpreter-correctness count comes from the task tracker itself: set `WJ_TASKS` to a tracker
 checkout (the directory holding `tools/tasks/tasks.wj`) and add `--allow "fs.read=$WJ_TASKS/**"`; `WJ_BIN` picks the `wj`
-that runs it. Without `WJ_TASKS` the row shows MISSING.
+that runs it. Without `WJ_TASKS` the row shows MISSING. The open GitHub `bug` issue count is read live with `gh issue list`: set `WJ_BUG_REPO` to
+the compiler repository (`owner/name`); `WJ_GH` picks the `gh`. Without `WJ_BUG_REPO` that row shows MISSING.
 
 Sibling public repos (`WJ_ECOSYSTEM`, `WJ_UI`, or checkouts/symlinks `windjammer-ecosystem/` and `windjammer-ui/` at the
 repository root) are included in the governance-file count when visible.

@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "8a293ea6195b",
- "generated_epoch": 1797222730,
+ "commit": "b81734fd39f4",
+ "generated_epoch": 1797228948,
  "max_age_days": 8.0,
- "green": 11,
- "amber": 9,
- "red": 12,
- "stale": 24,
- "missing": 7,
+ "green": 12,
+ "amber": 8,
+ "red": 13,
+ "stale": 28,
+ "missing": 10,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -105,7 +105,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/explain-counts.json is 9.33 days old (limit 8)"
+   "note": "results/explain-counts.json is 9.4 days old (limit 8)"
   },
   {
    "id": "heuristic_surface",
@@ -113,12 +113,12 @@
    "title": "Heuristic surface (name matches, arm names, fallback/legacy)",
    "unit": "sites",
    "dir": "max",
-   "green": 500.0,
-   "amber": 1200.0,
+   "green": 0.0,
+   "amber": 0.0,
    "source": "file docs/heuristic-allowlist.toml",
    "state": "ok",
    "value": 681.0,
-   "status": "AMBER",
+   "status": "RED",
    "note": "docs/heuristic-allowlist.toml"
   },
   {
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 38.81 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 38.88 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -287,7 +287,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/build-meter.json is 9.33 days old (limit 8)"
+   "note": "results/build-meter.json is 9.4 days old (limit 8)"
   },
   {
    "id": "build_wall_growth",
@@ -301,7 +301,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/build-meter.json is 9.33 days old (limit 8)"
+   "note": "results/build-meter.json is 9.4 days old (limit 8)"
   },
   {
    "id": "build_rss_n200_mb",
@@ -315,7 +315,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/build-meter.json is 9.33 days old (limit 8)"
+   "note": "results/build-meter.json is 9.4 days old (limit 8)"
   },
   {
    "id": "build_wall_n200_s",
@@ -329,7 +329,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/build-meter.json is 9.33 days old (limit 8)"
+   "note": "results/build-meter.json is 9.4 days old (limit 8)"
   },
   {
    "id": "engine_rss_mb",
@@ -343,7 +343,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/engine-transpile.json is 9.33 days old (limit 8)"
+   "note": "results/engine-transpile.json is 9.4 days old (limit 8)"
   },
   {
    "id": "engine_wall_s",
@@ -357,7 +357,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/engine-transpile.json is 9.33 days old (limit 8)"
+   "note": "results/engine-transpile.json is 9.4 days old (limit 8)"
   },
   {
    "id": "agent_cost_ratio",
@@ -371,7 +371,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/pilot7.json is 9.33 days old (limit 8)"
+   "note": "results/pilot7.json is 9.4 days old (limit 8)"
   },
   {
    "id": "agent_pass_rate",
@@ -385,7 +385,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/pilot7.json is 9.33 days old (limit 8)"
+   "note": "results/pilot7.json is 9.4 days old (limit 8)"
   },
   {
    "id": "agent_token_ratio",
@@ -427,7 +427,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/pilot7.json is 9.33 days old (limit 8)"
+   "note": "results/pilot7.json is 9.4 days old (limit 8)"
   },
   {
    "id": "engine_native_errors",
@@ -441,7 +441,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/targets.json is 9.33 days old (limit 8)"
+   "note": "results/targets.json is 9.4 days old (limit 8)"
   },
   {
    "id": "web_stage",
@@ -455,7 +455,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/targets.json is 9.33 days old (limit 8)"
+   "note": "results/targets.json is 9.4 days old (limit 8)"
   },
   {
    "id": "playground_parity_failures",
@@ -469,7 +469,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/targets.json is 9.33 days old (limit 8)"
+   "note": "results/targets.json is 9.4 days old (limit 8)"
   },
   {
    "id": "eco_packages",
@@ -511,7 +511,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/ecosystem.json is 9.33 days old (limit 8)"
+   "note": "results/ecosystem.json is 9.4 days old (limit 8)"
   },
   {
    "id": "orphan_tests",
@@ -525,7 +525,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/docs.json is 9.33 days old (limit 8)"
+   "note": "results/docs.json is 9.4 days old (limit 8)"
   },
   {
    "id": "book_pages",
@@ -567,7 +567,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/docs.json is 9.33 days old (limit 8)"
+   "note": "results/docs.json is 9.4 days old (limit 8)"
   },
   {
    "id": "roadmap_open_gaps",
@@ -595,7 +595,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/fmt.json is 9.33 days old (limit 8)"
+   "note": "results/fmt.json is 9.4 days old (limit 8)"
   },
   {
    "id": "hygiene_allowlist",
@@ -663,7 +663,7 @@
    "amber": 14.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 9.328599537037038,
+   "value": 9.40056712962963,
    "status": "AMBER",
    "note": "full suite at 061924cac843"
   },
@@ -677,7 +677,7 @@
    "amber": 100.0,
    "source": "results suite.json",
    "state": "ok",
-   "value": 162.0,
+   "value": 163.0,
    "status": "RED",
    "note": "061924cac843 .. HEAD"
   },
@@ -693,7 +693,7 @@
    "state": "ok",
    "value": 31.0,
    "status": "RED",
-   "note": "results/suite.json, 9.33 days old"
+   "note": "results/suite.json, 9.4 days old"
   },
   {
    "id": "ib_conformance_failing",
@@ -707,7 +707,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "tests/conformance/backend_results.tsv last committed 20.11 days ago (limit 14)"
+   "note": "tests/conformance/backend_results.tsv last committed 20.18 days ago (limit 14)"
   },
   {
    "id": "ib_correctness_bugs",
@@ -722,6 +722,20 @@
    "value": 4.0,
    "status": "RED",
    "note": "live: tracker `list --label interp-correctness` (open items: t-d54053 t-1937ed t-ee9138 t-21adba)"
+  },
+  {
+   "id": "ib_bug_issues_open",
+   "criterion": 10,
+   "title": "Open GitHub issues labeled `bug` on the compiler repository",
+   "unit": "issues",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 3.0,
+   "source": "gh `issue list --label bug --state open` on WJ_BUG_REPO",
+   "state": "ok",
+   "value": 0.0,
+   "status": "GREEN",
+   "note": "live: gh `issue list --label bug --state open` on jeffreyfriedman/windjammer (none)"
   },
   {
    "id": "ib_parity_divergences",
@@ -791,7 +805,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "bench/interp/compare-node.json last committed 18.11 days ago (limit 14)"
+   "note": "bench/interp/compare-node.json last committed 18.18 days ago (limit 14)"
   },
   {
    "id": "ib_cost_vs_rust",
@@ -805,7 +819,77 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "results/pilot7.json is 9.33 days old (limit 8)"
+   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+  },
+  {
+   "id": "ib_pass_rate",
+   "criterion": 10,
+   "title": "Pilot-7 Windjammer pass rate",
+   "unit": "ratio",
+   "dir": "min",
+   "green": 0.9,
+   "amber": 0.7,
+   "source": "results pilot7.json",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "results/pilot7.json is 9.4 days old (limit 8)"
+  },
+  {
+   "id": "ib_fix_coverage",
+   "criterion": 10,
+   "title": "Error codes seen with a machine fix",
+   "unit": "ratio",
+   "dir": "min",
+   "green": 0.8,
+   "amber": 0.4,
+   "source": "file docs/generated/measured.json",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "docs/generated/measured.json last committed 30.7 days ago (limit 14)"
+  },
+  {
+   "id": "ib_friction_open",
+   "criterion": 10,
+   "title": "Open agent-friction events",
+   "unit": "events",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 5.0,
+   "source": "file docs/generated/measured.json",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "docs/generated/measured.json last committed 30.7 days ago (limit 14)"
+  },
+  {
+   "id": "ib_f32_vs_python3",
+   "criterion": 10,
+   "title": "f32 kernel x size pairs where the interpreter's steady time is slower than python3",
+   "unit": "pairs",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 1.0,
+   "source": "file bench/interp/scaling-node.json",
+   "state": "stale",
+   "value": 0.0,
+   "status": "STALE",
+   "note": "bench/interp/scaling-node.json last committed 18.18 days ago (limit 14)"
+  },
+  {
+   "id": "ib_runtime_vs_rust",
+   "criterion": 10,
+   "title": "Interpreted run time over compiled Rust on the benchmark suite",
+   "unit": "x",
+   "dir": "max",
+   "green": -1.0,
+   "amber": -1.0,
+   "source": "results interp-vs-rust.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-vs-rust.json (written by the PC verification flow)"
   },
   {
    "id": "ib_switches_off",
@@ -820,6 +904,34 @@
    "value": 1.0,
    "status": "AMBER",
    "note": "src/interpreter/runner.rs clap defaults (off: --jit-inline-step)"
+  },
+  {
+   "id": "ib_switch_parity",
+   "criterion": 10,
+   "title": "Switch qualification: ecosystem, game and tool kernels where the walker and the switched-on engine disagree",
+   "unit": "kernels",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 2.0,
+   "source": "results interp-switch-qual.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-switch-qual.json (written by the PC verification flow)"
+  },
+  {
+   "id": "ib_switch_timing",
+   "criterion": 10,
+   "title": "Switch qualification: kernels slower with the switches on than off",
+   "unit": "kernels",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 1.0,
+   "source": "results interp-switch-qual.json",
+   "state": "missing",
+   "value": 0.0,
+   "status": "MISSING",
+   "note": "missing: results/interp-switch-qual.json (written by the PC verification flow)"
   },
   {
    "id": "ib_heuristic_surface",
