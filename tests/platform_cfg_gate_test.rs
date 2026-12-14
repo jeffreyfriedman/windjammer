@@ -38,8 +38,9 @@ fn git_in(dir: &Path, args: &[&str]) -> Result<String, String> {
 enum Base {
     /// The baseline file at the merge base.
     Found(Vec<String>),
-    /// The merge base exists and the baseline path is ABSENT there: this change introduces the gate.
-    Introduced,
+    /// The merge base exists and the baseline path is ABSENT there: this change introduces the gate, or the base is stale.
+    /// `added_by_change`: a commit in `mb..HEAD` adds the baseline file.
+    Introduced { added_by_change: bool },
     /// No merge base could be computed (not a git checkout, shallow clone, base branch not fetched).
     Unavailable(String),
     /// git itself failed while reading the merge base's tree. Never "no baseline": the gate fails closed.
@@ -75,7 +76,12 @@ fn merge_base_baseline_in(dir: &Path, forced: Option<&str>) -> Base {
     // absent (ls-tree succeeds and lists nothing) is not the same as a git error (ls-tree or show fails)
     match git_in(dir, &["ls-tree", "--name-only", &mb, "--", BASELINE_PATH]) {
         Err(e) => return Base::GitError(e),
-        Ok(listed) if listed.is_empty() => return Base::Introduced,
+        Ok(listed) if listed.is_empty() => {
+            return match git_in(dir, &["log", "--format=%H", "--diff-filter=A", &format!("{mb}..HEAD"), "--", BASELINE_PATH]) {
+                Ok(adders) => Base::Introduced { added_by_change: !adders.is_empty() },
+                Err(e) => Base::GitError(e),
+            };
+        }
         Ok(_) => {}
     }
     match git_in(dir, &["show", &format!("{mb}:{BASELINE_PATH}")]) {
@@ -88,17 +94,50 @@ fn merge_base_baseline() -> Base {
     merge_base_baseline_in(&root(), std::env::var("WJ_PLATFORM_CFG_BASE").ok().as_deref())
 }
 
+/// How strict the merge-base comparison is.
+#[derive(Clone, Copy, Debug)]
+struct Policy {
+    /// `WJ_REQUIRE_MERGE_BASE`: an unavailable base is an error rather than a note, and a base without a baseline is a
+    /// failure unless `allow_introduce` is set AND this change adds the baseline file.
+    require: bool,
+    /// `WJ_PLATFORM_CFG_ALLOW_INTRODUCE=1`: the explicit opt-in that this change introduces the gate. `ci.sh submit` sets
+    /// it only while no base branch carries the baseline file; once the gate is on the base, a base without the file is
+    /// stale by definition and the check is red.
+    allow_introduce: bool,
+}
+
+fn policy_from_env() -> Policy {
+    Policy {
+        require: std::env::var("WJ_REQUIRE_MERGE_BASE").is_ok(),
+        allow_introduce: std::env::var("WJ_PLATFORM_CFG_ALLOW_INTRODUCE").as_deref() == Ok("1"),
+    }
+}
+
 /// What the merge-base comparison says: `Ok(problems)` (empty when green) or `Err(why it cannot decide)`.
-/// `require` is `WJ_REQUIRE_MERGE_BASE`: an unavailable base is then an error rather than a note. A git error is
-/// always an error.
-fn merge_base_verdict(base: Base, require: bool, measured: &[Site], baseline: &[String]) -> Result<Vec<String>, String> {
+/// A git error is always an error.
+fn merge_base_verdict(base: Base, policy: Policy, measured: &[Site], baseline: &[String]) -> Result<Vec<String>, String> {
     match base {
         Base::Found(at_base) => Ok(problems(measured, baseline, Some(&at_base))),
-        Base::Introduced => {
-            eprintln!("platform-cfg-gate: the merge base has no baseline yet (this change introduces it); nothing to compare");
+        Base::Introduced { added_by_change } if policy.require => {
+            if !added_by_change {
+                Err("WJ_REQUIRE_MERGE_BASE is set and the merge base has no baseline, but no commit in merge-base..HEAD adds it: \
+                     the base is stale or wrong, so nothing would be compared"
+                    .to_string())
+            } else if !policy.allow_introduce {
+                Err("WJ_REQUIRE_MERGE_BASE is set and the merge base has no baseline: only the change that introduces the gate \
+                     may pass this, with WJ_PLATFORM_CFG_ALLOW_INTRODUCE=1 (ci.sh submit sets it only while no base branch carries \
+                     the baseline); otherwise the base is stale"
+                    .to_string())
+            } else {
+                eprintln!("platform-cfg-gate: this change introduces the baseline (opted in); nothing to compare");
+                Ok(Vec::new())
+            }
+        }
+        Base::Introduced { .. } => {
+            eprintln!("platform-cfg-gate: the merge base has no baseline yet (this change introduces it?); nothing to compare");
             Ok(Vec::new())
         }
-        Base::Unavailable(why) if require => Err(format!("WJ_REQUIRE_MERGE_BASE is set but the merge-base check cannot run: {why}")),
+        Base::Unavailable(why) if policy.require => Err(format!("WJ_REQUIRE_MERGE_BASE is set but the merge-base check cannot run: {why}")),
         Base::Unavailable(why) => {
             eprintln!("platform-cfg-gate: NOT CHECKED against the merge base: {why}");
             Ok(Vec::new())
@@ -133,8 +172,7 @@ fn every_os_branch_in_shared_code_is_in_the_baseline_and_the_baseline_is_tight()
 
 #[test]
 fn the_baseline_is_not_longer_than_the_merge_bases() {
-    let require = std::env::var("WJ_REQUIRE_MERGE_BASE").is_ok();
-    match merge_base_verdict(merge_base_baseline(), require, real_sites(), &real_baseline()) {
+    match merge_base_verdict(merge_base_baseline(), policy_from_env(), real_sites(), &real_baseline()) {
         Ok(p) => assert!(p.is_empty(), "{}", p.join("\n")),
         Err(why) => panic!("{why}"),
     }
@@ -505,6 +543,10 @@ fn repo_with(name: &str, base_lines: &[&str], feature_lines: &[&str]) -> PathBuf
     d
 }
 
+const REQUIRED: Policy = Policy { require: true, allow_introduce: false };
+const REQUIRED_INTRODUCING: Policy = Policy { require: true, allow_introduce: true };
+const LOCAL: Policy = Policy { require: false, allow_introduce: false };
+
 /// Plant plus a baseline bump, through real git and the same verdict function the CI test uses, with the
 /// WJ_REQUIRE_MERGE_BASE rule on. Red.
 #[test]
@@ -513,10 +555,12 @@ fn must_fail_plant_plus_bump_is_red_through_real_git_with_the_base_required() {
     let d = repo_with("bump", &["b|a.rs|f|let|unix"], &["b|a.rs|f|let|unix", &planted.key()]);
     let baseline = parse_baseline(&std::fs::read_to_string(d.join(BASELINE_PATH)).unwrap());
     let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }, planted];
-    let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
-    let probs = merge_base_verdict(base, true, &measured, &baseline).expect("the base is available");
+    for policy in [REQUIRED, REQUIRED_INTRODUCING] {
+        let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+        let probs = merge_base_verdict(base, policy, &measured, &baseline).expect("the base is available");
+        assert!(probs.iter().any(|l| l.starts_with("baseline GREW")), "{policy:?}: {probs:?}");
+    }
     let _ = std::fs::remove_dir_all(&d);
-    assert!(probs.iter().any(|l| l.starts_with("baseline GREW")), "{probs:?}");
 }
 
 #[test]
@@ -524,13 +568,59 @@ fn a_shrinking_baseline_is_green_against_the_merge_base() {
     let d = repo_with("shrink", &["b|a.rs|f|let|unix", "b|a.rs|g|let|unix"], &["b|a.rs|f|let|unix"]);
     let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
     let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }];
-    let probs = merge_base_verdict(base, true, &measured, &["b|a.rs|f|let|unix".to_string()]).unwrap();
+    let probs = merge_base_verdict(base, REQUIRED, &measured, &["b|a.rs|f|let|unix".to_string()]).unwrap();
     let _ = std::fs::remove_dir_all(&d);
     assert!(probs.is_empty(), "{probs:?}");
 }
 
+/// `main` predates the baseline file (a README only); `feature` adds the file with `feature_lines`.
+fn repo_whose_base_predates_the_baseline(name: &str, feature_lines: &[&str]) -> PathBuf {
+    let d = scratch(name);
+    run_git(&d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("README"), "x").unwrap();
+    run_git(&d, &["add", "."]);
+    run_git(&d, &["commit", "-q", "-m", "base"]);
+    run_git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::create_dir_all(d.join("scripts/ci")).unwrap();
+    std::fs::write(d.join(BASELINE_PATH), feature_lines.join("\n") + "\n").unwrap();
+    run_git(&d, &["add", "."]);
+    run_git(&d, &["commit", "-q", "-m", "feature"]);
+    d
+}
+
+/// The review's attack (round 2): a plant plus a baseline bump, checked against a base that predates the baseline file
+/// (the stale public next/v0.50.0 snapshot). Under the require flag a base without the file is red unless the change
+/// opts in as the one that introduces the gate: the stale base no longer turns the comparison into a vacuous pass.
 #[test]
-fn a_baseline_absent_at_the_merge_base_is_introduced_even_when_required() {
+fn must_fail_plant_plus_bump_against_a_base_that_predates_the_baseline_is_red_when_required() {
+    let planted = Site { kind: 'b', file: SHARED.into(), func: "f".into(), node: "let".into(), pred: "windows".into(), line: 3 };
+    let d = repo_whose_base_predates_the_baseline("stale", &["b|a.rs|f|let|unix", &planted.key()]);
+    let baseline = parse_baseline(&std::fs::read_to_string(d.join(BASELINE_PATH)).unwrap());
+    let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }, planted];
+    let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
+    assert!(matches!(base, Base::Introduced { added_by_change: true }), "{base:?}");
+    let err = merge_base_verdict(base, REQUIRED, &measured, &baseline).expect_err("a stale base must not pass under the require flag");
+    assert!(err.contains("WJ_PLATFORM_CFG_ALLOW_INTRODUCE"), "{err}");
+    // without the require flag (a local run) it stays a note
+    assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), LOCAL, &measured, &baseline).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The introducing change itself: the base has no file, this change adds it, and the opt-in is set. Green.
+#[test]
+fn the_change_that_adds_the_baseline_passes_only_with_the_opt_in() {
+    let d = repo_whose_base_predates_the_baseline("introduce", &["b|a.rs|f|let|unix"]);
+    let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }];
+    let baseline = vec!["b|a.rs|f|let|unix".to_string()];
+    let ok = merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), REQUIRED_INTRODUCING, &measured, &baseline);
+    assert!(ok.as_ref().is_ok_and(|p| p.is_empty()), "{ok:?}");
+    assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), REQUIRED, &measured, &baseline).is_err());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The opt-in alone is not enough: the baseline must be added by a commit in merge-base..HEAD.
+#[test]
+fn the_opt_in_does_not_pass_a_base_without_the_file_when_this_change_does_not_add_it() {
     let d = scratch("absent");
     run_git(&d, &["init", "-q", "-b", "main"]);
     std::fs::write(d.join("README"), "x").unwrap();
@@ -538,8 +628,9 @@ fn a_baseline_absent_at_the_merge_base_is_introduced_even_when_required() {
     run_git(&d, &["commit", "-q", "-m", "base"]);
     run_git(&d, &["checkout", "-q", "-b", "feature"]);
     let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
-    assert!(matches!(base, Base::Introduced), "{base:?}");
-    assert!(merge_base_verdict(base, true, &[], &[]).unwrap().is_empty());
+    assert!(matches!(base, Base::Introduced { added_by_change: false }), "{base:?}");
+    assert!(merge_base_verdict(base, REQUIRED_INTRODUCING, &[], &[]).is_err());
+    assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), LOCAL, &[], &[]).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -553,9 +644,9 @@ fn a_git_error_reading_the_merge_base_fails_closed() {
     std::fs::remove_file(&obj).unwrap();
     let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
     assert!(matches!(base, Base::GitError(_)), "a missing tree object is a git error, not an absent baseline: {base:?}");
-    for require in [true, false] {
+    for policy in [REQUIRED, LOCAL] {
         let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
-        assert!(merge_base_verdict(base, require, &[], &[]).is_err(), "require={require}");
+        assert!(merge_base_verdict(base, policy, &[], &[]).is_err(), "{policy:?}");
     }
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -570,22 +661,33 @@ fn a_shallow_clone_is_not_checked_by_default_and_an_error_when_required() {
     git_in(&std::env::temp_dir(), &["clone", "-q", "--depth", "1", "--no-single-branch", &url, &d.to_string_lossy()]).unwrap();
     let base = merge_base_baseline_in(&d, Some("refs/remotes/origin/main"));
     assert!(matches!(base, Base::Unavailable(_)), "{base:?}");
-    assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/remotes/origin/main")), false, &[], &[]).unwrap().is_empty());
-    assert!(merge_base_verdict(base, true, &[], &[]).is_err());
+    assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/remotes/origin/main")), LOCAL, &[], &[]).unwrap().is_empty());
+    assert!(merge_base_verdict(base, REQUIRED, &[], &[]).is_err());
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&src);
 }
 
 // ---------------------------------------------------------------------------------------------
-// CI wiring: the merge-base check has to run somewhere that can see the base
+// CI wiring: the merge-base check runs on every per-PR lane, against the base `ci.sh submit` recorded
 // ---------------------------------------------------------------------------------------------
 
+/// The lane step never reads a base branch of the lane's repo (the public next/v0.50.0 can be a stale snapshot): it
+/// takes the merge base `ci.sh submit` recorded in the job-spec commit, and `ci.sh submit` looks the merge base up on
+/// the same branch the local test does, and schedules the step with every Linux suite run.
 #[test]
-fn the_ci_step_names_the_same_base_branch_and_requires_the_base() {
+fn the_ci_step_uses_the_recorded_merge_base_and_every_linux_suite_run_schedules_it() {
     let script = std::fs::read_to_string(root().join("scripts/ci/platform-cfg-merge-base.sh")).expect("the CI step script exists");
-    assert!(script.contains(&format!("BASE=\"${{1:-{}}}\"", BASE_BRANCHES[0])), "the script's base branch differs from BASE_BRANCHES[0]");
     assert!(script.contains("WJ_REQUIRE_MERGE_BASE=1"), "the step must require the merge base");
     assert!(script.contains("--unshallow"), "the step must fetch the history the merge base needs");
+    assert!(script.contains("trailer Platform-cfg-base") && script.contains("WJ_PLATFORM_CFG_BASE=\"$base\""), "the step must use the recorded base");
+    assert!(script.contains("trailer Platform-cfg-allow-introduce") && script.contains("WJ_PLATFORM_CFG_ALLOW_INTRODUCE="), "the step must pass the recorded opt-in");
+    assert!(!script.contains("refs/heads/"), "the step must never fetch or read a base branch of the lane's repo");
     let steps = std::fs::read_to_string(root().join("scripts/ci/jobs/platform-cfg.steps")).expect("the steps file exists");
     assert!(steps.lines().any(|l| l.starts_with("linux:") && l.contains("scripts/ci/platform-cfg-merge-base.sh")), "no linux: step runs the script");
+    let ci = std::fs::read_to_string(root().join("scripts/wj/ci.wj")).expect("scripts/wj/ci.wj exists");
+    assert!(ci.contains(&format!("base_ref: \"refs/heads/{}\"", BASE_BRANCHES[0])), "ci.wj looks the merge base up on another branch than BASE_BRANCHES[0]");
+    assert!(ci.contains("const BASE_TRAILER: string = \"Platform-cfg-base\""), "ci.wj must record the Platform-cfg-base trailer");
+    assert!(ci.contains("const INTRODUCE_TRAILER: string = \"Platform-cfg-allow-introduce\""), "ci.wj must record the opt-in trailer");
+    assert!(ci.contains(&format!("const PLATFORM_CFG_BASELINE: string = \"{BASELINE_PATH}\"")), "ci.wj must test the same baseline path");
+    assert!(ci.contains("const PER_PR_STEPS: string = \"platform-cfg\""), "the per-PR Linux suite shard must run #platform-cfg");
 }
