@@ -251,7 +251,7 @@ mod tests {
     }
 
     /// An edit made as soon as `enable_hot_reload` returns is seen, even if the watcher thread has not run yet.
-    /// The wait is for the watcher's own flag; the deadline only turns a lost edit into a failure instead of a hang.
+    /// The wait is for the watcher's own flag; the poll bound only turns a lost edit into a failure instead of a hang.
     #[test]
     fn an_edit_right_after_enabling_is_not_lost() {
         in_a_big_stack(|| {
@@ -260,10 +260,12 @@ mod tests {
                 let (mut it, file) = loaded(dir.path(), true);
                 it.enable_hot_reload();
                 std::fs::write(&file, V2).unwrap();
-                let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                // A bounded poll count (about 60 s of 1 ms sleeps) instead of a clock deadline keeps this file free of clock reads.
+                let mut polls = 0u32;
                 while !it.hot.as_ref().unwrap().pending.load(Ordering::Acquire) {
-                    assert!(std::time::Instant::now() < deadline, "round {round}: the edit was never seen");
-                    std::thread::yield_now();
+                    polls += 1;
+                    assert!(polls < 60_000, "round {round}: the edit was never seen");
+                    std::thread::sleep(Duration::from_millis(1));
                 }
                 it.hot_safe_point();
                 assert_eq!(run(&mut it), NEW);
