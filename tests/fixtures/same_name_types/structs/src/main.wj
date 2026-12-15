@@ -1,0 +1,24 @@
+use crate::inventory::item::Item
+use crate::shop::item::Item as Ware
+use crate::shop
+
+fn total(items: Vec<Item>) -> int {
+    let mut t = 0
+    for it in items {
+        t += it.weight()
+    }
+    t
+}
+
+fn main() {
+    let rope = Item::new("rope", 3)
+    let mut lamp = Ware::new("lamp", 250)
+    let oil = shop::item::Item { label: "oil", price: 40, sold: false }
+    lamp.sell()
+    println(rope.describe())
+    println(lamp.describe())
+    println(oil.describe())
+    println("${lamp.discounted(10)} ${lamp.sold} ${oil.sold} ${oil.discounted(50)}")
+    let salt = Item { name: "salt", count: 5 }
+    println("${total([rope, salt])}")
+}
