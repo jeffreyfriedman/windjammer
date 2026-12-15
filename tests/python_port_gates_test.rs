@@ -80,6 +80,53 @@ fn a_damaged_expectation_fails_the_gate() {
     assert!(String::from_utf8_lossy(&bad.stdout).contains("FAIL check_versions/consistent"));
 }
 
+/// Timing-derived values must never reach a comparison: a run that prints `1.5e-05` (Rust prints small floats in
+/// scientific notation) must normalize to `#` exactly like `0.25`. The shared `normalize` pattern of the
+/// timing-printing cases covers every form a program can print for a float: signs, exponents, `inf` and `NaN`.
+#[test]
+fn number_masking_covers_every_number_form() {
+    if !ecosystem_present() {
+        return;
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    fs::copy(root().join("tests/py_ports/ORIGIN"), tmp.path().join("ORIGIN")).unwrap();
+    let case = tmp.path().join("rust_parity_run/number-forms");
+    fs::create_dir_all(&case).unwrap();
+    let forms = ["0.25", "-0.25", "1.5e-05", "2.0E+10", "-3e5", "1e-7", "inf", "-inf", "NaN", "nan", "Infinity"];
+    let lines: String = forms.iter().map(|f| format!("\"v\": {f},\\n")).collect();
+    fs::write(case.join("cmd"), format!("printf '{lines}'\n")).unwrap();
+    fs::write(case.join("cmd.record"), fs::read(case.join("cmd")).unwrap()).unwrap();
+    fs::copy(root().join("tests/py_ports/rust_parity_run/two-kernels/normalize"), case.join("normalize")).unwrap();
+    fs::write(case.join("expected.stdout"), "\"v\": #,\n".repeat(forms.len())).unwrap();
+    fs::write(case.join("expected.stderr"), "").unwrap();
+    fs::write(case.join("expected.code"), "0\n").unwrap();
+    let out = gate(tmp.path(), &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "a number form escaped the mask:\n{stdout}");
+}
+
+/// The mask lives in each case's `normalize` file, applied to what the port printed. A `sed` digit mask inside a
+/// `cmd` runs first and hides forms it does not know (`#e-05`), so no case may carry one.
+#[test]
+fn no_case_masks_numbers_inside_its_cmd() {
+    let mut offenders = Vec::new();
+    let mut stack = vec![root().join("tests/py_ports")];
+    while let Some(dir) = stack.pop() {
+        for e in fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if matches!(p.file_name().and_then(|n| n.to_str()), Some("cmd" | "cmd.record")) {
+                let text = fs::read_to_string(&p).unwrap();
+                if text.contains("s/[0-9]") {
+                    offenders.push(p.strip_prefix(root()).unwrap().display().to_string());
+                }
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "digit-masking sed inside cmd (use a `normalize` file): {offenders:?}");
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for e in fs::read_dir(from).unwrap() {
