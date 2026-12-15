@@ -384,7 +384,7 @@ guesses which arguments are reactive. Structured interpolation (R4) is not neede
 
 The runtime follows UI ADR-0002 option C (arena graph, auto-tracking). It is written in Windjammer (Q4, decided 2026-12-09: "Windjammer first"), as one implementation in `std::reactive` that every engine
 runs, with one declared surface (a `reactive.wji` declaration under `std`, rows in `docs/std_surface.toml`). There is no Rust
-twin and no interpreter-native copy to keep in step. The compiler gaps it needs come first (section 6, steps R3-0a and R3-0b):
+twin and no interpreter-native copy to keep in step. The compiler gaps it needs come first (section 6, steps R3-0a, R3-0b and R3-0c):
 `Box<dyn Any>` (G2) or a typed-arena design that avoids it, and a global or thread-local state facility. Normative semantics, identical on every engine:
 
 - **Tracking.** A read registers a dependency only while an observer is running: a `derived` body, a `watch` body, a
@@ -542,7 +542,8 @@ estimates and are re-measured after each step.
 | R2-2 | ADR-0018 amendment C2 (trailing parameter after defaults); C1 decision in the semantic pass; `key` and child-item parsing; lowering (3.3); WJ0416-WJ0422; tests in 3.6 | M | R2-0, R2-1 |
 | R3-0a | **Prerequisite (Q4):** `Box<dyn Any>` support (G2), or a typed-arena design for the reactive graph that avoids it; the interpreter and the Rust backend agree on it | M-L, size set by the chosen route | none |
 | R3-0b | **Prerequisite (Q4):** a global or thread-local state facility in the language, so `std::reactive` can hold its current observer and batch depth | M | none |
-| R3-1 | `std::reactive` written in Windjammer (surface plus the one implementation); the conformance suite P3 | L | R1-2, R3-0a, R3-0b |
+| R3-0c | **Prerequisite (Q4): std `.wj` bodies are executed code** (tracker t-6495a6). Today `std/*.wj` is declarations only (`std/README.md`, line 3: "behavior lives in the Rust runtime"), and stub bodies never run on any engine. A std module written in Windjammer therefore needs a mechanism that runs std `.wj` bodies on every engine, over declared native leaf intrinsics | L, size set by the chosen mechanism | none |
+| R3-1 | `std::reactive` written in Windjammer (surface plus the one implementation); the conformance suite P3 | L | R1-2, R3-0a, R3-0b, R3-0c |
 | R3-2 | Parse `component` and its forms, plus the `state` parameter and argument markers; formatter; highlighters; LSP tokens | M | none, can run in parallel |
 | R3-3 | Shared lowering of cells (4.2-4.4): reads, writes, place and method updates using published receiver modes, handler closures, metadata table; WJ0403-WJ0411, WJ0423, WJ0424 | L | R3-1, R3-2, R2-2, `edit` (closure `edit` params and evaluation order) |
 | R3-4 | `Reactive<T>` argument thunks (4.4.1) | S | R3-3 |
@@ -552,7 +553,7 @@ estimates and are re-measured after each step.
 | R3-8 | `wj explain-reactive` over the metadata table (planned command; not yet in the CLI) | S | R3-3 |
 | R3-9 | Delete the `@component` struct path (`src/component_analyzer.rs`, `generate_component_impl`, `src/codegen/wasm_component_generator.rs` users), migrating its uses with `wj fix` | M | R3-3 |
 
-Critical path: R1-0, R1-1, R1-2 and (in parallel) R3-0a and R3-0b, then R3-1, R3-3, R3-4. R2 waits on C3. R3-2 and R2-1 can start immediately in parallel.
+Critical path: R1-0, R1-1, R1-2 and (in parallel) R3-0a, R3-0b and R3-0c, then R3-1, R3-3, R3-4. R2 waits on C3. R3-2 and R2-1 can start immediately in parallel.
 
 ## 7. Should R4 (structured interpolation) join?
 
@@ -572,7 +573,7 @@ All eight questions were decided on 2026-12-09 and recorded in the pull request 
 | Q1 | Mutation spelling for cells | Keep the declaration form `state x = 0`. No `state mut` (a `state` is changeable by definition) and no `let mut x: State<T>` type form (`mut` means rebinding, and a type form would need hidden type-driven rewrites). Read-only reactive values are `derived`; constants are plain `let`. `state x` still lowers to a `State<T>` handle. | 4.1, 4.2, 4.8; `state mut` is WJ0408 |
 | Q2 | How a method call on a cell chooses update or read | The callee's published receiver mode decides; a same-component cycle is WJ0424. | 4.2 table and receiver paragraph; WJ0424 and R3-3 |
 | Q3 | `key` on child-block `for` | Required (WJ0417). | C5 in 3.2; WJ0417 |
-| Q4 | Where `std::reactive` lives | "Windjammer first": written in Windjammer, not Rust with interpreter natives. This waits on G2 (`Box<dyn Any>`, or a typed-arena design that avoids it) and on a global or thread-local state facility, both ahead of R3-1. | 4.5; steps R3-0a and R3-0b in section 6 |
+| Q4 | Where `std::reactive` lives | "Windjammer first": written in Windjammer, not Rust with interpreter natives. This waits on G2 (`Box<dyn Any>`, or a typed-arena design that avoids it) and on a global or thread-local state facility, and std `.wj` bodies that run as code on every engine (today they are declarations only), all ahead of R3-1. | 4.5; steps R3-0a, R3-0b and R3-0c in section 6 |
 | Q5 | The word `effect` | Rename the reactive block to `watch { }`, which avoids the clash with capability effects (ADR-0021). | `watch` throughout section 4, the WJ code messages, the test names and the ADR-0021 row in section 9 |
 | Q6 | Passing cells to helpers | The `state` marker: `fn bump(state c: int)` called as `bump(state count)`, mirroring `edit`. | 4.3; WJ0410 |
 | Q7 | Assignment-bodied closures | Stays an error; write `\|\| { count += 1 }`. Owner: "Consistent blocks, we want Windjammer to be consistent and uniform and unsurprising. One way." | Section 1 probe row; samples use the block form |
