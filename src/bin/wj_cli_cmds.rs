@@ -127,7 +127,7 @@ fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<S
         (None, Some(cmd)) => windjammer::interpreter::mcp_host::list_tools(&cmd).map_err(anyhow::Error::msg)?,
         (None, None) => anyhow::bail!("give the tool list with --tools FILE (or - for stdin), or ask a live server with --stdio COMMAND"),
     };
-    let module = windjammer::cli::mcp_bind::generate_only(&server, &text, &only).map_err(anyhow::Error::msg)?;
+    let module = windjammer::cli::mcp_bind::generate_only(server, &text, only).map_err(anyhow::Error::msg)?;
     match out {
         Some(p) => {
             if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -246,7 +246,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 run_pair_list_and_exit(&list, (hash_seed, sched_seed), no_jit || jit == "off", jit_loop_hot, caps);
             }
             let output = output_of(error_format.as_deref());
-            use windjammer::cli::run_dev::{execute, Mode, RunOptions};
+            use windjammer::cli::run_dev::{execute, RunOptions};
             let (path, args) = split_path_and_args(path_and_args);
             if let Some(code) = run_loop_mode(verify, watch, &target, path.as_deref(), bin.as_deref(), &args, (no_lint, output))? {
                 std::process::exit(code);
@@ -289,6 +289,7 @@ pub fn run(cli: Cli) -> Result<()> {
             seed,
             seeds,
             faults,
+            timeout,
             watch,
             doc,
             compiled,
@@ -306,7 +307,7 @@ pub fn run(cli: Cli) -> Result<()> {
             }
             let allow_empty = allow_empty || doc_count > 0;
             if interpret {
-                return run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), switches);
+                return run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches);
             }
             windjammer::run_tests_with_options(windjammer::TestRunOptions {
                 path,
@@ -694,7 +695,7 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
@@ -704,7 +705,7 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String
         // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
         windjammer::cli::check::share_run_facts();
     }
-    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches)
+    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
 }
 
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {

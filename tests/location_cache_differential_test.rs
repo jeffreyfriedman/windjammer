@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const LIB_TOML: &str = "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n";
