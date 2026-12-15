@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn rebound_name_with_two_widths_is_held() {
         let f = facts("pub fn f(n: i32, v: Vec<int>) -> i32 {\n    let x = n + 1\n    let mut k = 0\n    while k < v.len() {\n        k = k + 1\n    }\n    let x = k\n    n\n}\n", "f");
-        assert!(f.solver_local_widths.get("x").is_none(), "{:?}", f.solver_local_widths);
+        assert!(!f.solver_local_widths.contains_key("x"), "{:?}", f.solver_local_widths);
     }
 
     /// NUM-USE-WIDTH: a counter bound twice, once against a `len()` (usize) and once against a `u32` it is passed as,
@@ -292,7 +292,7 @@ mod tests {
     fn rebound_counter_reads_carry_their_bindings_width() {
         let src = "fn deg(v: int) -> u32 {\n    3\n}\nfn at(v: int, i: u32) -> int {\n    v\n}\npub fn f(ids: Vec<int>, v: int) -> bool {\n    if ids.len() > 0 {\n        let mut i = 0\n        while i < ids.len() {\n            i = i + 1\n        }\n        return false\n    }\n    let d = deg(v)\n    let mut i = 0\n    while i < d {\n        let _ = at(v, i)\n        i = i + 1\n    }\n    true\n}\n";
         let f = facts(src, "f");
-        assert!(f.solver_local_widths.get("i").is_none(), "{:?}", f.solver_local_widths);
+        assert!(!f.solver_local_widths.contains_key("i"), "{:?}", f.solver_local_widths);
         let first: Vec<_> = f.use_widths.iter().filter(|((l, _), _)| *l == 10 || *l == 11).map(|(_, w)| w.clone()).collect();
         let second: Vec<_> = f.use_widths.iter().filter(|((l, _), _)| (17..=19).contains(l)).map(|(_, w)| w.clone()).collect();
         assert!(!first.is_empty() && first.iter().all(|w| *w == BaseType::Usize), "{:?}", f.use_widths);
@@ -305,10 +305,10 @@ mod tests {
     #[test]
     fn borrowed_binding_has_no_local_width() {
         let f = facts("pub fn f(items: Vec<i32>) -> i32 {\n    let i = 1\n    let ri = &i\n    let n = items[i]\n    n\n}\n", "f");
-        assert!(f.solver_local_widths.get("ri").is_none(), "{:?}", f.solver_local_widths);
+        assert!(!f.solver_local_widths.contains_key("ri"), "{:?}", f.solver_local_widths);
         assert_eq!(f.solver_local_widths.get("i"), Some(&BaseType::Usize));
         let g = facts("pub fn g(o: Option<u32>) -> u32 {\n    let c = o.unwrap_or(&0)\n    c\n}\n", "g");
-        assert!(g.solver_local_widths.get("c").is_none(), "{:?}", g.solver_local_widths);
+        assert!(!g.solver_local_widths.contains_key("c"), "{:?}", g.solver_local_widths);
     }
 
     /// The same push when the Vec is returned inside `Ok(..)`: the declared payload types the Vec.

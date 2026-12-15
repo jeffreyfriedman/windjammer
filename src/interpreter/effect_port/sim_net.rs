@@ -194,7 +194,7 @@ fn wait(it: &mut Interpreter, ms: i64, ready: Rc<dyn Fn() -> bool>) -> Result<bo
 }
 
 fn stream_parts(net: &Option<Network>, id: i128) -> Option<(Shared<Pipe>, Shared<Pipe>, i64)> {
-    with_net(&net, |n| n.streams.get(&id).map(|s| (s.rx.clone(), s.tx.clone(), s.read_ms))).flatten()
+    with_net(net, |n| n.streams.get(&id).map(|s| (s.rx.clone(), s.tx.clone(), s.read_ms))).flatten()
 }
 
 /// A read of stream `id`: wait until `done` (or end of stream), then `take` from the pipe.
@@ -294,7 +294,7 @@ fn write(it: &mut Interpreter, id: i128, data: Vec<u8>) -> R {
 }
 
 fn with_stream<T>(net: &Option<Network>, id: i128, f: impl FnOnce(&mut VStream) -> T) -> Option<T> {
-    with_net(&net, |n| n.streams.get_mut(&id).map(f)).flatten()
+    with_net(net, |n| n.streams.get_mut(&id).map(f)).flatten()
 }
 
 fn udp_recv(it: &mut Interpreter, id: i128, max: i64) -> R {

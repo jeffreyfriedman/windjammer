@@ -193,7 +193,7 @@ mod tests {
     fn i32_max_is_registered_owned_self() {
         let reg = SignatureRegistry::stdlib();
         let sig =
-            lookup_method_signature("max", Some("i32"), &reg).expect("i32::max boundary signature");
+            lookup_method_signature("max", Some("i32"), reg).expect("i32::max boundary signature");
         assert_eq!(sig.name, "i32::max");
         assert_eq!(sig.return_type.as_ref(), Some(&Type::Custom("i32".into())));
         assert_eq!(sig.param_ownership[0], OwnershipMode::Owned);
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn usize_min_is_registered() {
         let reg = SignatureRegistry::stdlib();
-        let sig = lookup_method_signature("min", Some("usize"), &reg)
+        let sig = lookup_method_signature("min", Some("usize"), reg)
             .expect("usize::min boundary signature");
         assert_eq!(
             sig.return_type.as_ref(),
@@ -214,20 +214,20 @@ mod tests {
     #[test]
     fn unsigned_has_no_abs() {
         let reg = SignatureRegistry::stdlib();
-        assert!(lookup_method_signature("abs", Some("u32"), &reg).is_none());
-        assert!(lookup_method_signature("abs", Some("i32"), &reg).is_some());
+        assert!(lookup_method_signature("abs", Some("u32"), reg).is_none());
+        assert!(lookup_method_signature("abs", Some("i32"), reg).is_some());
     }
 
     #[test]
     fn u32_to_le_bytes_returns_copy_u8_array() {
         let reg = SignatureRegistry::stdlib();
         let sig =
-            lookup_method_signature("to_le_bytes", Some("u32"), &reg).expect("u32::to_le_bytes");
+            lookup_method_signature("to_le_bytes", Some("u32"), reg).expect("u32::to_le_bytes");
         assert_eq!(
             sig.return_type.as_ref(),
             Some(&Type::Array(Box::new(Type::Custom("u8".into())), 4))
         );
-        let from = lookup_method_signature("from_le_bytes", Some("f32"), &reg)
+        let from = lookup_method_signature("from_le_bytes", Some("f32"), reg)
             .expect("f32::from_le_bytes");
         assert_eq!(from.return_type.as_ref(), Some(&Type::Custom("f32".into())));
         assert!(!from.has_self_receiver);

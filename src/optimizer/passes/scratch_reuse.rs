@@ -19,8 +19,8 @@
 //! 3. `Vec` only: the file has no `impl Drop` and the loop header does not lock or borrow (`lock(`,
 //!    `borrow`), so the one observable difference (elements of iteration k are dropped when iteration k+1
 //!    starts instead of when iteration k ends) is not observable.
-//! The wrapping block ends right after the loop, so the buffer is freed when the loop exits (break, normal
-//! exit), as before; the value of a `loop` expression is the value of the block.
+//!    The wrapping block ends right after the loop, so the buffer is freed when the loop exits (break, normal
+//!    exit), as before; the value of a `loop` expression is the value of the block.
 
 use super::Ctx;
 use crate::optimizer::edit::Edit;

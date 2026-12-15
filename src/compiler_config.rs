@@ -76,6 +76,7 @@ pub fn shared_cache_root() -> PathBuf {
 
 /// Behavior-affecting compiler settings. Build once at the driver edge and pass down.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default)]
 pub struct CompilerConfig {
     /// Which codegen decisions read from the IR solver (all on in production).
     pub ir_cutover: IrCutoverConfig,
@@ -129,33 +130,6 @@ pub struct CompilerConfig {
     pub mem_report: bool,
 }
 
-impl Default for CompilerConfig {
-    fn default() -> Self {
-        Self {
-            ir_cutover: IrCutoverConfig::production(),
-            ir_coercion_engine: false,
-            legacy_multipass: false,
-            emit_aosoa_hints: false,
-            cache_locality_json: None,
-            shadow_validate_strict: false,
-            skip_cargo_toml_generation: false,
-            entry_use_paths_name_sibling_modules: false,
-            emit_source_maps: false,
-            stdlib_path: None,
-            runtime_path: None,
-            crate_paths: Default::default(),
-            plugin_dirs: Vec::new(),
-            auto_arena: false,
-            capability_install: None,
-            durable_steps: Default::default(),
-            durable_read_steps: Default::default(),
-            liveness_mutation_always_move: false,
-            unchecked_arithmetic: false,
-            cache_root: None,
-            mem_report: false,
-        }
-    }
-}
 
 /// Parse `name=/dir[:name2=/dir2]` (separator as in `PATH`); malformed entries are skipped.
 fn parse_crate_paths(value: Option<&str>) -> std::collections::BTreeMap<String, PathBuf> {

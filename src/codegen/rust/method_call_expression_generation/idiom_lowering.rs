@@ -149,7 +149,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// - a field whose root is behind a reference (a borrowed parameter, a borrowed loop or match binding),
     /// - a field of an owned binding that is read again after this statement (liveness), or
     /// - a binding the function emits as a reference (`&Option<T>`, declared or inferred).
-    /// An owned binding that is not read again is moved as is. Returns whether the receiver was rewritten.
+    ///   An owned binding that is not read again is moved as is. Returns whether the receiver was rewritten.
     fn read_payload_default_receiver_by_value(&self, object: &Expression<'ast>, recv_ty: Option<&Type>, obj_str: &mut String) -> bool {
         let Some(owned @ (Type::Option(payload) | Type::Result(payload, _))) = recv_ty.map(peel_ref) else { return false };
         if matches!(payload.as_ref(), Type::Reference(_) | Type::MutableReference(_)) {
@@ -284,11 +284,10 @@ impl<'ast> CodeGenerator<'ast> {
         // `x ?? d` desugars to `unwrap_or_else(|| d)` (or `unwrap_or(d)`): both read the receiver by the one
         // decision below, so `??` emits what `unwrap_or` emits in the same position.
         let lazy = args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, true);
-        if lazy || (args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, false)) {
-            if self.read_payload_default_receiver_by_value(object, recv_ty, obj_str) || lazy {
+        if (lazy || (args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, false)))
+            && (self.read_payload_default_receiver_by_value(object, recv_ty, obj_str) || lazy) {
                 return;
             }
-        }
         // `it.next()` on a synthetic `Vec<&T>` iterator type is `Option<&T>`.
         let derived = match object {
             Expression::MethodCall { object: it, method: m, .. }
@@ -317,10 +316,9 @@ impl<'ast> CodeGenerator<'ast> {
             // An explicit `unwrap_or(&0)` keeps the reference result (`Option<&T>::unwrap_or(&T)`);
             // copying the receiver there would make the `&0` default a type error.
             let by_ref = args[0].starts_with('&');
-            if !by_ref {
-                if !obj_str.ends_with(".copied()") && !obj_str.ends_with(".cloned()") {
+            if !by_ref
+                && !obj_str.ends_with(".copied()") && !obj_str.ends_with(".cloned()") {
                 obj_str.push_str(".copied()");
-            }
             }
             let width = match pointee.as_ref() {
                 Type::Custom(w) | Type::Parameterized(w, _) => Some(w.as_str()),
