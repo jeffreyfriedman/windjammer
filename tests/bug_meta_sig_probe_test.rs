@@ -101,11 +101,11 @@ pub fn run(left: Batch, right: Batch, sql: string) -> bool {
     let program = Box::leak(Box::new(parser.parse().unwrap()));
     let mut analyzer = Analyzer::new();
     let (analyzed_fns, registry, _) = analyzer
-        .analyze_program_with_global_signatures(&program, &external)
+        .analyze_program_with_global_signatures(program, &external)
         .unwrap();
     let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
     codegen.set_global_signature_registry(std::sync::Arc::new(external));
-    let code = codegen.generate_program(&program, &analyzed_fns);
+    let code = codegen.generate_program(program, &analyzed_fns);
     eprintln!("meta probe:\n{code}");
     assert!(
         !code.contains("\"props\".to_string()") && !code.contains("\"edges\".to_string()"),

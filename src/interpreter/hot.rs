@@ -133,7 +133,7 @@ impl Interpreter {
                     let ty = self.type_key(m, &super::register::base_type_name(&block.type_name)).to_string();
                     for func in &block.functions {
                         let key = match &block.trait_name {
-                            Some(tr) => (ty.clone(), format!("{}::{}", super::register::base_type_name(tr), func.name)),
+                            Some(tr) => (ty.clone(), format!("{}::{}", self.trait_key(m, tr), func.name)),
                             None => (ty.clone(), func.name.clone()),
                         };
                         if self.methods.get(&key).is_some_and(|f| def_signature(f) == signature(func)) {
@@ -259,7 +259,7 @@ mod tests {
             }
             let mut it = Interpreter::new_capturing();
             it.load_program_at(&dir.path().join("main.wj")).expect("load");
-            let mut all = |it: &mut Interpreter| {
+            let all = |it: &mut Interpreter| {
                 let f = it.modules[0].funcs.get("all").cloned().expect("function");
                 int(it.call_func(&f, vec![Value::Int(1, crate::interpreter::int::IntTy::I64)], None))
             };

@@ -14,7 +14,7 @@ use scratch::Scratch;
 
 use conformance::backends::{compile_and_run_with, Backend, Outcome, ALL_BACKENDS};
 use conformance::compare::{first_divergence, Trace};
-use conformance::genrun::{make_cases, run_bundle, shrink_report, Verdict as GenVerdict};
+use conformance::genrun::{make_cases, shrink_report, Verdict as GenVerdict};
 use conformance::program::{self, Program};
 use conformance::runner::{eval_program, run_all, Ctx, Verdict};
 use conformance::support::Support;

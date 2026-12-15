@@ -1,0 +1,17 @@
+pub enum Status {
+    Pending,
+    Done(string),
+}
+
+impl Status {
+    pub fn code(self) -> int {
+        match self {
+            Status::Pending => -1,
+            Status::Done(what) => what.len() as int,
+        }
+    }
+}
+
+pub fn all() -> Vec<Status> {
+    [Status::Done("build"), Status::Pending]
+}

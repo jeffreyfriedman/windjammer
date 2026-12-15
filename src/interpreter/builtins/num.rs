@@ -258,7 +258,7 @@ fn register_int(r: &mut Registry) {
         let bits = t.bits();
         let u = (n & mask(t)) as u128;
         let m = if bits == 128 { u128::MAX } else { (1u128 << bits) - 1 };
-        let rot = ((u << k) | (u >> (bits - k) % bits.max(1))) & m;
+        let rot = ((u << k) | (u >> ((bits - k) % bits.max(1)))) & m;
         let rot = if k == 0 { u } else { rot };
         Ok(Value::Int(t.wrap(rot as i128), t))
     });
