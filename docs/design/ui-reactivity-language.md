@@ -6,7 +6,7 @@ last_verified: 576b46cbe602
 
 > **Proposal: not implemented.** This page designs the three compiler features the owner made top priority on 2026-12-09, when
 > accepting UI ADR-0002 (reactivity) and UI ADR-0006 (authoring), the windjammer-ui repository's ADRs, which are numbered separately from this repository's. The requirement rows are R1, R2 and R3 in
-> windjammer-ui `docs/VISION_2026.md` section 7. Nothing here is built yet. Every `wj` fence on this page shows future syntax.
+> section 7 of the windjammer-ui repository's VISION_2026 document. Nothing here is built yet. Every `wj` fence on this page shows future syntax.
 
 ## 0. Summary
 
@@ -117,7 +117,7 @@ pub struct State<T> {
 ### 2.6 Interactions with explicit `mut` and `edit`
 
 - **ADR-0002.** Unchanged. A handle binding that is reassigned needs `let mut`, like any local. Copying a handle needs no `mut`.
-- **`edit`.** The `edit` guide is `docs/language-guide/edit-parameters.md` on branch `lang/edit-marker-2`. It is not on
+- **`edit`.** The `edit` guide is the `language-guide` page `edit-parameters` on branch `lang/edit-marker-2`. It is not on
   `next/v0.50.0` yet, so this page names its headings in plain text, and they become links when that branch lands.
   `fn f(edit h: State<int>)` is legal and rare: it rebinds the caller's handle variable (guide heading "The rule").
   Writing *through* a handle is not a write to the parameter. It is a write to the runtime cell, so it is outside what
@@ -383,7 +383,7 @@ guesses which arguments are reactive. Structured interpolation (R4) is not neede
 ### 4.5 `std::reactive` and run-time semantics (both engines)
 
 The runtime follows UI ADR-0002 option C (arena graph, auto-tracking). It has one declared surface
-(`std/reactive.wji`, rows in `docs/std_surface.toml`) and two implementations behind one conformance suite: Rust in
+(a `reactive.wji` declaration under `std`, rows in `docs/std_surface.toml`) and two implementations behind one conformance suite: Rust in
 `windjammer-runtime` and native in the interpreter, the pattern ADR-0018 #1 used for enumerable. Q4 covers writing it in
 Windjammer later. Normative semantics, identical on every engine:
 
@@ -522,7 +522,7 @@ must hit WJ0413. Lower every method call as a read, and `method_write_vs_read` m
 | P2 refusal parity | Each must-fail case yields the same WJ code from `wj check`, `wj run` and `wj build` (ADR-0030); none is a translated rustc error (`WJ0099` count stays zero for these cases) |
 | P3 runtime conformance | The `std::reactive` suite (ported spike tests plus 4.5's semantics) passes on both implementations, with the same trace of effect runs |
 | P4 heuristic surface | `docs/heuristic-allowlist.toml` gains no entry; the new lowering module is added to `COUNTED_DIRS` in `tests/heuristic_surface_test.rs` with a count of zero |
-| P5 single writer | **Planned:** ADR-0001 calls for a fitness test that forbids ownership writers outside `src/ir`, but no such test exists yet. Step R1-2 adds it as `tests/ownership_single_writer_test.rs`, and it must stay green. `OWN-HANDLE` appears in `wj explain-ownership` |
+| P5 single writer | **Planned:** ADR-0001 calls for a fitness test that forbids ownership writers outside `src/ir`, but no such test exists yet. Step R1-2 adds it as the test `ownership_single_writer_test`, and it must stay green. `OWN-HANDLE` appears in `wj explain-ownership` |
 | P6 one way | `.get()` / `.set()` / `.update()` / `.peek()` on cells are WJ0407; the old `@component` struct path is deleted (R3-9); the std surface lists the `std::reactive` user surface and nothing else |
 | P7 format and tools | The formatter round-trips every new form; the LSP semantic tokens mark the contextual words in position only |
 | P8 agent-dx | The windjammer-ui SAMPLES.md counter and todo samples (minus `bind:`, R5) are written first-try by the haiku pilot arm at a rate measured against the builder-method baseline; a worse rate is reported, not hidden |
