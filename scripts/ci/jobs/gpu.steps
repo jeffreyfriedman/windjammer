@@ -5,6 +5,7 @@ real-device-selftest|bash scripts/verify-gpu-real-device.sh --self-test
 windows:windows-mutations|WJ_MUT_WINDOWS=1 sh scripts/verify-gpu-worker-mutations.sh
 wj-gpu-runtime|sh scripts/verify-wj-gpu-runtime.sh
 wj-gpu-runtime-selftest|sh scripts/verify-wj-gpu-runtime.sh --self-test
+wj-gpu-mutations-selftest|sh scripts/verify-wj-gpu-mutations.sh --self-test
 wj-gpu-runtime-tests|cargo test -p wj_gpu --no-default-features --locked
 linux:wj-gpu-mutant-g2|sh scripts/verify-wj-gpu-mutations.sh g2
 linux:wj-gpu-mutant-g3|sh scripts/verify-wj-gpu-mutations.sh g3
