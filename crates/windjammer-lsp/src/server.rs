@@ -291,6 +291,27 @@ impl WindjammerLanguageServer {
                     format!("fn({})", param_strs.join(", "))
                 }
             }
+            Type::ClosureTrait {
+                kind,
+                params,
+                return_type,
+                dynamic,
+            } => {
+                let param_strs: Vec<String> =
+                    params.iter().map(|t| self.type_to_string(t)).collect();
+                let head = if *dynamic { "dyn" } else { "impl" };
+                if let Some(ret) = return_type {
+                    format!(
+                        "{} {}({}) -> {}",
+                        head,
+                        kind,
+                        param_strs.join(", "),
+                        self.type_to_string(ret)
+                    )
+                } else {
+                    format!("{} {}({})", head, kind, param_strs.join(", "))
+                }
+            }
             Type::RawPointer { mutable, pointee } => {
                 if *mutable {
                     format!("*mut {}", self.type_to_string(pointee))
