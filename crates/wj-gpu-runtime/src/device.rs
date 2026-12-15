@@ -243,7 +243,7 @@ impl Device {
         for (h, clear) in spec.colors {
             let desc = self.texture_desc(*h)?;
             if !desc.render_target {
-                return Err("colour target texture was not created as a render target".to_string());
+                return Err("color target texture was not created as a render target".to_string());
             }
             colors.push(ColorTarget { texture: self.resolve(*h, ResourceKind::Texture)?, clear: clear.to_vec() });
         }
