@@ -81,6 +81,31 @@ pub(crate) fn extra_bin_sections(output_dir: &Path, source_dir: &Path) -> String
     stems.iter().map(|s| format!("[[bin]]\nname = \"{s}\"\npath = \"{s}.rs\"\n\n")).collect()
 }
 
+/// The `.rs` file names directly in `output_dir`, sorted. `read_dir` order is filesystem dependent (APFS sorts, ext4
+/// hashes), so every manifest decision that walks the directory starts from this list: the same sources give the same
+/// Cargo.toml on every OS.
+fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
+    let mut files: Vec<String> = std::fs::read_dir(output_dir)
+        .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| n.ends_with(".rs")).collect())
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// The root module of a library-only output: the file no other emitted file declares with `mod <stem>;`. Support
+/// modules (`mod ffi;` in the program's file) are never the root; with several candidates the first by name wins.
+fn pick_lib_root<'a>(files: &'a [String], texts: &[String]) -> Option<&'a str> {
+    let declared = |stem: &str| {
+        let decl = format!("mod {stem};");
+        texts.iter().any(|t| t.lines().any(|l| l.trim() == decl || l.trim() == format!("pub {decl}")))
+    };
+    files
+        .iter()
+        .find(|f| !declared(f.strip_suffix(".rs").unwrap_or(f)))
+        .or_else(|| files.first())
+        .map(String::as_str)
+}
+
 /// Generate Cargo.toml honoring `config` (`skip_cargo_toml_generation`, `runtime_path`).
 pub fn generate_single_file_cargo_toml_with_config(
     output_dir: &Path,
@@ -127,11 +152,12 @@ pub fn generate_single_file_cargo_toml_with_config(
         let mut target_sections = Vec::new();
         let mut has_library_only = false;
 
-        if let Ok(entries) = fs::read_dir(output_dir) {
-            for entry in entries.flatten() {
-                if let Some(filename) = entry.file_name().to_str() {
-                    if filename.ends_with(".rs") && filename != "lib.rs" {
-                        let file_path = entry.path();
+        {
+            for filename in sorted_rs_files(output_dir) {
+                {
+                    let filename = filename.as_str();
+                    if filename != "lib.rs" {
+                        let file_path = output_dir.join(filename);
                         let file_type = detect_rust_file_type(&file_path);
                         let target_name = filename.strip_suffix(".rs").unwrap_or(filename);
 
@@ -160,23 +186,17 @@ pub fn generate_single_file_cargo_toml_with_config(
         if !target_sections.is_empty() {
             format!("{}\n", target_sections.join("\n"))
         } else if has_library_only {
-            // Library-only: use first .rs file as [lib], no [[bin]] or [[test]]
-            if let Ok(entries) = fs::read_dir(output_dir) {
-                for entry in entries.flatten() {
-                    if let Some(filename) = entry.file_name().to_str() {
-                        if filename.ends_with(".rs") {
-                            let target_name = filename.strip_suffix(".rs").unwrap_or(filename);
-                            let lib_section = format!(
-                                "[lib]\nname = \"{}\"\npath = \"{}\"\n\n",
-                                target_name.replace('-', "_"),
-                                filename
-                            );
-                            return write_cargo_toml(output_dir, source_dir, &lib_section, config);
-                        }
-                    }
+            // Library-only: the root module is the [lib]; no [[bin]] or [[test]].
+            let files = sorted_rs_files(output_dir);
+            let texts: Vec<String> = files.iter().map(|f| fs::read_to_string(output_dir.join(f)).unwrap_or_default()).collect();
+            match pick_lib_root(&files, &texts) {
+                Some(filename) => {
+                    let target_name = filename.strip_suffix(".rs").unwrap_or(filename);
+                    let lib_section = format!("[lib]\nname = \"{}\"\npath = \"{}\"\n\n", target_name.replace('-', "_"), filename);
+                    return write_cargo_toml(output_dir, source_dir, &lib_section, config);
                 }
+                None => String::new(),
             }
-            String::new()
         } else {
             String::new()
         }
@@ -425,5 +445,21 @@ edition = "2021"
 
         fs::remove_dir_all(&out).ok();
         fs::remove_dir_all(&src).ok();
+    }
+}
+
+#[cfg(test)]
+mod lib_root_tests {
+    use super::pick_lib_root;
+
+    #[test]
+    fn support_module_is_never_the_lib_root_whatever_the_listing_order() {
+        let program = "mod ffi;\npub struct S;\n".to_string();
+        let support = "use super::*;\npub fn noop() {}\n".to_string();
+        for names in [["ffi.rs", "program.rs"], ["program.rs", "ffi.rs"]] {
+            let texts: Vec<String> = names.iter().map(|n| if *n == "ffi.rs" { support.clone() } else { program.clone() }).collect();
+            let files: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            assert_eq!(pick_lib_root(&files, &texts), Some("program.rs"));
+        }
     }
 }

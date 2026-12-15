@@ -594,6 +594,13 @@ fn own_stages_emitted_vs_ir(files: &[String]) -> BTreeMap<String, String> {
     out
 }
 
+/// The `#` comment lines that follow the last entry of a list file (its provenance footer), each ending in a newline.
+fn trailing_comments(text: &str) -> String {
+    let mut tail: Vec<&str> = text.lines().rev().take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#')).collect();
+    tail.reverse();
+    tail.into_iter().filter(|l| !l.trim().is_empty()).skip_while(|l| l.starts_with("# Formals") || l.starts_with("# <file>")).map(|l| format!("{l}\n")).collect()
+}
+
 /// Gate 5 (ownership decided once): the inventory of formals codegen re-decides after the solver may only shrink. A rule
 /// that changes an emitted formal belongs in the solver, where callers read it (docs/spec/inference.md, D-OWN-STAGES).
 #[test]
@@ -614,6 +621,8 @@ fn gate5_formals_emitted_against_the_ir_only_shrink() {
         for (k, v) in &now {
             s.push_str(&format!("{k} | {v}\n"));
         }
+        // Keep the provenance comment(s) recorded after the entries (where and how the list was recorded).
+        s.push_str(&trailing_comments(&std::fs::read_to_string(root().join(OWN_STAGES_INVENTORY)).unwrap_or_default()));
         std::fs::write(root().join(OWN_STAGES_INVENTORY), s).unwrap();
         return;
     }
