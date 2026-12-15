@@ -21,8 +21,13 @@ fn is_text(t: &crate::parser::Type) -> bool {
 
 /// How a surface parameter is passed: `(value type, ownership, Rust formal is a shared reference)`.
 /// `string` is `&str`; `&T` / `&mut T` (generated for Rust `&T`, `&[T]`, `&mut T`) borrow a `T`.
-fn passing(t: &crate::parser::Type) -> (&crate::parser::Type, &'static str, bool) {
+fn passing<'a>(p: &'a crate::parser::Parameter<'_>) -> (&'a crate::parser::Type, &'static str, bool) {
     use crate::parser::Type;
+    let t = &p.type_;
+    // `@owned s: string` is Rust `String` by value: the call site hands over an owned `String`.
+    if is_text(t) && p.has_decorator("owned") {
+        return (t, "Owned", false);
+    }
     match t {
         Type::Reference(inner) => (inner, "Borrowed", true),
         Type::MutableReference(inner) => (inner, "MutBorrowed", false),
@@ -35,9 +40,15 @@ fn passing(t: &crate::parser::Type) -> (&crate::parser::Type, &'static str, bool
 /// methods of opaque crate types (ADR-0031) under `Type::method`, as path dependencies publish theirs.
 pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
     let mut meta = CrateMetadata::new();
+    add_surface(&mut meta, surface, "");
+    meta
+}
+
+/// Add `surface`'s functions to `meta`, each key prefixed with `prefix` (`"shout_ffi::"` for a module of the package).
+fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
     let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
     for (ty, f) in all {
-        let passed: Vec<_> = f.parameters.iter().filter(|p| p.name != "self").map(|p| passing(&p.type_)).collect();
+        let passed: Vec<_> = f.parameters.iter().filter(|p| p.name != "self").map(|p| passing(p)).collect();
         let sig = FunctionSignature {
             params: passed.iter().map(|(t, _, _)| ModuleMetadata::serialize_type(t)).collect(),
             formal_params: Vec::new(),
@@ -53,12 +64,24 @@ pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
             is_trait_method: false,
         };
         let key = match ty {
-            Some(t) => format!("{t}::{}", f.name),
-            None => f.name.clone(),
+            Some(t) => format!("{prefix}{t}::{}", f.name),
+            None => format!("{prefix}{}", f.name),
         };
         meta.functions.insert(key, sig);
     }
-    meta
+}
+
+/// Crate key of the package's own Rust half in the build's external metadata.
+const OWN_HALF: &str = "own_rust_half";
+
+/// The package's own Rust modules (`crate::<module>::f`, hand-written Rust the library includes) as crate metadata,
+/// so call sites in `.wj` borrow or own what those functions take, as they do for a dependency's surface.
+fn own_half_metadata(root: &Path) -> Option<CrateMetadata> {
+    let mut meta = CrateMetadata::new();
+    for (module, surface) in crate::package::own_rust::own_rust_surfaces(root) {
+        add_surface(&mut meta, &surface, &format!("{module}::"));
+    }
+    (!meta.functions.is_empty()).then_some(meta)
 }
 
 /// Write the metadata of every surface of the project that contains `build_path` and return
@@ -67,16 +90,17 @@ pub(crate) fn surface_metadata_paths(build_path: &Path) -> HashMap<String, PathB
     let mut out = HashMap::new();
     let Some(root) = crate::module_system::project::find_manifest_dir(build_path) else { return out };
     let crates = rust_surface::load(&root);
-    for s in &crates.surfaces {
-        let dir = root.join(".wj-cache").join(CACHE_SUBDIR).join(&s.crate_name);
-        let Ok(json) = serde_json::to_string_pretty(&surface_metadata(s)) else { continue };
+    let all = crates.surfaces.iter().map(|s| (s.crate_name.clone(), surface_metadata(s))).chain(own_half_metadata(&root).map(|m| (OWN_HALF.to_string(), m)));
+    for (name, meta) in all {
+        let dir = root.join(".wj-cache").join(CACHE_SUBDIR).join(&name);
+        let Ok(json) = serde_json::to_string_pretty(&meta) else { continue };
         let file = dir.join("metadata.json");
         if std::fs::read_to_string(&file).ok().as_deref() != Some(json.as_str())
             && (std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, &json).is_err())
         {
             continue;
         }
-        out.insert(s.crate_name.clone(), dir);
+        out.insert(name, dir);
     }
     out
 }

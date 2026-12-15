@@ -117,6 +117,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj test --doc` | Run only the doctests (```wj examples in `///` doc comments) | tested |
 | `wj test --filter` | Run only tests matching this pattern | tested |
 | `wj test --interpret` | Run tests (`@test` / `test_*` in `*_test.wj`) in the interpreter: no cargo, no rustc | tested |
+| `wj test --jobs` | Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share. Env: WJ_TEST_JOBS (the flag wins). Default: all cores | tested |
 | `wj test --json` | Output results as JSON for tooling | preview |
 | `wj test --library` | Compile the library under test (default when `src/` has `.wj` files) | preview |
 | `wj test --list` | List discovered test files and functions, then exit without compiling | tested |
@@ -165,6 +166,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj test --simulate` | Run each interpreted test in the deterministic simulated world (ADR-0021) | tested |
 | `wj test --seed` | With --simulate: the seed of the world | tested |
 | `wj test --seeds` | With --simulate: try every seed in A..B; a test fails with the first failing seed and the command that reproduces it | tested |
+| `wj test --timeout` | With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124) | tested |
 | `wj test --faults` | With --simulate: probability that a file or network call fails, drawn from the seed | tested |
 | `wj run --journal` | Interpreted runs keep the step journals of durable fn runs in a directory, so a crashed run resumes where it stopped (ADR-0021) | tested |
 | `wj run --crash-after` | With --journal: exit abruptly after the N-th journaled step, to test crash recovery | tested |
@@ -176,16 +178,20 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj run --no-jit` | Interpreted runs: do not compile hot integer functions to machine code (ADR-0020; the same as `WJ_JIT=0`); they run in the resolved engine's closures | tested |
 | `wj run --jit` | Interpreted runs: `on` (default) or `off`: machine code for hot integer functions (ADR-0020) | tested |
 | `wj run --jit-loop-hot` | Interpreted runs (internal, hidden from help; env WJ_JIT_LOOP_HOT): closure-engine iterations before a hot loop enters machine code; 0 makes every loop try at its first iteration (stress tests) | tested |
-| `wj run --for-mut-lower` | Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; off by default): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged | tested |
+| `wj run --for-mut-lower` | Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; on by default, WJ_FOR_MUT_LOWER=0 turns it off): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged | tested |
 | `wj run --jit-debug` | Interpreted runs (internal, hidden from help; env WJ_JIT_DEBUG): report on stderr which loops run as machine code and why others do not | tested |
 | `wj run --jit-mutant` | Interpreted runs (internal, hidden from help; env WJ_JIT_MUTANT): in debug builds, leave one machine-code check out for the mutation gate; release builds ignore it | tested |
 | `wj run --jit-inline-step` | Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code, or call it natively, and inline a pure helper called in an expression (a measurement switch) | tested |
 | `wj run --jit-shadow-check` | Interpreted runs (internal, hidden from help; env WJ_JIT_SHADOW_CHECK; off by default, always on in debug builds): with --jit-inline-step, an exit from machine code inside an inlined call checks that the callee's variables were saved with their current values, and fails loudly on a difference (a test switch); output is unchanged | tested |
+| `wj run --gpu` | Interpreted runs (internal, hidden from help; env WJ_GPU; `off` by default): `--gpu force` runs each loop the GPU offload rules admit through the user's GPU worker, verifies every result against the CPU and keeps the CPU's result on any difference, so the output is unchanged; with no worker the CPU runs every loop and `--jit-debug` says so on one `[gpu]` line | tested |
+| `wj run --gpu-spool` | Interpreted runs (internal, hidden from help; env WJ_GPU_SPOOL): the GPU worker's spool directory for `--gpu force`, instead of the user's cache directory; a missing directory means no worker, and the output is unchanged | tested |
 | `wj test --jit-debug` | Interpreted tests (internal, hidden from help; env WJ_JIT_DEBUG): print the fast-path counters of the whole run (one `[fast]` line) on stderr; stdout is unchanged | tested |
-| `wj test --for-mut-lower` | Interpreted tests (internal, hidden from help; env WJ_FOR_MUT_LOWER; off by default): the same switch as `wj run --for-mut-lower`, applied to every test's interpreter; output is unchanged | tested |
+| `wj test --for-mut-lower` | Interpreted tests (internal, hidden from help; env WJ_FOR_MUT_LOWER; on by default, WJ_FOR_MUT_LOWER=0 turns it off): the same switch as `wj run --for-mut-lower`, applied to every test's interpreter; output is unchanged | tested |
 | `wj test --jit-mutant` | Interpreted tests (internal, hidden from help; env WJ_JIT_MUTANT): in debug builds, leave one machine-code check out for the mutation gate, as `wj run --jit-mutant`; release builds ignore it | tested |
 | `wj test --jit-inline-step` | Interpreted tests (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): the same switch as `wj run --jit-inline-step`, applied to every test's interpreter; output is unchanged. The interpreter switches reach the interpreter of `wj run` and of `wj test --interpret` only; doctests (src/doctest/check.rs), the pair-list runner (pair_run), code_mode, hot, the debugger and the repl ignore them | tested |
 | `wj test --jit-shadow-check` | Interpreted tests (internal, hidden from help; env WJ_JIT_SHADOW_CHECK; off by default, always on in debug builds): the same switch as `wj run --jit-shadow-check`, applied to every test's interpreter; output is unchanged | tested |
+| `wj test --gpu` | Interpreted tests (internal, hidden from help; env WJ_GPU; `off` by default): the same switch as `wj run --gpu`, applied to every test's interpreter; output is unchanged | tested |
+| `wj test --gpu-spool` | Interpreted tests (internal, hidden from help; env WJ_GPU_SPOOL): the same switch as `wj run --gpu-spool`, applied to every test's interpreter; output is unchanged | tested |
 | `wj run --pair-list` | Interpreted runs (internal, hidden from help): run every program listed in FILE under the tree walker and the resolved engine in one process, without the check, and print a JSON line per program and engine (exit status, stdout, stderr); the drift fuzz step's batch mode (ADR-0038 C4) | tested |
 | `wj run --engine` | Interpreted runs: `resolved` (default: compiled closures, ADR-0020; functions outside its subset run in the tree walker) or `walker` (the tree walker only, the reference semantics) | tested |
 | `wj run --hash-seed` | Interpreted runs: perturb HashMap/HashSet iteration order (0 = key order; N = a reproducible shuffle) to expose programs that depend on Rust's unspecified hash order (ADR-0021 D6) | tested |

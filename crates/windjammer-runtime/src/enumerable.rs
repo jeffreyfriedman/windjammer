@@ -212,6 +212,40 @@ pub trait WjCollExt<T: Clone> {
     fn wj_to_list(&self) -> Vec<T> {
         self.wj_items().collect()
     }
+    /// `xs.to_f32s()`: round to nearest-even; a NaN becomes a quiet NaN keeping its sign and top 22 payload bits.
+    fn wj_to_f32s(&self) -> Vec<f32>
+    where
+        T: WjToF32,
+    {
+        self.wj_items().map(|x| f32::from_bits(x.wj_f32_bits())).collect()
+    }
+}
+
+/// The element types `to_f32s` accepts. Explicit bit operations for NaN (Rust leaves `as f32` of a NaN unspecified).
+pub trait WjToF32 {
+    fn wj_f32_bits(&self) -> u32;
+}
+
+impl WjToF32 for f64 {
+    fn wj_f32_bits(&self) -> u32 {
+        if self.is_nan() {
+            let b = self.to_bits();
+            (((b >> 63) as u32) << 31) | 0x7fc0_0000 | (((b >> 29) & 0x003f_ffff) as u32)
+        } else {
+            (*self as f32).to_bits()
+        }
+    }
+}
+
+impl WjToF32 for f32 {
+    fn wj_f32_bits(&self) -> u32 {
+        let b = self.to_bits();
+        if self.is_nan() {
+            (b & 0x8000_0000) | 0x7fc0_0000 | (b & 0x003f_ffff)
+        } else {
+            b
+        }
+    }
 }
 
 impl<C: ?Sized, T: Clone> WjCollExt<T> for C

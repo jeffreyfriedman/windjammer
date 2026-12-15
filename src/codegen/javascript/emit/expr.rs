@@ -68,7 +68,7 @@ impl<'m> Js<'m> {
                 let f = self.find_fn(None, name);
                 Ok(format!("{}({})", ident(name), self.args_for(f, args)?))
             }
-            PK::StdCall { module, name, args } => Ok(format!("$std_{module}_{name}({})", self.args(args)?)),
+            PK::StdCall { module, name, args } => Ok(format!("{}({})", crate::codegen::portable::std_modules::js_symbol(module, name), self.args(args)?)),
             PK::StaticCall { owner, name, args } => self.static_call(owner, name, args, &e.ty),
             PK::CallValue { f, args } => Ok(format!("{}({})", self.expr_paren(f)?, self.args(args)?)),
             PK::Method { recv, name, args, res } => self.method(recv, name, args, res, &e.ty),
@@ -185,7 +185,7 @@ impl<'m> Js<'m> {
 
     fn struct_lit(&mut self, name: &str, fields: &[(String, PExpr)]) -> PResult<String> {
         let Some(decl) = self.m.structs.iter().find(|s| s.name == name) else { return self.unsupported(format!("struct `{name}`")) };
-        // The spec evaluates the field initialisers in the order they are written, not the declaration order.
+        // The spec evaluates the field initializers in the order they are written, not the declaration order.
         let mut order = Vec::new();
         for (fname, _) in &decl.fields {
             let Some(at) = fields.iter().position(|(n, _)| n == fname) else { return self.unsupported(format!("missing field `{fname}` in `{name}` literal")) };

@@ -63,7 +63,7 @@ fn parse_and_drop(leak: bool) {
 
 fn growth(leak: bool, n: usize) -> isize {
     for _ in 0..20 {
-        parse_and_drop(leak); // warm up lazily initialised statics
+        parse_and_drop(leak); // warm up lazily initialized statics
     }
     let before = LIVE.load(Ordering::SeqCst);
     for _ in 0..n {

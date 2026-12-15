@@ -128,17 +128,19 @@ Usage: wj run [OPTIONS] [PATH [ARGS]...]...
 | `--error-format` | FORMAT |  | How diagnostics and failed runs report on stderr: `human` (default); `agent`, one compact line per diagnostic (location, code, message, first help, fixes) for tools and coding agents; or `json` (interpreted runs: one last line in the diagnostics schema with `stack` and `locals`, ADR-0036). Program stdout and the exit status do not change. `WJ_ERROR_FORMAT` sets the default for every command |
 | `--speculate` | SPECULATE |  | Interpreted runs: also start a compiled build of the same content in the background (lowest priority, offline, one at a time, skipped on a busy machine); the next interpreted run reports a failed build (ADR-0033) |
 | `--hot` | HOT |  | Interpret and apply edits to function bodies while the program runs, keeping its state (preview, ADR-0021) |
-| `--sched-seed` | N | 0 | Interpreted runs: thread schedule seed (0 = FIFO run-to-block; N explores another reproducible interleaving at every synchronisation point) |
+| `--sched-seed` | N | 0 | Interpreted runs: thread schedule seed (0 = FIFO run-to-block; N explores another reproducible interleaving at every synchronization point) |
 | `--hash-seed` | N | 0 | Interpreted runs: perturb HashMap/HashSet iteration order (0 = key order; N = a reproducible shuffle) to expose programs that depend on Rust's unspecified hash order (ADR-0021 D6) |
 | `--engine` | ENGINE | resolved | Interpreted runs: `resolved` (default: compiled closures, ADR-0020; functions outside its subset run in the tree walker) or `walker` (the tree walker only, the reference semantics) |
 | `--no-jit` | NO_JIT |  | Interpreted runs: do not compile hot integer functions to machine code (ADR-0020; the same as `WJ_JIT=0`); they run in the resolved engine's closures |
 | `--jit` | on\|off | on | Interpreted runs: `on` (default) or `off`: machine code for hot integer functions (ADR-0020) |
 | `--jit-loop-hot` | N |  | Interpreted runs: closure-engine iterations before a hot loop enters machine code (testing: 0 makes every loop try at its first iteration) |
 | `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not (`wj test`: the counters of the whole run, once) |
-| `--for-mut-lower` | FOR_MUT_LOWER |  | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (off by default) |
+| `--for-mut-lower` | FOR_MUT_LOWER | true | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (on by default; `WJ_FOR_MUT_LOWER=0` turns it off) |
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
 | `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
 | `--jit-shadow-check` | JIT_SHADOW_CHECK |  | Interpreted runs (test switch; always on in debug builds): an exit inside an inlined step call checks the callee's shadow stores against the exit's own values |
+| `--gpu` | MODE | off | Interpreted runs (resolved engine): `force` runs every eligible loop through the GPU worker, each result verified against the CPU (the output is the CPU's); `off` (the default) never does |
+| `--gpu-spool` | DIR |  | Interpreted runs: the GPU worker's spool directory (default: the user's cache directory) |
 | `--no-lint` | NO_LINT |  | Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it |
 | `--no-locals` | NO_LOCALS |  | Interpreted runs: leave the bindings of the failing frame out of the error report (they are redacted when they look like secrets, and this drops them altogether) |
 | `--pair-list` | FILE |  | Interpreted runs (internal, hidden from help): run every program listed in FILE (one path per line) under the tree walker and the resolved engine in this one process and print a JSON line per program and engine (exit status, stdout, stderr); the drift fuzz step's batch mode (ADR-0038 C4) |
@@ -219,6 +221,7 @@ Usage: wj test [OPTIONS] [PATH]
 | `-f`, `--filter` | FILTER |  | Run only tests matching this pattern |
 | `--nocapture` | NOCAPTURE |  | Show output from passing tests |
 | `--parallel` | PARALLEL | true | Run tests in parallel (default: true) |
+| `-j`, `--jobs` | N |  | Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share. Env: WJ_TEST_JOBS (the flag wins). Default: all cores |
 | `--json` | JSON |  | Output results as JSON for tooling |
 | `--library` | LIBRARY | true | Compile the library under test (default when `src/` has `.wj` files) |
 | `--module-file` | MODULE_FILE |  | Generate scoped `mod.rs` layout after transpile (same as `wj build --module-file`) |
@@ -236,14 +239,17 @@ Usage: wj test [OPTIONS] [PATH]
 | `--seed` | N |  | With --simulate: the seed of the world |
 | `--seeds` | A..B |  | With --simulate: try every seed in A..B (inclusive); a test fails with the first seed that fails it |
 | `--faults` | RATE | 0 | With --simulate: probability (0 to 1) that a file or network call fails |
+| `--timeout` | SECS |  | With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124) |
 | `--watch` | WATCH |  | Re-run the tests on every source change |
 | `--doc` | DOC |  | Run only the doctests (```wj examples in `///` doc comments) |
 | `--compiled` | COMPILED |  | Also build and run each doctest through the Rust backend (default: interpreter only) |
 | `--jit-debug` | JIT_DEBUG |  | Interpreted runs: report on stderr which loops run as machine code and why others do not (`wj test`: the counters of the whole run, once) |
-| `--for-mut-lower` | FOR_MUT_LOWER |  | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (off by default) |
+| `--for-mut-lower` | FOR_MUT_LOWER | true | Interpreted runs (resolved engine): run a writing loop (`for p in mut v`) whose body uses `p` only through field paths as an index loop over `v`'s element rows (on by default; `WJ_FOR_MUT_LOWER=0` turns it off) |
 | `--jit-mutant` | NAME |  | Interpreted runs (debug builds only): leave one machine-code check out (mutation tests) |
 | `--jit-inline-step` | JIT_INLINE_STEP |  | Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively |
 | `--jit-shadow-check` | JIT_SHADOW_CHECK |  | Interpreted runs (test switch; always on in debug builds): an exit inside an inlined step call checks the callee's shadow stores against the exit's own values |
+| `--gpu` | MODE | off | Interpreted runs (resolved engine): `force` runs every eligible loop through the GPU worker, each result verified against the CPU (the output is the CPU's); `off` (the default) never does |
+| `--gpu-spool` | DIR |  | Interpreted runs: the GPU worker's spool directory (default: the user's cache directory) |
 
 ## `wj replay`
 

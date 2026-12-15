@@ -152,7 +152,7 @@ fn bracket_code(msg: &str) -> Option<String> {
 }
 
 /// Run `wj check`'s in-process front end (`windjammer::check::check_sources`) on one file and
-/// return its diagnostics in the oracle's normalised form.
+/// return its diagnostics in the oracle's normalized form.
 pub fn collect_check(file: &str, src: &str) -> Vec<Found> {
     check_diagnostics(file, src)
         .into_iter()

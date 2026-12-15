@@ -85,14 +85,14 @@ class StreamParse(unittest.TestCase):
         self.assertEqual(log[0]["output"], 60)                       # last usage of a message id wins, no double count
         self.assertEqual(log[0]["calls"], ["mcp__windjammer__docs_search"])
         self.assertEqual(log[0]["result_chars"], 700); self.assertEqual(log[1]["result_chars"], 4)
-        s = stream.summarise(log, tools)
+        s = stream.summarize(log, tools)
         self.assertEqual(s["first_turn_input"], 1005)
         self.assertEqual(s["mcp_calls"], {"mcp__windjammer__docs_search": 1})
         self.assertEqual(s["tool_result_tokens_est"], 201)
 
     def test_empty_and_truncated_streams(self):
         self.assertEqual(stream.parse("")[0], None)
-        self.assertEqual(stream.summarise([], [])["first_turn_input"], None)
+        self.assertEqual(stream.summarize([], [])["first_turn_input"], None)
 
 
 class TrialAttribution(unittest.TestCase):

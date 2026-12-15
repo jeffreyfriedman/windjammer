@@ -1,0 +1,15 @@
+// gate O1: a prefix sum reads the vector it writes at [i-1] (E7); mutant `gpunoe7` admits it
+fn main() {
+    let n = 64
+    let mut x: Vec<f32> = Vec::new()
+    let mut out: Vec<f32> = Vec::new()
+    for k in 0..n {
+        x.push(k as f32 * 0.5)
+        out.push(0.0)
+    }
+    // expect: refuse(E7)
+    for i in 1..n {
+        out[i] = out[i - 1] + x[i]
+    }
+    println("${out[63]}")
+}

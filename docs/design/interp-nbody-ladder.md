@@ -208,7 +208,7 @@ single saving.
 ### L2: step 2a, the native call without the handoff
 
 As designed in interp-call-unit.md sections 1-8 and 9 (2.0 refactor + 2a). For nbody it is mainly the **frame half
-that L3 reuses as its deopt materialiser**. Projected 185-585 Ir/step on its own (10,500-10,900 from 11,085). Skip
+that L3 reuses as its deopt materializer**. Projected 185-585 Ir/step on its own (10,500-10,900 from 11,085). Skip
 2b (the handoff, a further 900-1,300) and 2c on this path. Once the callee is inlined, views never cross a call.
 Build them only if L3 slips by more than a quarter.
 
@@ -217,7 +217,7 @@ Build them only if L3 slips by more than a quarter.
 As in interp-struct-vec-loops.md section 8, step 5:
 
 - inline `advance` into the step loop's unit;
-- an exit inside the inlined body calls `rt::materialise_callee`, which runs 2a's `fill_frame`, `enter_compiled`
+- an exit inside the inlined body calls `rt::materialize_callee`, which runs 2a's `fill_frame`, `enter_compiled`
   and `bind_params`, writes the callee spills, resumes `level` in the callee frame, and finishes;
 - a `Ref` parameter binds to the caller's own `Bind::Handle`, a scalar parameter to a fresh variable.
 
@@ -233,7 +233,7 @@ With L1 in place, the whole step loop is one view-stable nest, so `rows::fill` r
   argument vectors. L3 removes the call, so they go with it. The machine code allocates nothing. E2 checks this:
   malloc calls per step on v1 should be about 0.
 - **Risk:** the P3 hazard. A trap at iteration k of an inlined loop has committed k-1 iterations, so the exit must
-  resume inside the callee. Lazy materialisation closes it only if 2a's frame half is the code that builds the frame
+  resume inside the callee. Lazy materialization closes it only if 2a's frame half is the code that builds the frame
   ([interp-soundness/p3.md](interp-soundness/p3.md); interp-call-unit.md section 0.1). Failing-frame locals (ADR-0036) and backtraces must match the
   closure engine's.
 - **Gates:**

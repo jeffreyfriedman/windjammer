@@ -10,6 +10,22 @@ use crate::parser::{Expression, Type};
 
 use crate::analyzer::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS as ITERATOR_ONLY;
 
+/// The value type behind one reference (`&Option<T>` is read as `Option<T>`).
+/// A signed default of an `Option<usize>` index: see `signed_index_default`.
+pub(in crate::codegen::rust) struct SignedIndexDefault<'ast> {
+    pub lazy: bool,
+    pub default: &'ast Expression<'ast>,
+    pub neg_literal: Option<i64>,
+    pub is_i64: bool,
+}
+
+fn peel_ref(ty: &Type) -> &Type {
+    match ty {
+        Type::Reference(t) | Type::MutableReference(t) => t,
+        other => other,
+    }
+}
+
 /// Collections whose `.iter()` yields the adapters' input.
 fn is_collection(ty: &Type) -> bool {
     match ty {
@@ -125,6 +141,37 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The one ownership decision for a payload default, read by `x.unwrap_or(d)` and by `x ?? d` alike: the
+    /// default is an owned payload, so the receiver must give an owned payload too. When the receiver may not be
+    /// moved, its value is read instead (a Copy option is copied, any other cloned; never `.as_ref()`, which makes
+    /// the result a reference: rustc E0308 against the owned default, E0507 on a move). The receiver may not be
+    /// moved when it is
+    /// - a field whose root is behind a reference (a borrowed parameter, a borrowed loop or match binding),
+    /// - a field of an owned binding that is read again after this statement (liveness), or
+    /// - a binding the function emits as a reference (`&Option<T>`, declared or inferred).
+    ///   An owned binding that is not read again is moved as is. Returns whether the receiver was rewritten.
+    fn read_payload_default_receiver_by_value(&self, object: &Expression<'ast>, recv_ty: Option<&Type>, obj_str: &mut String) -> bool {
+        let Some(owned @ (Type::Option(payload) | Type::Result(payload, _))) = recv_ty.map(peel_ref) else { return false };
+        if matches!(payload.as_ref(), Type::Reference(_) | Type::MutableReference(_)) {
+            return false;
+        }
+        let behind_reference = match object {
+            Expression::FieldAccess { .. } => {
+                self.field_access_root_is_behind_reference(object) || self.field_root_read_again(object)
+            }
+            Expression::Identifier { name, .. } => {
+                matches!(recv_ty, Some(Type::Reference(_) | Type::MutableReference(_))) || self.binding_is_known_borrow(name)
+            }
+            _ => false,
+        };
+        if !behind_reference {
+            return false;
+        }
+        let base = obj_str.strip_suffix(".as_ref()").unwrap_or(obj_str.as_str()).to_string();
+        *obj_str = if self.is_type_copy(owned) || base.ends_with(".clone()") { base } else { format!("{base}.clone()") };
+        true
+    }
+
     /// Does the std declaration make `recv.method(d)` the payload default of an `Option<T>`/`Result<T, E>`: one parameter and a
     /// result of the payload type `T`? `lazy` asks for a default given as a function returning `T` (`unwrap_or_else`), otherwise
     /// the default is a `T` itself (`unwrap_or`). Decided by the declared signature, never by the method's name.
@@ -141,6 +188,70 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 is_payload(param)
             }
+    }
+
+    /// The one decision behind `idx.unwrap_or(d)` / `idx ?? d` on an `Option<usize>` (`find`, `position`) with a signed
+    /// default (`-1`, an `int` value): the result is the WJ `int`, as in the interpreter. `??` desugars to
+    /// `unwrap_or_else(|| d)`, so both spellings come through here. A non-negative literal default keeps the `usize`
+    /// result. Type inference (the result is `int`) and codegen (the index widens to `i64`) both read this.
+    pub(in crate::codegen::rust) fn signed_index_default(
+        &self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        method: &str,
+        recv_ty: Option<&Type>,
+    ) -> Option<SignedIndexDefault<'ast>> {
+        if arguments.len() != 1 {
+            return None;
+        }
+        // the std declaration says whether `method` is the payload default (eager `T` or lazy `fn() -> T`)
+        let lazy = self.declares_payload_default(recv_ty.map(peel_ref), method, true);
+        if !lazy && !self.declares_payload_default(recv_ty.map(peel_ref), method, false) {
+            return None;
+        }
+        let Some(Type::Option(payload)) = recv_ty.map(peel_ref) else { return None };
+        if !crate::codegen::rust::type_casting::type_is_usize(payload) {
+            return None;
+        }
+        let mut default = arguments[0].1;
+        if lazy {
+            let Expression::Closure { body, .. } = default else { return None };
+            default = body;
+        }
+        let neg_literal = match default {
+            Expression::Unary { op: crate::parser::UnaryOp::Neg, operand: Expression::Literal { value: crate::parser::Literal::Int(n), .. }, .. } => Some(*n),
+            _ => None,
+        };
+        let inferred = self.infer_expression_type(default);
+        // a bare literal keeps the `usize` result (`let i: usize = s.find(x) ?? 0`); only a non-literal `int` widens
+        let signed = !matches!(default, Expression::Literal { .. }) && inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
+        if neg_literal.is_none() && !signed {
+            return None;
+        }
+        Some(SignedIndexDefault { lazy, default, neg_literal, is_i64: matches!(inferred, Some(Type::Int)) })
+    }
+
+    /// Widen the index of a `signed_index_default` call to `i64`, with the default at `i64`.
+    pub(super) fn widen_index_option_for_signed_default(
+        &mut self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        method: &str,
+        recv_ty: Option<&Type>,
+        obj_str: &mut String,
+        args: &mut [String],
+    ) {
+        if args.len() != 1 {
+            return;
+        }
+        let Some(d) = self.signed_index_default(arguments, method, recv_ty) else { return };
+        let text = match d.neg_literal {
+            Some(n) => format!("-{n}_i64"),
+            None => {
+                let e = self.generate_expression(d.default);
+                if d.is_i64 { e } else { format!("({e}) as i64") }
+            }
+        };
+        obj_str.push_str(".map(|__i| __i as i64)");
+        args[0] = if d.lazy { format!("|| {text}") } else { text };
     }
 
     /// `Option<&T>.unwrap_or(default)`: the default has the owned element type. Lookups yield `Option<&T>`; a Copy `T`
@@ -170,17 +281,13 @@ impl<'ast> CodeGenerator<'ast> {
         {
             args[0].replace_range(..2, "|_|");
         }
-        // `r.f ?? d` (`unwrap_or_else(|| d)`) consumes the field place as `unwrap_or` does: a field of an owned
-        // binding that is read again (the field, or the whole binding) is copied first.
-        if args.len() == 1 && self.declares_payload_default(recv_ty, method, true) {
-            if let (Expression::FieldAccess { .. }, Some(Type::Option(inner) | Type::Result(inner, _))) = (object, recv_ty) {
-                if !matches!(inner.as_ref(), Type::Reference(_)) && self.field_root_read_again(object) {
-                    let base = obj_str.strip_suffix(".as_ref()").unwrap_or(obj_str.as_str()).to_string();
-                    *obj_str = if self.is_type_copy(inner) || base.ends_with(".clone()") { base } else { format!("{base}.clone()") };
-                }
+        // `x ?? d` desugars to `unwrap_or_else(|| d)` (or `unwrap_or(d)`): both read the receiver by the one
+        // decision below, so `??` emits what `unwrap_or` emits in the same position.
+        let lazy = args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, true);
+        if (lazy || (args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, false)))
+            && (self.read_payload_default_receiver_by_value(object, recv_ty, obj_str) || lazy) {
+                return;
             }
-            return;
-        }
         // `it.next()` on a synthetic `Vec<&T>` iterator type is `Option<&T>`.
         let derived = match object {
             Expression::MethodCall { object: it, method: m, .. }
@@ -196,19 +303,6 @@ impl<'ast> CodeGenerator<'ast> {
         if args.len() != 1 || !self.declares_payload_default(recv_ty.or(derived.as_ref()), method, false) {
             return;
         }
-        // `r.name.unwrap_or(d)` with `r` behind a reference: the value of the field is read, never moved out of
-        // the borrow. A Copy option (`Option<bool>`) is copied; any other is cloned, so the result has the
-        // field's owned type, as the default does (rustc E0308 on `.as_ref().unwrap_or(String)`, E0507 on a move).
-        if let (Expression::FieldAccess { .. }, Some(Type::Option(inner))) = (object, recv_ty) {
-            if !matches!(inner.as_ref(), Type::Reference(_))
-                && (self.field_access_root_is_behind_reference(object) || self.field_root_read_again(object))
-            {
-                let base = obj_str.strip_suffix(".as_ref()").unwrap_or(obj_str.as_str()).to_string();
-                let copy = self.is_type_copy(inner);
-                *obj_str = if copy || base.ends_with(".clone()") { base } else { format!("{base}.clone()") };
-                return;
-            }
-        }
         let Some(Type::Option(inner)) = recv_ty.or(derived.as_ref()) else { return };
         let Type::Reference(pointee) = inner.as_ref() else { return };
         let is_text = matches!(pointee.as_ref(), Type::String)
@@ -222,10 +316,9 @@ impl<'ast> CodeGenerator<'ast> {
             // An explicit `unwrap_or(&0)` keeps the reference result (`Option<&T>::unwrap_or(&T)`);
             // copying the receiver there would make the `&0` default a type error.
             let by_ref = args[0].starts_with('&');
-            if !by_ref {
-                if !obj_str.ends_with(".copied()") && !obj_str.ends_with(".cloned()") {
+            if !by_ref
+                && !obj_str.ends_with(".copied()") && !obj_str.ends_with(".cloned()") {
                 obj_str.push_str(".copied()");
-            }
             }
             let width = match pointee.as_ref() {
                 Type::Custom(w) | Type::Parameterized(w, _) => Some(w.as_str()),

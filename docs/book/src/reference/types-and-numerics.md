@@ -44,7 +44,7 @@ case. `??` is right-associative and binds looser than arithmetic and tighter tha
 
 ## Integers
 
-| Rule | Behaviour |
+| Rule | Behavior |
 |---|---|
 | default | an unsuffixed integer literal is `int`, a 64-bit signed integer |
 | overflow | `+ - *` and unary `-` that leave the range of the type stop the program, exit status 101 |

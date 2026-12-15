@@ -1,0 +1,28 @@
+// a counted `while` with a branch, admitted float methods and a `continue`
+fn main() {
+    let n = 64
+    let mut x: Vec<f32> = Vec::new()
+    let mut out: Vec<f32> = Vec::new()
+    for k in 0..n {
+        x.push(k as f32 - 20.0)
+        out.push(0.0)
+    }
+    let mut i = 0
+    // expect: offload(f32)
+    while i < n {
+        if x[i] > 0.0 {
+            out[i] = x[i].sqrt() + x[i].floor()
+        } else {
+            out[i] = x[i].abs() * 0.5
+        }
+        i += 1
+    }
+    // expect: offload(f32)
+    for j in 0..n {
+        if x[j] < -10.0 {
+            continue
+        }
+        out[j] = out[j] * 2.0 + j as f32
+    }
+    println("${out[0]} ${out[30]}")
+}

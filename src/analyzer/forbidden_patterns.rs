@@ -16,7 +16,7 @@ pub(in crate::analyzer) fn check_forbidden_rust_patterns<'ast>(
     fn check_expr(expr: &Expression) -> Result<(), String> {
         match expr {
             Expression::MethodCall {
-                method,
+                method: _,
                 object,
                 arguments,
                 ..

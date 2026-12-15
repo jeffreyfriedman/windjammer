@@ -23,7 +23,7 @@ export const BANNED = Object.freeze([
   "FileReaderSync", "WebAssembly", "Atomics", "SharedArrayBuffer", "RTCPeerConnection",
 ]);
 
-// Runs first inside the Worker (serialised with Function.prototype.toString onto one line, so it must not close over
+// Runs first inside the Worker (serialized with Function.prototype.toString onto one line, so it must not close over
 // anything and uses block comments only).
 function prelude(limits, banned) {
   "use strict";
