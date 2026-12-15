@@ -1,0 +1,25 @@
+# Clippy diagnostics per lint (unique lint/file/line/column) on linux under: cargo clippy --all-targets -- -D warnings
+# MEASURED on linux: lane run 48427783915 at 3008831ac (identical to macOS except clippy::unnecessary_cast = 2).
+# Per-OS debt: the 2 unnecessary_cast sites exist only on linux (a cast that is a no-op on this OS's C types). File:line is not in the lane log;
+# run `scripts/ci/clippy-ratchet.sh --where clippy::unnecessary_cast` on linux to list them. Fix them as whole items per OS, then lower this.
+# Numbers only go down. Update with scripts/ci/clippy-ratchet.sh --update (shrink only).
+"clippy::assertions_on_constants" = 2
+"clippy::blocks_in_conditions" = 1
+"clippy::chunks_exact_to_as_chunks" = 1
+"clippy::field_reassign_with_default" = 19
+"clippy::filter_next" = 1
+"clippy::manual_strip" = 5
+"clippy::missing_transmute_annotations" = 16
+"clippy::mutable_key_type" = 33
+"clippy::needless_range_loop" = 2
+"clippy::result_large_err" = 31
+"clippy::should_implement_trait" = 1
+"clippy::type_complexity" = 18
+"clippy::unnecessary_cast" = 2
+"clippy::unnecessary_unwrap" = 1
+"clippy::vec_box" = 2
+"clippy::while_let_loop" = 2
+"clippy::wrong_self_convention" = 4
+"private_interfaces" = 2
+"unreachable_patterns" = 3
+"unused_assignments" = 1

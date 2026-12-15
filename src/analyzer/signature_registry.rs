@@ -1,6 +1,6 @@
 //! Function signature storage and lookup for ownership inference.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::parser::Type;
@@ -153,7 +153,7 @@ pub struct SignatureRegistry {
     trait_impl_method_keys: HashSet<String>,
     /// Keys two impls of one type define with different formals (`Mul<f32>` and `Mul<V>`); not in the snapshot.
     overloads: identity::Overloads,
-    impl_method_traits: HashMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
+    impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
     /// Types declared by dependencies, with whether their crate derives `Serialize` for them.
     dependency_type_serde: std::collections::BTreeMap<String, bool>,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
@@ -238,7 +238,7 @@ impl SignatureRegistry {
             method_index: HashMap::new(),
             trait_method_keys: TraitKeySet::default(),
             trait_impl_method_keys: HashSet::new(),
-            impl_method_traits: HashMap::new(),
+            impl_method_traits: BTreeMap::new(),
             overloads: Default::default(),
             dependency_type_serde: std::collections::BTreeMap::new(),
             inherent_method_keys: HashSet::new(),
@@ -290,22 +290,19 @@ impl SignatureRegistry {
     }
 
     fn insert_runtime_rust_stem(&mut self, wj_name: &str, rust_stem: &str) {
-        match self.runtime_std_rust_stems.get(wj_name) {
-            Some(existing) => {
-                let existing_nested = existing.contains("::");
-                let new_nested = rust_stem.contains("::");
-                // Crate-root stems (`process.rs`) win over nested platform paths
-                // (`platform::native::process`). Nested still wins when no crate-root exists (`net`).
-                if !existing_nested && new_nested {
-                    return;
-                }
-                if existing_nested && !new_nested {
-                    // replace with crate-root
-                } else if existing.len() >= rust_stem.len() {
-                    return;
-                }
+        if let Some(existing) = self.runtime_std_rust_stems.get(wj_name) {
+            let existing_nested = existing.contains("::");
+            let new_nested = rust_stem.contains("::");
+            // Crate-root stems (`process.rs`) win over nested platform paths
+            // (`platform::native::process`). Nested still wins when no crate-root exists (`net`).
+            if !existing_nested && new_nested {
+                return;
             }
-            None => {}
+            if existing_nested && !new_nested {
+                // replace with crate-root
+            } else if existing.len() >= rust_stem.len() {
+                return;
+            }
         }
         self.runtime_std_rust_stems
             .insert(wj_name.to_string(), rust_stem.to_string());
@@ -1333,7 +1330,7 @@ impl SignatureRegistry {
             }
             let first_user = if sig.has_self_receiver { 1 } else { 0 };
             if let Some(&own) = sig.param_ownership.get(first_user) {
-                if !seen.iter().any(|o| *o == own) {
+                if !seen.contains(&own) {
                     seen.push(own);
                 }
             }
@@ -1417,7 +1414,7 @@ impl SignatureRegistry {
         let existing_is_runtime_str = existing
             .param_types
             .iter()
-            .any(|t| crate::ir::formal_predicates::param_is_rust_str_ref(t))
+            .any(crate::ir::formal_predicates::param_is_rust_str_ref)
             || existing
                 .emitted_rust_ref_params
                 .as_ref()
@@ -1437,7 +1434,7 @@ impl SignatureRegistry {
             && !incoming
                 .param_types
                 .iter()
-                .any(|t| crate::ir::formal_predicates::param_is_rust_str_ref(t))
+                .any(crate::ir::formal_predicates::param_is_rust_str_ref)
     }
 
     /// Register `crate_key::fn` aliases for every bare free-function signature.
@@ -1827,7 +1824,7 @@ impl SignatureRegistry {
                 }
                 }
             }
-            self.index_method_key(&name);
+            self.index_method_key(name);
             // Never let a bare-Owned stub replace stdlib/meta `&T` key contracts
             // (`HashMap::get(key: &K)` poisoned by `std/collections.wj` `key: K`).
             if let Some(existing) = self.get_signature(name) {
@@ -2121,7 +2118,7 @@ mod tests {
             .get_signature("json::get")
             .expect("json::get must be in stdlib baseline");
         assert!(
-            sig.param_ownership.len() >= 1,
+            !sig.param_ownership.is_empty(),
             "expected value param, got {:?}",
             sig.param_ownership
         );

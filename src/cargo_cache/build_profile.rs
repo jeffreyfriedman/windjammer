@@ -73,7 +73,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let exe = t.path().join("prog");
         std::fs::write(&exe, b"v1").unwrap();
-        publish_executables(t.path(), false, &[exe.clone()]).unwrap();
+        publish_executables(t.path(), false, std::slice::from_ref(&exe)).unwrap();
         let dest = t.path().join("target/debug/prog");
         assert_eq!(std::fs::read(&dest).unwrap(), b"v1");
         std::fs::write(&exe, b"v2").unwrap();

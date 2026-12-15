@@ -235,7 +235,7 @@ fn default_receivers(rs: &str) -> Vec<String> {
         for (at, _) in rs.match_indices(marker) {
             let head = &rs[..at];
             let start = head.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == '(' || c == ')')).map_or(0, |i| i + 1);
-            let recv = head[start..].trim_start_matches(|c: char| c == '(');
+            let recv = head[start..].trim_start_matches('(');
             found.push(recv.to_string());
         }
     }
