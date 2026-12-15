@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 /// Builtins that take file-system paths, with the argument positions that are paths.
 const PATH_ARGS: &[(&str, &[usize])] = &[
     ("fs::append", &[0]),
+    ("fs::append_bytes", &[0]),
     ("fs::canonicalize", &[0]),
     ("fs::copy", &[0, 1]),
     ("fs::create_dir", &[0]),
@@ -29,6 +30,7 @@ const PATH_ARGS: &[(&str, &[usize])] = &[
     ("fs::remove_dir_all", &[0]),
     ("fs::remove_file", &[0]),
     ("fs::rename", &[0, 1]),
+    ("fs::sync", &[0]),
     ("fs::write", &[0]),
     ("fs::write_bytes", &[0]),
     ("fs::write_string", &[0]),
