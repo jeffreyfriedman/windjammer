@@ -3,7 +3,8 @@
 //! them (see VERIFY.md, "Not done"). Everything above the `Backend` trait is already covered by the
 //! fake-backend gates, so wiring this file changes no gate.
 //!
-//! This is the only file that may name `wgpu::` types (gate G6 greps for it).
+//! This is the only file that may name `wgpu::` types, and the module is private: `Device::open` is the
+//! only way in. Gate G6 scans every public declaration of every source file for GPU-library names.
 
 use crate::adapter::pick_adapter;
 use crate::backend::*;
@@ -29,18 +30,29 @@ fn convert_info(i: &wgpu::AdapterInfo) -> AdapterInfo {
 
 pub struct WgpuBackend {
     info: AdapterInfo,
+    limits: Limits,
+    native_f64: bool,
     _adapter: wgpu::Adapter,
 }
 
 impl WgpuBackend {
-    /// Enumerate every adapter, refuse software ones, pick the best hardware one (gate G2).
+    /// Enumerate the primary backends (Metal, Vulkan, DX12), refuse software adapters, pick the best hardware
+    /// one (gate G2). `new_without_display_handle_from_env` lets the `WGPU_BACKEND` environment variable
+    /// narrow the backend set, which is how a machine with several graphics stacks is steered.
     pub fn open() -> Result<WgpuBackend, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
         let infos: Vec<AdapterInfo> = adapters.iter().map(|a| convert_info(&a.get_info())).collect();
         let best = pick_adapter(&infos)?;
         let adapter = adapters.into_iter().nth(best).ok_or("adapter list changed during selection")?;
-        Ok(WgpuBackend { info: infos[best].clone(), _adapter: adapter })
+        let l = adapter.limits();
+        let limits = Limits {
+            max_buffer_size: l.max_buffer_size,
+            max_texture_dimension: l.max_texture_dimension_2d,
+            max_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
+        };
+        let native_f64 = adapter.features().contains(wgpu::Features::SHADER_F64);
+        Ok(WgpuBackend { info: infos[best].clone(), limits, native_f64, _adapter: adapter })
     }
 }
 
@@ -54,6 +66,12 @@ impl Backend for WgpuBackend {
     }
     fn supports_precise_math(&self) -> bool {
         false
+    }
+    fn supports_native_f64(&self) -> bool {
+        self.native_f64
+    }
+    fn limits(&self) -> Limits {
+        self.limits
     }
     fn create_buffer(&mut self, _k: BufferKind, _s: u64) -> Result<u64, String> {
         pending("create_buffer")

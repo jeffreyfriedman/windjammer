@@ -1,4 +1,7 @@
-//! G11: a headless golden compute run on the fake backend (the real-GPU twin is the example).
+//! STAND-IN for the design gate G11 (interpreted and compiled runs give equal outputs). This is NOT that gate.
+//! It runs the fake's registered built-in programs and compares with a CPU reference. The fake computes the
+//! golden itself, so a pass here proves the plumbing (handles, bindings, readback) and nothing about a GPU.
+//! The design gates G3 (434k-struct compute golden), G4 and G11 are still OPEN; see VERIFY.md.
 mod common;
 use common::*;
 
@@ -16,26 +19,26 @@ fn run(entry: &str, seed: Option<Vec<u32>>) -> Vec<u32> {
 }
 
 #[test]
-fn iota_matches_the_golden() {
+fn fake_iota_matches_the_cpu_reference() {
     let got = run("iota_u32", None);
     let want: Vec<u32> = (0..64).collect();
     assert_eq!(got, want);
 }
 
 #[test]
-fn double_matches_the_golden() {
+fn fake_double_matches_the_cpu_reference() {
     let got = run("double_u32", Some((1..=64).collect()));
     let want: Vec<u32> = (1..=64).map(|x| x * 2).collect();
     assert_eq!(got, want);
 }
 
 #[test]
-fn the_run_is_deterministic() {
+fn fake_run_repeats_exactly() {
     assert_eq!(run("iota_u32", None), run("iota_u32", None));
 }
 
 #[test]
-fn render_clear_reads_back_the_golden_color() {
+fn fake_render_clear_reads_back_the_clear_color() {
     let mut d = device();
     let s = d.create_shader(RENDER_WGSL).unwrap();
     let p = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "depth32float", "triangle-list", "back").unwrap();
