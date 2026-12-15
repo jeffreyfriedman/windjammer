@@ -57,8 +57,10 @@ let line = conn.read_line()?                              // "PING\r\n"; "" at e
 - **Bytes are `Vec<u8>`**, as in `fs::read_bytes` and `http::Response::bytes`; `write_str`/`read_line` are the text
   conveniences line protocols want.
 - **Errors are strings with a fixed vocabulary**, produced by one function (`net_core::describe`) used by both
-  runtimes: `connection refused`, `timed out`, `connection reset`, `broken pipe`, `address in use`,
-  `unexpected end of stream`, `invalid address: ADDR`, `not connected`, else the OS message. Programs match on
+  runtimes: `connection refused`, `timed out`, `connection reset`, `connection aborted`, `broken pipe`, `address in use`,
+  `unexpected end of stream`, `invalid address: ADDR`, `not connected`, else the OS message. A reset or an abort
+  ends with the OS code when there is one (`connection reset (os error 10054)` on Windows), so match those two with
+  `starts_with`; the code tells two such failures apart in a log. Programs match on
   them; the drift gate compares them.
 - A handle closes when its last owner drops it (the peer then reads end of stream), as in Rust.
 - `read_line` buffers inside the stream; `read`/`read_exact` drain that buffer first, so mixing them never loses bytes.
