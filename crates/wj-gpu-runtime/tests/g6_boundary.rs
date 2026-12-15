@@ -93,8 +93,8 @@ fn public_declarations(code: &str) -> Vec<String> {
         let rest: String = chars[i..chars.len().min(i + 4)].iter().collect();
         if at_word_start && rest == "pub " {
             let tail: String = chars[i..].iter().collect();
-            let after_pub = tail["pub ".len()..].split_whitespace();
-            let is_fn = after_pub.skip_while(|w| ["const", "async", "unsafe", "extern"].contains(w)).next() == Some("fn");
+            let mut after_pub = tail["pub ".len()..].split_whitespace();
+            let is_fn = after_pub.find(|w| !["const", "async", "unsafe", "extern"].contains(w)) == Some("fn");
             // A fn signature ends at its body or `;`; any other item ends at `{`, `;`, `,` or the closing `}`.
             let ends: &[char] = if is_fn { &['{', ';'] } else { &['{', ';', ',', '}'] };
             let end = tail.find(ends).unwrap_or(tail.len());
