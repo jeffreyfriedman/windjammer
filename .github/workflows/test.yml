@@ -319,9 +319,21 @@ jobs:
         uses: actions/checkout@v6
       
       - name: Install Rust toolchain
+        # The stable leg is the pin (rust-toolchain.toml); beta and nightly are early-warning legs. RUSTUP_TOOLCHAIN beats
+        # the repo's rust-toolchain.toml, so those legs really run the channel they are named for.
+        if: matrix.rust != 'stable'
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.rust }}
+
+      - name: Select the toolchain for this leg
+        if: matrix.rust != 'stable'
+        shell: bash
+        run: echo "RUSTUP_TOOLCHAIN=${{ matrix.rust }}" >> "$GITHUB_ENV"
+
+      - name: Show the toolchain this leg runs
+        shell: bash
+        run: rustc -vV
       
       - name: Run sccache
         uses: mozilla-actions/sccache-action@v0.0.9

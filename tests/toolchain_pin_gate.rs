@@ -63,6 +63,122 @@ fn the_pin_is_the_one_the_docs_state() {
     }
 }
 
+/// The pinned channel, read from rust-toolchain.toml.
+fn pinned_channel() -> String {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("rust-toolchain.toml")).unwrap();
+    let doc: toml::Value = text.parse().unwrap();
+    doc["toolchain"]["channel"].as_str().unwrap().to_string()
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Every way a workflow file (its `text`) undoes or contradicts the pin `pin`:
+/// - `rustup override set` or `rustup default` in a step (an override beats rust-toolchain.toml);
+/// - `cargo +<toolchain>` (same);
+/// - `actions-rust-lang/setup-rust-toolchain` without `override: false` (the action's default, `override: true`,
+///   runs `rustup override set`);
+/// - a hardcoded `toolchain: X.Y.Z` / `RUSTUP_TOOLCHAIN: X.Y.Z` that is not the pin;
+/// - `toolchain: ${{ matrix.* }}` without a `RUSTUP_TOOLCHAIN` in the file (the install alone would not change which
+///   toolchain cargo runs: the pin file wins unless RUSTUP_TOOLCHAIN is set).
+fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let is_comment = |l: &str| l.trim_start().starts_with('#');
+    let has_rustup_env = lines.iter().any(|l| !is_comment(l) && l.contains("RUSTUP_TOOLCHAIN"));
+    for (i, l) in lines.iter().enumerate() {
+        if is_comment(l) {
+            continue;
+        }
+        let at = format!("{name}:{}", i + 1);
+        if l.contains("rustup override set") || l.contains("rustup default") {
+            out.push(format!("{at}: `{}` overrides rust-toolchain.toml", l.trim()));
+        }
+        if l.contains("cargo +") {
+            out.push(format!("{at}: `{}` overrides rust-toolchain.toml", l.trim()));
+        }
+        if l.contains("actions-rust-lang/setup-rust-toolchain") {
+            let mut ok = false;
+            for next in &lines[i + 1..] {
+                let t = next.trim();
+                if t.is_empty() || is_comment(next) {
+                    continue;
+                }
+                // The step ends at the next list item at this level, or at a dedent.
+                if indent(next) < indent(l) || (t.starts_with("- ") && indent(next) <= indent(l)) {
+                    break;
+                }
+                if t.replace(' ', "") == "override:false" {
+                    ok = true;
+                    break;
+                }
+            }
+            if !ok {
+                out.push(format!("{at}: setup-rust-toolchain needs `override: false` (its default override runs `rustup override set`)"));
+            }
+        }
+        for key in ["toolchain:", "RUSTUP_TOOLCHAIN:"] {
+            if let Some(v) = l.trim_start().strip_prefix(key) {
+                let v = v.trim().trim_matches('"').trim_matches('\'');
+                let looks_versioned = v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+                if looks_versioned && v != pin {
+                    out.push(format!("{at}: hardcoded {key} {v} is not the pin {pin}"));
+                }
+                if key == "toolchain:" && v.contains("matrix.") && !has_rustup_env {
+                    out.push(format!("{at}: `toolchain: {v}` installs a channel but cargo keeps running the pin unless the file sets RUSTUP_TOOLCHAIN"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every way a Dockerfile builds on something other than the pinned toolchain.
+fn dockerfile_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        let t = l.trim();
+        if !t.to_ascii_uppercase().starts_with("FROM ") {
+            continue;
+        }
+        let image = t.split_whitespace().nth(1).unwrap_or("");
+        if let Some(tag) = image.strip_prefix("rust:") {
+            let version = tag.split('-').next().unwrap_or("");
+            if version != pin {
+                out.push(format!("{name}:{}: `{t}` is not rust:{pin}", i + 1));
+            }
+        }
+    }
+    out
+}
+
+fn scan_ci_files(root: &std::path::Path, pin: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(".github/workflows"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yml" | "yaml")))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no workflows found under .github/workflows");
+    for f in files {
+        let name = format!(".github/workflows/{}", f.file_name().unwrap().to_string_lossy());
+        out.extend(workflow_problems(&name, &std::fs::read_to_string(&f).unwrap(), pin));
+    }
+    let dockerfile = std::fs::read_to_string(root.join("Dockerfile")).expect("Dockerfile must exist");
+    out.extend(dockerfile_problems("Dockerfile", &dockerfile, pin));
+    out
+}
+
+#[test]
+fn workflows_and_dockerfile_run_the_pinned_toolchain() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let problems = scan_ci_files(&root, &pinned_channel());
+    assert!(problems.is_empty(), "CI files contradict rust-toolchain.toml: {problems:#?}");
+}
+
 // Must-fail fixtures: each bad pin has to be refused, or the gate checks nothing.
 
 const GOOD: &str = "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\ntargets = [\"wasm32-unknown-unknown\", \"wasm32-wasip1\"]\n";
@@ -88,4 +204,46 @@ fn fixture_missing_pieces_fail() {
     assert!(!pin_problems(&GOOD.replace("\"clippy\", ", "")).is_empty(), "no clippy");
     assert!(!pin_problems(&GOOD.replace(", \"rustfmt\"", "")).is_empty(), "no rustfmt");
     assert!(!pin_problems(&GOOD.replace("\"wasm32-wasip1\"", "")).is_empty(), "no wasip1 target");
+}
+
+const PIN: &str = "1.100.1";
+
+#[test]
+fn fixture_workflow_overrides_fail() {
+    for bad in [
+        "    - run: rustup override set stable\n",
+        "      run: rustup default nightly\n",
+        "      run: cargo +nightly clippy\n",
+        "    - uses: actions-rust-lang/setup-rust-toolchain@v1\n      with:\n        toolchain: stable\n",
+        "    - uses: actions-rust-lang/setup-rust-toolchain@v1\n",
+        "      with:\n        toolchain: 1.90.0\n",
+        "      env:\n        RUSTUP_TOOLCHAIN: 1.99.0\n",
+        "      with:\n        toolchain: ${{ matrix.rust }}\n",
+    ] {
+        assert!(!workflow_problems("w.yml", bad, PIN).is_empty(), "must be refused:\n{bad}");
+    }
+}
+
+#[test]
+fn fixture_workflow_good_shapes_pass() {
+    for good in [
+        "    - run: cargo test\n",
+        "# rustup override set stable (a comment)\n    - run: cargo test\n",
+        "    - uses: actions-rust-lang/setup-rust-toolchain@v1\n      with:\n        override: false\n",
+        "      with:\n        toolchain: 1.100.1\n",
+        "      with:\n        toolchain: ${{ matrix.rust }}\n      run: echo RUSTUP_TOOLCHAIN=x >> $GITHUB_ENV\n",
+        "      uses: dtolnay/rust-toolchain@stable\n",
+    ] {
+        assert_eq!(workflow_problems("w.yml", good, PIN), Vec::<String>::new(), "must pass:\n{good}");
+    }
+}
+
+#[test]
+fn fixture_dockerfile_must_build_on_the_pin() {
+    for bad in ["FROM rust:1.90 AS builder\n", "FROM rust:latest\n", "FROM rust:1.100 AS b\n", "from rust:1.99.0-bookworm\n"] {
+        assert!(!dockerfile_problems("Dockerfile", bad, PIN).is_empty(), "must be refused: {bad}");
+    }
+    for good in ["FROM rust:1.100.1 AS builder\n", "FROM rust:1.100.1-bookworm\nFROM debian:bookworm-slim\n"] {
+        assert_eq!(dockerfile_problems("Dockerfile", good, PIN), Vec::<String>::new(), "must pass: {good}");
+    }
 }
