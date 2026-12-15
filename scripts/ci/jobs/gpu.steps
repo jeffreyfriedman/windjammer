@@ -3,3 +3,23 @@ check|cargo check --workspace
 worker|cargo test -p wj-gpu-worker --lib --test worker -- --test-threads=4
 real-device-selftest|bash scripts/verify-gpu-real-device.sh --self-test
 windows:windows-mutations|WJ_MUT_WINDOWS=1 sh scripts/verify-gpu-worker-mutations.sh
+wj-gpu-runtime|sh scripts/verify-wj-gpu-runtime.sh
+wj-gpu-runtime-selftest|sh scripts/verify-wj-gpu-runtime.sh --self-test
+wj-gpu-mutations-selftest|sh scripts/verify-wj-gpu-mutations.sh --self-test
+wj-gpu-runtime-tests|cargo test -p wj_gpu --no-default-features --locked
+linux:wj-gpu-mutant-g2|sh scripts/verify-wj-gpu-mutations.sh g2
+linux:wj-gpu-mutant-g3|sh scripts/verify-wj-gpu-mutations.sh g3
+linux:wj-gpu-mutant-g4|sh scripts/verify-wj-gpu-mutations.sh g4
+linux:wj-gpu-mutant-g6|sh scripts/verify-wj-gpu-mutations.sh g6
+linux:wj-gpu-mutant-g6-backend|sh scripts/verify-wj-gpu-mutations.sh g6-backend
+linux:wj-gpu-mutant-g6-wji|sh scripts/verify-wj-gpu-mutations.sh g6-wji
+linux:wj-gpu-mutant-g6-pubmod|sh scripts/verify-wj-gpu-mutations.sh g6-pubmod
+linux:wj-gpu-mutant-g11|sh scripts/verify-wj-gpu-mutations.sh g11
+linux:wj-gpu-mutant-lifetime|sh scripts/verify-wj-gpu-mutations.sh lifetime
+linux:wj-gpu-mutant-range|sh scripts/verify-wj-gpu-mutations.sh range
+linux:wj-gpu-mutant-overflow|sh scripts/verify-wj-gpu-mutations.sh overflow
+linux:wj-gpu-mutant-rowmul|sh scripts/verify-wj-gpu-mutations.sh rowmul
+linux:wj-gpu-mutant-threads|sh scripts/verify-wj-gpu-mutations.sh threads
+linux:wj-gpu-mutant-generation|sh scripts/verify-wj-gpu-mutations.sh generation
+linux:wj-gpu-mutant-swap|sh scripts/verify-wj-gpu-mutations.sh swap
+linux:wj-gpu-mutant-substring|sh scripts/verify-wj-gpu-mutations.sh substring
