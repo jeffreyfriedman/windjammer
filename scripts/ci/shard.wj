@@ -22,6 +22,12 @@ use std::strings
 // the suite's untracked-files gate runs inside this very output and would count a stray file at the root.
 const LOG_COPY: string = "target/shard.log"
 
+// libtest's `--logfile`: one `ok|failed|ignored NAME` line per test, written through the harness's own descriptor. The stdout
+// result lines are NOT a reliable channel: a test that points fd 1 at /dev/null for a while (cli/silenced.rs) swallows the
+// result lines of every other test that finishes in that window, while the final `test result: ... N passed` count still
+// includes them. The results file is read first; the stdout lines are merged in as a second source.
+const RESULTS_FILE: string = "target/shard.results"
+
 // FNV-1a, 32 bit (the product stays below 2^57, so int arithmetic is exact)
 fn fnv32(s: string) -> int {
     let mut h: int = 2166136261
@@ -102,7 +108,7 @@ fn parse_results(lines: Vec<string>) -> Parsed {
         if parts.len() < 2 {
             continue
         }
-        let name = parts[0][5..parts[0].len()].to_string()
+        let name = strings.replace(parts[0][5..parts[0].len()].to_string(), " - should panic", "")
         let verdict = parts[1]
         if verdict == "ok" {
             p.ok.push(name)
@@ -113,6 +119,70 @@ fn parse_results(lines: Vec<string>) -> Parsed {
         }
     }
     p
+}
+
+// lines `ok NAME` / `failed NAME` / `ignored NAME` of libtest's --logfile
+fn parse_logfile(lines: Vec<string>) -> Parsed {
+    let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    for l in lines {
+        let sp = l.find(" ").unwrap_or(0)
+        if sp == 0 {
+            continue
+        }
+        let verdict = l[0..sp].to_string()
+        let name = l[sp + 1..l.len()].to_string()
+        if verdict == "ok" {
+            p.ok.push(name)
+        } else if verdict == "failed" {
+            p.failed.push(name)
+        } else if verdict == "ignored" {
+            p.ignored.push(name)
+        }
+    }
+    p
+}
+
+// the union of two sources of one run's results; a failure beats an ok, each name once
+fn union_results(a: Parsed, b: Parsed) -> Parsed {
+    let mut u = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    let mut have: HashSet<string> = HashSet::new()
+    for t in a.failed {
+        if !have.contains(t) {
+            have.insert(t)
+            u.failed.push(t)
+        }
+    }
+    for t in b.failed {
+        if !have.contains(t) {
+            have.insert(t)
+            u.failed.push(t)
+        }
+    }
+    for t in a.ignored {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ignored.push(t)
+        }
+    }
+    for t in b.ignored {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ignored.push(t)
+        }
+    }
+    for t in a.ok {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ok.push(t)
+        }
+    }
+    for t in b.ok {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ok.push(t)
+        }
+    }
+    u
 }
 
 // N from cargo's "test result: ok. N passed; ..." line, else 0 (the zero-test guard reads this)
@@ -175,7 +245,7 @@ fn shell_quote(s: string) -> string {
 // run `CMD ARGS` through bash with stderr folded into stdout; the output reaches the Actions log as it is produced and a
 // copy lands in LOG_COPY. Returns the command's exit status (not tee's).
 fn run_tee(cmdline: string, args: Vec<string>) -> int {
-    let script = "mkdir -p target; " + cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
+    let script = "mkdir -p target; rm -f " + RESULTS_FILE + "; " + cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
     let mut argv = ["-c", script, "bash"]
     for a in args {
         argv.push(a)
@@ -197,6 +267,32 @@ fn run_tee(cmdline: string, args: Vec<string>) -> int {
             127
         },
     }
+}
+
+struct Collected {
+    parsed: Parsed,
+    passed: int,
+    lost: int,
+    problem: string,
+}
+
+// One cargo-test run's results: the results file and the stdout lines merged, checked against cargo's own passed count.
+// `lost` is how many ok lines stdout dropped that the results file had; `problem` is set when even the merge holds fewer ok
+// tests than cargo says passed (result lines lost with no second source), which must fail the shard, never read as "not run".
+fn collect(lines: Vec<string>, label: string) -> Collected {
+    let mut passed = 0
+    for l in lines {
+        passed += passed_in(l)
+    }
+    let from_stdout = parse_results(lines)
+    let from_file = parse_logfile(strings.split_lines(fs.read_to_string(RESULTS_FILE) ?? ""))
+    let n_stdout = from_stdout.ok.len()
+    let merged = union_results(from_file, from_stdout)
+    let mut problem = ""
+    if passed > 0 && passed != merged.ok.len() {
+        problem = label + ": cargo reports " + passed.to_string() + " passed but " + merged.ok.len().to_string() + " result lines survived (" + (merged.ok.len() - n_stdout).to_string() + " recovered from " + RESULTS_FILE + "); result lines were lost"
+    }
+    Collected { parsed: merged, passed: passed, lost: merged.ok.len() - n_stdout, problem: problem }
 }
 
 fn capture_list(cargo: string) -> Vec<string> {
@@ -304,12 +400,16 @@ fn main() {
         for f in filters {
             argv.push(f)
         }
-        let code = run_tee(cargo + " test --release --test all -- --test-threads=4 \"$@\"", argv)
-        let lines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
-        for l in lines {
-            passed_total += passed_in(l)
+        let code = run_tee(cargo + " test --release --test all -- --test-threads=4 --logfile " + RESULTS_FILE + " \"$@\"", argv)
+        let col = collect(strings.split_lines(fs.read_to_string(LOG_COPY) ?? ""), "shard")
+        passed_total += col.passed
+        parsed = col.parsed
+        if col.problem != "" {
+            problems.push(col.problem)
         }
-        parsed = parse_results(lines)
+        if col.lost > 0 {
+            println("NOTE: ${col.lost} ok result lines were missing from stdout and recovered from ${RESULTS_FILE}")
+        }
         println("shard ${k}/${n}: cargo exit ${code}, ok ${parsed.ok.len()} failed ${parsed.failed.len()} ignored ${parsed.ignored.len()}")
     }
     for tspec in targets {
@@ -349,15 +449,11 @@ fn main() {
             },
             Err(_) => {},
         }
-        let tcode = run_tee(cargo + " test --release " + tsel + " -- --test-threads=4 " + tfilter, Vec::new())
-        let tlines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
-        let mut tpassed = 0
-        for l in tlines {
-            tpassed += passed_in(l)
-        }
-        let tp = parse_results(tlines)
-        if tpassed != tp.ok.len() {
-            problems.push("target " + tg + ": " + tpassed.to_string() + " passed per cargo, " + tp.ok.len().to_string() + " ok lines parsed")
+        let tcode = run_tee(cargo + " test --release " + tsel + " -- --test-threads=4 --logfile " + RESULTS_FILE + " " + tfilter, Vec::new())
+        let tcol = collect(strings.split_lines(fs.read_to_string(LOG_COPY) ?? ""), "target " + tg)
+        let tp = tcol.parsed
+        if tcol.problem != "" {
+            problems.push(tcol.problem)
         }
         for x in tp.ok {
             let q = qualify(tg, x)
