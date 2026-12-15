@@ -64,6 +64,8 @@ ServerResponse.unauthorized | 9
 ServerResponse.with_status | 9
 Task.is_finished | 10
 Task.wait | 29
+class7::effect_port_sim_names | 35
+class7::runtime_cap_methods | 21
 compress::gzip_encode | 17
 config::merge | 10
 config::overlay_matching | 14
