@@ -37,7 +37,7 @@ pub struct FuncDef {
     pub mutated: OnceCell<Rc<Vec<bool>>>,
     pub self_mutated: OnceCell<bool>,
     /// A trait's default method instantiated for an implementor: the trait's key. Inside it, `self.m()` for a method `m`
-    /// the trait declares is that trait's `m`, as in Rust (`Self: Trait`), not another trait's `m` of the same name.
+    /// the trait declares is that trait's `m` (Rust's `Self: Trait`), not another trait's `m` of the same name.
     pub bound_trait: Option<Rc<str>>,
 }
 
@@ -114,7 +114,7 @@ pub struct Scope {
     pub defers: Vec<&'static Statement<'static>>,
     /// Generic parameters of the running function and what they were bound to (`None` = not inferable).
     pub tparams: Vec<(Rc<str>, Option<Type>)>,
-    /// `FuncDef::bound_trait` of the running function (a closure keeps its creator's).
+    /// `FuncDef::bound_trait` of the running function.
     pub bound_trait: Option<Rc<str>>,
 }
 
@@ -150,14 +150,6 @@ impl Epoch {
     }
 }
 
-/// An `impl Trait for T` seen during registration: the trait as written, the module it is written in, and the methods it defines.
-pub(crate) struct PendingTraitImpl {
-    pub module: usize,
-    pub ty: String,
-    pub trait_written: String,
-    pub methods: Vec<(String, Rc<FuncDef>)>,
-}
-
 pub struct Interpreter {
     // SAFETY note for `retained`: it is declared last, so it is dropped after every field that holds `&'static` AST
     // references (fields drop in declaration order); see `retain_program`.
@@ -165,24 +157,24 @@ pub struct Interpreter {
     pub(crate) structs: HashMap<String, StructDef>,
     pub(crate) enums: HashMap<String, EnumDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
-    pub(crate) trait_methods: HashMap<String, Vec<&'static crate::parser::TraitMethod<'static>>>,
+    /// Trait key -> the module that declares it and its methods (default bodies run in that module).
+    pub(crate) trait_methods: HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
     pub(crate) trait_impls: Vec<(String, String)>,
     /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,
-    /// `impl Trait for T` blocks whose trait path is resolved once the module imports are bound (`settle_trait_impls`).
-    pub(crate) pending_trait_impls: Vec<PendingTraitImpl>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// The module that declares each trait, by trait key (a trait is in scope in its own module).
     pub(crate) trait_home: HashMap<String, usize>,
-    /// `(type, method)` -> the traits (keys) whose impl or default provides it, and the pairs two traits provide (E0034
-    /// when a call finds both traits in scope). `inherent_methods`: pairs an inherent `impl T` defines (it wins in Rust).
+    /// `(type, method)` -> the traits (keys) whose impl or default provides it; `ambiguous_methods`: the pairs two traits
+    /// provide, unless `inherent_methods` has them (an inherent method wins). A call finding two in scope is E0034.
     pub(crate) method_traits: HashMap<(String, String), Vec<String>>,
     pub(crate) ambiguous_methods: HashSet<(String, String)>,
     pub(crate) inherent_methods: HashSet<(String, String)>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
-    /// Struct/enum names declared in several modules, and the key (`module::Name`) of each declaration (`type_keys.rs`).
+    /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
+    /// (`type_keys.rs`).
     pub(crate) dup_types: Tracked<HashSet<String>>,
     pub(crate) dup_decls: Tracked<HashSet<String>>,
     pub(crate) type_key_memo: TypeKeyMemo,
@@ -277,6 +269,9 @@ pub struct Interpreter {
     pub(crate) debug: Option<Box<super::debugger::Debugger>>,
     /// Resource limits of a sandboxed run (`limits.rs`); `None` = unlimited.
     pub(crate) limits: Option<Box<super::limits::Limits>>,
+    /// The cooperative stop (`wj test --interpret --timeout`, `limits.rs`): set from another thread, polled at loop
+    /// back-edges and calls by both engines and at the loop heads of machine code.
+    pub(crate) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// MCP servers a script may call through `mcp::call` (`mcp_host.rs`).
     pub(crate) mcp: Option<Box<super::mcp_host::McpHost>>,
     /// Scopes of the callers of the running function (roots for reachability, see `heap.rs`).
@@ -347,6 +342,8 @@ pub struct Interpreter {
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
     pub(crate) project_loading: bool,
+    /// `impl` blocks met while `project_loading`, registered once the program's `use` items are bound.
+    pub(crate) deferred_impls: Vec<(usize, &'static crate::parser::ImplBlock<'static>)>,
     /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
     /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
     pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
@@ -381,7 +378,6 @@ impl Interpreter {
             trait_methods: HashMap::new(),
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
-            pending_trait_impls: Vec::new(),
             methods: HashMap::new(),
             trait_home: HashMap::new(),
             method_traits: HashMap::new(),
@@ -439,6 +435,7 @@ impl Interpreter {
             durable: None,
             debug: None,
             limits: None,
+            stop: Default::default(),
             mcp: None,
             frames: Vec::new(),
             drop_types: HashSet::new(),
@@ -480,6 +477,7 @@ impl Interpreter {
             root_crate: None,
             body_use_modules: HashMap::new(),
             project_loading: false,
+            deferred_impls: Vec::new(),
             unbridged_externs: None,
             host: None,
             crate_host: None,

@@ -1085,7 +1085,7 @@ pub static ERRORS: &[CodeInfo] = &[
         front_end_checked: true,
     },
     CodeInfo {
-        code: "WJ0213",
+        code: "WJ0214",
         title: "Method call two traits in scope both answer",
         severity: Error,
         category: C::Type,

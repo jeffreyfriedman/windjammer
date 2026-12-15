@@ -548,11 +548,11 @@
     ],
     "title": "Function that changes its parameter used as a value"
   },
-  "WJ0213": {
+  "WJ0214": {
     "causes": [
       "`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported"
     ],
-    "code": "WJ0213",
+    "code": "WJ0214",
     "example": null,
     "explanation": "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.",
     "maturity": "HighConfidence",

@@ -3,7 +3,7 @@
 use super::engine::*;
 use super::error::RuntimeError;
 use crate::parser::{
-    EnumVariantData, FunctionDecl, Item, Program, TraitMethod, Type,
+    EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
 };
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -193,48 +193,17 @@ impl Interpreter {
                 }
                 Item::Trait { decl, .. } => {
                     let key = self.declared_type_key(module, &decl.name);
-                    self.trait_home.insert(key.clone(), module);
                     self.traits.insert(key.clone(), TraitDef { supertraits: decl.supertraits.clone() });
-                    self.trait_methods.insert(key, decl.methods.iter().collect());
+                    // default bodies run in the trait's module: its names, not the implementor's
+                    self.trait_home.insert(key.clone(), module);
+                    self.trait_methods.insert(key, (module, decl.methods.iter().collect()));
                 }
                 Item::Impl { block, .. } => {
-                    let ty = self.type_key(module, &base_type_name(&block.type_name)).to_string();
-                    if block.trait_name.as_deref() == Some("Drop") {
-                        self.drop_types.insert(ty.clone());
-                    }
-                    let mut pending_methods: Vec<(String, Rc<FuncDef>)> = Vec::new();
-                    for func in &block.functions {
-                        let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
-                        if let (Some("From"), Some([src]), "from") =
-                            (block.trait_name.as_deref(), block.trait_type_args.as_deref(), func.name.as_str())
-                        {
-                            self.from_impls.entry(ty.clone()).or_default().push((src.clone(), f.clone()));
-                        }
-                        if block.trait_name.as_deref().is_some_and(crate::type_classification::is_consuming_operator_trait) {
-                            let rhs = block
-                                .trait_type_args
-                                .as_deref()
-                                .and_then(|a| a.first().cloned())
-                                .unwrap_or_else(|| Type::Custom(block.type_name.clone()));
-                            self.op_impls.entry((ty.clone(), func.name.clone())).or_default().push((rhs, f.clone()));
-                        }
-                        if block.trait_name.is_some() {
-                            // the trait-qualified key (`Display::fmt` vs `Debug::fmt`) is added by `settle_trait_impls`
-                            pending_methods.push((func.name.clone(), f.clone()));
-                            self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
-                        } else {
-                            self.inherent_methods.insert((ty.clone(), func.name.clone()));
-                            self.methods.insert((ty.clone(), func.name.clone()), f);
-                        }
-                    }
-                    if let Some(tr) = &block.trait_name {
-                        // the trait is named by what the module's imports bind, which is known only after `use` is bound
-                        self.pending_trait_impls.push(PendingTraitImpl {
-                            module,
-                            ty: ty.clone(),
-                            trait_written: base_type_name(tr),
-                            methods: pending_methods,
-                        });
+                    if self.project_loading {
+                        // keyed once every `use` is bound (`project.rs`): its type and trait may be imported names
+                        self.deferred_impls.push((module, block));
+                    } else {
+                        self.register_impl(module, block);
                     }
                 }
                 Item::Const { name, value, type_, .. } | Item::Static { name, value, type_, .. } => {
@@ -297,30 +266,54 @@ impl Interpreter {
         self.modules.len() - 1
     }
 
-    /// Resolve every pending `impl Trait for T` to the trait it names in its own module (through the imports bound by
-    /// now), then record the trait-qualified method keys and the implemented trait under that trait's key. Two traits
-    /// of one name in two modules thus stay two traits.
-    pub(crate) fn settle_trait_impls(&mut self) {
-        for p in std::mem::take(&mut self.pending_trait_impls) {
-            let tr_key = self.type_key(p.module, &p.trait_written).to_string();
-            for (name, f) in p.methods {
-                self.note_trait_method(&p.ty, &name, &tr_key);
-                self.methods.insert((p.ty.clone(), format!("{tr_key}::{name}")), f);
+    /// Register one `impl` block of `module`: its methods, keyed by the type and the trait its names denote through the
+    /// module's scope (`use`, `as`, qualified paths), so the module's imports must be bound first.
+    pub(crate) fn register_impl(&mut self, module: usize, block: &'static ImplBlock<'static>) {
+        let ty = self.type_key(module, &base_type_name(&block.type_name)).to_string();
+        // the trait this block implements, keyed as its declaration is (`type_keys.rs`)
+        let tr_key = block.trait_name.as_deref().map(|tr| self.trait_key(module, tr));
+        if block.trait_name.as_deref() == Some("Drop") {
+            self.drop_types.insert(ty.clone());
+        }
+        for func in &block.functions {
+            let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
+            if let (Some("From"), Some([src]), "from") =
+                (block.trait_name.as_deref(), block.trait_type_args.as_deref(), func.name.as_str())
+            {
+                self.from_impls.entry(ty.clone()).or_default().push((src.clone(), f.clone()));
             }
-            self.trait_impls.push((p.ty.clone(), tr_key.clone()));
-            self.declared_traits.insert((p.ty, tr_key));
+            if block.trait_name.as_deref().is_some_and(crate::type_classification::is_consuming_operator_trait) {
+                let rhs = block
+                    .trait_type_args
+                    .as_deref()
+                    .and_then(|a| a.first().cloned())
+                    .unwrap_or_else(|| Type::Custom(block.type_name.clone()));
+                self.op_impls.entry((ty.clone(), func.name.clone())).or_default().push((rhs, f.clone()));
+            }
+            if let Some(tr) = &tr_key {
+                // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt
+                self.methods.insert((ty.clone(), format!("{}::{}", tr, func.name)), f.clone());
+                self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
+                self.note_trait_provides(&ty, &func.name, tr);
+            } else {
+                self.inherent_methods.insert((ty.clone(), func.name.clone()));
+                self.methods.insert((ty.clone(), func.name.clone()), f);
+            }
+        }
+        if let Some(tr) = tr_key {
+            self.trait_impls.push((ty.clone(), tr.clone()));
+            self.declared_traits.insert((ty.clone(), tr));
         }
     }
 
-    /// Record that trait `tr` provides method `name` for `ty`; two traits providing one name make a bare `x.name()` ambiguous.
-    fn note_trait_method(&mut self, ty: &str, name: &str, tr: &str) {
-        let key = (ty.to_string(), name.to_string());
-        let providers = self.method_traits.entry(key.clone()).or_default();
-        if !providers.iter().any(|p| p == tr) {
-            providers.push(tr.to_string());
+    /// Trait `tr` provides method `method` for type `ty`; two traits doing so make a bare call ambiguous (E0034).
+    fn note_trait_provides(&mut self, ty: &str, method: &str, tr: &str) {
+        let traits = self.method_traits.entry((ty.to_string(), method.to_string())).or_default();
+        if !traits.iter().any(|t| t == tr) {
+            traits.push(tr.to_string());
         }
-        if providers.len() > 1 {
-            self.ambiguous_methods.insert(key);
+        if traits.len() > 1 {
+            self.ambiguous_methods.insert((ty.to_string(), method.to_string()));
         }
     }
 
@@ -332,25 +325,20 @@ impl Interpreter {
                 format!("`impl Drop for {}`: only structs can have destructors in the interpreter", t),
             ));
         }
-        self.settle_trait_impls();
+        // supertrait defaults are inherited by the implementor only if it implements them itself
         let impls = self.trait_impls.clone();
         for (ty, tr) in impls {
-            let mut chain = vec![tr.clone()];
-            // supertrait defaults are inherited by the implementor only if it implements them itself
-            chain.dedup();
-            for t in chain {
-                if let Some(ms) = self.trait_methods.get(&t).cloned() {
-                    for m in ms {
-                        let key = (ty.clone(), m.name.clone());
-                        let qualified = (ty.clone(), format!("{}::{}", t, m.name));
-                        if !self.methods.contains_key(&key) || !self.methods.contains_key(&qualified) {
-                            if let Some(f) = self.func_from_trait_default(m, 0, &ty, &t) {
-                                self.note_trait_method(&ty, &m.name, &t);
-                                self.methods.entry(key).or_insert_with(|| f.clone());
-                                self.methods.entry(qualified).or_insert(f);
-                            }
-                        }
-                    }
+            let Some((trait_module, ms)) = self.trait_methods.get(&tr).cloned() else { continue };
+            for m in ms {
+                // the trait-qualified key: two traits of one type may both provide a default of this name
+                let qualified = (ty.clone(), format!("{}::{}", tr, m.name));
+                if self.methods.contains_key(&qualified) {
+                    continue;
+                }
+                if let Some(f) = self.func_from_trait_default(m, trait_module, &ty, &tr) {
+                    self.note_trait_provides(&ty, &m.name, &tr);
+                    self.methods.insert(qualified, f.clone());
+                    self.methods.entry((ty.clone(), m.name.clone())).or_insert(f);
                 }
             }
         }

@@ -490,7 +490,8 @@ impl Interpreter {
                         return self.call_crate_fn(&path, args);
                     }
                 }
-                if let Some(r) = self.call_trait_path(&segs, arguments) {
+                let trait_key = self.trait_of_path(module, &segs);
+                if let Some(r) = trait_key.as_deref().and_then(|k| self.call_trait_path(k, &segs, arguments)) {
                     return r;
                 }
                 let args = self.eval_args(arguments, None, false)?;
@@ -506,11 +507,10 @@ impl Interpreter {
                     if let Some(r) = super::builtins::assoc_numeric(self, name, &args) {
                         return r;
                     }
-                    let trait_path = segs[..segs.len() - 1].join("::");
-                    if !args.is_empty() && (self.is_trait_name(self.scope.module, &trait_path) || self.builtins.has_type(ty)) {
+                    if !args.is_empty() && (trait_key.is_some() || self.builtins.has_type(ty)) {
                         let mut args = args;
-                        let recv = deref_value(args.remove(0))?;
-                        if let Some(f) = self.trait_method(&recv, &trait_path, method)? {
+                        let recv = args.remove(0);
+                        if let Some(f) = trait_key.as_deref().and_then(|k| self.trait_method(&recv, k, method)) {
                             return self.call_user_method(&f, recv, None, args);
                         }
                         return self.call_method_value(recv, method, args, None);
@@ -537,11 +537,10 @@ impl Interpreter {
 
     /// `Trait::method(x, ..)` is `x.method(..)`: an implementation that writes `self` changes `x`. `None`: the first
     /// argument is no place, or its type has no such method.
-    fn call_trait_path(&mut self, segs: &[&str], arguments: &'static [(Option<String>, &'static Expression<'static>)]) -> Option<R> {
-        let [.., _, method] = segs else { return None };
+    fn call_trait_path(&mut self, trait_key: &str, segs: &[&str], arguments: &'static [(Option<String>, &'static Expression<'static>)]) -> Option<R> {
+        let [.., method] = segs else { return None };
         let ((_, object), rest) = arguments.split_first()?;
-        let trait_path = segs[..segs.len() - 1].join("::");
-        if !self.is_trait_name(self.scope.module, &trait_path) || !Self::is_place_expr(object) {
+        if !Self::is_place_expr(object) {
             return None;
         }
         let place = match self.resolve_place(object) {
@@ -552,9 +551,15 @@ impl Interpreter {
             Ok(recv) => recv,
             Err(e) => return Some(Err(e)),
         };
-        let f = match self.trait_method(&recv, &trait_path, method) {
-            Ok(f) => f?,
-            Err(e) => return Some(Err(e.into())),
+        let f = match self.trait_method(&recv, trait_key, method) {
+            Some(f) => f,
+            // a user type that does not implement the trait: no fallback to another trait's or an inherent `m` (E0277)
+            None if Self::user_type_key(&recv).is_some() && self.trait_methods.contains_key(trait_key) => {
+                let ty = Self::user_type_key(&recv).unwrap_or_default();
+                let (ty, tr) = (super::type_keys::display_type_name(&ty), super::type_keys::display_type_name(trait_key));
+                return Some(Err(semantic(format!("E0277: the trait bound `{ty}: {tr}` is not satisfied (`{tr}::{method}` has no impl for this type)"))));
+            }
+            None => self.find_user_method(&recv, method)?,
         };
         Some(self.eval_args(rest, Some(&f), true).and_then(|args| {
             self.prepare_arg_moves(&f, rest, 0);
@@ -658,7 +663,7 @@ impl Interpreter {
 
     pub(crate) fn call_callable(&mut self, c: &Rc<Callable>, mut args: Vec<Value>) -> R {
         match &**c {
-            Callable::Closure { params, body, env, module, self_ty, tparams, bound_trait } => {
+            Callable::Closure { params, body, env, module, self_ty, tparams } => {
                 if let Some(r) = self.call_compiled_closure(c, &mut args) {
                     return r;
                 }
@@ -667,7 +672,6 @@ impl Interpreter {
                 scope.vars = env.clone();
                 scope.self_ty = self_ty.clone();
                 scope.tparams = tparams.clone();
-                scope.bound_trait = bound_trait.clone();
                 scope.ret_ty = None;
                 let nenv = scope.vars.len();
                 let saved = std::mem::replace(&mut self.scope, scope);
@@ -762,7 +766,9 @@ impl Interpreter {
         }
     }
 
+    /// The gate every call passes (both engines): the stack bound and the cooperative stop (`poll_stop`).
     pub(crate) fn depth_check(&mut self) -> R<()> {
+        self.poll_stop()?;
         let over_stack = match self.stack_guard {
             Some((base, budget)) => {
                 let here = 0u8;
@@ -1054,7 +1060,7 @@ impl Interpreter {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
-        let user = self.resolve_method(&recv, method)?;
+        let user = self.find_method_in_scope(&recv, method)?;
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
@@ -1090,13 +1096,84 @@ impl Interpreter {
         }
     }
 
+    /// The key of the user type of `recv` (`None` for builtin values).
+    fn user_type_key(recv: &Value) -> Option<String> {
+        match recv {
+            Value::Struct(s) if &*s.name != "__Entry" => Some(s.name.to_string()),
+            Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => Some(e.ty.to_string()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn find_user_method(&self, recv: &Value, method: &str) -> Option<Rc<FuncDef>> {
-        let tn = match recv {
-            Value::Struct(s) if &*s.name != "__Entry" => s.name.to_string(),
-            Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => e.ty.to_string(),
-            _ => return None,
-        };
-        self.methods.get(&(tn, method.to_string())).cloned()
+        self.methods.get(&(Self::user_type_key(recv)?, method.to_string())).cloned()
+    }
+
+    /// The method `recv.method(..)` calls: inside a trait's default method, `self.m()` for an `m` that trait declares is
+    /// that trait's `m`; otherwise the type's method, unless two traits in scope both provide it (E0034).
+    fn find_method_in_scope(&self, recv: &Value, method: &str) -> Result<Option<Rc<FuncDef>>, Ctl> {
+        let Some(ty) = Self::user_type_key(recv) else { return Ok(None) };
+        if let Some(tr) = &self.scope.bound_trait {
+            if self.scope.self_ty.as_deref() == Some(ty.as_str())
+                && self.trait_methods.get(&**tr).is_some_and(|(_, ms)| ms.iter().any(|m| m.name == method))
+            {
+                if let Some(f) = self.methods.get(&(ty, format!("{tr}::{method}"))) {
+                    return Ok(Some(f.clone()));
+                }
+                return Ok(self.find_user_method(recv, method));
+            }
+        }
+        if !self.ambiguous_methods.is_empty() {
+            let key = (ty, method.to_string());
+            if self.ambiguous_methods.contains(&key) && !self.inherent_methods.contains(&key) {
+                let visible: Vec<&String> = self.method_traits[&key].iter().filter(|t| self.trait_in_scope(self.scope.module, t)).collect();
+                if visible.len() > 1 {
+                    let names: Vec<String> = visible.iter().map(|t| format!("`{}`", super::type_keys::display_type_name(t))).collect();
+                    return Err(semantic(format!(
+                        "WJ0214 (E0034): multiple applicable items in scope: `{}::{}` is provided by the traits {}; call the trait you mean, `Trait::{}(x)`",
+                        super::type_keys::display_type_name(&key.0), method, names.join(" and "), method
+                    )));
+                }
+            }
+        }
+        Ok(self.find_user_method(recv, method))
+    }
+
+    /// Is trait `tr` in scope in `module`: declared there, or imported under some name (also through a block-level `use`)?
+    fn trait_in_scope(&self, module: usize, tr: &str) -> bool {
+        let mut m = Some(module);
+        let mut depth = 0;
+        while let Some(cur) = m {
+            if self.trait_home.get(tr) == Some(&cur) {
+                return true;
+            }
+            if self.modules[cur].imports.keys().any(|n| self.trait_key(cur, n) == tr) {
+                return true;
+            }
+            m = self.modules[cur].fallback;
+            depth += 1;
+            if depth > 8 {
+                break;
+            }
+        }
+        false
+    }
+
+    /// The method `method` of trait `trait_key` that the type of `recv` has (its own or the trait's default): what
+    /// `Trait::method(x)` calls when the type has a same-named method of another trait or of its own.
+    fn trait_method(&self, recv: &Value, trait_key: &str, method: &str) -> Option<Rc<FuncDef>> {
+        self.methods.get(&(Self::user_type_key(recv)?, format!("{trait_key}::{method}"))).cloned()
+    }
+
+    /// The key of the trait named by everything before the last segment of `segs` (`Port` in `Port::play`,
+    /// `ports::Port` in `ports::Port::play`, a renamed import), when that is a trait.
+    pub(crate) fn trait_of_path(&self, module: usize, segs: &[&str]) -> Option<String> {
+        let [prefix @ .., _] = segs else { return None };
+        if prefix.is_empty() || self.traits.is_empty() {
+            return None;
+        }
+        let key = self.trait_key(module, &prefix.join("::"));
+        self.traits.contains_key(&key).then_some(key)
     }
 
     pub(crate) fn call_user_method(&mut self, f: &Rc<FuncDef>, recv: Value, place: Option<Place>, args: Vec<Value>) -> R {
@@ -1129,7 +1206,7 @@ impl Interpreter {
     /// Call a method on an already-evaluated receiver (no place available).
     pub(crate) fn call_method_value(&mut self, recv: Value, method: &str, args: Vec<Value>, place: Option<Place>) -> R {
         let recv = deref_value(recv)?;
-        if let Some(f) = self.resolve_method(&recv, method)? {
+        if let Some(f) = self.find_user_method(&recv, method) {
             return self.call_user_method(&f, recv, place, args);
         }
         self.call_builtin_method(recv, place, method, args)
