@@ -193,7 +193,7 @@ pub fn register(r: &mut Registry) {
                 let mut s = String::new();
                 f.read_to_string(&mut s).map(|_| s)
             }
-            None => crate::ir::effect_facts::grant::open_by_name(&p).and_then(|mut f| {
+            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(&*p)).and_then(|mut f| {
                 use std::io::Read;
                 let mut s = String::new();
                 f.read_to_string(&mut s).map(|_| s)

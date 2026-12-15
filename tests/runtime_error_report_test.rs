@@ -291,3 +291,27 @@ fn locals_match_the_walkers_across_engines_and_the_jit() {
         assert_eq!(names(&flags), walker, "{flags:?}");
     }
 }
+
+/// Where the first frame of the printed stack says the file is: the text after "0: `inner` at ".
+fn first_frame_path(r: &Run) -> String {
+    let rest = r.stderr.split("0: `inner` at ").nth(1).unwrap_or_else(|| panic!("no frame: {}", r.stderr));
+    rest.split(':').next().unwrap().to_string()
+}
+
+/// Linux and macOS print runtime-error paths exactly as given: absolute stays absolute when the cwd is `/` (not `//`-stripped),
+/// and a relative cwd shortens only paths below it.
+#[cfg(not(windows))]
+#[test]
+fn error_paths_print_unchanged_for_cwd_root_and_relative_cwd() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("p.wj"), program("items[n]")).unwrap();
+    let abs = dir.path().join("p.wj");
+    let from_root = run_in(std::path::Path::new("/"), abs.to_str().unwrap(), &[], &[]);
+    let shown = first_frame_path(&from_root);
+    assert!(shown.starts_with('/') && shown.ends_with("/p.wj"), "cwd=/ must keep the absolute path, got {shown:?}\n{}", from_root.stderr);
+    let relative = run_in(dir.path(), "p.wj", &[], &[]);
+    assert_eq!(first_frame_path(&relative), "p.wj", "{}", relative.stderr);
+    let from_abs = run_in(dir.path(), abs.to_str().unwrap(), &[], &[]);
+    let shown = first_frame_path(&from_abs);
+    assert!(shown == "p.wj" || shown.ends_with("/p.wj"), "{shown:?}");
+}

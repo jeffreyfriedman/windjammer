@@ -399,12 +399,16 @@ impl Grant {
     ///
     /// When `res` cannot be opened the name decides (an existing file outside the grant and a missing one both give the denial,
     /// so the answer is no oracle for existence); allowed, the error is the caller's I/O error.
-    pub fn open_read(&self, res: &str) -> Result<std::fs::File, OpenError> {
+    pub fn open_read(&self, name: impl AsRef<Path>) -> Result<std::fs::File, OpenError> {
+        // every open below uses `name` as the OS gave it; `res` is only the text the policy decides on
+        let name = name.as_ref();
+        let res_text = name.to_string_lossy();
+        let res: &str = &res_text;
         if device_effect(&EffectKind::FsRead, res).is_some() {
             self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
-            return open_by_name(res).map_err(OpenError::Io);
+            return open_by_name(name).map_err(OpenError::Io);
         }
-        let file = match std::fs::File::open(res) {
+        let file = match std::fs::File::open(name) {
             Ok(f) => f,
             Err(e) => {
                 self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
@@ -744,17 +748,17 @@ fn root_base(root: &Path) -> PathBuf {
 /// Open `res` for reading by name, devices included. The device names are portable (`device_effect`): Unix opens them as
 /// they are; Windows has no `/dev`, so there `/dev/stdin` is a duplicate of this process's standard input handle and
 /// `/dev/null` is `NUL`. (`/dev/urandom` and `/dev/random` have no file on Windows and fail to open as before.)
-pub fn open_by_name(res: &str) -> std::io::Result<std::fs::File> {
+pub fn open_by_name(name: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsHandle;
-        match res {
-            "/dev/stdin" => return std::io::stdin().as_handle().try_clone_to_owned().map(std::fs::File::from),
-            "/dev/null" => return std::fs::File::open("NUL"),
+        match name.to_str() {
+            Some("/dev/stdin") => return std::io::stdin().as_handle().try_clone_to_owned().map(std::fs::File::from),
+            Some("/dev/null") => return std::fs::File::open("NUL"),
             _ => {}
         }
     }
-    std::fs::File::open(res)
+    std::fs::File::open(name)
 }
 
 /// `/dev/stdin` (read) and `/dev/stdout`, `/dev/stderr` (write) are the console; `/dev/urandom`, `/dev/random` (read) are

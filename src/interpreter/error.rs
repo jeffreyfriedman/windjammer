@@ -152,11 +152,23 @@ impl RuntimeError {
 
 /// `file` relative to the current directory when it lies below it (shorter for people and agents alike).
 pub(crate) fn short_path(file: &str) -> String {
-    // compared as paths, not strings: the separator is `\` on Windows, where a `cwd + "/"` prefix never matched
-    let Ok(cwd) = std::env::current_dir() else { return file.to_string() };
-    match std::path::Path::new(file).strip_prefix(&cwd) {
-        Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().to_string(),
-        _ => file.to_string(),
+    // Windows: compared as paths, not strings (the separator is `\`, where a `cwd + "/"` prefix never matched).
+    #[cfg(windows)]
+    {
+        let Ok(cwd) = std::env::current_dir() else { return file.to_string() };
+        return match std::path::Path::new(file).strip_prefix(&cwd) {
+            Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().to_string(),
+            _ => file.to_string(),
+        };
+    }
+    // Linux and macOS: exactly as before (with cwd `/` the prefix is `//`, so paths print unchanged).
+    #[cfg(not(windows))]
+    {
+        let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().to_string() + "/");
+        match cwd.as_deref().and_then(|c| file.strip_prefix(c)) {
+            Some(rel) => rel.to_string(),
+            None => file.to_string(),
+        }
     }
 }
 

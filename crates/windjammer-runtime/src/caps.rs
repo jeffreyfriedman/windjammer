@@ -81,8 +81,8 @@ pub fn bypass<T>(f: impl FnOnce() -> T) -> T {
 pub fn open_read(p: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
     let name = p.as_ref();
     let grant = if BYPASS.with(|b| b.get()) > 0 { None } else { GRANT.get() };
-    let Some(g) = grant else { return crate::caps_core::grant::open_by_name(&name.to_string_lossy()) };
-    match g.open_read(&name.to_string_lossy()) {
+    let Some(g) = grant else { return crate::caps_core::grant::open_by_name(name) };
+    match g.open_read(name) {
         Ok(f) => Ok(f),
         Err(crate::caps_core::grant::OpenError::Io(e)) => Err(e),
         Err(crate::caps_core::grant::OpenError::Denied(d)) => fault(d),
