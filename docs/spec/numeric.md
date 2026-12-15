@@ -335,7 +335,6 @@ fn main() {
     let big: u32 = 4294967295
     let b: u8 = 250
     println("${u.checked_next_power_of_two():?} ${big.checked_next_power_of_two():?} ${z.checked_next_power_of_two():?} ${u.checked_next_multiple_of(30):?} ${u.checked_next_multiple_of(0):?} ${b.checked_next_multiple_of(100):?}")
-    println("${b.checked_add_signed(-10):?} ${(5 as u8).checked_add_signed(-10):?}")
 }
 ```
 Output:
@@ -347,7 +346,6 @@ Output:
 Some(5) None None Some(-3) Some(1) None
 Some(2) Some(6) Some(4) None Some(9) None
 Some(128) None Some(1) Some(120) None None
-Some(240) None
 ```
 
 ## Casts

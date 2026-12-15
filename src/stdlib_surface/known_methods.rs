@@ -16,7 +16,7 @@ pub const KNOWN_METHODS: &[&str] = &[
     "call_count", "capacity", "capitalize", "captures", "captures_all", "captures_iter",
     "case_insensitive", "cbrt", "ceil", "chain", "charCodeAt", "char_at", "char_count",
     "char_indices", "chars", "check_postconditions", "check_preconditions", "checked_abs",
-    "checked_add", "checked_add_signed", "checked_div", "checked_div_euclid", "checked_ilog",
+    "checked_add", "checked_div", "checked_div_euclid", "checked_ilog",
     "checked_ilog10", "checked_ilog2", "checked_isqrt", "checked_mul", "checked_neg",
     "checked_next_multiple_of", "checked_next_power_of_two", "checked_pow", "checked_rem",
     "checked_rem_euclid", "checked_shl", "checked_shr", "checked_sub", "choose", "choose_multiple", "chunk_by",
