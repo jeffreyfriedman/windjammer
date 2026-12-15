@@ -2,6 +2,7 @@
 // Thin wrapper over the csv crate for clean Windjammer APIs
 
 use csv
+use std::encoding
 
 // Read CSV from string, returns vector of string records
 fn parse(data: string) -> Result<Vec<Vec<string>>, string> {
@@ -46,7 +47,7 @@ fn write(records: &[Vec<string>]) -> Result<string, string> {
     }
     
     let data = writer.into_inner()?
-    match String.from_utf8(data) {
+    match encoding.utf8_decode(data) {
         Ok(s) => Ok(s),
         Err(_) => Err(csv.Error.from(std.io.Error.new(std.io.ErrorKind.InvalidData, "Invalid UTF-8")))
     }
@@ -65,7 +66,7 @@ fn write_with_headers(headers: &[string], records: &[Vec<string>]) -> Result<str
     }
     
     let data = writer.into_inner()?
-    match String.from_utf8(data) {
+    match encoding.utf8_decode(data) {
         Ok(s) => Ok(s),
         Err(_) => Err(csv.Error.from(std.io.Error.new(std.io.ErrorKind.InvalidData, "Invalid UTF-8")))
     }
