@@ -170,7 +170,7 @@ fn main() {
     let export_path = args[2]
     let baseline_path = args[3]
     let scope = args[4]
-    let root = env.current_dir()
+    let root = env.current_dir() ?? "."
     let export = match read_json(export_path) {
         Some(e) => e,
         None => {
