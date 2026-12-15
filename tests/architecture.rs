@@ -563,3 +563,55 @@ fn write_baselines(bootstrap: bool) {
     std::fs::write(gen.join("deps.md"), render_deps_md(&edges, &map)).unwrap();
     std::fs::write(gen.join("deps.dot"), render_deps_dot(&edges, &map)).unwrap();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sockets are never duplicated with try_clone (t-02d4d7): a ratchet at 0
+// ---------------------------------------------------------------------------------------------
+
+/// Types whose presence marks a file as socket code.
+const SOCKET_TYPES: [&str; 4] = ["TcpStream", "TcpListener", "UdpSocket", "net_core::Stream"];
+
+/// `.try_clone(` calls in a file that names a socket type (`code` is stripped of comments and literals). On Windows the
+/// socket `try_clone` returns is inheritable (std asks for `WSA_FLAG_NO_HANDLE_INHERIT`; Winsock ignores it for a
+/// duplicated socket), so a process spawned while the duplicate exists keeps the connection open after it is closed
+/// here, and resets it when that process exits.
+fn socket_try_clones(code: &str) -> u64 {
+    if !SOCKET_TYPES.iter().any(|t| code.contains(t)) {
+        return 0;
+    }
+    code.matches(".try_clone(").count() as u64
+}
+
+#[test]
+fn sockets_are_never_try_cloned() {
+    let root = root();
+    let mut paths = Vec::new();
+    for dir in ["src", "tests", "crates"] {
+        arch_scan::collect_rs(&root.join(dir), &mut paths);
+    }
+    paths.sort();
+    let found: Vec<String> = paths
+        .iter()
+        .filter(|p| !p.components().any(|c| c.as_os_str() == "target"))
+        .filter_map(|p| {
+            let n = socket_try_clones(&arch_scan::strip_code(&std::fs::read_to_string(p).ok()?));
+            (n > 0).then(|| format!("{} ({n})", p.strip_prefix(&root).unwrap_or(p).display()))
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "socket code calls try_clone (t-02d4d7): on Windows the duplicate is inheritable, so a child process spawned \
+         meanwhile holds the connection open and resets it when it exits. Read and write through `&TcpStream` \
+         (`BufReader::new(&s)`, `let mut w = &s;`) instead: {found:?}"
+    );
+}
+
+#[test]
+fn a_planted_socket_try_clone_is_caught() {
+    let planted = arch_scan::strip_code("fn f(s: std::net::TcpStream) { let r = s.try_clone().unwrap(); }");
+    assert_eq!(socket_try_clones(&planted), 1);
+    let pipe = arch_scan::strip_code("fn f(w: std::io::PipeWriter) { let w2 = w.try_clone(); }");
+    assert_eq!(socket_try_clones(&pipe), 0, "a file without sockets is not counted");
+    let mention = arch_scan::strip_code("// TcpStream: never s.try_clone()\nfn f() {}");
+    assert_eq!(socket_try_clones(&mention), 0, "comments do not count");
+}
