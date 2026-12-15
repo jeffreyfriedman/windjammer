@@ -310,3 +310,4 @@
 
 [thread_local]
 "src/metadata/mod.rs" = 1
+"src/narration.rs" = 1

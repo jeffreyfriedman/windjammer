@@ -17,7 +17,7 @@ pub fn phase(name: &str) {
         let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
         let r = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
         if r == 0 {
-            eprintln!("[phase] {name} {}", info.ri_instructions);
+            crate::neprintln!("[phase] {name} {}", info.ri_instructions);
         }
     }
     #[cfg(not(target_os = "macos"))]

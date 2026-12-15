@@ -416,7 +416,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(super) fn enter_recursion(&mut self, context: &str) -> Result<(), String> {
         self.recursion_depth += 1;
         if self.recursion_depth > MAX_RECURSION_DEPTH {
-            eprintln!(
+            crate::neprintln!(
                 "🚨 RECURSION DEPTH EXCEEDED in {}: {} levels",
                 context, self.recursion_depth
             );
@@ -429,7 +429,7 @@ impl<'ast> CodeGenerator<'ast> {
         // is_multiple_of() was added in Rust 1.83 (Dec 26, 2024), but CI runs on stable (1.82)
         #[allow(clippy::manual_is_multiple_of)]
         if self.recursion_depth % 100 == 0 {
-            eprintln!(
+            crate::neprintln!(
                 "⚠️  High recursion depth in {}: {} levels",
                 context, self.recursion_depth
             );

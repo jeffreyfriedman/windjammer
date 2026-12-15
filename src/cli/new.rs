@@ -53,25 +53,25 @@ pub fn handle_new_command(name: &str, template: &str) -> Result<(), String> {
         return Err(format!("Directory '{}' already exists", name));
     }
 
-    println!("Creating Windjammer project: {}", name);
-    println!("  Template: {}", template);
-    println!();
+    crate::nprintln!("Creating Windjammer project: {}", name);
+    crate::nprintln!("  Template: {}", template);
+    crate::nprintln!();
 
     // Create project from template
     create_project(name, template)?;
 
-    println!();
-    println!("✓ Project created successfully!");
-    println!();
-    println!("To get started:");
-    println!("  cd {}", name);
+    crate::nprintln!();
+    crate::nprintln!("✓ Project created successfully!");
+    crate::nprintln!();
+    crate::nprintln!("To get started:");
+    crate::nprintln!("  cd {}", name);
 
     match template {
-        "cli" | "web" => println!("  wj run src/main.wj"),
-        "lib" => println!("  wj test"),
+        "cli" | "web" => crate::nprintln!("  wj run src/main.wj"),
+        "lib" => crate::nprintln!("  wj test"),
         "wasm" => {
-            println!("  wj build --target wasm");
-            println!("  cd www && python3 -m http.server 8000");
+            crate::nprintln!("  wj build --target wasm");
+            crate::nprintln!("  cd www && python3 -m http.server 8000");
         }
         _ => {}
     }
@@ -83,7 +83,7 @@ fn create_project(name: &str, template: &str) -> Result<(), String> {
     let project_path = Path::new(name);
     fs::create_dir_all(project_path.join("src"))
         .map_err(|e| format!("Failed to create project directory: {}", e))?;
-    println!("  ✓ Created directory structure");
+    crate::nprintln!("  ✓ Created directory structure");
 
     // Templates are embedded in the binary: no filesystem lookup, cwd-independent.
     for (t, rel, body) in new_templates::EMBEDDED {
@@ -97,7 +97,7 @@ fn create_project(name: &str, template: &str) -> Result<(), String> {
         }
         fs::write(&dest, body.replace("{{PROJECT_NAME}}", name))
             .map_err(|e| format!("Failed to write {}: {}", rel, e))?;
-        println!("  ✓ Created {}", rel);
+        crate::nprintln!("  ✓ Created {}", rel);
     }
 
     init_git_repo(name)?;
@@ -123,7 +123,7 @@ fn init_git_repo(project_name: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed to initialize git repository: {}", e))?;
 
     if output.status.success() {
-        println!("  ✓ Initialized git repository");
+        crate::nprintln!("  ✓ Initialized git repository");
     }
 
     Ok(())
