@@ -107,7 +107,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Type::Custom(name.clone())
             }
             Type::Tuple(elems) => {
-                if elems.iter().any(|e| Self::tuple_elem_is_wj_int_width(e)) {
+                if elems.iter().any(Self::tuple_elem_is_wj_int_width) {
                     Type::Int
                 } else if elems.iter().any(|e| {
                     matches!(Self::peel_option_result_payload(e), Type::Int32)
@@ -1126,7 +1126,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         let root = self.root_identifier_of_field_or_index_chain(arg_expr)?;
         let field_path = self.extract_field_access_path_string(arg_expr);
-        let body: Vec<&Statement<'_>> = self.current_function_body.iter().copied().collect();
+        let body: Vec<&Statement<'_>> = self.current_function_body.to_vec();
         if root != "self"
             || field_path.is_empty()
             || !crate::auto_clone::AutoCloneAnalysis::self_field_has_writeback(&body, &field_path, self.current_statement_idx)
@@ -1361,9 +1361,9 @@ impl<'ast> CodeGenerator<'ast> {
 
     fn let_binding_rhs(&self, name: &str) -> Option<&Expression<'ast>> {
         let body: Vec<&crate::parser::Statement> = if !self.full_function_body_snapshot.is_empty() {
-            self.full_function_body_snapshot.iter().copied().collect()
+            self.full_function_body_snapshot.to_vec()
         } else {
-            self.current_function_body.iter().copied().collect()
+            self.current_function_body.to_vec()
         };
         Self::find_let_binding_rhs(&body, name)
     }
@@ -2037,13 +2037,9 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
-        if self
+        self
             .map_shared_get_value_type(expr)
             .is_some_and(|v| self.is_type_copy(&v))
-        {
-            return true;
-        }
-        false
     }
 
     /// `V` from `self.map.get(...)` / `map.get(...)` when the receiver is a map type.
@@ -2060,11 +2056,11 @@ impl<'ast> CodeGenerator<'ast> {
         ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
             method,
             receiver_type.as_deref(),
-            &stdlib,
+            stdlib,
         ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
             method,
             Some("HashMap"),
-            &stdlib,
+            stdlib,
         );
         if !is_shared_get {
             if let Expression::FieldAccess {
@@ -2095,11 +2091,11 @@ impl<'ast> CodeGenerator<'ast> {
                                         ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
                                             method,
                                             Some(map_name.as_str()),
-                                            &stdlib,
+                                            stdlib,
                                         ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
                                             method,
                                             Some("HashMap"),
-                                            &stdlib,
+                                            stdlib,
                                         ))
                                     {
                                         return Some(args[1].clone());

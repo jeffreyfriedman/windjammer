@@ -1,5 +1,5 @@
 // Semantic probe families for the drift gate: one generated program per (family, seed), each exercising one class
-// of observable behaviour whose implementation exists twice (interpreter and compiled backend): integer wrapping
+// of observable behavior whose implementation exists twice (interpreter and compiled backend): integer wrapping
 // and checked operations, overflow panics, casts, division and modulo of negatives, shifts, float formatting,
 // string and char handling, `${x:?}` and width/precision formatting, panics in nested calls, evaluation order and
 // short-circuiting, closures, drop order, sort stability, hash-map iteration, process exit codes, stdin and

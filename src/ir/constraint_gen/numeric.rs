@@ -16,7 +16,7 @@ pub struct Unmodelled {
     /// Locals bound to a borrow (`let r = &x`, `opt.unwrap_or(&d)`): they hold a reference, so no width is
     /// published for the name (the class itself is still solved through the referent).
     pub borrowed_bindings: Vec<String>,
-    /// Unbound names that are module constants with a declared type: modelled (not held as unknown names).
+    /// Unbound names that are module constants with a declared type: modeled (not held as unknown names).
     pub declared_constants: Vec<String>,
     /// Receivers of a numeric method that are literals (`2.pow(10)`, `(-7).abs()`): rustc cannot infer their width
     /// (E0689), so their class is published even at its default (`int` / `float`).
@@ -285,7 +285,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // with its own `len`: its width is unknown.
         let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
         let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize);
-        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()));
+        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
         if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
             self.numeric_unmodelled.unknown_lengths.push(result);
         }
@@ -397,63 +397,6 @@ pub(super) fn emit_numeric_class_constraint(cs: &mut ConstraintSet, var: Constra
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn analyze_source(source: &str) -> Vec<crate::analyzer::AnalyzedFunction<'static>> {
-        let mut lexer = crate::lexer::Lexer::new(source);
-        let tokens = lexer.tokenize_with_locations();
-        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let mut analyzer = crate::analyzer::Analyzer::new();
-        let (analyzed, _, _) = analyzer.analyze_program(program).expect("analyze");
-        analyzed
-    }
-
-    fn solved_local(source: &str, fn_name: &str, local: &str) -> Option<BaseType> {
-        let analyzed = analyze_source(source);
-        let af = analyzed.iter().find(|f| f.decl.name == fn_name).unwrap();
-        let fc = generate_constraints_typed(af, None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
-        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
-        let v = fc.var_map.locals[local];
-        r.types[v.0 as usize].clone()
-    }
-
-    /// ADR-0028: a counter bounded by `len()` and used as an index is `usize`; the same counter
-    /// stored into a declared `int` is `int`.
-    #[test]
-    fn counter_bounded_by_len_is_usize_unless_it_meets_an_int() {
-        let usize_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n";
-        assert_eq!(solved_local(usize_src, "f", "i"), Some(BaseType::Usize));
-        let int_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        let k: int = i\n        i = i + 1\n    }\n    true\n}\n";
-        assert_eq!(solved_local(int_src, "f", "i"), Some(BaseType::I64));
-        let index_src = "pub fn f(v: Vec<string>) -> string {\n    let j = 2\n    v[j]\n}\n";
-        assert_eq!(solved_local(index_src, "f", "j"), Some(BaseType::Usize));
-        let plain_src = "pub fn f() -> bool {\n    let mut i = 0\n    while i < 10 {\n        i = i + 1\n    }\n    true\n}\n";
-        assert_eq!(solved_local(plain_src, "f", "i"), Some(BaseType::I64));
-    }
-
-    #[test]
-    fn declared_int_param_fixes_the_class_of_a_len_sum() {
-        let src = "pub fn f(v: Vec<string>, n: int) -> int {\n    let mut t = v.len() + n\n    t = t + 1\n    t\n}\n";
-        let analyzed = analyze_source(src);
-        let fc = generate_constraints(&analyzed[0], None);
-        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
-        let n = fc.var_map.params["n"];
-        let t = fc.var_map.locals["t"];
-        assert_eq!(r.types[t.0 as usize], Some(BaseType::I64), "n={:?} diags={:?} cs={:?}", r.types[n.0 as usize], r.diagnostics, fc.constraints.iter().collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn len_call_is_recorded_as_an_index_source() {
-        let analyzed = analyze_source("pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n");
-        let fc = generate_constraints_typed(&analyzed[0], None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
-        assert_eq!(fc.index_sources.len(), 1, "{:?}", fc.index_sources);
-    }
-
-}
-
 /// `&x`, `&mut x`, or `opt.unwrap_or(&d)`: an initializer whose value is a reference.
 pub(super) fn is_borrow_initializer(e: &Expression<'_>) -> bool {
     use crate::parser::ast::operators::UnaryOp;
@@ -497,7 +440,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 
     /// The static type of an expression, from declarations and the typed core surface (option C, stage C1).
-    /// `None` when a part of it is not declared: callers then keep their previous behaviour.
+    /// `None` when a part of it is not declared: callers then keep their previous behavior.
     pub(super) fn static_type(&self, expr: &Expression<'ast>) -> Option<Type> {
         match expr {
             Expression::Identifier { name, .. } => {
@@ -733,12 +676,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn user_method_return(&self, receiver: &Type, method: &str, arg_count: usize) -> Option<Type> {
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
         let ret = self.resolve_type_member(&base, method, arg_count)?.return_type.clone()?;
-        let ret = match ret {
-            Type::Custom(n) if n == "Self" => Type::Custom(base),
-            other => other,
-        };
+        let ret = if is_self_type(&ret) { Type::Custom(base) } else { ret };
         Some(ret).filter(|t| !contains_generic(t) && *t != Type::Infer)
     }
+}
+
+/// Is `t` the `Self` type a signature spells for "the receiver's own type"?
+pub(super) fn is_self_type(t: &Type) -> bool {
+    matches!(t, Type::Custom(n) if n == "Self")
 }
 
 fn strip_refs(t: &Type) -> &Type {
@@ -771,7 +716,7 @@ fn contains_generic(t: &Type) -> bool {
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
-    /// A module `const` / `static` has its declared type (`const SIZE: i32`): the class is modelled.
+    /// A module `const` / `static` has its declared type (`const SIZE: i32`): the class is modeled.
     pub(super) fn type_module_constant(&mut self, name: &str, v: ConstraintVar) {
         let Some(ty) = self.analyzed.module_const_types.get(name) else { return };
         let base = parser_type_to_base_type(ty);
@@ -985,4 +930,61 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         );
         true
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyze_source(source: &str) -> Vec<crate::analyzer::AnalyzedFunction<'static>> {
+        let mut lexer = crate::lexer::Lexer::new(source);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = crate::analyzer::Analyzer::new();
+        let (analyzed, _, _) = analyzer.analyze_program(program).expect("analyze");
+        analyzed
+    }
+
+    fn solved_local(source: &str, fn_name: &str, local: &str) -> Option<BaseType> {
+        let analyzed = analyze_source(source);
+        let af = analyzed.iter().find(|f| f.decl.name == fn_name).unwrap();
+        let fc = generate_constraints_typed(af, None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
+        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
+        let v = fc.var_map.locals[local];
+        r.types[v.0 as usize].clone()
+    }
+
+    /// ADR-0028: a counter bounded by `len()` and used as an index is `usize`; the same counter
+    /// stored into a declared `int` is `int`.
+    #[test]
+    fn counter_bounded_by_len_is_usize_unless_it_meets_an_int() {
+        let usize_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n";
+        assert_eq!(solved_local(usize_src, "f", "i"), Some(BaseType::Usize));
+        let int_src = "pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        let k: int = i\n        i = i + 1\n    }\n    true\n}\n";
+        assert_eq!(solved_local(int_src, "f", "i"), Some(BaseType::I64));
+        let index_src = "pub fn f(v: Vec<string>) -> string {\n    let j = 2\n    v[j]\n}\n";
+        assert_eq!(solved_local(index_src, "f", "j"), Some(BaseType::Usize));
+        let plain_src = "pub fn f() -> bool {\n    let mut i = 0\n    while i < 10 {\n        i = i + 1\n    }\n    true\n}\n";
+        assert_eq!(solved_local(plain_src, "f", "i"), Some(BaseType::I64));
+    }
+
+    #[test]
+    fn declared_int_param_fixes_the_class_of_a_len_sum() {
+        let src = "pub fn f(v: Vec<string>, n: int) -> int {\n    let mut t = v.len() + n\n    t = t + 1\n    t\n}\n";
+        let analyzed = analyze_source(src);
+        let fc = generate_constraints(&analyzed[0], None);
+        let r = crate::ir::solver::Solver::new(&fc.constraints).solve(&fc.constraints);
+        let n = fc.var_map.params["n"];
+        let t = fc.var_map.locals["t"];
+        assert_eq!(r.types[t.0 as usize], Some(BaseType::I64), "n={:?} diags={:?} cs={:?}", r.types[n.0 as usize], r.diagnostics, fc.constraints.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn len_call_is_recorded_as_an_index_source() {
+        let analyzed = analyze_source("pub fn f(v: Vec<string>) -> bool {\n    let mut i = 0\n    while i < v.len() {\n        i = i + 1\n    }\n    true\n}\n");
+        let fc = generate_constraints_typed(&analyzed[0], None, None, Some(&crate::typing::core_surface::CoreSurface::parse()));
+        assert_eq!(fc.index_sources.len(), 1, "{:?}", fc.index_sources);
+    }
+
 }

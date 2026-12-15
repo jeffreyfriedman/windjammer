@@ -13,7 +13,7 @@ last_verified: 3406ef05bb35
 backed by `crates/windjammer-runtime`. STDLIB_ARCHITECTURE.md forbids leaking the underlying crate API, which is good for
 stability, but the implementation is Rust-only: `fs`, `http`, `net`, `process`, `subprocess`, `db`, `crypto` have no meaning
 on WGSL, little on WASM, and no Go/JS runtime counterpart. There are two overlapping `stdlib_method_traits` modules
-(`src/analyzer/` and `src/codegen/rust/`) that encode std behaviour as Rust-specific method lists. `tests/conformance/stdlib`
+(`src/analyzer/` and `src/codegen/rust/`) that encode std behavior as Rust-specific method lists. `tests/conformance/stdlib`
 exercises only a few modules.
 
 ## Options

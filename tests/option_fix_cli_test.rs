@@ -12,13 +12,20 @@ const BEFORE: &str = r#"fn lookup(k: string) -> Option<int> {
     }
 }
 
+fn or_three(o: Option<int>) -> int {
+    if o.is_none() {
+        return 9
+    }
+    return o.unwrap_or(3)
+}
+
 fn main() {
     let a: Option<int> = lookup("a")
     let n = a.unwrap_or(0)
     let m = lookup("z").unwrap_or(7)
     let k = lookup("z").unwrap_or_else(|| 40 + 2)
     let t = 1 + a.unwrap_or(5)
-    println("${n} ${m} ${k} ${t}")
+    println("${n} ${m} ${k} ${t} ${or_three(a)} ${or_three(None)}")
 }
 "#;
 
@@ -28,7 +35,7 @@ fn wj(args: &[&str], dir: &std::path::Path) -> (bool, String) {
 }
 
 #[test]
-fn fix_migrates_and_preserves_behaviour() {
+fn fix_migrates_and_preserves_behavior() {
     let dir = TempDir::new().unwrap();
     let f = dir.path().join("main.wj");
     std::fs::write(&f, BEFORE).unwrap();
@@ -44,13 +51,15 @@ fn fix_migrates_and_preserves_behaviour() {
     assert!(fixed.contains("let n = a ?? 0"), "{fixed}");
     assert!(fixed.contains("let m = lookup(\"z\") ?? 7"), "{fixed}");
     assert!(fixed.contains("let k = lookup(\"z\") ?? 40 + 2"), "{fixed}");
-    assert!(fixed.contains("let t = 1 + a.unwrap_or(5)"), "inside arithmetic: left alone\n{fixed}");
+    assert!(fixed.contains("let t = 1 + (a ?? 5)"), "inside arithmetic: parenthesized\n{fixed}");
+    // the trailing `return` is dropped and the block tail it leaves is a whole operand
+    assert!(fixed.contains("\n    o ?? 3\n}"), "block tail after trailing-return removal\n{fixed}");
     // `.unwrap()` is a W0002 error under the check gate (`wj run` refuses it), so it cannot appear in a runnable program.
 
     let (ok, got) = wj(&["run", "--interpret", "main.wj"], dir.path());
     assert!(ok, "{got}");
     let got: Vec<&str> = got.lines().filter(|l| l.contains(' ') && !l.starts_with("warn") && !l.contains("-->")).collect();
-    assert_eq!(got, want, "behaviour changed by wj fix");
+    assert_eq!(got, want, "behavior changed by wj fix");
 
     // idempotent: a second run changes nothing, and --check agrees
     let (ok, out) = wj(&["fix", "--check", "main.wj"], dir.path());

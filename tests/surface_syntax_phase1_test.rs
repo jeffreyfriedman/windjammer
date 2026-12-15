@@ -14,7 +14,7 @@
 //! the `!` -> plain-call migration (`wj fix`), and its deprecation lints.
 //!
 //! * both spellings must lower to byte-identical Rust
-//! * the rewriter is idempotent and behaviour preserving (differential compile + run)
+//! * the rewriter is idempotent and behavior preserving (differential compile + run)
 
 #[path = "common/test_utils.rs"]
 mod test_utils;
@@ -164,7 +164,7 @@ fn main() {
 }
 
 #[test]
-fn panic_todo_unreachable_behaviour() {
+fn panic_todo_unreachable_behavior() {
     for (body, needle) in [
         (r#"panic("boom ${x}")"#, "boom 5"),
         ("todo()", "not yet implemented"),
@@ -287,7 +287,7 @@ fn error_catalog_documents_codes() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. wj fix: golden + idempotence + differential behaviour
+// 4. wj fix: golden + idempotence + differential behavior
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -382,7 +382,7 @@ fn random_program(seed: u64) -> String {
 }
 
 #[test]
-fn fix_is_idempotent_and_preserves_behaviour_on_generated_programs() {
+fn fix_is_idempotent_and_preserves_behavior_on_generated_programs() {
     for seed in 1..=12u64 {
         let src = random_program(seed);
         // naming collision guard for the s{n} locals is not needed: each program is small
@@ -396,12 +396,12 @@ fn fix_is_idempotent_and_preserves_behaviour_on_generated_programs() {
         let after = compile_single(&fixed);
         let (o1, e1, s1) = run_rust(&before);
         let (o2, e2, s2) = run_rust(&after);
-        assert_eq!((o1, e1, s1), (o2, e2, s2), "behaviour changed (seed {seed}):\n--- before\n{src}\n--- after\n{fixed}");
+        assert_eq!((o1, e1, s1), (o2, e2, s2), "behavior changed (seed {seed}):\n--- before\n{src}\n--- after\n{fixed}");
     }
 }
 
 #[test]
-fn fix_preserves_behaviour_hand_written_programs() {
+fn fix_preserves_behavior_hand_written_programs() {
     let programs = [
         r#"
 struct Point { x: int, y: int }

@@ -204,7 +204,7 @@ pub enum Commands {
         hot: bool,
 
         /// Interpreted runs: thread schedule seed (0 = FIFO run-to-block; N explores another
-        /// reproducible interleaving at every synchronisation point)
+        /// reproducible interleaving at every synchronization point)
         #[arg(long, value_name = "N", default_value = "0")]
         sched_seed: u64,
 
@@ -371,6 +371,11 @@ pub enum Commands {
         #[arg(long, default_value = "true")]
         parallel: bool,
 
+        /// Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share.
+        /// Env: WJ_TEST_JOBS (the flag wins). Default: all cores
+        #[arg(short = 'j', long, value_name = "N", value_parser = windjammer::toolchain::jobs::parse_jobs)]
+        jobs: Option<usize>,
+
         /// Output results as JSON for tooling
         #[arg(long)]
         json: bool,
@@ -434,6 +439,9 @@ pub enum Commands {
         /// With --simulate: probability (0 to 1) that a file or network call fails
         #[arg(long, value_name = "RATE", default_value = "0", requires = "simulate")]
         faults: f64,
+        /// With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)
+        #[arg(long, value_name = "SECS", requires = "interpret", value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: Option<u64>,
         /// Re-run the tests on every source change
         #[arg(long)]
         watch: bool,

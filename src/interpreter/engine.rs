@@ -196,11 +196,11 @@ pub struct Interpreter {
     /// Report machine-code loop decisions on stderr (`WJ_JIT_DEBUG`).
     pub(crate) jit_debug: bool,
     /// Run a writing loop whose body uses its variable only through field paths as an index loop
-    /// (`--for-mut-lower` / `WJ_FOR_MUT_LOWER`; off by default; `resolved/formut.rs`).
+    /// (`--for-mut-lower` / `WJ_FOR_MUT_LOWER`; on by default, `WJ_FOR_MUT_LOWER=0` turns it off; `resolved/formut.rs`).
     pub(crate) for_mut_lower: bool,
     /// The lowered form of each accepted writing loop, by statement address (built once; `resolved/formut.rs`).
     pub(crate) for_mut_lowered: std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
-    /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honoured in debug builds only).
+    /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honored in debug builds only).
     pub(crate) jit_mutant: Option<String>,
     /// Debug switch `WJ_JIT_INLINE_STEP` (default off): a step loop's call statement is inlined into the loop's
     /// machine code (`resolved/jit/inline_step.rs`, stage 1 of docs/design/interp-step-loop-unit.md).
@@ -208,6 +208,14 @@ pub struct Interpreter {
     /// Test switch `WJ_JIT_SHADOW_CHECK` (default off; always on in debug builds): an exit inside an inlined step call
     /// checks the callee's shadow stores against its own values (`resolved/jit/shadow.rs`).
     pub(crate) jit_shadow_check: bool,
+    /// `--gpu force` (`WJ_GPU=force`): an eligible loop runs through the GPU worker, every result verified
+    /// (`resolved/jit/gpu_launch.rs`; design interp-gpu-worker.md). Off by default.
+    pub(crate) gpu_force: bool,
+    /// `--gpu-spool`: the worker spool to use instead of the user's default one (tests).
+    pub(crate) gpu_spool: Option<std::path::PathBuf>,
+    /// The run's connection to the GPU worker (made on the first launch).
+    #[cfg(feature = "jit")]
+    pub(crate) gpu: super::resolved::jit::gpu_launch::Conn,
     /// How often each fast path ran (reported with `WJ_JIT_DEBUG`, so a gate can tell one that silently stopped).
     pub(crate) fast: FastHits,
     /// The buffer `push_str("${..}")` formats into (`strfast.rs`): taken for the statement, returned cleared; empty while a nested statement holds it.
@@ -246,6 +254,9 @@ pub struct Interpreter {
     pub(crate) debug: Option<Box<super::debugger::Debugger>>,
     /// Resource limits of a sandboxed run (`limits.rs`); `None` = unlimited.
     pub(crate) limits: Option<Box<super::limits::Limits>>,
+    /// The cooperative stop (`wj test --interpret --timeout`, `limits.rs`): set from another thread, polled at loop
+    /// back-edges and calls by both engines and at the loop heads of machine code.
+    pub(crate) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// MCP servers a script may call through `mcp::call` (`mcp_host.rs`).
     pub(crate) mcp: Option<Box<super::mcp_host::McpHost>>,
     /// Scopes of the callers of the running function (roots for reachability, see `heap.rs`).
@@ -308,10 +319,17 @@ pub struct Interpreter {
     /// `(module, address of the `use` statement)` -> the module that adds that function-body import.
     /// Names of the dependency crates mounted as top-level modules (reachable by name from any module; package attribution for grants).
     pub(crate) dep_crates: Tracked<HashSet<String>>,
+    /// The program's own library name (`app::money::cents` in a test of `app` names `crate::money::cents`).
+    pub(crate) own_crate: Option<String>,
+    /// The library name of the program's package even when a module of the program takes it (`external_path`).
+    pub(crate) root_crate: Option<String>,
     pub(crate) body_use_modules: HashMap<(usize, usize), usize>,
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
     pub(crate) project_loading: bool,
+    /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
+    /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
+    pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -365,11 +383,15 @@ impl Interpreter {
             osr_regs: Vec::new(),
             jit_loop_hot: 256,
             jit_debug: false,
-            for_mut_lower: false,
+            for_mut_lower: true,
             for_mut_lowered: std::collections::HashMap::new(),
             jit_mutant: None,
             jit_inline_step: false,
             jit_shadow_check: false,
+            gpu_force: false,
+            gpu_spool: None,
+            #[cfg(feature = "jit")]
+            gpu: Default::default(),
             fast: FastHits::default(),
             fmt_scratch: String::new(),
             fallback: Fallbacks::default(),
@@ -392,6 +414,7 @@ impl Interpreter {
             durable: None,
             debug: None,
             limits: None,
+            stop: Default::default(),
             mcp: None,
             frames: Vec::new(),
             drop_types: HashSet::new(),
@@ -429,8 +452,11 @@ impl Interpreter {
             expected: None,
             missing_modules: HashSet::new(),
             dep_crates: Default::default(),
+            own_crate: None,
+            root_crate: None,
             body_use_modules: HashMap::new(),
             project_loading: false,
+            unbridged_externs: None,
             host: None,
             crate_host: None,
             hot: None,

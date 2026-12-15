@@ -13,13 +13,24 @@ pub type Aliases = BTreeMap<String, Type>;
 
 const SCALARS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "char"];
 
-/// Source text of a type, normalised (`& str`, `Vec < u8 >` become `&str`, `Vec<u8>`).
+/// Source text of a type, normalized (`& str`, `Vec < u8 >` become `&str`, `Vec<u8>`).
 pub fn show(t: &impl ToTokens) -> String {
     let mut s = t.to_token_stream().to_string();
     for (from, to) in [(" :: ", "::"), (":: ", "::"), (" : ", ": "), ("& ", "&"), (" < ", "<"), ("< ", "<"), (" >", ">"), (" ,", ","), ("( ", "("), (" )", ")"), ("[ ", "["), (" ]", "]"), (" ;", ";")] {
         s = s.replace(from, to);
     }
     s
+}
+
+/// The type text of a Rust `String` parameter: `string` that the callee takes by value (`@owned`), not as `&str`.
+pub const OWNED_STRING: &str = "@owned string";
+
+/// One declared parameter: `name: ty`, with the `@owned` decorator ahead of the name for [`OWNED_STRING`].
+pub fn render_param(name: &str, ty: &str) -> String {
+    match ty.strip_prefix("@owned ") {
+        Some(t) => format!("@owned {name}: {t}"),
+        None => format!("{name}: {ty}"),
+    }
 }
 
 /// A parameter type, or why it cannot be declared.
@@ -39,9 +50,8 @@ pub fn param(t: &Type, aliases: &Aliases) -> Result<String, String> {
             };
             Ok(format!("{}{target}", if r.mutability.is_some() { "&mut " } else { "&" }))
         }
-        _ if is_named(strip(t), "String") => {
-            Err("takes an owned `String`: surface `string` parameters are passed as `&str`".into())
-        }
+        // an owned `String` parameter: declared `@owned name: string` (see `render_param`)
+        _ if is_named(strip(t), "String") => Ok(OWNED_STRING.into()),
         Type::ImplTrait(_) => Err(format!("takes `{}` (a trait-bound parameter)", show(t))),
         _ => owned(t, aliases),
     }
@@ -148,7 +158,7 @@ mod tests {
         assert_eq!(p("&mut Vec<i64>"), Ok("&mut Vec<i64>".into()));
         assert_eq!(p("Option<String>"), Ok("Option<string>".into()));
         assert_eq!(p("std::vec::Vec<f64>"), Ok("Vec<f64>".into()));
-        assert!(p("String").unwrap_err().contains("owned `String`"));
+        assert_eq!(p("String"), Ok("@owned string".into()));
         assert!(p("&String").unwrap_err().contains("`&String`"));
         assert!(p("impl AsRef<str>").unwrap_err().contains("trait-bound"));
         assert!(p("Option<&str>").unwrap_err().contains("borrow"));

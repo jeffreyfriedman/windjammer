@@ -44,9 +44,8 @@ fn run(program: &Path, cwd: &Path, o: &Opts) -> Out {
         c.env_remove(v);
     }
     o.arm.apply(&mut c);
-    if o.lower {
-        c.env("WJ_FOR_MUT_LOWER", "1");
-    }
+    // the lowering is on by default: the switch off is an explicit falsey value
+    c.env("WJ_FOR_MUT_LOWER", if o.lower { "1" } else { "0" });
     if let Some(h) = o.loop_hot {
         c.env("WJ_JIT_LOOP_HOT", h);
     }

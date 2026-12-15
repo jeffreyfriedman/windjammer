@@ -54,17 +54,17 @@ fn main() {
 
 When a task started in a `scope` panics, the scope cancels its other tasks: each is told to stop at its next
 cancellation point (`wait`, `recv`, `send` on a full channel, `select`, `sleep`, `wait_timeout`), where it unwinds as
-if it panicked with "cancelled". The scope then waits for all of them (structured: nothing outlives the scope) and
-re-raises the first real panic. A cancelled task's own `defer`s run. Code without cancellation points runs to its end
+if it panicked with "canceled". The scope then waits for all of them (structured: nothing outlives the scope) and
+re-raises the first real panic. A canceled task's own `defer`s run. Code without cancellation points runs to its end
 (cooperative cancellation; no thread is ever killed).
 
-- Interpreter: a `cancelled` flag per task; `block_on` checks it on entry and after every wake-up and returns a
-  `Ctl::Err(Panic "cancelled")`; `run_scope` sets the flag on every task of the scope when one finishes with `Err`.
+- Interpreter: a `canceled` flag per task; `block_on` checks it on entry and after every wake-up and returns a
+  `Ctl::Err(Panic "canceled")`; `run_scope` sets the flag on every task of the scope when one finishes with `Err`.
   Deterministic under every schedule seed.
 - Rust runtime: an `Arc<AtomicBool>` per scope registry; `Receiver::recv`, `Task::wait`, `select`, and the runtime
   sleep check it (blocking calls wait in slices of at most 10 ms, or on a condition variable the scope notifies).
-  A cancelled task unwinds with `resume_unwind(Cancelled)`, which the scope recognises and does not re-raise.
-- Spec: a new rule in `docs/spec/concurrency.md` (the next free concurrency rule id, with its example under `tests/spec/concurrency/`) when this lands. Diagnostics: none (run-time behaviour).
+  A canceled task unwinds with `resume_unwind(Canceled)`, which the scope recognizes and does not re-raise.
+- Spec: a new rule in `docs/spec/concurrency.md` (the next free concurrency rule id, with its example under `tests/spec/concurrency/`) when this lands. Diagnostics: none (run-time behavior).
 
 ```windjammer
 // Acceptance: cancellation.wj (expected exit status 101; stderr names "worker 2 failed")
@@ -79,7 +79,7 @@ fn main() {
     scope {
         spawn {
             defer println("[cleanup] waiter")
-            let v: int = rx.recv()     // never sent: cancelled here
+            let v: int = rx.recv()     // never sent: canceled here
             println("[unreachable] ${v}")
         }
         spawn {

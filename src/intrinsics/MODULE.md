@@ -12,7 +12,7 @@ In: call names and interpolation templates. Out: `Intrinsic` values, format-spec
 - `wj fix` is idempotent and writes a file only if the result still parses.
 
 ## Owns
-Names, default panic messages, newline behaviour, template parsing, macro-to-call rewriting.
+Names, default panic messages, newline behavior, template parsing, macro-to-call rewriting.
 
 ## Never decides
 Backend lowering (each backend/interpreter lowers an `Intrinsic`), ownership, widths.
@@ -28,7 +28,8 @@ tests/surface_syntax_phase1_test.rs, unit tests in this module, tests/backend_co
 
 ## option_fix (ADR-0018 feature 5)
 `option_fix::fix_options` is the `wj fix` migration to optional sugar: `Option<T>` -> `T?` and `recv.unwrap_or(d)` /
-`unwrap_or_else(|| e)` -> `recv ?? d` (only for a whole operand with an effect-free default). `.unwrap()` is never
+`unwrap_or_else(|| e)` -> `recv ?? d` (only for a whole operand with an effect-free default: a `let`/assignment value, an
+argument, a `return` or arm value, or a statement on its own line such as a block tail). `.unwrap()` is never
 rewritten (panic vs propagate). Token based, idempotent, kept only if the file still parses.
 
 ## vec_context (declared-type `vec![..]` migration)

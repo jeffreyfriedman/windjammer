@@ -80,7 +80,7 @@ It is an estimate that orders work; the confirmation is the re-run delta.
 The pack is code, not prose. `tests/agent_docs_test.rs` extracts every fenced Windjammer block under `docs/agent/` and runs
 it (`windjammer` with `// expect:`, `windjammer,test`, `windjammer,bad` must produce a diagnostic, `windjammer,parse` must
 parse), checks the token budget, checks that `wj docs` answers real queries, and checks CLI command and flag mentions against
-the CLI. The agent-dx harness adds a second anchor: statements about benchmark behaviour (for example which stdin spelling
+the CLI. The agent-dx harness adds a second anchor: statements about benchmark behavior (for example which stdin spelling
 works in both modes) are tied to graded reference solutions, so a compiler change that breaks the advice fails a gate.
 Rule of thumb: every claim an agent will act on has an executable witness.
 
@@ -117,7 +117,7 @@ build, mostly from integer-width literal typing (`docs/known-issues/agent-dx-com
 the interpreter accepts but rustc lacks (t018 fails in both arms). The path to H1 is therefore R2/R5 of
 `interpreter-primary-readiness.md` (check-vs-build parity), plus a third arm A' (interpreted-first with one `wj build` before
 finishing) that this pilot did not run. Agents iterate very little (3-5 turns): pass@1 and the first-draft failure classes dominate.
-Harness notes: concurrent compiled grading briefly shared one binary name and produced 4 false failures; fixed by serialising
+Harness notes: concurrent compiled grading briefly shared one binary name and produced 4 false failures; fixed by serializing
 build+copy and re-grading every failed trial from its recorded source (`agentdx pilot-regrade`).
 
 ## Second pilot (Oct 2026): seven arms, 210 trials, compiler build 8ff93b405

@@ -52,6 +52,7 @@ pub(super) fn surface_return_type(m: &enumerable::Method, recv: &Type) -> Option
         Ret::CountMap => map_of(Type::Infer, int),
         Ret::TallyMap => map_of(t, int),
         Ret::List => list,
+        Ret::F32List => Type::Vec(Box::new(Type::Custom("f32".to_string()))),
         Ret::ListOfLists => Type::Vec(Box::new(list)),
         Ret::ListPair => Type::Tuple(vec![list.clone(), list]),
         Ret::IndexOpt => Type::Option(Box::new(Type::Custom("usize".to_string()))),
@@ -144,17 +145,6 @@ impl<'ast> CodeGenerator<'ast> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn inlined_module_has_no_tests_and_both_traits() {
-        let m = super::inline_module();
-        assert!(m.starts_with("#[allow(dead_code, clippy::all)]\nmod wj_enumerable {"));
-        assert!(m.contains("pub trait WjIterExt") && m.contains("pub trait WjCollExt"));
-        assert!(!m.contains("mod tests"));
-    }
-}
-
 impl<'ast> CodeGenerator<'ast> {
     /// `thread::spawn(|| body)` is a `JoinHandle` of the body's type, and `handle.join()` is a `Result` of it:
     /// the value a spawned closure returns keeps its type (`served.unwrap_or_else(|_| ..)` needs the `Result`).
@@ -172,5 +162,16 @@ impl<'ast> CodeGenerator<'ast> {
             },
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inlined_module_has_no_tests_and_both_traits() {
+        let m = super::inline_module();
+        assert!(m.starts_with("#[allow(dead_code, clippy::all)]\nmod wj_enumerable {"));
+        assert!(m.contains("pub trait WjIterExt") && m.contains("pub trait WjCollExt"));
+        assert!(!m.contains("mod tests"));
     }
 }

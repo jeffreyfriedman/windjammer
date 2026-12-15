@@ -38,7 +38,7 @@ Pros
 
 Cons
 - Allocates a list and a `String` per piece even for `for part in s.split(" ")` and `.next()` / `.count()` uses; needs an
-  optimisation (fuse `for x in s.split(..)` back to the lazy form) to stay competitive on the benchmarks.
+  optimization (fuse `for x in s.split(..)` back to the lazy form) to stay competitive on the benchmarks.
 - Diverges from Rust: `split(..).rev()`, `.take(n)`, `.skip(n)` become list operations; code ported from Rust changes meaning
   slightly (eager vs lazy, no early exit on huge inputs, infinite iterators impossible).
 - `lines()` and `chars()` of a large input would copy the whole input into a list before the loop starts.

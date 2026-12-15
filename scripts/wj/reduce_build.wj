@@ -24,7 +24,7 @@
 //   --extra    files relative to --tree copied into cand/ unchanged (Cargo.toml, wj.toml, ...)
 //   --cap      most real builds in the whole run (cached results are free); the run stops with the best so far
 //   --selftest builds a toy tree whose trigger is two known files and checks the reducer finds exactly them;
-//   --mutant   with --selftest: breaks the minimiser on purpose; the run passes only when the selftest FAILS
+//   --mutant   with --selftest: breaks the minimizer on purpose; the run passes only when the selftest FAILS
 //
 // Resume: run the same command again; tested candidates come from state.txt, so a killed run continues where
 // it stopped (the iteration count in state.txt keeps counting toward --cap).
@@ -1046,10 +1046,10 @@ fn main() {
         let ok = selftest(mutant)
         if mutant {
             if ok {
-                println("MUTATION CHECK FAILED: the broken minimiser passed the selftest")
+                println("MUTATION CHECK FAILED: the broken minimizer passed the selftest")
                 process.exit(1)
             }
-            println("mutation check ok: the broken minimiser fails the selftest")
+            println("mutation check ok: the broken minimizer fails the selftest")
             return
         }
         if !ok {

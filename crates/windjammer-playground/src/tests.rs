@@ -1,4 +1,4 @@
-//! Each expectation is hand-written from the language's documented behaviour (exit statuses: docs/INTERPRETER.md;
+//! Each expectation is hand-written from the language's documented behavior (exit statuses: docs/INTERPRETER.md;
 //! sandbox grants: ADR-0021 section 5), not from a previous run of this crate.
 
 use super::*;

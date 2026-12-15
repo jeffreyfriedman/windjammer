@@ -36,7 +36,7 @@ binding), owned by the numeric solver. Acceptance test: `untyped_int_accumulator
 ## Open: `string` constants used as owned values
 
 A `const NAME: string` is emitted as `&'static str`. Three shapes need an owned `String` and get a
-mismatch: both arms of an `if`/`else` where the other arm is a `String` parameter, a `let mut` initialised
+mismatch: both arms of an `if`/`else` where the other arm is a `String` parameter, a `let mut` initialized
 from the constant and later assigned a `String`, and the constant passed to an owned formal or placed in a
 `Vec<string>`. The class fix is a single decision in the ownership solver: a constant read in an owned
 position is `.to_string()`. The single-file shapes fail identically on the earlier frozen compiler build.

@@ -171,6 +171,8 @@ bac
 9 2
 ```
 
+Also `xs.to_f32s()` turns a list of floats into a list of `f32`, rounding to nearest (ties to even) like `as f32`. A NaN becomes a quiet NaN that keeps its sign and the top 22 payload bits of its mantissa, on every engine that supports the method (the interpreter and the Rust backend).
+
 **SPEC-COLL-010** `xs.to_list()` collects any sequence (a list, set, range or iterator) into a new list, in iteration order.
 
 <!-- example: tests/spec/collections/SPEC-COLL-010.wj -->
