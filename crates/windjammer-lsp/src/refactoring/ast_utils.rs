@@ -118,6 +118,26 @@ pub fn format_type(ty: &Type) -> String {
                 format!("fn({})", param_strs.join(", "))
             }
         }
+        Type::ClosureTrait {
+            kind,
+            params,
+            return_type,
+            dynamic,
+        } => {
+            let param_strs: Vec<String> = params.iter().map(format_type).collect();
+            let head = if *dynamic { "dyn" } else { "impl" };
+            if let Some(ret) = return_type {
+                format!(
+                    "{} {}({}) -> {}",
+                    head,
+                    kind,
+                    param_strs.join(", "),
+                    format_type(ret)
+                )
+            } else {
+                format!("{} {}({})", head, kind, param_strs.join(", "))
+            }
+        }
         Type::RawPointer { mutable, pointee } => {
             if *mutable {
                 format!("*mut {}", format_type(pointee))
@@ -291,6 +311,25 @@ mod tests {
 
         let option_str = Type::Option(Box::new(Type::String));
         assert_eq!(format_type(&option_str), "Option<string>");
+    }
+
+    #[test]
+    fn test_format_closure_trait_type() {
+        let dyn_fn = Type::ClosureTrait {
+            kind: "Fn".to_string(),
+            params: vec![Type::Int],
+            return_type: Some(Box::new(Type::Int)),
+            dynamic: true,
+        };
+        assert_eq!(format_type(&dyn_fn), "dyn Fn(int) -> int");
+
+        let impl_fn_mut = Type::ClosureTrait {
+            kind: "FnMut".to_string(),
+            params: vec![Type::String],
+            return_type: None,
+            dynamic: false,
+        };
+        assert_eq!(format_type(&impl_fn_mut), "impl FnMut(string)");
     }
 
     #[test]

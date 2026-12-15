@@ -231,6 +231,26 @@ impl HoverProvider {
                     format!("fn({})", param_strs.join(", "))
                 }
             }
+            Type::ClosureTrait {
+                kind,
+                params,
+                return_type,
+                dynamic,
+            } => {
+                let param_strs: Vec<String> = params.iter().map(|t| self.format_type(t)).collect();
+                let head = if *dynamic { "dyn" } else { "impl" };
+                if let Some(ret) = return_type {
+                    format!(
+                        "{} {}({}) -> {}",
+                        head,
+                        kind,
+                        param_strs.join(", "),
+                        self.format_type(ret)
+                    )
+                } else {
+                    format!("{} {}({})", head, kind, param_strs.join(", "))
+                }
+            }
             Type::RawPointer { mutable, pointee } => {
                 if *mutable {
                     format!("*mut {}", self.format_type(pointee))
