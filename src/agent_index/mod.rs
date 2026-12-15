@@ -97,20 +97,28 @@ fn repo_relative_path(path: &Path) -> String {
 
 fn generate_stdlib_index() -> Result<serde_json::Value> {
     let std_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("std");
-    let mut modules = Vec::new();
+    let mut files = Vec::new();
     if std_root.exists() {
         for entry in fs::read_dir(&std_root)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("wj") {
-                modules.push(json!({
-                    "module": path.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
-                    "path": repo_relative_path(&path)
-                }));
-            }
+            files.push(entry?.path());
         }
     }
-    Ok(json!({ "modules": modules, "readme": "std/README.md" }))
+    Ok(json!({ "modules": stdlib_modules(files), "readme": "std/README.md" }))
+}
+
+/// The `.wj` files among `files` as index entries, ordered by module name. Directory listing order
+/// differs between file systems (NTFS lists by name, ext4 by hash), so the order is declared here.
+fn stdlib_modules(files: Vec<PathBuf>) -> Vec<serde_json::Value> {
+    let mut named: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wj"))
+        .map(|p| (p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string(), p))
+        .collect();
+    named.sort();
+    named
+        .into_iter()
+        .map(|(module, path)| json!({ "module": module, "path": repo_relative_path(&path) }))
+        .collect()
 }
 
 fn generate_effects_taint_surface() -> serde_json::Value {
@@ -194,4 +202,41 @@ fn generate_spec_index() -> Result<serde_json::Value> {
         "exists": spec_md.exists(),
         "categories": ["parser", "analyzer", "codegen", "inference", "pattern_matching"]
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(v: &[serde_json::Value]) -> Vec<String> {
+        v.iter().map(|m| m["module"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// The index must not depend on the order the file system lists `std/`.
+    #[test]
+    fn stdlib_modules_do_not_depend_on_listing_order() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("std");
+        let files: Vec<PathBuf> = ["subprocess", "cap", "random", "README", "log", "mime"]
+            .iter()
+            .map(|n| root.join(if *n == "README" { "README.md".to_string() } else { format!("{n}.wj") }))
+            .collect();
+        let forward = stdlib_modules(files.clone());
+        let mut reversed = files.clone();
+        reversed.reverse();
+        let mut rotated = files;
+        rotated.rotate_left(2);
+        assert_eq!(names(&forward), ["cap", "log", "mime", "random", "subprocess"]);
+        assert_eq!(forward, stdlib_modules(reversed));
+        assert_eq!(forward, stdlib_modules(rotated));
+    }
+
+    /// The committed `agent_index/stdlib.json` lists every `std/*.wj` in module order, on every OS.
+    #[test]
+    fn committed_stdlib_index_is_in_module_order() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let text = fs::read_to_string(root.join("agent_index/stdlib.json")).unwrap();
+        let committed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let listed: Vec<PathBuf> = fs::read_dir(root.join("std")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(committed["modules"], json!(stdlib_modules(listed)), "run `wj agent-index` to refresh agent_index/stdlib.json");
+    }
 }
