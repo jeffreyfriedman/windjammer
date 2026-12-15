@@ -369,6 +369,61 @@ fn gate2_oracle_accepts_runtime_crate_and_rejects_real_errors() {
     assert!(err.contains("E0308"), "expected the sibling's type error, got: {err}");
 }
 
+/// The oracle must not depend on cargo's on-disk layout (it changed between toolchains: `target/debug/deps`
+/// versus the build-dir layout, where each package has its own hashed directory). Artifact locations come
+/// from `compiler-artifact` messages; this pins that over canned streams of both layouts.
+#[test]
+fn gate2_oracle_reads_artifact_paths_from_cargo_messages_for_any_layout() {
+    let msg = |name: &str, kind: &str, files: &[&str]| {
+        let fs: Vec<String> = files.iter().map(|f| format!("\"{f}\"")).collect();
+        format!(
+            "{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"{name}\",\"kind\":[\"{kind}\"]}},\"filenames\":[{}]}}\n",
+            fs.join(",")
+        )
+    };
+    let crates = vec!["windjammer_runtime".to_string(), "serde".to_string()];
+    let layouts: [(&str, [&str; 4]); 2] = [
+        (
+            "classic",
+            [
+                "/t/debug/deps/libwindjammer_runtime-aa.rmeta",
+                "/t/debug/deps/libserde-bb.rmeta",
+                "/t/debug/deps/libserde_derive-cc.so",
+                "/t/debug/deps/libbuild_helper-dd.rmeta",
+            ],
+        ),
+        (
+            "per-package build dirs",
+            [
+                "/t/b/windjammer-runtime/x1/out/libwindjammer_runtime-aa.rmeta",
+                "/t/b/serde/x2/out/libserde-bb.rmeta",
+                "/t/b/serde_derive/x3/out/libserde_derive-cc.so",
+                "/t/b/helper/x4/out/libbuild_helper-dd.rmeta",
+            ],
+        ),
+    ];
+    for (layout, f) in layouts {
+        let mut stream = String::from("{\"reason\":\"compiler-message\",\"message\":{}}\nnot json\n");
+        stream.push_str(&msg("windjammer_runtime", "lib", &[f[0]]));
+        stream.push_str(&msg("serde", "lib", &[f[1], "/t/ignored/libserde-bb.rlib"]));
+        stream.push_str(&msg("serde_derive", "proc-macro", &[f[2]]));
+        stream.push_str(&msg("build_script_build", "custom-build", &["/t/build/build-script-build"]));
+        let arts = rustc_oracle::parse_artifacts(&stream);
+        let d = rustc_oracle::deps_from_artifacts(&arts, &crates).unwrap_or_else(|e| panic!("{layout}: {e}"));
+        assert_eq!(
+            d.externs,
+            vec![("windjammer_runtime".to_string(), PathBuf::from(f[0])), ("serde".to_string(), PathBuf::from(f[1]))],
+            "{layout}"
+        );
+        for p in [f[0], f[1], f[2]] {
+            assert!(d.lib_dirs.contains(&Path::new(p).parent().unwrap().to_path_buf()), "{layout}: -L missing for {p}");
+        }
+        assert!(!d.lib_dirs.iter().any(|p| p.starts_with("/t/build")), "{layout}: build-script output must not be a -L dir");
+    }
+    let arts = rustc_oracle::parse_artifacts(&msg("serde", "lib", &["/t/a/libserde-1.rmeta"]));
+    assert!(rustc_oracle::deps_from_artifacts(&arts, &["missing".to_string()]).is_err(), "a missing dependency is an error, not a skip");
+}
+
 /// C0 kill criterion: emission must be deterministic. Opt-in (`WJ_GATE_DETERMINISM=N` builds every
 /// program N extra times, default off) because it multiplies the gate's cost.
 #[test]

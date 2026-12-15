@@ -1,4 +1,4 @@
-//! The rustc oracle behind convergence gate 2 (std only, so it can be reasoned about on its own).
+//! The rustc oracle behind convergence gate 2.
 //!
 //! Gate 2 asks "does rustc accept what `wj build` gives a user?". The artifact a user gets is a
 //! whole crate: the generated `Cargo.toml` (its `[dependencies]`: `windjammer-runtime` with its
@@ -6,10 +6,12 @@
 //! every sibling module file the compiler emitted next to it. This oracle reproduces exactly that
 //! crate graph:
 //!
-//!   1. every distinct `[dependencies]` block is type-checked once per run with `cargo check` in a
-//!      scratch package (so the runtime and its dependencies are real, resolved by cargo);
+//!   1. every distinct `[dependencies]` block is type-checked once per run with
+//!      `cargo check --message-format=json` in a scratch package (so the runtime and its dependencies
+//!      are real, resolved by cargo). Artifact locations come from cargo's own `compiler-artifact`
+//!      messages, never from a directory layout (cargo's target/build-dir layout has changed);
 //!   2. each emitted crate is then checked with ONE `rustc --emit=metadata` call that receives
-//!      `--extern name=<that block's rmeta>` and `-L dependency=<its deps dir>`, and that reads the
+//!      `--extern name=<that block's rmeta>` and `-L dependency=<dir of every built artifact>`, and that reads the
 //!      entry file in place so `mod x;` finds the emitted sibling files.
 //!
 //! One cargo check per distinct dependency block (a handful per run), one rustc per program: much
@@ -105,7 +107,57 @@ pub fn parse_manifest(toml: &str) -> Manifest {
 #[derive(Clone, Debug)]
 pub struct Deps {
     pub externs: Vec<(String, PathBuf)>,
-    pub lib_dir: PathBuf,
+    /// Directory of every artifact cargo built (direct and transitive), for `-L dependency=`.
+    pub lib_dirs: Vec<PathBuf>,
+}
+
+/// Read cargo's `--message-format=json` stream: for each library-like `compiler-artifact`, its crate
+/// name and output files. Everything about where files live comes from here.
+pub fn parse_artifacts(stream: &str) -> Vec<(String, Vec<PathBuf>)> {
+    let mut out = Vec::new();
+    for line in stream.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if v["reason"] != "compiler-artifact" {
+            continue;
+        }
+        let kinds: Vec<&str> = v["target"]["kind"].as_array().map(|a| a.iter().filter_map(|k| k.as_str()).collect()).unwrap_or_default();
+        if !kinds.iter().any(|k| ["lib", "rlib", "proc-macro", "dylib"].contains(k)) {
+            continue; // build scripts, bins, tests
+        }
+        let name = v["target"]["name"].as_str().unwrap_or_default().replace('-', "_");
+        let files = v["filenames"].as_array().map(|a| a.iter().filter_map(|f| f.as_str()).map(PathBuf::from).collect()).unwrap_or_default();
+        out.push((name, files));
+    }
+    out
+}
+
+/// Turn parsed artifacts into the externs for `crates` (the direct dependencies) and the `-L` dirs.
+pub fn deps_from_artifacts(artifacts: &[(String, Vec<PathBuf>)], crates: &[String]) -> Result<Deps, String> {
+    let is_meta = |p: &PathBuf| p.extension().is_some_and(|e| e == "rmeta");
+    let mut externs = Vec::new();
+    for c in crates {
+        let mut cands: Vec<PathBuf> = artifacts
+            .iter()
+            .filter(|(n, _)| n == c)
+            .flat_map(|(_, fs)| fs.iter().cloned())
+            .filter(|p| ["rmeta", "rlib", "so", "dylib", "dll"].contains(&p.extension().and_then(|e| e.to_str()).unwrap_or("")))
+            .collect();
+        if cands.iter().any(is_meta) {
+            cands.retain(is_meta);
+        }
+        cands.sort();
+        cands.dedup();
+        match cands.len() {
+            1 => externs.push((c.clone(), cands.remove(0))),
+            0 => return Err(format!("cargo reported no artifact for dependency `{c}`")),
+            n => return Err(format!("cargo reported {n} candidate artifacts for dependency `{c}`: {cands:?}")),
+        }
+    }
+    let mut lib_dirs: Vec<PathBuf> =
+        artifacts.iter().flat_map(|(_, fs)| fs.iter()).filter_map(|f| f.parent().map(Path::to_path_buf)).collect();
+    lib_dirs.sort();
+    lib_dirs.dedup();
+    Ok(Deps { externs, lib_dirs })
 }
 
 /// Build (check) every distinct `[dependencies]` block once. `scratch` must outlive the result.
@@ -134,7 +186,7 @@ pub fn build_deps(
         let target = dir.join("target");
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let o = Command::new(cargo)
-            .args(["check", "--quiet", "--target-dir"])
+            .args(["check", "--quiet", "--message-format=json", "--target-dir"])
             .arg(&target)
             .current_dir(&dir)
             .env_remove("CARGO_TARGET_DIR")
@@ -147,38 +199,11 @@ pub fn build_deps(
                 String::from_utf8_lossy(&o.stderr)
             ));
         }
-        let lib_dir = target.join("debug").join("deps");
-        let mut externs = Vec::new();
-        for c in crates {
-            externs.push((c.clone(), find_artifact(&lib_dir, c)?));
-        }
-        out.insert(block.clone(), Deps { externs, lib_dir });
+        let artifacts = parse_artifacts(&String::from_utf8_lossy(&o.stdout));
+        let d = deps_from_artifacts(&artifacts, crates).map_err(|e| format!("{e} (dependency block: {})", block.replace('\n', "; ")))?;
+        out.insert(block.clone(), d);
     }
     Ok(out)
-}
-
-/// The one `lib<name>-<hash>.rmeta` (or rlib / proc-macro dylib) cargo produced for a direct dependency.
-fn find_artifact(dir: &Path, krate: &str) -> Result<PathBuf, String> {
-    let prefix = format!("lib{krate}-");
-    let mut hits: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let n = p.file_name().unwrap().to_string_lossy().to_string();
-            n.starts_with(&prefix)
-                && ["rmeta", "rlib", "so", "dylib", "dll"].contains(&p.extension().and_then(|e| e.to_str()).unwrap_or(""))
-        })
-        .collect();
-    // A check build produces metadata for libraries; keep only that when present.
-    if hits.iter().any(|p| p.extension().is_some_and(|e| e == "rmeta")) {
-        hits.retain(|p| p.extension().is_some_and(|e| e == "rmeta"));
-    }
-    match hits.len() {
-        1 => Ok(hits.remove(0)),
-        0 => Err(format!("no built artifact for dependency `{krate}` in {}", dir.display())),
-        n => Err(format!("{n} candidate artifacts for dependency `{krate}` in {}", dir.display())),
-    }
 }
 
 /// Check one emitted crate exactly as cargo would build its targets, with the real dependency graph.
@@ -204,7 +229,9 @@ pub fn check_crate(crate_dir: &Path, deps: &BTreeMap<String, Deps>) -> Result<()
             Kind::Lib => cmd.args(["--crate-type", "lib"]),
             Kind::Test => cmd.args(["--crate-type", "bin", "--test"]),
         };
-        cmd.arg("-L").arg(format!("dependency={}", d.lib_dir.display()));
+        for dir in &d.lib_dirs {
+            cmd.arg("-L").arg(format!("dependency={}", dir.display()));
+        }
         for (name, path) in &d.externs {
             cmd.arg("--extern").arg(format!("{name}={}", path.display()));
         }
