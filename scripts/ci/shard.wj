@@ -93,7 +93,20 @@ struct Parsed {
     ignored: Vec<string>,
 }
 
-// per-test lines `test NAME ... ok|FAILED|ignored[, reason]`
+// `s` without a trailing libtest time token (` <0.401s>`: --report-time, or --ensure-time's time-limit failures)
+fn strip_time(s: string) -> string {
+    let t = strings.trim(s)
+    let words = strings.split_whitespace(t)
+    if words.len() >= 2 {
+        let w = words[words.len() - 1]
+        if w.starts_with("<") && w.ends_with("s>") {
+            return strings.trim(t[0..t.len() - w.len()].to_string())
+        }
+    }
+    t
+}
+
+// per-test lines `test NAME ... ok|FAILED|ignored[, reason]` (FAILED may carry `(time limit exceeded) <0.401s>`)
 fn parse_results(lines: Vec<string>) -> Parsed {
     let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     for l in lines {
@@ -109,10 +122,10 @@ fn parse_results(lines: Vec<string>) -> Parsed {
             continue
         }
         let name = strings.replace(parts[0][5..parts[0].len()].to_string(), " - should panic", "")
-        let verdict = parts[1]
+        let verdict = strip_time(parts[1])
         if verdict == "ok" {
             p.ok.push(name)
-        } else if verdict == "FAILED" {
+        } else if verdict == "FAILED" || verdict.starts_with("FAILED (") {
             p.failed.push(name)
         } else if verdict.starts_with("ignored") {
             p.ignored.push(name)
@@ -144,7 +157,7 @@ fn log_verdict(l: string) -> string {
 
 // the test name of a record: the last token of its last line (names hold no spaces)
 fn log_name(last: string) -> string {
-    let words = strings.split_whitespace(last)
+    let words = strings.split_whitespace(strip_time(last))
     if words.len() == 0 {
         return ""
     }
@@ -274,30 +287,23 @@ fn count_before(line: string, word: string) -> int {
     n
 }
 
-// The totals of each binary's FINAL result line. The failure report of a failing test replays its captured output, which can
-// hold the result lines of nested programs (`test result: ok. 3 passed; ...` at column 0), so a sum over every line
-// overcounts: only the last result line before the next `Running`/`Doc-tests` header (or the end) counts.
+// The totals of the run's FINAL result line. Each collect() runs exactly one binary (`--test all`, `--test TARGET` or `--lib`),
+// and the failure report of a failing test replays its captured output, which can hold the result lines AND the
+// `Running`/`Doc-tests` headers of nested programs (`test result: ok. 3 passed; ...` at column 0). So neither a sum over every
+// result line nor a split at headers is right: only the last `test result` line of the run counts.
 fn final_counts(lines: Vec<string>) -> Counts {
     let mut c = Counts { bins: 0, passed: 0, failed: 0, ignored: 0 }
     let mut last = ""
     for l in lines {
-        if l.starts_with("     Running ") || l.starts_with("   Doc-tests ") {
-            if last != "" {
-                c.bins += 1
-                c.passed += count_before(last, "passed;")
-                c.failed += count_before(last, "failed;")
-                c.ignored += count_before(last, "ignored;")
-            }
-            last = ""
-        } else if l.starts_with("test result:") && strings.contains(l, " measured;") {
+        if l.starts_with("test result:") && strings.contains(l, " measured;") {
             last = l
         }
     }
     if last != "" {
-        c.bins += 1
-        c.passed += count_before(last, "passed;")
-        c.failed += count_before(last, "failed;")
-        c.ignored += count_before(last, "ignored;")
+        c.bins = 1
+        c.passed = count_before(last, "passed;")
+        c.failed = count_before(last, "failed;")
+        c.ignored = count_before(last, "ignored;")
     }
     c
 }
@@ -385,8 +391,16 @@ struct Collected {
 fn collect(lines: Vec<string>, label: string) -> Collected {
     let counts = final_counts(lines)
     let passed = counts.passed
-    let from_stdout = parse_results(lines)
+    let mut from_stdout = parse_results(lines)
     let from_file = parse_logfile(strings.split_lines(fs.read_to_string(RESULTS_FILE) ?? ""))
+    // stdout FAILED / ignored lines are a fallback: a child program's output can hold look-alike lines, so they are used only
+    // when the results file holds fewer failures (ignores) than the final result line reports
+    if counts.bins > 0 && from_file.failed.len() >= counts.failed {
+        from_stdout.failed = Vec::new()
+    }
+    if counts.bins > 0 && from_file.ignored.len() >= counts.ignored {
+        from_stdout.ignored = Vec::new()
+    }
     let mut stdout_names: HashSet<string> = HashSet::new()
     for t in from_stdout.ok {
         stdout_names.insert(t)

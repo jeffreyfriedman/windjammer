@@ -3,9 +3,11 @@
 #   FAKE_FAIL=NAME      plain failure: stdout `test NAME ... FAILED`, logfile `failed NAME`
 #   FAKE_FAIL_SP=NAME   should_panic that did not panic: stdout `test NAME - should panic ... FAILED`, logfile `failed: test did not panic as expected at x.rs:1:1 NAME`
 #   FAKE_FAIL_MSG=NAME  wrong panic message: logfile `failed: panic did not contain expected string` + 2 continuation lines ending `... NAME`
-#   FAKE_FAIL_TL=NAME   time limit: logfile `failed (time limit exceeded) NAME`
+#   FAKE_FAIL_TL=NAME   time limit (libtest --ensure-time): logfile `failed (time limit exceeded) NAME <0.401s>`, stdout `test NAME ... FAILED (time limit exceeded) <0.401s>`
 #   FAKE_IGNORE=NAME    `#[ignore = "needs gpu"]`: stdout `test NAME ... ignored, needs gpu`, logfile `ignored: needs gpu NAME`
 #   FAKE_NESTED_RESULT=1 the failure replay holds a nested program's full `test result: ok. 3 passed; ...` line
+#   FAKE_NESTED_RUNNING=1 as FAKE_NESTED_RESULT, and the replay also holds the nested program's `Running` / `Doc-tests` headers after its summary
+#   FAKE_PHANTOM_FAIL=1 a child program's output puts a look-alike `test phantom::child ... FAILED` line on stdout (no such test fails)
 #   FAKE_ONLY_TARGET=1  FAKE_FAIL* / FAKE_IGNORE apply to `--test TARGET` / `--lib` runs only, not to the `all` binary
 #   FAKE_EXIT101=1      cargo exits 101 with no failed test at all
 # fake cargo: `... -- --list` prints $FAKE_TESTS as `name: test`; a run prints one line per test containing any filter argument
@@ -49,7 +51,7 @@ while read -r t; do
       panic message: \"other\"
  expected substring: \"boom\" $t"; fail=$((fail+1)); fails="$fails $t"
     elif [ -n "${FAKE_FAIL_TL:-}" ] && [ "$t" = "$FAKE_FAIL_TL" ] && [ $apply = 1 ]; then
-        echo "test $t ... FAILED" >> "$buf"; lw "failed (time limit exceeded) $t"; fail=$((fail+1)); fails="$fails $t"
+        echo "test $t ... FAILED (time limit exceeded) <0.401s>" >> "$buf"; lw "failed (time limit exceeded) $t <0.401s>"; fail=$((fail+1)); fails="$fails $t"
     elif [ -n "${FAKE_IGNORE:-}" ] && [ "$t" = "$FAKE_IGNORE" ] && [ $apply = 1 ]; then
         echo "test $t ... ignored, needs gpu" >> "$buf"; lw "ignored: needs gpu $t"; ign=$((ign+1))
     else
@@ -58,6 +60,7 @@ while read -r t; do
 done < "$FAKE_TESTS"
 total=$(wc -l < "$buf" | tr -d ' ')
 head -n "$((total - ${FAKE_DROP_STDOUT:-0}))" "$buf"
+[ -z "${FAKE_PHANTOM_FAIL:-}" ] || echo "test phantom::child ... FAILED"
 # FAKE_DUP_STDOUT=N: the first result line is printed N more times (a nested program's inherited fd 1 repeating a test's line)
 d=0; while [ "$d" -lt "${FAKE_DUP_STDOUT:-0}" ]; do head -n 1 "$buf"; d=$((d+1)); done
 rm -f "$buf"
@@ -65,6 +68,9 @@ if [ $fail != 0 ]; then
     # what libtest replays for a failed test: its captured output, which may itself hold result lines of nested programs
     nested=""
     [ -n "${FAKE_NESTED_RESULT:-}" ] && nested="test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+    [ -n "${FAKE_NESTED_RUNNING:-}" ] && nested="test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+     Running tests/nested.rs (target/release/deps/nested-0123456789abcdef)
+   Doc-tests nested"
     printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\n%s\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n" "${fails# }" "$nested"
     for f in $fails; do printf "    %s\n" "$f"; done
     echo
