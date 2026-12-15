@@ -584,7 +584,7 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
-            code: "WJ0213".to_string(),
+            code: "WJ0214".to_string(),
             title: "Method call two traits in scope both answer".to_string(),
             explanation: "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.".to_string(),
             causes: vec!["`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported".to_string()],

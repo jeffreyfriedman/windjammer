@@ -174,7 +174,6 @@ impl Interpreter {
         self.modules[from].children.insert(name.to_string(), id);
         self.programs.insert(id, prog);
         self.register_items(id, &prog.items)?;
-        self.settle_trait_impls();
         Ok(Some(id))
     }
 

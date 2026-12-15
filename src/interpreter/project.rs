@@ -160,6 +160,7 @@ impl Interpreter {
         }
         let reg: Result<(), RuntimeError> = all.iter().zip(&ids).try_for_each(|(f, &m)| self.register_items(m, &f.program.items));
         self.project_loading = false;
+        let impls = std::mem::take(&mut self.deferred_impls);
         reg?;
         let inputs: Vec<crate::resolve::ParsedFile<'static>> = all
             .iter()
@@ -181,6 +182,10 @@ impl Interpreter {
             return Err(semantic_at(format!("{}: add `{}` to the module (WJ0194)", bad.message(&resolved), bad.line(&resolved)), bad.location.as_ref()));
         }
         self.bind_uses(&resolved, &module_ids)?;
+        // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
+        for (m, block) in impls {
+            self.register_impl(m, block);
+        }
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let mut deferred = self.unbridged_externs.take();

@@ -788,6 +788,10 @@ id = "wj test --seeds"
 statement = "With --simulate: try every seed in A..B; a test fails with the first failing seed and the command that reproduces it"
 
 [[promise]]
+id = "wj test --timeout"
+statement = "With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)"
+
+[[promise]]
 id = "wj test --faults"
 statement = "With --simulate: probability that a file or network call fails, drawn from the seed"
 
@@ -986,7 +990,7 @@ id = "code WJ0211"
 id = "code WJ0212"
 
 [[promise]]
-id = "code WJ0213"
+id = "code WJ0214"
 
 [[promise]]
 id = "code WJ0195"

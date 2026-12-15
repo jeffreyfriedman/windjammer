@@ -68,7 +68,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
     let parsed = parsed.as_slice();
     let by_file: HashMap<String, &Parsed> = parsed.iter().map(|p| (p.file.clone(), *p)).collect();
-    resolve_phase(root, parsed, &by_file, out);
+    let resolved = resolve_phase(root, parsed, &by_file, out);
     crate::debug_env::phase("check-resolve");
     super::effects::run(root, parsed, &by_file, out);
     crate::debug_env::phase("check-effects");
@@ -76,7 +76,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::taint::run(root, parsed, &by_file, out);
     crate::debug_env::phase("check-taint");
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    let idx = Index::build(&programs);
+    let idx = Index::build(&programs, &resolved.collected);
     crate::debug_env::phase("check-calls-index");
     // ADR-0026: calls into Rust crates checked against `rust/<crate>.wji`
     let manifest_dir = super::effects::manifest_path(root).and_then(|m| m.parent().map(std::path::Path::to_path_buf));
@@ -218,10 +218,9 @@ pub(super) fn module_imports_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic
 
 /// Only the WJ0035 diagnostics (an iterator used as a list, ADR-0039 decision H) of the program at these files: the
 /// semantic check `wj check` runs, filtered, so `wj build` reports exactly what `wj check` reports.
-pub(super) fn iterator_as_list_only(all: &[Parsed]) -> Vec<Diagnostic> {
+pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
-    let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    let idx = Index::build(&programs);
+    let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     for p in &parsed {
         semantic::check_file(&idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
@@ -231,16 +230,16 @@ pub(super) fn iterator_as_list_only(all: &[Parsed]) -> Vec<Diagnostic> {
 }
 
 /// WJ0210 only (what `wj build` runs before generating code).
-pub(super) fn for_iterable_only(all: &[Parsed]) -> Vec<Diagnostic> {
+pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
-    let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    let idx = Index::build(&programs);
+    let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     super::for_iterable::run(&parsed, &idx, &mut out);
     out
 }
 
-pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
+/// The name-resolution diagnostics of `parsed`, and the resolution itself (the semantic index reads it).
+pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) -> resolve::ResolvedProgram<'a> {
     let (r, base, paths) = resolve_files(root, parsed);
     missing_module_imports(root, parsed, by_file, &r, &base, out);
     let span_for = |loc: &Option<crate::source_map::Location>, word: &str| {
@@ -394,10 +393,10 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
         out.push(d.with_help(pu.help(&r)));
     }
     implicit_reexport_diagnostics(&r, &paths, parsed, by_file, out);
-    // WJ0213 (E0034): `x.m()` that two traits in scope both answer
+    // WJ0214 (E0034): `x.m()` that two traits in scope both answer
     for a in &r.ambiguous_methods {
         let names: Vec<String> = a.traits.iter().map(|t| format!("`{t}`")).collect();
-        let mut d = Diagnostic::error("WJ0213", format!("multiple applicable items in scope (E0034): `{}::{}` is provided by the traits {}", a.ty, a.method, names.join(" and ")));
+        let mut d = Diagnostic::error("WJ0214", format!("multiple applicable items in scope (E0034): `{}::{}` is provided by the traits {}", a.ty, a.method, names.join(" and ")));
         let found = parsed.iter().find_map(|p| p.parser.span_snapshot().expr_at(a.key.0).map(|ns| (p, ns)));
         if let Some((p, ns)) = found {
             let ix = SourceIndex::new(p.file.clone(), &p.text);
@@ -429,6 +428,14 @@ pub(super) fn resolve_phase(root: &Path, parsed: &[&Parsed], by_file: &HashMap<S
             out.push(d.with_help(m.help()));
         }
     }
+    r
+}
+
+/// The semantic index of `parsed`, with every trait an impl names resolved through the impl's module scope.
+pub(super) fn semantic_index(root: &Path, parsed: &[&Parsed]) -> Index {
+    let (r, _, _) = resolve_files(root, parsed);
+    let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
+    Index::build(&programs, &r.collected)
 }
 
 /// Input: this file and the stdlib only (see `file_cache.rs`); keep it that way or key the memo on the new input.

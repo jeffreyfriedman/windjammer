@@ -3049,7 +3049,7 @@
   {
     "kind": "error",
     "module": "",
-    "name": "WJ0213",
+    "name": "WJ0214",
     "signature": "Method call two traits in scope both answer",
     "source": "",
     "summary": "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the c",
@@ -9504,7 +9504,7 @@
     "name": "TcpStream",
     "signature": "struct TcpStream",
     "source": "std/net/mod.wj",
-    "summary": "RAW SOCKETS (ADR-0032) Bytes are Vec<u8>; errors are strings from a fixed vocabulary (\"connection refused\", \"timed out\", \"connection reset\", \"broken pipe\", \"add",
+    "summary": "RAW SOCKETS (ADR-0032) Bytes are Vec<u8>; errors are strings from a fixed vocabulary (\"connection refused\", \"timed out\", \"connection reset\", \"connection aborted",
     "tags": [
       "struct"
     ]
