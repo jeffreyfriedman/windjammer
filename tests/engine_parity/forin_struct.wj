@@ -48,7 +48,6 @@ fn sum(v: Vec<E>) -> f32 {
 
 fn step(v: &mut Vec<E>, dt: f32) {
 //~@12 ERROR W0001 explicit ownership annotation
-//~@12 ERROR W0001 explicit ownership annotation
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
@@ -56,6 +55,7 @@ fn step(v: &mut Vec<E>, dt: f32) {
 }
 
 fn damp(v: &mut Vec<E>) {
+//~@12 ERROR W0001 explicit ownership annotation
     for mut p in v.iter_mut() {
 //~@20 ERROR W0003 explicit .iter() call
         p.vel.y = p.vel.y * 0.5

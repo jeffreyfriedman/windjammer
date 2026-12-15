@@ -127,6 +127,7 @@ fn neighbors(v: Vec<E>) {
 }
 
 fn by_ref_push(v: &mut Vec<E>) -> int {
+//~@19 ERROR W0001 explicit ownership annotation
     let mut turns = 0
     for i in 0..v.len() {
         turns += 1
