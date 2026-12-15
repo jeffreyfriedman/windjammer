@@ -64,6 +64,7 @@ digraph deps {
     "ffi";
     "fuzzy_matcher";
     "mem_report";
+    "narration";
     "project_paths";
     "source_map";
     "stdlib_surface";
@@ -198,6 +199,7 @@ digraph deps {
   "cli" -> "mem_report" [label="1"];
   "cli" -> "metadata" [label="1"];
   "cli" -> "module_system" [label="14"];
+  "cli" -> "narration" [label="2"];
   "cli" -> "optimizer" [label="1"];
   "cli" -> "package" [label="27"];
   "cli" -> "parser" [label="13"];
@@ -278,6 +280,7 @@ digraph deps {
   "compiler" -> "mem_report" [label="10"];
   "compiler" -> "metadata" [label="54"];
   "compiler" -> "module_system" [label="11"];
+  "compiler" -> "narration" [label="3"];
   "compiler" -> "optimizer" [label="1"];
   "compiler" -> "package" [label="2"];
   "compiler" -> "parser" [label="124"];

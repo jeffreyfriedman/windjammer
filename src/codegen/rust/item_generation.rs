@@ -565,16 +565,16 @@ impl<'ast> CodeGenerator<'ast> {
         // RECURSION GUARD: Prevent infinite recursion during trait generation
         // This can happen if the same trait is generated multiple times in a cycle
         if self.generating_traits.contains(&trait_decl.name) {
-            eprintln!(
+            crate::neprintln!(
                 "⚠️  TRAIT RECURSION GUARD: Skipping trait {} (already generating)",
                 trait_decl.name
             );
-            eprintln!(
+            crate::neprintln!(
                 "   Currently generating {} traits: {:?}",
                 self.generating_traits.len(),
                 self.generating_traits
             );
-            eprintln!("   🚨 WARNING: Returning EMPTY STRING for this trait!");
+            crate::neprintln!("   🚨 WARNING: Returning EMPTY STRING for this trait!");
             return String::new(); // Return empty to break the cycle
         }
 

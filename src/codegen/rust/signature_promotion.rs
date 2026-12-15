@@ -3240,7 +3240,7 @@ mod prefer_shared_runtime_tests {
     fn dump_strings_join_sigs() {
         let reg = crate::analyzer::SignatureRegistry::stdlib();
         let primary = reg.get_signature("strings::join").expect("join");
-        eprintln!(
+        crate::neprintln!(
             "JOIN ownership={:?} emitted={:?} param_types={:?} formal={:?} expects_owned={}",
             primary.param_ownership,
             primary.emitted_rust_ref_params,
@@ -3261,7 +3261,7 @@ mod prefer_shared_runtime_tests {
             "string_literal_needs_to_string must be false for join delimiter"
         );
         let expected = crate::ir::signature_bridge::safety_type_from_signature_param(primary, 1);
-        eprintln!("EXPECTED_OWN={:?}", expected.ownership);
+        crate::neprintln!("EXPECTED_OWN={:?}", expected.ownership);
         assert!(
             matches!(
                 expected.ownership,

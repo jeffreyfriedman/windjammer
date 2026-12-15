@@ -1,0 +1,213 @@
+#![cfg(any(
+    not(any(
+        feature = "parser_tests",
+        feature = "analyzer_tests",
+        feature = "codegen_tests",
+        feature = "interpreter_tests",
+        feature = "conformance_tests",
+        feature = "integration_tests",
+    )),
+    feature = "integration_tests",
+))]
+
+//! An in-process build is quiet for itself only (`src/narration.rs`).
+//!
+//! `wj check` and `wj run --interpret` generate the program in-process the way `wj build` does; the build's narration
+//! must not reach the program's output. That used to be done by pointing descriptors 1 and 2 at the null device for
+//! the length of the build, which silenced every thread of the process: in `cargo test --test all`, another test's
+//! `test ... ok` line written during the build was lost, so the run's counts were short.
+//!
+//! - Dynamic: lines another thread writes to stdout while in-process builds run all arrive, and the builds' own
+//!   narration does not (a child copy of this test binary runs the scenario, so its stdout can be read).
+//! - Class gate: outside the program's own output (the interpreter) and the entry points, no source prints with the
+//!   `print!` family directly, and every parallel section carries the caller's narration state into its workers.
+
+#[path = "common/arch_scan.rs"]
+mod arch_scan;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Set in the child: the program to build while the writer writes.
+const INNER: &str = "WJ_NARRATION_INNER_PROGRAM";
+const LINES: usize = 300;
+/// A program whose build narrates (deprecation warnings from the parser stage).
+const NARRATING: &str = "tests/conformance_programs/62_vec_alias_semantics.wj";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn write_stdout(text: &str) {
+    #[cfg(unix)]
+    {
+        // SAFETY: a plain write of a live buffer to descriptor 1
+        let _ = unsafe { libc::write(1, text.as_ptr().cast(), text.len()) };
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.flush();
+    }
+}
+
+/// The scenario, run only in the child: in-process builds in a loop on one thread while this one writes numbered
+/// lines straight to descriptor 1, until both at least three builds and all lines are done.
+#[test]
+fn inner_lines_written_beside_in_process_builds() {
+    let Ok(program) = std::env::var(INNER) else { return };
+    // libtest's `test NAME ... ` has no newline yet: end it, so every numbered line stands alone
+    write_stdout("\n");
+    let (stop, builds) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    let builder = {
+        let (stop, builds) = (stop.clone(), builds.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let scratch = tempfile::tempdir().unwrap();
+                let built = windjammer::cli::widths_gate::built_in_process(Path::new(&program), scratch.path());
+                assert!(built.is_some_and(|files| !files.is_empty()), "the in-process build generated nothing");
+                builds.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+    };
+    let mut n = 0;
+    while n < LINES || builds.load(Ordering::SeqCst) < 3 {
+        write_stdout(&format!("concurrent line {n}\n"));
+        n += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    stop.store(true, Ordering::SeqCst);
+    builder.join().expect("builder thread");
+    write_stdout(&format!("concurrent lines written: {n}\n"));
+}
+
+#[test]
+fn lines_another_thread_writes_during_an_in_process_build_all_arrive() {
+    let exe = std::env::current_exe().unwrap();
+    let o = Command::new(exe)
+        .args(["--exact", "build_narration_is_per_build_test::inner_lines_written_beside_in_process_builds"])
+        .args(["--nocapture", "--test-threads=1"])
+        .env(INNER, root().join(NARRATING))
+        .output()
+        .unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "the scenario failed\nstdout:\n{out}\nstderr:\n{err}");
+    let written: usize = out
+        .lines()
+        .find_map(|l| l.strip_prefix("concurrent lines written: "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("the scenario's closing line is missing\nstdout:\n{out}\nstderr:\n{err}"));
+    let missing: Vec<usize> =
+        (0..written).filter(|n| !out.lines().any(|l| l == format!("concurrent line {n}"))).collect();
+    assert!(
+        missing.is_empty(),
+        "{} of {written} lines written to stdout while in-process builds ran never arrived (first: {:?})",
+        missing.len(),
+        &missing[..missing.len().min(10)]
+    );
+    for said in ["W0007", "W0008", "deprecated"] {
+        assert!(
+            !out.contains(said) && !err.contains(said),
+            "the in-process build narrated `{said}`:\nstdout:\n{out}\nstderr:\n{err}"
+        );
+    }
+}
+
+/// Front ends whose prints are the command's or the program's own output, and the macros themselves.
+const DIRECT_PRINT_ALLOWED: &[&str] =
+    &["src/interpreter/", "src/bin/", "src/test_runner/", "src/toolchain/", "src/main.rs", "src/narration.rs"];
+
+fn gated(rel: &str) -> bool {
+    !DIRECT_PRINT_ALLOWED.iter().any(|a| rel == *a || (a.ends_with('/') && rel.starts_with(a)))
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `(line, macro)` of every direct `print!`, `println!`, `eprint!` or `eprintln!` in `code` (comments and literals
+/// blanked by `arch_scan::strip_code`); `std::println!` counts, `crate::nprintln!` does not.
+fn direct_prints(code: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (i, line) in code.lines().enumerate() {
+        for name in ["eprintln", "eprint", "println", "print"] {
+            let mut from = 0;
+            while let Some(at) = line[from..].find(name).map(|p| p + from) {
+                let end = at + name.len();
+                let before = line[..at].chars().next_back();
+                let after = line[end..].chars().next();
+                if after == Some('!') && !before.is_some_and(is_ident) && !line[end + 1..].starts_with('=') {
+                    out.push((i + 1, name.to_string()));
+                }
+                from = end;
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Lines (1-based) that open a parallel section with neither `narration::carried(` nor `.within(` among the lines
+/// after it: its workers would run with their own narration state, not the caller's.
+fn uncarried_parallel(code: &str) -> Vec<usize> {
+    const OPENERS: [&str; 6] =
+        [".into_par_iter()", ".par_iter()", ".par_iter_mut()", ".par_bridge()", "rayon::join(", "rayon::scope("];
+    let lines: Vec<&str> = code.lines().collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if OPENERS.iter().any(|o| line.contains(o))
+            && !lines[i..(i + 4).min(lines.len())]
+                .iter()
+                .any(|l| l.contains("narration::carried(") || l.contains(".within("))
+        {
+            out.push(i + 1);
+        }
+    }
+    out
+}
+
+#[test]
+fn outside_the_front_ends_nothing_prints_directly_and_parallel_work_carries_narration() {
+    let files = arch_scan::load_src_files(&root());
+    assert!(files.iter().any(|f| f.rel == "src/narration.rs"), "src/narration.rs is missing");
+    let mut problems = Vec::new();
+    for f in files.iter().filter(|f| gated(&f.rel)) {
+        for (line, name) in direct_prints(&f.code) {
+            problems.push(format!("{}:{line}: `{name}!` (use `crate::n{name}!`)", f.rel));
+        }
+        for line in uncarried_parallel(&f.code) {
+            problems.push(format!("{}:{line}: parallel section without `narration.within` in its workers", f.rel));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "the build pipeline must narrate through `crate::narration` (quiet per build, never by touching the \
+         process's descriptors):\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn the_print_scan_finds_direct_prints_and_leaves_the_narration_macros_alone() {
+    let planted = arch_scan::strip_code(
+        "println!(\"a\");\nlet _ = || eprintln!(\"b\");\nstd::print!(\"c\");\nx => eprint!(\"d\"),\ncrate::nprintln!(\"e\");\ncrate::neprint!(\"f\");\n// println!(\"g\")\nlet s = \"println!(h)\";\nlet print = 1; let y = print != 2;\n",
+    );
+    let found: Vec<String> = direct_prints(&planted).into_iter().map(|(l, n)| format!("{l}:{n}")).collect();
+    assert_eq!(found, ["1:println", "2:eprintln", "3:print", "4:eprint"]);
+}
+
+#[test]
+fn the_parallel_scan_finds_a_section_without_the_carried_state() {
+    let bare = "let v: Vec<_> = (0..n)\n    .into_par_iter()\n    .map(|i| work(i))\n    .collect();\n";
+    let carried = "let v: Vec<_> = (0..n)\n    .into_par_iter()\n    .map(|i| {\n        narration.within(|| work(i))\n    })\n    .collect();\n";
+    let mapped = "let v: Vec<_> = (0..n)\n    .into_par_iter()\n    .map(crate::narration::carried(|i: usize| work(i)))\n    .collect();\n";
+    assert_eq!(uncarried_parallel(bare), [2]);
+    assert!(uncarried_parallel(carried).is_empty());
+    assert!(uncarried_parallel(mapped).is_empty());
+}

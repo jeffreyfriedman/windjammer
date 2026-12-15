@@ -41,17 +41,17 @@ pub fn lint_file(path: &Path, strict: bool) -> Result<()> {
         .collect();
 
     if warnings.is_empty() && parser_findings.is_empty() {
-        println!("{} {}: No issues found", "✓".green().bold(), path.display());
+        crate::nprintln!("{} {}: No issues found", "✓".green().bold(), path.display());
         return Ok(());
     }
 
     // Print warnings
     for warning in &warnings {
-        println!("{}", warning);
+        crate::nprintln!("{}", warning);
     }
 
     for (_, line) in &parser_findings {
-        println!("{line}");
+        crate::nprintln!("{line}");
     }
     let errors = warnings
         .iter()
@@ -59,7 +59,7 @@ pub fn lint_file(path: &Path, strict: bool) -> Result<()> {
         .count()
         + parser_findings.iter().filter(|(e, _)| *e).count();
     let others = warnings.len() + parser_findings.len() - errors;
-    println!(
+    crate::nprintln!(
         "\n{} {} error(s), {} warning(s) found in {}",
         if errors > 0 { "✗".red().bold() } else { "⚠".yellow().bold() },
         errors,

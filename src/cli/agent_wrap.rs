@@ -120,14 +120,14 @@ pub fn run_with_stdin_file(file: &str, rest: &[String]) -> i32 {
     let input = match std::fs::File::open(file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("error: --stdin-file {file}: {e}");
+            crate::neprintln!("error: --stdin-file {file}: {e}");
             return 1;
         }
     };
     match std::process::Command::new(exe).args(rest).stdin(input).status() {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
-            eprintln!("error: cannot run wj: {e}");
+            crate::neprintln!("error: cannot run wj: {e}");
             1
         }
     }
@@ -191,7 +191,7 @@ pub fn run_wrapped(lines: Option<usize>) -> i32 {
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("error: cannot run wj: {e}");
+            crate::neprintln!("error: cannot run wj: {e}");
             return 1;
         }
     };
