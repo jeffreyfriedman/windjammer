@@ -286,13 +286,34 @@ fn collect(lines: Vec<string>, label: string) -> Collected {
     }
     let from_stdout = parse_results(lines)
     let from_file = parse_logfile(strings.split_lines(fs.read_to_string(RESULTS_FILE) ?? ""))
-    let n_stdout = from_stdout.ok.len()
-    let merged = union_results(from_file, from_stdout)
-    let mut problem = ""
-    if passed > 0 && passed != merged.ok.len() {
-        problem = label + ": cargo reports " + passed.to_string() + " passed but " + merged.ok.len().to_string() + " result lines survived (" + (merged.ok.len() - n_stdout).to_string() + " recovered from " + RESULTS_FILE + "); result lines were lost"
+    let mut stdout_names: HashSet<string> = HashSet::new()
+    for t in from_stdout.ok {
+        stdout_names.insert(t)
     }
-    Collected { parsed: merged, passed: passed, lost: merged.ok.len() - n_stdout, problem: problem }
+    let n_stdout_lines = from_stdout.ok.len()
+    let n_file = from_file.ok.len()
+    // The results file is libtest's own record: one line per test, never swallowed. Stdout is NOT one line per test: a test
+    // that runs a nested program lets that program's `test X ... ok` lines reach fd 1, so one name can appear many times (and
+    // can be no test of this binary at all). When the file already holds all `passed` ok tests it is the whole truth and
+    // stdout is not merged (merging would count the nested noise); otherwise the two are unioned by name.
+    let mut merged = from_file
+    if !(passed > 0 && n_file == passed) {
+        merged = union_results(from_file, from_stdout)
+    }
+    // recovered: ok tests the merge holds that stdout did not show (counted by membership, never by subtraction)
+    let mut lost = 0
+    for t in merged.ok {
+        if !stdout_names.contains(t) {
+            lost += 1
+        }
+    }
+    let n_merged = merged.ok.len()
+    let mut problem = ""
+    // any disagreement, in either direction, is a harness problem line carrying every number; it never panics
+    if passed > 0 && passed != n_merged {
+        problem = label + ": cargo reports " + passed.to_string() + " passed but " + n_merged.to_string() + " result lines survived (" + lost.to_string() + " recovered from " + RESULTS_FILE + "; stdout held " + n_stdout_lines.to_string() + " ok lines, " + stdout_names.len().to_string() + " distinct; results file held " + n_file.to_string() + "); result lines were lost"
+    }
+    Collected { parsed: merged, passed: passed, lost: lost, problem: problem }
 }
 
 fn capture_list(cargo: string) -> Vec<string> {
