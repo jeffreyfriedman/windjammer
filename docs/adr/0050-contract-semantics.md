@@ -74,9 +74,12 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    duplicate a value that is not `Copy` only through its `Clone` impl, which is the checked one, wherever the backend
    prints the call. The interpreter shares values, so it runs the checked `clone` at the inferred duplicate sites the
    compiler publishes, the same table the Rust backend prints its clones from, and every std builtin that duplicates
-   an element (a `[x; n]` repeat, `resize`, `fill`, `repeat`, `extend_from_slice`, `to_vec`, `cloned`) copies it
-   through one interpreter routine that runs the same checked `clone`. Which builtins duplicate is declared on their
-   std rows, and a duplication audit over the emitted program, run in both engines, holds the two engines to the same
+   an element copies it through one interpreter routine that runs the same checked `clone`. The set of such builtins
+   is closed by declaration, not by a list: every interpreter builtin on a kind that can hold a user value has a std
+   row (a Rust-only `@internal` row for a spelling kept off the portable surface) or is one of two named intrinsics,
+   the `[x; n]` repeat and `iter::repeat`; a row carries `@dup` exactly when rustc refuses its call with an element
+   type that is not `Clone`; and exactly the `@dup` rows and the two intrinsics are registered as duplicating. Each of
+   the three is a gate, and a duplication audit over the emitted program, run in both engines, holds the two engines to the same
    checked duplicates whatever spelling the backend prints.
    Code the backend adds never constructs a value of an invariant type that the source does not construct: the
    `std::mem::take` rewrite, which calls `Default`, does not apply to a type whose `Default` builds one.
@@ -97,16 +100,31 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    `OnceLock`), shared ownership (`Rc`, `Arc`, `Weak`), closures, `dyn` objects, `extern` types and types the runtime
    supplies are not. `old` (rule 2), type invariants (rule 8) and the prover's framing all use this one rule.
    - **Runtime-supplied is declared.** A std type or function the runtime implements carries
-     `@runtime(binding = "<id>")`, the binding both engines resolve; the decorator is the single source of truth, kept
+     `@runtime(native = "<name>", rust = "<path>")`, the name the interpreter registers it under and the path the
+     Rust backend prints; the decorator is the single source of truth, kept
      equal to the engines' bindings by a gate. It excludes the type whatever stand-in fields or bodies it has
      (`AtomicI64`'s `_opaque: int`, `Rng`'s `fn float(self) -> float { 0.0 }`), and makes its functions opaque to the
      spec checker: their effects and writes come from their declarations, never from a stand-in body. The arena
      `Arena` and `Handle` are runtime types and are excluded by this fact.
-   - **Generic code takes a bound.** The analyzer infers `T: StructurallyOwned` on a type parameter that an invariant,
-     a spec or an `old` reads, propagates it through calls like an auto trait, and checks it at each call site, so
-     `fn wrap<U>(u: U) -> Wrapper<U>` called with an `AtomicI64` is refused at the call. A bound, not a check of each
-     monomorphized instantiation, because the interpreter does not monomorphize and both engines must refuse the same
-     programs from the same pass.
+   - **Generic code takes a bound.** The compiler infers `T: StructurallyOwned` on a type parameter that an invariant,
+     a spec or an `old` reads, propagates it through calls like an auto trait, and checks it at each instantiation
+     site, so `fn wrap<U>(u: U) -> Wrapper<U>` called with an `AtomicI64` is refused at the call. A bound, not a check
+     of each monomorphized instantiation, because the interpreter does not monomorphize and both engines must refuse
+     the same programs from the same pass.
+   - **The bound is checked against types a new pass computes, and it fails closed.** Today's front end does not
+     compute the type arguments of a generic call: it recognizes type parameters by the shape of their names
+     (`src/analyzer/generic_analysis.rs:14-31`) and leaves call sites to rustc. An instantiation typer, a prerequisite
+     phase of the design's stage 1 with its own gate, types every instantiation site forward from declared types: calls
+     and path calls, methods of generic impls, functions named as values, coercions to `dyn` and impl selection. A
+     site whose type arguments it cannot determine is refused with a request for an annotation, never admitted.
+   - **An inferred bound may not hide behind a trait.** As in Rust (E0276), an impl method whose inferred bound the
+     trait method does not declare is refused; the bound is written only on a bodiless trait method, so a trait
+     object type that violates it is ill-formed. A bound on a parameter of the impl alone becomes a `where` clause of
+     the impl, checked wherever the impl is selected, including a coercion to `dyn`.
+   - **Both engines check before anything executes.** The interpreter runs these checks eagerly at load, before the
+     first statement, for any program with a module that declares or uses a contract; a refusal stops the run with
+     the text of `wj check`, and an internal failure stops it too. It does not use its lazy compiled-facts path, which
+     runs for some programs only and swallows failures (`src/interpreter/compiled_facts.rs:11`, `:262-272`).
 
 ## Consequences
 
@@ -135,7 +153,12 @@ proofs and check elision, which are only sound if those meanings are fixed in th
 - Every std declaration of a runtime-supplied type or function gains `@runtime`, and a gate keeps that set equal to
   the engines' runtime bindings. A generic function whose type parameter reaches an invariant, a spec or an `old`
   gains an inferred `StructurallyOwned` bound, so a caller passing a type outside rule 9 gets a compile error at its
-  call.
+  call, and a site whose type arguments the instantiation typer cannot determine needs an annotation. The interpreter
+  runs the rule 9 checks and the duplication table at load for programs with contracts, a start-up cost the design's
+  build-cost gate measures.
+- Interpreter builtins that duplicate an element and have no std row today (`cycle`, iterator `clone`, `concat`,
+  `resize`, `fill`, `repeat`, `to_vec`, the ordered-container and `Cell` `clone`, `Rc::make_mut`) gain Rust-only
+  `@internal` rows, or are deleted when no row can describe them.
 - Existing `@invariant` expressions that read through a `Cell`, an `Rc`, an atomic, a lock or another type outside rule
   9 become compile errors that name the read.
 
@@ -157,6 +180,14 @@ proofs and check elision, which are only sound if those meanings are fixed in th
   with a gate against the engines' bindings does not.
 - **Checking every monomorphized instantiation of a generic type:** rejected. The interpreter never monomorphizes, so
   the check would exist in one engine only, or become a run-time check in the other.
+- **Checking the bound only where the analyzer can already see type arguments, and admitting the rest:** rejected.
+  A bound checked against a type that may be unknown is a check that passes on exactly the programs it cannot see;
+  the typer refuses an unknown site instead.
+- **Lifting every inferred bound of a trait impl onto the impl:** rejected for a method's own type parameters, which
+  an impl's `where` clause cannot name; the E0276 rule covers them, and lifting is kept for the impl's own parameters.
+- **A list of the duplicating builtins:** rejected. A list misses what it does not name (`cycle`, `concat`, `Rc::make_mut` and the
+  enumerable family on a collection were all easy to miss); the registry test closes the
+  set by requiring a row for every element-bearing builtin, and rustc decides which rows duplicate.
 - **A text gate over the backend's `.clone()` prints:** rejected. The backend duplicates in many spellings and Rust
   duplicates inside std code; the duplication audit observes the checked clones of the emitted program instead.
 - **Expression-level IR ([ADR-0017](0017-semantic-ir-for-all-backends.md)) as the interpreter's source of duplicate
