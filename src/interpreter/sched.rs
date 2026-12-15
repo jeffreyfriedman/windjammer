@@ -7,7 +7,7 @@
 //! so a run is a pure function of the program and the schedule seed:
 //!
 //! * seed 0: FIFO order, a task is never preempted; `main` keeps running after `spawn`.
-//! * seed N != 0: at synchronisation points (lock, atomic op, send, recv, spawn, join) a seeded
+//! * seed N != 0: at synchronization points (lock, atomic op, send, recv, spawn, join) a seeded
 //!   xorshift decides whether to switch to another runnable task, exploring other interleavings.
 //!
 //! `sleep` and timeouts use a virtual clock: when every task is blocked the clock jumps to the
@@ -185,14 +185,14 @@ impl Sched {
         match w {
             Wait::Ready => true,
             Wait::Join(t) => self.tasks[*t].done,
-            Wait::Recv(c, dl) => c.has_message() || !c.senders_alive() || dl.map_or(false, |d| self.clock >= d),
+            Wait::Recv(c, dl) => c.has_message() || !c.senders_alive() || dl.is_some_and(|d| self.clock >= d),
             Wait::Room(c) => c.has_room() || !c.receiver_alive(),
             Wait::Drained(c) => !c.has_message() || !c.receiver_alive(),
             Wait::Lock(st, excl) => st.can_acquire(*excl),
             Wait::Sleep(u) => self.clock >= *u,
-            Wait::Cond(cv, ticket, dl) => cv.woken(*ticket) || dl.map_or(false, |d| self.clock >= d),
+            Wait::Cond(cv, ticket, dl) => cv.woken(*ticket) || dl.is_some_and(|d| self.clock >= d),
             Wait::Barrier(b, gen) => b.generation() > *gen,
-            Wait::Poll(f, dl) => f() || dl.map_or(false, |d| self.clock >= d),
+            Wait::Poll(f, dl) => f() || dl.is_some_and(|d| self.clock >= d),
             Wait::Any(ws) => ws.iter().any(|w| self.ready(w)),
         }
     }
@@ -239,16 +239,14 @@ impl Sched {
                 .filter_map(|(_, t)| Self::deadline(&t.wait))
                 .filter(|d| *d > self.clock)
                 .min();
-            match next {
-                Some(d) => {
-                    if self.real_sleep && !self.deterministic {
-                        let t = std::time::Instant::now();
-                        std::thread::sleep(std::time::Duration::from_nanos(d - self.clock));
-                        self.slept_ns += t.elapsed().as_nanos() as u64;
-                    }
-                    self.clock = d;
+            {
+                let d = next?;
+                if self.real_sleep && !self.deterministic {
+                    let t = std::time::Instant::now();
+                    std::thread::sleep(std::time::Duration::from_nanos(d - self.clock));
+                    self.slept_ns += t.elapsed().as_nanos() as u64;
                 }
-                None => return None,
+                self.clock = d;
             }
         }
     }
@@ -355,21 +353,21 @@ impl Interpreter {
         }
     }
 
-    /// A synchronisation point: with a non-zero schedule seed the scheduler may run another task first.
+    /// A synchronization point: with a non-zero schedule seed the scheduler may run another task first.
     pub(crate) fn preempt(&mut self) -> R<()> {
         if self.sched.seed == 0 || self.sched.tasks.len() < 2 {
             return Ok(());
         }
         if self.sched.one_thread {
-            // exploring other interleavings means suspending the running task at any synchronisation point
+            // exploring other interleavings means suspending the running task at any synchronization point
             return Err(RuntimeError::new(
                 ErrorKind::Unsupported,
-                "a non-zero schedule seed would have to resume a task at a synchronisation point, but tasks run as nested calls on one thread here (the browser playground)",
+                "a non-zero schedule seed would have to resume a task at a synchronization point, but tasks run as nested calls on one thread here (the browser playground)",
             )
             .into());
         }
         let me = self.sched.current;
-        if self.sched.next_rand() % 2 == 0 {
+        if self.sched.next_rand().is_multiple_of(2) {
             return Ok(());
         }
         let cands = self.sched.runnable(me);

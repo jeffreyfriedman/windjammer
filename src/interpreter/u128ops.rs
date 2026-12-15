@@ -46,7 +46,7 @@ pub(crate) fn binary(op: BinaryOp, a: i128, b: i128) -> R {
         BinaryOp::BitOr => val(x | y),
         BinaryOp::BitXor => val(x ^ y),
         BinaryOp::Shl | BinaryOp::Shr => {
-            if b < 0 || b >= 128 {
+            if !(0..128).contains(&b) {
                 return Err(overflow(if op == BinaryOp::Shl { "shift left" } else { "shift right" }));
             }
             val(if op == BinaryOp::Shl { x << b } else { x >> b })

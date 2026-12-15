@@ -25,10 +25,37 @@ pub fn pid_candidates(name: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Is a process with this id running? A process we may not inspect still counts as alive.
+#[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {
     // SAFETY: signal 0 only checks existence/permission.
     let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Is a process with this id running? A process we may not inspect still counts as alive.
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: OpenProcess returns a handle we own (or null); it is closed before returning.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        // an open handle keeps an exited process object around: only STILL_ACTIVE means running
+        ok && code == STILL_ACTIVE as u32
+    }
+}
+
+/// No way to ask on this host: assume alive, so nothing that might be in use is removed.
+#[cfg(not(any(unix, windows)))]
+pub fn pid_alive(_pid: u32) -> bool {
+    true
 }
 
 /// Pure decision: should `name`, last modified `age` ago, be removed?
@@ -135,5 +162,24 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].bytes, 100);
         assert!(scan(t.path(), 6 * H, SystemTime::now(), &|_| false).is_empty());
+    }
+
+    #[test]
+    fn this_process_is_alive() {
+        assert!(pid_alive(std::process::id()));
+    }
+
+    #[test]
+    fn an_exited_child_is_not_alive() {
+        // the test binary itself is a portable program to spawn: `--list` prints test names and exits
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        drop(child);
+        assert!(!pid_alive(pid), "pid {pid} exited but reads as alive");
     }
 }

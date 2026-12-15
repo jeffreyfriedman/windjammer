@@ -82,7 +82,7 @@ $ cat out/hello.rs
 println!("Hello, {}!", name);
 ```
 
-Plain `wj build` goes on to run `cargo` and produces a native binary; add `--release` for an optimised one.
+Plain `wj build` goes on to run `cargo` and produces a native binary; add `--release` for an optimized one.
 `wj run --compiled` builds and runs in one step. [Interpreter or compiled](../tutorial/interpreter-or-compiled.md)
 explains when to reach for each.
 

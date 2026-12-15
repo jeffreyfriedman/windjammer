@@ -57,8 +57,24 @@ fn rss_mb() -> u64 {
     (core::arch::wasm32::memory_size(0) as u64 * 65536) / (1024 * 1024)
 }
 
+/// Peak working set of this process in MiB (0 when unknown): the Windows counterpart of `ru_maxrss`.
+#[cfg(windows)]
+fn rss_mb() -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: the counters struct is plain data sized by `cb`; the current-process pseudo handle needs no close.
+    unsafe {
+        let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) == 0 {
+            return 0;
+        }
+        pmc.PeakWorkingSetSize as u64 / (1024 * 1024)
+    }
+}
+
 /// Resident set size of this process in MiB (0 when unknown).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 fn rss_mb() -> u64 {
     // SAFETY: getrusage fills a plain struct; the pointer is valid for the call.
     unsafe {
@@ -75,6 +91,14 @@ fn rss_mb() -> u64 {
     }
 }
 
+#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
+fn rss_mb() -> u64 {
+    0
+}
+
+/// The message of the error a `--timeout` stop ends the test with.
+pub(crate) const STOPPED: &str = "stopped by --timeout";
+
 fn limit_error(msg: String) -> Ctl {
     Ctl::Err(Box::new(RuntimeError::new(ErrorKind::Limit, msg)))
 }
@@ -83,6 +107,36 @@ impl Interpreter {
     pub fn set_limits(&mut self, spec: LimitSpec) {
         let started = spec.wall.map(|_| Instant::now());
         self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None }));
+    }
+
+    /// Stop the run, cooperatively, once `flag` is set. The one stop contract of both engines: the tree walker polls
+    /// it every 1024 steps (`limit_tick`), the resolved engine at every loop iteration and call (`poll_stop`), and
+    /// machine code at every loop head (`jit/lower.rs`, `jit/mod.rs`).
+    pub fn set_stop_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        if self.limits.is_none() {
+            self.set_limits(LimitSpec::default()); // the walker ticks only with limits
+        }
+        self.stop = flag;
+    }
+
+    /// The error a stopped run ends with (not catchable by the program).
+    pub(crate) fn stop_ctl() -> Ctl {
+        limit_error(STOPPED.to_string())
+    }
+
+    /// Has the stop been requested? One relaxed load.
+    #[inline(always)]
+    pub(crate) fn stop_requested(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The poll of the resolved engine: at loop back-edges and calls.
+    #[inline(always)]
+    pub(crate) fn poll_stop(&self) -> Result<(), Ctl> {
+        if self.stop_requested() {
+            return Err(Self::stop_ctl());
+        }
+        Ok(())
     }
 
     /// Steps, effect calls and output bytes used so far (for `--result-json`).
@@ -104,6 +158,9 @@ impl Interpreter {
             }
         }
         if l.steps % 1024 == 0 {
+            if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(limit_error(STOPPED.to_string()));
+            }
             if let (Some(w), Some(started)) = (l.spec.wall, l.started) {
                 if started.elapsed() > w {
                     return Err(limit_error(format!("limit exceeded: wall time ({:.1}s); raise it with --limits wall=SECONDS", w.as_secs_f64())));
@@ -155,5 +212,13 @@ mod tests {
         assert!(LimitSpec::parse("fuel").is_err());
         assert!(LimitSpec::parse("speed=1").is_err());
         assert!(LimitSpec::parse("fuel=lots").is_err());
+    }
+
+    /// `mem=N` limits need a real reading on every native host: 0 would silently disable them.
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn rss_is_measured_on_native_hosts() {
+        let _ballast = vec![1u8; 8 * 1024 * 1024];
+        assert!(rss_mb() > 0, "rss_mb() returned 0 on a native host");
     }
 }

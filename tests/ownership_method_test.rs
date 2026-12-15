@@ -12,7 +12,7 @@
 
 /// Dogfooding ownership inference tests
 ///
-/// These tests reproduce REAL bugs found by compiling the Windjammer game engine.
+/// These tests reproduce REAL bugs found by compiling the game-host engine.
 /// Each test mirrors actual game engine code patterns where the compiler incorrectly
 /// adds & to arguments that should be passed by value.
 ///

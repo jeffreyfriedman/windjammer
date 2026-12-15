@@ -59,9 +59,9 @@ impl StdStubs {
         }
     }
 
-    /// The signature to merge for `name` analysed in `file`. A stub body never uses its parameters, so analysis
+    /// The signature to merge for `name` analyzed in `file`. A stub body never uses its parameters, so analysis
     /// infers `Borrowed` for a free function's `address: string` that the runtime takes by value
-    /// (`http::server_serve`): the declared owned formal is kept. Methods keep the analysed receiver mode
+    /// (`http::server_serve`): the declared owned formal is kept. Methods keep the analyzed receiver mode
     /// (builder methods consume `self`).
     pub(crate) fn effective_sig<'a>(
         &self,

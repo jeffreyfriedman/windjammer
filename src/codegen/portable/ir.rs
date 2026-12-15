@@ -282,13 +282,13 @@ pub enum PK {
     Copy(PExpr),
     /// `&mut place` bound to a local (`let r = &mut z`): the local aliases the place, so writes
     /// through it (`*r = ..`, `r.f = ..`, `r.push(..)`) reach the place. Only appears as the
-    /// `init` of a `PStmt::Let`; the expression's type is the pointee type. Emitters realise it
+    /// `init` of a `PStmt::Let`; the expression's type is the pointee type. Emitters realize it
     /// as a pointer (Go) or as the shared object / an accessor cell (JS/TS).
     BorrowMut(PExpr),
     Panic(PExpr),
     /// Reference to a top-level function used as a value.
     FnRef(String),
-    /// Call of a portable `std::<module>` function (see `stdlib.rs`).
+    /// Call of a portable `std::<module>` function (see `std_modules.rs`).
     StdCall { module: String, name: String, args: Vec<PExpr> },
 }
 

@@ -56,7 +56,7 @@ impl StdSurface {
     /// binds `F = i32`).
     pub fn declared_ret(&self, recv: &Ty, name: &str, args: &[PExpr], want: Option<&Ty>) -> Option<Ty> {
         // Only a numeric method with a row: the width traits (`f32::to_bits`) are declared too, but have no lowering yet.
-        if let Some((receiver, core_type)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
+        if let Some((receiver, _core_type)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
             let ret = self.core.method_signature(&receiver, name, &[])?.ret?;
             return Some(from_ast(&ret, &[], &Aliases::default()));
         }
@@ -377,6 +377,8 @@ pub struct ItemEnv {
     /// Methods of generic-trait impls (`impl From<X> for E`), which may coexist under one name:
     /// (owner, method) -> [(trait type arguments, emitted name)].
     pub trait_impls: HashMap<(String, String), Vec<(Vec<Ty>, String)>>,
+    /// Signatures of the portable std module functions (`math::sqrt`), read from their declarations on first use.
+    pub std_modules: crate::codegen::portable::std_modules::StdModules,
     /// `type` aliases and module names of the program (explicit state for `ty::from_ast`).
     pub aliases: Aliases,
 }
@@ -474,6 +476,7 @@ impl ItemEnv {
             trait_defaults: HashMap::new(),
             without_facts: false,
             trait_impls: HashMap::new(),
+            std_modules: Default::default(),
             aliases: Aliases::from_program(program),
         };
         // Traits first so impls can inherit default-method signatures regardless of source order.

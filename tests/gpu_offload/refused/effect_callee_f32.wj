@@ -1,0 +1,20 @@
+// gate O2: a helper with a harmless name that prints is refused for its effect (E5), by its body, not its name
+fn add(a: f32, b: f32) -> f32 {
+    println("adding")
+    a + b
+}
+
+fn main() {
+    let n = 8
+    let mut x: Vec<f32> = Vec::new()
+    let mut out: Vec<f32> = Vec::new()
+    for k in 0..n {
+        x.push(k as f32)
+        out.push(0.0)
+    }
+    // expect: refuse(E5)
+    for i in 0..n {
+        out[i] = add(x[i], 1.0)
+    }
+    println("${out[7]}")
+}

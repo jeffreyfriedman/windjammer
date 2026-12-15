@@ -65,7 +65,7 @@ Runs per binary: 11. Times are seconds; `cpu` = user+sys of the child.
   medians of baseline, optimized and hand-written agree within noise (collatz 0.477 / 0.478 / 0.473 s,
   fib 0.128 / 0.129 / 0.130 s, matmul 0.028 / 0.027 / 0.024 s). The generated loops compile to the same
   code as idiomatic Rust; the optimizer is not what makes them fast and does not need to.
-- Where the optimizer changed behaviour:
+- Where the optimizer changed behavior:
   - string_build (`out = format!("{}{}{}", out, w, ",")`): allocations 120016 -> 40022, bytes allocated
     13221 MB -> 1.9 MB, CPU 0.186 s -> 0.004 s (hand-written 0.004 s). Quadratic to linear.
   - `Vec::new()` + push loops: allocations sieve 28 -> 6, matmul 53 -> 8, vec_fill 805 -> 45, histogram

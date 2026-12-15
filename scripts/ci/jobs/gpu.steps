@@ -1,0 +1,5 @@
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+check|cargo check --workspace
+worker|cargo test -p wj-gpu-worker --lib --test worker -- --test-threads=4
+real-device-selftest|bash scripts/verify-gpu-real-device.sh --self-test
+windows:windows-mutations|WJ_MUT_WINDOWS=1 sh scripts/verify-gpu-worker-mutations.sh

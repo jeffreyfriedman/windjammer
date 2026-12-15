@@ -13,7 +13,7 @@
 //! * `dbg!(x)` -> `debug(x)`
 //! * `vec![a, b]` / `vec![x; n]` / `vec![]` -> `[a, b]` / `[x; n]` / `[]`
 //!   (non-empty lists only where the list type is determined by the context:
-//!   `let` initialisers, struct fields, `for .. in`; elsewhere left as-is)
+//!   `let` initializers, struct fields, `for .. in`; elsewhere left as-is)
 //! * plain calls with legacy `{}` templates: `println("a {}", x)` -> `println("a ${x}")`
 
 use super::template::{
@@ -536,7 +536,7 @@ impl Rewriter {
                     let rewritten =
                         self.rewrite_range(&text[body_start..body_end], base + body_start, false);
                     if rewritten.trim_start().starts_with('"')
-                        && rewritten != &text[body_start..body_end]
+                        && rewritten != text[body_start..body_end]
                     {
                         out.push('(');
                         out.push_str(&rewritten);

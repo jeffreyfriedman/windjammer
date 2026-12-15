@@ -6,7 +6,7 @@ An **effect** is something a function may do besides computing: `fs.read`, `fs.w
 
 ## Inference
 
-| Rule | Behaviour |
+| Rule | Behavior |
 |---|---|
 | pure | a function that calls no sink, directly or through callees, performs no effect |
 | sinks | each standard-library sink performs one effect: file reads `fs.read`, writes `fs.write`, the http client and TCP connect `net.connect`, servers `net.listen`, environment `env.read` and `env.write`, running a program `process`, clocks and sleeps `time`, randomness `random`, printing and reading stdin `console` |
@@ -20,13 +20,13 @@ An **effect** is something a function may do besides computing: `fs.read`, `fs.w
 A **grant** is the set of effects, with resource scopes, a package may perform. It comes from the `[capabilities]` table of
 `wj.toml`, or from `--allow EFFECT[=RESOURCE]` for one run.
 
-| Rule | Behaviour |
+| Rule | Behavior |
 |---|---|
 | default | with no `[capabilities]`, a run may use files inside the project, plus time, random and console |
 | `time`, `random`, `console` | granted unless the manifest denies them; an empty `[capabilities]` table still allows them |
 | denied call | stops the program with exit status 126 and a message naming the effect, the resource, the grant in force and the line that would allow it; it cannot be caught |
 | `net.connect` | lists hosts, wildcard subdomains and optional ports; checked after URL parsing and again on every redirect |
-| `fs.read`, `fs.write` | path scopes relative to the project root, checked after normalisation |
+| `fs.read`, `fs.write` | path scopes relative to the project root, checked after normalization |
 | `--sandbox` | start from an empty grant |
 | `WJ_CAPS=warn` or `off` | explicit opt-outs while migrating |
 

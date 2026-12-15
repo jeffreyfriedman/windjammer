@@ -521,6 +521,7 @@ pub fn render_json(r: &Report) -> Value {
         "cache": { "dir": r.cache.dir, "exists": r.cache.exists, "age_days": r.cache.age_days },
         "problems": r.problems.iter().map(|p| json!({ "kind": p.kind, "message": p.message, "fix": p.fix })).collect::<Vec<_>>(),
         "warnings": r.warnings.iter().map(|p| json!({ "kind": p.kind, "message": p.message, "fix": p.fix })).collect::<Vec<_>>(),
+        "rayon_threads": super::jobs::effective_threads(),
         "ok": r.problems.is_empty(),
     })
 }
