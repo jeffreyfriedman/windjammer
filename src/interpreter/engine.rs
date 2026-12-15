@@ -151,7 +151,8 @@ pub struct Interpreter {
     pub(crate) structs: HashMap<String, StructDef>,
     pub(crate) enums: HashMap<String, EnumDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
-    pub(crate) trait_methods: HashMap<String, Vec<&'static crate::parser::TraitMethod<'static>>>,
+    /// Trait key -> the module that declares it and its methods (default bodies run in that module).
+    pub(crate) trait_methods: HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
     pub(crate) trait_impls: Vec<(String, String)>,
     /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
@@ -159,7 +160,8 @@ pub struct Interpreter {
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
-    /// Struct/enum names declared in several modules, and the key (`module::Name`) of each declaration (`type_keys.rs`).
+    /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
+    /// (`type_keys.rs`).
     pub(crate) dup_types: Tracked<HashSet<String>>,
     pub(crate) dup_decls: Tracked<HashSet<String>>,
     pub(crate) type_key_memo: TypeKeyMemo,
@@ -327,6 +329,8 @@ pub struct Interpreter {
     /// Set while a whole program is loaded through the shared resolver (`project.rs`): `use` items
     /// are then bound after every module is registered, instead of one at a time.
     pub(crate) project_loading: bool,
+    /// `impl` blocks met while `project_loading`, registered once the program's `use` items are bound.
+    pub(crate) deferred_impls: Vec<(usize, &'static crate::parser::ImplBlock<'static>)>,
     /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
     /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
     pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
@@ -456,6 +460,7 @@ impl Interpreter {
             root_crate: None,
             body_use_modules: HashMap::new(),
             project_loading: false,
+            deferred_impls: Vec::new(),
             unbridged_externs: None,
             host: None,
             crate_host: None,
