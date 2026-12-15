@@ -66,7 +66,7 @@ pub static STD_ITEMS: &[(&str, &[&str])] = &[
     ("regex", &["Captures", "Match", "Regex"]),
     ("strings", &[]),
     ("subprocess", &["SubprocessHandle"]),
-    ("sync", &["Arc", "AtomicBool", "AtomicI64", "AtomicU64", "Condvar", "Mutex", "MutexGuard", "Once", "Ordering", "Receiver", "RwLock", "RwLockReadGuard", "RwLockWriteGuard", "Sender", "SharedInt", "atomic", "mpsc"]),
+    ("sync", &["Arc", "AtomicBool", "AtomicI64", "AtomicU64", "Barrier", "Condvar", "Mutex", "MutexGuard", "Once", "Ordering", "Receiver", "RwLock", "RwLockReadGuard", "RwLockWriteGuard", "Sender", "SharedInt", "atomic", "mpsc"]),
     ("test", &["ApproxFloat", "ApproxFrom", "ContainsCheck", "HasLen"]),
     ("url", &["Url"]),
     ("uuid", &[]),
