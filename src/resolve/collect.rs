@@ -21,7 +21,9 @@ pub struct ModuleScope {
 
 /// An `impl` block, with its self type / trait filled in by the link phase.
 #[derive(Debug)]
-pub struct ImplInfo {
+pub struct ImplInfo<'a> {
+    /// The block itself (data for fact passes: `wj check`'s index reads which trait each block implements).
+    pub block: &'a ImplBlock<'a>,
     pub def: DefId,
     pub module: DefId,
     pub type_name: String,
@@ -53,7 +55,7 @@ pub struct Collected<'a> {
     pub defs: DefTable,
     pub root: DefId,
     pub modules: HashMap<DefId, ModuleScope>,
-    pub impls: Vec<ImplInfo>,
+    pub impls: Vec<ImplInfo<'a>>,
     pub bodies: Vec<Body<'a>>,
     /// Owner (enum/trait) -> member defs (variants / trait methods).
     pub members: HashMap<DefId, Vec<DefId>>,
@@ -65,12 +67,18 @@ pub struct Collected<'a> {
     pub decls: HashMap<DefId, &'a FunctionDecl<'a>>,
     /// Trait method def -> its attributes (`@uses(..)` / `@pure` bounds on what implementations may do).
     pub trait_method_decorators: HashMap<DefId, &'a [Decorator<'a>]>,
+    /// Trait def -> its declaration; data for fact passes.
+    pub trait_decls: HashMap<DefId, &'a TraitDecl<'a>>,
     pub diagnostics: Vec<Diagnostic>,
     /// Roots of dependency crates mounted under the program root: `crate::` inside one means that root.
     pub crate_roots: std::collections::HashSet<DefId>,
     /// The program's own library name (`[lib] name` of its `wj.toml`, else the package name with `-` written `_`):
     /// a path that starts with it names the program root, as in the compiled test crate.
     pub own_name: Option<String>,
+    /// The program is one script (not a crate root file) mounted as the root module: `super::x` from the root names the
+    /// root again, because the script's directory is its module and the files beside it are `super::`'s siblings (a test
+    /// file `src/c/foo_test.wj` with `use super::foo::Foo`). The interpreter's own binder is lenient the same way.
+    pub script_root: bool,
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
 }
@@ -89,9 +97,11 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         methods_by_name: HashMap::new(),
         decls: HashMap::new(),
         trait_method_decorators: HashMap::new(),
+        trait_decls: HashMap::new(),
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
         own_name: None,
+        script_root: false,
         explicit_only: std::cell::Cell::new(false),
     };
     for f in files {
@@ -410,6 +420,7 @@ impl<'a> Collected<'a> {
     ) {
         let id = self.alloc_in(module, DefKind::Trait, &decl.name, mp, loc);
         self.add_name(module, &decl.name, id);
+        self.trait_decls.insert(id, decl);
         let prefix = join(mp, &decl.name);
         for m in &decl.methods {
             let mid = self.alloc_in(
@@ -461,6 +472,7 @@ impl<'a> Collected<'a> {
         let idx = self.impls.len();
         let generics: Vec<String> = block.type_params.iter().map(|t| t.name.clone()).collect();
         self.impls.push(ImplInfo {
+            block,
             def: impl_def,
             module,
             type_name: ty.to_string(),
