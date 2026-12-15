@@ -691,3 +691,56 @@ fn the_ci_step_uses_the_recorded_merge_base_and_every_linux_suite_run_schedules_
     assert!(ci.contains(&format!("const PLATFORM_CFG_BASELINE: string = \"{BASELINE_PATH}\"")), "ci.wj must test the same baseline path");
     assert!(ci.contains("const PER_PR_STEPS: string = \"platform-cfg\""), "the per-PR Linux suite shard must run #platform-cfg");
 }
+
+/// Behavioral pin for the lane step: run the real script in a scratch repo with a stub `cargo` and read what it hands the
+/// check. The base is the trailer's value, never a re-read of a remote-tracking ref (a stale or moved `origin/next` must not
+/// change it), the opt-in follows the trailer, and a base that is not an ancestor of HEAD fails the step.
+#[cfg(unix)]
+#[test]
+fn the_ci_step_hands_the_check_exactly_the_recorded_base_and_opt_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("step-behavior");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("scripts/ci")).unwrap();
+    std::fs::create_dir_all(d.join("scripts/lib")).unwrap();
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    for f in ["scripts/ci/platform-cfg-merge-base.sh", "scripts/lib/test-count.sh"] {
+        std::fs::copy(root().join(f), d.join(f)).unwrap();
+    }
+    let stub = "#!/bin/sh\nprintf 'BASE=%s\\nREQUIRE=%s\\nALLOW=%s\\n' \"$WJ_PLATFORM_CFG_BASE\" \"$WJ_REQUIRE_MERGE_BASE\" \"$WJ_PLATFORM_CFG_ALLOW_INTRODUCE\" > \"$STEP_PROBE\"\necho 'test result: ok. 1 passed; 0 failed'\n";
+    std::fs::write(d.join("bin/cargo"), stub).unwrap();
+    std::fs::set_permissions(d.join("bin/cargo"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git_in(&d, &["init", "-q", "-b", "main"]).unwrap();
+    for (k, v) in [("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", "/dev/null")] {
+        git_in(&d, &["config", k, v]).unwrap();
+    }
+    git_in(&d, &["add", "-A"]).unwrap();
+    git_in(&d, &["commit", "-q", "-m", "recorded base"]).unwrap();
+    let recorded = git_in(&d, &["rev-parse", "HEAD"]).unwrap();
+    std::fs::write(d.join("x.txt"), "x").unwrap();
+    git_in(&d, &["add", "-A"]).unwrap();
+    git_in(&d, &["commit", "-q", "-m", "work"]).unwrap();
+    // a remote-tracking ref of the base branch at ANOTHER commit (a moved or stale origin/next): the step must not read it
+    let work = git_in(&d, &["rev-parse", "HEAD"]).unwrap();
+    git_in(&d, &["update-ref", &format!("refs/remotes/origin/{}", BASE_BRANCHES[0]), &work]).unwrap();
+    let orphan_tree = git_in(&d, &["write-tree"]).unwrap();
+    let orphan = git_in(&d, &["commit-tree", &orphan_tree, "-m", "orphan"]).unwrap();
+    let path = format!("{}:{}", d.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    let run = |trailers: &str| -> (bool, String) {
+        git_in(&d, &["commit", "-q", "--allow-empty", "-m", &format!("ci job\n\n{trailers}")]).unwrap();
+        let probe = d.join("probe.txt");
+        let _ = std::fs::remove_file(&probe);
+        let out = Command::new("sh").arg(d.join("scripts/ci/platform-cfg-merge-base.sh")).current_dir(&d).env("PATH", &path).env("STEP_PROBE", &probe).env("PLATFORM_CFG_REMOTE", "origin")
+            .env("TMPDIR", &d).output().unwrap();
+        (out.status.success(), std::fs::read_to_string(&probe).unwrap_or_default())
+    };
+    let (ok, probe) = run(&format!("Platform-cfg-base: {recorded}\nPlatform-cfg-allow-introduce: no"));
+    assert!(ok, "a recorded ancestor base with no opt-in runs the check");
+    assert_eq!(probe, format!("BASE={recorded}\nREQUIRE=1\nALLOW=\n"), "the check gets the trailer's base, not a re-read ref, and no opt-in");
+    let (ok, probe) = run(&format!("Platform-cfg-base: {recorded}\nPlatform-cfg-allow-introduce: yes"));
+    assert!(ok);
+    assert_eq!(probe, format!("BASE={recorded}\nREQUIRE=1\nALLOW=1\n"), "yes passes the opt-in");
+    let (ok, probe) = run(&format!("Platform-cfg-base: {orphan}\nPlatform-cfg-allow-introduce: no"));
+    assert!(!ok && probe.is_empty(), "a base that is not an ancestor of HEAD fails the step before the check runs");
+    let _ = std::fs::remove_dir_all(&d);
+}
