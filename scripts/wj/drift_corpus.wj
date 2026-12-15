@@ -324,7 +324,8 @@ fn main() {
             Ok(r) => strings.trim(r.stdout),
             Err(_) => "x",
         }
-        lock = env::var("DRIFT_LOCK").unwrap_or("/tmp/wj-drift-corpus-${tag}.lock")
+        let tmp_root = env::var("TMPDIR").unwrap_or("/tmp")
+        lock = env::var("DRIFT_LOCK").unwrap_or("${tmp_root}/wj-drift-corpus-${tag}.lock")
         let got = sh("if mkdir ${quote(lock)} 2>/dev/null; then echo $PPID > ${quote(lock)}/pid; echo ok; else p=$(cat ${quote(lock)}/pid 2>/dev/null); if [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null; then echo busy $p; else rm -rf ${quote(lock)}; mkdir ${quote(lock)} && echo $PPID > ${quote(lock)}/pid && echo ok; fi; fi")
         let verdict = match got {
             Ok(r) => strings.trim(r.stdout),
@@ -334,7 +335,7 @@ fn main() {
             println("another live drift run holds ${lock} (${verdict}); refusing to start")
             process.exit(3)
         }
-        o.scratch = match sh("mktemp -d /tmp/wj-drift-live.XXXXXX") {
+        o.scratch = match sh("mktemp -d ${quote(tmp_root)}/wj-drift-live.XXXXXX") {
             Ok(r) => strings.trim(r.stdout),
             Err(_) => "",
         }
@@ -392,7 +393,8 @@ fn main() {
     }
     // value-position programs, the minimal repros of ledgered divergences and the loopback socket programs (ADR-0032)
     let mut progs = Vec::new()
-    for dir in ["tests/engine_parity", "${CORPUS}/repros", "${CORPUS}/moves", "${CORPUS}/net", "tests/move_prediction", "tests/move_prediction/accepted"] {
+    let prog_dirs: Vec<string> = ["tests/engine_parity", "${CORPUS}/repros", "${CORPUS}/moves", "${CORPUS}/net", "tests/move_prediction", "tests/move_prediction/accepted"]
+    for dir in prog_dirs {
         match fs.read_dir(dir) {
             Ok(es) => {
                 for e in es {
