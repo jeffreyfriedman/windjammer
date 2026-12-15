@@ -1,56 +1,96 @@
 {
   "modules": [
     {
-      "module": "random",
-      "path": "std/random.wj"
+      "module": "async",
+      "path": "std/async.wj"
     },
     {
-      "module": "test_simple",
-      "path": "std/test_simple.wj"
+      "module": "basic_test",
+      "path": "std/basic_test.wj"
     },
     {
       "module": "cap",
       "path": "std/cap.wj"
     },
     {
-      "module": "subprocess",
-      "path": "std/subprocess.wj"
+      "module": "cli",
+      "path": "std/cli.wj"
     },
     {
-      "module": "log",
-      "path": "std/log.wj"
+      "module": "collections",
+      "path": "std/collections.wj"
+    },
+    {
+      "module": "compress",
+      "path": "std/compress.wj"
     },
     {
       "module": "config",
       "path": "std/config.wj"
     },
     {
-      "module": "mime",
-      "path": "std/mime.wj"
+      "module": "crypto",
+      "path": "std/crypto.wj"
+    },
+    {
+      "module": "csv",
+      "path": "std/csv.wj"
     },
     {
       "module": "db",
       "path": "std/db.wj"
     },
     {
-      "module": "time",
-      "path": "std/time.wj"
-    },
-    {
       "module": "enumerable",
       "path": "std/enumerable.wj"
     },
     {
-      "module": "sync",
-      "path": "std/sync.wj"
+      "module": "fs",
+      "path": "std/fs.wj"
+    },
+    {
+      "module": "http",
+      "path": "std/http.wj"
+    },
+    {
+      "module": "json",
+      "path": "std/json.wj"
     },
     {
       "module": "jwt",
       "path": "std/jwt.wj"
     },
     {
-      "module": "basic_test",
-      "path": "std/basic_test.wj"
+      "module": "log",
+      "path": "std/log.wj"
+    },
+    {
+      "module": "map",
+      "path": "std/map.wj"
+    },
+    {
+      "module": "math",
+      "path": "std/math.wj"
+    },
+    {
+      "module": "mcp",
+      "path": "std/mcp.wj"
+    },
+    {
+      "module": "mime",
+      "path": "std/mime.wj"
+    },
+    {
+      "module": "path",
+      "path": "std/path.wj"
+    },
+    {
+      "module": "process",
+      "path": "std/process.wj"
+    },
+    {
+      "module": "random",
+      "path": "std/random.wj"
     },
     {
       "module": "regex",
@@ -61,72 +101,32 @@
       "path": "std/strings.wj"
     },
     {
-      "module": "uuid",
-      "path": "std/uuid.wj"
+      "module": "subprocess",
+      "path": "std/subprocess.wj"
     },
     {
-      "module": "json",
-      "path": "std/json.wj"
+      "module": "sync",
+      "path": "std/sync.wj"
     },
     {
-      "module": "path",
-      "path": "std/path.wj"
+      "module": "test_simple",
+      "path": "std/test_simple.wj"
     },
     {
-      "module": "async",
-      "path": "std/async.wj"
-    },
-    {
-      "module": "math",
-      "path": "std/math.wj"
-    },
-    {
-      "module": "process",
-      "path": "std/process.wj"
-    },
-    {
-      "module": "http",
-      "path": "std/http.wj"
-    },
-    {
-      "module": "csv",
-      "path": "std/csv.wj"
-    },
-    {
-      "module": "fs",
-      "path": "std/fs.wj"
-    },
-    {
-      "module": "compress",
-      "path": "std/compress.wj"
-    },
-    {
-      "module": "collections",
-      "path": "std/collections.wj"
-    },
-    {
-      "module": "cli",
-      "path": "std/cli.wj"
-    },
-    {
-      "module": "mcp",
-      "path": "std/mcp.wj"
-    },
-    {
-      "module": "crypto",
-      "path": "std/crypto.wj"
-    },
-    {
-      "module": "yaml",
-      "path": "std/yaml.wj"
-    },
-    {
-      "module": "map",
-      "path": "std/map.wj"
+      "module": "time",
+      "path": "std/time.wj"
     },
     {
       "module": "url",
       "path": "std/url.wj"
+    },
+    {
+      "module": "uuid",
+      "path": "std/uuid.wj"
+    },
+    {
+      "module": "yaml",
+      "path": "std/yaml.wj"
     }
   ],
   "readme": "std/README.md"
