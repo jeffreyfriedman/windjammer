@@ -1,0 +1,19 @@
+pub enum Status {
+    Idle,
+    Busy(int),
+    Failed { code: int, reason: string },
+}
+
+impl Status {
+    pub fn code(self) -> int {
+        match self {
+            Status::Idle => 0,
+            Status::Busy(n) => n,
+            Status::Failed { code, .. } => code,
+        }
+    }
+}
+
+pub fn all() -> Vec<Status> {
+    [Status::Idle, Status::Busy(3), Status::Failed { code: 7, reason: "timeout" }]
+}
