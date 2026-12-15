@@ -131,9 +131,6 @@ struct AstConstraintWalker<'a, 'ast> {
     registry: Option<&'a SignatureRegistry>,
     /// Struct field types for resolving `deps.writer` → `Writer` (not outer `AppDeps`).
     struct_field_types: Option<&'a HashMap<String, HashMap<String, Type>>>,
-    /// `Enum::Variant` -> the one module-qualified variant key ending in it (`shapes::Token::Num`), `None` when
-    /// several modules declare it; built from `struct_field_types` on first use.
-    nested_variant_keys: std::cell::OnceCell<HashMap<String, Option<String>>>,
     literal_vars: Vec<((usize, usize), ConstraintVar)>,
     index_sources: Vec<((usize, usize), ConstraintVar)>,
     index_uses: Vec<ConstraintVar>,
@@ -352,7 +349,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             execution_constraints: Vec::new(),
             registry,
             struct_field_types,
-            nested_variant_keys: std::cell::OnceCell::new(),
             literal_vars: Vec::new(),
             index_sources: Vec::new(),
             index_uses: Vec::new(),

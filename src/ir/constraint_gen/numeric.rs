@@ -565,8 +565,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// The declared payload types of a variant a pattern or constructor names, by its path: as written, without
     /// `crate::` (`crate::shapes::Shape::Ball` is registered as `shapes::Shape::Ball`), or `Enum::Variant` when that
     /// key is unique. A variant of an enum in a nested `mod shapes { .. }` block is registered as
-    /// `shapes::Token::Num`; the `Token::Num` a `use shapes::Token` file writes resolves to it when exactly one
-    /// module declares a `Token::Num`.
+    /// `shapes::Token::Num`; the `Token::Num` a `use shapes::Token` file writes resolves to it through that import
+    /// (or the file's own module), by the enum's declaration.
     pub(super) fn variant_payload_fields(&self, name: &str) -> Option<HashMap<String, Type>> {
         let fields = self.struct_field_types?;
         let stripped = name.strip_prefix("crate::").unwrap_or(name);
@@ -579,19 +579,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         if segs.next().is_some() {
             return fields.get(&enum_variant).cloned();
         }
-        let nested = self.nested_variant_keys.get_or_init(|| {
-            let mut index: HashMap<String, Option<String>> = HashMap::new();
-            for key in fields.keys() {
-                let mut parts = key.rsplitn(3, "::");
-                let (Some(v), Some(e), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
-                index
-                    .entry(format!("{e}::{v}"))
-                    .and_modify(|unique| *unique = None)
-                    .or_insert_with(|| Some(key.clone()));
-            }
-            index
-        });
-        fields.get(nested.get(&enum_variant)?.as_ref()?).cloned()
+        // By the enum's identity: the path the file imports it from (`use shapes::Token`), else the file's own module.
+        // Two modules declaring a `Token::Num` are two variants; the bare name never picks between them.
+        let imported = self.analyzed.imported_paths.get(enum_name).cloned();
+        let own = (!self.analyzed.module_path.is_empty()).then(|| format!("{}::{enum_name}", self.analyzed.module_path.join("::")));
+        imported.into_iter().chain(own).find_map(|path| {
+            let path = path.strip_prefix("crate::").unwrap_or(&path);
+            fields.get(&format!("{path}::{variant}")).cloned()
+        })
     }
 
     /// `positions.push(p)` on a local bound to `Vec::new()` (element unknown): the element is the argument's declared
