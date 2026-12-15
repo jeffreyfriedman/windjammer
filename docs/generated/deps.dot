@@ -64,6 +64,7 @@ digraph deps {
     "ffi";
     "fuzzy_matcher";
     "mem_report";
+    "platform";
     "project_paths";
     "source_map";
     "stdlib_surface";
@@ -139,6 +140,7 @@ digraph deps {
   "build_utils" -> "test_module_gate" [label="1"];
   "cargo_cache" -> "compiler_config" [label="5"];
   "cargo_cache" -> "metadata" [label="1"];
+  "cargo_cache" -> "platform" [label="1"];
   "cargo_integration" -> "cargo_cache" [label="5"];
   "cargo_integration" -> "cargo_toml" [label="10"];
   "cargo_integration" -> "compiler_config" [label="2"];
@@ -201,6 +203,7 @@ digraph deps {
   "cli" -> "optimizer" [label="1"];
   "cli" -> "package" [label="27"];
   "cli" -> "parser" [label="13"];
+  "cli" -> "platform" [label="2"];
   "cli" -> "reduce" [label="1"];
   "cli" -> "source_map" [label="6"];
   "cli" -> "stdlib_surface" [label="1"];
@@ -287,6 +290,7 @@ digraph deps {
   "compiler" -> "type_classification" [label="8"];
   "compiler" -> "type_inference" [label="8"];
   "compiler_config" -> "codegen" [label="1",color=red,fontcolor=red];
+  "compiler_config" -> "platform" [label="1"];
   "compiler_database" -> "analyzer" [label="3"];
   "compiler_database" -> "codegen" [label="2"];
   "compiler_database" -> "inference" [label="2"];
@@ -295,6 +299,7 @@ digraph deps {
   "compiler_database" -> "parser" [label="1"];
   "component_analyzer" -> "parser" [label="5"];
   "config" -> "ir" [label="4",color=red,fontcolor=red];
+  "debug_env" -> "platform" [label="1"];
   "diagnostics" -> "error" [label="3"];
   "diagnostics" -> "error_mapper" [label="1"];
   "diagnostics" -> "intrinsics" [label="1"];
@@ -335,6 +340,7 @@ digraph deps {
   "file_compilation_pipeline" -> "metadata" [label="1"];
   "file_compilation_pipeline" -> "output_generation" [label="1"];
   "file_compilation_pipeline" -> "parser" [label="1"];
+  "file_compilation_pipeline" -> "platform" [label="1"];
   "file_compiler" -> "analyzer" [label="1"];
   "file_compiler" -> "codegen" [label="1"];
   "file_compiler" -> "compilation_error_handling" [label="1"];
@@ -365,6 +371,7 @@ digraph deps {
   "interpreter" -> "module_system" [label="15"];
   "interpreter" -> "package" [label="4"];
   "interpreter" -> "parser" [label="162"];
+  "interpreter" -> "platform" [label="4"];
   "interpreter" -> "resolve" [label="14"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];
@@ -399,6 +406,7 @@ digraph deps {
   "linter" -> "parser" [label="35"];
   "linter" -> "source_map" [label="5"];
   "linter" -> "type_classification" [label="1"];
+  "mem_report" -> "platform" [label="1"];
   "metadata" -> "analyzer" [label="38"];
   "metadata" -> "codegen" [label="5"];
   "metadata" -> "compiler" [label="5",color=red,fontcolor=red];
@@ -425,6 +433,7 @@ digraph deps {
   "output_generation" -> "module_system" [label="1"];
   "output_generation" -> "optimizer" [label="2"];
   "output_generation" -> "parser" [label="1"];
+  "output_generation" -> "platform" [label="1"];
   "output_generation" -> "project_paths" [label="1"];
   "package" -> "config" [label="1"];
   "package" -> "lexer" [label="1"];
@@ -472,6 +481,7 @@ digraph deps {
   "test_runner" -> "test_module_gate" [label="1"];
   "test_utils" -> "parser" [label="2",color=red,fontcolor=red];
   "toolchain" -> "cargo_cache" [label="3"];
+  "toolchain" -> "platform" [label="1"];
   "type_classification" -> "analyzer" [label="1",color=red,fontcolor=red];
   "type_classification" -> "parser" [label="22"];
   "type_display" -> "parser" [label="1"];
