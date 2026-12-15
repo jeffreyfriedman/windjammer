@@ -65,7 +65,7 @@ fn encode_clear(format: Format, clear: &[f64]) -> Vec<u8> {
         Format::Rgba8Unorm | Format::Rgba8UnormSrgb => {
             for i in 0..4 {
                 let v = if i == 3 && clear.len() < 4 { 1.0 } else { c(i) };
-                out.push((v.max(0.0).min(1.0) * 255.0).round() as u8);
+                out.push((v.clamp(0.0, 1.0) * 255.0).round() as u8);
             }
         }
         Format::Rgba32Float => {
