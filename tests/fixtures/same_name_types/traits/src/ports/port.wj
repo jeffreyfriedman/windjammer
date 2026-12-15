@@ -1,0 +1,23 @@
+pub trait Port {
+    fn open(self) -> bool
+    fn played(self) -> int
+
+    fn summary(self) -> string {
+        "port opened ${self.played()}"
+    }
+}
+
+pub struct Socket {
+    pub opens: int,
+}
+
+impl Port for Socket {
+    fn open(self) -> bool {
+        self.opens += 1
+        true
+    }
+
+    fn played(self) -> int {
+        self.opens * 10
+    }
+}
