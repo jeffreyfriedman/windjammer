@@ -103,9 +103,13 @@ merged. `--selftest` checks this: a repository holding only the fixtures shows a
 under a different artifact, update this table and the scorecard together. `--selftest` removes each artifact from the
 green fixture in turn and checks that exactly that stage opens.
 
-The C0 to C3 rows, `ib_parity_divergences` and `ib_switches_off` are computed from the checkout alone. `--check` fails
-when their value or status at the head differs from the committed page, so a stage landing without regenerating the
-page is caught.
+The C0 to C3 rows, `ib_parity_divergences` and `ib_switches_off` are computed from the checkout alone, read live each
+time `--write` generates the page. `--check` verifies the page's structure and evidence references, not its counts:
+the definition region matches the script, the JSON holds exactly the script's rows with their thresholds and sources,
+the latest-run region renders from the JSON, and a row measured from one named file still finds that file. Other
+changes legitimately move these counts (a fixed divergence, a merged stage), so a count that differs from the head is
+refreshed by the next `--write`, never a `--check` failure. `--selftest` proves both halves: a count change alone
+passes `--check`, and a dropped row, a changed source, a hand-edited definition or a vanished evidence file fails it.
 
 ## Reading a row
 
