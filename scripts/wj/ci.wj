@@ -2297,6 +2297,26 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "l1" {
+        // result lines lost between libtest and the collector (a test that swaps fd 1 for /dev/null swallows the result
+        // lines of tests finishing meanwhile; the `test result: N passed` count still includes them)
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        let c0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1a.json", "abc", "")
+        ok = show("l1+", "control: nothing lost is green", 0, c0, "") && ok
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1b.json", "abc", "FAKE_DROP_STDOUT=1")
+        ok = show("l1", "the last result line missing from stdout is recovered from the results file: green", 0, c1, "") && ok
+        ok = show("l1", "and all 3 tests count, passed_lines equals ok", 0, run("jq -e '.ran.ok == 3 and .ran.passed_lines == 3 and (.problems | length) == 0' " + quote(w.dir + "/l1b.json") + " >/dev/null").status, "") && ok
+        let c2 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1c.json", "abc", "FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1")
+        ok = show("l1", "MUST FAIL: the last result line lost with no second source fails the shard", 1, c2, "") && ok
+        ok = show("l1", "and the record names the lost lines, not just 'not run'", 0, run("jq -e '.problems | map(test(\"result lines were lost\")) | any' " + quote(w.dir + "/l1c.json") + " >/dev/null").status, "") && ok
+        // the aggregate refuses that record too (a lost line is never a quiet 'not run')
+        let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+        let rec = run("cat " + quote(w.dir + "/l1c.json")).out
+        ok = show("l1", "MUST FAIL: aggregate does not turn a record with lost result lines green", 12, known_agg(real, w.dir, mx, rec, "abc"), "") && ok
+        drop_world(w)
+        return ok
+    }
     if name == "k1" || name == "k2" || name == "k3" {
         return mac_case(real, name)
     }
@@ -2337,7 +2357,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
+    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "l1", "h1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
