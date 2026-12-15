@@ -176,11 +176,10 @@ impl Process {
     pub fn only(&self, programs: Vec<String>) -> Process {
         Process(narrow(&self.0, EffectKind::Process, &programs))
     }
-    pub fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
-        through(&self.0, EffectKind::Process, Some(program), || {
-            let out = process::run_with_args(program, args)?;
-            if out.status == 0 { Ok(out.stdout) } else { Err(out.stderr) }
-        })
+    /// Same result as `process::run_with_args`: every child that started is `Ok(ProcessOutput)`, whatever its
+    /// exit status; `Err` means only that the program could not be started.
+    pub fn run(&self, program: &str, args: &[String]) -> Result<process::ProcessOutput, String> {
+        through(&self.0, EffectKind::Process, Some(program), || process::run_with_args(program, args))
     }
 }
 

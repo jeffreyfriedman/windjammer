@@ -131,3 +131,38 @@ fn main() {
     let (got, err) = run_file("--interpret", &file);
     assert_eq!(got, vec!["mine: timeout"], "stderr: {err}");
 }
+
+/// `cap::process().run` has the one result `process::run_with_args` has: `Ok(ProcessOutput)` for every child
+/// that started (a non-zero exit included), `Err` only when it could not start. Both engines agree, and
+/// the declared type in std/cap.wj is the type both return (reading `.stdout` and `.status` compiles).
+#[test]
+#[cfg(unix)]
+fn cap_process_run_returns_process_output_on_both_engines() {
+    let prog = r#"
+use std::cap
+
+fn main() {
+    let p = cap::process().only(["echo", "sh", "wj-no-such-program-xyz"])
+    match p.run("echo", ["hi"]) {
+        Ok(o) => println("echo status=${o.status} stdout=${o.stdout.trim()}"),
+        Err(e) => println("echo FAIL ${e}"),
+    }
+    match p.run("sh", ["-c", "printf out; printf err >&2; exit 3"]) {
+        Ok(o) => println("sh status=${o.status} stdout=${o.stdout} stderr=${o.stderr}"),
+        Err(e) => println("sh FAIL ${e}"),
+    }
+    match p.run("wj-no-such-program-xyz", []) {
+        Ok(_) => println("missing started"),
+        Err(_) => println("missing err"),
+    }
+}
+"#;
+    let work = Scratch::new("std-cap-process");
+    let file = work.join("cap_process.wj");
+    std::fs::write(&file, prog).unwrap();
+    let want = vec!["echo status=0 stdout=hi", "sh status=3 stdout=out stderr=err", "missing err"];
+    for engine in ["--interpret", "--compiled"] {
+        let (got, err) = run_file(engine, &file);
+        assert_eq!(got, want, "{engine}\nstderr: {err}");
+    }
+}

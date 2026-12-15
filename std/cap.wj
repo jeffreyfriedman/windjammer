@@ -132,7 +132,9 @@ impl Process {
         Process {}
     }
 
-    fn run(self, program: string, args: Vec<string>) -> Result<string, string> {
+    /// Same result as `process::run_with_args`: every child that started is `Ok(ProcessOutput)`, whatever its
+    /// exit status; `Err` means only that the program could not be started.
+    fn run(self, program: string, args: Vec<string>) -> Result<ProcessOutput, string> {
         Err("cap::Process requires the Windjammer runtime")
     }
 }
