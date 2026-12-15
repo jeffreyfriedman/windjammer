@@ -70,6 +70,16 @@ pub fn hex_decode_string(data: string) -> Result<string, string> {
 }
 
 //===============================================
+// UTF-8 DECODING
+//===============================================
+
+/// Decode UTF-8 bytes to a string; invalid UTF-8 is an error naming the first bad byte, nothing is replaced.
+/// The other direction is `s.bytes()`.
+pub fn utf8_decode(data: Vec<u8>) -> Result<string, string> {
+    // Compiler generates: windjammer_runtime::encoding::utf8_decode
+}
+
+//===============================================
 // URL ENCODING
 //===============================================
 
