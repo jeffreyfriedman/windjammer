@@ -13,6 +13,13 @@ if echo "$*" | grep -q -- "--list"; then
     for a in "$@"; do if [ "$seen" = 1 ]; then case "$a" in -*) ;; *) flt=$a ;; esac; fi; [ "$a" = "--list" ] && seen=1; done
     if echo "$*" | grep -q -- "--lib"; then grep -F -- "$flt" "$FAKE_TESTS" | sed "s/\$/: test/"; elif [ -n "$tgt" ] && [ "$tgt" != all ]; then grep "^$tgt::" "$FAKE_TESTS" | sed "s/\$/: test/"; else sed "s/\$/: test/" "$FAKE_TESTS"; fi; echo; echo "$(wc -l < "$FAKE_TESTS" | tr -d " ") tests, 0 benchmarks"; exit 0
 fi
+# libtest's --logfile PATH: `ok|failed NAME` per test, a second channel that survives fd 1 being swapped (FAKE_NO_LOGFILE=1: absent)
+lf=""; prev=""
+for a in "$@"; do [ "$prev" = "--logfile" ] && lf=$a; prev=$a; done
+[ -n "$lf" ] && [ -z "${FAKE_NO_LOGFILE:-}" ] && : > "$lf"
+# FAKE_DROP_STDOUT=N: the last N result lines never reach stdout (what silenced() does to lines written while fd 1 is /dev/null)
+buf=${TMPDIR:-/tmp}/fake-cargo-out.$$
+: > "$buf"
 n=0; fail=0
 while read -r t; do
     hit=0
@@ -20,8 +27,12 @@ while read -r t; do
         case "$f" in -*|test) ;; *) case "$t" in *"$f"*) hit=1 ;; esac ;; esac
     done
     [ $hit = 1 ] || continue
-    if [ -n "${FAKE_FAIL:-}" ] && [ "$t" = "$FAKE_FAIL" ]; then echo "test $t ... FAILED"; fail=$((fail+1)); else echo "test $t ... ok"; n=$((n+1)); fi
+    if [ -n "${FAKE_FAIL:-}" ] && [ "$t" = "$FAKE_FAIL" ]; then echo "test $t ... FAILED" >> "$buf"; v=failed; fail=$((fail+1)); else echo "test $t ... ok" >> "$buf"; v=ok; n=$((n+1)); fi
+    [ -n "$lf" ] && [ -z "${FAKE_NO_LOGFILE:-}" ] && echo "$v $t" >> "$lf"
 done < "$FAKE_TESTS"
+total=$(wc -l < "$buf" | tr -d ' ')
+head -n "$((total - ${FAKE_DROP_STDOUT:-0}))" "$buf"
+rm -f "$buf"
 if [ $fail != 0 ]; then
     # what libtest replays for a failed test: its captured output, which may itself hold result lines of nested programs
     printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n    %s\n\n" "$FAKE_FAIL" "$FAKE_FAIL"
