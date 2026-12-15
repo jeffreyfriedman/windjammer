@@ -729,6 +729,11 @@ path = "tests/lint_clone_need_test.rs"
 name = "portability_checkout_layout_gate"
 path = "tests/portability_checkout_layout_gate.rs"
 
+# rust-toolchain.toml pins one exact stable release: cargo test --test toolchain_pin_gate
+[[test]]
+name = "toolchain_pin_gate"
+path = "tests/toolchain_pin_gate.rs"
+
 # Recorded corpora hold no absolute paths: cargo test --test recorded_corpus_location_free_gate
 [[test]]
 name = "recorded_corpus_location_free_gate"
