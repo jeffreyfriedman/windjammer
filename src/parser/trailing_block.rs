@@ -113,7 +113,7 @@ impl Parser {
             if self.current_token() == &Token::Colon {
                 self.advance();
                 match self.parse_type() {
-                    Ok(ty) => p = format!("{p}: {}", crate::type_display::format_wj_type(&ty)),
+                    Ok(ty) => p = format!("{p}: {}", crate::parser::type_format::format_wj_type(&ty)),
                     Err(_) => break,
                 }
             }

@@ -1,4 +1,4 @@
-//! One Windjammer type formatter: `type_display::format_wj_type` is the only function that renders a
+//! One Windjammer type formatter: `parser::type_format::format_wj_type` is the only function that renders a
 //! parser `Type` as text.
 //!
 //! A second formatter is a second exhaustive `match` over `Type`. Each new `Type` variant then breaks every
@@ -7,7 +7,7 @@
 //! `windjammer::type_display::format_wj_type`, also exported as `windjammer::ide_analysis::format_wj_type`.
 //!
 //! Counted: functions named `format_type`, `format_wj_type` or `type_to_string` under `src/` and
-//! `crates/*/src/`, outside `src/type_display.rs`. The count is 0 and has no baseline file. `src/wjsl/` is
+//! `crates/*/src/`, outside `src/parser/type_format.rs`. The count is 0 and has no baseline file. `src/wjsl/` is
 //! excluded because it renders the shader language's own `Type` enum, not the parser's.
 
 #[path = "common/arch_scan.rs"]
@@ -51,7 +51,7 @@ fn stray_formatters(scan_root: &Path, dirs: &[PathBuf]) -> Vec<(String, String)>
     let mut out = Vec::new();
     for p in paths {
         let rel = p.strip_prefix(scan_root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-        if rel == "src/type_display.rs" || rel.starts_with("src/wjsl/") {
+        if rel == "src/parser/type_format.rs" || rel.starts_with("src/wjsl/") {
             continue;
         }
         let Ok(raw) = std::fs::read_to_string(&p) else { continue };
@@ -92,7 +92,7 @@ fn planted_copy_in_a_tree_goes_red() {
 }
 
 #[test]
-fn only_type_display_formats_types() {
+fn only_type_format_formats_types() {
     let r = root();
     let found = stray_formatters(&r, &workspace_src_dirs(&r));
     assert!(

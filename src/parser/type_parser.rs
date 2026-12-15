@@ -51,7 +51,7 @@ impl Parser {
                     self.advance();
                     self.advance();
                     let ty = self.parse_type()?;
-                    args.push(format!("{} = {}", assoc, crate::type_display::format_wj_type(&ty)));
+                    args.push(format!("{} = {}", assoc, crate::parser::type_format::format_wj_type(&ty)));
                     if self.current_token() == &Token::Comma {
                         self.advance();
                         continue;
@@ -59,7 +59,7 @@ impl Parser {
                     break;
                 }
                 let ty = self.parse_type()?;
-                args.push(crate::type_display::format_wj_type(&ty));
+                args.push(crate::parser::type_format::format_wj_type(&ty));
                 if self.current_token() == &Token::Comma {
                     self.advance();
                 } else {
@@ -215,7 +215,7 @@ impl Parser {
     pub fn parse_type(&mut self) -> Result<Type, String> {
         let ty = self.parse_type_core()?;
         if self.current_token() == &Token::QuestionQuestion {
-            return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", crate::type_display::format_wj_type(&ty), crate::type_display::format_wj_type(&ty), self.pos_desc()));
+            return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", crate::parser::type_format::format_wj_type(&ty), crate::parser::type_format::format_wj_type(&ty), self.pos_desc()));
         }
         self.parse_option_suffix(ty)
     }
@@ -224,7 +224,7 @@ impl Parser {
         if self.current_token() == &Token::Question {
             self.advance();
             if self.current_token() == &Token::Question {
-                return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", crate::type_display::format_wj_type(&ty), crate::type_display::format_wj_type(&ty), self.pos_desc()));
+                return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", crate::parser::type_format::format_wj_type(&ty), crate::parser::type_format::format_wj_type(&ty), self.pos_desc()));
             }
             return Ok(Type::Option(Box::new(ty)));
         }

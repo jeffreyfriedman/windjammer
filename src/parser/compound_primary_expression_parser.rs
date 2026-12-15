@@ -216,7 +216,7 @@ impl Parser {
                     if self.current_token() == &Token::Colon {
                         self.advance();
                         let ty = self.parse_type()?;
-                        format!("{}: {}", n, crate::type_display::format_wj_type(&ty))
+                        format!("{}: {}", n, crate::parser::type_format::format_wj_type(&ty))
                     } else {
                         n
                     }
