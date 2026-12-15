@@ -10,7 +10,7 @@ use crate::caps_core::grant::{Denial, Grant};
 use crate::caps_core::kind::EffectKind;
 #[cfg(feature = "net")]
 use crate::http::Response;
-use crate::{env, fs, process, random};
+use crate::{env, fs, process, process_core, random};
 #[cfg(feature = "net")]
 use crate::http;
 #[cfg(feature = "datetime")]
@@ -93,19 +93,19 @@ impl Net {
 
 #[cfg(feature = "net")]
 impl Net {
-    pub fn get(&self, url: &str) -> Result<Response, crate::http::HttpError> {
+    pub fn get(&self, url: &str) -> Result<Response, String> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::get(url))
     }
-    pub fn post(&self, url: &str, body: &str) -> Result<Response, crate::http::HttpError> {
+    pub fn post(&self, url: &str, body: &str) -> Result<Response, String> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::post(url, body))
     }
-    pub fn put(&self, url: &str, body: &str) -> Result<Response, crate::http::HttpError> {
+    pub fn put(&self, url: &str, body: &str) -> Result<Response, String> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::put(url, body))
     }
-    pub fn delete(&self, url: &str) -> Result<Response, crate::http::HttpError> {
+    pub fn delete(&self, url: &str) -> Result<Response, String> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::delete(url))
     }
-    pub fn head(&self, url: &str) -> Result<Response, crate::http::HttpError> {
+    pub fn head(&self, url: &str) -> Result<Response, String> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::head(url))
     }
 }
@@ -176,10 +176,11 @@ impl Process {
     pub fn only(&self, programs: Vec<String>) -> Process {
         Process(narrow(&self.0, EffectKind::Process, &programs))
     }
-    /// Same result as `process::run_with_args`: every child that started is `Ok(ProcessOutput)`, whatever its
-    /// exit status; `Err` means only that the program could not be started.
-    pub fn run(&self, program: &str, args: &[String]) -> Result<process::ProcessOutput, String> {
-        through(&self.0, EffectKind::Process, Some(program), || process::run_with_args(program, args))
+    pub fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
+        through(&self.0, EffectKind::Process, Some(program), || {
+            let out = process::run_with_args(program, args)?;
+            process_core::run_result(out.status, out.stdout, out.stderr)
+        })
     }
 }
 

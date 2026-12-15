@@ -132,24 +132,25 @@ fn main() {
     assert_eq!(got, vec!["mine: timeout"], "stderr: {err}");
 }
 
-/// `cap::process().run` has the one result `process::run_with_args` has: `Ok(ProcessOutput)` for every child
-/// that started (a non-zero exit included), `Err` only when it could not start. Both engines agree, and
-/// the declared type in std/cap.wj is the type both return (reading `.stdout` and `.status` compiles).
+/// `cap::process().run` is `Result<string, string>` (std/cap.wj): a child that exits 0 is `Ok(stdout)`, any other
+/// exit is `Err(stderr)`, and a program that cannot start is an `Err`. Both engines agree because the mapping is one
+/// shared function (windjammer-runtime `process_core`); compiled once returned the string and the interpreter the
+/// raw `ProcessOutput`.
 #[test]
 #[cfg(unix)]
-fn cap_process_run_returns_process_output_on_both_engines() {
+fn cap_process_run_is_stdout_or_stderr_on_both_engines() {
     let prog = r#"
 use std::cap
 
 fn main() {
     let p = cap::process().only(["echo", "sh", "wj-no-such-program-xyz"])
     match p.run("echo", ["hi"]) {
-        Ok(o) => println("echo status=${o.status} stdout=${o.stdout.trim()}"),
+        Ok(out) => println("echo ok ${out.len()} ${out.trim()}"),
         Err(e) => println("echo FAIL ${e}"),
     }
     match p.run("sh", ["-c", "printf out; printf err >&2; exit 3"]) {
-        Ok(o) => println("sh status=${o.status} stdout=${o.stdout} stderr=${o.stderr}"),
-        Err(e) => println("sh FAIL ${e}"),
+        Ok(out) => println("sh ok ${out}"),
+        Err(e) => println("sh err ${e}"),
     }
     match p.run("wj-no-such-program-xyz", []) {
         Ok(_) => println("missing started"),
@@ -160,7 +161,7 @@ fn main() {
     let work = Scratch::new("std-cap-process");
     let file = work.join("cap_process.wj");
     std::fs::write(&file, prog).unwrap();
-    let want = vec!["echo status=0 stdout=hi", "sh status=3 stdout=out stderr=err", "missing err"];
+    let want = vec!["echo ok 3 hi", "sh err err", "missing err"];
     for engine in ["--interpret", "--compiled"] {
         let (got, err) = run_file(engine, &file);
         assert_eq!(got, want, "{engine}\nstderr: {err}");
