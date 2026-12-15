@@ -7,7 +7,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Output};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
@@ -162,41 +164,123 @@ silent server: timed out
 client: ok
 ";
 
-/// The Rust peer of `CLIENT`: two connections, then it stops. Returns the listener's address.
-fn rust_server() -> (String, std::thread::JoinHandle<()>) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap().to_string();
-    let h = std::thread::spawn(move || {
-        let (s, _) = l.accept().unwrap();
-        let mut r = BufReader::new(s.try_clone().unwrap());
-        let mut w = s;
-        let mut line = String::new();
-        r.read_line(&mut line).unwrap();
-        assert_eq!(line, "HELLO wj\n");
-        w.write_all(b"WELCOME\n").unwrap();
-        for part in [&b"abc"[..], b"de", b"fgh"] {
-            w.write_all(part).unwrap();
-            w.flush().unwrap();
-            std::thread::sleep(Duration::from_millis(30));
+/// How long the Rust server keeps waiting for a connection once the client process has exited.
+const GRACE: Duration = Duration::from_secs(5);
+/// The most it ever waits for one connection, client running or not (a compiled client builds first).
+const ACCEPT_CAP: Duration = Duration::from_secs(600);
+
+/// The Rust peer of `CLIENT`, on its own thread. It never blocks for ever: each accept gives up `GRACE` after the
+/// client exits, so a client that fails part way is reported as that failure, not as a hung test.
+struct RustServer {
+    addr: String,
+    client_exited: Arc<AtomicBool>,
+    h: std::thread::JoinHandle<Result<(), String>>,
+}
+
+impl RustServer {
+    /// Two connections, then it stops.
+    fn start() -> RustServer {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let client_exited = Arc::new(AtomicBool::new(false));
+        let exited = client_exited.clone();
+        let h = std::thread::spawn(move || {
+            let s = accept_until(&l, &exited, "first")?;
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut w = s;
+            let mut line = String::new();
+            r.read_line(&mut line).map_err(|e| format!("reading the greeting: {e}"))?;
+            if line != "HELLO wj\n" {
+                return Err(format!("greeting was {line:?}"));
+            }
+            w.write_all(b"WELCOME\n").unwrap();
+            for part in [&b"abc"[..], b"de", b"fgh"] {
+                w.write_all(part).unwrap();
+                w.flush().unwrap();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let mut rest = Vec::new();
+            r.read_to_end(&mut rest).map_err(|e| format!("reading the payload: {e}"))?;
+            w.write_all(format!("bytes {}\n", rest.len()).as_bytes()).unwrap();
+            drop(w);
+            drop(r);
+            let quiet = accept_until(&l, &exited, "second (quiet)")?;
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(quiet);
+            Ok(())
+        });
+        RustServer { addr, client_exited, h }
+    }
+
+    /// Call once the client process has exited; then the server's result.
+    fn finish(self) -> Result<(), String> {
+        self.client_exited.store(true, Ordering::SeqCst);
+        self.h.join().unwrap_or_else(|_| Err("the server thread panicked".into()))
+    }
+}
+
+/// Accept one connection, polling, until `GRACE` after the client has exited (or `ACCEPT_CAP` in all).
+fn accept_until(l: &TcpListener, client_exited: &AtomicBool, which: &str) -> Result<TcpStream, String> {
+    l.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    let mut exited_at = None;
+    loop {
+        match l.accept() {
+            Ok((s, _)) => {
+                s.set_nonblocking(false).unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+                return Ok(s);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(format!("{which} accept: {e}")),
         }
-        let mut rest = Vec::new();
-        r.read_to_end(&mut rest).unwrap();
-        w.write_all(format!("bytes {}\n", rest.len()).as_bytes()).unwrap();
-        drop(w);
-        drop(r);
-        let (quiet, _) = l.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
-        drop(quiet);
-    });
-    (addr, h)
+        if client_exited.load(Ordering::SeqCst) {
+            let at = *exited_at.get_or_insert_with(Instant::now);
+            if at.elapsed() >= GRACE {
+                return Err(format!("no {which} connection: the client exited without making it"));
+            }
+        }
+        if start.elapsed() >= ACCEPT_CAP {
+            return Err(format!("no {which} connection in {ACCEPT_CAP:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The client's output is checked first, so a client that failed is reported as its own failure; then the server's.
+fn expect_session(o: &Output, server: RustServer) {
+    let client_ok = text(o).ends_with(CLIENT_EXPECTED);
+    let served = server.finish();
+    assert!(client_ok, "{}\nserver: {served:?}", show(o));
+    served.unwrap();
 }
 
 fn client_against_rust_server(flags: &[&str]) {
     let d = project(&[("client.wj", CLIENT)]);
-    let (addr, h) = rust_server();
-    let o = wj(d.path(), flags, "client.wj", &[&addr]);
-    h.join().unwrap();
-    assert!(text(&o).ends_with(CLIENT_EXPECTED), "{}", show(&o));
+    let server = RustServer::start();
+    let o = wj(d.path(), flags, "client.wj", &[&server.addr]);
+    expect_session(&o, server);
+}
+
+/// Must-fail for the above: a client that never makes its second connection (it goes to a closed port instead, as the
+/// client in t-7aaf1a stopped after a reset). The test must fail, naming the client's failure, within the grace period;
+/// before, the server waited in `accept` for ever and the test hung.
+#[test]
+fn a_client_that_stops_early_fails_the_test_instead_of_hanging_it() {
+    let refused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let failing = CLIENT.replace("TcpStream::connect(addr)?", &format!("TcpStream::connect(\"{refused}\")?"));
+    assert_ne!(failing, CLIENT, "the injection must change the client");
+    let d = project(&[("client.wj", &failing)]);
+    let server = RustServer::start();
+    let o = wj(d.path(), INTERP, "client.wj", &[&server.addr]);
+    assert!(text(&o).contains("client: FAILED"), "the injected client must fail: {}", show(&o));
+    let t = Instant::now();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| expect_session(&o, server)));
+    let elapsed = t.elapsed();
+    let msg = r.expect_err("a failed client must fail the test");
+    let msg = msg.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(msg.contains("client: FAILED") && msg.contains("no second (quiet) connection"), "{msg}");
+    assert!(elapsed < GRACE + Duration::from_secs(10), "took {elapsed:?}: the server must give up soon after the client exits");
 }
 
 #[test]
@@ -213,10 +297,10 @@ fn client_against_a_rust_server_compiled() {
 fn a_recorded_session_replays_without_the_server() {
     let d = project(&[("client.wj", CLIENT)]);
     let log = d.path().join("session.log");
-    let (addr, h) = rust_server();
+    let server = RustServer::start();
+    let addr = server.addr.clone();
     let rec = wj(d.path(), &["--interpret", "--no-lint", "--record", log.to_str().unwrap()], "client.wj", &[&addr]);
-    h.join().unwrap();
-    assert!(text(&rec).ends_with(CLIENT_EXPECTED), "{}", show(&rec));
+    expect_session(&rec, server);
     // the server is gone: every socket operation must come from the log
     let rep = wj(d.path(), &["--interpret", "--no-lint", "--replay", log.to_str().unwrap()], "client.wj", &[&addr]);
     assert_eq!(text(&rep), text(&rec), "{}", show(&rep));

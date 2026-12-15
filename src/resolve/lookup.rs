@@ -98,7 +98,7 @@ impl<'a> Collected<'a> {
         let target = match name {
             "self" => Some(module),
             "crate" => Some(self.crate_root_of(module)),
-            "super" => self.parent_of(module),
+            "super" => self.parent_of(module).or((self.script_root && module == self.root).then_some(module)),
             _ => return None,
         };
         Some(target.map(Found::Def).into_iter().collect())

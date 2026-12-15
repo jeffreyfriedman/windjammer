@@ -429,7 +429,7 @@ fn register_csv_url_mime(r: &mut Registry) {
                 return Ok(s(m));
             }
         }
-        Ok(s(&mime_guess::from_path(path).first_or_octet_stream().to_string()))
+        Ok(s(mime_guess::from_path(path).first_or_octet_stream().as_ref()))
     });
     r.func("mime::is_text", |_, a| {
         let m = arg_str(&a, 0, "is_text")?;
@@ -632,7 +632,7 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 
 /// Case-insensitive hex to bytes; `None` for odd length or a non-hex digit.
 fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
