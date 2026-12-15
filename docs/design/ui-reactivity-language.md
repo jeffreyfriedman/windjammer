@@ -202,8 +202,8 @@ a clone inserted by the solver, never by the lowering.
 pub enum Child<T> {
     One(T),
     Many(Children<T>),
-    When(Boxed<fn() -> int>, List<Boxed<fn() -> Children<T>>>),    // the selector returns the branch index
-    Keyed(Boxed<fn() -> List<Key>>, Boxed<fn(Key) -> Children<T>>),
+    When(fn() -> int, List<fn() -> Children<T>>),    // the selector returns the branch index
+    Keyed(fn() -> List<Key>, fn(Key) -> Children<T>),
 }
 pub struct Children<T> { items: List<Child<T>> }
 impl<T> Children<T> { pub fn flatten(self) -> List<T> }  // eager evaluation for non-reactive users
@@ -218,9 +218,10 @@ impl<T> Children<T> { pub fn flatten(self) -> List<T> }  // eager evaluation for
 | `match s { P1 => A, P2 => { B; C } }` | `Child::When` whose selector matches `s`; each arm closure re-matches `s` to bind its pattern |
 | `for x in xs key k { .. }` | `Child::Keyed` built from `\|\| xs` and a key function `\|x\| k`, with a per-key builder |
 
-`Boxed<fn ..>` marks a callable that may capture its environment. A bare Rust `fn` pointer cannot capture, and these
-thunks always do (`c`, `xs`, `s`), so the Rust backend emits `Box<dyn Fn() -> ..>` (`Box<dyn Fn(Key) -> ..>` for the
-builder), and R2-1 owns that emission. The interpreter needs no box.
+The `fn` types above hold capturing closures: the thunks always capture (`c`, `xs`, `s`). A Rust `fn` pointer cannot capture,
+so the Rust backend must not lower these fields to `fn() -> ..`. It emits boxed callables, `Box<dyn Fn() -> int>`,
+`Box<dyn Fn() -> Children<T>>` and `Box<dyn Fn(Key) -> Children<T>>`, and step R2-1 owns that emission. The interpreter
+needs no box.
 
 Thunks, rather than evaluated values, are what let the reactive runtime re-run a condition or an iterable inside a
 tracked scope (section 4). A non-reactive user calls `flatten()` and sees the plain list. The selector and builder
