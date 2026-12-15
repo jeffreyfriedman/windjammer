@@ -569,11 +569,13 @@ the backend replaces, and neither a missing body nor a stand-in field tells them
 has stand-in bodies such as `fn float(self) -> float { 0.0 }` (`std/random.wj:84-101`), and so do `TcpStream {}`
 (`std/net/mod.wj:246`), `ProcessHandle { id: i32 }` (`std/process/mod.wj:19`), `Connection {}` (`std/db.wj:5`) and the
 free functions of `std/sync.wj`, whose bodies are `Err("... maps to windjammer_runtime::sync::...")`
-(`std/sync.wj:26-38`). So stage 1 makes it a declaration: a new decorator, `@runtime(binding = "<id>")`, registered in
-`src/decorator_registry.rs` (the one table of decorators the compiler gives a meaning), on the std declaration of every
-type and free function the runtime implements. `<id>` is the runtime binding both engines resolve: the `Native` type
-name the interpreter registers the value under (`native!(RngObj, "Rng")`, `src/interpreter/builtins/std_sys.rs:174-175`)
-and the Rust path the backend prints. The decorator is the single source of truth; the name lists that decide related
+(`std/sync.wj:26-38`). So stage 1 makes it a declaration: a new decorator,
+`@runtime(native = "<name>", rust = "<path>")`, registered in `src/decorator_registry.rs` (the one table of decorators
+the compiler gives a meaning), on the std declaration of every type and free function the runtime implements. The two
+bindings are two strings, so the decorator carries both: `native` is the name the interpreter registers the value
+under (`native!(RngObj, "Rng")`, `src/interpreter/builtins/std_sys.rs:174-175`; `AtomicI64` through `atomic_ctor!`,
+`src/interpreter/builtins/sync.rs:160`), and `rust` is the path the backend prints
+(`std::sync::atomic::AtomicI64`, or a `windjammer_runtime::...` path). The decorator is the single source of truth; the name lists that decide related
 facts today (`src/type_classification.rs:432-478`, which names `TcpStream` and every atomic) become readers of it. The
 fact means:
 
@@ -588,40 +590,119 @@ fact means:
   tracker item of its own);
 - a type whose documented meaning is shared carries the fact before its runtime backend lands. `ConcurrentMap<K, V>`
   (`std/map.wj:162-165`, "thread-safe map ... stub until dashmap/papaya backend") is a Windjammer stub over a `HashMap`
-  today and carries `@runtime(binding = "...", stub = "HashMap stand-in")` now, so the backend change cannot move it
+  today and carries `@runtime(native = "...", rust = "...", stub = "HashMap stand-in")` now, so the backend change cannot move it
   out of the set or into it;
 - the arena types are runtime types (`crates/windjammer-runtime/src/arena.rs:24`, `:62`) and carry the fact on their
   std declaration (stage 1 adds the `std::arena` declarations ADR-0025 describes; std has none today). That is the rule
   that excludes a `Handle`, though its representation is an index: its referent changes through the arena, on no
   access path of the handle;
 - a runtime type with value semantics and no interior mutability (`Duration`) may say so with
-  `@runtime(binding = "...", owned)`, which admits it to the set. That flag is part of the trusted base (section 4.4),
+  `@runtime(native = "...", rust = "...", owned)`, which admits it to the set. That flag is part of the trusted base (section 4.4),
   tested against the implementation like the std contracts.
 
-Stage 1 keeps the fact honest with a set-equality gate, not a list: the declarations that carry `@runtime` and the
-runtime bindings the engines resolve (the type names the interpreter registers natives under, and the `pub` items of
-`crates/windjammer-runtime/src` that `tests/std_functions_surface_test.rs` already scans for functions) must name the
-same set, apart from a declared `stub`. A runtime type declared without the fact, or a fact with no binding and no
-`stub`, fails the build. A type added to the runtime later is out the day its binding is added, because the gate
-refuses its declaration until it carries the fact.
+Stage 1 keeps the fact honest with a set-equality gate, not a list, with one side per engine, apart from a declared
+`stub`:
+
+- **Interpreter side:** the `native` names of the `@runtime` declarations equal the native type names of the built
+  registry. The gate reads the `Registry` value the interpreter constructs, not its source text, so a registration made
+  through a macro (`atomic_ctor!`, `src/interpreter/builtins/sync.rs:160`) counts the same as `native!` or `r.native`.
+- **Rust side:** every `rust` path resolves (a generated probe crate names each one, and rustc must accept it), and every
+  `pub` type and `pub fn` of `crates/windjammer-runtime/src` is named by a fact, by a std function row, or is marked
+  internal next to the item (`#[doc(hidden)]`), so an exclusion lives with the helper and not in a list.
+  `tests/std_functions_surface_test.rs` scans only the top-level `pub fn`s of each module today (its header,
+  `:1-4`); stage 1 adds the scan of `pub struct`, `pub enum` and `pub type` items.
+
+A runtime type declared without the fact, or a fact whose binding does not resolve and is not a `stub`, fails the
+build. A type added to the runtime later is out the day its binding is added, because the gate refuses its
+declaration until it carries the fact.
 
 **Generic code: an inferred bound that callers meet.** A type parameter is structurally owned only under the bound
-`T: StructurallyOwned`. The analyzer infers it the way Rust infers an auto trait: a generic type gets it when its
-invariant, a spec or an `old` reads a value of type `T` (`Wrapper<T>`, whose invariant reads its `T` field), and a
-generic function gets it when its body constructs, names or passes on an instantiation that needs it
-(`fn wrap<U>(u: U) -> Wrapper<U>` gets `U: StructurallyOwned`). Bounds propagate through calls to a fixpoint, and each
-call site checks them against its argument types. So `wrap(AtomicI64::new(0))` is a compile error at that call that
-names the chain (`U` of `wrap`, then `T` of `Wrapper`, then the read in `Wrapper`'s invariant), though
-`Wrapper<AtomicI64>` is never written, and `wrap(5)` compiles. The bound is shown in `wj outline` and in the contract
-schema, not written, and an inferred bound added to a `pub` function is a breaking change that the contract diff
-reports (section 6.8). The Rust backend prints nothing for it.
+`T: StructurallyOwned`. It is inferred the way Rust infers an auto trait: a generic type gets it when its invariant, a
+spec or an `old` reads a value of type `T` (`Wrapper<T>`, whose invariant reads its `T` field), and a generic function
+gets it when its body constructs, names or passes on an instantiation that needs it (`fn wrap<U>(u: U) -> Wrapper<U>`
+gets `U: StructurallyOwned`). Bounds propagate through calls to a fixpoint, and each instantiation site (below) checks
+them against the type arguments the instantiation typer computes for it. So `wrap(AtomicI64::new(0))` is a compile
+error at that call that names the chain (`U` of `wrap`, then `T` of `Wrapper`, then the read in `Wrapper`'s
+invariant), though `Wrapper<AtomicI64>` is never written, and `wrap(5)` compiles. The bound is shown in `wj outline`
+and in the contract schema, and is written only on a bodiless trait method (below). An inferred bound added to a `pub`
+function is a breaking change that the contract diff reports (section 6.8). The Rust backend prints nothing for it.
+
+**Where the type arguments come from: the instantiation typer, stage 1T.** The bound is only as strong as the types it
+is checked against, and the front end cannot compute them at this head:
+
+- The analyzer recognizes a type parameter by the shape of its name, one uppercase letter or a letter and a digit
+  (`is_generic_type_param`, `src/analyzer/generic_analysis.rs:14-31`). It never computes the type arguments of a
+  generic call; rustc does, after code generation.
+- The declaration side exists. The bound inference of `src/inference.rs` infers `Clone`, `Display` and operator bounds
+  from bodies and prints them for rustc to check at the call sites (`:1-16`). It reads type parameters from the
+  declaration's generic list (`:223`), and it skips any function with a `where` clause (`:218-220`), which this bound
+  may not do.
+- The only substitution of type arguments in the front end is the numeric solver's
+  (`src/ir/constraint_gen/structure.rs:749`), which tracks integer widths, not user types.
+
+So the bound needs a new pass, and this design makes it a prerequisite phase of stage 1 with its own gate (section 9)
+rather than assume it. Stage 1T adds the instantiation typer to the type owner, `src/typing`, which holds only the core
+surface today (`src/typing/mod.rs:1-2`). Its contract:
+
+- **Inputs.** Declared types only: parameter, field and return types, `let` annotations, struct literals, turbofish
+  arguments and the std signatures of `std/rust_core.wji`. A binding's type is its annotation or the type of its
+  initializer, computed forward. Type parameters come from the declaration's generic list, never from the shape of a
+  name.
+- **Sites.** Every place a generic item is instantiated is a site, not only a direct call:
+  - a call, a path call (`Wrapper::new(x)`) and a struct literal of a generic type;
+  - a method call that resolves to a generic impl: for `impl<T> Box2<T> { fn wrap_it(self) -> Wrapper<T> }`, the
+    impl's parameters are read from the receiver's type, so `wrap_it()` on a `Box2<AtomicI64>` is refused at the call;
+  - a generic function named as a value (`let f = wrap;`, `xs.map(wrap)`, a field initialized with `wrap`), which is
+    instantiated where it is named. Its type arguments there are variables that the uses of the value in the same
+    body fix, the one place the typer reasons backward: `let f = wrap; f(AtomicI64::new(0))` is refused at
+    `let f = wrap`, with the call as the note, and `let f = wrap; f(5)` compiles. A variable that no use fixes is
+    unknown;
+  - a coercion to `dyn Trait` and the selection of an impl (trait impls, below).
+
+  A generic item named in another generic body with one of that body's parameters passes the bound on to that
+  parameter, as a call does.
+- **Fail closed.** At each site the typer answers met, not met or unknown, and only met admits the program. Unknown is
+  refused with a diagnostic that names the site, the type parameter and the expression whose type it could not
+  determine, and asks for an annotation. The typer does not reproduce rustc's backward inference, so in
+  `let x = Default::default(); takes_atomic(&x); let w = wrap(x);`, where only the call of
+  `fn takes_atomic(a: &AtomicI64)` fixes the type of `x`, the argument of `wrap` is unknown and the program is refused,
+  not admitted. The cost is an annotation, only at sites that instantiate a bound-carrying parameter.
+- **Trait impls: an inferred bound may not hide behind a trait (Rust's E0276 rule).** A call through
+  `dyn Store<AtomicI64>`, or through `X::put` under `X: Store<AtomicI64>`, names the trait method and not the impl, so
+  a bound inferred only on the impl would never be checked. One rule per kind of parameter closes this:
+  - a bound inferred on a type parameter of the impl method itself, or on a trait parameter that the method's
+    signature names, must be declared by the trait method. An impl whose inferred bound the trait method does not
+    declare is refused at the impl, with a note that points at the trait declaration. A trait method with a default
+    body gets the bound inferred from that body. A bodiless trait method is the one declaration with no body to infer
+    from, and the one place the bound is written (`fn put<U: StructurallyOwned>(self, u: U)`), so every use of the
+    trait sees it: `dyn Store<AtomicI64>` is then an ill-formed type, refused wherever it is written or inferred;
+  - a bound inferred on a type parameter of the impl alone (`impl<T> Store for Box2<T>`, a trait with no `T`) is
+    lifted onto the impl as a `where` clause, Rust's rule for an impl's own parameters, and checked at every site that
+    selects the impl: a coercion of a `Box2<A>` to `dyn Store` (an unsizing, which the typer treats as a site), a
+    bound `X: Store` met by `X = Box2<A>`, and a method call that resolves to the impl. A coercion whose source type
+    is unknown is refused.
+- **Output.** The type arguments of every site, keyed by AST node identity like the compiler's other published facts,
+  read by the bound check and by `wj outline`.
+
+**Both engines run the check before anything executes.** The compiled engine runs the typer and the bound check in
+`wj check` and `wj build`, before code generation. The interpreter does not run the analyzer up front today: it runs it
+lazily, once per module, and only for programs that reassign certain parameters or evaluate an unsuffixed integer
+literal (`src/interpreter/compiled_facts.rs:11`, `:17-18`), and it swallows every failure (`:262-272`, `catch_unwind`
+and `.ok()?`). Rule 9 does not use that path. For every program with a module that declares a contract or uses a type
+that has one, the interpreter runs eagerly at load, before the first statement: the typer and the bound check, the
+rest of rule 9 and the invariant-read rule (section 4.2), and the published duplication table (section 4.2). A refusal
+is a compile error with the same text as `wj check`, and the run does not start. A panic or an internal failure in any
+of them is an internal error that stops the run, never a fallback. A hot swap runs the same checks on the new module
+set before it swaps, and a refusal keeps the old code. The load-time cost is a line of the stage 1 build-cost gate
+(section 9).
 
 - **Why a bound, not a check of every monomorphized instantiation.** Both engines must refuse the same programs with
   the same diagnostic, and the interpreter does not monomorphize: it runs `wrap` once with whatever value arrives. A
   check of instantiations would exist only in the compiled engine, which reaches them through rustc's
   monomorphization, or would become a run-time check in the interpreter that fires at the first call instead of at
-  compile time. The bound is decided by the analyzer over declarations and call sites, which both engines run before
-  anything executes, so both refuse `wrap(AtomicI64::new(0))` from the same pass with the same text.
+  compile time. The bound is decided by the instantiation typer and the bound check over declarations and
+  instantiation sites, which both engines run before anything executes (above), so both refuse
+  `wrap(AtomicI64::new(0))` from the same pass with the same text.
 - It is also modular: a library's generic function is checked once, its callers read the bound from its signature, and
   no downstream instantiation can reopen it, which an instantiation check could not promise for a generic body
   instantiated in another package.
@@ -721,27 +802,64 @@ type's `clone`, so the `clone` row below is the one chokepoint for duplication. 
   the compiled engine. An inferred duplicate runs it exactly at the sites the compiler publishes, which are the sites
   where the Rust backend prints a clone (below).
 - **In the interpreter, duplicates inside std operations go through one routine.** A std operation can duplicate an
-  element that no source `clone` and no table site names: `[self; 2]` (a `vec!` repeat,
-  `src/parser/primary_expression_parser.rs:356-368`), `v.resize(n, self)`, `v.fill(self)`, `v.repeat(n)`,
-  `iter::repeat(self)`, `xs.extend_from_slice(&[self])`, `to_vec`, `cloned` and `copied` on an iterator or an `Option`,
-  and a container's own `clone`. In compiled code Rust calls the element's checked `Clone` impl inside each. In the
-  interpreter each is a builtin that copies the `Value` and runs nothing: the repeat at
-  `src/interpreter/intrinsics.rs:58-66`, `to_vec` at `src/interpreter/builtins/seq.rs:228`, `repeat` at `:335-343`,
-  `resize` and `fill` at `:404-416`, `extend_from_slice` at `:423-428`, `iter::repeat` at
-  `src/interpreter/builtins/iter.rs:45` and `src/interpreter/iter.rs:324`, the iterator adapters at
-  `src/interpreter/builtins/iter.rs:61`, and `cloned`, `copied`, `clone` and `to_owned` at
-  `src/interpreter/builtins/option.rs:287`, `:412` and `:454-455`. Stage 1 adds one routine,
-  `Interpreter::duplicate(value, site)`, which runs the type's checked `clone` on a value whose type is, or holds by
-  ownership, an invariant type, and shares the value otherwise. Every builtin that duplicates an element calls it once
-  per copy, and a failure is reported at the statement that called the builtin, which is where the compiled engine's
-  panic points. Which builtins duplicate is declared, not found by reading their code: a std method duplicates exactly
-  when its Rust counterpart requires `Clone` of the element, and its row in `std/rust_core.wji` says so with a `@dup`
-  fact, read by the lowering table (`src/stdlib_surface/lowering.rs`), beside the rows the Go emitter already prints
-  through `wjClone` (`std/rust_core.wji:32`, `:332`, `:336`). The builtin registry accepts a `@dup` row's builtin only
-  as a `duplicating` entry, which is handed the routine and has no other way to copy an element, and a registry test
-  requires the two sets to be equal. The `vec!` repeat intrinsic and `iter::repeat` are the entries outside
-  `std/rust_core.wji`, and the same test names them. A row that should carry `@dup` and does not is caught by the
-  duplication audit below, because the compiled run records a check that the interpreted run does not.
+  element that no source `clone` and no table site names. In compiled code Rust calls the element's checked `Clone`
+  impl inside each. In the interpreter each is a builtin that copies the `Value` and runs nothing. At this head,
+  grepping `src/interpreter` for builtins whose Rust counterpart clones an element finds:
+  - on a list: `[self; 2]` (a `vec!` repeat, `src/parser/primary_expression_parser.rs:356-368`, copied at
+    `src/interpreter/intrinsics.rs:58-66`), `to_vec` (`src/interpreter/builtins/seq.rs:228`), `concat` (`:266-280`,
+    `[Vec<T>]::concat` needs `T: Clone`), `repeat` (`:335-343`), `resize` and `fill` (`:404-416`) and
+    `extend_from_slice` (`:423-428`);
+  - on an iterator: `iter::repeat` (`src/interpreter/builtins/iter.rs:45`, `src/interpreter/iter.rs:324`), the
+    `cloned` and `copied` adapters (`src/interpreter/builtins/iter.rs:61`), `clone`, which clones the buffered items
+    and clones a collection or range by value (`:64-68`), and `cycle`, whose buffer replays the items (`:121-123`,
+    `src/interpreter/iter.rs:301-320`);
+  - on an `Option` or a `Result`: `cloned` and `copied` (`src/interpreter/builtins/option.rs:287`, `:412`);
+  - on any value: `clone`, `to_owned` (`:454-455`) and a second `to_vec` registration (`:464-466`);
+  - on a native container: the `OrderedMap` and `OrderedSet` `clone`, which clones the entries
+    (`src/interpreter/builtins/std_ordered.rs:128-131`), and the `clone` of a `Cell` or `RefCell`, which clones the
+    contents (`src/interpreter/builtins/shared.rs:270-274`);
+  - `Rc::make_mut` and `Arc::make_mut` on a shared handle, which clone the contents (`src/interpreter/builtins/shared.rs:87-102`);
+  - the enumerable family (`std/enumerable.wji`) on a collection: the Rust runtime implements it for a collection
+    through `WjCollExt<T: Clone>`, which clones every element (`crates/windjammer-runtime/src/enumerable.rs:152`,
+    `:251-258`), so `xs.sorted()`, `xs.group_by(f)` and the rest duplicate each element. On any receiver, `unique`
+    clones each element into its seen set and `intersperse` clones its separator (`:51-56`, `:98-101`). The
+    interpreter's versions share the values (`src/interpreter/builtins/enumerable.rs:108-192`).
+
+  Stage 1 adds one routine, `Interpreter::duplicate(value, site)`, which runs the type's checked `clone` on a value
+  whose type is, or holds by ownership, an invariant type, and shares the value otherwise. Every builtin that
+  duplicates an element calls it once per copy, and a failure is reported at the statement that called the builtin,
+  which is where the compiled engine's panic points. The list above is what a reading of the code finds today; it is
+  not what closes the set. The set is closed by declaration, and the declaration is held by two gates, one per
+  direction:
+  - **Every element-bearing builtin has a row.** A registry test walks the built `Registry` (not the source text) and
+    takes every registration whose receiver kind can hold a user value, which an exhaustive match over `Kind`
+    (`src/interpreter/builtins/mod.rs:52-77`) in the test decides, so a new kind is classified before the test
+    compiles: today `Vec` (with `VecDeque`), `Tuple`, `Map`, `Set`, `Entry`, `Iter`, `Option`, `Result`, `Rc`,
+    `Cell`, `Struct`, `Enum`, `Any` and every native type, plus each path function of those types
+    (`r.func("Rc::make_mut", ..)`). Each must have a std declaration, a row in `std/rust_core.wji`, a row of the
+    enumerable family in `std/enumerable.wji` or a declaration of a runtime type in another `std/` module (the arena's
+    `alloc` and `get`), or be one of two named intrinsics, the `vec!` repeat and `iter::repeat`. There is no other
+    exception and no allowlist. Stage 1 adds the missing rows. A spelling that ADR-0039 keeps off the portable surface
+    gets a Rust-only `@internal` row, the form `capacity` and `extend_from_slice` already have
+    (`std/rust_core.wji:39-40`, `:53-54`): today that means `resize`, `fill`, list `repeat`, `to_vec` and `concat`
+    (`:16-17` records their removal), iterator `cycle` and `clone`, `clone`, `to_owned` and `to_vec` on any value,
+    the ordered-container `clone`, the `Cell` and `RefCell` `clone`, and `Rc::make_mut` with `Arc::make_mut`. A
+    registration that no row can describe, such as an interpreter-only alias, is deleted (one way).
+  - **Each row's `@dup` agrees with rustc.** A row carries `@dup` exactly when its Rust counterpart needs `Clone` of an
+    element, and that is checked, not read off the builtin. The core surface gate already compiles one Rust call per
+    row with the element instantiated as `i64` (`tests/core_surface_rustc_test.rs:12-14`). Stage 1 compiles each row a
+    second time with the element instantiated as a probe type that implements every trait a row can require except
+    `Clone` and `Copy`: a row whose probe call fails on an unmet `Clone` bound must carry `@dup`, and a row whose probe
+    call compiles must not. The enumerable rows are probed through the runtime method the surface table names
+    (`src/stdlib_surface/enumerable.rs:1-6`), once with a collection receiver and once with an iterator receiver,
+    which gives the family `@dup(receiver = "collection")` and `unique` and `intersperse` a plain `@dup`.
+
+  The `@dup` fact is read by the lowering table (`src/stdlib_surface/lowering.rs`), beside the rows the Go emitter
+  already prints through `wjClone` (`std/rust_core.wji:32`, `:332`, `:336`). The builtin registry accepts a `@dup`
+  row's builtin only as a `duplicating` entry, which is handed the routine and has no other way to copy an element,
+  and the registry test requires the `@dup` rows plus the two intrinsics to equal the `duplicating` registrations. So
+  an element-copying builtin added without a row turns the registry test red, a row without its `@dup` turns the
+  rustc probe red, and the duplication audit below observes what both engines do.
 - The one duplicate that is not a `clone` is the `old(e)` snapshot, a spec value that the program never reads (Terms).
 
 **Both engines, one source: the published duplication table.** Where an inferred duplicate happens is decided once,
@@ -752,8 +870,10 @@ by the compiler's ownership inference, and both engines read that one decision:
   sites ("Data only, keyed by AST node identity", `src/ir/clone_facts.rs:10`). Every producer of an inferred clone
   writes its sites into it (the classification below), and the Rust backend prints a clone of a value of an invariant
   type only from it.
-- **The interpreter reads it** the way it already reads the compiler's other decisions (`src/interpreter/compiled_facts.rs:1-19`):
-  the IR pipeline runs in-process, with no cargo, once per module that declares or uses an invariant type. The
+- **The interpreter reads it** from the same analyzer run, in-process with no cargo, eagerly at load for every program
+  with a module that declares or uses an invariant type, before the first statement (Generic code, above). It does not
+  use the lazy, per-module path of `src/interpreter/compiled_facts.rs`, which computes facts only for some programs
+  (`:11`) and swallows a failure (`:262-272`): a failure to publish the table stops the run as an internal error. The
   inferred receiver mode of each method of such a type, which decides whether `log.push(self)` is a clone or a move,
   is read from the emitted signature, as that file already does for parameter passing
   (`src/interpreter/compiled_facts.rs:3-9`). "Reported at the inferred clone" is then the same statement in both
@@ -778,8 +898,11 @@ by the compiler's ownership inference, and both engines read that one decision:
     checks and the other does not, such as a builtin missing its `@dup` row.
 
   It covers every spelling and every file, including ones added later, because it observes the duplicates and does
-  not enumerate print sites. Its corpus carries one program per duplicating spelling the backend prints today, so each
-  is exercised. Stage 3b's mutants show it red (section 9).
+  not enumerate print sites. Its corpus is derived, not chosen: one generated program per `@dup` row and per named
+  intrinsic of the closed set above, each duplicating a value of an invariant type through that row, plus the stage 1
+  fixtures and the programs named above. A row added later gets its program from the same generator. The event key
+  scope opens after the receiver and arguments are evaluated and wraps only the duplicating call, so a duplicate made
+  while evaluating an argument keeps its own key. Stage 3b's mutants show it red (section 9).
 - **Why this, under "one way".** The decision has one producer (the ownership inference) and one carrier (the table),
   and both engines consume the carrier, which is the pattern the interpreter already uses for parameter passing and
   integer widths. It is also the data an expression-level IR node will carry: when the expression IR of
@@ -1514,14 +1637,18 @@ Prerequisites, stated once:
   4.2). It is a prerequisite of one thing in stage 3b: the coverage fixture of section 4.2 stays red, and T2 assumes
   no type invariant, until it lowers every expression that produces a value of an invariant type.
 - **Stage 0, the pending fix PR**, lands before stage 1.
+- **Stage 1T, the instantiation typer (section 3a, Generic code), is a prerequisite of the `StructurallyOwned` bound**,
+  with its own gate in the table below. It is a front-end pass in `src/typing` and needs no expression IR. Stage 1 may
+  land its other parts first, but the bound, its fixtures and its mutants merge only on top of 1T.
 
 | Stage | Scope | Gate that can fail |
 |---|---|---|
 | 0. Fix today's contracts (pending fix PR) | the three known defects of section 0, in today's codegen | must-fail: an early `return` and a `?` that violate `@ensures` panic; must-pass: a range quantifier in `@requires` and a `Vec` parameter in `@ensures` compile and check |
-| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8); the structurally owned type rule (section 3a), with the `@runtime` decorator on every runtime-supplied std declaration and the inferred `StructurallyOwned` bound; the published duplication table, the one helper that prints clones, the interpreter's `duplicate` routine with the `@dup` rows and `duplicating` registrations, and the `mem::take` refusal for invariant types (section 4.2); SPEC-TRT-005 and SPEC-ATTR-002 amended with their examples (ADR-0050 Consequences) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; for `Bag { inner: Inner }` where `Inner` has its own invariant, a write inside a method of `Bag` that breaks `Inner`'s invariant through `self.inner`, once per form (`self.inner.x = 5`, `self.inner.items.push(x)`, `inc(edit self.inner.n)`), reported at that statement and not at the exit of the method; `self.clone()` taken while `self` is mid-update; `fn dup(b: Bag) -> Bag { b.clone() }`, not a method of `Bag`, called as `self.snapshots.push(dup(self))` while `self` is mid-update, reported at the clone inside `dup`; `@derive(Copy)` on a type with `@invariant` (compile error, with the `wj fix` that drops `Copy`); for `@invariant(self.lo <= self.hi) struct Span { lo: int, hi: int }`, which is not `Copy` though its fields are, `self.lo = 10; log.push(self); self.lo = 0` in a method of `Span`, reported at the push as an inferred clone whatever the receiver mode, and `self.lo = 10; log.push(self)` as the method's last use of `self`, reported at the push as an inferred clone with a borrowed receiver and as a move with an owned one, the mode read from the emitted signature in both engines; one program per producer of an inferred duplicate in the section 4.2 table (a borrowed-to-owned clone, a reuse clone, a `.clone()` fallback) that duplicates a mid-update value, reported at the same statement in both engines; for `@invariant(self.cap > 0) struct Buf { cap: int, items: Vec<int> }`, whose derived `Default` has `cap` 0, `let b = self.buf; self.buf = Buf::default()` in a method of a type holding a `Buf`, reported at the reset in both engines; a generic `fn f<T: Copy>` called with `Span` (a Windjammer compile error that names the invariant, not a rustc error); a closure in a method of `Span` that writes `self.lo` past `self.hi`, reported at that write; an `@invariant` that reads through a `RefCell` (compile error); `@invariant(self.n.load(Ordering::SeqCst) <= 10) struct C { n: AtomicI64 }` (a compile error that names the read of an atomic, so the `fetch_add` case of section 4.2 cannot be written); an `@invariant` that reads a `Mutex<int>` field (compile error); `Wrapper<AtomicI64>`, where the invariant of `Wrapper<T>` reads its `T` field (a compile error at the instantiation); `fn wrap<U>(u: U) -> Wrapper<U> { Wrapper { t: u } }` called as `wrap(AtomicI64::new(0))`, where `Wrapper<AtomicI64>` is never written (a compile error at that call naming the inferred `StructurallyOwned` chain, the same text in both engines); `@invariant(self.r.float() < 0.9) struct S { r: Rng }`, where `Rng` has stand-in bodies (`std/random.wj:84-101`; a compile error naming the read of a `@runtime` type and the call of an opaque function); a struct with a `TcpStream` field read by its invariant, and a class holding a `ConcurrentMap<int, int>` read by its invariant (each a compile error naming the `@runtime` type); a spec that calls `shared_get` of `std::sync` (compile error: an opaque runtime function); `[self; 2]` in a method of `Span` while `self` is mid-update, reported at that statement in both engines, and one program per `duplicating` builtin (`resize`, `fill`, `repeat`, `iter::repeat`, `extend_from_slice`, `to_vec`, `cloned`, `copied`, a container `clone`) that duplicates a mid-update `self`, each reported at its statement in both engines; `fn fill(v: Vec<int>)` doing `v.push(1)` with `@ensures(v.len() == 0)`, which passes in both engines today; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); `old` on a struct with an `AtomicI64` field (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture); `@ensures(self.count >= old(self).count)` on a private method called on a mid-update `self` takes its snapshot with no report; a getter called from outside the type runs no exit check (a counting fixture); the program the `wj fix` for `@derive(Copy)` produces compiles and prints the same output in both engines, with the duplicates it needs inferred as clones; a method of a type holding a `Buf` field that moves it out and writes it back (`let b = self.buf; ...; self.buf = b`, the pattern the backend rewrites into `mem::take` today) runs with no report in both engines, though `Buf`'s `Default` breaks its invariant, and the generated Rust has no `mem::take` of it; `[s; 3]` for a `Span` value `s` compiles and runs the same in both engines (the parser reads it as a `vec!` repeat, which needs only `Clone`); for `enum List { Cons(int, Box<List>), Nil }`, an `@invariant` of a struct holding a `List` that reads it through a spec function, and `old` of a `List` parameter, both accepted (the coinductive rule of section 3a); `wrap(5)` compiles in both engines. **Duplication audit** (section 4.2): over the stage 1 fixtures, `examples/` and the conformance programs that use invariant types, no clone event in the compiled run without an enclosing table key, and the same (key, statement, type) event sequence in both engines; its corpus has one program per duplicating spelling the backend prints. **Runtime-fact gate** (section 3a): the `@runtime` declarations and the runtime bindings of both engines name the same set, apart from a declared `stub`. **Duplicating-builtin gate** (section 4.2): the `@dup` rows of `std/rust_core.wji` plus the `vec!` repeat intrinsic and `iter::repeat` equal the interpreter's `duplicating` registrations. **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet |
+| 1T. Instantiation typer | the pass of section 3a in `src/typing`: forward typing from declared types, every instantiation site (calls, path calls, struct literals, generic impl methods, functions named as values, coercions to `dyn`, impl selection), the three-valued result with unknown refused, the published site facts; the interpreter's eager load-time check | **agreement:** under a test-only flag the backend prints the typer's type arguments as a turbofish on every generic call and path call it typed, over `examples/` and `benchmarks/rust_parity/wj/`, and rustc must compile the result and the program print the same output, so a type argument the typer gets wrong is a rustc error; **fail closed:** must-fail fixtures `let x = Default::default(); takes_atomic(&x); let w = wrap(x);` (refused as unknown, naming `x`), `let f = wrap; f(AtomicI64::new(0))` (refused at `let f = wrap`), `Box2::new(AtomicI64::new(0)).wrap_it()` on a generic impl, an `impl Store for Mem` whose `put<U>` infers a bound that the bodiless trait method does not declare (refused at the impl), `let s: Box<dyn Store> = Box::new(Box2 { t: AtomicI64::new(0) })` with the bound lifted onto `impl<T> Store for Box2<T>` (refused at the coercion), and `fn use_store<X: Store>(x: X)` called with a `Box2<AtomicI64>`, each with the same text in both engines; must-pass `let f = wrap; f(5)`; **interpreter:** the same must-fail fixtures stop `wj run` before the first statement (a counting fixture prints nothing), and an internal failure injected into the typer stops the run instead of admitting it; **unknown sites:** the count of sites refused as unknown over `examples/` and `benchmarks/rust_parity/wj/` is recorded in `docs/generated/measured.json` with a ratchet that may only fall |
+| 1. Syntax and run-time checks | IR contract nodes; interpreter and compiled parity; loop decorators (AST field, grammar, formatter, labels); `result`/`old` on the AST with the clash rules; spec semantics of section 2a (mathematical integers, well-definedness, spec-function termination); framing and write-set checks; the removal table with its `wj fix` rewrites; one run-time module; the `contract` schema object; `wj outline`; the trivial-contract lint and syntactic contract diff (section 6.8); the structurally owned type rule (section 3a), with the `@runtime` decorator on every runtime-supplied std declaration and the inferred `StructurallyOwned` bound on top of stage 1T; the published duplication table, the one helper that prints clones, the interpreter's `duplicate` routine with the `@dup` rows (including the Rust-only `@internal` rows that close the set) and `duplicating` registrations, and the `mem::take` refusal for invariant types (section 4.2); SPEC-TRT-005 and SPEC-ATTR-002 amended with their examples (ADR-0050 Consequences) | must-fail fixtures run in both engines with identical reports: `abs` with `@ensures(result > 0)` called with `0`; an early `return` and a `?` that violate `@ensures`; a loop invariant broken on the third iteration; a type invariant broken on each write path of section 4.2; for `Bag { inner: Inner }` where `Inner` has its own invariant, a write inside a method of `Bag` that breaks `Inner`'s invariant through `self.inner`, once per form (`self.inner.x = 5`, `self.inner.items.push(x)`, `inc(edit self.inner.n)`), reported at that statement and not at the exit of the method; `self.clone()` taken while `self` is mid-update; `fn dup(b: Bag) -> Bag { b.clone() }`, not a method of `Bag`, called as `self.snapshots.push(dup(self))` while `self` is mid-update, reported at the clone inside `dup`; `@derive(Copy)` on a type with `@invariant` (compile error, with the `wj fix` that drops `Copy`); for `@invariant(self.lo <= self.hi) struct Span { lo: int, hi: int }`, which is not `Copy` though its fields are, `self.lo = 10; log.push(self); self.lo = 0` in a method of `Span`, reported at the push as an inferred clone whatever the receiver mode, and `self.lo = 10; log.push(self)` as the method's last use of `self`, reported at the push as an inferred clone with a borrowed receiver and as a move with an owned one, the mode read from the emitted signature in both engines; one program per producer of an inferred duplicate in the section 4.2 table (a borrowed-to-owned clone, a reuse clone, a `.clone()` fallback) that duplicates a mid-update value, reported at the same statement in both engines; for `@invariant(self.cap > 0) struct Buf { cap: int, items: Vec<int> }`, whose derived `Default` has `cap` 0, `let b = self.buf; self.buf = Buf::default()` in a method of a type holding a `Buf`, reported at the reset in both engines; a generic `fn f<T: Copy>` called with `Span` (a Windjammer compile error that names the invariant, not a rustc error); a closure in a method of `Span` that writes `self.lo` past `self.hi`, reported at that write; an `@invariant` that reads through a `RefCell` (compile error); `@invariant(self.n.load(Ordering::SeqCst) <= 10) struct C { n: AtomicI64 }` (a compile error that names the read of an atomic, so the `fetch_add` case of section 4.2 cannot be written); an `@invariant` that reads a `Mutex<int>` field (compile error); `Wrapper<AtomicI64>`, where the invariant of `Wrapper<T>` reads its `T` field (a compile error at the instantiation); `fn wrap<U>(u: U) -> Wrapper<U> { Wrapper { t: u } }` called as `wrap(AtomicI64::new(0))`, where `Wrapper<AtomicI64>` is never written (a compile error at that call naming the inferred `StructurallyOwned` chain, the same text in both engines); `@invariant(self.r.float() < 0.9) struct S { r: Rng }`, where `Rng` has stand-in bodies (`std/random.wj:84-101`; a compile error naming the read of a `@runtime` type and the call of an opaque function); a struct with a `TcpStream` field read by its invariant, and a class holding a `ConcurrentMap<int, int>` read by its invariant (each a compile error naming the `@runtime` type); a spec that calls `shared_get` of `std::sync` (compile error: an opaque runtime function); `[self; 2]` in a method of `Span` while `self` is mid-update, reported at that statement in both engines, and one program per `duplicating` builtin of the closed set of section 4.2 (among them `resize`, `fill`, `repeat`, `concat`, `iter::repeat`, `cycle`, an iterator `clone`, `extend_from_slice`, `to_vec` on a list and on any value, `cloned`, `copied`, a container `clone`, the `OrderedMap` `clone`, `Rc::make_mut` on a shared handle and `sorted` on a collection) that duplicates a mid-update `self`, each reported at its statement in both engines; `fn fill(v: Vec<int>)` doing `v.push(1)` with `@ensures(v.len() == 0)`, which passes in both engines today; `@decreases` not decreasing; a spec that indexes out of range (`ill-defined`); a spec calling an effectful or writing function (compile error); `old` on a type with a `RefCell` (compile error); `old` on a struct with an `AtomicI64` field (compile error); a parameter named `result` (compile error with a fix). Must-pass: a parameter named `result_floor`; a range quantifier in `@requires`; a `Vec` parameter in `@ensures`; an `edit`/`MutBorrowed` parameter read as `old(x)` and as `x` in one `@ensures` gives the entry and exit values; `lo + hi` in a spec with both near `i64::MAX` holds; a method that calls `self.recount()` while its type invariant is broken, and restores it before returning, runs with no report in both engines; a `pub` function taking a `Vec` of invariant-carrying values checks no element at entry (a counting fixture); `@ensures(self.count >= old(self).count)` on a private method called on a mid-update `self` takes its snapshot with no report; a getter called from outside the type runs no exit check (a counting fixture); the program the `wj fix` for `@derive(Copy)` produces compiles and prints the same output in both engines, with the duplicates it needs inferred as clones; a method of a type holding a `Buf` field that moves it out and writes it back (`let b = self.buf; ...; self.buf = b`, the pattern the backend rewrites into `mem::take` today) runs with no report in both engines, though `Buf`'s `Default` breaks its invariant, and the generated Rust has no `mem::take` of it; `[s; 3]` for a `Span` value `s` compiles and runs the same in both engines (the parser reads it as a `vec!` repeat, which needs only `Clone`); for `enum List { Cons(int, Box<List>), Nil }`, an `@invariant` of a struct holding a `List` that reads it through a spec function, and `old` of a `List` parameter, both accepted (the coinductive rule of section 3a); `wrap(5)` compiles in both engines. **Duplication audit** (section 4.2): over the stage 1 fixtures, `examples/` and the conformance programs that use invariant types, no clone event in the compiled run without an enclosing table key, and the same (key, statement, type) event sequence in both engines; its corpus is generated, one program per `@dup` row and per named intrinsic. **Runtime-fact gate** (section 3a): read from the built `Registry` and from a probe crate that resolves every `rust` path, the `@runtime` declarations and the runtime bindings of both engines name the same set, apart from a declared `stub`. **Duplicating-builtin gates** (section 4.2): every registration on a kind that can hold a user value has a std row or is one of the two named intrinsics (an exhaustive match over `Kind`); the `@dup` rows plus the `vec!` repeat intrinsic and `iter::repeat` equal the interpreter's `duplicating` registrations; each row carries `@dup` exactly when its call with the non-`Clone` probe element fails rustc on `Clone`. **Build cost:** `wj check` and `wj build --no-cargo` over `examples/` and `benchmarks/rust_parity/wj/` at the default level stay within the section 5 noise rule against the parent binary (budget +2% time, +2% peak memory), recorded in `docs/generated/measured.json` with a ratchet; `wj run --interpret` start-up to the first statement over the same programs stays within the noise rule for programs with no contract, and within the cost of `wj check` for programs with one (the eager load check), recorded the same way |
 | 2. Generated tests | constructive and type-directed generators, the give-up rule, shrinking, regression-case writing, `@property_test` moved onto them, T1 in `wj run --verify`, the mutation score, the handoff freeze | a seeded off-by-one in a contracted `binary_search` that the current `rand::random` generators miss is found and shrunk; a precondition that no input meets reports "could not generate", never a pass; a vacuous contract is reported; std contracts are tested against their Rust implementations. Then the pilot of section 6.9 runs |
 | 3a. Inference before SMT | an interval and octagon analysis over the IR that generalizes P10, `ovf_elide` and `bounds_elide`, publishing ranges to `numeric_facts`; inferred `@decreases` and bounds invariants for `while lo < hi` and counter loops, so diagnostics ask only for what is missing; loop versioning and JIT late checks (section 4.3) | mutants for every new elision; a versioned loop's panic line and `locals` equal the checked loop's on a must-panic fixture; the build-cost gate as in stage 1 |
-| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; in a `wj run --hot` run, a swap that makes `Bag::add` call `self.recount()` at a new point finds no fact of `recount` that assumed the invariant at its internal entry, and no fact anywhere in that run rests on an invariant assumption; the section 4.2 registry fixture over (write-path row) x (external entry, internal entry) x (static build, build that can load code), with each cell's expected check computed from clause 2 over the IR write node's access path, over every IR node kind by an exhaustive match, shown red when one classification is deleted, when a row's check is weakened (the `dup(self)` clone mutant), when an invariant type is made `Copy` again (the copy mutant) and when `AstPassthrough` is classified as unable to produce an invariant value (the opaque mutant); the structurally owned rule of section 3a mutated two ways, `AtomicI64` added to the qualifying set and the exclusion of runtime-supplied types deleted (so `AtomicI64` qualifies through its stand-in field `_opaque: int`), each turning the stage 1 atomic must-fail fixture red; the `@runtime` fact dropped from the declaration of `Rng`, which turns the stage 1 `Rng` invariant must-fail red (its stand-in bodies and empty field list would otherwise qualify it), and from `ConcurrentMap`, which turns its must-fail red; the propagation of the inferred `StructurallyOwned` bound through calls deleted, which turns the `wrap(AtomicI64::new(0))` must-fail red; the `vec!` repeat intrinsic switched back to copying the `Value` without the `duplicate` routine, which turns the `[self; 2]` must-fail red in the interpreter and the duplication audit red; a planted print, one producer emitting `.cloned()` of an invariant value outside the helper, which turns the duplication audit red with an unattributed event; the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
+| 3b. Proofs and check elision | `wj-prove`, the `Solver` trait with Z3 and cvc5, the cache and fact keys, budgets, the `"proven"` level, JSON counterexamples with the T2 fields, solver-classified contract diffs, memory-safe elision forms only | the `abs` fixture is refuted with `x = 0` in JSON and its replay fails; a wrong loop invariant is refuted with a state; elision mutants turn a must-panic program into a passing one and fail the gate; a fact proven at `"proven"` is not used at `"requires"`, and a fact whose callee verdict changed is not reused (cache-key fixtures); with no solver, the build passes at T0; a cache hit runs no solver; each budget, when exhausted, gives its note and T0; a spec that uses a spec function whose absence of faults or termination is unknown keeps its check (reason `spec_function_not_total`), with a must-panic fixture whose spec function overflows; a default trait method, a function reached from a hot-reload run and a private function called from a generic body instantiated downstream keep their entry checks; in a `wj run --hot` run, a swap that makes `Bag::add` call `self.recount()` at a new point finds no fact of `recount` that assumed the invariant at its internal entry, and no fact anywhere in that run rests on an invariant assumption; the section 4.2 registry fixture over (write-path row) x (external entry, internal entry) x (static build, build that can load code), with each cell's expected check computed from clause 2 over the IR write node's access path, over every IR node kind by an exhaustive match, shown red when one classification is deleted, when a row's check is weakened (the `dup(self)` clone mutant), when an invariant type is made `Copy` again (the copy mutant) and when `AstPassthrough` is classified as unable to produce an invariant value (the opaque mutant); the structurally owned rule of section 3a mutated two ways, `AtomicI64` added to the qualifying set and the exclusion of runtime-supplied types deleted (so `AtomicI64` qualifies through its stand-in field `_opaque: int`), each turning the stage 1 atomic must-fail fixture red; the `@runtime` fact dropped from the declaration of `Rng`, which turns the stage 1 `Rng` invariant must-fail red (its stand-in bodies and empty field list would otherwise qualify it), and from `ConcurrentMap`, which turns its must-fail red; the propagation of the inferred `StructurallyOwned` bound through calls deleted, which turns the `wrap(AtomicI64::new(0))` must-fail red; the typer's unknown answer switched to admit, which turns the stage 1T `Default::default()` must-fail red; functions named as values dropped from the typer's sites, which turns the `let f = wrap` must-fail red; the trait-impl rule deleted, which turns the `dyn Store` and `X: Store` must-fails red; the interpreter's load check moved back to the lazy path that swallows failures, which turns the interpreted `wrap(AtomicI64::new(0))` must-fail red; an element-copying builtin registered with no std row (the no-row mutant), which turns the registry test red; `@dup` dropped from the `cycle` row, which turns the rustc probe and the duplication audit red; the `vec!` repeat intrinsic switched back to copying the `Value` without the `duplicate` routine, which turns the `[self; 2]` must-fail red in the interpreter and the duplication audit red; a planted print, one producer emitting `.cloned()` of an invariant value outside the helper, which turns the duplication audit red with an unattributed event; the same program proven with 1 and with 8 solver processes, cold and warm, and with completion order shuffled, gives identical elisions and notes; a memory-cap stop is reported as a delayed verdict and fails the reproducibility check; a one-byte change to a `wj-prove` source invalidates every cached fact; **proof stability:** fixtures re-run under several solver seeds and with renamed variables, and a flipped verdict fails the gate (up to 5% of SMT queries are unstable this way, Mariposa, https://www.andrew.cmu.edu/user/bparno/papers/mariposa.pdf); the default-level build-cost gate; the section 4.5 benchmark is recorded |
 | 4. Verified std core | std collection and string core proven in Windjammer | every std contract is proven or listed with a reason in a ratchet file that may only shrink, started on the first day of stage 3b |
 | 5. After measurement | proven facts emitted as `core::hint::assert_unchecked` assumptions (stable since Rust 1.81, https://blog.rust-lang.org/2024/09/05/Rust-1.81.0/) or unchecked access, measured against the per-check rewrites, keeping only the winner; locally checked proof certificates; coverage-guided `wj test --fuzz` for user code; `wj hole` | the section 4.5 benchmark shows the winner beyond noise; mutants as for every elision; certificates checked for every unchecked form |
 
