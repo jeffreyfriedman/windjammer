@@ -7,8 +7,9 @@ use std::os::unix::ffi::OsStrExt;
 
 /// `None` where the file system itself refuses a non-UTF-8 name (macOS APFS and HFS+ fail with EILSEQ); Linux file systems accept any
 /// bytes, so there a creation failure is a real failure and the test runs for real.
-fn scratch_file() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-    let dir = std::env::temp_dir().join(format!("wj-non-utf8-{}", std::process::id()));
+fn scratch_file(test: &str) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    // one directory per test: tests run in parallel and each removes its own directory when done
+    let dir = std::env::temp_dir().join(format!("wj-non-utf8-{}-{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(OsStr::from_bytes(b"f\xff\xfe.txt"));
     if let Err(e) = std::fs::write(&file, "hello") {
@@ -29,7 +30,7 @@ fn read(mut f: std::fs::File) -> String {
 
 #[test]
 fn caps_open_read_opens_a_non_utf8_name() {
-    let Some((dir, file)) = scratch_file() else { return };
+    let Some((dir, file)) = scratch_file("caps_open_read") else { return };
     let got = windjammer_runtime::caps::open_read(&file).map(read);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got.unwrap(), "hello");
@@ -37,8 +38,20 @@ fn caps_open_read_opens_a_non_utf8_name() {
 
 #[test]
 fn open_by_name_opens_a_non_utf8_name() {
-    let Some((dir, file)) = scratch_file() else { return };
+    let Some((dir, file)) = scratch_file("open_by_name") else { return };
     let got = windjammer_runtime::caps_core::grant::open_by_name(&file).map(read);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got.unwrap(), "hello");
+}
+
+#[test]
+fn granted_open_read_opens_a_non_utf8_name() {
+    let Some((dir, file)) = scratch_file("granted_open_read") else { return };
+    let grant = windjammer_runtime::caps_core::grant::Grant::local_profile(&dir);
+    let got = grant.open_read(&file).map(read);
+    let _ = std::fs::remove_dir_all(&dir);
+    match got {
+        Ok(text) => assert_eq!(text, "hello"),
+        Err(e) => panic!("the granted open of a non-UTF-8 name failed: {e:?}"),
+    }
 }
