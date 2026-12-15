@@ -1,4 +1,5 @@
-//! G4: texture readback strips the GPU's 256-byte row padding.
+//! Fake-level G4: readback strips the 256-byte row padding of the fake's padded copy. The design gate G4 (a 37x23
+//! `draw_indexed` render golden on a real GPU) is still OPEN until the wgpu backend is wired; see VERIFY.md.
 mod common;
 use common::*;
 use wj_gpu::backend::{padded_bytes_per_row, PaddedImage, COPY_BYTES_PER_ROW_ALIGNMENT};
@@ -6,10 +7,10 @@ use wj_gpu::readback::strip_row_padding;
 
 #[test]
 fn padded_row_arithmetic() {
-    assert_eq!(padded_bytes_per_row(64, 4), 256);
-    assert_eq!(padded_bytes_per_row(65, 4), 512);
-    assert_eq!(padded_bytes_per_row(1, 4), COPY_BYTES_PER_ROW_ALIGNMENT);
-    assert_eq!(padded_bytes_per_row(16, 16), 256);
+    assert_eq!(padded_bytes_per_row(64, 4), Ok(256));
+    assert_eq!(padded_bytes_per_row(65, 4), Ok(512));
+    assert_eq!(padded_bytes_per_row(1, 4), Ok(COPY_BYTES_PER_ROW_ALIGNMENT));
+    assert_eq!(padded_bytes_per_row(16, 16), Ok(256));
 }
 
 #[test]
@@ -60,4 +61,17 @@ fn padding_is_not_leaked_into_the_result() {
     let t = d.create_texture(65, 2, 1, "rgba8unorm", false).unwrap();
     d.write_texture(t, 0, &vec![1u8; 65 * 2 * 4]).unwrap();
     assert!(d.read_texture(t, 0).unwrap().iter().all(|b| *b == 1));
+}
+
+#[test]
+fn row_arithmetic_overflow_is_an_error_not_a_panic() {
+    // width * bytes_per_texel overflows u32
+    assert!(padded_bytes_per_row(u32::MAX, 16).unwrap_err().contains("overflows"));
+    // the row fits u32 but cannot be padded up to a multiple of 256
+    assert!(padded_bytes_per_row(u32::MAX, 1).unwrap_err().contains("padded"));
+    // a hostile image header cannot wrap a length or slice out of range
+    let wide = PaddedImage { data: vec![0; 16], bytes_per_row: u32::MAX, width: u32::MAX, height: 2 };
+    assert!(strip_row_padding(&wide, 16).unwrap_err().contains("overflows"));
+    let tall = PaddedImage { data: vec![0; 16], bytes_per_row: u32::MAX, width: 1, height: u32::MAX };
+    assert!(strip_row_padding(&tall, 4).is_err());
 }

@@ -7,9 +7,32 @@ use crate::formats::{Address, Cull, Filter, Format, Topology, VertexFormat};
 /// Row alignment of a texture-to-buffer copy (the WebGPU rule).
 pub const COPY_BYTES_PER_ROW_ALIGNMENT: u32 = 256;
 
-pub fn padded_bytes_per_row(width: u32, bytes_per_texel: u32) -> u32 {
-    let tight = width * bytes_per_texel;
-    tight.div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT
+/// Row stride of a texture-to-buffer copy. An `Err` (never a wrap or a panic) when the row is too wide for `u32`.
+pub fn padded_bytes_per_row(width: u32, bytes_per_texel: u32) -> Result<u32, String> {
+    let tight = width
+        .checked_mul(bytes_per_texel)
+        .ok_or_else(|| format!("a row of {} texels of {} bytes overflows u32", width, bytes_per_texel))?;
+    tight
+        .checked_next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT)
+        .ok_or_else(|| format!("a {} byte row cannot be padded to {} bytes without overflowing u32", tight, COPY_BYTES_PER_ROW_ALIGNMENT))
+}
+
+/// What a backend can hold and run. `Device` checks every caller-supplied size against these before a
+/// backend sees it, so a backend never has to defend against an absurd size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Largest buffer, and the largest total size of one texture (all mips), in bytes.
+    pub max_buffer_size: u64,
+    /// Largest texture width or height.
+    pub max_texture_dimension: u32,
+    /// Largest workgroup count of one dispatch, per axis.
+    pub max_workgroups_per_dimension: u32,
+}
+
+impl Limits {
+    /// The WebGPU default limits: what any conforming adapter must offer.
+    pub const WEBGPU_DEFAULT: Limits =
+        Limits { max_buffer_size: 256 * 1024 * 1024, max_texture_dimension: 8192, max_workgroups_per_dimension: 65535 };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +90,32 @@ pub struct TextureDesc {
     pub mips: u32,
     pub format: Format,
     pub render_target: bool,
+}
+
+/// Size of one mip level, at least 1x1. `mip` past 31 reads as 1x1 rather than overflowing the shift.
+pub fn mip_size(desc: &TextureDesc, mip: u32) -> (u32, u32) {
+    let level = |v: u32| v.checked_shr(mip).unwrap_or(0).max(1);
+    (level(desc.width), level(desc.height))
+}
+
+/// Bytes of one mip level, checked: a texture the size of `u32::MAX` squared is an `Err`, not a wrapped length.
+pub fn mip_bytes(desc: &TextureDesc, mip: u32) -> Result<u64, String> {
+    let (w, h) = mip_size(desc, mip);
+    (w as u64)
+        .checked_mul(h as u64)
+        .and_then(|texels| texels.checked_mul(desc.format.bytes_per_texel() as u64))
+        .ok_or_else(|| format!("mip {} of a {}x{} texture overflows u64 bytes", mip, desc.width, desc.height))
+}
+
+/// Bytes of the whole mip chain, checked.
+pub fn texture_total_bytes(desc: &TextureDesc) -> Result<u64, String> {
+    let mut total: u64 = 0;
+    for m in 0..desc.mips {
+        total = total
+            .checked_add(mip_bytes(desc, m)?)
+            .ok_or_else(|| format!("a {}x{} texture with {} mips overflows u64 bytes", desc.width, desc.height, desc.mips))?;
+    }
+    Ok(total)
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +188,10 @@ pub trait Backend: Send {
     fn info(&self) -> AdapterInfo;
     /// True where the backend really compiles shaders without fast math.
     fn supports_precise_math(&self) -> bool;
+    /// True where shaders can use native 64-bit floats (wgpu: the adapter's `SHADER_F64` feature).
+    fn supports_native_f64(&self) -> bool;
+    /// The limits `Device` enforces on every size a caller supplies.
+    fn limits(&self) -> Limits;
 
     fn create_buffer(&mut self, kind: BufferKind, size: u64) -> Result<u64, String>;
     fn write_buffer(&mut self, id: u64, offset: u64, data: &[u8]) -> Result<(), String>;
