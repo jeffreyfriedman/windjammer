@@ -360,7 +360,7 @@ digraph deps {
   "interpreter" -> "debug_env" [label="7"];
   "interpreter" -> "error" [label="2"];
   "interpreter" -> "intrinsics" [label="3",color=red,fontcolor=red];
-  "interpreter" -> "ir" [label="49"];
+  "interpreter" -> "ir" [label="52"];
   "interpreter" -> "lexer" [label="3"];
   "interpreter" -> "module_system" [label="15"];
   "interpreter" -> "package" [label="4"];
