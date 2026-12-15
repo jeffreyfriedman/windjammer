@@ -460,7 +460,7 @@ fn register_responses(r: &mut Registry) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// A process that outlives the connection and inherits handles, like any `Command` child.
     fn long_child() -> std::process::Child {
@@ -493,15 +493,14 @@ mod tests {
         let mut child = long_child();
         client.write_all(b"GET /ok HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
         server.join().unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
-        let t = Instant::now();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut got = Vec::new();
         let r = client.read_to_end(&mut got);
-        let took = t.elapsed();
         let _ = child.kill();
         let _ = child.wait();
         let got = String::from_utf8_lossy(&got);
-        assert!(r.is_ok() && took < Duration::from_secs(2), "end of stream took {took:?} ({r:?}); got {got:?}");
+        // A held connection shows as a read timeout (Err) instead of end of stream; no clock read needed.
+        assert!(r.is_ok(), "no end of stream within 2s, a child holds the connection ({r:?}); got {got:?}");
         assert!(got.starts_with("HTTP/1.1 200 OK") && got.ends_with("/ok"), "{got}");
     }
 }
