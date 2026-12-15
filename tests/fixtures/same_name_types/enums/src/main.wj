@@ -1,0 +1,38 @@
+use crate::net::status::Status
+use crate::task::status::Status as TaskStatus
+use crate::net
+use crate::task
+
+fn label(s: Status) -> string {
+    match s {
+        Status::Idle => "idle",
+        Status::Busy(n) => "busy ${n}",
+        Status::Failed { code, reason } => "failed ${code} ${reason}",
+    }
+}
+
+fn task_label(s: TaskStatus) -> string {
+    match s {
+        TaskStatus::Pending => "pending",
+        TaskStatus::Done(what) => "done ${what}",
+    }
+}
+
+fn main() {
+    for s in net::status::all() {
+        println("${label(s)} ${s.code()}")
+    }
+    for s in task::status::all() {
+        println("${task_label(s)} ${s.code()}")
+    }
+    let late = task::status::Status::Done("ship")
+    if let TaskStatus::Done(what) = late {
+        println("late ${what}")
+    }
+    let busy: Status = Status::Busy(9)
+    let n = match busy {
+        Status::Busy(k) => k * 2,
+        _ => 0,
+    }
+    println("${n}")
+}
