@@ -342,10 +342,12 @@ impl<'i> Collect<'i> {
         }
     }
 
-    /// The project enum a variant path `E::A` names (exactly two segments, the first a declared enum).
+    /// The project enum a variant path `E::A` names: exactly two segments, the first a declared enum and the second one
+    /// of its declared variants (`E::parse(..)` is a function, whose result the declaration does not say).
     fn enum_of_path(&self, path: &str) -> Option<String> {
-        let (e, _) = path.split_once("::")?;
-        (!path[e.len() + 2..].contains("::") && self.idx.enums.contains(e)).then(|| e.to_string())
+        let (e, v) = path.split_once("::")?;
+        let declared = self.idx.variants.get(e).is_some_and(|vs| vs.iter().any(|x| x == v));
+        (declared && self.idx.enums.contains(e)).then(|| e.to_string())
     }
 
     /// The element type of a list expression: a list-typed binding, or `&list` / `list.iter()` of one.
@@ -474,6 +476,12 @@ impl Visitor for Collect<'_> {
                 Expression::MethodCall { object, method, .. } if matches!(method.as_str(), "unwrap" | "expect" | "unwrap_or" | "unwrap_or_else" | "unwrap_or_default") => wrapped_struct(self.idx, object),
                 // `let x = vs[i]` of a list of a project type
                 Expression::Index { object, index, .. } if !matches!(index, Expression::Range { .. }) => self.list_element(object),
+                // `let a = Level::Low` / `Level::Num(1)`: a variant of a declared enum is that enum
+                Expression::Identifier { name, .. } if name.contains("::") => self.enum_of_path(name),
+                Expression::Call { function, .. } => match &**function {
+                    Expression::Identifier { name, .. } if name.contains("::") => self.enum_of_path(name),
+                    _ => None,
+                },
                 _ => None,
             });
             if let Some(t) = ty {
