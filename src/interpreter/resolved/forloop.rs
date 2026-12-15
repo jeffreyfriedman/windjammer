@@ -169,6 +169,7 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
         if let Value::Range(r, ty) = v {
             let mut i = r.0;
             while i < r.1 {
+                it.poll_stop()?;
                 if let Some(s) = slot {
                     store(it, b + s, Value::Int(i, ty), kind);
                 }
@@ -181,6 +182,7 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
         }
         let iter = crate::interpreter::iter::as_iter(it, v)?;
         while let Some(x) = crate::interpreter::iter::next(it, &iter)? {
+            it.poll_stop()?;
             if let Some(s) = slot {
                 store(it, b + s, x, kind);
             }
@@ -202,6 +204,7 @@ fn plain_for(cx: &mut Cx, s: S, src: Code, pattern: &'static Pattern<'static>, b
         }
         let iter = crate::interpreter::iter::as_iter(it, v)?;
         while let Some(x) = crate::interpreter::iter::next(it, &iter)? {
+            it.poll_stop()?;
             if let Some(s) = slot {
                 store(it, b + s, x, kind);
             }
@@ -225,6 +228,7 @@ fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot
     let skip = mutant(it, "wbskip");
     let mut i = 0;
     while i < n {
+        it.poll_stop()?;
         let elem = place.proj(Proj::Index(i));
         let item = elem.read()?;
         if let Some(s) = slot {
@@ -277,6 +281,7 @@ fn range(it: &mut Interpreter, b: usize, (lo, hi, ty): (i128, i128, IntTy), (slo
     // a machine-code run that handed the loop back is not retried before one iteration here
     let mut fresh = true;
     while i < hi {
+        it.poll_stop()?;
         if fresh && site.armed(it) {
             if let Some(next) = osr::enter_for(it, b, site, i, hi, ty)? {
                 i = next;
