@@ -129,9 +129,12 @@ the interpreter; both now follow `str::lines()` (SPEC-STR-018).
   typed `i32` next to `int`, a `&T` expected where an `int` is passed to a collection lookup or an iterator adapter, `String`
   against `&str` at call boundaries, and iterator chains collected into the wrong element type. Programs that reach std modules
   (`math`, `process`) cannot be checked by rustc alone and need a cargo-backed run.
-- `apps/wj-webhook` (23 cases) is the one ecosystem target still red compiled: its generated test crate fails with rustc E0596
-  (`cannot borrow `app` as mutable`): a binding that is mutated through a method call is emitted without `mut`. The HMAC
-  addition the ledger used to name has landed; `apps/wj-grep` now compiles and its 38 lines are gone.
+- `apps/wj-webhook` (23 cases) was recorded red in the compiled baseline. The old reading, a binding mutated through a method
+  emitted without `mut`, was not a codegen gap to infer away: ADR-0002 makes the explicit `let mut` the rule, a missing one is
+  WJ0051 (`wj check`, `wj run --interpret`, `wj build` alike) and `wj fix` adds it. The app's tests and sources declare every
+  mutated local `let mut`, and `apply_extra_headers` works on a local copy (WJ0211). A live compiled re-record
+  (`drift_corpus.wj --compiled live --record`, 2026-12-15) shows all 23 passing, so their rows are gone, with 32 more rows
+  the same run proved fixed. The HMAC addition the ledger used to name has landed; `apps/wj-grep` now compiles and its 38 lines are gone.
 
 ## L. Ecosystem findings 9-14 and the `mut` receiver (wt/drift7)
 
