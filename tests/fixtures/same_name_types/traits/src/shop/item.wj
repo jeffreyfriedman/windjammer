@@ -1,0 +1,16 @@
+use crate::describe::Describe
+
+pub struct Item {
+    pub label: string,
+    pub price: int,
+}
+
+impl Describe for Item {
+    fn describe(self) -> string {
+        "${self.label} @ ${self.price}"
+    }
+
+    fn shout(self) -> string {
+        "SALE ${self.label}"
+    }
+}
