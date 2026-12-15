@@ -1,6 +1,7 @@
 //! Project-wide symbol index: structs, functions and the names each file brings into scope.
 
-use crate::parser::{FunctionDecl, Item, Program, Type};
+use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Type};
+use crate::resolve::{Collected, DefId, DefKind, Found};
 use std::collections::{HashMap, HashSet};
 
 pub struct StructInfo {
@@ -37,16 +38,21 @@ pub struct Index {
     pub blanket_methods: HashSet<String>,
     /// Enum names (method checks apply to them too).
     pub enums: HashSet<String>,
-    traits: HashMap<String, Vec<String>>,
+    /// Project traits, keyed by declaration: two modules may each declare a trait of one name (`audio::Port` and
+    /// `ports::Port`), and each keeps its own methods, required methods and supertraits.
+    traits: HashMap<DefId, TraitInfo>,
+    /// Trait name -> every project declaration of that name.
+    trait_names: HashMap<String, Vec<DefId>>,
+    /// Impl block (by address) -> the trait declaration it implements, as the resolver resolves the written name
+    /// (bare, qualified or renamed by `use .. as`) through the block's module scope.
+    impl_traits: HashMap<usize, DefId>,
     /// Struct/enum name -> the traits it declares: listed in `@derive(..)` / `@auto(..)` or implemented in an
-    /// `impl Trait for Type` block (last path segment).
+    /// `impl Trait for Type` block (last path segment, as written).
     pub declared_traits: HashMap<String, HashSet<String>>,
-    /// Traits with a blanket implementation (`impl<T> Trait for T`): every type may have them.
-    pub blanket_traits: HashSet<String>,
-    /// Project trait -> its supertraits (`trait Ranked: Ord`), as written.
-    supertraits: HashMap<String, Vec<String>>,
-    /// Project trait -> methods without a default body (an impl must define them).
-    pub required: HashMap<String, Vec<String>>,
+    /// Struct/enum name -> the project traits (by declaration) it derives or implements.
+    implemented: HashMap<String, HashSet<DefId>>,
+    /// Project traits with a blanket implementation (`impl<T> Trait for T`): every type may have them.
+    blanket_traits: HashSet<DefId>,
     /// Enum -> variant names (only enums declared once).
     pub variants: HashMap<String, Vec<String>>,
     /// Types with a `Display` impl (usable in `${x}`).
@@ -55,6 +61,30 @@ pub struct Index {
     pub generic_names: HashSet<String>,
     /// Types read from declarations (`None` in a bare index: nothing is judged by declared types then).
     pub declared: Option<super::declared::Declared>,
+}
+
+/// One project trait declaration.
+struct TraitInfo {
+    /// Its module path and name (`audio::Port`): how a diagnostic names it when another module declares the name too.
+    path: String,
+    methods: Vec<String>,
+    /// Methods without a default body (an impl must define them).
+    required: Vec<String>,
+    supertraits: Vec<TraitRef>,
+}
+
+/// A trait named in a bound or a supertrait list.
+#[derive(Clone)]
+enum TraitRef {
+    /// The project trait the name resolves to through the scope it is written in.
+    Decl(DefId),
+    /// A name with no scope to resolve it in, or one that resolves outside the program (std), as written.
+    Written(String),
+}
+
+/// The address of an impl block: the identity the resolver and the index share for it.
+fn block_addr(block: &ImplBlock<'_>) -> usize {
+    block as *const ImplBlock<'_> as usize
 }
 
 /// Methods of std traits commonly implemented by hand, plus those every value has.
@@ -164,11 +194,11 @@ fn fn_info(d: &FunctionDecl<'_>) -> FnInfo {
 }
 
 impl Index {
-    pub fn build(programs: &[&Program<'_>]) -> Self {
+    /// The index of `programs`; `resolved` is the name resolution of the same programs, from which every trait
+    /// declaration and the trait of every impl block are read by identity.
+    pub fn build(programs: &[&Program<'_>], resolved: &Collected<'_>) -> Self {
         let mut idx = Index::default();
-        for p in programs {
-            idx.collect_traits(&p.items);
-        }
+        idx.collect_traits(resolved);
         for p in programs {
             idx.add_items(&p.items);
         }
@@ -183,7 +213,7 @@ impl Index {
     pub fn declares_member(&self, name: &str) -> bool {
         self.methods.values().any(|m| m.contains(name))
             || self.blanket_methods.contains(name)
-            || self.traits.values().any(|m| m.iter().any(|x| x == name))
+            || self.traits.values().any(|t| t.methods.iter().any(|x| x == name))
             || self.structs.values().flatten().any(|s| s.fields.iter().any(|(f, _)| f == name))
             || self.fns.contains_key(name)
     }
@@ -192,25 +222,32 @@ impl Index {
     /// project traits. `None` when a bound is a trait this index does not know (its methods are unknown).
     pub fn bound_methods(&self, bounds: &[String]) -> Option<HashSet<String>> {
         let mut out = HashSet::new();
-        let mut todo: Vec<String> = bounds.to_vec();
+        let mut todo: Vec<TraitRef> = bounds.iter().map(|b| TraitRef::Written(b.clone())).collect();
         let mut seen = HashSet::new();
-        while let Some(b) = todo.pop() {
-            let b = b.trim();
-            if b.is_empty() || b.starts_with('\'') || b.starts_with('?') {
+        while let Some(r) = todo.pop() {
+            let id = match r {
+                TraitRef::Decl(id) => id,
+                TraitRef::Written(b) => {
+                    let b = b.trim();
+                    if b.is_empty() || b.starts_with('\'') || b.starts_with('?') {
+                        continue;
+                    }
+                    let base = trait_base(b);
+                    if !self.trait_names.contains_key(base) {
+                        let (_, ms) = STD_TRAIT_METHODS.iter().find(|(n, _)| *n == base)?;
+                        out.extend(ms.iter().map(|m| m.to_string()));
+                        continue;
+                    }
+                    // a project trait name: judged only when one module declares it
+                    self.trait_named(base)?
+                }
+            };
+            if !seen.insert(id) {
                 continue;
             }
-            let base = trait_base(b).to_string();
-            if !seen.insert(base.clone()) {
-                continue;
-            }
-            if let Some(ms) = self.traits.get(&base) {
-                out.extend(ms.iter().cloned());
-                todo.extend(self.supertraits.get(&base).into_iter().flatten().cloned());
-            } else if let Some((_, ms)) = STD_TRAIT_METHODS.iter().find(|(n, _)| *n == base) {
-                out.extend(ms.iter().map(|m| m.to_string()));
-            } else {
-                return None;
-            }
+            let t = self.traits.get(&id)?;
+            out.extend(t.methods.iter().cloned());
+            todo.extend(t.supertraits.iter().cloned());
         }
         Some(out)
     }
@@ -220,34 +257,84 @@ impl Index {
     /// implements; `None` (not judged) for other bounds, blanket-implemented traits and types with opaque impls.
     pub fn satisfies(&self, ty: &str, b: &str) -> Option<bool> {
         let base = trait_base(b);
-        let judged = (self.traits.contains_key(base) && !self.blanket_traits.contains(base)) || DECLARED_ONLY_STD_TRAITS.contains(&base);
-        if !judged || self.opaque_impls.contains(ty) || !(self.structs.contains_key(ty) || self.enums.contains(ty)) {
+        if self.opaque_impls.contains(ty) || !(self.structs.contains_key(ty) || self.enums.contains(ty)) {
+            return None;
+        }
+        if self.trait_names.contains_key(base) {
+            // a project trait: judged only when one module declares the name
+            let id = self.trait_named(base)?;
+            if self.blanket_traits.contains(&id) {
+                return None;
+            }
+            return Some(self.implemented.get(ty).is_some_and(|ts| ts.contains(&id)));
+        }
+        if !DECLARED_ONLY_STD_TRAITS.contains(&base) {
             return None;
         }
         Some(self.declared_traits.get(ty).is_some_and(|ts| ts.contains(base)))
     }
 
+    /// The one project trait declaration of this name (the last segment of a bound or trait path). `None` when no
+    /// module or several modules declare it: with no scope to resolve the name in, an ambiguous name is not judged.
+    fn trait_named(&self, name: &str) -> Option<DefId> {
+        match self.trait_names.get(trait_base(name))?.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// The project trait an impl block implements: the declaration the resolver resolved its written name to through
+    /// the block's module scope, else the only declaration of that name. `None` for std and unknown traits, and for
+    /// a name several modules declare that the scope does not resolve.
+    pub fn impl_trait(&self, block: &ImplBlock<'_>) -> Option<DefId> {
+        self.impl_traits.get(&block_addr(block)).copied().or_else(|| self.trait_named(block.trait_name.as_deref()?))
+    }
+
+    /// The required methods (no default body) of the project trait an impl block implements (`impl_trait`).
+    pub fn required_items(&self, block: &ImplBlock<'_>) -> Option<&[String]> {
+        self.traits.get(&self.impl_trait(block)?).map(|t| t.required.as_slice())
+    }
+
     /// Traits (project or std) that declare a method of this name, sorted: what a bound would need to name.
     pub fn traits_declaring(&self, method: &str) -> Vec<String> {
-        let mut v: Vec<String> = self.traits.iter().filter(|(_, ms)| ms.iter().any(|m| m == method)).map(|(t, _)| t.clone()).collect();
+        // a name several modules declare is spelled with its module path (`audio::Port`)
+        let mut v: Vec<String> = self
+            .traits
+            .values()
+            .filter(|t| t.methods.iter().any(|m| m == method))
+            .map(|t| {
+                let name = trait_base(&t.path);
+                if self.trait_names.get(name).is_some_and(|ds| ds.len() > 1) { t.path.clone() } else { name.to_string() }
+            })
+            .collect();
         v.extend(STD_TRAIT_METHODS.iter().filter(|(_, ms)| ms.contains(&method)).map(|(t, _)| t.to_string()));
         v.sort();
         v.dedup();
         v
     }
 
-    fn collect_traits(&mut self, items: &[Item<'_>]) {
-        for item in items {
-            match item {
-                Item::Trait { decl, .. } => {
-                    let ms = decl.methods.iter().map(|m| m.name.clone()).collect();
-                    self.traits.insert(decl.name.clone(), ms);
-                    let req = decl.methods.iter().filter(|m| m.body.is_none()).map(|m| m.name.clone()).collect();
-                    self.required.insert(decl.name.clone(), req);
-                    self.supertraits.insert(decl.name.clone(), decl.supertraits.clone());
-                }
-                Item::Mod { items, .. } => self.collect_traits(items),
-                _ => {}
+    /// Every project trait declaration, keyed by its identity, and the trait of every impl block, both as the resolver
+    /// found them. A supertrait is resolved in the trait's own module.
+    fn collect_traits(&mut self, c: &Collected<'_>) {
+        for (&id, decl) in &c.trait_decls {
+            let def = c.defs.get(id);
+            let supertraits = decl
+                .supertraits
+                .iter()
+                .map(|s| resolved_trait(c, def.module, s).map_or_else(|| TraitRef::Written(s.clone()), TraitRef::Decl))
+                .collect();
+            let info = TraitInfo {
+                path: def.path.clone(),
+                methods: decl.methods.iter().map(|m| m.name.clone()).collect(),
+                required: decl.methods.iter().filter(|m| m.body.is_none()).map(|m| m.name.clone()).collect(),
+                supertraits,
+            };
+            self.traits.insert(id, info);
+            self.trait_names.entry(decl.name.clone()).or_default().push(id);
+        }
+        for i in &c.impls {
+            if let Some(t) = i.trait_def {
+                self.impl_traits.insert(block_addr(i.block), t);
             }
         }
     }
@@ -289,16 +376,24 @@ impl Index {
         let mut names: Vec<String> = block.functions.iter().map(|f| f.name.clone()).collect();
         if let Some(tr) = &block.trait_name {
             let tr = trait_base(tr);
-            if blanket {
-                self.blanket_traits.insert(tr.to_string());
-            } else {
+            if !blanket {
                 self.declared_traits.entry(ty.clone()).or_default().insert(tr.to_string());
             }
             if tr == "Display" {
                 self.display.insert(ty.clone());
             }
-            if let Some(ms) = self.traits.get(tr) {
-                names.extend(ms.iter().cloned());
+            if let Some(id) = self.impl_trait(block) {
+                if blanket {
+                    self.blanket_traits.insert(id);
+                } else {
+                    self.implemented.entry(ty.clone()).or_default().insert(id);
+                }
+                names.extend(self.traits.get(&id).into_iter().flat_map(|t| t.methods.iter().cloned()));
+            } else if self.trait_names.contains_key(tr) {
+                // a name several modules declare that the block's scope does not resolve: its methods are unknown
+                if !blanket {
+                    self.opaque_impls.insert(ty.clone());
+                }
             } else if let Some((_, ms)) = STD_TRAIT_METHODS.iter().find(|(n, _)| *n == tr) {
                 names.extend(ms.iter().map(|m| m.to_string()));
             } else if !blanket {
@@ -326,9 +421,19 @@ impl Index {
                     // `@derive(Ord)`: the derived trait's methods are the type's methods, as with an `impl Ord` block
                     for tr in derived_traits(decl) {
                         self.declared_traits.entry(decl.name.clone()).or_default().insert(tr.clone());
-                        if let Some(ms) = self.traits.get(&tr).cloned().or_else(|| STD_TRAIT_METHODS.iter().find(|(n, _)| *n == tr).map(|(_, ms)| ms.iter().map(|m| m.to_string()).collect())) {
-                            self.methods.entry(decl.name.clone()).or_default().extend(ms);
-                        }
+                        let ms: Vec<String> = if let Some(id) = self.trait_named(&tr) {
+                            self.implemented.entry(decl.name.clone()).or_default().insert(id);
+                            self.traits.get(&id).map(|t| t.methods.clone()).unwrap_or_default()
+                        } else if self.trait_names.contains_key(&tr) {
+                            // a name several modules declare: which one is derived is not known here
+                            self.opaque_impls.insert(decl.name.clone());
+                            continue;
+                        } else if let Some((_, ms)) = STD_TRAIT_METHODS.iter().find(|(n, _)| *n == tr) {
+                            ms.iter().map(|m| m.to_string()).collect()
+                        } else {
+                            continue;
+                        };
+                        self.methods.entry(decl.name.clone()).or_default().extend(ms);
                     }
                     self.structs
                         .entry(decl.name.clone())
@@ -370,6 +475,16 @@ impl Index {
                 _ => {}
             }
         }
+    }
+}
+
+/// The project trait `written` (`Port`, `ports::Port`, `Into<String>`) names in `module`'s scope, when it names one.
+fn resolved_trait(c: &Collected<'_>, module: DefId, written: &str) -> Option<DefId> {
+    let path = written.split(['<', '(']).next().unwrap_or(written).trim();
+    let segs: Vec<String> = path.split("::").map(str::to_string).collect();
+    match c.resolve_type_path(module, &segs).as_slice() {
+        [Found::Def(d)] if c.defs.get(*d).kind == DefKind::Trait => Some(*d),
+        _ => None,
     }
 }
 
