@@ -1,4 +1,13 @@
 #!/bin/sh
+# Result formats are libtest's real ones (captured from a test crate on rustc nightly 2026-09 with --logfile):
+#   FAKE_FAIL=NAME      plain failure: stdout `test NAME ... FAILED`, logfile `failed NAME`
+#   FAKE_FAIL_SP=NAME   should_panic that did not panic: stdout `test NAME - should panic ... FAILED`, logfile `failed: test did not panic as expected at x.rs:1:1 NAME`
+#   FAKE_FAIL_MSG=NAME  wrong panic message: logfile `failed: panic did not contain expected string` + 2 continuation lines ending `... NAME`
+#   FAKE_FAIL_TL=NAME   time limit: logfile `failed (time limit exceeded) NAME`
+#   FAKE_IGNORE=NAME    `#[ignore = "needs gpu"]`: stdout `test NAME ... ignored, needs gpu`, logfile `ignored: needs gpu NAME`
+#   FAKE_NESTED_RESULT=1 the failure replay holds a nested program's full `test result: ok. 3 passed; ...` line
+#   FAKE_ONLY_TARGET=1  FAKE_FAIL* / FAKE_IGNORE apply to `--test TARGET` / `--lib` runs only, not to the `all` binary
+#   FAKE_EXIT101=1      cargo exits 101 with no failed test at all
 # fake cargo: `... -- --list` prints $FAKE_TESTS as `name: test`; a run prints one line per test containing any filter argument
 # (a failing test: FAKE_FAIL=NAME); `mutants` prints "$FAKE_MUTANTS mutants tested".
 case "$*" in
@@ -20,15 +29,32 @@ for a in "$@"; do [ "$prev" = "--logfile" ] && lf=$a; prev=$a; done
 # FAKE_DROP_STDOUT=N: the last N result lines never reach stdout (what silenced() does to lines written while fd 1 is /dev/null)
 buf=${TMPDIR:-/tmp}/fake-cargo-out.$$
 : > "$buf"
-n=0; fail=0
+n=0; fail=0; ign=0; fails=""
+apply=1
+if [ -n "${FAKE_ONLY_TARGET:-}" ]; then case " $* " in *" --test all "*) apply=0 ;; esac; fi
 while read -r t; do
     hit=0
     for f in "$@"; do
         case "$f" in -*|test) ;; *) case "$t" in *"$f"*) hit=1 ;; esac ;; esac
     done
     [ $hit = 1 ] || continue
-    if [ -n "${FAKE_FAIL:-}" ] && [ "$t" = "$FAKE_FAIL" ]; then echo "test $t ... FAILED" >> "$buf"; v=failed; fail=$((fail+1)); else echo "test $t ... ok" >> "$buf"; v=ok; n=$((n+1)); fi
-    [ -n "$lf" ] && [ -z "${FAKE_NO_LOGFILE:-}" ] && echo "$v $t" >> "$lf"
+    lw() { [ -n "$lf" ] && [ -z "${FAKE_NO_LOGFILE:-}" ] && printf '%s\n' "$1" >> "$lf"; return 0; }
+    if [ -n "${FAKE_FAIL:-}" ] && [ "$t" = "$FAKE_FAIL" ] && [ $apply = 1 ]; then
+        echo "test $t ... FAILED" >> "$buf"; lw "failed $t"; fail=$((fail+1)); fails="$fails $t"
+    elif [ -n "${FAKE_FAIL_SP:-}" ] && [ "$t" = "$FAKE_FAIL_SP" ] && [ $apply = 1 ]; then
+        echo "test $t - should panic ... FAILED" >> "$buf"; lw "failed: test did not panic as expected at x.rs:1:1 $t"; fail=$((fail+1)); fails="$fails $t"
+    elif [ -n "${FAKE_FAIL_MSG:-}" ] && [ "$t" = "$FAKE_FAIL_MSG" ] && [ $apply = 1 ]; then
+        echo "test $t - should panic ... FAILED" >> "$buf"
+        lw "failed: panic did not contain expected string
+      panic message: \"other\"
+ expected substring: \"boom\" $t"; fail=$((fail+1)); fails="$fails $t"
+    elif [ -n "${FAKE_FAIL_TL:-}" ] && [ "$t" = "$FAKE_FAIL_TL" ] && [ $apply = 1 ]; then
+        echo "test $t ... FAILED" >> "$buf"; lw "failed (time limit exceeded) $t"; fail=$((fail+1)); fails="$fails $t"
+    elif [ -n "${FAKE_IGNORE:-}" ] && [ "$t" = "$FAKE_IGNORE" ] && [ $apply = 1 ]; then
+        echo "test $t ... ignored, needs gpu" >> "$buf"; lw "ignored: needs gpu $t"; ign=$((ign+1))
+    else
+        echo "test $t ... ok" >> "$buf"; lw "ok $t"; n=$((n+1))
+    fi
 done < "$FAKE_TESTS"
 total=$(wc -l < "$buf" | tr -d ' ')
 head -n "$((total - ${FAKE_DROP_STDOUT:-0}))" "$buf"
@@ -37,7 +63,13 @@ d=0; while [ "$d" -lt "${FAKE_DUP_STDOUT:-0}" ]; do head -n 1 "$buf"; d=$((d+1))
 rm -f "$buf"
 if [ $fail != 0 ]; then
     # what libtest replays for a failed test: its captured output, which may itself hold result lines of nested programs
-    printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n    %s\n\n" "$FAKE_FAIL" "$FAKE_FAIL"
+    nested=""
+    [ -n "${FAKE_NESTED_RESULT:-}" ] && nested="test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+    printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\n%s\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n" "${fails# }" "$nested"
+    for f in $fails; do printf "    %s\n" "$f"; done
+    echo
 fi
-echo "test result: ok. $n passed; $fail failed; 0 ignored; 0 measured; 0 filtered out"
+res=ok; [ $fail = 0 ] || res=FAILED
+echo "test result: $res. $n passed; $fail failed; $ign ignored; 0 measured; 0 filtered out"
+[ -z "${FAKE_EXIT101:-}" ] || exit 101
 [ $fail = 0 ] || exit 101

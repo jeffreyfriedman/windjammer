@@ -2398,6 +2398,34 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "l2" {
+        // libtest's real multi-line result forms (captured from a real test crate, see selftest/cargo.sh): `failed: MSG NAME`,
+        // `ignored: REASON NAME`, `failed (time limit exceeded) NAME`, and nested `test result:` lines inside failure output
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        // (a) a should_panic test that stopped panicking, reached by a ~filter (passes there) and an @target (fails there)
+        let a0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/l2a0.json", "abc", "")
+        ok = show("l2a", "control: ~a_test and @a_test, nothing failing, are green", 0, a0, "") && ok
+        let a1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/l2a1.json", "abc", "FAKE_ONLY_TARGET=1 FAKE_FAIL_SP=a_test::x")
+        ok = show("l2a", "a should_panic test that did not panic (`failed: MSG NAME`) is a failed test, shard still records and exits 0", 0, a1, "") && ok
+        ok = show("l2a", "MUST FAIL: the failure is in the record, named once, and is not also counted ok", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 1 and .ran.failed == 1 and (.executed | length) == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2a1.json") + " >/dev/null").status, "") && ok
+        let a3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2a3.json", "abc", "FAKE_FAIL_MSG=a_test::x FAKE_FAIL_TL=b_test::z")
+        ok = show("l2a", "a multi-line panic-message failure is named by its last token", 0, a3, "") && ok
+        ok = show("l2a", "MUST FAIL: both failures (multi-line message, time limit exceeded) are recorded", 0, run("jq -e '(.failed_names | sort) == [\"a_test::x\",\"b_test::z\"] and .ran.ok == 1 and (.problems | length) == 0' " + quote(w.dir + "/l2a3.json") + " >/dev/null").status, "") && ok
+        // (b) #[ignore = "reason"]
+        let b1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2b1.json", "abc", "FAKE_IGNORE=b_test::z")
+        ok = show("l2b", "an #[ignore = reason] test (`ignored: REASON NAME`) is ignored, not 'did not run': green", 0, b1, "") && ok
+        ok = show("l2b", "MUST FAIL: the record counts it ignored, 2 ok, no problems", 0, run("jq -e '.ran.ignored == 1 and .ran.ok == 2 and .ran.passed_lines == 2 and .ignored_names == [\"b_test::z\"] and (.problems | length) == 0' " + quote(w.dir + "/l2b1.json") + " >/dev/null").status, "") && ok
+        // (c) nested `test result: ok. 3 passed` inside the failure report
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2c1.json", "abc", "FAKE_NESTED_RESULT=1")
+        ok = show("l2c", "a nested `test result: ok. 3 passed` in failing output is not 'result lines were lost': green", 0, c1, "") && ok
+        ok = show("l2c", "MUST FAIL: passed comes from the final result line (2), the failure is recorded, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and .ran.passed_lines == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2c1.json") + " >/dev/null").status, "") && ok
+        // a failure the parser cannot read must never pass quietly
+        let d1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2d1.json", "abc", "FAKE_EXIT101=1")
+        ok = show("l2d", "MUST FAIL: cargo exits 101 with no failed test anywhere fails the shard", 1, d1, "") && ok
+        drop_world(w)
+        return ok
+    }
     if name == "k1" || name == "k2" || name == "k3" {
         return mac_case(real, name)
     }
@@ -2438,7 +2466,8 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
->>>>>>> backup/next/v0.50.0
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "l1", "l2", "h1"]
+}
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
     for need in ["jq", "git", "sh"] {
