@@ -33,10 +33,7 @@ fn is_auxiliary_nested_manifest(dir: &Path) -> bool {
         }
     }
     // Compiler-emitted output manifest at `<crate>/gen/Cargo.toml` (not a real crate root).
-    if dir.file_name().and_then(|n| n.to_str()) == Some("gen") && parent_has_manifest(dir) {
-        return true;
-    }
-    false
+    dir.file_name().and_then(|n| n.to_str()) == Some("gen") && parent_has_manifest(dir)
 }
 
 fn meta_cache_path_under_root(project_root: &Path, relative: &Path) -> PathBuf {
@@ -584,7 +581,7 @@ pub(in crate::metadata) fn merge_crate_metadata_file_with_alias(
         }
     }
     for (struct_name, fields) in &crate_meta.structs {
-        let field_types: Vec<String> = fields.iter().map(|(_, ty)| ty.clone()).collect();
+        let field_types: Vec<String> = fields.values().cloned().collect();
         all_struct_fields
             .entry(struct_name.clone())
             .or_default()

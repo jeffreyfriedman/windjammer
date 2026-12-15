@@ -67,6 +67,8 @@ fn items_mut(v: &mut Value) -> &mut Vec<Value> {
         slot.1 = Value::vec(Vec::new());
     }
     match &mut slot.1 {
+        // The explicit deref chain selects the slice-backed Vec; clippy's auto-deref suggestion does not compile here.
+        #[allow(clippy::explicit_auto_deref)]
         Value::Vec(x) => &mut **Rc::make_mut(x),
         _ => unreachable!(),
     }
