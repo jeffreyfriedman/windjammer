@@ -365,7 +365,7 @@ digraph deps {
   "interpreter" -> "module_system" [label="16"];
   "interpreter" -> "package" [label="4"];
   "interpreter" -> "parser" [label="161"];
-  "interpreter" -> "resolve" [label="16"];
+  "interpreter" -> "resolve" [label="15"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];
   "interpreter" -> "test_module_gate" [label="1"];
