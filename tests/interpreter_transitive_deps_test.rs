@@ -1,6 +1,6 @@
 //! A dependency's own path dependencies resolve in the interpreter exactly as in the compiled build: one
 //! `package::graph::package_graph` walk, every `path` relative to the `wj.toml` that declares it. A call into a
-//! module that no manifest of the graph declares is refused at load as "module `X` not resolved", naming the
+//! module that the calling package's own manifest does not declare is refused at load as "module `X` not resolved", naming the
 //! dependency chain and the manifest to fix, instead of failing at the call as an interpreter gap.
 //! The passing three-level layout (app -> dep-a -> dep-b, non-sibling directories) is the parity fixture
 //! `tests/interpreter_projects/dep_transitive_path`, run interpreted and compiled.
@@ -134,4 +134,61 @@ fn one_package_under_two_names_is_mounted_under_both() {
     write(r, "vendor/dep_b/src/lib.wj", DEP_B);
     let (ok, out, err) = wj(&r.join("app"), &["run", "--interpret"]);
     assert!(ok && out == "11 20\n", "stdout {out:?}\nstderr:\n{err}");
+}
+
+/// Each package resolves modules from its OWN manifest, as its compiled crate links only what it declares: dep-a
+/// calling `dep_b::scale` is refused even though the app declares dep-b and mounts it for the app's own calls.
+#[test]
+fn module_declared_only_by_another_package_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "app/wj.toml", &manifest("app", false, &[("dep-a", "../libs/dep_a"), ("dep-b", "../vendor/dep_b")]));
+    write(r, "app/src/main.wj", "fn main() {\n    println(\"${dep_a::total(4)} ${dep_b::scale(1)}\")\n}\n");
+    write(r, "app/t/chain_test.wj", TEST);
+    write(r, "libs/dep_a/wj.toml", &manifest("dep-a", true, &[]));
+    write(r, "libs/dep_a/src/lib.wj", DEP_A);
+    write(r, "vendor/dep_b/wj.toml", &manifest("dep-b", true, &[]));
+    write(r, "vendor/dep_b/src/lib.wj", DEP_B);
+    let app = r.join("app");
+    for args in [&["run", "--interpret"][..], &["test", "--interpret", "t"][..]] {
+        let (ok, out, err) = wj(&app, args);
+        let all = format!("{out}{err}");
+        assert!(!ok, "{args:?} should fail:\n{all}");
+        assert!(all.contains("module `dep_b` not resolved: `dep-a` calls `dep_b::scale`"), "{args:?}:\n{all}");
+        assert!(all.contains("dependency chain: app -> dep-a"), "{args:?}:\n{all}");
+        assert!(all.contains("dep_a/wj.toml does not declare it"), "{args:?}:\n{all}");
+    }
+}
+
+/// A module is std only when the interpreter's std registers functions under that module root: an undeclared
+/// module whose call path ends in a std function name (`stats::max`) is not std and is refused.
+#[test]
+fn undeclared_module_is_not_std_by_its_function_name() {
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "app/wj.toml", &manifest("app", false, &[("dep-a", "../libs/dep_a")]));
+    write(r, "app/src/main.wj", MAIN);
+    write(r, "libs/dep_a/wj.toml", &manifest("dep-a", true, &[]));
+    write(r, "libs/dep_a/src/lib.wj", "pub fn total(n: int) -> int {\n    stats::max(n, 3)\n}\n");
+    let (ok, out, err) = wj(&r.join("app"), &["run", "--interpret"]);
+    let all = format!("{out}{err}");
+    assert!(!ok, "{all}");
+    assert!(all.contains("module `stats` not resolved: `dep-a` calls `stats::max`"), "{all}");
+}
+
+/// The std modules are the first segments of the registered function paths (`fs` of `fs::read`), recorded at
+/// registration: an inner segment of a path (`tcp` of `net::tcp::connect`), its function name or a bare function
+/// (`max`) is not a module.
+#[test]
+fn std_modules_are_the_registered_module_roots() {
+    use windjammer::interpreter::{builtins::Registry, value::Value};
+    let mut r = Registry::default();
+    r.func("net::tcp::connect", |_, _| Ok(Value::Unit));
+    r.func("max", |_, _| Ok(Value::Unit));
+    assert!(r.provides_module("net"));
+    for not_a_root in ["tcp", "connect", "max", "dep_b"] {
+        assert!(!r.provides_module(not_a_root), "`{not_a_root}` is not the root of a registered path");
+    }
+    let std = Registry::standard();
+    assert!(std.provides_module("fs") && std.provides_module("thread") && !std.provides_module("dep_b"));
 }

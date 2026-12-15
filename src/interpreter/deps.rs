@@ -1,6 +1,7 @@
 //! Windjammer dependencies loaded as source: the project's `wj.toml` graph (`package::graph::package_graph`, the
 //! same resolution the compiled build generates its crates from), each library mounted as a top-level crate module.
-//! A call into a module that no manifest of the graph declares is refused at load, naming the dependency chain.
+//! A call into a module that the calling package's own `wj.toml` does not declare is refused at load, naming the
+//! dependency chain.
 
 use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::{parse_files, LoadedFile};
@@ -148,11 +149,23 @@ impl Packages {
         names.join(" -> ")
     }
 
-    /// Refuse a call whose path starts at a module nothing resolves (`known` says which module roots the run has
-    /// besides the mounted crates: std, Rust crates, the interpreter's own modules). The compiled build fails to link
-    /// such a call, so the interpreter refuses the program before it runs, naming the package that makes the call,
-    /// its dependency chain and the manifest that would declare the module.
-    pub(crate) fn check_calls(&self, resolved: &ResolvedProgram<'_>, known: &dyn Fn(&str, &str) -> bool) -> Result<(), RuntimeError> {
+    /// Does the package `pkg` provide the module root `head` to its own code? Its compiled crate links exactly what
+    /// its own `wj.toml` declares, so this is decided from that package's declarations alone: the language roots,
+    /// the crate names it declares (Windjammer and Rust), its own crate names (`project_crates` for the project),
+    /// and the interpreter's std modules (`std_module`). A module another package declares is not visible here.
+    fn provides(&self, pkg: usize, head: &str, project_crates: &[&str], std_module: &dyn Fn(&str) -> bool) -> bool {
+        let p = &self.list[pkg];
+        matches!(head, "std" | "core" | "alloc" | "crate" | "self" | "super")
+            || p.declares.iter().any(|n| n.crate_name() == head)
+            || p.mounted_as.iter().any(|m| m == head)
+            || (pkg == 0 && project_crates.contains(&head))
+            || std_module(head)
+    }
+
+    /// Refuse a call whose path starts at a module the calling package does not provide ([`Self::provides`]). The
+    /// compiled build fails to link such a call, so the interpreter refuses the program before it runs, naming the
+    /// package that makes the call, its dependency chain and the manifest that would declare the module.
+    pub(crate) fn check_calls(&self, resolved: &ResolvedProgram<'_>, project_crates: &[&str], std_module: &dyn Fn(&str) -> bool) -> Result<(), RuntimeError> {
         if self.list.is_empty() {
             return Ok(()); // no manifest: nothing declares anything
         }
@@ -162,21 +175,23 @@ impl Packages {
             if !call.callee.contains("::") && super::intrinsics::Intrinsic::from_call_name(&call.callee).is_some() {
                 continue;
             }
-            let head = path.split("::").next().unwrap_or("");
-            // a module root is a lowercase path head that is not a primitive type (`Self::f` in `impl T for i64`)
-            if !head.starts_with(|c: char| c.is_lowercase()) || crate::resolve::is_prelude_type(head) {
+            // `Self::f` in an impl for a type the program does not declare (`impl T for i64`): the path is that type
+            if call.callee.split("::").next() == Some("Self") {
                 continue;
             }
+            let head = path.split("::").next().unwrap_or("");
+            // `path` is the whole callee when its head names nothing in scope (`dep_b::scale`), or what a `use`
+            // binds the head to (`std::fs` for `fs::read` after `use std::fs`), which the rest of the callee follows
             let full = match call.callee.split_once("::") {
-                Some((_, rest)) => format!("{path}::{rest}"),
-                None => path.clone(),
+                Some((_, rest)) if *path != call.callee => format!("{path}::{rest}"),
+                _ => path.clone(),
             };
             let module = resolved.collected.module_path_of(call.module);
             let pkg = self.containing(module.split("::").next().unwrap_or(""));
             let p = &self.list[pkg];
             // a declared path dependency whose directory is not there
             let missing_dir = p.declares.iter().find(|n| n.crate_name() == head && n.source.starts_with("path+") && n.root.as_ref().is_some_and(|r| !r.exists()));
-            if missing_dir.is_none() && known(head, &full) {
+            if missing_dir.is_none() && self.provides(pkg, head, project_crates, std_module) {
                 continue;
             }
             let why = match missing_dir {
