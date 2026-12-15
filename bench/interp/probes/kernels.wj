@@ -426,6 +426,14 @@ fn join_ints(v: Vec<int>) -> string {
     s
 }
 
+// The provenance line body of a recorded binary: "<sha256>  <file name>". Only the file name is recorded, never the directory:
+// the directory is this machine's layout, and recorded corpora must stay location-free (recorded_corpus_location_free_gate).
+fn binary_provenance(wj: string) -> string {
+    let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
+    let parts = strings.split(wj, "/")
+    "${words[0]}  ${parts[parts.len() - 1]}"
+}
+
 // The sha256 of each binary in an A/A output ("# <sha>  <path>" lines): the two must be the same file.
 fn check_same_binary(text: string, source: string) {
     let mut shas: Vec<string> = Vec::new()
@@ -718,7 +726,7 @@ fn main() {
     // The first run in an empty cache does one-off work (about 90M Ir), so prime it before measuring anything.
     for wj in bins {
         sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")
-        println("# " + sh("sha256sum " + quote(wj)))
+        println("# " + binary_provenance(wj))
     }
     if time_only {
         println("# Ir skipped (--time-only)")
