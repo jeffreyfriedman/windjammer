@@ -178,7 +178,7 @@ impl Parser {
                                 if i > 0 {
                                     type_str.push_str(", ");
                                 }
-                                type_str.push_str(&self.type_to_string(ty));
+                                type_str.push_str(&crate::type_display::format_wj_type(ty));
                             }
                             type_str.push('>');
 
