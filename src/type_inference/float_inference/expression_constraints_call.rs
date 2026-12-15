@@ -77,7 +77,7 @@ impl FloatInference {
             .find_map(|k| self.function_signatures.get(k).cloned());
         let func_name = lookup_keys
             .iter()
-            .find(|k| self.function_signatures.contains_key(*k))
+            .find(|k| self.function_signatures.contains_key(k))
             .cloned()
             .or_else(|| lookup_keys.first().cloned());
 

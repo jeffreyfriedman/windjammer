@@ -8,7 +8,7 @@ use crate::lexer;
 use crate::parser;
 use crate::test_runner;
 
-use crate::cli_args::{Cli, Commands, CompilationTarget};
+use crate::cli_args::{Cli, Commands};
 use crate::cli_project_build::find_wj_files;
 use anyhow::Result;
 use clap::Parser;
