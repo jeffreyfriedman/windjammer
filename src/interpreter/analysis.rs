@@ -275,9 +275,9 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
                             }
                         }
                     }
-                } else if let ([.., ty, method], Some((_, receiver))) = (segs.as_slice(), arguments.first()) {
+                } else if let ([.., method], Some((_, receiver))) = (segs.as_slice(), arguments.first()) {
                     // `Trait::method(x, ..)` is `x.method(..)`
-                    if let Some(r) = root(receiver).filter(|_| it.traits.contains_key(*ty) && writes_receiver(it, method)) {
+                    if let Some(r) = root(receiver).filter(|_| it.trait_of_path(module, &segs).is_some() && writes_receiver(it, method)) {
                         out.insert(r);
                     }
                 }
