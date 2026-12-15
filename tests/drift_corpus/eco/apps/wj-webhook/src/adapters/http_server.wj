@@ -82,6 +82,7 @@ fn to_response(reply: HttpReply) -> ServerResponse {
 }
 
 fn apply_extra_headers(resp: ServerResponse, block: string) -> ServerResponse {
+    let mut resp = resp
     if strings_len(block) == 0 {
         return resp
     }
