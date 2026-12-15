@@ -40,7 +40,7 @@ fn small_widths_and_other_formats_round_trip() {
 fn mip_levels_read_back_at_their_own_size() {
     let mut d = device();
     let t = d.create_texture(8, 8, 3, "rgba8unorm", false).unwrap();
-    d.write_texture(t, 1, &vec![9u8; 4 * 4 * 4]).unwrap();
+    d.write_texture(t, 1, &[9u8; 4 * 4 * 4]).unwrap();
     assert_eq!(d.read_texture(t, 1).unwrap(), vec![9u8; 64]);
     assert_eq!(d.read_texture(t, 2).unwrap().len(), 2 * 2 * 4);
 }

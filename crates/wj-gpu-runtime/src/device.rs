@@ -222,7 +222,7 @@ impl Device {
     /// Run a compute pass and wait for it. Each dispatch is [x, y, z] workgroups.
     pub fn dispatch(&mut self, pipeline: Handle, binds: &[(u32, u32, Handle)], groups: [u32; 3]) -> Result<(), String> {
         let pid = self.resolve(pipeline, ResourceKind::ComputePipeline)?;
-        if groups.iter().any(|g| *g == 0) {
+        if groups.contains(&0) {
             return Err("dispatch workgroup counts must be greater than zero".to_string());
         }
         let pass = PassDesc {

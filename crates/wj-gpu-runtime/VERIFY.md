@@ -1,15 +1,17 @@
 # wj_gpu runtime verify
 
-Written without building. Run on a build slot (slot2.sh, private target); never bare cargo.
+Run on a build slot (slot2.sh, private target); never bare cargo.
 Moved here from the ecosystem package `packages/wj-gpu` (owner decision 2026-12-05); also add
 `crates/wj-gpu-runtime` to the allowed rust-interop crates list wherever it is gated.
 
 ## Commands
 1. `cargo test -p wj_gpu --no-default-features` : fake-backend gates. Expected 6 test binaries, 0 failed
    (g2_adapter 8, g3_validation 9, g4_readback 6, g6_boundary 3, g11_golden_compute 4, lifetime 5).
-2. `cargo build -p wj_gpu` : compiles `wgpu_backend.rs`; `InstanceDescriptor::default()` is unchecked against wgpu 29.
-3. `cargo clippy -p wj_gpu --no-default-features --all-targets` : no new warnings.
-Cargo.lock will change (wgpu, pollster); commit it from the slot.
+2. `cargo build -p wj_gpu --locked` : default features, compiles `wgpu_backend.rs` against wgpu 29.0.4.
+3. `cargo clippy -p wj_gpu --all-targets --locked -- -D warnings` : default features, zero warnings. Repeat with `--no-default-features`.
+4. `sh scripts/verify-wj-gpu-runtime.sh` runs commands 2 and 3 as one gate (CI: `scripts/ci/jobs/gpu.steps`, step `wj-gpu-runtime`);
+   `sh scripts/verify-wj-gpu-runtime.sh --self-test` plants `InstanceDescriptor::default()` and requires the gate to go red (step `wj-gpu-runtime-selftest`).
+Commands 2 and 3 are required because the fake-backend tests never compile the wgpu path. `Cargo.lock` is committed and `--locked` enforces it.
 
 ## Mutation checks (each must turn a named test red; revert after)
 - G2: `adapter.rs` `check_adapter` returns `Ok(())` first -> g2 software tests fail.
