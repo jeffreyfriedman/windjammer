@@ -22,6 +22,25 @@ fn ty_with(t: IntTy, args: &[Value]) -> IntTy {
     }
 }
 
+/// `Some(n)` when `n` fits `t`, else `None` (the overflow answer of a `checked_*` method).
+fn checked_in(t: IntTy, n: i128) -> Value {
+    if t.fits(n) {
+        Value::some(Value::Int(n, t))
+    } else {
+        Value::none()
+    }
+}
+
+/// `floor(log_b(x))` for `x > 0` and `b >= 2`.
+fn ilog_of(x: i128, b: i128) -> i128 {
+    let (mut n, mut acc) = (0, x);
+    while acc >= b {
+        acc /= b;
+        n += 1;
+    }
+    n
+}
+
 fn float_of(v: &Value) -> (f64, FloatTy) {
     match v {
         Value::Float(f, t) => (*f, *t),
@@ -177,6 +196,71 @@ fn register_int(r: &mut Registry) {
     int_pure!(r, "checked_neg", |_, v, _| {
         let (n, t) = int_of(v);
         Ok(if t.fits(-n) { Value::some(Value::Int(-n, t)) } else { Value::none() })
+    });
+    // The remaining integer `checked_*` methods of rustc's std, with its results: `None` for overflow, a zero divisor,
+    // and the inputs a method does not define (a log of zero or less, a negative square root).
+    int_pure!(r, "checked_abs", |_, v, _| {
+        let (n, t) = int_of(v);
+        Ok(if t.fits(n.abs()) { Value::some(Value::Int(n.abs(), t)) } else { Value::none() })
+    });
+    int_pure!(r, "checked_div_euclid", |_, v, a| {
+        let (x, t) = int_of(v);
+        let (y, _) = int_of(&arg(&a, 0, "checked_div_euclid")?);
+        let t = ty_with(t, &a);
+        Ok(if y == 0 { Value::none() } else { checked_in(t, x.div_euclid(y)) })
+    });
+    int_pure!(r, "checked_rem_euclid", |_, v, a| {
+        let (x, t) = int_of(v);
+        let (y, _) = int_of(&arg(&a, 0, "checked_rem_euclid")?);
+        let t = ty_with(t, &a);
+        // `MIN % -1` overflows in rustc even though the remainder is 0: it is `None` there
+        Ok(if y == 0 || !t.fits(x.div_euclid(y)) { Value::none() } else { checked_in(t, x.rem_euclid(y)) })
+    });
+    int_pure!(r, "checked_ilog", |_, v, a| {
+        let (x, _) = int_of(v);
+        let (b, _) = int_of(&arg(&a, 0, "checked_ilog")?);
+        Ok(if x <= 0 || b < 2 { Value::none() } else { Value::some(Value::Int(ilog_of(x, b), IntTy::U32)) })
+    });
+    int_pure!(r, "checked_ilog2", |_, v, _| {
+        let (x, _) = int_of(v);
+        Ok(if x <= 0 { Value::none() } else { Value::some(Value::Int(ilog_of(x, 2), IntTy::U32)) })
+    });
+    int_pure!(r, "checked_ilog10", |_, v, _| {
+        let (x, _) = int_of(v);
+        Ok(if x <= 0 { Value::none() } else { Value::some(Value::Int(ilog_of(x, 10), IntTy::U32)) })
+    });
+    int_pure!(r, "checked_isqrt", |_, v, _| {
+        let (x, t) = int_of(v);
+        if x < 0 {
+            return Ok(Value::none());
+        }
+        let mut s = (x as f64).sqrt() as i128;
+        while s * s > x {
+            s -= 1;
+        }
+        while (s + 1).checked_mul(s + 1).is_some_and(|q| q <= x) {
+            s += 1;
+        }
+        Ok(Value::some(Value::Int(s, t)))
+    });
+    int_pure!(r, "checked_next_power_of_two", |_, v, _| {
+        let (x, t) = int_of(v);
+        let p = if x <= 1 { 1 } else { 1i128.checked_shl((x - 1).ilog2() + 1).unwrap_or(i128::MAX) };
+        Ok(checked_in(t, p))
+    });
+    int_pure!(r, "checked_next_multiple_of", |_, v, a| {
+        let (x, t) = int_of(v);
+        let (m, _) = int_of(&arg(&a, 0, "checked_next_multiple_of")?);
+        if m == 0 {
+            return Ok(Value::none());
+        }
+        let rem = x.rem_euclid(m);
+        Ok(checked_in(t, if rem == 0 { x } else { x + (m - rem) }))
+    });
+    int_pure!(r, "checked_add_signed", |_, v, a| {
+        let (x, t) = int_of(v);
+        let (y, _) = int_of(&arg(&a, 0, "checked_add_signed")?);
+        Ok(checked_in(t, x + y))
     });
     int_pure!(r, "saturating_add", |_, v, a| saturating(BinaryOp::Add, v, &a));
     int_pure!(r, "saturating_sub", |_, v, a| saturating(BinaryOp::Sub, v, &a));
