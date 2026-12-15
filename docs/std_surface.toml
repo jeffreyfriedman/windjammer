@@ -41,7 +41,7 @@
 #                unknown-method error still quotes this row's replacement as its hint) | pending (counted, not removed:
 #                waits for an owner decision)
 #   fix          auto (lexical, always safe) | typed (needs the checker's receiver type) | manual (reported, not rewritten)
-#   note         optional: behaviour change or reason
+#   note         optional: behavior change or reason
 
 schema = 1
 

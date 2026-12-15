@@ -33,6 +33,8 @@ mod inline_pure;
 mod ovf_elide;
 mod bounds_elide;
 mod shadow;
+mod offload;
+pub(crate) mod gpu_launch;
 pub(crate) mod osr;
 mod rt;
 mod rows;
@@ -54,10 +56,12 @@ pub(crate) struct JitFn {
 }
 
 impl JitFn {
-    /// Run it; `None` = bailed out (run the call in the closure engine instead).
-    pub(crate) fn call(&self, a: &[i64]) -> Option<i64> {
-        let mut status: i64 = 0;
-        let st: *mut i64 = &mut status;
+    /// Run it; `None` = bailed out (run the call in the closure engine instead). `stop`: the interpreter's stop flag,
+    /// which the code polls at every call and loop head; the closure engine then reports the stop.
+    pub(crate) fn call(&self, a: &[i64], stop: *const std::sync::atomic::AtomicBool) -> Option<i64> {
+        // the status word, then the address of the stop flag (`Tr::poll_stop` reads it through the status pointer)
+        let mut cell: [i64; 2] = [0, stop as i64];
+        let st: *mut i64 = cell.as_mut_ptr();
         // SAFETY: `ptr` is a finalized function of the module kept alive by `Jit`, with exactly
         // `arity` i64 parameters followed by the depth and the status pointer.
         let r = unsafe {
@@ -69,7 +73,7 @@ impl JitFn {
                 _ => std::mem::transmute::<*const u8, extern "C" fn(i64, i64, i64, i64, i64, *mut i64) -> i64>(self.ptr)(a[0], a[1], a[2], a[3], 0, st),
             }
         };
-        (status == 0).then_some(r)
+        (cell[0] == 0).then_some(r)
     }
 }
 
@@ -296,6 +300,7 @@ fn translate(
     // recursion budget
     let too_deep = tr.b.ins().icmp_imm(IntCC::SignedGreaterThan, depth, MAX_DEPTH);
     tr.bail_if(too_deep);
+    tr.poll_stop();
     for (param, v) in f.params.iter().zip(&p[..n]) {
         let var = tr.b.declare_var(types::I64);
         tr.b.def_var(var, *v);
@@ -338,6 +343,13 @@ impl Tr<'_> {
         self.ended = true;
         self.dead();
         self.ended = true;
+    }
+
+    /// `if *stop_flag { *status = 1; return 0 }`: the stop flag's address sits after the status word.
+    fn poll_stop(&mut self) {
+        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.status, 8);
+        let set = self.b.ins().load(types::I8, MemFlags::trusted(), at, 0);
+        self.bail_if(set);
     }
 
     /// `if cond { *status = 1; return 0 }`
@@ -413,6 +425,7 @@ impl Tr<'_> {
                 let (head, body_b, exit) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
                 self.b.ins().jump(head, &[]);
                 self.b.switch_to_block(head);
+                self.poll_stop();
                 let T::Bool(c) = self.expr(condition)? else { return None };
                 self.b.ins().brif(c, body_b, &[], exit, &[]);
                 self.b.switch_to_block(body_b);
@@ -565,7 +578,7 @@ impl Interpreter {
                 _ => return None,
             }
         }
-        let r = j.call(&a[..j.arity])?;
+        let r = j.call(&a[..j.arity], std::sync::Arc::as_ptr(&self.stop))?;
         self.rstack.truncate(base);
         Some(r)
     }

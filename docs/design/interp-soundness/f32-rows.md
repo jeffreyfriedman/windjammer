@@ -121,7 +121,7 @@ where the bound check sits: before the store.
   marks the row-view load. It does not rest on a producer invariant (there is none: some producers leave an unrounded
   carrier under the `F32` tag); the view and the stores through it check the cells.
 - `f32rowwidth` is implemented as a 4-byte access (the cell's width); the design names the int payload offset, which
-  in this layout is a neighbouring field of the same `Value` and gives a weaker mutant.
+  in this layout is a neighboring field of the same `Value` and gives a weaker mutant.
 
 ## Tests
 

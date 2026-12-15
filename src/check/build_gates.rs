@@ -54,18 +54,22 @@ fn gate(checked: &super::Checked, warnings: bool, emit: &mut dyn FnMut(String), 
 /// program for all of them, the one `interpreter::loader::test_program_files` loads); any other test file is a
 /// program of its own.
 pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
-    use crate::module_system::{script_modules::same_file, sources};
-    let mut packages: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+    use crate::module_system::{script_modules::canon, sources};
+    use std::collections::HashSet;
+    // per package: its files and their canonical paths (membership in O(1), not a canonicalize per pair)
+    let mut packages: Vec<(PathBuf, Vec<PathBuf>, HashSet<PathBuf>)> = Vec::new();
     let mut out = Vec::new();
     for file in files {
         match sources::package_crate_root(file) {
             Some((root, entry)) => {
-                if !packages.iter().any(|(r, _)| *r == root) {
-                    packages.push((root.clone(), sources::program_sources(&root, &entry)?.into_iter().map(|s| s.file).collect()));
+                if !packages.iter().any(|(r, _, _)| *r == root) {
+                    let all: Vec<PathBuf> = sources::program_sources(&root, &entry)?.into_iter().map(|s| s.file).collect();
+                    let seen = all.iter().map(|f| canon(f)).collect();
+                    packages.push((root.clone(), all, seen));
                 }
-                let Some((_, all)) = packages.iter_mut().find(|(r, _)| *r == root) else { continue };
+                let Some((_, all, seen)) = packages.iter_mut().find(|(r, _, _)| *r == root) else { continue };
                 for f in super::files::collect(file)? {
-                    if !all.iter().any(|a| same_file(a, &f)) {
+                    if seen.insert(canon(&f)) {
                         all.push(f);
                     }
                 }
@@ -73,7 +77,7 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
             None => out.push(Program::at(file)?),
         }
     }
-    for (root, mut all) in packages {
+    for (root, mut all, _) in packages {
         all.sort();
         out.push(Program::of(&root, &all)?);
     }

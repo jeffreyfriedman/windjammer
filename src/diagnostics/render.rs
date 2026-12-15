@@ -38,7 +38,7 @@ impl Format {
 pub fn render_agent(d: &Diagnostic) -> String {
     let at = d.primary_span.as_ref().map(|s| format!("{}:{}:{}: ", s.file, s.line_start, s.col_start)).unwrap_or_default();
     let mut out = format!("{at}{} {}: {}", level(d.severity), d.code, d.message.replace('\n', " "));
-    if let Some(h) = d.help.first().filter(|h| !d.fixes.iter().any(|f| (!f.description.is_empty() && h.starts_with(f.description.as_str())))) {
+    if let Some(h) = d.help.first().filter(|h| !d.fixes.iter().any(|f| !f.description.is_empty() && h.starts_with(f.description.as_str()))) {
         out.push_str(&format!(" | help: {}", h.replace('\n', " ")));
     }
     for f in &d.fixes {
@@ -128,7 +128,7 @@ pub fn collapse_repeated_lint_blocks(text: &str, relative_to: Option<&str>) -> S
     let mut out = String::new();
     let mut prev_key: Option<String> = None;
     let mut block: Vec<&str> = Vec::new();
-    let mut flush = |block: &mut Vec<&str>, out: &mut String, prev_key: &mut Option<String>| {
+    let flush = |block: &mut Vec<&str>, out: &mut String, prev_key: &mut Option<String>| {
         if block.is_empty() {
             return;
         }
@@ -156,33 +156,6 @@ pub fn collapse_repeated_lint_blocks(text: &str, relative_to: Option<&str>) -> S
     }
     flush(&mut block, &mut out, &mut prev_key);
     out
-}
-
-#[cfg(test)]
-mod agent_lint_tests {
-    use super::{agent_lint_text, collapse_repeated_lint_blocks};
-
-    #[test]
-    fn a_repeated_lint_block_keeps_only_its_header_and_location() {
-        let block = |n: &str| format!("warning: m `{n}` [W0016]\n  --> f.wj:1:1\n  = note: long\n  = help: h\n\n");
-        let got = collapse_repeated_lint_blocks(&format!("{}{}", block("a"), block("b")), None);
-        assert_eq!(got, format!("{}warning: m `b` [W0016]\n  --> f.wj:1:1\n\n", block("a")));
-    }
-
-    #[test]
-    fn lint_blocks_become_one_line_each_and_repeated_help_is_said_once() {
-        let block = |name: &str| {
-            format!("warning: trait method `{name}` has no body [W0016]\n  --> /w/main.wj:1:1\n  = note: long note\n  = help: write `&self`\n\n")
-        };
-        let text = format!("{}{}error[WJ0034]: x\n", block("A::a"), block("A::b"));
-        let got = agent_lint_text(&text, Some("/w"));
-        assert_eq!(
-            got,
-            "main.wj:1:1: warning W0016: trait method `A::a` has no body | help: write `&self`\n\
-             main.wj:1:1: warning W0016: trait method `A::b` has no body\n\
-             error[WJ0034]: x\n"
-        );
-    }
 }
 
 /// Render one diagnostic in `format`.
@@ -248,4 +221,31 @@ fn excerpt(span: &Span, primary: bool, source_of: &dyn Fn(&str) -> Option<String
     }
     out.push('\n');
     out
+}
+
+#[cfg(test)]
+mod agent_lint_tests {
+    use super::{agent_lint_text, collapse_repeated_lint_blocks};
+
+    #[test]
+    fn a_repeated_lint_block_keeps_only_its_header_and_location() {
+        let block = |n: &str| format!("warning: m `{n}` [W0016]\n  --> f.wj:1:1\n  = note: long\n  = help: h\n\n");
+        let got = collapse_repeated_lint_blocks(&format!("{}{}", block("a"), block("b")), None);
+        assert_eq!(got, format!("{}warning: m `b` [W0016]\n  --> f.wj:1:1\n\n", block("a")));
+    }
+
+    #[test]
+    fn lint_blocks_become_one_line_each_and_repeated_help_is_said_once() {
+        let block = |name: &str| {
+            format!("warning: trait method `{name}` has no body [W0016]\n  --> /w/main.wj:1:1\n  = note: long note\n  = help: write `&self`\n\n")
+        };
+        let text = format!("{}{}error[WJ0034]: x\n", block("A::a"), block("A::b"));
+        let got = agent_lint_text(&text, Some("/w"));
+        assert_eq!(
+            got,
+            "main.wj:1:1: warning W0016: trait method `A::a` has no body | help: write `&self`\n\
+             main.wj:1:1: warning W0016: trait method `A::b` has no body\n\
+             error[WJ0034]: x\n"
+        );
+    }
 }

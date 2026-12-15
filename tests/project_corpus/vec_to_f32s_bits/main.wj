@@ -1,0 +1,51 @@
+// Vec<f64>.to_f32s() rounds to nearest-even like `as f32`; a NaN becomes a quiet NaN that keeps its sign and the top
+// 22 payload bits of its f64 mantissa (bits 50..29), computed with bit operations on both engines.
+// Each line is the f32 bit pattern (decimal) of one element, in order; the expected values come from Python's struct module.
+// expect: 1036831949
+// expect: 1266679808
+// expect: 0
+// expect: 2147483648
+// expect: 1
+// expect: 2
+// expect: 0
+// expect: 2139095040
+// expect: 4286578688
+// expect: 2139095040
+// expect: 4286578688
+// expect: 1065353217
+// expect: 1080033280
+// expect: 2143289344
+// expect: 4290772992
+// expect: 2143289345
+// expect: 2143289344
+// expect: 4290775322
+// expect: 2147483647
+// expect: 0
+fn main() {
+    let mut xs: Vec<f64> = Vec::new()
+    xs.push(0.1)
+    xs.push(16777217.0)
+    xs.push(0.0)
+    xs.push(-0.0)
+    xs.push(1e-45)
+    xs.push(3e-45)
+    xs.push(7.006492321624085e-46)
+    xs.push(1e300)
+    xs.push(-1e300)
+    xs.push(f64::INFINITY)
+    xs.push(f64::NEG_INFINITY)
+    xs.push(1.000000059604645)
+    xs.push(3.5)
+    xs.push(f64::from_bits(0x7ff8000000000000))
+    xs.push(f64::from_bits(0xfff8000000000001))
+    xs.push(f64::from_bits(0x7ff0000020000000))
+    xs.push(f64::from_bits(0x7ff0000000000001))
+    xs.push(f64::from_bits(0xfff00123456789ab))
+    xs.push(f64::from_bits(0x7ff7ffffffffffff))
+    let ys: Vec<f32> = xs.to_f32s()
+    for y in ys {
+        println("{}", y.to_bits())
+    }
+    let none: Vec<f64> = Vec::new()
+    println("{}", none.to_f32s().len())
+}

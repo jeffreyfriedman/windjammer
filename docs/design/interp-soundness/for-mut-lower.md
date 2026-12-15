@@ -4,7 +4,7 @@ last_verified: c29708d19
 ---
 # Soundness: a writing loop as an index loop (stage 1 of [interp-for-in-mut.md](../interp-for-in-mut.md))
 
-With `wj run --for-mut-lower` (or `WJ_FOR_MUT_LOWER=1`; off by default) the resolved engine compiles some writing
+By default (`wj run --for-mut-lower`; `WJ_FOR_MUT_LOWER=0` turns it off) the resolved engine compiles some writing
 loops `for p in mut v` (ADR-0049) as
 
 ```text
@@ -43,7 +43,7 @@ the whole copy back unless the body failed. The accepted body:
 3. **Reads what it wrote.** A read of `p.f` after `p.f` was assigned sees the new value in both forms (the copy in one,
    the element in the other).
 4. **Never exits early.** No `break`, `continue` or `return`; so every turn runs the whole body and then the step. The
-   label is kept on the `while`, so a labelled `continue` from an inner loop would still find it (none is accepted).
+   label is kept on the `while`, so a labeled `continue` from an inner loop would still find it (none is accepted).
 5. **Reads the length once.** As the write-back loop does; the body cannot change the length anyway.
 6. **Writes through shared storage the same way.** `v[#i].a.f = x` is stored by the walker's `assign_to_place`, which
    copies on write through every shared `Rc` on the path, as `Place::write` does for the whole element. Elements built

@@ -12,7 +12,7 @@ exit and deopt" and it could not be argued there. This note is that argument. Th
 `Ctx` gets one push record: `pk` (key: 0 = empty, else `view_key(slot, element type)`), `pptr` (address of element 0),
 `plen` (the PENDING length), `pcap` (capacity), `pvec` (address of the `Vec<bool>` / `Vec<i64>` / `Vec<f64>` inside the
 packed body) and `pkind`. While the record is armed the real `Vec` header is STALE: its `len` is the length at arm time;
-elements `[len, plen)` are initialised in spare capacity.
+elements `[len, plen)` are initialized in spare capacity.
 
 * Machine code `v.push(x)` (an eligible site, below): `pk == key(slot, type) && plen < pcap` -> store the element at
   `pptr + plen*size`, `plen += 1`, count `pushinl`. Otherwise call the helper (a normal `rt::push`).
@@ -71,7 +71,7 @@ buffer can move. That clear is pinned by `tests/engine_parity/jit_push_view_clea
 
 ## 4. Capacity growth
 The inline path never allocates: it requires `plen < pcap`. At capacity the helper runs: flush (real len = pending),
-then the existing `Packed` push (`Vec::push` reallocates with its normal doubling, so the memory behaviour is the old
+then the existing `Packed` push (`Vec::push` reallocates with its normal doubling, so the memory behavior is the old
 one), then arm again from the NEW buffer (`pptr`, `pcap` re-read, nothing from the old buffer is kept). Views were
 cleared first, so nothing can point at the old buffer. A first push to an empty `Values` body or any unpacked body goes
 through the helper's general path and arms only if the result is packed with the pushed type.

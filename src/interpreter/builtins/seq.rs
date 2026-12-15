@@ -179,6 +179,8 @@ pub fn collect_into(items: Vec<Value>, hint: Option<&Type>) -> R {
 
 pub fn register(r: &mut Registry) {
     register_vec(r);
+    // `Vec<float>` to `Vec<f32>`, rounding to nearest like `as f32`; packed to packed, no `Value` per element
+    r.pure(Kind::Vec, "to_f32s", |_, v, _| to_f32s(&vec_of(v)));
     super::iter::register(r);
 }
 
@@ -188,6 +190,29 @@ fn reverse_vec(it: &mut Interpreter, v: &mut Value, _: Vec<Value>) -> R {
         vec_mut(v).reverse();
     }
     Ok(Value::Unit)
+}
+
+/// `xs.to_f32s()`: every element rounded to `f32` (round to nearest, ties to even, like `as f32`). A NaN becomes a QUIET
+/// NaN that keeps its sign and the top 22 payload bits of its mantissa (`value::f64_to_f32_bits_quiet`, explicit bit
+/// operations); a signalling NaN is quieted, as the hardware conversion does. The compiled backend does the same.
+/// A non-float element is an error.
+fn to_f32s(body: &VecBody) -> R {
+    use crate::interpreter::value::f64_to_f32_bits_quiet as bits;
+    use crate::interpreter::vecbody::Packed;
+    let q = |x: f64| f32::from_bits(bits(x));
+    let out: Vec<f32> = match body.packed() {
+        Some(Packed::Float(v, _)) => v.iter().map(|x| q(*x)).collect(),
+        Some(Packed::F32(v)) => v.iter().map(|x| q(crate::interpreter::value::f32_bits_to_carrier(x.to_bits()))).collect(),
+        _ => (0..body.len())
+            .map(|i| match body.get_value(i) {
+                Some(Value::Float(x, _)) => Ok(q(x)),
+                Some(x) => Err(format!("to_f32s: expected a float element, found {}", x.type_name())),
+                None => Err("to_f32s: the vector changed".to_string()),
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|m: String| crate::interpreter::error::semantic(m))?,
+    };
+    Ok(Value::Vec(Rc::new(VecBody::from_packed(Packed::F32(out)))))
 }
 
 fn register_vec(r: &mut Registry) {
@@ -556,4 +581,72 @@ fn vec_push(it: &mut Interpreter, v: &mut Value, a: Vec<Value>) -> R {
     body.push_value(x);
     it.fast.packed += body.packed().is_some() as u64;
     Ok(Value::Unit)
+}
+
+#[cfg(test)]
+mod to_f32s_tests {
+    use super::*;
+    use crate::interpreter::vecbody::{f32_carrier, Packed};
+
+    fn bits_of(v: &Value) -> Vec<u32> {
+        let Value::Vec(b) = v else { panic!("not a vec") };
+        match b.packed() {
+            Some(Packed::F32(x)) => x.iter().map(|f| f.to_bits()).collect(),
+            other => panic!("expected a packed F32 body, found {other:?}"),
+        }
+    }
+
+    fn floats(xs: &[f64]) -> Value {
+        let mut b = VecBody::default();
+        xs.iter().for_each(|x| b.push_value(Value::Float(*x, FloatTy::F64)));
+        Value::Vec(Rc::new(b))
+    }
+
+    #[test]
+    fn to_f32s_rounds_to_nearest_like_as_f32() {
+        let xs = [0.1f64, 16777217.0, 1.000_000_06, -0.1, 1e-46, 3.5, f64::INFINITY];
+        let out = to_f32s(&*match floats(&xs) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        assert_eq!(bits_of(&out), xs.iter().map(|x| (*x as f32).to_bits()).collect::<Vec<_>>());
+        assert_eq!(bits_of(&out)[0], 0x3dcc_cccd, "0.1 rounds up; truncation would give 0x3dcccccc");
+    }
+
+    #[test]
+    fn to_f32s_packed_to_packed_and_elements_read_back_as_f32() {
+        let src = floats(&[1.5, 2.5]);
+        let Value::Vec(b) = &src else { panic!() };
+        assert!(matches!(b.packed(), Some(Packed::Float(..))), "the source is a packed f64 body");
+        let out = to_f32s(b).unwrap();
+        let Value::Vec(o) = &out else { panic!() };
+        assert!(!o.unpacked_cache_built(), "no Value is built per element");
+        assert!(matches!(o.get_value(1), Some(Value::Float(x, FloatTy::F32)) if x == 2.5));
+    }
+
+    #[test]
+    fn to_f32s_quiets_nans_keeping_sign_and_top_payload_and_keeps_zero_signs() {
+        // f32 carriers: quiet NaNs are unchanged, a signalling NaN gets the quiet bit, zeros and subnormals are exact
+        let input = [0x7fc0_0001u32, 0xffc1_2345, 0x7f80_0001, 0x8000_0000, 0x0000_0001];
+        let want = [0x7fc0_0001u32, 0xffc1_2345, 0x7fc0_0001, 0x8000_0000, 0x0000_0001];
+        let carriers: Vec<f64> = input.iter().map(|b| f32_carrier(f32::from_bits(*b))).collect();
+        let out = to_f32s(&*match floats(&carriers) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        assert_eq!(bits_of(&out), want);
+        // real f64 NaNs: sign and mantissa bits 50..29 survive, the quiet bit is set, lower payload bits are dropped
+        let f64s = [0x7ff0_0000_2000_0000u64, 0x7ff0_0000_0000_0001, 0xfff0_0123_4567_89ab, 0x7ff8_0000_0000_0000];
+        let xs: Vec<f64> = f64s.iter().map(|b| f64::from_bits(*b)).collect();
+        let out = to_f32s(&*match floats(&xs) { Value::Vec(b) => b, _ => unreachable!() }).unwrap();
+        assert_eq!(bits_of(&out), [0x7fc0_0001, 0x7fc0_0000, 0xffc0_091a, 0x7fc0_0000]);
+    }
+
+    #[test]
+    fn to_f32s_of_a_non_float_vector_is_an_error() {
+        let body = VecBody::from(vec![Value::str("x")]);
+        assert!(to_f32s(&body).is_err());
+        let ints = VecBody::from(vec![Value::Int(1, IntTy::I64)]);
+        assert!(to_f32s(&ints).is_err());
+    }
+
+    #[test]
+    fn to_f32s_of_an_empty_vector_is_an_empty_f32_vector() {
+        let out = to_f32s(&VecBody::default()).unwrap();
+        assert_eq!(bits_of(&out), Vec::<u32>::new());
+    }
 }

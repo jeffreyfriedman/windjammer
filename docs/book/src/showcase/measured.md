@@ -97,7 +97,7 @@ Rust](ownership.md), where the program is shorter and the generated Rust carries
 
 * **A fair Rust cost.** The Rust arm is standard-library-only, one file, no crates and no `cargo`. Real Rust work would use
   crates and pay for `cargo`'s build time, and both move the Rust numbers.
-* **Readability, maintenance or what people prefer.** The tests grade behaviour only.
+* **Readability, maintenance or what people prefer.** The tests grade behavior only.
 
 The Rust trials that ran above the load threshold:
 

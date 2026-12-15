@@ -3,7 +3,7 @@ status: proposal
 ---
 # Plan: two measured economic advantages before beta
 
-> **Proposal: not implemented.** This plan states targets for the beta, not current behaviour.
+> **Proposal: not implemented.** This plan states targets for the beta, not current behavior.
 
 - **Date:** 2026-11-16. Inputs: [DEFINITION.md](DEFINITION.md), [RESULTS.md](RESULTS.md), [ADVANTAGES.md](ADVANTAGES.md).
 - **Goal:** at least two rows of RESULTS.md meet DEFINITION.md's *win* threshold, each protected by a gate that fails
@@ -44,7 +44,7 @@ The fourth, cheap, add-on: the compiler-owned release profile (C4) makes shipped
 Status after step 0 (measured, Mac, wj 37d50458ec6a): two rows already meet their win threshold and are gated:
 D2 verify loop on `dx` (0.24x CPU) and D7 ceremony (0.45x). What remains for "two advantages before beta" is to keep
 them (gates), confirm D2 in seconds on the quiet PC (step 1) and make agents use the loop (step 2), and to remove the
-largest losses (C2, C11) so the advantages are not cancelled by the first `cargo build`.
+largest losses (C2, C11) so the advantages are not canceled by the first `cargo build`.
 
 Total for steps 1-6: about 6.5 agent-days. With C3 (steps 7-8): about 11.5. C11 (idiom lowering, 3-4 agent-days)
 and C12 (location-independent single-file builds, 1 agent-day) slot in after step 6.

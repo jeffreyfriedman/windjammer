@@ -147,7 +147,7 @@ python3 -m agentdx run \
 ```
 
 Optional environment: `AGENTDX_CLAUDE_MODEL`, `AGENTDX_CLAUDE_TURNS` (default 30), `AGENTDX_CLAUDE_ARGS` (for example
-`--append-system-prompt-file wj_notes.md` to test whether a Windjammer cheat sheet helps; run it as a separate, labelled
+`--append-system-prompt-file wj_notes.md` to test whether a Windjammer cheat sheet helps; run it as a separate, labeled
 condition). To make the "hidden oracle" meaningful, run the agent without access to this repository (container, or a
 checkout that deletes `tasks/*/oracle` and `solutions/` before the run; the driver itself needs `oracle/` so keep it
 outside the agent's reachable paths). This repository's self-tests never invoke an LLM.
@@ -274,7 +274,7 @@ syntax-error-then-fix run). They contain no LLM output. No live LLM run has been
 - **Prompt variance.** Results depend on the system prompt, tool set, model, temperature and wording of `spec.md`. Small trial counts
   give wide intervals; use >= 5 trials per (task, language) and report `pass_at_k` with the sample size, not a single run.
 - **Equal prompts are not equal knowledge.** The Windjammer prompt contains no language documentation. An agent in the loop learns it from
-  compiler feedback and from whatever docs it can find. Running a labelled condition with a cheat sheet or with `wj` docs on disk is
+  compiler feedback and from whatever docs it can find. Running a labeled condition with a cheat sheet or with `wj` docs on disk is
   supported but must be reported separately.
 - **Interpreter vs compiled.** `wj-interp` and `wj` can disagree; report both. Several rows measure toolchain bugs the interpreter or
   compiler has today and say nothing about the language's ceiling.

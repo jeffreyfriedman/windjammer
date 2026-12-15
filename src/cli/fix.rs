@@ -117,8 +117,10 @@ fn migrate_concurrency(name: &str, mut text: String) -> (String, usize) {
 }
 
 /// ADR-0018: `Option<T>` -> `T?` and `x.unwrap_or(d)` -> `x ?? d` (conservative; see `intrinsics::option_fix`).
-fn surface_fix_options(text: String) -> String {
-    crate::intrinsics::option_fix::fix_options(&text).text
+/// Returns the new text and every `unwrap_or` call left in place (reported and counted as manual migrations).
+fn surface_fix_options(text: String) -> (String, Vec<crate::intrinsics::option_fix::Declined>) {
+    let fixed = crate::intrinsics::option_fix::fix_options(&text);
+    (fixed.text, fixed.declined)
 }
 
 fn is_target(p: &Path, docs: bool) -> bool {
@@ -303,6 +305,7 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
     for (idx, (file, (_, source))) in files.iter().zip(sources).enumerate() {
         let source = source;
         let mut conc_rewrites = 0;
+        let mut option_declined = Vec::new();
         summary.files_scanned += 1;
         let is_md = file.extension().is_some_and(|e| e == "md");
         let out = if is_md {
@@ -316,7 +319,9 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
             conc_rewrites = conc;
             let mut out = surface_fix::fix_source_with(&migrated, &verdicts[idx]);
             out.text = fix_trailing_returns(&name_of(file), out.text);
-            out.text = surface_fix_options(out.text);
+            let (text, declined) = surface_fix_options(out.text);
+            out.text = text;
+            option_declined = declined;
             out.text = crate::linter::redundant_as_str::fix(&out.text);
             // one `std::test` module: removed assertion spellings become the canonical names
             let (renamed, n) = crate::stdlib_surface::removed_names::fix(&out.text);
@@ -324,7 +329,10 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
             conc_rewrites += n;
             out
         };
-        summary.skipped += out.skipped_count();
+        summary.skipped += out.skipped_count() + option_declined.len();
+        for d in &option_declined {
+            println!("{}:{}: `unwrap_or` needs manual migration to `??`: {}", file.display(), d.line, d.reason);
+        }
         for f in out.findings.iter().filter(|f| f.replacement.is_none() && f.original.starts_with("vec!")) {
             println!("{}:{}:{}: {}", file.display(), f.line, f.col, f.message);
         }
@@ -335,6 +343,7 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         // a file the ADR-0004 migration changed did not parse before it; the result must parse
         if !is_md && !((conc_rewrites > 0 || parses(&name, &source)) && parses(&name, &out.text)) {
             eprintln!("warning: {name}: does not parse before/after rewrite; left unchanged");
+            summary.skipped += 1; // the file keeps its old spelling: counted, never silent
             continue;
         }
         summary.files_changed += 1;
