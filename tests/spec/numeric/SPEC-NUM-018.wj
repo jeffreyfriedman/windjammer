@@ -6,7 +6,6 @@
 // expect: Some(5) None None Some(-3) Some(1) None
 // expect: Some(2) Some(6) Some(4) None Some(9) None
 // expect: Some(128) None Some(1) Some(120) None None
-// expect: Some(240) None
 fn main() {
     let a: u8 = 250
     println("${a.wrapping_add(10)} ${a.saturating_add(10)} ${a.checked_add(10).is_none()} ${a.checked_add(5).unwrap_or(0)}")
@@ -25,5 +24,4 @@ fn main() {
     let big: u32 = 4294967295
     let b: u8 = 250
     println("${u.checked_next_power_of_two():?} ${big.checked_next_power_of_two():?} ${z.checked_next_power_of_two():?} ${u.checked_next_multiple_of(30):?} ${u.checked_next_multiple_of(0):?} ${b.checked_next_multiple_of(100):?}")
-    println("${b.checked_add_signed(-10):?} ${(5 as u8).checked_add_signed(-10):?}")
 }

@@ -257,11 +257,6 @@ fn register_int(r: &mut Registry) {
         let rem = x.rem_euclid(m);
         Ok(checked_in(t, if rem == 0 { x } else { x + (m - rem) }))
     });
-    int_pure!(r, "checked_add_signed", |_, v, a| {
-        let (x, t) = int_of(v);
-        let (y, _) = int_of(&arg(&a, 0, "checked_add_signed")?);
-        Ok(checked_in(t, x + y))
-    });
     int_pure!(r, "saturating_add", |_, v, a| saturating(BinaryOp::Add, v, &a));
     int_pure!(r, "saturating_sub", |_, v, a| saturating(BinaryOp::Sub, v, &a));
     int_pure!(r, "saturating_mul", |_, v, a| saturating(BinaryOp::Mul, v, &a));
