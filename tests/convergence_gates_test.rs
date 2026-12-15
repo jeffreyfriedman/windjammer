@@ -4,8 +4,10 @@
 //!   1. **Golden emitted Rust.** Every corpus program is compiled with `wj build --no-cargo`; the
 //!      output must equal `tests/golden/rust/<path>.golden` (not `.rs`: build.rs globs `*_test.rs`). Refresh with `UPDATE_GOLDEN=1` and review the
 //!      diff (each change must be explained by a divergence ID in the commit message).
-//!   2. **rustc accepts the goldens** (independent oracle): `rustc --emit=metadata` on every golden.
-//!      Files rustc rejects are listed in `tests/golden/rustc_rejects.txt`; the list may only shrink.
+//!   2. **rustc accepts what `wj build` gives a user** (independent oracle): `rustc --emit=metadata` on
+//!      the whole emitted crate with its real crate graph (windjammer-runtime, serde, sibling modules;
+//!      see `convergence_gates_support/rustc_oracle.rs`). Programs rustc rejects are listed in
+//!      `tests/golden/rustc_rejects.txt`; the list may only shrink.
 //!   3. **Explain ratchet.** `wj explain-ownership` findings (by ID) summed over the corpus may not
 //!      rise above `tests/golden/explain_counts.txt`.
 //!
@@ -22,6 +24,11 @@
 //! consumes: tests/identity_corpus/*.wj
 //! consumes: tests/*.wj
 //! consumes: tests/golden/rust/**
+//! consumes: tests/golden_support/*/*.wj
+//! consumes: tests/convergence_gates_support/*.rs
+
+#[path = "convergence_gates_support/rustc_oracle.rs"]
+mod rustc_oracle;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -104,12 +111,28 @@ fn parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec
     results.into_inner().unwrap().into_iter().map(|r| r.unwrap()).collect()
 }
 
-/// Emitted Rust for one corpus program: every generated `.rs` file, sorted, concatenated.
+/// One compiled program: the golden text (every non-support `.rs`, sorted, concatenated) plus the
+/// whole `wj build` output directory, which gate 2 checks as the crate a user would get.
+struct Emitted {
+    golden: String,
+    /// Kept alive until gate 2 has checked it; `None` when `wj build` failed.
+    crate_dir: Option<tempfile::TempDir>,
+}
+
+/// Emitted Rust for one corpus program.
 fn emit(rel: &str) -> String {
-    let src = root().join(rel);
+    emit_crate(rel).golden
+}
+
+fn emit_crate(rel: &str) -> Emitted {
+    emit_path(&root().join(rel))
+}
+
+fn emit_path(src: &Path) -> Emitted {
+    let failed = || Emitted { golden: BUILD_FAILED.to_string(), crate_dir: None };
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join(src.file_name().unwrap());
-    std::fs::copy(&src, &file).unwrap();
+    std::fs::copy(src, &file).unwrap();
     // Support modules for fixtures with `use crate::x`: tests/golden_support/<stem>/*.wj sit beside the copy.
     let mut support = BTreeSet::new();
     let sdir = root().join("tests/golden_support").join(src.file_stem().unwrap());
@@ -129,14 +152,14 @@ fn emit(rel: &str) -> String {
         .output()
         .unwrap();
     if !st.status.success() {
-        return BUILD_FAILED.to_string();
+        return failed();
     }
     let mut rs: Vec<PathBuf> = walk(&out).into_iter().filter(|p| p.extension().is_some_and(|e| e == "rs"))
         .filter(|p| !support.contains(&p.file_name().unwrap().to_string_lossy().to_string()))
         .collect();
     rs.sort();
     if rs.is_empty() {
-        return BUILD_FAILED.to_string();
+        return failed();
     }
     let mut text = String::new();
     for p in rs {
@@ -146,7 +169,7 @@ fn emit(rel: &str) -> String {
         }
         text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
     }
-    text
+    Emitted { golden: text, crate_dir: Some(tmp) }
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -171,27 +194,28 @@ fn golden_path(rel: &str) -> PathBuf {
     root().join(GOLDEN_DIR).join(format!("{rel}.golden"))
 }
 
-/// `Ok` when rustc type/borrow-checks the golden (metadata only, no codegen).
-fn rustc_accepts(rust: &str) -> Result<(), String> {
-    if rust == BUILD_FAILED {
-        return Err("wj build failed".into());
+/// Build the dependency graph (windjammer-runtime with its features, serde, ...) once per distinct
+/// `[dependencies]` block among `programs`. Panics rather than falling back: a gate that cannot
+/// resolve the crate graph must be red, not quietly measure the wrong thing.
+fn oracle_deps(programs: &[&Emitted], scratch: &Path) -> BTreeMap<String, rustc_oracle::Deps> {
+    let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for e in programs {
+        let Some(dir) = &e.crate_dir else { continue };
+        let Ok(text) = std::fs::read_to_string(dir.path().join("out/Cargo.toml")) else { continue };
+        let m = rustc_oracle::parse_manifest(&text);
+        blocks.entry(m.dependencies.clone()).or_insert_with(|| m.dependency_crates());
     }
-    let tmp = tempfile::tempdir().unwrap();
-    let f = tmp.path().join("main.rs");
-    std::fs::write(&f, rust).unwrap();
-    // Library-shaped programs (no `main`) are checked as a lib crate.
-    let crate_type = if rust.contains("fn main(") { "bin" } else { "lib" };
-    let o = Command::new("rustc")
-        .args(["--edition", "2021", "--crate-type", crate_type, "--emit=metadata", "-A", "warnings", "--crate-name", "golden", "-o"])
-        .arg(tmp.path().join("out.rmeta"))
-        .arg(&f)
-        .output()
-        .unwrap();
-    if o.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&o.stderr);
-        Err(err.lines().find(|l| l.starts_with("error")).unwrap_or("error").to_string())
+    let blocks: Vec<(String, Vec<String>)> = blocks.into_iter().collect();
+    let lock = root().join("Cargo.lock");
+    rustc_oracle::build_deps(&blocks, scratch, Some(&lock)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `Ok` when rustc type/borrow-checks the emitted crate with its real crate graph (the artifact
+/// `wj build` gives a user: runtime and serde externs, sibling modules, the generated target kind).
+fn rustc_accepts(e: &Emitted, deps: &BTreeMap<String, rustc_oracle::Deps>) -> Result<(), String> {
+    match &e.crate_dir {
+        None => Err("wj build failed".into()),
+        Some(dir) => rustc_oracle::check_crate(&dir.path().join("out"), deps),
     }
 }
 
@@ -223,7 +247,8 @@ fn write_rejects(map: &BTreeMap<String, String>) {
 fn gate1_golden_emitted_rust_and_rustc_accepts() {
     let files = corpus();
     assert!(files.len() > 100 || filter().is_some(), "corpus unexpectedly small: {}", files.len());
-    let emitted = parallel(&files, |rel| emit(rel));
+    let built = parallel(&files, |rel| emit_crate(rel));
+    let emitted: Vec<&String> = built.iter().map(|e| &e.golden).collect();
 
     // Gate 1.
     let mut diffs = Vec::new();
@@ -249,7 +274,9 @@ fn gate1_golden_emitted_rust_and_rustc_accepts() {
     }
 
     // Gate 2.
-    let verdicts = parallel(&files.iter().zip(&emitted).collect::<Vec<_>>(), |(_, rust)| rustc_accepts(rust));
+    let scratch = tempfile::tempdir().unwrap();
+    let deps = oracle_deps(&built.iter().collect::<Vec<_>>(), scratch.path());
+    let verdicts = parallel(&built, |e| rustc_accepts(e, &deps));
     let known = read_list(RUSTC_REJECTS);
     let mut newly_rejected = Vec::new();
     let mut now_accepted = Vec::new();
@@ -297,6 +324,49 @@ fn gate1_golden_emitted_rust_and_rustc_accepts() {
         ));
     }
     assert!(msg.is_empty(), "{msg}");
+}
+
+/// Must-fail fixture for gate 2's oracle. A harness that is too weak (no runtime, no siblings) rejects
+/// good programs; one that is too lax accepts bad ones. Both directions are pinned here:
+///   * a program that imports `windjammer_runtime` (via `std::env`) is ACCEPTED;
+///   * the same crate plus a genuine type error is REJECTED with that error (E0308), which also proves
+///     name resolution succeeded first (rustc reports unresolved imports before type errors);
+///   * an emitted sibling module is part of the checked crate: a clean one is accepted, one with a type
+///     error is rejected.
+/// Reverting `rustc_accepts` to a bare `rustc` on the concatenated golden turns the first assertion red.
+#[test]
+fn gate2_oracle_accepts_runtime_crate_and_rejects_real_errors() {
+    let src_dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("oracle_fixture.wj");
+    std::fs::write(
+        &src,
+        "use std::env\n\nfn main() {\n    let args: Vec<string> = env::args().skip(1).collect()\n    println(\"args: ${args.len()}\")\n}\n",
+    )
+    .unwrap();
+    let e = emit_path(&src);
+    let dir = e.crate_dir.as_ref().expect("fixture program must build").path().join("out");
+    let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("windjammer-runtime"), "fixture must exercise the runtime dependency:\n{manifest}");
+    let scratch = tempfile::tempdir().unwrap();
+    let deps = oracle_deps(&[&e], scratch.path());
+
+    // 1. Accepted: runtime resolves.
+    assert_eq!(rustc_accepts(&e, &deps), Ok(()), "a runtime-using program must be accepted");
+
+    // 2. Rejected with the real error.
+    let entry = dir.join("oracle_fixture.rs");
+    let good = std::fs::read_to_string(&entry).unwrap();
+    std::fs::write(&entry, format!("{good}\nfn wj_gate_type_error() {{ let _x: i32 = \"text\"; }}\n")).unwrap();
+    let err = rustc_accepts(&e, &deps).expect_err("a genuine type error must be rejected");
+    assert!(err.contains("E0308"), "expected the type error, got: {err}");
+
+    // 3. Sibling modules are part of the crate.
+    std::fs::write(&entry, format!("mod helper;\n{good}")).unwrap();
+    std::fs::write(dir.join("helper.rs"), "pub fn one() -> i32 { 1 }\n").unwrap();
+    assert_eq!(rustc_accepts(&e, &deps), Ok(()), "a clean sibling module must be accepted");
+    std::fs::write(dir.join("helper.rs"), "pub fn one() -> i32 { \"one\" }\n").unwrap();
+    let err = rustc_accepts(&e, &deps).expect_err("a type error in a sibling module must be rejected");
+    assert!(err.contains("E0308"), "expected the sibling's type error, got: {err}");
 }
 
 /// C0 kill criterion: emission must be deterministic. Opt-in (`WJ_GATE_DETERMINISM=N` builds every
