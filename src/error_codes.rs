@@ -583,6 +583,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0213".to_string(),
+            title: "Type's function called with a dot".to_string(),
+            explanation: "A type name is followed by `.` and a call, as in `Vec.new()` or `String.from_utf8(b)`. A type is not a value: its functions (`new`, `from_utf8`, `with_capacity`) are reached with `::`. A dot works only on a value.".to_string(),
+            causes: vec!["`let v = Vec.new()`: `Vec` is a type, so there is nothing for the dot to read from.".to_string()],
+            solutions: vec!["Write the path form: `Vec::new()`, `String::from_utf8(b)`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).
