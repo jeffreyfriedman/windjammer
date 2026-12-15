@@ -1178,6 +1178,33 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         }
         self.char_against_string(left, op, right, l.map(|k| k.0), r.map(|k| k.0));
         self.bitwise_around_comparison(left, op, right);
+        self.ordering_needs_partial_ord(left, op, right);
+    }
+
+    /// `a < b` on a project struct or enum orders it only when the type declares `PartialOrd` (`@derive(..)` or an
+    /// `impl` block): the Rust build refuses it otherwise (E0369), so `wj check` does too and every backend agrees.
+    fn ordering_needs_partial_ord(&mut self, left: &Expression<'_>, op: crate::parser::BinaryOp, right: &Expression<'_>) {
+        use crate::parser::BinaryOp as B;
+        if !matches!(op, B::Lt | B::Le | B::Gt | B::Ge) {
+            return;
+        }
+        let idx: &'a Index = self.cx.idx;
+        for operand in [left, right] {
+            let Expression::Identifier { name, .. } = operand else { continue };
+            let ty = if name == "self" { self.self_ty.clone() } else { self.typed.get(name).cloned() };
+            let Some(ty) = ty else { continue };
+            if self.generics.contains_key(&ty) || idx.satisfies(&ty, "PartialOrd") != Some(false) {
+                continue;
+            }
+            let mut d = Diagnostic::error("WJ0017", format!("trait bound not satisfied: `{ty}: PartialOrd`"));
+            if let Some(sp) = self.operand_span(operand) {
+                d = d.at(sp.with_label(format!("`{ty}` does not declare `PartialOrd`")));
+            }
+            self.cx.out.push(d.with_help(format!(
+                "ordering with `<`, `<=`, `>` or `>=` needs `PartialOrd` here: list it in `{ty}`'s `@derive(..)`, or write an `impl PartialOrd for {ty}` block"
+            )));
+            return;
+        }
     }
 
     /// Integer-typed operand, judged from declarations and literals only (`None` when unsure).
