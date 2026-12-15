@@ -239,7 +239,9 @@ impl Server {
 // RAW SOCKETS (ADR-0032)
 // ============================================================================
 // Bytes are Vec<u8>; errors are strings from a fixed vocabulary ("connection refused", "timed out",
-// "connection reset", "broken pipe", "address in use", "unexpected end of stream", "invalid address: ADDR").
+// "connection reset", "connection aborted", "broken pipe", "address in use", "unexpected end of stream",
+// "invalid address: ADDR"). A reset or an abort ends with the OS code when there is one:
+// "connection reset (os error 10054)".
 // Grants: `net.connect` on `host:port` for connect and every UDP send_to; `net.listen` for bind.
 
 /// A TCP connection. Closes when dropped; the peer then reads end of stream.
