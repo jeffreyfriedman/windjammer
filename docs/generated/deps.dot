@@ -199,7 +199,7 @@ digraph deps {
   "cli" -> "metadata" [label="1"];
   "cli" -> "module_system" [label="14"];
   "cli" -> "optimizer" [label="1"];
-  "cli" -> "package" [label="27"];
+  "cli" -> "package" [label="33"];
   "cli" -> "parser" [label="13"];
   "cli" -> "reduce" [label="1"];
   "cli" -> "source_map" [label="6"];
