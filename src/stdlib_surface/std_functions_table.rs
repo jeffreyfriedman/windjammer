@@ -39,3 +39,36 @@ pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
     ("uuid", &["new_v4", "v4", "v7", "v7_from_timestamp"]),
     ("yaml", &["parse", "to_json"]),
 ];
+
+/// Every other item a std module declares (types, traits, constants, modules, `pub use` re-exports), for the
+/// modules whose runtime file exists and exports no name that cannot be read from its text.
+pub static STD_ITEMS: &[(&str, &[&str])] = &[
+    ("cap", &["Clock", "Env", "Fs", "Net", "Process", "Rng"]),
+    ("cli", &["AppBuilder", "ArgBuilder", "CliApp", "CliMatches"]),
+    ("collections", &["BTreeMap", "BTreeSet", "HashMap", "HashSet", "VecDeque"]),
+    ("compress", &[]),
+    ("config", &["BackendConfig"]),
+    ("crypto", &[]),
+    ("csv", &[]),
+    ("db", &["Connection", "DatabaseType", "Row"]),
+    ("encoding", &[]),
+    ("env", &[]),
+    ("fs", &["DirEntry", "FileEntry", "FsResult", "Metadata"]),
+    ("http", &["ClientRequest", "Headers", "HttpMethod", "Request", "RequestBuilder", "Response", "Router", "Server", "ServerRequest", "ServerResponse"]),
+    ("json", &["Value"]),
+    ("jwt", &["JwtClaims"]),
+    ("log", &["LogLevel"]),
+    ("math", &["E", "PI", "SQRT_2", "TAU"]),
+    ("mime", &["APPLICATION_JAVASCRIPT", "APPLICATION_JSON", "APPLICATION_OCTET_STREAM", "APPLICATION_PDF", "APPLICATION_SOURCEMAP", "APPLICATION_TYPESCRIPT", "APPLICATION_WASM", "APPLICATION_XML", "APPLICATION_ZIP", "AUDIO_MPEG", "AUDIO_OGG", "AUDIO_WAV", "AUDIO_WEBM", "FONT_OTF", "FONT_TTF", "FONT_WOFF", "FONT_WOFF2", "IMAGE_GIF", "IMAGE_ICO", "IMAGE_JPEG", "IMAGE_PNG", "IMAGE_SVG", "IMAGE_WEBP", "TEXT_CSS", "TEXT_CSV", "TEXT_HTML", "TEXT_PLAIN", "TEXT_XML", "VIDEO_MP4", "VIDEO_OGG", "VIDEO_WEBM"]),
+    ("path", &["Path", "PathBuf"]),
+    ("process", &["ProcessHandle", "ProcessOutput", "ProcessResult"]),
+    ("random", &["Rng"]),
+    ("regex", &["Captures", "Match", "Regex"]),
+    ("strings", &[]),
+    ("subprocess", &["SubprocessHandle"]),
+    ("sync", &["Arc", "AtomicBool", "AtomicI64", "AtomicU64", "Condvar", "Mutex", "MutexGuard", "Once", "Ordering", "Receiver", "RwLock", "RwLockReadGuard", "RwLockWriteGuard", "Sender", "SharedInt", "atomic", "mpsc"]),
+    ("test", &["ApproxFloat", "ApproxFrom", "ContainsCheck", "HasLen"]),
+    ("url", &["Url"]),
+    ("uuid", &[]),
+    ("yaml", &[]),
+];
