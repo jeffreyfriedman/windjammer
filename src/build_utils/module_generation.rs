@@ -64,12 +64,16 @@ fn is_reserved_cargo_layout_dir(name: &str) -> bool {
     )
 }
 
-fn mod_declared_in(content: &str, name: &str) -> bool {
-    let pub_mod = format!("pub mod {};", name);
-    let plain = format!("mod {};", name);
-    content.contains(&pub_mod)
-        || content.contains(&plain)
-        || content.contains(&format!("pub mod {} {{", name))
+/// Whether `content` declares the module `name` (`mod name;`, `pub mod name;`, or an inline `pub mod name {`), one
+/// declaration per line. The single declaration test for module generation and for the Cargo manifest's choice of
+/// crate root (`cargo_toml::lib_root_file`).
+pub(crate) fn mod_declared_in(content: &str, name: &str) -> bool {
+    let decls = [format!("mod {name};"), format!("pub mod {name};")];
+    let blocks = [format!("mod {name} {{"), format!("pub mod {name} {{")];
+    content.lines().any(|l| {
+        let l = l.trim();
+        decls.iter().any(|d| l == d) || blocks.iter().any(|b| l.starts_with(b.as_str()))
+    })
 }
 
 /// `#![cfg(...)]` on the first lines of a generated/hand-written `.rs` module file.

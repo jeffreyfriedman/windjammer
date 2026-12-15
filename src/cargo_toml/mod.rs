@@ -84,7 +84,7 @@ pub(crate) fn extra_bin_sections(output_dir: &Path, source_dir: &Path) -> String
 /// The `.rs` file names directly in `output_dir`, sorted. `read_dir` order is filesystem dependent (APFS sorts, ext4
 /// hashes), so every manifest decision that walks the directory starts from this list: the same sources give the same
 /// Cargo.toml on every OS.
-fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
+pub(crate) fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
     let mut files: Vec<String> = std::fs::read_dir(output_dir)
         .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| n.ends_with(".rs")).collect())
         .unwrap_or_default();
@@ -92,18 +92,31 @@ fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
     files
 }
 
-/// The root module of a library-only output: the file no other emitted file declares with `mod <stem>;`. Support
-/// modules (`mod ffi;` in the program's file) are never the root; with several candidates the first by name wins.
+/// The root module among the emitted `files`: the one file no emitted file declares as a module. Decided by
+/// declaration alone; with no such file, or several, there is no root (`None`), never a pick by name or listing order.
 fn pick_lib_root<'a>(files: &'a [String], texts: &[String]) -> Option<&'a str> {
-    let declared = |stem: &str| {
-        let decl = format!("mod {stem};");
-        texts.iter().any(|t| t.lines().any(|l| l.trim() == decl || l.trim() == format!("pub {decl}")))
-    };
-    files
-        .iter()
-        .find(|f| !declared(f.strip_suffix(".rs").unwrap_or(f)))
-        .or_else(|| files.first())
-        .map(String::as_str)
+    let mut roots = files.iter().filter(|f| {
+        let stem = f.strip_suffix(".rs").unwrap_or(f);
+        !texts.iter().any(|t| crate::build_utils::mod_declared_in(t, stem))
+    });
+    match (roots.next(), roots.next()) {
+        (Some(root), None) => Some(root.as_str()),
+        _ => None,
+    }
+}
+
+/// The crate-root file (relative name) of a generated output directory, shared by native library-only and WASM
+/// `[lib] path` selection: `lib.rs`, else `mod.rs`, else the one top-level non-`main.rs` file that no sibling declares
+/// with `mod <stem>;` (see [`pick_lib_root`]). `None` when the declarations do not single one out.
+pub(crate) fn lib_root_file(output_dir: &Path) -> Option<String> {
+    for fixed in ["lib.rs", "mod.rs"] {
+        if output_dir.join(fixed).is_file() {
+            return Some(fixed.to_string());
+        }
+    }
+    let files: Vec<String> = sorted_rs_files(output_dir).into_iter().filter(|f| f != "main.rs").collect();
+    let texts: Vec<String> = files.iter().map(|f| fs::read_to_string(output_dir.join(f)).unwrap_or_default()).collect();
+    pick_lib_root(&files, &texts).map(str::to_string)
 }
 
 /// Generate Cargo.toml honoring `config` (`skip_cargo_toml_generation`, `runtime_path`).
@@ -152,33 +165,20 @@ pub fn generate_single_file_cargo_toml_with_config(
         let mut target_sections = Vec::new();
         let mut has_library_only = false;
 
-        {
-            for filename in sorted_rs_files(output_dir) {
-                {
-                    let filename = filename.as_str();
-                    if filename != "lib.rs" {
-                        let file_path = output_dir.join(filename);
-                        let file_type = detect_rust_file_type(&file_path);
-                        let target_name = filename.strip_suffix(".rs").unwrap_or(filename);
-
-                        match file_type {
-                            RustFileType::Test => {
-                                target_sections.push(format!(
-                                    "[[test]]\nname = \"{}\"\npath = \"{}\"\n",
-                                    target_name, filename
-                                ));
-                            }
-                            RustFileType::Binary => {
-                                target_sections.push(format!(
-                                    "[[bin]]\nname = \"{}\"\npath = \"{}\"\n",
-                                    target_name, filename
-                                ));
-                            }
-                            RustFileType::Library => {
-                                has_library_only = true;
-                            }
-                        }
-                    }
+        for filename in sorted_rs_files(output_dir) {
+            if filename == "lib.rs" {
+                continue;
+            }
+            let target_name = filename.strip_suffix(".rs").unwrap_or(&filename);
+            match detect_rust_file_type(&output_dir.join(&filename)) {
+                RustFileType::Test => {
+                    target_sections.push(format!("[[test]]\nname = \"{}\"\npath = \"{}\"\n", target_name, filename));
+                }
+                RustFileType::Binary => {
+                    target_sections.push(format!("[[bin]]\nname = \"{}\"\npath = \"{}\"\n", target_name, filename));
+                }
+                RustFileType::Library => {
+                    has_library_only = true;
                 }
             }
         }
@@ -187,9 +187,7 @@ pub fn generate_single_file_cargo_toml_with_config(
             format!("{}\n", target_sections.join("\n"))
         } else if has_library_only {
             // Library-only: the root module is the [lib]; no [[bin]] or [[test]].
-            let files = sorted_rs_files(output_dir);
-            let texts: Vec<String> = files.iter().map(|f| fs::read_to_string(output_dir.join(f)).unwrap_or_default()).collect();
-            match pick_lib_root(&files, &texts) {
+            match lib_root_file(output_dir).as_deref() {
                 Some(filename) => {
                     let target_name = filename.strip_suffix(".rs").unwrap_or(filename);
                     let lib_section = format!("[lib]\nname = \"{}\"\npath = \"{}\"\n\n", target_name.replace('-', "_"), filename);
@@ -461,5 +459,14 @@ mod lib_root_tests {
             let files: Vec<String> = names.iter().map(|n| n.to_string()).collect();
             assert_eq!(pick_lib_root(&files, &texts), Some("program.rs"));
         }
+    }
+
+    #[test]
+    fn no_root_when_declarations_do_not_single_one_out() {
+        let files = vec!["a.rs".to_string(), "b.rs".to_string()];
+        // two undeclared files: ambiguous, no pick by name
+        assert_eq!(pick_lib_root(&files, &["pub fn a() {}\n".to_string(), "pub fn b() {}\n".to_string()]), None);
+        // each declares the other: no root
+        assert_eq!(pick_lib_root(&files, &["mod b;\n".to_string(), "mod a;\n".to_string()]), None);
     }
 }

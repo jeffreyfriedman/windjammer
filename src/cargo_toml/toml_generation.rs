@@ -217,34 +217,11 @@ unconditional_panic = "allow"
     Ok(())
 }
 
-/// Relative path to the crate root Rust file for a `cdylib` WASM build.
+/// Relative path to the crate root Rust file for a `cdylib` WASM build: `cargo_toml::lib_root_file` (decided by
+/// declaration), then the single `.rs` file under the tree, then a nested `lib.rs`.
 pub(crate) fn resolve_wasm_lib_path(output_dir: &Path) -> Result<String> {
-    if output_dir.join("lib.rs").exists() {
-        return Ok("lib.rs".to_string());
-    }
-    if output_dir.join("mod.rs").exists() {
-        return Ok("mod.rs".to_string());
-    }
-
-    let mut top_level: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = fs::read_dir(output_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if name != "main.rs" {
-                    top_level.push(p);
-                }
-            }
-        }
-    }
-    top_level.sort();
-    if let Some(p) = top_level.first() {
-        return Ok(p
-            .file_name()
-            .expect("wasm lib path")
-            .to_string_lossy()
-            .into_owned());
+    if let Some(root) = super::lib_root_file(output_dir) {
+        return Ok(root);
     }
 
     let all = walk_rs_files(output_dir)?;

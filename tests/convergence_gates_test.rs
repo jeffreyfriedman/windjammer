@@ -333,6 +333,7 @@ fn gate1_golden_emitted_rust_and_rustc_accepts() {
 ///     name resolution succeeded first (rustc reports unresolved imports before type errors);
 ///   * an emitted sibling module is part of the checked crate: a clean one is accepted, one with a type
 ///     error is rejected.
+///
 /// Reverting `rustc_accepts` to a bare `rustc` on the concatenated golden turns the first assertion red.
 #[test]
 fn gate2_oracle_accepts_runtime_crate_and_rejects_real_errors() {

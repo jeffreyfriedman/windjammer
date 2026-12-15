@@ -495,7 +495,7 @@ fn build_project_single_crate(
             // THE WINDJAMMER WAY: Scan generated Rust code for external crate usage
             // This catches dependencies like windjammer_app:: that are passed through
             // without being marked as external during compilation
-            let mut rust_code_deps = HashSet::new();
+            let mut rust_code_deps = std::collections::BTreeSet::new();
             if let Ok(entries) = std::fs::read_dir(output) {
                 for entry in entries.flatten() {
                     if let Some(filename) = entry.file_name().to_str() {
@@ -512,6 +512,7 @@ fn build_project_single_crate(
             // Merge filtered_external_crates with rust_code_deps
             let builtin_skip = ["crate", "super", "windjammer", "windjammer_runtime"];
             let mut combined_external_crates = filtered_external_crates;
+            // BTreeSet: the manifest's dependency order does not depend on directory listing order.
             for dep in rust_code_deps {
                 if !combined_external_crates.contains(&dep) && !builtin_skip.contains(&dep.as_str())
                 {
