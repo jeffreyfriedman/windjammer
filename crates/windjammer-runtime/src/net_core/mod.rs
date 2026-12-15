@@ -9,12 +9,21 @@ use std::net::{Shutdown, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 /// The fixed error vocabulary programs match on (`Err("timed out")`, `Err("connection refused")`, ...).
+///
+/// A reset and an abort are different failures (the peer reset the connection; this host's stack gave it up), so they
+/// get different words, and each carries the OS code when there is one: `connection reset (os error 10054)`,
+/// `connection aborted (os error 10053)` on Windows. The code is what tells two such failures apart in a log.
 pub fn describe(e: &io::Error) -> String {
     use io::ErrorKind::*;
+    let with_code = |word: &str| match e.raw_os_error() {
+        Some(code) => format!("{word} (os error {code})"),
+        None => word.to_string(),
+    };
     match e.kind() {
         TimedOut | WouldBlock => "timed out".into(),
         ConnectionRefused => "connection refused".into(),
-        ConnectionReset | ConnectionAborted => "connection reset".into(),
+        ConnectionReset => with_code("connection reset"),
+        ConnectionAborted => with_code("connection aborted"),
         BrokenPipe => "broken pipe".into(),
         AddrInUse => "address in use".into(),
         AddrNotAvailable => "address not available".into(),
@@ -233,15 +242,20 @@ impl Listener {
     }
 }
 
+/// Room for the largest UDP payload over IPv4 or IPv6 (without jumbograms), so no datagram is cut by the OS.
+const MAX_DATAGRAM: usize = 65536;
+
 /// A bound UDP socket.
 pub struct Datagrams {
     sock: std::net::UdpSocket,
+    /// The receive buffer, `MAX_DATAGRAM` bytes once the first datagram is read, reused by every `recv_from`.
+    buf: std::sync::Mutex<Vec<u8>>,
 }
 
 impl Datagrams {
     pub fn bind(addr: &str) -> Result<Datagrams, String> {
         let addrs = resolve_once(addr)?;
-        std::net::UdpSocket::bind(&addrs[..]).map(|sock| Datagrams { sock }).map_err(err)
+        std::net::UdpSocket::bind(&addrs[..]).map(|sock| Datagrams { sock, buf: Default::default() }).map_err(err)
     }
 
     /// Send one datagram to `addr` (resolved once, sent to the first address); the number of bytes sent.
@@ -251,11 +265,24 @@ impl Datagrams {
     }
 
     /// One datagram of at most `max` bytes (a longer one is truncated) and its sender.
+    ///
+    /// The datagram is always read whole into a buffer that fits any UDP payload, then cut to `max` here. Reading straight
+    /// into a `max`-byte buffer truncates silently on Unix but fails with WSAEMSGSIZE on Windows (and loses the sender),
+    /// so truncation must not be left to the OS. The buffer is the socket's own, reused, and never sized by `max`; the
+    /// caller gets a copy of just the bytes it keeps. A second thread receiving on the same socket while the buffer is in
+    /// use reads into a buffer of its own, so it never waits on the lock past its own read timeout.
     pub fn recv_from(&self, max: i64) -> Result<(Vec<u8>, String), String> {
-        let mut b = vec![0u8; size(max)?];
-        let (n, from) = self.sock.recv_from(&mut b).map_err(err)?;
-        b.truncate(n);
-        Ok((b, from.to_string()))
+        let want = size(max)?;
+        let take = |b: &mut Vec<u8>| -> Result<(Vec<u8>, String), String> {
+            b.resize(MAX_DATAGRAM, 0);
+            let (n, from) = self.sock.recv_from(b).map_err(err)?;
+            Ok((b[..n.min(want)].to_vec(), from.to_string()))
+        };
+        match self.buf.try_lock() {
+            Ok(mut b) => take(&mut *b),
+            Err(std::sync::TryLockError::Poisoned(p)) => take(&mut *p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => take(&mut Vec::new()),
+        }
     }
 
     /// Is a datagram waiting? Never blocks.
@@ -263,6 +290,7 @@ impl Datagrams {
         if self.sock.set_nonblocking(true).is_err() {
             return true;
         }
+        // On Windows a 1-byte peek at a longer datagram fails with WSAEMSGSIZE; that is not WouldBlock, so it counts as ready.
         let r = match self.sock.peek_from(&mut [0u8; 1]) {
             Ok(_) => true,
             Err(e) => e.kind() != io::ErrorKind::WouldBlock,
@@ -295,7 +323,30 @@ mod tests {
         assert_eq!(e(io::ErrorKind::TimedOut), "timed out");
         assert_eq!(e(io::ErrorKind::ConnectionRefused), "connection refused");
         assert_eq!(e(io::ErrorKind::ConnectionReset), "connection reset");
+        assert_eq!(e(io::ErrorKind::ConnectionAborted), "connection aborted");
         assert_eq!(e(io::ErrorKind::UnexpectedEof), "unexpected end of stream");
+    }
+
+    /// This OS's codes for a reset and an abort (WSAECONNRESET/WSAECONNABORTED, ECONNRESET/ECONNABORTED).
+    #[cfg(windows)]
+    const RESET_ABORT: (i32, i32) = (10054, 10053);
+    #[cfg(target_os = "linux")]
+    const RESET_ABORT: (i32, i32) = (104, 103);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    const RESET_ABORT: (i32, i32) = (54, 53);
+
+    #[test]
+    fn a_reset_keeps_its_os_code() {
+        let e = io::Error::from_raw_os_error(RESET_ABORT.0);
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+        assert_eq!(describe(&e), format!("connection reset (os error {})", RESET_ABORT.0));
+    }
+
+    #[test]
+    fn an_abort_keeps_its_os_code_and_is_not_called_a_reset() {
+        let e = io::Error::from_raw_os_error(RESET_ABORT.1);
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionAborted);
+        assert_eq!(describe(&e), format!("connection aborted (os error {})", RESET_ABORT.1));
     }
 
     #[test]
@@ -351,5 +402,41 @@ mod tests {
         let l = Listener::bind("127.0.0.1:0").unwrap();
         let mut c = connect_resolved(&resolve_once(&l.local_addr()).unwrap(), None).unwrap();
         assert!(c.read(0).unwrap_err().contains("at least 1"));
+    }
+
+    #[test]
+    fn a_long_datagram_is_truncated_the_same_way_on_every_os() {
+        let a = Datagrams::bind("127.0.0.1:0").unwrap();
+        let b = Datagrams::bind("127.0.0.1:0").unwrap();
+        b.set_read_timeout(2000).unwrap();
+        assert_eq!(a.send_to(b"0123456789abcde", &b.local_addr()).unwrap(), 15);
+        assert_eq!(a.send_to(b"next", &b.local_addr()).unwrap(), 4);
+        let mut waited = 0;
+        while !b.ready() && waited < 200 {
+            std::thread::sleep(Duration::from_millis(5));
+            waited += 1;
+        }
+        assert!(b.ready(), "a waiting datagram longer than the peek buffer is still ready");
+        let (data, from) = b.recv_from(6).unwrap();
+        assert_eq!(data, b"012345", "cut to max, not an error (Windows reports WSAEMSGSIZE)");
+        assert_eq!(from, a.local_addr(), "the sender survives truncation");
+        assert_eq!(b.recv_from(64).unwrap().0, b"next", "the rest of the long datagram is dropped, not read later");
+    }
+
+    #[test]
+    fn a_huge_max_returns_the_whole_datagram_and_never_sizes_the_buffer() {
+        let a = Datagrams::bind("127.0.0.1:0").unwrap();
+        let b = Datagrams::bind("127.0.0.1:0").unwrap();
+        b.set_read_timeout(2000).unwrap();
+        // 8000 bytes: under macOS's default 9216-byte limit for one UDP send.
+        let big: Vec<u8> = (0..8000u32).map(|i| (i % 251) as u8).collect();
+        a.send_to(&big, &b.local_addr()).unwrap();
+        a.send_to(b"tiny", &b.local_addr()).unwrap();
+        let (data, _) = b.recv_from(1 << 30).unwrap();
+        assert_eq!(data, big, "a max above the datagram returns all of it");
+        assert_eq!(b.buf.lock().unwrap().len(), MAX_DATAGRAM, "the buffer is never sized by max");
+        let (data, _) = b.recv_from(1 << 30).unwrap();
+        assert_eq!(data, b"tiny");
+        assert!(data.capacity() < 1024, "a returned datagram does not keep the receive buffer: capacity {}", data.capacity());
     }
 }
