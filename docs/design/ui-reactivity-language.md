@@ -14,7 +14,7 @@ last_verified: 576b46cbe602
 |---|---|---|
 | R1 `@handle` | `@handle struct State<T> { id: u32, gen: u32 }` | a type the solver must treat as Copy (a pin), whatever its type parameters; closures capture it by copy |
 | R2 child blocks | `Column(gap: 8) { Text("a"); for t in todos key t.id { Row(t) } }` | `Column(8, Children::of([Child::one(..), Child::keyed(..)]))`, an ordinary call |
-| R3 forms | `component C() { state n = 0; derived d = n * 2; effect { .. }; view { .. } }` | a function whose body creates `std::reactive` cells and returns the view's children; `n += 1` is `n.set(n.peek() + 1)` |
+| R3 forms | `component C() { state n = 0; derived d = n * 2; watch { .. }; view { .. } }` | a function whose body creates `std::reactive` cells and returns the view's children; `n += 1` is `n.set(n.peek() + 1)` |
 
 Three rules shape all of this:
 
@@ -37,13 +37,13 @@ Three rules shape all of this:
 | `@derive(Clone, Copy)` | WJ0023: Copy is inferred from field types | `@handle` is not `@derive(Copy)`. Section 2.1 explains why it has to exist anyway. |
 | two closures capture a Copy struct | both engines: `4 5 3` | R1's capture rule changes nothing for plain Copy values. It matters for generic handles and for the interpreter's by-reference captures (R12). |
 | `let push = \|\| { v.push(2) }; push()` | interpreter prints `2`; compiled refuses with WJ0008 (`push` needs `let mut`) | This is an existing ADR-0030 divergence. It is reported to R12, not fixed here. Cell writes avoid it, because they go through a Copy handle and the closure stays `Fn` (section 4.4). |
-| `\|\| n += 1` | parse error WJ0011 (an assignment is not an expression) | The samples' `on_click: \|\| count += 1` needs a grammar decision (Q7). |
+| `\|\| n += 1` | parse error WJ0011 (an assignment is not an expression) | Stays an error (Q7, decided): the samples write `on_click: \|\| { count += 1 }`. One block form, no assignment-bodied closure. |
 | `fn col(gap: int = 4, kids: Vec<int>)` | parse error: a required parameter may not follow a defaulted one | `Column(gap: 8) { .. }` needs the children parameter last. This amends ADR-0018 feature 3 (section 3.2). |
 | named argument to a callee in another file | parse error at the label | A UI library lives in another package. R2 depends on cross-module signatures (convergence C3, DefId). This is the critical-path dependency (section 6). |
 | `twice(3) { x -> x + 1 }` | `8` (ADR-0018 feature 4) | Trailing blocks exist as closures. R2 adds a second meaning, chosen by the declaration. |
-| `let ys = for x in xs { x }` | parse error | `for` as an expression is new, and only inside child blocks. |
-| `state`, `derived`, `effect`, `resource`, `component` at the start of a statement and followed by a name, in the `.wj` files under the workspace root | no occurrences | Contextual keywords inside a `component` body break no existing source. |
-| `@effect("x")` (ADR-0021 user effect claim), `@component` struct decorator (`src/component_analyzer.rs`, `generate_component_impl`) | both exist | Naming collision (Q5). The old `@component` path is deleted by one-way (R3-9). |
+| `let ys = for x in xs { x }` | parse error | `for` as an expression is new, and only inside child blocks (Q8, decided: no list expressions outside them; lists elsewhere stay `.map` / `.filter`, ADR-0044). |
+| `state`, `derived`, `watch`, `resource`, `component` at the start of a statement and followed by a name, in the `.wj` files under the workspace root | no occurrences | Contextual keywords inside a `component` body break no existing source. |
+| `@effect("x")` (ADR-0021 user effect claim), `@component` struct decorator (`src/component_analyzer.rs`, `generate_component_impl`) | both exist | Naming collision, resolved by Q5: the reactive block is `watch { }`, so "effect" keeps one meaning (capabilities). The old `@component` path is deleted by one-way (R3-9). |
 
 ## 2. R1: `@handle` types
 
@@ -126,15 +126,15 @@ pub struct State<T> {
 
 ### 2.7 Test plan
 
-Pass on both engines (identical `// expect:` output). The programs go into the conformance corpus described in
-`docs/backends/CONFORMANCE.md` and run with `cargo test --release --test backend_conformance_test` (the Rust backend
+Pass on both engines (identical `// expect:` output). The passing programs go into the conformance corpus described in
+`docs/backends/CONFORMANCE.md` and run with `cargo test --release --test backend_conformance_test` (the Rust, Go and JS backends
 against the independent oracles) and `cargo test --release --test interpreter_engine_parity_test` (walker and resolved
-tier on every corpus program), through the `slot2.sh` gate:
+tier on every corpus program):
 `handle_generic_copy` (a `State<List<int>>` is used after being passed by value twice), `handle_two_closures_capture`,
 `handle_captured_then_shadowed` (shadowing with `let h = ..` is legal), `handle_in_list_and_map_key`,
 `handle_extern_copy` (R9 host handle).
 
-Must fail (same code from `wj check`, `wj run` and `wj build`): `handle_string_field` WJ0400, `handle_vec_field`
+Must fail (same code from `wj check`, `wj run` and `wj build`; cases in `tests/diagnostics/cases`, gate P2, not in the run-output corpus): `handle_string_field` WJ0400, `handle_vec_field`
 WJ0400, `handle_t_in_field` WJ0401, `handle_enum` WJ0401, `handle_with_drop` WJ0401, `handle_reassigned_after_capture`
 WJ0402, `handle_misspelled_attribute` (`@handel`, the new unknown-attribute error from R1-0).
 
@@ -182,7 +182,7 @@ the call site.
   parameters. It can be supplied only by a trailing block or by name. Today such a declaration is a parse error, so the
   amendment breaks nothing.
 - **C3.** Every expression item must have type `T`, or `Children<T>` (a spread, for a component that forwards its own
-  children). An item of type `()` is WJ0416 ("a child block holds children; move the side effect into an `effect` or a handler").
+  children). An item of type `()` is WJ0416 ("a child block holds children; move the side effect into a `watch` or a handler").
 - **C4.** `break`, `continue`, `return` and `?` inside a child block are WJ0422. The block is not a function body.
 - **C5.** `for` in a child block requires `key` (WJ0417; Q3). The key type must implement equality and hashing.
   Duplicate keys at run time are run-time error WJ0421 on every engine, with the same message (ADR-0042).
@@ -267,7 +267,7 @@ Must fail: `child_item_unit` WJ0416, `child_for_no_key` WJ0417, `key_outside_chi
 `duplicate_key_runtime` WJ0421 (same message and exit status interpreted and compiled), and
 `required_after_default_not_fn` (a plain `Vec<int>` after a default stays a parse error).
 
-## 4. R3: `component`, `state`, `derived`, `effect`, `resource`, `view`
+## 4. R3: `component`, `state`, `derived`, `watch`, `resource`, `view`
 
 ### 4.1 Syntax and grammar
 
@@ -275,7 +275,7 @@ Must fail: `child_item_unit` WJ0416, `child_for_no_key` WJ0417, `key_outside_chi
 component-decl := [ 'pub' ] 'component' Name '(' params ')' '{' component-member* view-decl component-member* '}'
 component-member := 'state' name [ ':' type ] '=' expression
                   | 'derived' name [ ':' type ] '=' expression
-                  | 'effect' block
+                  | 'watch' block
                   | 'resource' name [ ':' type ] '=' expression        // gated on R8, see 4.6
                   | 'let' ...                                          // ordinary setup locals
                   | fn-decl                                            // a handler: closure over the cells
@@ -292,7 +292,7 @@ inside a component body only, with the `bound`, `spawn`, `scope` and `select` pr
 component Counter(start: int = 0) {
     state count = start
     derived double = count * 2
-    effect { log("count is ${count}") }
+    watch { log("count is ${count}") }
     fn reset() { count = 0 }
     view {
         Text("Clicked ${count} times (${double})")
@@ -311,7 +311,7 @@ the declaring form, which is the binding's DefId kind, never by its name or its 
 |---|---|---|
 | `x` in any expression position | read (tracked if a tracked scope is active at run time) | `x.read()`, a guard that borrows from the runtime; the solver adds `.clone()` when an owned value is needed |
 | `x = e` (`state` only) | write | `x.set(e)` |
-| `x op= e` (`state` only) | write | `x.set(x.peek() op e)`; the read inside the write is untracked, so an effect that increments a cell does not subscribe to it |
+| `x op= e` (`state` only) | write | `x.set(x.peek() op e)`; the read inside the write is untracked, so a `watch` that increments a cell does not subscribe to it |
 | `x.f = e`, `x[i] = e`, `x[i].f op= e` | write through a place rooted at `x` | `x.update(\|edit v\| v.f = e)`; index and value expressions are evaluated first, in the evaluation order this page specifies (index and value expressions first, then the update; the `edit` guide does not state an order yet) |
 | `x.m(args)`, where `m`'s published receiver is `&mut self` | write | `x.update(\|edit v\| v.m(args))` |
 | `x.m(args)`, where `m`'s receiver is `&self` or owned | read | `x.read().m(args)` |
@@ -323,7 +323,7 @@ the declaring form, which is the binding's DefId kind, never by its name or its 
 The receiver mode comes from the callee's **published signature**: the solver's fixed point, read once, the same table
 the `edit` check reads for path calls (guide heading "Methods and `self`": whether a method changes `self` is inferred from its body). It is not re-inferred in the lowering. If the callee
 is in the same solver component as the component function, so its receiver is not settled before the lowering needs
-it, the result is WJ0424 ("declare the receiver of `m`"). Q2 asks whether to take this route at all.
+it, the result is WJ0424 ("declare the receiver of `m`"). This is the owner's Q2 decision (2026-12-09): the callee's published receiver mode decides update versus read.
 
 `std::reactive` (new, section 4.5) declares `State<T>`, `Memo<T>` and `Resource<T>`, all `@handle`. They are the only
 types the lowering targets, by typed std id.
@@ -338,7 +338,7 @@ fn bump(state c: int, by: int) { c += by }      // c is a cell of int
 bump(state count, 2)                             // the call shows that count's cell is shared
 ```
 
-- A missing or unexpected marker is WJ0410, the same policy as `edit-arg-missing` and `edit-arg-unexpected`.
+- A missing or unexpected marker is WJ0410, the same policy as `edit` (a missing or an unexpected marker is WJ0218, guide heading "The rule").
 - `state` may only follow a cell binding (`state` or another `state` parameter). Passing a `derived` cell or a
   `resource` as `state` is WJ0405.
 - A function with a `state` parameter may be called from anywhere, so a write through it outside a batch flushes at
@@ -352,7 +352,7 @@ pub fn Counter(start: int = 0) -> Mounted<Children<V>> {
     reactive::mount(COUNTER_META, || {
         let count = State::new(start)
         let double = Memo::new(|| count.read() * 2)
-        Effect::new(|| { log("count is ${count.read()}") })
+        Watch::new(|| { log("count is ${count.read()}") })
         let reset = || { count.set(0) }
         Children::of([ /* view items, lowered as in 3.3 and 4.4.1 */ ])
     })
@@ -361,13 +361,13 @@ pub fn Counter(start: int = 0) -> Mounted<Children<V>> {
 
 - A component is a function. Its name keeps the declared capitalization, and the Rust backend adds
   `#[allow(non_snake_case)]`. It returns `std::reactive::Mounted<Children<V>>`, where `V` is the element type inferred
-  from the `view` items. `Mounted` owns the reactive scope, and dropping it disposes every cell and effect created inside.
+  from the `view` items. `Mounted` owns the reactive scope, and dropping it disposes every cell and watch created inside.
 - A component-level `fn` is a closure that captures the handles by copy (R1). Handlers are `Fn`, not `FnMut`, because a
   cell write mutates the runtime, not a capture. That is why the WJ0008 divergence of section 1 does not arise for cells.
 - A component-level `let mut` written inside any closure is WJ0423 ("a plain variable is not reactive; declare it `state`").
   This is the React local-variable trap, refused statically.
 - `COUNTER_META` is the *dependency metadata*, a `static` table generated per component. It lists each cell (declaration
-  name, kind, source span, type hash, which is the R13 hot-reload state key) and, for each `derived`, `effect` and view
+  name, kind, source span, type hash, which is the R13 hot-reload state key) and, for each `derived`, `watch` and view
   thunk, the cells it names directly. It is not used for correctness in v1, because runtime tracking decides. It feeds
   `wj explain-reactive` (planned) and an oracle test: every directly named cell on an unconditional path must appear in
   the runtime-observed dependency set.
@@ -382,24 +382,24 @@ guesses which arguments are reactive. Structured interpolation (R4) is not neede
 
 ### 4.5 `std::reactive` and run-time semantics (both engines)
 
-The runtime follows UI ADR-0002 option C (arena graph, auto-tracking). It has one declared surface
-(a `reactive.wji` declaration under `std`, rows in `docs/std_surface.toml`) and two implementations behind one conformance suite: Rust in
-`windjammer-runtime` and native in the interpreter, the pattern ADR-0018 #1 used for enumerable. Q4 covers writing it in
-Windjammer later. Normative semantics, identical on every engine:
+The runtime follows UI ADR-0002 option C (arena graph, auto-tracking). It is written in Windjammer (Q4, decided 2026-12-09: "Windjammer first"), as one implementation in `std::reactive` that every engine
+runs, with one declared surface (a `reactive.wji` declaration under `std`, rows in `docs/std_surface.toml`). There is no Rust
+twin and no interpreter-native copy to keep in step. The compiler gaps it needs come first (section 6, steps R3-0a and R3-0b):
+`Box<dyn Any>` (G2) or a typed-arena design that avoids it, and a global or thread-local state facility. Normative semantics, identical on every engine:
 
-- **Tracking.** A read registers a dependency only while an observer is running: a `derived` body, an `effect` body, a
+- **Tracking.** A read registers a dependency only while an observer is running: a `derived` body, a `watch` body, a
   `Reactive::dynamic` thunk, or a `Child::When` or `Child::Keyed` selector. Handlers run without an observer, so their
-  reads are untracked. "Reads in view/derived/effect track; reads in handlers do not" (UI ADR-0002) is a run-time fact,
+  reads are untracked. "Reads in view/derived/watch track; reads in handlers do not" (UI ADR-0002) is a run-time fact,
   not a compile-time classification.
 - **Writes and batching.** Writes inside a handler, or inside `reactive::batch`, are batched. A write outside any batch
-  is its own batch. At the end of the outermost batch, dirty memos are marked, and effects run once each, in creation
+  is its own batch. At the end of the outermost batch, dirty memos are marked, and watches run once each, in creation
   order (topological over the owner tree). This is deterministic, with no thread or timer involved.
 - **Memos** are lazy and cached. Equality cutoff uses `==`, so a cell type needs equality, which the compiler derives
   (ADR-0015 section 3 style).
 - **Purity of `derived`.** A write to a cell inside a `derived` body is WJ0406 when it is lexically visible, including
   `f(state x)` inside the body. When it happens indirectly, through a handler called from the memo, it is run-time error
   WJ0412 with the same message on both engines.
-- **Effect loops.** If one flush re-runs an effect more than 100 times, that is run-time error WJ0413, with the same
+- **Watch loops.** If one flush re-runs a `watch` more than 100 times, that is run-time error WJ0413, with the same
   message on both engines.
 - **Glitch-freedom.** No observer sees a mix of old and new values within one flush. The spike tests in windjammer-ui
   `spikes/signal-bench` (glitch-freedom, equality cutoff, dynamic dependencies) are ported into the conformance suite.
@@ -417,7 +417,7 @@ ordinary match on `Resource`'s state enum.
 
 | Code | Kind | Message |
 |---|---|---|
-| WJ0403 | error | `state` / `derived` / `effect` / `resource` / `view` outside a `component` body |
+| WJ0403 | error | `state` / `derived` / `watch` / `resource` / `view` outside a `component` body |
 | WJ0404 | error | component `C` has no `view` / has two `view` blocks |
 | WJ0405 | error | `double` is `derived`, so it cannot be written (or passed as `state`) |
 | WJ0406 | error | a `derived` body writes cell `x` at L:C; a derived value is computed only from reads |
@@ -427,7 +427,7 @@ ordinary match on `Resource`'s state enum.
 | WJ0410 | error | `bump` declares `state c`; write `bump(state count)` / the argument has `state` but the parameter does not |
 | WJ0411 | lint (warning) | cell `x` read during setup is not tracked; use `derived` or read it in the `view` |
 | WJ0412 | run-time | cell `x` written while derived `d` was being computed |
-| WJ0413 | run-time | effect at L:C re-ran more than 100 times in one update; it writes a cell it reads |
+| WJ0413 | run-time | `watch` at L:C re-ran more than 100 times in one update; it writes a cell it reads |
 | WJ0414 | error | `resource` needs async support (R8) |
 | WJ0423 | error | component-level `let mut n` is written inside a handler; declare it `state n` |
 | WJ0424 | error | receiver of `m` is not settled before component `C` is lowered; declare the receiver |
@@ -468,7 +468,7 @@ caller's cell invisibly, which `edit` was designed to prevent. Other rules:
 
 **Ownership single writer (ADR-0001).** The lowering emits calls and closures only. Clones, borrows and capture modes
 come from the solver, seeded by `@handle` (`OWN-HANDLE`). The one solver fact the lowering *reads* is the published
-receiver mode (4.2), which is consumption, not a second decision. Q2 offers the alternative.
+receiver mode (4.2), which is consumption, not a second decision. The owner chose this route over treating every non-std method call as a read (Q2, 2026-12-09).
 
 ### 4.9 Test plan
 
@@ -482,13 +482,13 @@ Pass on both engines (walker, resolved, JIT where it applies, and Rust):
 - `equality_cutoff`
 - `glitch_free_diamond`
 - `dynamic_dependency`: a condition switches the read set.
-- `effect_order_creation`
+- `watch_order_creation`
 - `batch_in_handler_one_flush`
-- `compound_assign_untracked_read`: an effect that does `n += 1` once does not loop.
+- `compound_assign_untracked_read`: a `watch` that does `n += 1` once does not loop.
 - `place_write_update`: `todos[1].done = true`.
 - `method_write_vs_read`: `push` notifies, `len` does not.
 - `state_param_helper`
-- `dispose_on_drop`: effects stop after `Mounted` is dropped.
+- `dispose_on_drop`: watches stop after `Mounted` is dropped.
 - `keyed_rows_keep_identity`: a reorder runs no row builder.
 - `reactive_arg_thunk`
 - `component_children_spread`
@@ -509,7 +509,7 @@ Must fail (same code from `check`, `run` and `build`; ADR-0030):
 - `same_scc_receiver` WJ0424
 
 Run-time must-fail (identical message and exit status on both engines): `indirect_write_in_derived` WJ0412 and
-`effect_self_loop` WJ0413.
+`watch_self_loop` WJ0413.
 
 Mutation checks: delete the untracked `peek` in the compound-assignment lowering, and `compound_assign_untracked_read`
 must hit WJ0413. Lower every method call as a read, and `method_write_vs_read` must fail.
@@ -518,9 +518,9 @@ must hit WJ0413. Lower every method call as a read, and `method_write_vs_read` m
 
 | Gate | Pass condition |
 |---|---|
-| P1 conformance parity | Every program in sections 2.7, 3.6 and 4.9 is a corpus program (`docs/backends/CONFORMANCE.md`) that passes `cargo test --release --test backend_conformance_test` (compiled backends, interpreter oracle comparison) and `cargo test --release --test interpreter_engine_parity_test` (walker and resolved tiers agree on stdout, stderr and exit status) |
-| P2 refusal parity | Each must-fail case yields the same WJ code from `wj check`, `wj run` and `wj build` (ADR-0030); none is a translated rustc error (`WJ0099` count stays zero for these cases) |
-| P3 runtime conformance | The `std::reactive` suite (ported spike tests plus 4.5's semantics) passes on both implementations, with the same trace of effect runs |
+| P1 conformance parity | Every *passing* program in sections 2.7, 3.6 and 4.9 is a corpus program (`docs/backends/CONFORMANCE.md`; the corpus holds run output only, `// expect:` and `// exit: N`, so it cannot hold a compile-time WJ code). Each passes `cargo test --release --test backend_conformance_test` (the Rust, Go and JS backends against oracles independent of every backend) and `cargo test --release --test interpreter_engine_parity_test` (walker and resolved tiers agree on stdout, stderr and exit status) |
+| P2 refusal parity | Each must-fail case yields the same WJ code from `wj check`, `wj run` and `wj build` (ADR-0030); none is a translated rustc error (`WJ0099` count stays zero for these cases). The cases are `.wj` files in `tests/diagnostics/cases`, with their rendered messages as goldens, run by `tests/diagnostics_suite.rs` (`wj check`). **Planned:** that suite checks `wj check` only. A refusal-parity runner that runs each case through `check`, `run` and `build` and compares the code does not exist yet. Step R1-1 adds it, beside the first WJ04xx codes, and the later steps add their cases to it |
+| P3 runtime conformance | The `std::reactive` suite (ported spike tests plus 4.5's semantics) passes on both engines, with the same trace of `watch` runs |
 | P4 heuristic surface | `docs/heuristic-allowlist.toml` gains no entry; the new lowering module is added to `COUNTED_DIRS` in `tests/heuristic_surface_test.rs` with a count of zero |
 | P5 single writer | **Planned:** ADR-0001 calls for a fitness test that forbids ownership writers outside `src/ir`, but no such test exists yet. Step R1-2 adds it as the test `ownership_single_writer_test`, and it must stay green. `OWN-HANDLE` appears in `wj explain-ownership` |
 | P6 one way | `.get()` / `.set()` / `.update()` / `.peek()` on cells are WJ0407; the old `@component` struct path is deleted (R3-9); the std surface lists the `std::reactive` user surface and nothing else |
@@ -535,12 +535,14 @@ estimates and are re-measured after each step.
 | Step | Work | Size | Depends on |
 |---|---|---|---|
 | R1-0 | Unknown attribute becomes an error in `wj check` (registry-driven, so `@handel` cannot pass); derive-helper pass-through is kept only for attributes a declared crate exports | S | none |
-| R1-1 | `DecoratorKind::Handle`; declaration checks H1-H3 (WJ0400, WJ0401); claim the WJ04xx block in the registry | S | R1-0 |
+| R1-1 | `DecoratorKind::Handle`; declaration checks H1-H3 (WJ0400, WJ0401); claim the WJ04xx block in the registry; the refusal-parity runner of gate P2 | S | R1-0 |
 | R1-2 | Solver seed `OWN-HANDLE`; the per-capture mode record (`ByCopy` or borrow) in the solver output, replacing the name-only `liveness::captures`; the single-writer fitness test (P5); Rust emission (bound-free Clone/Copy, `PhantomData`, `move` with borrow prelude); H6 check WJ0402; tests in 2.7 | M | R1-1, R12 capture facts |
 | R2-0 | **Prerequisite:** cross-module named arguments and defaults from the DefId registry (convergence C3). Without it no UI library in another package can use R2 | L, owned by the C3 work | C3 |
 | R2-1 | `std::tree::Children<T>` and `Child<T>` with `flatten`, on both engines | S | none |
 | R2-2 | ADR-0018 amendment C2 (trailing parameter after defaults); C1 decision in the semantic pass; `key` and child-item parsing; lowering (3.3); WJ0416-WJ0422; tests in 3.6 | M | R2-0, R2-1 |
-| R3-1 | `std::reactive` surface and the two implementations; the conformance suite P3 | L | R1-2 |
+| R3-0a | **Prerequisite (Q4):** `Box<dyn Any>` support (G2), or a typed-arena design for the reactive graph that avoids it; the interpreter and the Rust backend agree on it | M-L, size set by the chosen route | none |
+| R3-0b | **Prerequisite (Q4):** a global or thread-local state facility in the language, so `std::reactive` can hold its current observer and batch depth | M | none |
+| R3-1 | `std::reactive` written in Windjammer (surface plus the one implementation); the conformance suite P3 | L | R1-2, R3-0a, R3-0b |
 | R3-2 | Parse `component` and its forms, plus the `state` parameter and argument markers; formatter; highlighters; LSP tokens | M | none, can run in parallel |
 | R3-3 | Shared lowering of cells (4.2-4.4): reads, writes, place and method updates using published receiver modes, handler closures, metadata table; WJ0403-WJ0411, WJ0423, WJ0424 | L | R3-1, R3-2, R2-2, `edit` (closure `edit` params and evaluation order) |
 | R3-4 | `Reactive<T>` argument thunks (4.4.1) | S | R3-3 |
@@ -550,7 +552,7 @@ estimates and are re-measured after each step.
 | R3-8 | `wj explain-reactive` over the metadata table (planned command; not yet in the CLI) | S | R3-3 |
 | R3-9 | Delete the `@component` struct path (`src/component_analyzer.rs`, `generate_component_impl`, `src/codegen/wasm_component_generator.rs` users), migrating its uses with `wj fix` | M | R3-3 |
 
-Critical path: R1-0, R1-1, R1-2, R3-1, R3-3, R3-4. R2 waits on C3. R3-2 and R2-1 can start immediately in parallel.
+Critical path: R1-0, R1-1, R1-2 and (in parallel) R3-0a and R3-0b, then R3-1, R3-3, R3-4. R2 waits on C3. R3-2 and R2-1 can start immediately in parallel.
 
 ## 7. Should R4 (structured interpolation) join?
 
@@ -561,45 +563,32 @@ benchmark. It never changes behavior. The only R4 precondition that R3 must pres
 own AST node down to lowering (ADR-0014, Phase 1 notes), so R4 can later lower `Reactive<string>` from that node to
 `Template(parts, thunks)` without touching user code.
 
-## 8. Open questions for the owner
+## 8. Decision record (owner, 2026-12-09)
 
-Each question is a choice. The recommended option is listed first.
+All eight questions were decided on 2026-12-09 and recorded in the pull request comments of 2026-12-10. This page follows each decision.
 
-1. **Q1. Mutation spelling for cells.** (a) **Recommended:** the `state` declaration is the explicit marker, and `count += 1`
-   needs no `mut` (4.8 resolution; ADR-0002's "visible at the declaration" holds). (b) Require `state mut count`, which adds a
-   word that carries no information, because every `state` is writable. (c) Require explicit `count.set(..)`, which drops R3's
-   core ergonomics.
-2. **Q2. How a method call on a cell decides between update and read.** (a) **Recommended:** read the callee's published
-   receiver mode from the solver, and use WJ0424 for the rare same-component cycle. (b) Every non-std method call on a cell is a
-   read, and writes must use place assignment or `for p in mut v`. This is simpler, but `todos.push(t)` on a user type stops working.
-3. **Q3. `key` on child-block `for`.** (a) **Recommended:** required (WJ0417). Unkeyed lists are the classic identity bug,
-   and one form avoids a second unkeyed spelling. (b) Optional, defaulting to index identity.
-4. **Q4. Where `std::reactive` is implemented.** (a) **Recommended:** Rust in `windjammer-runtime` plus interpreter natives
-   behind one `.wji` surface and one conformance suite now, then rewritten in Windjammer once thread-local or global runtime
-   state exists in the language. (b) Write it in Windjammer first, which waits on a global-state facility. (c) Keep the core
-   in windjammer-ui, which needs a declared hook so the compiler can target it without UI names.
-5. **Q5. The word `effect`.** ADR-0021 already uses "effect" for capabilities (`@effect("x")`, `wj explain-effects`).
-   (a) **Recommended:** keep `effect { }`. It is the shared vocabulary of Solid, React and Leptos, and agents know it; the
-   docs call it a "reactive effect". (b) Rename it `watch { }`, which avoids the clash but departs from that vocabulary.
-6. **Q6. Passing cells to helpers.** (a) **Recommended:** the `state` marker on parameter and call (4.3), parallel to `edit`.
-   (b) Type-directed: `fn bump(c: State<int>)` with sugar by type, which hides the write at the call. (c) Cells cannot be
-   passed in v1.
-7. **Q7. Assignment-bodied closures.** (a) **Recommended:** allow `|| count += 1`, with an assignment as a closure body
-   returning `()`, for all closures. The formatter keeps whichever form the author wrote; one form is not "more correct".
-   (b) Keep it an error and require `|| { count += 1 }`.
-8. **Q8. `for` / `if` / `match` as list expressions outside child blocks.** (a) **Recommended:** no. One way to build a list
-   stays `.map` / `.filter` (ADR-0044). (b) Allow comprehension-style `for` everywhere.
+| Q | Question | Decision (2026-12-09) | Consequence on this page |
+|---|---|---|---|
+| Q1 | Mutation spelling for cells | Keep the declaration form `state x = 0`. No `state mut` (a `state` is changeable by definition) and no `let mut x: State<T>` type form (`mut` means rebinding, and a type form would need hidden type-driven rewrites). Read-only reactive values are `derived`; constants are plain `let`. `state x` still lowers to a `State<T>` handle. | 4.1, 4.2, 4.8; `state mut` is WJ0408 |
+| Q2 | How a method call on a cell chooses update or read | The callee's published receiver mode decides; a same-component cycle is WJ0424. | 4.2 table and receiver paragraph; WJ0424 and R3-3 |
+| Q3 | `key` on child-block `for` | Required (WJ0417). | C5 in 3.2; WJ0417 |
+| Q4 | Where `std::reactive` lives | "Windjammer first": written in Windjammer, not Rust with interpreter natives. This waits on G2 (`Box<dyn Any>`, or a typed-arena design that avoids it) and on a global or thread-local state facility, both ahead of R3-1. | 4.5; steps R3-0a and R3-0b in section 6 |
+| Q5 | The word `effect` | Rename the reactive block to `watch { }`, which avoids the clash with capability effects (ADR-0021). | `watch` throughout section 4, the WJ code messages, the test names and the ADR-0021 row in section 9 |
+| Q6 | Passing cells to helpers | The `state` marker: `fn bump(state c: int)` called as `bump(state count)`, mirroring `edit`. | 4.3; WJ0410 |
+| Q7 | Assignment-bodied closures | Stays an error; write `\|\| { count += 1 }`. Owner: "Consistent blocks, we want Windjammer to be consistent and uniform and unsurprising. One way." | Section 1 probe row; samples use the block form |
+| Q8 | `for` / `if` / `match` as list expressions outside child blocks | Not allowed; lists elsewhere stay `.map` / `.filter` (ADR-0044). | Section 1 row for `let ys = for ..`; 3.1 |
+| ADR-0018 | Amendment for #3 and #4 | Accepted, both parts: the declared parameter type decides whether a trailing block is a closure or children, and one trailing block may follow defaulted named arguments. | C1, C2 in 3.2; section 9 |
 
 ## 9. Conflicts with existing ADRs, and how each is resolved
 
 | ADR | Apparent conflict | Resolution |
 |---|---|---|
 | [0002](../adr/0002-local-mutability.md) explicit `let mut` | `count += 1` without `mut` | No conflict: `state` is the explicit declaration, the binding never rebinds, and `mut` on cells is refused (4.8) |
-| [0018](../adr/0018-expressiveness-phase-2.md) #3 defaults | required parameter after defaults is an error | Amendment C2: one final function-typed or `Children<T>` parameter may follow defaults (needs owner acceptance as part of this design) |
+| [0018](../adr/0018-expressiveness-phase-2.md) #3 defaults | required parameter after defaults is an error | Amendment C2: one final function-typed or `Children<T>` parameter may follow defaults (accepted by the owner, 2026-12-09) |
 | [0018](../adr/0018-expressiveness-phase-2.md) #4 trailing block is a closure | the block becomes a child list | Amendment C1: the bound parameter's declared type decides; closure behavior is unchanged for function types |
 | [0001](../adr/0001-ownership-truth.md) single writer | `@handle` and receiver-based lowering might decide ownership | `@handle` is a solver seed (pin); the lowering only reads published receiver modes |
 | [0023](../adr/0023-interpreter-rust-crate-bridge.md)-era SPEC-ATTR-001 | unknown attributes are ignored by the interpreter and passed to rustc | R1-0 makes unregistered attributes an error; `@handle` is registered |
 | WJ0023 (no `@derive(Copy)`) | `@handle` looks like a Copy derive | It is a checked identity contract that is independent of type parameters, which inference cannot express (2.1) |
-| [0021](../adr/0021-effects-and-capabilities.md) vocabulary | `effect` already names capabilities | Q5 |
+| [0021](../adr/0021-effects-and-capabilities.md) vocabulary | `effect` already names capabilities | Decided (Q5, 2026-12-09): the reactive block is `watch { }`, so "effect" keeps its capability meaning |
 | [0039](../adr/0039-stdlib-one-way.md) one way | sugar plus `.get()` / `.set()` would be two spellings | Cell accessors are not user surface (WJ0407); the legacy `@component` struct path is deleted (R3-9) |
 | [0030](../adr/0030-interpreter-rejects-what-rustc-rejects.md) | `resource` cannot run interpreted before R8 | Refused identically everywhere (WJ0414) until R8 passes |
