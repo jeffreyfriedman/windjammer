@@ -467,6 +467,21 @@ fn right(entry: string) -> string {
     }
 }
 
+// Lines of `path` that start with `lead` (exactly that indent) and, when `needle` is not empty, contain it.
+fn count_lines(path: string, lead: string, needle: string) -> usize {
+    let text = match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => "",
+    }
+    let mut n = 0
+    for line in text.lines() {
+        if line.starts_with(lead) && !line[lead.len()..].starts_with(" ") && (needle == "" || line.contains(needle)) {
+            n = n + 1
+        }
+    }
+    n
+}
+
 fn main() {
     let args = env.args()
     let mut root = "."
@@ -547,6 +562,16 @@ fn main() {
         } else {
             counted.push(p)
         }
+    }
+    // class 7 (audit): hand-coded capability methods in the runtime and the simulator's name table are twins of the
+    // std declarations too; each is one counted entry (size = number of methods / names).
+    let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
+    if cap_n > 0 {
+        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1 })
+    }
+    let sim_n = count_lines("${root}/src/interpreter/effect_port/sim.rs", "        \"", "::")
+    if sim_n > 0 {
+        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1 })
     }
     println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted")
     // top offenders
