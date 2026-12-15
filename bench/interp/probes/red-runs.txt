@@ -271,3 +271,8 @@ Second review round on PR #52 (2026-12-14): `--merge-spreads` writes the method 
 Third review round on PR #52 (2026-12-14): the header's reproduce command is root-relative in every argument, and merge-reproduces-base runs that command as printed (it reads the line after `# Reproduce it` from kernels-base.tsv).
 - The recordings are printed without `bench/interp/probes/` (the earlier bug): merge-reproduces-base goes BAD.
 - Restored; 32 of 32 fixtures pass.
+
+Fourth review round on PR #52 (2026-12-15): the raise ratchet of --merge-spreads has fixtures, and fixtures.wj runs on every merge.
+- Fixtures merge-raise-time-refused, merge-raise-ir-refused and merge-raise-wrong-kind-refused (a raise without its reason, by kind) must be rc 1 with `RAISED <cell>`; merge-raise-time-allowed and merge-raise-ir-allowed (the same raise with --allow-raise-time / --allow-raise-ir and a reason) must be rc 0 with the `# spread raised (<kind>, ...)` header line. The old bases are fixtures/old-lower-time-spread.tsv and fixtures/old-lower-ir-spread.tsv (kernels-base.tsv with one spread lowered).
+- Making `refused = true` into `refused = false` in --merge-spreads: merge-raise-time-refused, merge-raise-ir-refused and merge-raise-wrong-kind-refused go BAD (rc=0, wanted rc=1). Restored; 37 of 37 fixtures pass.
+- tests/probe_fixtures_gate_test.rs (part of `--test all`) runs fixtures.wj through the interpreter and fails on any `BAD` line, on a manifest row without its `ok` line, and on a non-zero exit.
