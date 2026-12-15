@@ -9495,7 +9495,7 @@
     "name": "TcpStream",
     "signature": "struct TcpStream",
     "source": "std/net/mod.wj",
-    "summary": "RAW SOCKETS (ADR-0032) Bytes are Vec<u8>; errors are strings from a fixed vocabulary (\"connection refused\", \"timed out\", \"connection reset\", \"broken pipe\", \"add",
+    "summary": "RAW SOCKETS (ADR-0032) Bytes are Vec<u8>; errors are strings from a fixed vocabulary (\"connection refused\", \"timed out\", \"connection reset\", \"connection aborted",
     "tags": [
       "struct"
     ]
