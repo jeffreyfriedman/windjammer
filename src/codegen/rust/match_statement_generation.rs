@@ -1607,10 +1607,9 @@ impl<'ast> CodeGenerator<'ast> {
         let s = arm_str.trim();
         let (wrapper, rest) = if let Some(rest) = s.strip_prefix("Some(") {
             ("Some", rest)
-        } else if let Some(rest) = s.strip_prefix("Ok(") {
-            ("Ok", rest)
         } else {
-            return None;
+            let rest = s.strip_prefix("Ok(")?;
+            ("Ok", rest)
         };
         if !rest.ends_with(')') {
             return None;
@@ -1700,7 +1699,7 @@ impl<'ast> CodeGenerator<'ast> {
                     self.inferred_borrowed_params.contains(r)
                         || self.inferred_mut_borrowed_params.contains(r)
                 })
-                || self.option_scrutinee_ref_prefix(value) != "";
+                || !self.option_scrutinee_ref_prefix(value).is_empty();
             if behind {
                 return format!("&{}", value_str);
             }
