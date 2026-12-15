@@ -6,6 +6,8 @@
 #   sh scripts/verify-wj-gpu-mutations.sh           every mutant, then a summary (exit 1 if any survives)
 #   sh scripts/verify-wj-gpu-mutations.sh ID...     only the named mutants (CI runs one step per mutant)
 #   sh scripts/verify-wj-gpu-mutations.sh --list    the mutant ids
+#   sh scripts/verify-wj-gpu-mutations.sh --self-test   run g2 then g3 back to back; both must be reported "killed" (this
+#                                                   catches a misread kill and a stale-binary restore) and every file restored
 # Run from anywhere; it works in the repository root that holds it. Through the build slot on shared machines.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -13,7 +15,11 @@ cd "$(dirname "$0")/.." || exit 2
 C=crates/wj-gpu-runtime
 LOG=$(mktemp "${TMPDIR:-/tmp}/wj-gpu-mut.XXXXXX") || exit 2
 bad=0
-trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji; do [ -e "$f.mutbak" ] && mv "$f.mutbak" "$f"; done' EXIT INT TERM
+# restore FILE: put the original back AND give it a fresh mtime. mv alone keeps the backup's old mtime, which can be
+# older than the mutant binary cargo already built, so cargo would not rebuild and the next run would test the
+# previous mutant. Touching makes the restored file strictly newer than every build product.
+restore() { mv "$1.mutbak" "$1" && touch "$1"; }
+trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji; do [ -e "$f.mutbak" ] && restore "$f"; done' EXIT INT TERM
 
 run_tests() { cargo test -p wj_gpu --no-default-features --locked "$@" >"$LOG" 2>&1; }
 
@@ -30,14 +36,14 @@ mutant() {
     cp "$file" "$file.mutbak" || exit 2
     perl -0pi -e "$expr" "$file"
     if cmp -s "$file" "$file.mutbak"; then
-        echo "NOT APPLIED   $id: $file did not change"; mv "$file.mutbak" "$file"; bad=$((bad + 1)); return
+        echo "NOT APPLIED   $id: $file did not change"; restore "$file"; bad=$((bad + 1)); return
     fi
     if run_tests "$@"; then r=green; else r=red; fi
-    mv "$file.mutbak" "$file"
+    restore "$file"
     if [ "$r" = green ]; then
         echo "SURVIVED      $id: $expect stayed green with the bug planted"; bad=$((bad + 1)); return
     fi
-    if grep -qE 'error(\[E[0-9]+\])?: could not compile|^error(\[E[0-9]+\])?:' "$LOG"; then
+    if grep -qE 'could not compile|^error\[E[0-9]+\]' "$LOG"; then
         echo "COMPILE ERROR $id: red because the mutant does not compile, not because $expect failed"; bad=$((bad + 1)); return
     fi
     if ! grep -qE "^test .*$expect .*FAILED" "$LOG"; then
@@ -97,6 +103,19 @@ mutants() {
         entry_points_match_exactly_never_by_substring --test fake_g3_validation
 }
 
+if [ "${1:-}" = "--self-test" ]; then
+    before=$(cat $C/src/*.rs $C/wj_gpu.wji | cksum)
+    out=$(sh "$0" g2 g3 2>&1); rc=$?
+    after=$(cat $C/src/*.rs $C/wj_gpu.wji | cksum)
+    echo "$out"
+    for id in g2 g3; do
+        echo "$out" | grep -q "^killed  *$id:" || { echo "self-test FAILED: $id was not reported killed"; exit 1; }
+    done
+    [ "$rc" -eq 0 ] || { echo "self-test FAILED: exit $rc"; exit 1; }
+    [ "$before" = "$after" ] || { echo "self-test FAILED: a mutated file was not restored"; exit 1; }
+    echo "self-test ok: g2 and g3 killed back to back, files restored"
+    exit 0
+fi
 IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; exit 0; fi
 WANT="$*"
