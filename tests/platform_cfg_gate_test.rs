@@ -726,11 +726,12 @@ fn the_ci_step_hands_the_check_exactly_the_recorded_base_and_opt_in() {
     let orphan_tree = git_in(&d, &["write-tree"]).unwrap();
     let orphan = git_in(&d, &["commit-tree", &orphan_tree, "-m", "orphan"]).unwrap();
     let path = format!("{}:{}", d.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    // bash, as the CI step runs it (`bash scripts/ci/platform-cfg-merge-base.sh`): the script uses [[ ]], which dash (sh on Linux) rejects
     let run = |trailers: &str| -> (bool, String) {
         git_in(&d, &["commit", "-q", "--allow-empty", "-m", &format!("ci job\n\n{trailers}")]).unwrap();
         let probe = d.join("probe.txt");
         let _ = std::fs::remove_file(&probe);
-        let out = Command::new("sh").arg(d.join("scripts/ci/platform-cfg-merge-base.sh")).current_dir(&d).env("PATH", &path).env("STEP_PROBE", &probe).env("PLATFORM_CFG_REMOTE", "origin")
+        let out = Command::new("bash").arg(d.join("scripts/ci/platform-cfg-merge-base.sh")).current_dir(&d).env("PATH", &path).env("STEP_PROBE", &probe).env("PLATFORM_CFG_REMOTE", "origin")
             .env("TMPDIR", &d).output().unwrap();
         (out.status.success(), std::fs::read_to_string(&probe).unwrap_or_default())
     };
