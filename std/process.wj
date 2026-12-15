@@ -1,6 +1,8 @@
 // std/process - Process management
 // Wraps std::process from Rust
 
+use std::encoding
+
 /// Execute a command and return its output as a string
 /// Returns Result<string, string> (Ok(output) or Err(error))
 pub fn run(command: string) -> Result<string, string> {
@@ -12,9 +14,12 @@ pub fn run(command: string) -> Result<string, string> {
     match output {
         Ok(out) => {
             if out.status.success() {
-                Ok(String::from_utf8_lossy(&out.stdout))
+                encoding.utf8_decode(out.stdout)
             } else {
-                Err(String::from_utf8_lossy(&out.stderr))
+                match encoding.utf8_decode(out.stderr) {
+                    Ok(text) => Err(text),
+                    Err(e) => Err(e),
+                }
             }
         }
         Err(e) => Err("${e}")
@@ -31,9 +36,12 @@ pub fn run_with_args(program: string, args: Vec<string>) -> Result<string, strin
     match output {
         Ok(out) => {
             if out.status.success() {
-                Ok(String::from_utf8_lossy(&out.stdout))
+                encoding.utf8_decode(out.stdout)
             } else {
-                Err(String::from_utf8_lossy(&out.stderr))
+                match encoding.utf8_decode(out.stderr) {
+                    Ok(text) => Err(text),
+                    Err(e) => Err(e),
+                }
             }
         }
         Err(e) => Err("${e}")
