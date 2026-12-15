@@ -2314,6 +2314,14 @@ fn run_case(real: Cfg, name: string) -> bool {
         let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
         let rec = run("cat " + quote(w.dir + "/l1c.json")).out
         ok = show("l1", "MUST FAIL: aggregate does not turn a record with lost result lines green", 12, known_agg(real, w.dir, mx, rec, "abc"), "") && ok
+        // the same test name repeated on stdout (a nested program's inherited fd 1): cargo's count and the results file agree,
+        // so it is green; it must never collapse below stdout's line count and panic the problem message
+        let c3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1d.json", "abc", "FAKE_DUP_STDOUT=2")
+        ok = show("l1", "a test name repeated on stdout with the results file complete: green, no panic", 0, c3, "") && ok
+        ok = show("l1", "and all 3 tests count once each", 0, run("jq -e '.ran.ok == 3 and .ran.passed_lines == 3 and (.problems | length) == 0' " + quote(w.dir + "/l1d.json") + " >/dev/null").status, "") && ok
+        let c4 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1e.json", "abc", "FAKE_DUP_STDOUT=2 FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1")
+        ok = show("l1", "MUST FAIL: repeated stdout lines plus a dropped one, no results file: fails with a record, not a crash", 1, c4, "") && ok
+        ok = show("l1", "and the record carries both counts as a problem line", 0, run("jq -e '.problems | map(test(\"cargo reports 3 passed but 2 result lines survived.*stdout held 4 ok lines, 2 distinct\")) | any' " + quote(w.dir + "/l1e.json") + " >/dev/null").status, "") && ok
         drop_world(w)
         return ok
     }

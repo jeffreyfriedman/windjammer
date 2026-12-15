@@ -32,6 +32,8 @@ while read -r t; do
 done < "$FAKE_TESTS"
 total=$(wc -l < "$buf" | tr -d ' ')
 head -n "$((total - ${FAKE_DROP_STDOUT:-0}))" "$buf"
+# FAKE_DUP_STDOUT=N: the first result line is printed N more times (a nested program's inherited fd 1 repeating a test's line)
+d=0; while [ "$d" -lt "${FAKE_DUP_STDOUT:-0}" ]; do head -n 1 "$buf"; d=$((d+1)); done
 rm -f "$buf"
 if [ $fail != 0 ]; then
     # what libtest replays for a failed test: its captured output, which may itself hold result lines of nested programs
