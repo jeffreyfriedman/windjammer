@@ -35,7 +35,7 @@ fn the_run_is_deterministic() {
 }
 
 #[test]
-fn render_clear_reads_back_the_golden_colour() {
+fn render_clear_reads_back_the_golden_color() {
     let mut d = device();
     let s = d.create_shader(RENDER_WGSL).unwrap();
     let p = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "depth32float", "triangle-list", "back").unwrap();
