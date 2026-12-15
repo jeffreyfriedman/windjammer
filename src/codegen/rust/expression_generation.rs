@@ -1476,7 +1476,7 @@ impl<'ast> CodeGenerator<'ast> {
         for key in &keys {
             for reg in [&self.signature_registry]
                 .into_iter()
-                .chain(self.global_signature_registry().into_iter())
+                .chain(self.global_signature_registry())
             {
                 if let Some(sig) = reg.get_signature(key) {
                     if !sig.has_self_receiver {
