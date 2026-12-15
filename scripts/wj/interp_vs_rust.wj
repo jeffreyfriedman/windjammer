@@ -18,7 +18,13 @@
 //
 // --check-ladder: after a valid measurement, exit 3 when a class misses the owner ladder (the threshold check; the file
 // is still written, since a slow interpreter is a result, not a broken run). --replay FILE re-derives every row of a
-// results file from its recorded runs through the same code and runs the same check: exit 0 when met, 3 when not.
+// results file from its recorded runs through the same code (every workload's percents, and the values.* / classes.*
+// figures the scorecard reads) and runs the same check. --replay exit status: 0 ladder met; 3 (LADDER_EXIT) a class
+// misses it; 1 the file is not judged: unreadable, not a valid measurement ("valid" true and "mode" "measurement", as
+// release_scorecard.wj requires), missing a workload's runs, or a recorded figure its own runs do not give.
+// `--selftest` also runs generated --replay files (met, slow, wrong figure, invalid) and asserts exit 0, 3 and 1; with
+// `--wj WJ [--script PATH] [--work DIR]` and grants `--allow process=WJ --allow fs.write=DIR/** --allow fs.read=DIR/**`
+// it does so through the real `wj run --interpret` process (tests/interp_vs_rust_script_test.rs runs it that way).
 //
 // --smoke: 2 runs, no warm-up, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file).
 // A real run writes results/interp-vs-rust.json (schema 1: schema, generated_epoch, commit, values{...}; the scorecard
@@ -43,6 +49,8 @@ use wj_json_doc::items
 use wj_json_doc::from_str
 use wj_json_doc::get
 use wj_json_doc::as_f64
+use wj_json_doc::as_bool
+use wj_json_doc::as_str
 use wj_json_doc::parse
 use wj_json_doc::from_int
 use wj_json_doc::from_float
@@ -282,6 +290,105 @@ fn row_from_runs(
     Row { class: class, name: name, interp_s: median(interp_runs), rust_s: median(rust_runs), node_s: node_s }
 }
 
+// The scorecard-facing figures, built from the Rows only: the summed run times the scorecard reads, the class geomeans and
+// the counts. main() writes these and --replay rebuilds them from a file's recorded runs to compare (figure_problems).
+fn values_json(rows: Vec<Row>) -> Json {
+    let lib = class_stat(rows, LIBRARY)
+    let cmp = class_stat(rows, COMPUTE)
+    let mut v = with(
+        object(),
+        "interp_total_s",
+        from_float(lib.interp_total_s + cmp.interp_total_s),
+    )
+    v = with(v, "rust_total_s", from_float(lib.rust_total_s + cmp.rust_total_s))
+    v = with(v, "library_pct_of_rust", from_float(lib.geomean_pct))
+    v = with(v, "compute_pct_of_rust", from_float(cmp.geomean_pct))
+    v = with(v, "compute_slower_than_node", from_int(cmp.slower_than_node as i64))
+    with(v, "workloads_measured", from_int(rows.len() as i64))
+}
+
+fn classes_json(rows: Vec<Row>) -> Json {
+    let mut classes = object()
+    for pair in [(LIBRARY, LIBRARY_TARGET_PCT), (COMPUTE, COMPUTE_TARGET_PCT)] {
+        let s = class_stat(rows, pair.0)
+        let mut c = with(object(), "workloads", from_int(s.n as i64))
+        c = with(c, "geomean_pct_of_rust", from_float(s.geomean_pct))
+        c = with(c, "worst_pct_of_rust", from_float(s.worst_pct))
+        c = with(c, "target_pct", from_float(pair.1))
+        c = with(c, "meets_ladder", Json::Bool(meets(pair.0, s)))
+        c = with(c, "slower_than_node", from_int(s.slower_than_node as i64))
+        classes = with(classes, pair.0, c)
+    }
+    classes
+}
+
+// A number in a JSON object, or a sentinel no figure takes when the key is absent or not a number.
+fn num_at(obj: Json, key: string) -> f64 {
+    match get(obj, key) {
+        Some(j) => as_f64(j).unwrap_or(-1.0e300),
+        None => -1.0e300,
+    }
+}
+
+fn bool_at(obj: Json, key: string) -> string {
+    match get(obj, key) {
+        Some(j) => match as_bool(j) {
+            Some(b) => if b { "true" } else { "false" },
+            None => "not a bool",
+        },
+        None => "missing",
+    }
+}
+
+fn obj_at(doc: Json, key: string) -> Json {
+    match get(doc, key) {
+        Some(j) => j,
+        None => object(),
+    }
+}
+
+// Problems between the figures a document records (values.*, classes.*) and the ones its rows give. `rows` are the
+// rows re-derived from the document's own recorded runs, so a figure main() scaled or a file edited by hand after
+// measuring shows up here, including the ones the scorecard reads (values.interp_total_s / rust_total_s).
+fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    let want_v = values_json(rows)
+    let got_v = obj_at(doc, "values")
+    for k in [
+        "interp_total_s",
+        "rust_total_s",
+        "library_pct_of_rust",
+        "compute_pct_of_rust",
+        "compute_slower_than_node",
+        "workloads_measured",
+    ] {
+        if !near(num_at(got_v, k), num_at(want_v, k)) {
+            bad.push("values.${k}: ${num_at(got_v, k)} recorded, its runs give ${num_at(want_v, k)}")
+        }
+    }
+    let want_c = classes_json(rows)
+    let got_c = obj_at(doc, "classes")
+    for class in [LIBRARY, COMPUTE] {
+        let w = obj_at(want_c, class)
+        let g = obj_at(got_c, class)
+        for k in [
+            "workloads",
+            "geomean_pct_of_rust",
+            "worst_pct_of_rust",
+            "target_pct",
+            "slower_than_node",
+        ] {
+            if !near(num_at(g, k), num_at(w, k)) {
+                bad.push("classes.${class}.${k}: ${num_at(g, k)} recorded, its runs give ${num_at(w, k)}")
+            }
+        }
+        if bool_at(g, "meets_ladder") != bool_at(w, "meets_ladder") {
+            bad.push("classes.${class}.meets_ladder: ${bool_at(g, "meets_ladder")} recorded, its runs give ${bool_at(w, "meets_ladder")}")
+        }
+    }
+    bad
+}
+
 // The threshold check: one line per class that misses the owner ladder (empty = every class meets it). main() runs it
 // after every measurement and exits LADDER_EXIT on a miss when --check-ladder is given; --replay always does.
 fn ladder_failures(rows: Vec<Row>) -> Vec<string> {
@@ -427,7 +534,134 @@ fn check_fixture(rows: Vec<Row>, lib_geo: f64, cmp_geo: f64) -> Vec<string> {
     bad
 }
 
-fn selftest() -> bool {
+// A whole results document for the ten workloads, built the way main() builds one (rows from raw runs, values_json and
+// classes_json from the rows): library workloads run 1.2 s interpreted against 1.0 s compiled (83%), compute 9.0 s against 1.0 s
+// compiled (11%) and 12.0 s in Node, the interpreted times scaled by `slow` (1.0 = meets both ladders, 2.0 = misses both).
+fn gen_doc(slow: f64, valid: bool, mode: string) -> Json {
+    let mut ws = object()
+    for w in workloads() {
+        let lib = w.0 == LIBRARY
+        let im = (if lib { 1.2 } else { 9.0 }) * slow
+        let ir = [im * 0.9, im, im * 1.1]
+        let rr = [0.9, 1.0, 1.1]
+        let nr: Vec<f64> = if lib { Vec::new() } else { [10.8, 12.0, 13.2] }
+        let row = row_from_runs(w.0, w.1, ir, rr, nr)
+        let mut e = fixture_entry(ir, rr, pct_of_rust(row.interp_s, row.rust_s))
+        if row.node_s >= 0.0 {
+            let mut nj = array()
+            for x in nr {
+                nj = push(nj, from_float(x))
+            }
+            e = with(e, "node", with(object(), "runs_s", nj))
+            e = with(e, "interp_pct_of_node", from_float(pct_of_node(row.interp_s, row.node_s)))
+        }
+        ws = with(ws, w.1, e)
+    }
+    let rows = rederive(ws, true).0
+    let mut doc = with(with(object(), "schema", from_int(1)), "mode", from_str(mode))
+    doc = with(doc, "valid", Json::Bool(valid))
+    doc = with(with(doc, "values", values_json(rows)), "classes", classes_json(rows))
+    with(doc, "workloads", ws)
+}
+
+fn rows_of(doc: Json) -> Vec<Row> {
+    rederive(obj_at(doc, "workloads"), true).0
+}
+
+fn with_value(doc: Json, key: string, v: f64) -> Json {
+    with(doc, "values", with(obj_at(doc, "values"), key, from_float(v)))
+}
+
+// The generated --replay cases and the status each must exit with: a met file 0, a slow file 3 (the literal, not LADDER_EXIT, so changing the constant is caught), and files
+// that must not be judged 1: a wrong figure the scorecard reads (rust_total_s halved; 2.5 beside a library percent of 999),
+// a flipped meets_ladder, a smoke file with valid false, a valid:false measurement, a valid file in smoke mode.
+fn replay_cases() -> Vec<(string, Json, int)> {
+    let met = gen_doc(1.0, true, "measurement")
+    let rust_total = num_at(obj_at(met, "values"), "rust_total_s")
+    let flipped = with(
+        met,
+        "classes",
+        with(
+            obj_at(met, "classes"),
+            LIBRARY,
+            with(obj_at(obj_at(met, "classes"), LIBRARY), "meets_ladder", Json::Bool(false)),
+        ),
+    )
+    [
+        ("met", met, 0),
+        ("slow", gen_doc(2.0, true, "measurement"), 3),
+        ("wrong-figure", with_value(met, "rust_total_s", rust_total / 2.0), 1),
+        (
+            "rust-total-2.5-pct-999",
+            with_value(with_value(met, "rust_total_s", 2.5), "library_pct_of_rust", 999.0),
+            1,
+        ),
+        ("flipped-meets-ladder", flipped, 1),
+        ("smoke-invalid", gen_doc(1.0, false, "smoke"), 1),
+        ("invalid-measurement", gen_doc(1.0, false, "measurement"), 1),
+        ("smoke-valid", gen_doc(1.0, true, "smoke"), 1),
+    ]
+}
+
+// The exit-code contract of --replay, in two layers: replay_status on every generated case (always), and, when --wj is
+// given, the real `wj run --interpret <script> -- --replay FILE` process on the same files, checking the process exit
+// status (so a LADDER_EXIT or die() that stops reaching the shell is caught).
+fn replay_contract(wj: string, script: string, work: string) -> bool {
+    let mut ok = true
+    let mut n = 0
+    for c in replay_cases() {
+        let got = replay_status(c.1, c.0)
+        if got != c.2 {
+            println("FAIL replay_status(${c.0}) = ${got}, want ${c.2}")
+            ok = false
+        }
+        if wj.len() > 0 {
+            let dir = work + "/replay-cases"
+            let _ = fs::create_dir_all(dir)
+            let file = "${dir}/${c.0}.json"
+            match fs::write(file, dumps(c.1, 1, false) + "\n") {
+                Ok(_) => {},
+                Err(e) => {
+                    println("FAIL cannot write ${file}: ${e}")
+                    ok = false
+                    continue
+                },
+            }
+            let args = [
+                "run",
+                "--interpret",
+                "--allow",
+                "fs.read=${dir}/**",
+                script,
+                "--",
+                "--replay",
+                file,
+            ]
+            let status = match capture(wj, args) {
+                Ok(o) => o.status,
+                Err(e) => {
+                    println("FAIL cannot run ${wj}: ${e}")
+                    -1
+                },
+            }
+            if status != c.2 {
+                println("FAIL --replay ${c.0}: process exit ${status}, want ${c.2}")
+                ok = false
+            }
+            n += 1
+        }
+    }
+    if ok {
+        if wj.len() > 0 {
+            println("replay exit codes ok: ${n} generated files through the real --replay process (met 0, slow ${LADDER_EXIT}, wrong figure or not a measurement 1)")
+        } else {
+            println("replay exit codes ok in-process (pass --wj to run the real --replay process too)")
+        }
+    }
+    ok
+}
+
+fn selftest(args: Vec<string>) -> bool {
     let rows = fixture()
     let mut ok = true
     // median and spread on fixed timings
@@ -598,6 +832,99 @@ fn selftest() -> bool {
     }
     if rederive(fine, true).1.len() != workloads().len() - 1 {
         println("FAIL figure check: missing workloads in a complete check were not each reported")
+        ok = false
+    }
+    // rederive_doc: values.* and classes.* are re-derived from the runs, not only each workload's percent
+    let good_doc = gen_doc(1.0, true, "measurement")
+    if rederive_doc(good_doc, true).1.len() != 0 {
+        println("FAIL figure check: a generated document consistent with its runs was refused: ${rederive_doc(good_doc, true).1}")
+        ok = false
+    }
+    // the generated document's scorecard figures against hand-computed ones (not through values_json, which built them)
+    let nl = class_stat(rows_of(good_doc), LIBRARY).n
+    let nc = class_stat(rows_of(good_doc), COMPUTE).n
+    let gv = obj_at(good_doc, "values")
+    if nl + nc != 10 || !near(
+        num_at(gv, "rust_total_s"),
+        10.0,
+    ) || !near(
+        num_at(gv, "interp_total_s"),
+        (nl as f64) * 1.2 + (nc as f64) * 9.0,
+    ) || !near(
+        num_at(gv, "library_pct_of_rust"),
+        83.3333,
+    ) || !near(
+        num_at(gv, "compute_pct_of_rust"),
+        11.1111,
+    ) || !near(
+        num_at(gv, "workloads_measured"),
+        10.0,
+    ) || !near(num_at(gv, "compute_slower_than_node"), 0.0) {
+        println("FAIL values.* of the generated document: " + dumps(gv, 0, false))
+        ok = false
+    }
+    let gc = obj_at(obj_at(good_doc, "classes"), LIBRARY)
+    if bool_at(
+        gc,
+        "meets_ladder",
+    ) != "true" || bool_at(
+        obj_at(obj_at(good_doc, "classes"), COMPUTE),
+        "meets_ladder",
+    ) != "true" || !near(
+        num_at(gc, "workloads"),
+        nl as f64,
+    ) || !near(num_at(gc, "target_pct"), 80.0) || !near(num_at(gc, "worst_pct_of_rust"), 83.3333) {
+        println("FAIL classes.* of the generated document: " + dumps(
+            obj_at(good_doc, "classes"),
+            0,
+            false,
+        ))
+        ok = false
+    }
+    let half_rust = with_value(
+        good_doc,
+        "rust_total_s",
+        num_at(obj_at(good_doc, "values"), "rust_total_s") / 2.0,
+    )
+    if rederive_doc(half_rust, true).1.len() != 1 {
+        println("FAIL figure check: a halved values.rust_total_s was not caught")
+        ok = false
+    }
+    let renamed = with(
+        good_doc,
+        "values",
+        with(
+            object(),
+            "interp_total_s",
+            from_float(num_at(obj_at(good_doc, "values"), "interp_total_s")),
+        ),
+    )
+    if rederive_doc(renamed, true).1.len() == 0 {
+        println("FAIL figure check: missing values.* keys were not caught")
+        ok = false
+    }
+    let node_off = with(
+        good_doc,
+        "workloads",
+        with(
+            obj_at(good_doc, "workloads"),
+            "matmul",
+            with(
+                obj_at(obj_at(good_doc, "workloads"), "matmul"),
+                "interp_pct_of_node",
+                from_float(1.0),
+            ),
+        ),
+    )
+    if rederive_doc(node_off, true).1.len() == 0 {
+        println("FAIL figure check: a wrong interp_pct_of_node was not caught")
+        ok = false
+    }
+    if !replay_contract(
+        flag(args, "--wj", ""),
+        flag(args, "--script", "scripts/wj/interp_vs_rust.wj"),
+        flag(args, "--work", env.temp_dir() + "/wj-interp-vs-rust"),
+    ) {
         ok = false
     }
     println("interp_vs_rust selftest: " + (if ok { "ok" } else { "FAILED" }))
@@ -848,7 +1175,7 @@ fn os_name() -> string {
 fn main() {
     let args = env.args()
     if has(args, "--selftest") {
-        if !selftest() {
+        if !selftest(args) {
             process.exit(1)
         }
         return
@@ -984,54 +1311,11 @@ fn main() {
 
     let lib = class_stat(rows, LIBRARY)
     let cmp = class_stat(rows, COMPUTE)
-    let mut classes = object()
-    for pair in [(LIBRARY, lib, LIBRARY_TARGET_PCT), (COMPUTE, cmp, COMPUTE_TARGET_PCT)] {
-        let s = pair.1
-        let mut c = with(
-            with(
-                with(object(), "workloads", from_int(s.n as i64)),
-                "geomean_pct_of_rust",
-                from_float(s.geomean_pct),
-            ),
-            "worst_pct_of_rust",
-            from_float(s.worst_pct),
-        )
-        c = with(
-            with(c, "target_pct", from_float(pair.2)),
-            "meets_ladder",
-            Json::Bool(meets(pair.0, s)),
-        )
-        c = with(c, "slower_than_node", from_int(s.slower_than_node as i64))
-        classes = with(classes, pair.0, c)
-    }
+    let classes = classes_json(rows)
     let epoch = time::now_unix()
     let commit = first_line("git", ["rev-parse", "HEAD"])
     let load1 = load_avg()
-    let values = with(
-        with(
-            with(
-                with(
-                    with(
-                        with(
-                            object(),
-                            "interp_total_s",
-                            from_float(lib.interp_total_s + cmp.interp_total_s),
-                        ),
-                        "rust_total_s",
-                        from_float(lib.rust_total_s + cmp.rust_total_s),
-                    ),
-                    "library_pct_of_rust",
-                    from_float(lib.geomean_pct),
-                ),
-                "compute_pct_of_rust",
-                from_float(cmp.geomean_pct),
-            ),
-            "compute_slower_than_node",
-            from_int(cmp.slower_than_node as i64),
-        ),
-        "workloads_measured",
-        from_int(rows.len() as i64),
-    )
+    let values = values_json(rows)
     let mut doc = with(
         with(with(object(), "schema", from_int(1)), "generated_epoch", from_int(epoch)),
         "commit",
@@ -1055,7 +1339,7 @@ fn main() {
     doc = with(with(doc, "load_avg_start", from_float(load0)), "load_avg_end", from_float(load1))
     doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
     // the written figures must be the ones the written runs give (the check --replay runs on a file)
-    for p in rederive(wdoc, false).1 {
+    for p in rederive_doc(doc, false).1 {
         notes = push(notes, from_str("figure check: ${p}"))
         println("  figure check FAILED: ${p}")
     }
@@ -1155,14 +1439,82 @@ fn rederive(ws: Json, complete: bool) -> (Vec<Row>, Vec<string>) {
         if !near(recorded, pct) {
             problems.push("${w.1}: ${recorded}% of Rust recorded, its runs give ${pct}%")
         }
+        let rec_node = match get(entry, "interp_pct_of_node") {
+            Some(j) => as_f64(j).unwrap_or(-1.0),
+            None => -1.0,
+        }
+        if row.node_s >= 0.0 {
+            let want = pct_of_node(row.interp_s, row.node_s)
+            if !near(rec_node, want) {
+                problems.push("${w.1}: ${rec_node}% of Node recorded, its runs give ${want}%")
+            }
+        } else if rec_node >= 0.0 {
+            problems.push("${w.1}: ${rec_node}% of Node recorded, but no Node runs")
+        }
         rows.push(row)
     }
     (rows, problems)
 }
 
-// --replay FILE: re-derive every row of a results file from its recorded runs through row_from_runs and run the
-// threshold check, without measuring anything. Exit 0 when every class meets its ladder, LADDER_EXIT when one misses,
-// 1 when the file cannot be read, lacks a workload's runs, or records a percent its own runs do not give.
+// rederive on a whole results document: its workloads' recorded percents, and the values.* and classes.* figures
+// (the ones release_scorecard.wj reads) against the ones the re-derived rows give.
+fn rederive_doc(doc: Json, complete: bool) -> (Vec<Row>, Vec<string>) {
+    let r = rederive(obj_at(doc, "workloads"), complete)
+    let mut problems = r.1
+    for p in figure_problems(doc, r.0) {
+        problems.push(p)
+    }
+    (r.0, problems)
+}
+
+// The status --replay exits with for a parsed results document, and what it says: 1 unless the file is a valid
+// measurement ("valid" true and "mode" "measurement": the rule release_scorecard.wj applies, stricter in that both keys
+// must be present), 1 when its figures disagree with its runs, LADDER_EXIT when a class misses the ladder, 0 when met.
+fn replay_status(doc: Json, label: string) -> int {
+    match get(doc, "valid") {
+        Some(j) => if as_bool(j) != Some(true) {
+            eprintln("interp_vs_rust: ${label} is marked invalid (\"valid\" is not true): not a measurement, not judged")
+            return 1
+        },
+        None => {
+            eprintln("interp_vs_rust: ${label} has no \"valid\" key: not a measurement, not judged")
+            return 1
+        },
+    }
+    let mode = match get(doc, "mode") {
+        Some(j) => as_str(j).unwrap_or(""),
+        None => "",
+    }
+    if mode != "measurement" {
+        eprintln("interp_vs_rust: ${label} is a \"${mode}\" run, not a measurement: not judged")
+        return 1
+    }
+    if get(doc, "workloads").is_none() {
+        eprintln("interp_vs_rust: ${label} has no workloads")
+        return 1
+    }
+    let r = rederive_doc(doc, true)
+    for p in r.1 {
+        eprintln("interp_vs_rust: ${p}")
+    }
+    if r.1.len() > 0 {
+        eprintln("interp_vs_rust: ${label}: ${r.1.len()} problem(s); not judged")
+        return 1
+    }
+    let rows = r.0
+    let lib = class_stat(rows, LIBRARY)
+    let cmp = class_stat(rows, COMPUTE)
+    println("library ${lib.geomean_pct}% of Rust (target ${LIBRARY_TARGET_PCT}), compute ${cmp.geomean_pct}% (target ${COMPUTE_TARGET_PCT}, ${cmp.slower_than_node} slower than Node)")
+    if !ladder_verdict(rows) {
+        return LADDER_EXIT
+    }
+    0
+}
+
+// --replay FILE: re-derive every row of a results file from its recorded runs through row_from_runs, check the written
+// values.* / classes.* figures against them, and run the threshold check, without measuring anything (replay_status).
+// Exit 0 when met, LADDER_EXIT when a class misses, 1 when the file cannot be read, is not a valid measurement, lacks a
+// workload's runs, or records a figure its own runs do not give.
 fn replay(path: string) {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
@@ -1172,23 +1524,9 @@ fn replay(path: string) {
         Ok(d) => d,
         Err(e) => { die("${path} is not JSON: ${e}"); return },
     }
-    let ws = match get(doc, "workloads") {
-        Some(w) => w,
-        None => { die("${path} has no workloads"); return },
-    }
-    let r = rederive(ws, true)
-    for p in r.1 {
-        eprintln("interp_vs_rust: ${p}")
-    }
-    if r.1.len() > 0 {
-        die("${path}: ${r.1.len()} problem(s); not judged")
-    }
-    let rows = r.0
-    let lib = class_stat(rows, LIBRARY)
-    let cmp = class_stat(rows, COMPUTE)
-    println("library ${lib.geomean_pct}% of Rust (target ${LIBRARY_TARGET_PCT}), compute ${cmp.geomean_pct}% (target ${COMPUTE_TARGET_PCT}, ${cmp.slower_than_node} slower than Node)")
-    if !ladder_verdict(rows) {
-        process.exit(LADDER_EXIT)
+    let status = replay_status(doc, path)
+    if status != 0 {
+        process.exit(status)
     }
 }
 

@@ -90,7 +90,7 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 ## Latest run
 
 <!-- scorecard:begin run -->
-Head `16d988aed5cd`, run at epoch 1797255017, results older than 8 days count as stale.
+Head `2288816ba8d7`, run at epoch 1797357293, results older than 8 days count as stale.
 
 **11 green, 7 amber, 10 red, 9 stale, 34 missing** of 71 criteria.
 
@@ -99,7 +99,7 @@ Head `16d988aed5cd`, run at epoch 1797255017, results older than 8 days count as
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
 | RED | `known_test_failures`: Known failing tests (ledger lines) | 56 tests | green <= 0, amber <= 40 | .config/known-test-failures.txt |
-| RED | `drift_ledger`: Interpreter/compiled drift ledger lines | 86 lines | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
+| RED | `drift_ledger`: Interpreter/compiled drift ledger lines | 31 lines | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
 | RED | `rustc_rejects`: Golden programs rustc rejects | 72 programs | green <= 0, amber <= 25 | tests/golden/rustc_rejects.txt |
 | RED | `friction_events_open`: Open agent-friction events | 9 events | green <= 0, amber <= 5 | measured.json cost.friction.events_open |
 | GREEN | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | 0 measures | green <= 0, amber <= 0 | ratchet.json against measured.json |
@@ -113,10 +113,10 @@ Head `16d988aed5cd`, run at epoch 1797255017, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
-| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
-| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
-| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 39.18 days ago (limit 14) |
+| STALE | `interp_r2`: R2 no silent divergence | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 40.36 days ago (limit 14) |
+| STALE | `interp_r4`: R4 fast enough | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 40.36 days ago (limit 14) |
+| STALE | `interp_r5`: R5 diagnostics agree | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 40.36 days ago (limit 14) |
+| STALE | `interp_r7`: R7 stability over the last 20 commits | n/a | green >= 100, amber >= 90 | interp_readiness.json last committed 40.36 days ago (limit 14) |
 | GREEN | `interp_startup_ms`: Interpreter startup (CPU) | 20 ms | green <= 50, amber <= 200 | measured.json book.startup.interpret_cpu_ms |
 | GREEN | `interp_kernels_slower`: Kernels where the interpreter is slower than Python | 0 kernels | green <= 0, amber <= 3 | resolved engine vs python3, bench/interp/compare.json |
 | RED | `interp_kernels_slower_than_node`: Kernel x size pairs (1x/10x/100x) where the interpreter is above 0.9x Node's total CPU time | 12 pairs | green <= 0, amber <= 2 | kernel x size pairs, resolved vs node total CPU (above 0.9x counts), compare-node.json 1x + scaling-node.json |
@@ -192,19 +192,19 @@ Head `16d988aed5cd`, run at epoch 1797255017, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| STALE | `ib_conformance_failing`: Interpreter conformance and spec programs not passing | n/a | green <= 0, amber <= 5 | tests/conformance/backend_results.tsv last committed 20.48 days ago (limit 14) |
+| STALE | `ib_conformance_failing`: Interpreter conformance and spec programs not passing | n/a | green <= 0, amber <= 5 | tests/conformance/backend_results.tsv last committed 21.66 days ago (limit 14) |
 | MISSING | `ib_correctness_bugs`: Open interpreter-correctness bugs in the task tracker | n/a | green <= 0, amber <= 3 | WJ_TASKS is not set (the task-tracker checkout to read) |
 | MISSING | `ib_bug_issues_open`: Open GitHub issues labeled `bug` on the compiler repository | n/a | green <= 0, amber <= 3 | WJ_BUG_REPO is not set (owner/name of the compiler repository) |
-| RED | `ib_parity_divergences`: Interpreted vs compiled divergences on the drift corpus (ledger entries) | 86 cases | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
+| RED | `ib_parity_divergences`: Interpreted vs compiled divergences on the drift corpus (ledger entries) | 31 cases | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
 | MISSING | `ib_test_linux`: `wj test --interpret` failures on the full suite, Linux | n/a | green <= 0, amber <= 3 | missing: results/interp-test-linux.json (written by the PC verification flow) |
 | MISSING | `ib_test_macos`: `wj test --interpret` failures on the full suite, macOS | n/a | green <= 0, amber <= 3 | missing: results/interp-test-macos.json (written by the PC verification flow) |
 | MISSING | `ib_test_windows`: `wj test --interpret` failures on the full suite, Windows | n/a | green <= 0, amber <= 3 | missing: results/interp-test-windows.json (written by the PC verification flow) |
-| STALE | `ib_node_rows_lost`: Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU | n/a | green <= 0, amber <= 2 | bench/interp/compare-node.json last committed 18.48 days ago (limit 14) |
+| STALE | `ib_node_rows_lost`: Node bench rows (start-up and every kernel x size pair) where the interpreter is above 0.9x Node's CPU | n/a | green <= 0, amber <= 2 | bench/interp/compare-node.json last committed 19.67 days ago (limit 14) |
 | MISSING | `ib_cost_vs_rust`: Pilot-7 cost per task, Windjammer over Rust | n/a | green <= 1, amber <= 1.5 | missing: results/pilot7.json (written by the PC verification flow) |
 | MISSING | `ib_pass_rate`: Pilot-7 Windjammer pass rate | n/a | green >= 0.9, amber >= 0.7 | missing: results/pilot7.json (written by the PC verification flow) |
-| STALE | `ib_fix_coverage`: Error codes seen with a machine fix | n/a | green >= 0.8, amber >= 0.4 | docs/generated/measured.json last committed 31 days ago (limit 14) |
-| STALE | `ib_friction_open`: Open agent-friction events | n/a | green <= 0, amber <= 5 | docs/generated/measured.json last committed 31 days ago (limit 14) |
-| STALE | `ib_f32_vs_python3`: f32 kernel x size pairs where the interpreter's steady time is slower than python3 | n/a | green <= 0, amber <= 1 | bench/interp/scaling-node.json last committed 18.48 days ago (limit 14) |
+| STALE | `ib_fix_coverage`: Error codes seen with a machine fix | n/a | green >= 0.8, amber >= 0.4 | docs/generated/measured.json last committed 32.19 days ago (limit 14) |
+| STALE | `ib_friction_open`: Open agent-friction events | n/a | green <= 0, amber <= 5 | docs/generated/measured.json last committed 32.19 days ago (limit 14) |
+| STALE | `ib_f32_vs_python3`: f32 kernel x size pairs where the interpreter's steady time is slower than python3 | n/a | green <= 0, amber <= 1 | bench/interp/scaling-node.json last committed 19.67 days ago (limit 14) |
 | MISSING | `ib_runtime_vs_rust`: Interpreted run time over compiled Rust on the benchmark suite | n/a | target not set by owner | missing: results/interp-vs-rust.json (written by the PC verification flow) |
 | AMBER | `ib_switches_off`: Qualified switches (--for-mut-lower, --jit-inline-step) not on by default | 1 switches | green <= 0, amber <= 1 | src/interpreter/runner.rs clap defaults (off: --jit-inline-step) |
 | MISSING | `ib_switch_parity`: Switch qualification: ecosystem, game and tool kernels where the walker and the switched-on engine disagree | n/a | green <= 0, amber <= 2 | missing: results/interp-switch-qual.json (written by the PC verification flow) |
