@@ -99,7 +99,7 @@ fn routes() -> Vec<Route> {
     let main = |body: &str| format!("fn main() {{\n    println(\"start\")\n{body}    println(\"unreachable\")\n}}\n");
     vec![
         Route { name: "direct call", src: format!("{DECL}fn go() -> bool {{\n    host_only(\"a\")\n}}\n{}", main("    println(\"${go()}\")\n")), line: 3, out: "start\n" },
-        Route { name: "closure", src: format!("{DECL}{}", main("    let f = |s: string| host_only(s)\n    println(\"${f(\"a\")}\")\n")), line: 5, out: "start\n" },
+        Route { name: "closure", src: format!("{DECL}{}", main("    let f = |s: string| host_only(s)\n    println(\"${f(\"a\")}\")\n")), line: 4, out: "start\n" },
         Route {
             name: "fn value",
             src: format!("{DECL}fn apply(f: fn(string) -> bool, x: string) -> bool {{\n    f(x)\n}}\n{}", main("    let g = host_only\n    println(\"${apply(g, \"a\")}\")\n")),
@@ -115,12 +115,12 @@ fn routes() -> Vec<Route> {
         Route {
             name: "inherent method",
             src: format!("{DECL}struct S {{}}\nimpl S {{\n    fn probe(self) -> bool {{\n        host_only(\"a\")\n    }}\n}}\n{}", main("    let s = S {}\n    println(\"${s.probe()}\")\n")),
-            line: 4,
+            line: 5,
             out: "start\n",
         },
         Route {
             name: "call in another module",
-            src: format!("{DECL}mod inner {{\n    pub fn go() -> bool {{\n        host_only(\"a\")\n    }}\n}}\n{}", main("    println(\"${inner::go()}\")\n")),
+            src: format!("mod inner {{\n    extern fn host_only(x: string) -> bool\n    pub fn go() -> bool {{\n        host_only(\"a\")\n    }}\n}}\n{}", main("    println(\"${inner::go()}\")\n")),
             line: 4,
             out: "start\n",
         },
