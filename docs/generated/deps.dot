@@ -168,7 +168,7 @@ digraph deps {
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="13"];
   "check" -> "project_paths" [label="2"];
-  "check" -> "resolve" [label="6"];
+  "check" -> "resolve" [label="7"];
   "check" -> "source_map" [label="7"];
   "check" -> "stdlib_surface" [label="9"];
   "check" -> "test_module_gate" [label="1"];
@@ -364,7 +364,7 @@ digraph deps {
   "interpreter" -> "lexer" [label="3"];
   "interpreter" -> "module_system" [label="15"];
   "interpreter" -> "package" [label="4"];
-  "interpreter" -> "parser" [label="161"];
+  "interpreter" -> "parser" [label="162"];
   "interpreter" -> "resolve" [label="14"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];
@@ -463,7 +463,7 @@ digraph deps {
   "test_runner" -> "compiler_config" [label="1"];
   "test_runner" -> "config" [label="5"];
   "test_runner" -> "diagnostics" [label="1"];
-  "test_runner" -> "interpreter" [label="5"];
+  "test_runner" -> "interpreter" [label="8"];
   "test_runner" -> "lexer" [label="2"];
   "test_runner" -> "module_system" [label="1"];
   "test_runner" -> "package" [label="1"];

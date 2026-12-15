@@ -1,0 +1,18 @@
+pub struct Item {
+    pub name: string,
+    pub count: int,
+}
+
+impl Item {
+    pub fn new(name: string, count: int) -> Item {
+        Item { name: name, count: count }
+    }
+
+    pub fn describe(self) -> string {
+        "${self.count}x ${self.name}"
+    }
+
+    pub fn weight(self) -> int {
+        self.count * 2
+    }
+}
