@@ -72,8 +72,12 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    made from an existing one, written or inferred by the ownership analysis, goes through the type's checked `clone`,
    and the only unchecked duplicate is the `old(e)` snapshot. In compiled code this needs nothing more: Rust can
    duplicate a value that is not `Copy` only through its `Clone` impl, which is the checked one, wherever the backend
-   prints the call. The interpreter shares values and never duplicates one on its own, so it runs the checked `clone`
-   at the inferred duplicate sites the compiler publishes, the same table the Rust backend prints its clones from.
+   prints the call. The interpreter shares values, so it runs the checked `clone` at the inferred duplicate sites the
+   compiler publishes, the same table the Rust backend prints its clones from, and every std builtin that duplicates
+   an element (a `[x; n]` repeat, `resize`, `fill`, `repeat`, `extend_from_slice`, `to_vec`, `cloned`) copies it
+   through one interpreter routine that runs the same checked `clone`. Which builtins duplicate is declared on their
+   std rows, and a duplication audit over the emitted program, run in both engines, holds the two engines to the same
+   checked duplicates whatever spelling the backend prints.
    Code the backend adds never constructs a value of an invariant type that the source does not construct: the
    `std::mem::take` rewrite, which calls `Default`, does not apply to a type whose `Default` builds one.
 
@@ -86,12 +90,23 @@ proofs and check elision, which are only sound if those meanings are fixed in th
    At the `"requires"` level the only invariant check compiled into a release build is the `pub` boundary check.
 9. **Structurally owned types.** A type is structurally owned only by one of these rules, and every other type is not:
    the scalars and `string`; the std owned collections (`Vec`, `HashMap`, `HashSet`, `BTreeMap`, `VecDeque`) of
-   structurally owned types; `Option`, `Result`, `Box`, tuples and fixed-size arrays of them; and a struct or enum
-   declared in Windjammer, not `extern`, with a body for every method, whose fields are all structurally owned (a
-   generic type per instantiation). So interior mutability (`Cell`, `RefCell`, atomics, `Mutex`, `RwLock`,
-   `OnceCell`, `OnceLock`), shared ownership (`Rc`, `Arc`, `Weak`), arena handles, closures, `dyn` objects, `extern`
-   types and types the runtime supplies, such as `AtomicI64` with its stand-in field, are not. `old` (rule 2), type
-   invariants (rule 8) and the prover's framing all use this one rule.
+   structurally owned types; `Option`, `Result`, `Box`, tuples and fixed-size arrays of them; a struct or enum
+   declared in Windjammer, not `extern` and not declared runtime-supplied, whose fields are all structurally owned,
+   judged coinductively so that a recursive type such as a list qualifies; and a type parameter under the bound
+   `StructurallyOwned`. So interior mutability (`Cell`, `RefCell`, atomics, `Mutex`, `RwLock`, `OnceCell`,
+   `OnceLock`), shared ownership (`Rc`, `Arc`, `Weak`), closures, `dyn` objects, `extern` types and types the runtime
+   supplies are not. `old` (rule 2), type invariants (rule 8) and the prover's framing all use this one rule.
+   - **Runtime-supplied is declared.** A std type or function the runtime implements carries
+     `@runtime(binding = "<id>")`, the binding both engines resolve; the decorator is the single source of truth, kept
+     equal to the engines' bindings by a gate. It excludes the type whatever stand-in fields or bodies it has
+     (`AtomicI64`'s `_opaque: int`, `Rng`'s `fn float(self) -> float { 0.0 }`), and makes its functions opaque to the
+     spec checker: their effects and writes come from their declarations, never from a stand-in body. The arena
+     `Arena` and `Handle` are runtime types and are excluded by this fact.
+   - **Generic code takes a bound.** The analyzer infers `T: StructurallyOwned` on a type parameter that an invariant,
+     a spec or an `old` reads, propagates it through calls like an auto trait, and checks it at each call site, so
+     `fn wrap<U>(u: U) -> Wrapper<U>` called with an `AtomicI64` is refused at the call. A bound, not a check of each
+     monomorphized instantiation, because the interpreter does not monomorphize and both engines must refuse the same
+     programs from the same pass.
 
 ## Consequences
 
@@ -117,6 +132,10 @@ proofs and check elision, which are only sound if those meanings are fixed in th
     which needs only `Clone`. If a later change prints a fixed-size array repeat, rustc's `Copy` requirement for a
     repeated value that is not a constant applies, and Windjammer must report it first; the design's stage 1 must-pass
     for `[s; 3]` holds that line.
+- Every std declaration of a runtime-supplied type or function gains `@runtime`, and a gate keeps that set equal to
+  the engines' runtime bindings. A generic function whose type parameter reaches an invariant, a spec or an `old`
+  gains an inferred `StructurallyOwned` bound, so a caller passing a type outside rule 9 gets a compile error at its
+  call.
 - Existing `@invariant` expressions that read through a `Cell`, an `Rc`, an atomic, a lock or another type outside rule
   9 become compile errors that name the read.
 
@@ -133,6 +152,13 @@ proofs and check elision, which are only sound if those meanings are fixed in th
 - **A list of the types an invariant may not read:** rejected for the type rule of rule 9. A list misses whatever it
   does not name (atomics and locks were missed once), while a positive, closed definition refuses every type it does
   not admit, including types added to the runtime later.
+- **Deciding "runtime-supplied" by shape (no method bodies, or a stand-in field):** rejected. Our std gives runtime
+  types stand-in bodies (`Rng`, `TcpStream`, the `std::sync` functions), so a shape rule admits them; a declared fact
+  with a gate against the engines' bindings does not.
+- **Checking every monomorphized instantiation of a generic type:** rejected. The interpreter never monomorphizes, so
+  the check would exist in one engine only, or become a run-time check in the other.
+- **A text gate over the backend's `.clone()` prints:** rejected. The backend duplicates in many spellings and Rust
+  duplicates inside std code; the duplication audit observes the checked clones of the emitted program instead.
 - **Expression-level IR ([ADR-0017](0017-semantic-ir-for-all-backends.md)) as the interpreter's source of duplicate
   sites, made a prerequisite of stage 1:** rejected. ADR-0017 is Proposed and unscheduled, and lowering bodies would
   not by itself stop a backend from printing a clone outside the IR. The published table is one producer and one
