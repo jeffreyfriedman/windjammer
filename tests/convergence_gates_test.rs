@@ -328,7 +328,7 @@ fn gate1_golden_emitted_rust_and_rustc_accepts() {
 
 /// Must-fail fixture for gate 2's oracle. A harness that is too weak (no runtime, no siblings) rejects
 /// good programs; one that is too lax accepts bad ones. Both directions are pinned here:
-///   * a program that imports `windjammer_runtime` (via `std::env`) is ACCEPTED;
+///   * a program that imports `windjammer_runtime` (via `std::process`) is ACCEPTED;
 ///   * the same crate plus a genuine type error is REJECTED with that error (E0308), which also proves
 ///     name resolution succeeded first (rustc reports unresolved imports before type errors);
 ///   * an emitted sibling module is part of the checked crate: a clean one is accepted, one with a type
@@ -340,12 +340,14 @@ fn gate2_oracle_accepts_runtime_crate_and_rejects_real_errors() {
     let src = src_dir.path().join("oracle_fixture.wj");
     std::fs::write(
         &src,
-        "use std::env\n\nfn main() {\n    let args: Vec<string> = env::args().skip(1).collect()\n    println(\"args: ${args.len()}\")\n}\n",
+        "use std::process\nfn main() {\n    println(\"before exit\")\n    process::exit(3)\n}\n",
     )
     .unwrap();
     let e = emit_path(&src);
     let dir = e.crate_dir.as_ref().expect("fixture program must build").path().join("out");
     let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    let emitted_rs = std::fs::read_to_string(dir.join("oracle_fixture.rs")).unwrap();
+    assert!(emitted_rs.contains("windjammer_runtime::"), "fixture must import the runtime:\n{emitted_rs}");
     assert!(manifest.contains("windjammer-runtime"), "fixture must exercise the runtime dependency:\n{manifest}");
     let scratch = tempfile::tempdir().unwrap();
     let deps = oracle_deps(&[&e], scratch.path());
