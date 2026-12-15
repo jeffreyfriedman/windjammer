@@ -253,5 +253,5 @@ fn nested(x: &mut Value, inner: &Shape, shared_ok: bool) -> Option<i64> {
         return ok(n).then(|| n.fields.as_ptr() as i64);
     }
     let n = Rc::get_mut(n)?;
-    ok(n).then(|| n.fields.as_mut_ptr() as i64)
+    ok(n).then_some(n.fields.as_mut_ptr() as i64)
 }

@@ -10,7 +10,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 ## Inputs / outputs
 - In: `&[ParsedFile]` (module path + parser `Program`). Pure; no IO, no globals.
 - Out: `ResolvedProgram { collected (DefTable + scopes), calls: Vec<CallResolution>, report }`.
-- Data for fact passes (ADR-0021): `fn_refs` (functions named as values), `CallResolution::{str_args, ident_args}`, `Collected::decls` (function def -> declaration).
+- Data for fact passes (ADR-0021): `fn_refs` (functions named as values), `CallResolution::{str_args, ident_args}`, `Collected::decls` (function def -> declaration), `Collected::trait_decls` (trait def -> declaration) and `ImplInfo::block` (each impl's block, with the trait its scope resolves in `trait_def`: `wj check`'s semantic index reads both).
 - `ResolveReport`: counts (resolved / method_candidates / unresolved / ambiguous, by reason) + diagnostics.
 
 ## Pipeline (files)
