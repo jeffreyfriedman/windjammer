@@ -79,7 +79,7 @@ fn main() {
             lines.push(reused)
             continue
         }
-        let out = "/tmp/wj-negative-${process.pid()}-${n}"
+        let out = env.get_or("TMPDIR", "/tmp") + "/wj-negative-${process.pid()}-${n}"
         let _ = fs.create_dir_all(out)
         let built = capture("env", [wj, "build", f, "-o", out, "--no-cargo"])
         let mut transpile = "fail"
