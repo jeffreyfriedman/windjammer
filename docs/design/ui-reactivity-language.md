@@ -1,11 +1,11 @@
 ---
 status: proposal
-last_verified: 0df9741ed744
+last_verified: 576b46cbe602
 ---
 # UI reactivity in the language: `@handle`, child blocks, `component` forms (R1-R3)
 
 > **Proposal: not implemented.** This page designs the three compiler features the owner made top priority on 2026-12-09, when
-> accepting windjammer-ui ADR-0002 (reactivity) and ADR-0006 (authoring). The requirement rows are R1, R2 and R3 in
+> accepting UI ADR-0002 (reactivity) and UI ADR-0006 (authoring), the windjammer-ui repository's ADRs, which are numbered separately from this repository's. The requirement rows are R1, R2 and R3 in
 > windjammer-ui `docs/VISION_2026.md` section 7. Nothing here is built yet. Every `wj` fence on this page shows future syntax.
 
 ## 0. Summary
@@ -29,7 +29,7 @@ Three rules shape all of this:
    emits `&`, `.clone()` or `move`. `@handle` is a constraint fed to the solver, never a second decision path (the shape
    of [ADR-0016](../adr/0016-ownership-pins.md) pins).
 
-## 1. What is true today (probed with installed `wj 0.50.0+691c54dddd`)
+## 1. What is true today (probed with the installed `wj 0.50.0` development build; the exact build commit was not recorded)
 
 | Probe | Result | Consequence for this design |
 |---|---|---|
@@ -88,7 +88,9 @@ pub struct State<T> {
   `src/ir/constraint_gen.rs` from `DecoratorKind::Handle` (a typed id), and reported by `wj explain-ownership` as rule
   `OWN-HANDLE`. No other pass consults the attribute.
 - **H5.** Closure capture: a closure that names a `@handle` binding captures a copy at creation. The solver records the
-  capture as `ByCopy`. Captures of other types keep whatever mode the solver picks.
+  capture as `ByCopy`. Captures of other types keep whatever mode the solver picks. **Planned:** no per-capture mode record
+  exists today. The solver's only capture fact is `liveness::captures` in `src/ir`, a set of names. Step R1-2 adds the
+  mode record (`ByCopy` or borrow, per captured name) to the solver output, and codegen reads it.
 - **H6.** A `let mut` handle binding that a closure has captured may not be assigned afterwards in the same scope
   (WJ0402). The interpreter captures by reference today (R12), and this rule makes that difference unobservable
   without asking the interpreter to snapshot values. Assigning before the capture is fine.
@@ -100,7 +102,7 @@ pub struct State<T> {
 
 | Engine | Lowering |
 |---|---|
-| Rust | `#[derive(Debug)]` plus hand-written `impl<T> Clone for S<T> { fn clone(&self) -> Self { *self } }` and `impl<T> Copy for S<T> {}`, with no bounds on `T`; `PhantomData` field for marker parameters; equality and hash on the id fields only, without bounds on `T`. A closure with any `ByCopy` capture is emitted as `move`, preceded by a binding prelude for the captures the solver chose to borrow (`{ let label = &label; move \|\| .. }`). The prelude is printed from the solver's capture list, never decided in codegen. |
+| Rust | `#[derive(Debug)]` plus hand-written `impl<T> Clone for S<T> { fn clone(&self) -> Self { *self } }` and `impl<T> Copy for S<T> {}`, with no bounds on `T`; `PhantomData` field for marker parameters; equality and hash on the id fields only, without bounds on `T`. A closure with any `ByCopy` capture is emitted as `move`, preceded by a binding prelude for the captures the solver chose to borrow (`{ let label = &label; move \|\| .. }`). The prelude is printed from the solver's capture list, never decided in codegen. That capture list is **planned**, built in step R1-2 (see H5). |
 | Interpreter (walker, resolved, JIT) | A handle is an ordinary struct value, already a value. Nothing changes at run time. H6 is a check rule, so `wj check` refuses the only program shape where by-reference and by-copy capture would differ. |
 | Go/JS | Out of tier for UI forms (ADR-0007 is Proposed). A `@handle` struct is a value struct; Go copies it, and JS freezes it. The capture rule holds trivially there because handles are never reassigned after capture (H6). |
 
@@ -115,14 +117,19 @@ pub struct State<T> {
 ### 2.6 Interactions with explicit `mut` and `edit`
 
 - **ADR-0002.** Unchanged. A handle binding that is reassigned needs `let mut`, like any local. Copying a handle needs no `mut`.
-- **`edit`.** `fn f(edit h: State<int>)` is legal and rare: it rebinds the caller's handle variable. Writing *through* a
-  handle is not a write to the parameter. It is a write to the runtime cell, which is exactly the "handles: not
-  guaranteed, by design" row of the `edit` design note (section 3.3). Exclusivity (`edit` note section 3.5) needs no
-  handle rule, because handles are scalars for that check: Copy, read-only and legal next to a marked place.
+- **`edit`.** The `edit` guide is `docs/language-guide/edit-parameters.md` on branch `lang/edit-marker-2`. It is not on
+  `next/v0.50.0` yet, so this page names its headings in plain text, and they become links when that branch lands.
+  `fn f(edit h: State<int>)` is legal and rare: it rebinds the caller's handle variable (guide heading "The rule").
+  Writing *through* a handle is not a write to the parameter. It is a write to the runtime cell, so it is outside what
+  `edit` guarantees, by design. Exclusivity (guide heading "One place, one name", WJ0219) needs no handle rule, because
+  handles are scalars for that check: Copy, read-only and legal next to a marked place.
 
 ### 2.7 Test plan
 
-Pass on both engines (`wj test --interpret` and `wj test --compiled`, identical `// expect:` output):
+Pass on both engines (identical `// expect:` output). The programs go into the conformance corpus described in
+`docs/backends/CONFORMANCE.md` and run with `cargo test --release --test backend_conformance_test` (the Rust backend
+against the independent oracles) and `cargo test --release --test interpreter_engine_parity_test` (walker and resolved
+tier on every corpus program), through the `slot2.sh` gate:
 `handle_generic_copy` (a `State<List<int>>` is used after being passed by value twice), `handle_two_closures_capture`,
 `handle_captured_then_shadowed` (shadowing with `let h = ..` is legal), `handle_in_list_and_map_key`,
 `handle_extern_copy` (R9 host handle).
@@ -195,8 +202,8 @@ a clone inserted by the solver, never by the lowering.
 pub enum Child<T> {
     One(T),
     Many(Children<T>),
-    When(fn() -> int, List<fn() -> Children<T>>),    // the selector returns the branch index
-    Keyed(fn() -> List<Key>, fn(Key) -> Children<T>),
+    When(Boxed<fn() -> int>, List<Boxed<fn() -> Children<T>>>),    // the selector returns the branch index
+    Keyed(Boxed<fn() -> List<Key>>, Boxed<fn(Key) -> Children<T>>),
 }
 pub struct Children<T> { items: List<Child<T>> }
 impl<T> Children<T> { pub fn flatten(self) -> List<T> }  // eager evaluation for non-reactive users
@@ -211,13 +218,18 @@ impl<T> Children<T> { pub fn flatten(self) -> List<T> }  // eager evaluation for
 | `match s { P1 => A, P2 => { B; C } }` | `Child::When` whose selector matches `s`; each arm closure re-matches `s` to bind its pattern |
 | `for x in xs key k { .. }` | `Child::Keyed` built from `\|\| xs` and a key function `\|x\| k`, with a per-key builder |
 
+`Boxed<fn ..>` marks a callable that may capture its environment. A bare Rust `fn` pointer cannot capture, and these
+thunks always do (`c`, `xs`, `s`), so the Rust backend emits `Box<dyn Fn() -> ..>` (`Box<dyn Fn(Key) -> ..>` for the
+builder), and R2-1 owns that emission. The interpreter needs no box.
+
 Thunks, rather than evaluated values, are what let the reactive runtime re-run a condition or an iterable inside a
 tracked scope (section 4). A non-reactive user calls `flatten()` and sees the plain list. The selector and builder
 closures are ordinary closures, so `@handle` captures (R1) apply unchanged.
 
-Interpreter and compiled consume the same lowered AST. The parser parses a trailing block once, as a block. The choice
-between closure and child block (C1) is made in the semantic pass that has the callee's signature, so the parser stays
-signature-free.
+Interpreter and compiled consume the same lowered AST. **Today the parser lowers trailing blocks and named arguments
+itself** (ADR-0018 #3 and #4), so it already decides the closure form without the callee's signature. Step R2-2 moves
+that decision out of the parser: the parser parses a trailing block once, as a block, and the choice between closure and
+child block (C1) is made in the semantic pass that has the callee's signature, so the parser stays signature-free.
 
 ### 3.4 Diagnostics
 
@@ -235,11 +247,12 @@ signature-free.
 
 - A `let` inside a child block follows ADR-0002. `let mut` there is legal but useless, since siblings are built once; a
   later lint may flag it. No new rule.
-- `for edit x in xs key ..` inside a child block is WJ0422-family (a child block never writes). Children are built
+- `for x in mut xs key ..` inside a child block (the writing loop of [ADR-0049](../adr/0049-for-loop-writes-and-copies.md)) is WJ0422-family (a child block never writes). Children are built
   from reads only.
 - `edit` arguments in child items (`Row(edit a)`) follow the `edit` rules. Inside the thunks the place must be a
-  capture, so the existing "an `edit` argument to a call that outlives the statement" rule (`edit` note section 2.11)
-  applies, and in practice refuses it.
+  capture, so an `edit` argument to a call that outlives the statement must be refused. **Planned:** the `edit` guide does not
+  state that rule yet, so R2-2 asks the `edit` work to add it (with its own WJ02xx code), and until then a child item
+  that captures an `edit` place is not accepted.
 
 ### 3.6 Test plan
 
@@ -298,16 +311,16 @@ the declaring form, which is the binding's DefId kind, never by its name or its 
 | `x` in any expression position | read (tracked if a tracked scope is active at run time) | `x.read()`, a guard that borrows from the runtime; the solver adds `.clone()` when an owned value is needed |
 | `x = e` (`state` only) | write | `x.set(e)` |
 | `x op= e` (`state` only) | write | `x.set(x.peek() op e)`; the read inside the write is untracked, so an effect that increments a cell does not subscribe to it |
-| `x.f = e`, `x[i] = e`, `x[i].f op= e` | write through a place rooted at `x` | `x.update(\|edit v\| v.f = e)`; index and value expressions are evaluated first, in the `edit` evaluation order (`edit` note section 2.10) |
+| `x.f = e`, `x[i] = e`, `x[i].f op= e` | write through a place rooted at `x` | `x.update(\|edit v\| v.f = e)`; index and value expressions are evaluated first, in the evaluation order this page specifies (index and value expressions first, then the update; the `edit` guide does not state an order yet) |
 | `x.m(args)`, where `m`'s published receiver is `&mut self` | write | `x.update(\|edit v\| v.m(args))` |
 | `x.m(args)`, where `m`'s receiver is `&self` or owned | read | `x.read().m(args)` |
-| `for edit e in x { .. }` | one write | `x.update(\|edit v\| for edit e in v { .. })` |
+| `for e in mut x { .. }` | one write | `x.update(\|edit v\| for e in mut v { .. })` |
 | captured by a closure | the handle is captured (R1: by copy); reads and writes happen when the closure runs | unchanged |
 | `f(state x)` | pass the cell itself to a `state` parameter | the handle |
 | `x.get()`, `x.set(..)`, `x.update(..)`, `x.peek()` spelled by the user | not available: one way | WJ0407 with fix "write `x` / `x = ..`" |
 
 The receiver mode comes from the callee's **published signature**: the solver's fixed point, read once, the same table
-the `edit` check reads for path calls (`edit` note section 2.16). It is not re-inferred in the lowering. If the callee
+the `edit` check reads for path calls (guide heading "Methods and `self`": whether a method changes `self` is inferred from its body). It is not re-inferred in the lowering. If the callee
 is in the same solver component as the component function, so its receiver is not settled before the lowering needs
 it, the result is WJ0424 ("declare the receiver of `m`"). Q2 asks whether to take this route at all.
 
@@ -368,7 +381,7 @@ guesses which arguments are reactive. Structured interpolation (R4) is not neede
 
 ### 4.5 `std::reactive` and run-time semantics (both engines)
 
-The runtime follows windjammer-ui ADR-0002 option C (arena graph, auto-tracking). It has one declared surface
+The runtime follows UI ADR-0002 option C (arena graph, auto-tracking). It has one declared surface
 (`std/reactive.wji`, rows in `docs/std_surface.toml`) and two implementations behind one conformance suite: Rust in
 `windjammer-runtime` and native in the interpreter, the pattern ADR-0018 #1 used for enumerable. Q4 covers writing it in
 Windjammer later. Normative semantics, identical on every engine:
@@ -420,7 +433,7 @@ ordinary match on `Resource`'s state enum.
 
 **Code allocation.** WJ0400-WJ0424 is proposed as one block for this work. A tree-wide search of every
 `windjammer-backup` branch, private-docs and windjammer-ui found no WJ04xx code. The `edit` work claims WJ02xx codes
-(WJ0219 and WJ0220 on `lang/edit-marker`), so the two efforts do not collide. The block is confirmed through the code
+(WJ0218, WJ0219 and WJ0220 on `lang/edit-marker-2`, plus WJ0212), so the two efforts do not collide. The block is confirmed through the code
 registry (`src/diagnostics/codes_errors.rs`) when step R1-1 lands, and any unused code is never reused.
 
 ### 4.8 Interactions with explicit `mut` (ADR-0002) and `edit`: the conflict, resolved
@@ -447,10 +460,10 @@ that `bump` may change `count`. Without the marker, a helper taking a `State<int
 caller's cell invisibly, which `edit` was designed to prevent. Other rules:
 
 - `edit count` on a cell is WJ0409. A cell is not a place, and copy-in/copy-out would silently change exclusivity semantics.
-- `|edit v|` closures (`edit` note section 2.4) are the lowering's update form. The user never writes them for cells.
-- Cell writes through a place (`todos[i].done = true`) use the `edit` evaluation order (`edit` note section 2.10):
+- `|edit v|` closures (guide heading "Functions and closures as values") are the lowering's update form. The user never writes them for cells.
+- Cell writes through a place (`todos[i].done = true`) use the evaluation order of 4.2:
   indices and values first, then the update.
-- `for edit t in todos` on a cell is a single update (4.2).
+- `for t in mut todos` on a cell is a single update (4.2).
 
 **Ownership single writer (ADR-0001).** The lowering emits calls and closures only. Clones, borrows and capture modes
 come from the solver, seeded by `@handle` (`OWN-HANDLE`). The one solver fact the lowering *reads* is the published
@@ -504,11 +517,11 @@ must hit WJ0413. Lower every method call as a read, and `method_write_vs_read` m
 
 | Gate | Pass condition |
 |---|---|
-| P1 conformance parity | Every program in sections 2.7, 3.6 and 4.9 prints identical stdout and exit status under `wj test --interpret` and `wj test --compiled`; the walker and resolved tiers agree |
+| P1 conformance parity | Every program in sections 2.7, 3.6 and 4.9 is a corpus program (`docs/backends/CONFORMANCE.md`) that passes `cargo test --release --test backend_conformance_test` (compiled backends, interpreter oracle comparison) and `cargo test --release --test interpreter_engine_parity_test` (walker and resolved tiers agree on stdout, stderr and exit status) |
 | P2 refusal parity | Each must-fail case yields the same WJ code from `wj check`, `wj run` and `wj build` (ADR-0030); none is a translated rustc error (`WJ0099` count stays zero for these cases) |
 | P3 runtime conformance | The `std::reactive` suite (ported spike tests plus 4.5's semantics) passes on both implementations, with the same trace of effect runs |
 | P4 heuristic surface | `docs/heuristic-allowlist.toml` gains no entry; the new lowering module is added to `COUNTED_DIRS` in `tests/heuristic_surface_test.rs` with a count of zero |
-| P5 single writer | The fitness test "no writer of ownership outside `src/ir`" stays green; `OWN-HANDLE` appears in `wj explain-ownership` |
+| P5 single writer | **Planned:** ADR-0001 calls for a fitness test that forbids ownership writers outside `src/ir`, but no such test exists yet. Step R1-2 adds it as `tests/ownership_single_writer_test.rs`, and it must stay green. `OWN-HANDLE` appears in `wj explain-ownership` |
 | P6 one way | `.get()` / `.set()` / `.update()` / `.peek()` on cells are WJ0407; the old `@component` struct path is deleted (R3-9); the std surface lists the `std::reactive` user surface and nothing else |
 | P7 format and tools | The formatter round-trips every new form; the LSP semantic tokens mark the contextual words in position only |
 | P8 agent-dx | The windjammer-ui SAMPLES.md counter and todo samples (minus `bind:`, R5) are written first-try by the haiku pilot arm at a rate measured against the builder-method baseline; a worse rate is reported, not hidden |
@@ -522,7 +535,7 @@ estimates and are re-measured after each step.
 |---|---|---|---|
 | R1-0 | Unknown attribute becomes an error in `wj check` (registry-driven, so `@handel` cannot pass); derive-helper pass-through is kept only for attributes a declared crate exports | S | none |
 | R1-1 | `DecoratorKind::Handle`; declaration checks H1-H3 (WJ0400, WJ0401); claim the WJ04xx block in the registry | S | R1-0 |
-| R1-2 | Solver seed `OWN-HANDLE` and `ByCopy` captures; Rust emission (bound-free Clone/Copy, `PhantomData`, `move` with borrow prelude); H6 check WJ0402; tests in 2.7 | M | R1-1, R12 capture facts |
+| R1-2 | Solver seed `OWN-HANDLE`; the per-capture mode record (`ByCopy` or borrow) in the solver output, replacing the name-only `liveness::captures`; the single-writer fitness test (P5); Rust emission (bound-free Clone/Copy, `PhantomData`, `move` with borrow prelude); H6 check WJ0402; tests in 2.7 | M | R1-1, R12 capture facts |
 | R2-0 | **Prerequisite:** cross-module named arguments and defaults from the DefId registry (convergence C3). Without it no UI library in another package can use R2 | L, owned by the C3 work | C3 |
 | R2-1 | `std::tree::Children<T>` and `Child<T>` with `flatten`, on both engines | S | none |
 | R2-2 | ADR-0018 amendment C2 (trailing parameter after defaults); C1 decision in the semantic pass; `key` and child-item parsing; lowering (3.3); WJ0416-WJ0422; tests in 3.6 | M | R2-0, R2-1 |
@@ -557,7 +570,7 @@ Each question is a choice. The recommended option is listed first.
    core ergonomics.
 2. **Q2. How a method call on a cell decides between update and read.** (a) **Recommended:** read the callee's published
    receiver mode from the solver, and use WJ0424 for the rare same-component cycle. (b) Every non-std method call on a cell is a
-   read, and writes must use place assignment or `for edit`. This is simpler, but `todos.push(t)` on a user type stops working.
+   read, and writes must use place assignment or `for p in mut v`. This is simpler, but `todos.push(t)` on a user type stops working.
 3. **Q3. `key` on child-block `for`.** (a) **Recommended:** required (WJ0417). Unkeyed lists are the classic identity bug,
    and one form avoids a second unkeyed spelling. (b) Optional, defaulting to index identity.
 4. **Q4. Where `std::reactive` is implemented.** (a) **Recommended:** Rust in `windjammer-runtime` plus interpreter natives
