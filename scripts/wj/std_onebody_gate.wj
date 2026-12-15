@@ -482,6 +482,59 @@ fn count_lines(path: string, lead: string, needle: string) -> usize {
     n
 }
 
+// Distinct op names (`mod::name` string literals) inside `pub fn answer(` of the simulator: the names the simulated
+// world answers itself (match arms plus the ops it checks by name, such as `mcp::call`). Counted per name, not per
+// line, so rewrapping arms or the alias table in `canonical_op` does not move the count.
+fn sim_answer_names(path: string) -> usize {
+    let text = match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => "",
+    }
+    let mut names: Vec<string> = Vec::new()
+    let mut inside = false
+    for line in text.lines() {
+        if line.starts_with("pub fn answer(") {
+            inside = true
+            continue
+        }
+        if !inside {
+            continue
+        }
+        if line == "}" {
+            break
+        }
+        let parts: Vec<string> = line.split("\"").collect()
+        let mut k = 1
+        while k < parts.len() {
+            let q = parts[k]
+            if is_op_name(q) && !names.contains(q) {
+                names.push(q)
+            }
+            k = k + 2
+        }
+    }
+    names.len()
+}
+
+// `mod::name` with both halves non-empty lowercase identifiers.
+fn is_op_name(q: string) -> bool {
+    let segs: Vec<string> = q.split("::").collect()
+    if segs.len() != 2 {
+        return false
+    }
+    for s in segs {
+        if s == "" {
+            return false
+        }
+        for c in s.chars() {
+            if !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+                return false
+            }
+        }
+    }
+    true
+}
+
 fn main() {
     let args = env.args()
     let mut root = "."
@@ -564,12 +617,12 @@ fn main() {
         }
     }
     // class 7 (audit): hand-coded capability methods in the runtime and the simulator's name table are twins of the
-    // std declarations too; each is one counted entry (size = number of methods / names).
+    // std declarations too; each is one counted entry (size = number of methods / distinct names).
     let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
     if cap_n > 0 {
         counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1 })
     }
-    let sim_n = count_lines("${root}/src/interpreter/effect_port/sim.rs", "        \"", "::")
+    let sim_n = sim_answer_names("${root}/src/interpreter/effect_port/sim.rs")
     if sim_n > 0 {
         counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1 })
     }
