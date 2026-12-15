@@ -52,11 +52,9 @@ const NODE_RED_PAIRS: f64 = 22.0
 const COMMITTED_MAX_AGE: f64 = 14.0
 // Section number of the interpreter beta rows.
 const BETA: int = 10
-// Interpreter beta rows computed from the checkout alone; --check fails when their value or status no longer matches the page.
 // C3 marker: the debug mutant hook of the place-spill mutant, in the inline-step JIT sources (inline-resume plan, C3 row).
 const C3_MARKER: string = "mutant(\"inlplacenone\")"
 const C3_PATH: string = "src/interpreter/resolved/jit"
-const STATIC_BETA: [string; 3] = ["ib_parity_divergences", "ib_switches_off", "ib_resume_stages_open"]
 // The tracker label that marks an open interpreter-correctness bug.
 const INTERP_BUG_LABEL: string = "interp-correctness"
 // ib_runtime_vs_rust thresholds: the owner sets them (decision 2026-12-14). Below zero means not set, and the row shows
@@ -1454,6 +1452,63 @@ fn plant_scaling(green_dir: string, one_dir: string, t: int, kernels: Vec<string
     collect(fixture_ctx(one_dir, t, ""))
 }
 
+// --check verifies structure and evidence references, never live counts: a count another PR moves (a fixed divergence)
+// leaves --check clean, while a dropped row, a changed source, a hand-edited page or a vanished evidence file fails it.
+fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<string> {
+    let mut fails = fails_in
+    let dir = green_dir + "-check"
+    let ledger = dir + "/tests/drift_corpus/known_divergences.txt"
+    let _ = sh("rm -rf " + quote(dir) + " && cp -R " + quote(green_dir) + " " + quote(dir) + " && mkdir -p " + quote(dir + "/tests/drift_corpus"))
+    let _ = fs.write(ledger, "case_a\ncase_b\n")
+    let c = fixture_ctx(dir, t, "")
+    let ms = collect(c)
+    let row = ms[find(ms, "ib_parity_divergences") as usize]
+    fails = expect(row.state == "ok" && row.value == 2.0, "check fixture: ib_parity_divergences reads ${row.state} ${fmt(row.value)}, want ok 2", fails)
+    write_outputs(dir, ms, c, "selftest")
+    let clean = check_problems(dir, c.results, c.max_age)
+    fails = expect(clean.len() == 0, "--check on freshly written outputs: ${clean.len()} problems, want 0", fails)
+    // a count change alone (two more divergences on trunk) is not a stale page
+    let _ = fs.write(ledger, "case_a\ncase_b\ncase_c\ncase_d\n")
+    let moved = collect(c)
+    let mv = moved[find(moved, "ib_parity_divergences") as usize]
+    fails = expect(mv.value == 4.0, "check fixture: the count plant did not move the live value (${fmt(mv.value)})", fails)
+    let after_count = check_problems(dir, c.results, c.max_age)
+    fails = expect(after_count.len() == 0, "--check fails on a count change alone: ${after_count.len()} problems", fails)
+    // structural drift: a row dropped from the outputs
+    let mut dropped: Vec<Metric> = Vec::new()
+    for x in ms {
+        if x.id != "ib_parity_divergences" {
+            dropped.push(x)
+        }
+    }
+    write_outputs(dir, dropped, c, "selftest")
+    fails = expect(check_problems(dir, c.results, c.max_age).len() > 0, "--check passes outputs that dropped a row", fails)
+    // structural drift: a row whose evidence source no longer matches the script
+    let mut resourced = ms.clone()
+    resourced[find(ms, "ib_parity_divergences") as usize].source = "file tests/drift_corpus/other.txt"
+    write_outputs(dir, resourced, c, "selftest")
+    fails = expect(check_problems(dir, c.results, c.max_age).len() > 0, "--check passes a row whose source differs from the script", fails)
+    // structural drift: a hand-edited definition region
+    write_outputs(dir, ms, c, "selftest")
+    let page = read(dir + "/" + PAGE).unwrap_or("")
+    let _ = fs.write(dir + "/" + PAGE, strings.replace(page, BEGIN_DEF + "\n", BEGIN_DEF + "\nhand edit\n"))
+    fails = expect(check_problems(dir, c.results, c.max_age).len() > 0, "--check passes a hand-edited definition region", fails)
+    // evidence reference: the file a measured row was read from is gone
+    write_outputs(dir, ms, c, "selftest")
+    let _ = sh("rm -f " + quote(ledger))
+    let gone = check_problems(dir, c.results, c.max_age)
+    // two rows read that ledger (drift_ledger and ib_parity_divergences): each is reported, nothing else is
+    let mut named = 0
+    for g in gone {
+        if strings.contains(g, "evidence file tests/drift_corpus/known_divergences.txt is gone") {
+            named = named + 1
+        }
+    }
+    fails = expect(gone.len() == 2 && named == 2, "--check with the evidence file gone: ${gone.len()} problems (${named} naming known_divergences.txt), want 2 naming it", fails)
+    let _ = sh("rm -rf " + quote(dir))
+    fails
+}
+
 fn selftest(base_now: int, scratch: string) -> bool {
     let mut fails: Vec<string> = Vec::new()
     let red_dir = stage(scratch, "red", true, base_now)
@@ -1640,6 +1695,7 @@ fn selftest(base_now: int, scratch: string) -> bool {
     let head = "selftest"
     let back = from_json(to_json(green, c, head))
     fails = expect(run_md(back, c, head) == run_md(green, c, head), "JSON round trip changes the rendered run", fails)
+    fails = check_selftest(green_dir, t, fails)
     let _ = sh("rm -rf " + quote(red_dir) + " " + quote(green_dir) + " " + quote(none_dir))
     let _ = missing
     for f in fails {
@@ -1647,6 +1703,73 @@ fn selftest(base_now: int, scratch: string) -> bool {
     }
     println("selftest: ${specs().len()} criteria, ${fails.len()} failures")
     fails.len() == 0
+}
+
+// ---------------------------------------------------------------- check
+
+// What --check verifies: STRUCTURE and EVIDENCE REFERENCES, never live counts. Every row's value is read live when
+// --write generates the page, and other PRs legitimately move those counts (a fixed divergence, a merged stage), so a
+// count that differs from the checkout is not a stale page. Structure: the definition region matches the script, the JSON
+// holds exactly the script's rows in order with the script's criterion, title, unit, direction, thresholds and source,
+// each stored status agrees with its stored value, and the latest-run region renders from the JSON. Evidence: a row that
+// was measured from a single named file still finds that file in the checkout.
+fn check_problems(root: string, results: string, max_age: f64) -> Vec<string> {
+    let mut problems: Vec<string> = Vec::new()
+    let page = read(root + "/" + PAGE).unwrap_or("")
+    let def = region(page, BEGIN_DEF, END_DEF)
+    problems = expect(def.is_some() && def.unwrap_or("") == "\n" + definition_md(specs()), "${PAGE}: definition region missing or differs from the script (run --write)", problems)
+    let d = match read(root + "/" + JSON_OUT) {
+        Some(t) => match parse(t) {
+            Ok(d) => d,
+            Err(_) => {
+                problems.push("${JSON_OUT} is not valid JSON")
+                return problems
+            },
+        },
+        None => {
+            problems.push("${JSON_OUT} missing (run --write)")
+            return problems
+        },
+    }
+    problems = expect(as_i64(get(d, "schema_version").unwrap_or(from_int(0))).unwrap_or(0) == 1, "${JSON_OUT}: schema_version is not 1", problems)
+    let want = specs()
+    let rows = items(get(d, "criteria").unwrap_or(array()))
+    problems = expect(rows.len() == want.len(), "${JSON_OUT} has ${rows.len()} rows, the script defines ${want.len()} (run --write)", problems)
+    let stored = from_json(d)
+    let mut i = 0
+    while i < rows.len() && i < want.len() {
+        let o = rows[i]
+        let w = want[i]
+        let id = as_str(get(o, "id").unwrap_or(from_str(""))).unwrap_or("")
+        let same = id == w.id && as_i64(get(o, "criterion").unwrap_or(from_int(-1))).unwrap_or(-1) == w.crit as i64 && as_str(get(o, "title").unwrap_or(from_str(""))).unwrap_or("") == w.title && as_str(get(o, "unit").unwrap_or(from_str(""))).unwrap_or("") == w.unit && as_str(get(o, "dir").unwrap_or(from_str(""))).unwrap_or("") == w.dir && num(get(o, "green").unwrap_or(from_float(-9.0))).unwrap_or(-9.0) == w.green && num(get(o, "amber").unwrap_or(from_float(-9.0))).unwrap_or(-9.0) == w.amber && as_str(get(o, "source").unwrap_or(from_str(""))).unwrap_or("") == w.source
+        problems = expect(same, "${JSON_OUT} row ${i + 1} (${id}) differs from the script's ${w.id} in id, criterion, title, unit, direction, thresholds or source (run --write)", problems)
+        let x = stored[i as usize]
+        let st = as_str(get(o, "status").unwrap_or(from_str(""))).unwrap_or("")
+        problems = expect(st == status(x), "${JSON_OUT}: ${w.id} stores status ${st}, its stored value gives ${status(x)}", problems)
+        problems = expect(x.state == "ok" || x.state == "stale" || x.state == "missing" || x.state == "unset", "${JSON_OUT}: ${w.id} has unknown state '${x.state}'", problems)
+        // evidence reference: a row measured from one named file (source "file <path>", no other words) needs that file
+        if x.state == "ok" && strings.starts_with(w.source, "file ") {
+            let path = strings.trim(strings.split(w.source, "file ")[1])
+            if !strings.contains(path, " ") {
+                problems = expect(fs.is_file(root + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
+            }
+        }
+        i = i + 1
+    }
+    let run = region(page, BEGIN_RUN, END_RUN)
+    let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
+    problems = expect(run.is_some() && run.unwrap_or("") == want_run, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
+    problems
+}
+
+// Writes the page and the JSON from live metrics (what --write does).
+fn write_outputs(root: string, ms: Vec<Metric>, c: Ctx, head: string) {
+    let mut page = read(root + "/" + PAGE).unwrap_or(page_template())
+    page = replace_region(page, BEGIN_DEF, END_DEF, definition_md(specs()))
+    page = replace_region(page, BEGIN_RUN, END_RUN, run_md(ms, c, head))
+    let _ = fs.create_dir_all(root + "/docs/generated")
+    let _ = fs.write(root + "/" + PAGE, page)
+    let _ = fs.write(root + "/" + JSON_OUT, dumps(to_json(ms, c, head), 1, false) + "\n")
 }
 
 // ---------------------------------------------------------------- main
@@ -1726,30 +1849,7 @@ fn main() {
     let ms = collect(c)
     let head = head_of(c)
     if has(args, "--check") {
-        let mut problems: Vec<string> = Vec::new()
-        let page = read(root + "/" + PAGE).unwrap_or("")
-        let def = region(page, BEGIN_DEF, END_DEF)
-        problems = expect(def.is_some() && def.unwrap_or("") == "\n" + definition_md(specs()), "${PAGE}: definition region missing or differs from the script (run --write)", problems)
-        match read(root + "/" + JSON_OUT) {
-            Some(t) => match parse(t) {
-                Ok(d) => {
-                    let stored = from_json(d)
-                    let run = region(page, BEGIN_RUN, END_RUN)
-                    let want = "\n" + run_md(stored, Ctx { root: root, results: c.results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: c.max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
-                    problems = expect(run.is_some() && run.unwrap_or("") == want, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
-                    // rows computed from the checkout alone (no results file, tracker or age) must still have the value and
-                    // status the page shows: 4 -> 3 open stages is a stale page even though both are RED
-                    for id in STATIC_BETA {
-                        let live = ms[find(ms, id) as usize]
-                        let old = stored[find(stored, id) as usize]
-                        let same = status(live) == status(old) && live.state == old.state && (live.state != "ok" || live.value == old.value)
-                        problems = expect(same, "${PAGE} is stale: ${id} is ${status(live)} ${fmt(live.value)} at this head, the page says ${status(old)} ${fmt(old.value)} (run --write)", problems)
-                    }
-                }
-                Err(_) => problems.push("${JSON_OUT} is not valid JSON"),
-            },
-            None => problems.push("${JSON_OUT} missing (run --write)"),
-        }
+        let problems = check_problems(root, c.results, c.max_age)
         for p in problems {
             println("FAIL ${p}")
         }
@@ -1776,11 +1876,7 @@ fn main() {
     print(text_report(ms))
     println("${tally(ms, "GREEN")} green, ${tally(ms, "AMBER")} amber, ${tally(ms, "RED")} red, ${tally(ms, "STALE")} stale, ${tally(ms, "MISSING")} missing of ${ms.len()}")
     if has(args, "--write") {
-        let mut page = read(root + "/" + PAGE).unwrap_or(page_template())
-        page = replace_region(page, BEGIN_DEF, END_DEF, definition_md(specs()))
-        page = replace_region(page, BEGIN_RUN, END_RUN, run_md(ms, c, head))
-        let _ = fs.write(root + "/" + PAGE, page)
-        let _ = fs.write(root + "/" + JSON_OUT, dumps(to_json(ms, c, head), 1, false) + "\n")
+        write_outputs(root, ms, c, head)
         println("wrote ${PAGE} and ${JSON_OUT}")
     }
 }
