@@ -8,7 +8,7 @@
 use super::test_discovery::{self, Discovery};
 use super::test_extraction::TestScope;
 use super::test_harness::select_files;
-use crate::interpreter::runner::{report_tests, TestSpec};
+use crate::interpreter::runner::TestSpec;
 use anyhow::Result;
 use std::path::Path;
 
@@ -45,6 +45,7 @@ pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`
 /// (`--jit-debug`, `--for-mut-lower`, `--jit-inline-step`), applied to every test's interpreter.
+/// `timeout`: `--timeout`, a test still running after it stops the run, naming the test and its file.
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
@@ -54,6 +55,7 @@ pub fn run_interpreted(
     sim: Option<crate::interpreter::runner::SimRun>,
     crates: Option<crate::interpreter::crate_host::CrateHost>,
     switches: crate::interpreter::runner::JitSwitches,
+    timeout: Option<std::time::Duration>,
 ) -> Result<()> {
     let test_dir = path.unwrap_or_else(|| Path::new("."));
     if !test_dir.exists() {
@@ -90,33 +92,63 @@ pub fn run_interpreted(
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
-    let results = crate::interpreter::runner::run_specs_with(specs, sim, crates, switches);
+    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
+    // the stopped test is reported as the timeout, not as an ordinary failure
+    if let Some(t) = &timed_out {
+        if results.last().is_some_and(|r| r.name == t.name && r.file == t.file && !r.passed) {
+            results.pop();
+        }
+    }
     if json {
         let failed = results.iter().filter(|r| !r.passed).count();
         let tests: Vec<_> = results
             .iter()
             .map(|r| serde_json::json!({ "file": r.file.display().to_string(), "name": r.name, "passed": r.passed, "message": r.message }))
             .collect();
-        let doc = serde_json::json!({
+        let mut doc = serde_json::json!({
             "mode": "interpreted",
-            "success": failed == 0 && skipped.is_none(),
+            "success": failed == 0 && timed_out.is_none() && skipped.is_none(),
             "skipped_files": discovery.errors.iter().map(|e| serde_json::json!({ "file": e.path.display().to_string(), "message": e.message })).collect::<Vec<_>>(),
             "passed": results.len() - failed,
             "failed": failed,
             "tests": tests,
         });
+        if let Some(t) = &timed_out {
+            // stdout stays one JSON document: the plain `TIMEOUT` line goes to stderr with the error
+            doc["timed_out"] = t.json();
+            eprintln!("{}", t.line);
+            eprintln!("{}", t.error);
+        }
         println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+        if timed_out.is_some() {
+            report_skipped(&skipped);
+            std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
+        }
         return finish(&skipped, if failed > 0 { 1 } else { 0 });
     }
-    let code = report_tests(&results);
+    if let Some(t) = &timed_out {
+        println!("{}", t.line);
+    }
+    let code = crate::interpreter::runner::report_tests_timed_out(&results, timed_out.is_some());
+    if let Some(t) = &timed_out {
+        eprintln!("{}", t.error);
+        report_skipped(&skipped);
+        std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
+    }
     finish(&skipped, code)
 }
 
-/// End the run: exit non-zero when a test failed (`code`) or a file was skipped, else return.
-fn finish(skipped: &Option<String>, code: i32) -> Result<()> {
+/// Say that the run is incomplete when a file was skipped.
+fn report_skipped(skipped: &Option<String>) {
     if skipped.is_some() {
         eprintln!("FAILED: the files above were skipped, so the run is incomplete");
     }
+}
+
+/// End the run: exit non-zero when a test failed (`code`) or a file was skipped, else return. A timeout exits
+/// before this, with the watchdog's own status.
+fn finish(skipped: &Option<String>, code: i32) -> Result<()> {
+    report_skipped(skipped);
     if code != 0 || skipped.is_some() {
         std::process::exit(if code != 0 { code } else { 1 });
     }
