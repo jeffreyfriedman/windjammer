@@ -115,7 +115,7 @@ fn main() {
             rows.push(Row { name: name, stage: "front-end", codes: if codes.len() == 0 { "-" } else { codes.join(",") }, unmapped: 0, baseline: 0 })
             continue
         }
-        let out = "/tmp/wjleak-${process.pid()}-${tot_cases}"
+        let out = env.get_or("TMPDIR", "/tmp") + "/wjleak-${process.pid()}-${tot_cases}"
         let _ = fs.create_dir_all(out)
         let _ = capture("env", [wj, "build", f, "-o", out, "--no-cargo"])
         let raw = sh_in(out, "env CARGO_TARGET_DIR=" + quote(target) + " cargo build --message-format=json")
