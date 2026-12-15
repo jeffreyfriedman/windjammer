@@ -121,23 +121,74 @@ fn parse_results(lines: Vec<string>) -> Parsed {
     p
 }
 
-// lines `ok NAME` / `failed NAME` / `ignored NAME` of libtest's --logfile
+// The record kind a --logfile line starts, else "" (a continuation of the previous record). libtest writes (verified against
+// real output, rustc nightly 2026-09): `ok NAME`, `failed NAME`, `ignored NAME`, `failed (time limit exceeded) NAME`, and the
+// multi-line forms `failed: MSG NAME` / `ignored: REASON NAME` where MSG spans several lines and the NAME ends the last one.
+fn log_verdict(l: string) -> string {
+    let words = strings.split_whitespace(l)
+    if words.len() == 0 || l.starts_with(" ") || l.starts_with("\t") {
+        return ""
+    }
+    let first = words[0]
+    if first == "ok" || first == "failed" || first == "ignored" {
+        return first
+    }
+    if first == "failed:" {
+        return "failed"
+    }
+    if first == "ignored:" {
+        return "ignored"
+    }
+    ""
+}
+
+// the test name of a record: the last token of its last line (names hold no spaces)
+fn log_name(last: string) -> string {
+    let words = strings.split_whitespace(last)
+    if words.len() == 0 {
+        return ""
+    }
+    words[words.len() - 1]
+}
+
+// libtest's --logfile: records of log_verdict's forms
 fn parse_logfile(lines: Vec<string>) -> Parsed {
     let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    let mut verdicts: Vec<string> = Vec::new()
+    let mut lasts: Vec<string> = Vec::new()
+    let mut cur_v = ""
+    let mut cur_last = ""
     for l in lines {
-        let sp = l.find(" ").unwrap_or(0)
-        if sp == 0 {
+        if strings.trim(l).len() == 0 {
             continue
         }
-        let verdict = l[0..sp].to_string()
-        let name = l[sp + 1..l.len()].to_string()
-        if verdict == "ok" {
-            p.ok.push(name)
-        } else if verdict == "failed" {
-            p.failed.push(name)
-        } else if verdict == "ignored" {
-            p.ignored.push(name)
+        let v = log_verdict(l)
+        if v != "" {
+            if cur_v != "" {
+                verdicts.push(cur_v)
+                lasts.push(cur_last)
+            }
+            cur_v = v
         }
+        cur_last = l
+    }
+    if cur_v != "" {
+        verdicts.push(cur_v)
+        lasts.push(cur_last)
+    }
+    let mut i = 0
+    while i < verdicts.len() {
+        let name = log_name(lasts[i])
+        if name != "" {
+            if verdicts[i] == "ok" {
+                p.ok.push(name)
+            } else if verdicts[i] == "failed" {
+                p.failed.push(name)
+            } else if verdicts[i] == "ignored" {
+                p.ignored.push(name)
+            }
+        }
+        i += 1
     }
     p
 }
@@ -199,6 +250,56 @@ fn passed_in(line: string) -> int {
         }
     }
     n
+}
+
+// One binary's final `test result: ... N passed; F failed; I ignored; ...` line.
+struct Counts {
+    bins: int,
+    passed: int,
+    failed: int,
+    ignored: int,
+}
+
+// the number before `word` in a result line, else 0
+fn count_before(line: string, word: string) -> int {
+    let words = strings.split_whitespace(line)
+    let mut i = 0
+    let mut n = 0
+    while i + 1 < words.len() {
+        if words[i + 1] == word {
+            n = words[i].parse::<int>().unwrap_or(0)
+        }
+        i += 1
+    }
+    n
+}
+
+// The totals of each binary's FINAL result line. The failure report of a failing test replays its captured output, which can
+// hold the result lines of nested programs (`test result: ok. 3 passed; ...` at column 0), so a sum over every line
+// overcounts: only the last result line before the next `Running`/`Doc-tests` header (or the end) counts.
+fn final_counts(lines: Vec<string>) -> Counts {
+    let mut c = Counts { bins: 0, passed: 0, failed: 0, ignored: 0 }
+    let mut last = ""
+    for l in lines {
+        if l.starts_with("     Running ") || l.starts_with("   Doc-tests ") {
+            if last != "" {
+                c.bins += 1
+                c.passed += count_before(last, "passed;")
+                c.failed += count_before(last, "failed;")
+                c.ignored += count_before(last, "ignored;")
+            }
+            last = ""
+        } else if l.starts_with("test result:") && strings.contains(l, " measured;") {
+            last = l
+        }
+    }
+    if last != "" {
+        c.bins += 1
+        c.passed += count_before(last, "passed;")
+        c.failed += count_before(last, "failed;")
+        c.ignored += count_before(last, "ignored;")
+    }
+    c
 }
 
 // N from cargo-mutants' "N mutants tested in ..." line, else 0
@@ -276,29 +377,33 @@ struct Collected {
     problem: string,
 }
 
-// One cargo-test run's results: the results file and the stdout lines merged, checked against cargo's own passed count.
-// `lost` is how many ok lines stdout dropped that the results file had; `problem` is set when even the merge holds fewer ok
-// tests than cargo says passed (result lines lost with no second source), which must fail the shard, never read as "not run".
+// One cargo-test run's results: the results file and the stdout lines merged, checked against the final result line's own
+// passed / failed / ignored counts. `lost` is how many ok lines stdout dropped that the results file had; `problem` is set when
+// the merge disagrees with those counts (result lines lost with no second source), which must fail the shard, never read as
+// "not run". Failed and ignored names are ALWAYS merged from both sources: a failure the results file cannot name (or that
+// shares its name with a pass elsewhere) is still on stdout.
 fn collect(lines: Vec<string>, label: string) -> Collected {
-    let mut passed = 0
-    for l in lines {
-        passed += passed_in(l)
-    }
+    let counts = final_counts(lines)
+    let passed = counts.passed
     let from_stdout = parse_results(lines)
     let from_file = parse_logfile(strings.split_lines(fs.read_to_string(RESULTS_FILE) ?? ""))
     let mut stdout_names: HashSet<string> = HashSet::new()
     for t in from_stdout.ok {
         stdout_names.insert(t)
     }
+    let mut file_ok: Vec<string> = Vec::new()
+    for t in from_file.ok {
+        file_ok.push(t)
+    }
     let n_stdout_lines = from_stdout.ok.len()
-    let n_file = from_file.ok.len()
+    let n_file = file_ok.len()
     // The results file is libtest's own record: one line per test, never swallowed. Stdout is NOT one line per test: a test
     // that runs a nested program lets that program's `test X ... ok` lines reach fd 1, so one name can appear many times (and
-    // can be no test of this binary at all). When the file already holds all `passed` ok tests it is the whole truth and
-    // stdout is not merged (merging would count the nested noise); otherwise the two are unioned by name.
-    let mut merged = from_file
-    if !(passed > 0 && n_file == passed) {
-        merged = union_results(from_file, from_stdout)
+    // can be no test of this binary at all). When the file already holds all `passed` ok tests its ok list is the whole
+    // truth (merging stdout's ok lines would count the nested noise); otherwise the ok lists are unioned by name.
+    let mut merged = union_results(from_file, from_stdout)
+    if passed > 0 && n_file == passed {
+        merged.ok = file_ok
     }
     // recovered: ok tests the merge holds that stdout did not show (counted by membership, never by subtraction)
     let mut lost = 0
@@ -312,6 +417,10 @@ fn collect(lines: Vec<string>, label: string) -> Collected {
     // any disagreement, in either direction, is a harness problem line carrying every number; it never panics
     if passed > 0 && passed != n_merged {
         problem = label + ": cargo reports " + passed.to_string() + " passed but " + n_merged.to_string() + " result lines survived (" + lost.to_string() + " recovered from " + RESULTS_FILE + "; stdout held " + n_stdout_lines.to_string() + " ok lines, " + stdout_names.len().to_string() + " distinct; results file held " + n_file.to_string() + "); result lines were lost"
+    } else if counts.bins > 0 && counts.failed != merged.failed.len() {
+        problem = label + ": cargo reports " + counts.failed.to_string() + " failed but " + merged.failed.len().to_string() + " failure lines survived; result lines were lost"
+    } else if counts.bins > 0 && counts.ignored != merged.ignored.len() {
+        problem = label + ": cargo reports " + counts.ignored.to_string() + " ignored but " + merged.ignored.len().to_string() + " ignored lines survived; result lines were lost"
     }
     Collected { parsed: merged, passed: passed, lost: lost, problem: problem }
 }
@@ -427,6 +536,9 @@ fn main() {
         parsed = col.parsed
         if col.problem != "" {
             problems.push(col.problem)
+        }
+        if code != 0 && parsed.failed.len() == 0 {
+            problems.push("cargo exited " + code.to_string() + " with no failed test parsed (a build or runner failure, or a failure line that could not be read)")
         }
         if col.lost > 0 {
             println("NOTE: ${col.lost} ok result lines were missing from stdout and recovered from ${RESULTS_FILE}")
@@ -593,6 +705,18 @@ fn main() {
     if missing.len() > 0 {
         problems.push(missing.len().to_string() + " expected tests did not run, first: " + missing[0])
     }
+    // a name that failed in any run (a ~filter and an @target can reach one test) is a failure, never also an ok
+    let mut ok_final: Vec<string> = Vec::new()
+    let mut failed_set: HashSet<string> = HashSet::new()
+    for t in parsed.failed {
+        failed_set.insert(t)
+    }
+    for t in parsed.ok {
+        if !failed_set.contains(t) {
+            ok_final.push(t)
+        }
+    }
+    parsed.ok = ok_final
     let mut executed: Vec<string> = Vec::new()
     for t in parsed.ok {
         executed.push(t)
