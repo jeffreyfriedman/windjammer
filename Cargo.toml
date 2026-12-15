@@ -364,6 +364,11 @@ path = "tests/location_dependence_ratchet_test.rs"
 name = "bare_name_lookup_ratchet"
 path = "tests/bare_name_lookup_ratchet_test.rs"
 
+# One Type formatter (type_display::format_wj_type); copies elsewhere must stay at 0: cargo test --release --test type_formatter_single_source
+[[test]]
+name = "type_formatter_single_source"
+path = "tests/type_formatter_single_source_test.rs"
+
 # Convergence gates for multi-file projects (golden Rust, rustc on the crate, interpreter vs compiled): cargo test --release --test project_gates
 [[test]]
 name = "project_gates"
