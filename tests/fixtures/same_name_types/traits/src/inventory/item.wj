@@ -1,0 +1,12 @@
+use crate::describe::Describe
+
+pub struct Item {
+    pub name: string,
+    pub count: int,
+}
+
+impl Describe for Item {
+    fn describe(self) -> string {
+        "${self.count}x ${self.name}"
+    }
+}
