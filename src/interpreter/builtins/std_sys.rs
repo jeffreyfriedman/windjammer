@@ -218,7 +218,11 @@ fn register_fs(r: &mut Registry) {
                 let mut b = Vec::new();
                 f.read_to_end(&mut b).map(|_| b)
             }
-            None => std::fs::read(p.as_str()),
+            None => crate::ir::effect_facts::grant::open_by_name(p.as_str()).and_then(|mut f| {
+                use std::io::Read;
+                let mut b = Vec::new();
+                f.read_to_end(&mut b).map(|_| b)
+            }),
         };
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),

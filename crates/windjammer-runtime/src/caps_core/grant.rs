@@ -402,7 +402,7 @@ impl Grant {
     pub fn open_read(&self, res: &str) -> Result<std::fs::File, OpenError> {
         if device_effect(&EffectKind::FsRead, res).is_some() {
             self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
-            return std::fs::File::open(res).map_err(OpenError::Io);
+            return open_by_name(res).map_err(OpenError::Io);
         }
         let file = match std::fs::File::open(res) {
             Ok(f) => f,
@@ -739,6 +739,22 @@ fn root_base(root: &Path) -> PathBuf {
     } else {
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")).join(root)
     }
+}
+
+/// Open `res` for reading by name, devices included. The device names are portable (`device_effect`): Unix opens them as
+/// they are; Windows has no `/dev`, so there `/dev/stdin` is a duplicate of this process's standard input handle and
+/// `/dev/null` is `NUL`. (`/dev/urandom` and `/dev/random` have no file on Windows and fail to open as before.)
+pub fn open_by_name(res: &str) -> std::io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        match res {
+            "/dev/stdin" => return std::io::stdin().as_handle().try_clone_to_owned().map(std::fs::File::from),
+            "/dev/null" => return std::fs::File::open("NUL"),
+            _ => {}
+        }
+    }
+    std::fs::File::open(res)
 }
 
 /// `/dev/stdin` (read) and `/dev/stdout`, `/dev/stderr` (write) are the console; `/dev/urandom`, `/dev/random` (read) are
