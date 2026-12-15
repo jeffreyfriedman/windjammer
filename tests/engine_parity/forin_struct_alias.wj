@@ -99,7 +99,6 @@ fn grow_snapshot(v: Vec<E>) -> int {
 // a read-only loop over a `&mut` parameter runs over the caller's elements themselves: a change to a later one is seen
 fn live(v: &mut Vec<E>) -> f32 {
 //~@12 ERROR W0001 explicit ownership annotation
-//~@12 ERROR W0001 explicit ownership annotation
     let mut i = 0
     let mut s: f32 = 0.0
     for p in v {
