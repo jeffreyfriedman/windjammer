@@ -9,7 +9,7 @@ pub const COPY_BYTES_PER_ROW_ALIGNMENT: u32 = 256;
 
 pub fn padded_bytes_per_row(width: u32, bytes_per_texel: u32) -> u32 {
     let tight = width * bytes_per_texel;
-    ((tight + COPY_BYTES_PER_ROW_ALIGNMENT - 1) / COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT
+    tight.div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
