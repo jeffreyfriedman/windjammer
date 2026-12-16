@@ -1,0 +1,34 @@
+use crate::describe::Describe
+use crate::audio::port::{Port, Speaker}
+use crate::ports::port::Port as NetPort
+use crate::ports::port::Socket
+use crate::inventory
+use crate::shop
+
+fn show<T: Describe>(t: T) -> string {
+    t.describe()
+}
+
+fn drive<P: Port>(p: P) -> int {
+    p.play("bell")
+    p.play("horn")
+    p.played()
+}
+
+fn connect<P: crate::ports::port::Port>(p: P) -> string {
+    p.open()
+    p.open()
+    p.summary()
+}
+
+fn main() {
+    let rope = inventory::item::Item { name: "rope", count: 3 }
+    let lamp = shop::item::Item { label: "lamp", price: 250 }
+    println("${show(rope)} | ${show(lamp)}")
+    println("${rope.shout()} | ${lamp.shout()}")
+    let mut speaker = Speaker { count: 0 }
+    let mut socket = Socket { opens: 0 }
+    println("${drive(speaker)} ${speaker.summary()}")
+    println(connect(socket))
+    println("${NetPort::played(socket)} ${Port::played(speaker)}")
+}
