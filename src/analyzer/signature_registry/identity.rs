@@ -217,6 +217,18 @@ impl SignatureRegistry {
         *entry = *entry && derives_serialize;
     }
 
+    /// Record an extension trait a dependency declares, as the path a `use` names (`dep_crate::module::Trait`).
+    pub fn record_dependency_extension_trait(&mut self, path: String) {
+        self.dependency_extension_traits.insert(path);
+    }
+
+    /// Every dependency extension trait path (this layer and the layers below), sorted.
+    pub fn dependency_extension_traits(&self) -> Vec<String> {
+        let all: std::collections::BTreeSet<String> =
+            self.layers().flat_map(|reg| reg.dependency_extension_traits.iter().cloned()).collect();
+        all.into_iter().collect()
+    }
+
     /// `Some(derives Serialize)` when a dependency declares the type `name` (this layer, then the layers below).
     pub fn dependency_type_serde(&self, name: &str) -> Option<bool> {
         self.layers().find_map(|reg| reg.dependency_type_serde.get(name).copied())

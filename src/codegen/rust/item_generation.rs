@@ -900,7 +900,8 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Generic impl header type params (for per-method where clauses).
         let merged_where = impl_block.where_clause.clone();
-        output.push_str(&codegen_helpers::format_where_clause(&merged_where));
+        let where_text = codegen_helpers::format_where_clause(&merged_where);
+        output.push_str(&where_text);
 
         output.push_str(" {\n");
 
@@ -1213,14 +1214,17 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         let emit_order = Self::impl_functions_callee_first_order(&impl_block.functions);
+        let mut method_texts: Vec<String> = Vec::new();
         for idx in emit_order {
             let func = &impl_block.functions[idx];
             if let Some(analyzed_func) = analyzed
                 .iter()
                 .find(|af| Self::analyzed_matches_impl_ast(af, func, &impl_block.trait_name))
             {
-                output.push_str(&self.generate_function(analyzed_func));
+                let text = self.generate_function(analyzed_func);
+                output.push_str(&text);
                 output.push('\n');
+                method_texts.push(text);
             }
         }
 
@@ -1234,6 +1238,24 @@ impl<'ast> CodeGenerator<'ast> {
         self.indent_level -= 1;
         output.push('}');
         self.add_clone_bound_for_self_clones(&mut output, impl_block, header_start);
+        if let Some(base) = self.dependency_impl_target(impl_block) {
+            // E0116: an inherent impl on a dependency's type becomes an extension trait.
+            let header_end = output[header_start..].find(" {\n").map_or(output.len(), |i| header_start + i);
+            let target = Self::rust_impl_target_name(&impl_block.type_name);
+            let public = method_texts.iter().any(|m| m.contains("pub fn ") || m.contains("pub async fn "));
+            let name = self.extension_trait_name(&base);
+            if let Some(lowered) = super::extension_trait_lowering::lower_inherent_impl(
+                &name,
+                &output[header_start..header_end],
+                &format!("{target}{where_text}"),
+                &target,
+                &method_texts,
+                public,
+            ) {
+                output.truncate(header_start);
+                output.push_str(&lowered);
+            }
+        }
         output
     }
 
