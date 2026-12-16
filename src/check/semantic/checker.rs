@@ -829,6 +829,9 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         let Expression::Identifier { name, .. } = object else { return };
         let ty = if name == "self" { self.self_ty.clone() } else { self.typed.get(name).cloned() };
         let Some(ty) = ty else { return };
+        if self.int_receiver_lacks(&ty, method, loc) {
+            return;
+        }
         let idx: &'a Index = self.cx.idx;
         if name != "self" && self.generics.contains_key(&ty) {
             self.generic_method_call(&ty, method, loc);
@@ -880,6 +883,17 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             }
         }
         self.cx.out.push(d);
+    }
+
+    /// `x.m()` where `x` is a primitive integer that rustc's std gives no `m` (`u32.checked_abs`): WJ0015, as in a compiled build.
+    fn int_receiver_lacks(&mut self, ty: &str, method: &str, loc: &SourceLocation) -> bool {
+        let Some(why) = crate::stdlib_surface::int_receivers::missing_on_int(ty, method) else { return false };
+        let mut d = Diagnostic::error("WJ0015", format!("no method `{method}` found for `{ty}`: {why}"));
+        if let Some(sp) = self.cx.loc.word(loc, method).or_else(|| self.cx.loc.first_use(method)) {
+            d = d.at(sp.with_label("method not found"));
+        }
+        self.cx.out.push(d);
+        true
     }
 
     /// `x.m()` where `x: T` is a type parameter: `m` must come from `T`'s bounds (WJ0015), as a compiled generic

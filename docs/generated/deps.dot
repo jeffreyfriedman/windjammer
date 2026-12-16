@@ -170,7 +170,7 @@ digraph deps {
   "check" -> "project_paths" [label="2"];
   "check" -> "resolve" [label="7"];
   "check" -> "source_map" [label="7"];
-  "check" -> "stdlib_surface" [label="9"];
+  "check" -> "stdlib_surface" [label="10"];
   "check" -> "test_module_gate" [label="1"];
   "check" -> "type_classification" [label="22"];
   "check" -> "typing" [label="10"];
