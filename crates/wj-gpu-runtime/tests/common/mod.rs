@@ -85,10 +85,16 @@ pub fn gpu_required() -> bool {
 
 /// The real backend on this machine, or `None` (skip) when there is no hardware adapter and no GPU is required.
 /// With `WJ_REQUIRE_GPU=1` a missing adapter, or a build without the `wgpu-backend` feature, panics.
+/// Built with `software-adapter-for-tests` (debug only), a machine with no hardware adapter uses its software one
+/// (lavapipe in CI), so these tests run the real path there instead of skipping.
 pub fn real_device() -> Option<Device> {
     #[cfg(feature = "wgpu-backend")]
     {
-        match Device::open() {
+        #[cfg(feature = "software-adapter-for-tests")]
+        let opened = Device::open_allowing_software();
+        #[cfg(not(feature = "software-adapter-for-tests"))]
+        let opened = Device::open();
+        match opened {
             Ok(d) => Some(d),
             Err(e) => {
                 assert!(!gpu_required(), "WJ_REQUIRE_GPU=1 but no usable GPU adapter: {}", e);

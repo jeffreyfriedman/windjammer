@@ -4,6 +4,13 @@
 // wgpu's handle types nest deeply enough that the auto-trait (Send) check on `WgpuBackend` needs headroom.
 #![recursion_limit = "512"]
 
+// The software-adapter switch exists so a GPU-less CI lane can run the real path. A shipped binary must never be able
+// to pick lavapipe or WARP, so a release build with the switch on does not compile.
+#[cfg(all(feature = "software-adapter-for-tests", not(debug_assertions)))]
+compile_error!(
+    "wj_gpu feature `software-adapter-for-tests` is for debug test builds only; build without it, or without --release"
+);
+
 pub mod adapter;
 pub mod backend;
 pub mod device;
