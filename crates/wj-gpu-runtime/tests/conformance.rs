@@ -68,17 +68,24 @@ fn texture_padding_round_trips(d: &mut Device) {
 }
 
 fn render_clear_with_depth(d: &mut Device) {
+    // Clear values are k/255 so every channel is exactly representable in unorm8: the
+    // float->unorm8 conversion is exact for them (WebGPU spec, unorm conversion; 0.5 would
+    // be 127.5, where drivers may legally round to 127 or 128).
+    const CLEAR: [f64; 4] = [1.0, 128.0 / 255.0, 0.0, 1.0];
+    const WANT: [u8; 4] = [255, 128, 0, 255];
     let s = d.create_shader(RENDER_WGSL).unwrap();
     let p = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "depth32float", "triangle-list", "back").unwrap();
     let color = d.create_texture(65, 3, 1, "rgba8unorm", true).unwrap();
     let depth = d.create_texture(65, 3, 1, "depth32float", true).unwrap();
     let vb = d.create_buffer("vertex", 36).unwrap();
     let ib = d.create_buffer("index", 12).unwrap();
-    let spec = RenderPassSpec { pipeline: p, binds: &[], colors: &[(color, [1.0, 0.5, 0.0, 1.0])], depth: Some((depth, 1.0)), draws: &[(vb, ib, 3, 1)] };
+    let spec = RenderPassSpec { pipeline: p, binds: &[], colors: &[(color, CLEAR)], depth: Some((depth, 1.0)), draws: &[(vb, ib, 3, 1)] };
     d.render(&spec).unwrap();
     let px = d.read_texture(color, 0).unwrap();
     assert_eq!(px.len(), 65 * 3 * 4);
-    assert!(px.chunks(4).all(|c| c == [255, 128, 0, 255]), "clear color");
+    if let Some(i) = px.chunks(4).position(|c| c != WANT) {
+        panic!("clear color: first mismatching pixel index {} (x={}, y={}) is {:?}, want {:?}", i, i % 65, i / 65, &px[i * 4..i * 4 + 4], WANT);
+    }
     let z = d.read_texture(depth, 0).unwrap();
     assert!(z.chunks(4).all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 1.0), "clear depth");
 }
