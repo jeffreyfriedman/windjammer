@@ -2493,27 +2493,27 @@ fn run_case(real: Cfg, name: string) -> bool {
         let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
         return a
     }
-    if name == "e1" {
+    if name == "e4" {
         // job-spec options: repeat=N and nocapture=1 reach the matrix; anything else is refused (fail closed)
         let mut ok = true
         let m = matrix_for("tests:a_test,b_test,repeat=10,nocapture=1") ?? ""
-        ok = show("e1", "tests:a_test,b_test,repeat=10,nocapture=1 is one Linux shard with names a_test,b_test, repeat 10, nocapture 1", 0, if strings.contains(m, "\"names\":\"a_test,b_test\",\"repeat\":10,\"nocapture\":1}") && strings.split(m, "\"kind\"").len() == 2 { 0 } else { 1 }, m)
+        ok = show("e4", "tests:a_test,b_test,repeat=10,nocapture=1 is one Linux shard with names a_test,b_test, repeat 10, nocapture 1", 0, if strings.contains(m, "\"names\":\"a_test,b_test\",\"repeat\":10,\"nocapture\":1}") && strings.split(m, "\"kind\"").len() == 2 { 0 } else { 1 }, m)
         let plain = matrix_for("tests:a_test") ?? ""
-        ok = show("e1", "without options the matrix has no repeat or nocapture field", 0, if strings.contains(plain, "repeat") || strings.contains(plain, "nocapture") { 1 } else { 0 }, plain) && ok
+        ok = show("e4", "without options the matrix has no repeat or nocapture field", 0, if strings.contains(plain, "repeat") || strings.contains(plain, "nocapture") { 1 } else { 0 }, plain) && ok
         let t3 = matrix_for("tests3os:a_test,repeat=2") ?? ""
-        ok = show("e1", "tests3os takes the options on every OS shard", 0, if strings.split(t3, "\"repeat\":2").len() == 4 { 0 } else { 1 }, t3) && ok
+        ok = show("e4", "tests3os takes the options on every OS shard", 0, if strings.split(t3, "\"repeat\":2").len() == 4 { 0 } else { 1 }, t3) && ok
         let order = matrix_for("tests:repeat=3,a_test") ?? ""
-        ok = show("e1", "an option may come before the names", 0, if strings.contains(order, "\"names\":\"a_test\",\"repeat\":3}") { 0 } else { 1 }, order) && ok
+        ok = show("e4", "an option may come before the names", 0, if strings.contains(order, "\"names\":\"a_test\",\"repeat\":3}") { 0 } else { 1 }, order) && ok
         for bad in ["tests:a_test,repeat=0", "tests:a_test,repeat=101", "tests:a_test,repeat=x", "tests:a_test,repeat=05", "tests:a_test,repeat=", "tests:a_test,repeat=1=2", "tests:a_test,nocapture=2", "tests:a_test,nocapture=yes", "tests:a_test,frob=1", "tests:a_test,repeat=2,repeat=3", "tests:a_test,nocapture=1,nocapture=1", "tests:repeat=3", "tests3os:a_test,frob=1", "suite:linux:2,repeat=2", "full,repeat=2"] {
             let r = match matrix_for(bad) { Ok(x) => "accepted " + x, Err(e) => "" }
-            ok = show("e1", "refused: " + bad, 0, if r == "" { 0 } else { 1 }, r) && ok
+            ok = show("e4", "refused: " + bad, 0, if r == "" { 0 } else { 1 }, r) && ok
         }
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "tests:a_test,repeat=999", "--repo", w.src, "--lane", "1"])
-        ok = show("e1", "submit with a bad option is a usage error (exit 4) and takes no lane", 4, c, "") && ok
+        ok = show("e4", "submit with a bad option is a usage error (exit 4) and takes no lane", 4, c, "") && ok
         let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "tests:a_test,repeat=3,nocapture=1", "--repo", w.src, "--lane", "1"])
         let blob = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-1:.ci/matrix.json").out
-        ok = show("e1", "submit with options writes them into the lane's .ci/matrix.json", 0, if c2 == 0 && strings.contains(blob, "\"repeat\":3,\"nocapture\":1") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
+        ok = show("e4", "submit with options writes them into the lane's .ci/matrix.json", 0, if c2 == 0 && strings.contains(blob, "\"repeat\":3,\"nocapture\":1") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
         drop_world(w)
         return ok
     }
@@ -2617,7 +2617,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1", "e2", "e3"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1", "e2", "e3", "e4"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
