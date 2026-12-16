@@ -134,13 +134,13 @@ digraph deps {
   "build_utils" -> "config" [label="6"];
   "build_utils" -> "metadata" [label="1"];
   "build_utils" -> "module_system" [label="4"];
-  "build_utils" -> "project_paths" [label="1"];
+  "build_utils" -> "project_paths" [label="3"];
   "build_utils" -> "rust_integration_tests" [label="2"];
   "build_utils" -> "test_module_gate" [label="1"];
   "cargo_cache" -> "compiler_config" [label="5"];
   "cargo_cache" -> "metadata" [label="1"];
   "cargo_integration" -> "cargo_cache" [label="5"];
-  "cargo_integration" -> "cargo_toml" [label="10"];
+  "cargo_integration" -> "cargo_toml" [label="12"];
   "cargo_integration" -> "compiler_config" [label="2"];
   "cargo_integration" -> "error_mapper" [label="1"];
   "cargo_integration" -> "source_map" [label="1"];
@@ -150,6 +150,7 @@ digraph deps {
   "cargo_toml" -> "config" [label="7"];
   "cargo_toml" -> "embedded_assets" [label="2"];
   "cargo_toml" -> "package" [label="1"];
+  "cargo_toml" -> "project_paths" [label="1"];
   "check" -> "analyzer" [label="7"];
   "check" -> "codegen" [label="4"];
   "check" -> "compiler_config" [label="3"];

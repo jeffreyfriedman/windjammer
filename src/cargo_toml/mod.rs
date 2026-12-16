@@ -92,12 +92,14 @@ pub(crate) fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
     files
 }
 
-/// The root module among the emitted `files`: the one file no emitted file declares as a module. Decided by
-/// declaration alone; with no such file, or several, there is no root (`None`), never a pick by name or listing order.
+/// The root module among the emitted `files`: the one file no emitted file declares as a module (`mod <stem>;`) or
+/// reaches as one by path (`use crate::<stem>`, `crate::<stem>::item`). Decided by the crate graph alone; with no such
+/// file, or several, there is no root (`None`), never a pick by name or listing order.
 fn pick_lib_root<'a>(files: &'a [String], texts: &[String]) -> Option<&'a str> {
+    use crate::project_paths::{crate_child_referenced_in, mod_declared_in};
     let mut roots = files.iter().filter(|f| {
         let stem = f.strip_suffix(".rs").unwrap_or(f);
-        !texts.iter().any(|t| crate::build_utils::mod_declared_in(t, stem))
+        !texts.iter().any(|t| mod_declared_in(t, stem) || crate_child_referenced_in(t, stem))
     });
     match (roots.next(), roots.next()) {
         (Some(root), None) => Some(root.as_str()),
@@ -107,7 +109,7 @@ fn pick_lib_root<'a>(files: &'a [String], texts: &[String]) -> Option<&'a str> {
 
 /// The crate-root file (relative name) of a generated output directory, shared by native library-only and WASM
 /// `[lib] path` selection: `lib.rs`, else `mod.rs`, else the one top-level non-`main.rs` file that no sibling declares
-/// with `mod <stem>;` (see [`pick_lib_root`]). `None` when the declarations do not single one out.
+/// with `mod <stem>;` or reaches as `crate::<stem>` (see [`pick_lib_root`]). `None` when the declarations do not single one out.
 pub(crate) fn lib_root_file(output_dir: &Path) -> Option<String> {
     for fixed in ["lib.rs", "mod.rs"] {
         if output_dir.join(fixed).is_file() {
@@ -458,6 +460,31 @@ mod lib_root_tests {
             let texts: Vec<String> = names.iter().map(|n| if *n == "ffi.rs" { support.clone() } else { program.clone() }).collect();
             let files: Vec<String> = names.iter().map(|n| n.to_string()).collect();
             assert_eq!(pick_lib_root(&files, &texts), Some("program.rs"));
+        }
+    }
+
+    /// The WASM emitter writes `use crate::ffi;` in the program but no `mod ffi;` anywhere (every file starts with
+    /// `use super::*;`). The path still names `ffi` as a child of the crate root, so the program is the root.
+    #[test]
+    fn a_module_reached_as_crate_path_is_never_the_lib_root() {
+        let support = "use super::*;\npub fn ffi_ready() -> bool {\n    true\n}\n".to_string();
+        for program in ["use super::*;\nuse crate::ffi;\npub struct S;\n", "use super::*;\npub fn f() -> bool { crate::ffi::ffi_ready() }\n"] {
+            for names in [["ffi.rs", "program.rs"], ["program.rs", "ffi.rs"]] {
+                let texts: Vec<String> = names.iter().map(|n| if *n == "ffi.rs" { support.clone() } else { program.to_string() }).collect();
+                let files: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+                assert_eq!(pick_lib_root(&files, &texts), Some("program.rs"), "{program}");
+            }
+        }
+    }
+
+    /// Only the path `crate::<stem>` itself counts: a longer name, another crate's path, a commented-out use and a
+    /// macro's `$crate` do not make `ffi.rs` a child, so two undeclared files stay ambiguous.
+    #[test]
+    fn crate_path_must_name_the_stem_exactly() {
+        let files = vec!["ffi.rs".to_string(), "program.rs".to_string()];
+        for program in ["use crate::ffi_ext;\n", "use my_crate::ffi;\n", "// use crate::ffi;\n", "$crate::ffi::x()\n"] {
+            let texts = vec!["pub fn x() {}\n".to_string(), program.to_string()];
+            assert_eq!(pick_lib_root(&files, &texts), None, "{program}");
         }
     }
 

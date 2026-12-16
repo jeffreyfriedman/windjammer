@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::file_operations::{copy_project_src_tree_into_output, copy_sibling_rs_from_parent};
 use super::path_utilities::{is_submodule_output_dir, source_dir_for_output};
 
+use crate::project_paths::mod_declared_in;
 use crate::test_module_gate::is_test_module;
 
 /// Post-transpile steps shared by `wj build --library` and `wj test --module-file`.
@@ -62,18 +63,6 @@ fn is_reserved_cargo_layout_dir(name: &str) -> bool {
         name,
         "src" | "target" | "examples" | "benches" | "tests" | "build" | ".git"
     )
-}
-
-/// Whether `content` declares the module `name` (`mod name;`, `pub mod name;`, or an inline `pub mod name {`), one
-/// declaration per line. The single declaration test for module generation and for the Cargo manifest's choice of
-/// crate root (`cargo_toml::lib_root_file`).
-pub(crate) fn mod_declared_in(content: &str, name: &str) -> bool {
-    let decls = [format!("mod {name};"), format!("pub mod {name};")];
-    let blocks = [format!("mod {name} {{"), format!("pub mod {name} {{")];
-    content.lines().any(|l| {
-        let l = l.trim();
-        decls.iter().any(|d| l == d) || blocks.iter().any(|b| l.starts_with(b.as_str()))
-    })
 }
 
 /// `#![cfg(...)]` on the first lines of a generated/hand-written `.rs` module file.

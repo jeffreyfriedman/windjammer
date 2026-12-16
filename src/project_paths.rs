@@ -239,6 +239,35 @@ pub fn manifest_dependency_names(root: &Path) -> std::collections::HashSet<Strin
     out
 }
 
+/// Whether `content` declares the module `name` (`mod name;`, `pub mod name;`, or an inline `pub mod name {`), one
+/// declaration per line. The single declaration test for module generation and for the Cargo manifest's choice of
+/// crate root (`cargo_toml::lib_root_file`).
+pub(crate) fn mod_declared_in(content: &str, name: &str) -> bool {
+    let decls = [format!("mod {name};"), format!("pub mod {name};")];
+    let blocks = [format!("mod {name} {{"), format!("pub mod {name} {{")];
+    content.lines().any(|l| {
+        let l = l.trim();
+        decls.iter().any(|d| l == d) || blocks.iter().any(|b| l.starts_with(b.as_str()))
+    })
+}
+
+/// Whether `content` names `name` as a child of the crate root by path: `use crate::name;`, `use crate::name::...`,
+/// or a `crate::name::item` path in code (comment lines skipped; `crate` must stand alone, so `my_crate::name` does
+/// not count). A file reached as `crate::<stem>` is a module of the root, so it is never the root itself, whether or
+/// not the emitter also wrote its `mod <stem>;`. Used with [`mod_declared_in`] only to pick the crate root; module
+/// generation still asks for a real declaration.
+pub(crate) fn crate_child_referenced_in(content: &str, name: &str) -> bool {
+    let path = format!("crate::{name}");
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    content.lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| {
+        l.match_indices(path.as_str()).any(|(at, _)| {
+            let before = l[..at].chars().next_back();
+            let after = l[at + path.len()..].chars().next();
+            !before.is_some_and(|c| ident(c) || c == '$') && !after.is_some_and(ident)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
