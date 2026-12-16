@@ -8,6 +8,9 @@ use std::process::{Command, Stdio};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
+#[path = "common/exec_copy.rs"]
+mod exec_copy;
+
 fn verify(file: &Path, stdin: &str) -> (String, String, Option<i32>) {
     let mut child = Command::new(WJ)
         .args(["run", "--verify"])
@@ -216,7 +219,7 @@ const LINT_ONLY: &str = "fn first(xs: Vec<int>) -> int {\n    xs.get(0).unwrap()
 fn verify_builds_a_lint_only_program_with_warnings_not_errors() {
     let d = tempfile::tempdir().unwrap();
     let copy = d.path().join("wjx");
-    std::fs::copy(WJ, &copy).unwrap();
+    exec_copy::copy_executable(Path::new(WJ), &copy);
     let f = program(d.path(), "main.wj", LINT_ONLY);
     let o = Command::new(&copy).args(["run", "--verify"]).arg(&f).current_dir(d.path()).stdin(Stdio::null()).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
