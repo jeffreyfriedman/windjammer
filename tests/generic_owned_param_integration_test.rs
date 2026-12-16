@@ -29,7 +29,7 @@ fn find_generated_rs(dir: &Path, filename: &str) -> Result<String, std::io::Erro
         for entry in std::fs::read_dir(dir).ok()? {
             let entry = entry.ok()?;
             let path = entry.path();
-            if path.is_file() && path.file_name().map_or(false, |n| n == target) {
+            if path.is_file() && path.file_name().is_some_and(|n| n == target) {
                 return Some(path);
             }
             if path.is_dir() {

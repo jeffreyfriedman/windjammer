@@ -66,6 +66,10 @@ impl Interpreter {
         let mut files: Vec<PathBuf> = self.modules.iter().map(|m| m.file.clone()).filter(|f| f.is_file()).collect();
         files.sort();
         files.dedup();
+        // The baseline is taken here, not in the watcher thread: the thread may first run long after this returns,
+        // and an edit made in between would become its baseline and never be seen. Taken before the sources are
+        // read for `shapes`, so an edit during that read is reported too.
+        let mut last: Vec<Option<(SystemTime, u64)>> = files.iter().map(mtime).collect();
         let shapes = files
             .iter()
             .filter_map(|f| {
@@ -78,7 +82,6 @@ impl Interpreter {
         let changed = Arc::new(Mutex::new(Vec::new()));
         let (p, c) = (pending.clone(), changed.clone());
         std::thread::spawn(move || {
-            let mut last: Vec<Option<(SystemTime, u64)>> = files.iter().map(mtime).collect();
             loop {
                 std::thread::sleep(Duration::from_millis(20));
                 for (i, f) in files.iter().enumerate() {
@@ -133,7 +136,7 @@ impl Interpreter {
                     let ty = self.type_key(m, &super::register::base_type_name(&block.type_name)).to_string();
                     for func in &block.functions {
                         let key = match &block.trait_name {
-                            Some(tr) => (ty.clone(), format!("{}::{}", super::register::base_type_name(tr), func.name)),
+                            Some(tr) => (ty.clone(), format!("{}::{}", self.trait_key(m, tr), func.name)),
                             None => (ty.clone(), func.name.clone()),
                         };
                         if self.methods.get(&key).is_some_and(|f| def_signature(f) == signature(func)) {
@@ -160,8 +163,9 @@ impl Interpreter {
 mod tests {
     //! Hot reload swaps a body that holds closures and islands: the swapped-in body is compiled from ITS OWN text, so the
     //! names its closures capture are the new body's, never a name set scanned from the body it replaced (the scans of
-    //! `resolved::island::ast_text` users: `closure::create`/`compile`, `Island::new`/`with_copies`). No watcher thread and no
-    //! sleeps: the tests call the reload entry points themselves, which is what the watcher's thread ends up calling.
+    //! `resolved::island::ast_text` users: `closure::create`/`compile`, `Island::new`/`with_copies`). No sleeps: the swap
+    //! tests call the reload entry points themselves, which is what the watcher's thread ends up calling; only the lost-edit
+    //! test starts the watcher.
     use super::*;
     use crate::interpreter::engine::Interpreter;
     use crate::interpreter::value::Value;
@@ -246,6 +250,29 @@ mod tests {
         });
     }
 
+    /// An edit made as soon as `enable_hot_reload` returns is seen, even if the watcher thread has not run yet.
+    /// The wait is for the watcher's own flag; the poll bound only turns a lost edit into a failure instead of a hang.
+    #[test]
+    fn an_edit_right_after_enabling_is_not_lost() {
+        in_a_big_stack(|| {
+            for round in 0..20 {
+                let dir = tempfile::tempdir().unwrap();
+                let (mut it, file) = loaded(dir.path(), true);
+                it.enable_hot_reload();
+                std::fs::write(&file, V2).unwrap();
+                // A bounded poll count (about 60 s of 1 ms sleeps) instead of a clock deadline keeps this file free of clock reads.
+                let mut polls = 0u32;
+                while !it.hot.as_ref().unwrap().pending.load(Ordering::Acquire) {
+                    polls += 1;
+                    assert!(polls < 60_000, "round {round}: the edit was never seen");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                it.hot_safe_point();
+                assert_eq!(run(&mut it), NEW);
+            }
+        });
+    }
+
     /// Two modules each declare `P` with a method of the same signature: an edit of `b.wj` swaps the method of `b`'s `P`, and
     /// leaves the other `P` (declared in the root, and in `a`) as it was.
     #[test]
@@ -259,7 +286,7 @@ mod tests {
             }
             let mut it = Interpreter::new_capturing();
             it.load_program_at(&dir.path().join("main.wj")).expect("load");
-            let mut all = |it: &mut Interpreter| {
+            let all = |it: &mut Interpreter| {
                 let f = it.modules[0].funcs.get("all").cloned().expect("function");
                 int(it.call_func(&f, vec![Value::Int(1, crate::interpreter::int::IntTy::I64)], None))
             };

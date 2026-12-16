@@ -132,7 +132,8 @@ fn sender_send_string_channel_still_converts_literals() {
     let rs = generated_rust(
         "use std::sync::mpsc\n\nfn main() {\n    let pair = mpsc::channel()\n    let tx = pair.0\n    let rx = pair.1\n    match tx.send(\"hi\") {\n        Ok(_) => {},\n        Err(_) => {},\n    }\n    let _r = rx.recv()\n}\n",
     );
-    assert!(rs.contains("send(\"hi\".to_string())"), "{rs}");
+    // An owned literal is spelled `String::from` (0c068faba).
+    assert!(rs.contains("send(String::from(\"hi\"))"), "{rs}");
 }
 
 // (3) A mutable local initialized from a borrowed-inferred string param is owned.

@@ -209,3 +209,19 @@ polarity = "negative"
 args = ["test", "--interpret", "--gpu-spool"]
 exit = 2
 output_has = ["a value is required"]
+
+[[case]]
+name = "test --timeout names the test still running"
+polarity = "negative"
+files = { "t/spin_test.wj" = "@test\nfn test_spins() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n" }
+args = ["test", "--interpret", "--timeout", "1", "{w}/t"]
+exit = 124
+output_has = ["test test_spins ... TIMEOUT", "spin_test.wj", "--timeout 1"]
+
+[[case]]
+name = "test --timeout passes tests within the limit"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" }
+args = ["test", "--interpret", "--timeout", "30", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]
+output_lacks = ["TIMEOUT"]

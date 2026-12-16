@@ -3,7 +3,7 @@
 //! `std/rust_core.wji` (core types); declared field, payload and result types. Nothing here matches names.
 
 use crate::analyzer::trait_receivers::TraitReceivers;
-use crate::analyzer::{AnalyzedFunction, SignatureRegistry};
+use crate::analyzer::SignatureRegistry;
 use crate::program_analysis::{Analyzed, FileKey, Globals, ProgramAnalysis};
 use crate::ir::safety_type::OwnedType;
 use crate::ir::stdlib_tables::StdlibTables;

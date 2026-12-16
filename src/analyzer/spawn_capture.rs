@@ -139,7 +139,7 @@ pub(crate) fn param_captured_by_spawned_closure(name: &str, body: &[&Statement<'
 impl<'ast> super::Analyzer<'ast> {
     /// Base type name used to look up methods of a parameter's type in the signature registry
     /// (`Option`/`Result` methods such as `ok_or` are registered per base type).
-    pub(crate) fn param_receiver_type_name<'t>(param_type: &'t crate::parser::Type) -> Option<&'t str> {
+    pub(crate) fn param_receiver_type_name(param_type: &crate::parser::Type) -> Option<&str> {
         use crate::parser::Type;
         match param_type {
             Type::Custom(name) | Type::Generic(name) => Some(name.split('<').next().unwrap_or(name.as_str())),

@@ -124,7 +124,7 @@ impl<'ast> CodeGenerator<'ast> {
                     .or_else(|| {
                         receiver_type_inferred
                             .as_ref()
-                            .and_then(|t| Self::type_to_name(t))
+                            .and_then(Self::type_to_name)
                     })
                     .or_else(|| {
                         if let Expression::Identifier { name, .. } = object {
@@ -440,7 +440,7 @@ impl<'ast> CodeGenerator<'ast> {
                     &self.signature_registry,
                 ) || crate::analyzer::stdlib_method_traits::consensus_closure_taking_method(
                     method,
-                    &crate::analyzer::SignatureRegistry::stdlib(),
+                    crate::analyzer::SignatureRegistry::stdlib(),
                 );
                 if i == 0 && closure_taking {
                     if let Expression::Identifier { name, .. } = arg_to_generate {
@@ -518,7 +518,7 @@ impl<'ast> CodeGenerator<'ast> {
                         // that peeled `String::from("a")` back to `"a"` (P3.602 Logger).
                         let mut contract_sig = fallback_sig.clone();
                         if contract_sig.emitted_rust_ref_params.is_none() {
-                            if let Some(resolved) = receiver_rt.as_deref().and_then(|rt| {
+                            if let Some(resolved) = receiver_rt.and_then(|rt| {
                                 self.resolve_method_function_signature(
                                     rt,
                                     method,
@@ -545,7 +545,7 @@ impl<'ast> CodeGenerator<'ast> {
                             ) {
                                 contract_sig = refreshed;
                             }
-                        } else if let Some(rt) = receiver_rt.as_deref() {
+                        } else if let Some(rt) = receiver_rt {
                             let qualified = format!("{rt}::{method}");
                             let refresh_keys = vec![qualified.clone()];
                             crate::codegen::rust::signature_promotion::merge_registry_codegen_refresh_if_present(
@@ -583,7 +583,7 @@ impl<'ast> CodeGenerator<'ast> {
                             i,
                             &contract_sig,
                             &self.signature_registry,
-                            receiver_rt.as_deref(),
+                            receiver_rt,
                             Some(object),
                             Some(arguments.len()),
                             false,
@@ -631,7 +631,7 @@ impl<'ast> CodeGenerator<'ast> {
                             arg_to_generate,
                             &contract_sig,
                             i,
-                            receiver_rt.as_deref(),
+                            receiver_rt,
                         );
                         // P3.638: owned String formal must move FieldAccess (`meta.2`), not `&meta.2`.
                         // P3.636: field behind `&mut self` into owned formal must `.clone()`.
@@ -760,7 +760,7 @@ impl<'ast> CodeGenerator<'ast> {
                             i,
                             method,
                             &qualified_callee,
-                            receiver_rt.as_deref(),
+                            receiver_rt,
                             &contract_sig,
                         );
                         if crate::codegen::rust::call_site_borrow::user_wrote_explicit_deref(
@@ -784,7 +784,7 @@ impl<'ast> CodeGenerator<'ast> {
                             let is_ck = self.is_collection_key_lookup_at_site(
                                 &contract_sig,
                                 i,
-                                receiver_rt.as_deref(),
+                                receiver_rt,
                             );
                             // P3.635: peel `&label` into owned Copy formals — never undo
                             // confirmed HashMap/BTreeMap key borrows. Bare `get`/`remove`
