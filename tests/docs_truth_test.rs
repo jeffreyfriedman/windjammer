@@ -10,7 +10,7 @@ mod docs_truth;
 mod wj_cli_args;
 
 use clap::CommandFactory;
-use docs_truth::{claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
+use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
 use std::path::{Path, PathBuf};
 
 fn real() -> Ctx {
@@ -32,6 +32,13 @@ fn generated_files_and_regions_are_fresh() {
     let mut fs = genfiles::check(&ctx);
     fs.extend(regions::check_all(&ctx, &cfg));
     assert_eq!(failures(&fs), 0, "run scripts/docs_gen.sh\n{}", show(&fs));
+}
+
+#[test]
+fn claim_bounds_hold() {
+    let ctx = real();
+    let fs = bounds::check_all(&ctx, &config::load(&ctx));
+    assert_eq!(failures(&fs), 0, "\n{}", show(&fs));
 }
 
 #[test]
@@ -141,6 +148,9 @@ impl Scratch {
         s.write("tests/common/conformance/backends.rs", "pub const ALL_BACKENDS: [Backend; 2] = [Backend::Rust, Backend::Go];\n");
         s.write("std/a.wj", "/// Adds.\nfn add(a: int, b: int) -> int {\n    a + b\n}\n");
         s.write("src/real.rs", "");
+        // published artifacts must be ignored by git and the dependency graph needs the (here empty) module map
+        s.write(".gitignore", &genfiles::PUBLISHED.iter().map(|(p, _)| format!("/{p}\n")).collect::<String>());
+        s.write("docs/MODULE_MAP.toml", "[modules]\n");
         // paths cited by the generated headers must exist, as in the real repo
         for f in ["src/bin/wj_cli_args.rs", "src/error_codes.rs", "src/error_catalog.rs", "src/linter/codes.rs", "src/intrinsics/mod.rs", "src/lexer/keywords.rs", "docs/adr/0014-surface.md"] {
             s.write(f, "");
@@ -190,6 +200,95 @@ fn detects_drifted_generated_file() {
     let p = "docs/reference/keywords.md";
     s.write(p, &format!("{}\nhand edit\n", s.read(p)));
     assert!(has(&s.all(), "gen", "stale or hand-edited"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Published (built, never committed) artifacts and claim bounds: each gate has its must-fail
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn published_files_are_not_tracked_and_must_be_ignored() {
+    let s = Scratch::new();
+    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0);
+    // red: `git add -f` of a published file in a scratch repo
+    git(s.dir.path(), &["init", "-q"]);
+    let p = "docs/generated/metrics.json";
+    s.write(p, &genfiles::render_file(&s.ctx(), "metrics").unwrap());
+    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0, "untracked output is fine");
+    git(s.dir.path(), &["add", "-f", p]);
+    let fs = genfiles::check_published(&s.ctx(), &genfiles::render_file);
+    assert!(has(&fs, "gen", "tracked in git"), "{}", show(&fs));
+    // restored: untracked again
+    git(s.dir.path(), &["rm", "-q", "--cached", p]);
+    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0);
+    // red: a published path missing from .gitignore
+    s.write(".gitignore", "");
+    assert!(has(&genfiles::check_published(&s.ctx(), &genfiles::render_file), "gen", "not listed in .gitignore"));
+}
+
+#[test]
+fn a_stray_generated_header_outside_the_registry_fails() {
+    let s = Scratch::new();
+    s.write("docs/stray.md", "<!-- GENERATED FILE - DO NOT EDIT. -->\n# Stray\n");
+    assert!(has(&s.all(), "gen", "built by the docs pipeline"));
+    std::fs::remove_file(s.dir.path().join("docs/stray.md")).unwrap();
+    assert_eq!(failures(&s.all()), 0);
+}
+
+#[test]
+fn a_nondeterministic_generator_is_detected() {
+    let s = Scratch::new();
+    let calls = std::cell::Cell::new(0u64);
+    let clock = |ctx: &Ctx, name: &str| {
+        calls.set(calls.get() + 1);
+        genfiles::render_file(ctx, name).map(|t| format!("{t}\ngenerated_at {}\n", calls.get()))
+    };
+    assert!(has(&genfiles::check_published(&s.ctx(), &clock), "gen", "nondeterministic"));
+}
+
+#[test]
+fn published_artifacts_are_written_under_the_out_directory() {
+    let s = Scratch::new();
+    let out = tempfile::tempdir().unwrap();
+    let written = genfiles::write_published(&s.ctx(), out.path()).unwrap();
+    assert_eq!(written.len(), genfiles::PUBLISHED.len());
+    for f in ["metrics.json", "deps.md", "deps.dot"] {
+        assert!(out.path().join(f).is_file(), "{f} missing from the out directory");
+    }
+    assert!(!s.dir.path().join("docs/generated/metrics.json").exists(), "gen --out must not write into the checkout's docs/generated");
+    assert!(std::fs::read_to_string(out.path().join("deps.dot")).unwrap().starts_with("// GENERATED FILE"));
+}
+
+fn claim_findings(op: &str, value: i64, text: &str) -> Vec<Finding> {
+    let s = Scratch::new();
+    s.write("docs/claim.md", &format!("# C\n\nThere are <!-- wj:claim key=adr.count op={op} value={value} -->{text}<!-- /wj:claim --> ADRs.\n"));
+    let ctx = s.ctx();
+    bounds::check_all(&ctx, &config::load(&ctx))
+}
+
+#[test]
+fn floor_and_ceiling_claims_are_checked_as_inequalities() {
+    let measured = docs_truth::gen_meta::computed(&Scratch::new().ctx())["adr.count"] as i64;
+    assert!(measured >= 1);
+    // floor: above the measured count is red, at or below is green
+    assert!(has(&claim_findings(">=", measured + 1, &format!("at least {}", measured + 1)), "bounds", "is false"));
+    assert_eq!(failures(&claim_findings(">=", measured, &format!("at least {measured}"))), 0);
+    assert_eq!(failures(&claim_findings(">=", measured - 1, &format!("more than {}", measured - 1))), 0);
+    // ceiling: below the measured count is red, at or above is green
+    assert!(has(&claim_findings("<=", measured - 1, &format!("at most {}", measured - 1)), "bounds", "is false"));
+    assert_eq!(failures(&claim_findings("<=", measured, &format!("at most {measured}"))), 0);
+    // the text must state the bound; unknown keys and bad operators fail
+    assert!(has(&claim_findings(">=", measured, "plenty"), "bounds", "must state its bound"));
+    assert!(has(&claim_findings("==", measured, "exactly"), "bounds", "op must be"));
+    let s = Scratch::new();
+    s.write("docs/claim.md", "# C\n\n<!-- wj:claim key=no.such op=>= value=1 -->at least 1<!-- /wj:claim -->\n");
+    assert!(has(&bounds::check_all(&s.ctx(), &config::load(&s.ctx())), "bounds", "not a computed or measured metric"));
+    // a claim's bound text is not a hand-typed statistic, but a typed number beside it still is
+    let s = Scratch::new();
+    s.write("docs/claim.md", &format!("# C\n\nWe have <!-- wj:claim key=adr.count op=>= value=1 -->at least 1<!-- /wj:claim --> adrs and 40 adrs.\n"));
+    assert!(has(&claims::check_doc("docs/claim.md", &s.read("docs/claim.md")), "claims", "hand-typed"));
+    let ok = "We have <!-- wj:claim key=adr.count op=>= value=100 -->more than 100<!-- /wj:claim --> adrs.\n";
+    assert!(claims::check_doc("a.md", ok).is_empty());
 }
 
 #[test]
