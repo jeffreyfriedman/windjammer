@@ -313,7 +313,7 @@ Then panics (message contains `overflow`), exit status 101.
 
 ## Wrapping, saturating and checked operations
 
-**SPEC-NUM-018** `wrapping_*`, `saturating_*`, `checked_*` and `overflowing_*` operate in the receiver's declared width: wrapping wraps modulo 2^N, saturating clamps to the type range, checked returns `None` on overflow (and for a zero divisor, a log of zero or less, or the square root of a negative number).
+**SPEC-NUM-018** `wrapping_*`, `saturating_*`, `checked_*` and `overflowing_*` operate in the receiver's declared width: wrapping wraps modulo 2^N, saturating clamps to the type range, checked returns `None` on overflow (and for a zero divisor, a log of zero or less or with a base below 2, or the square root of a negative number).
 
 <!-- example: tests/spec/numeric/SPEC-NUM-018.wj -->
 ```windjammer
