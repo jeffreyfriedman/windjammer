@@ -1,5 +1,5 @@
 # Burn-down
-Current totals: `H-NAME-MATCHES` 1 (total 100)
+Current totals: `H-NAME-MATCHES` 1 (total 0)
 
 ### C5 receiver design conflict: x
 

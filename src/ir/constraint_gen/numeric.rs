@@ -570,23 +570,26 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn variant_payload_fields(&self, name: &str) -> Option<HashMap<String, Type>> {
         let fields = self.struct_field_types?;
         let stripped = name.strip_prefix("crate::").unwrap_or(name);
-        if let Some(f) = fields.get(name).or_else(|| fields.get(stripped)) {
-            return Some(f.clone());
-        }
         let mut segs = stripped.rsplitn(3, "::");
-        let (variant, enum_name) = (segs.next()?, segs.next()?);
+        let variant = segs.next()?;
+        let Some(enum_name) = segs.next() else { return fields.get(stripped).cloned() };
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {
-            return fields.get(&enum_variant).cloned();
+            return fields.get(stripped).or_else(|| fields.get(&enum_variant)).cloned();
         }
-        // By the enum's identity: the path the file imports it from (`use shapes::Token`), else the file's own module.
+        // By the enum's identity: the path the file imports it from (`use shapes::Token`), else the file's own module
+        // (a `Token` declared inside `mod shapes` shadows a top-level `Token` there), else the top-level enum.
         // Two modules declaring a `Token::Num` are two variants; the bare name never picks between them.
         let imported = self.analyzed.imported_paths.get(enum_name).cloned();
         let own = (!self.analyzed.module_path.is_empty()).then(|| format!("{}::{enum_name}", self.analyzed.module_path.join("::")));
-        imported.into_iter().chain(own).find_map(|path| {
-            let path = path.strip_prefix("crate::").unwrap_or(&path);
-            fields.get(&format!("{path}::{variant}")).cloned()
-        })
+        imported
+            .into_iter()
+            .chain(own)
+            .find_map(|path| {
+                let path = path.strip_prefix("crate::").unwrap_or(&path);
+                fields.get(&format!("{path}::{variant}")).cloned()
+            })
+            .or_else(|| fields.get(stripped).cloned())
     }
 
     /// `positions.push(p)` on a local bound to `Vec::new()` (element unknown): the element is the argument's declared

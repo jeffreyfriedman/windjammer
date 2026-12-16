@@ -172,3 +172,76 @@ fn same_named_variants_in_two_nested_mods_take_their_own_widths() {
     assert!(generated.contains("wide::Token::Num(1_i64)"), "{generated}");
     assert!(generated.contains("narrow::Token::Num(2_u8)"), "{generated}");
 }
+
+fn emitted(src_text: &str) -> String {
+    let tmp = TempDir::new().expect("tempdir");
+    let src = tmp.path().join("main.wj");
+    fs::write(&src, src_text).unwrap();
+    let out = tmp.path().join("build");
+    let build = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["build", src.to_str().unwrap(), "--output", out.to_str().unwrap(), "--no-cargo"])
+        .output()
+        .expect("wj build");
+    assert!(build.status.success(), "wj build failed:\n{}", String::from_utf8_lossy(&build.stderr));
+    fs::read_to_string(out.join("main.rs")).expect("main.rs")
+}
+
+/// Two modules declare `Token::Num` (i64 and u8); `use wide::Token` picks the first by the enum's imported path, so a
+/// bare `Token::Num(1)` takes `i64`. A suffix lookup (`..::Token::Num`) cannot tell the two apart and gives `i32`.
+#[test]
+fn imported_enum_picks_its_own_modules_payload_width() {
+    let generated = emitted(
+        r#"mod wide {
+    pub enum Token {
+        Num(i64),
+    }
+}
+
+mod narrow {
+    pub enum Token {
+        Num(u8),
+    }
+}
+
+use wide::Token
+
+fn main() {
+    let a = Token::Num(1)
+}
+"#,
+    );
+    assert!(generated.contains("Token::Num(1_i64)"), "{generated}");
+    assert!(!generated.contains("_i32"), "{generated}");
+}
+
+/// A top-level `Token { Num(u8) }` and a `mod shapes` `Token { Num(i64) }`: inside `shapes`, `Token` is the module's own.
+#[test]
+fn module_enum_shadows_a_top_level_enum_of_the_same_name() {
+    let generated = emitted(
+        r#"enum Token {
+    Num(u8),
+}
+
+mod shapes {
+    pub enum Token {
+        Num(i64),
+    }
+
+    pub fn inside() -> Token {
+        Token::Num(3)
+    }
+}
+
+fn top() -> Token {
+    Token::Num(4)
+}
+
+fn main() {
+    top()
+    shapes::inside()
+}
+"#,
+    );
+    assert!(generated.contains("Token::Num(3_i64)"), "{generated}");
+    assert!(generated.contains("Token::Num(4_u8)"), "{generated}");
+}
