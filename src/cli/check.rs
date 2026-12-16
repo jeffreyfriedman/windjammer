@@ -250,7 +250,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
         // ADR-0033: integer widths the compiled build would mix are a backend defect, not a language error. `wj check`
         // reports them as errors; an interpreted run warns before the program's output and runs it (scripts that
         // are only ever interpreted keep working)
-        let (found, built) = super::widths_gate::predicted_widths_via(path, false);
+        let (found, built) = super::widths_gate::predicted_widths_via(path);
         let mut stderr = String::new();
         // the lints `wj build` refuses: a warning here, the program still runs
         let lints: Vec<&crate::diagnostics::Diagnostic> = if show_lints { checked.report.diagnostics.iter().filter(|d| lint_error(d)).collect() } else { Vec::new() };

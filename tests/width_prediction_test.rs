@@ -53,7 +53,7 @@ fn rustc_rejects_file(f: &Path) -> Option<String> {
 fn built_rust(path: &Path) -> Option<String> {
     let out = tempfile::tempdir().unwrap();
     let stem = path.file_stem()?.to_string_lossy().to_string();
-    windjammer::cli::widths_gate::built_in_process(path, out.path())?.into_iter().find(|(p, _)| p.file_stem().is_some_and(|s| s.to_string_lossy() == stem)).map(|(_, t)| t)
+    windjammer::cli::widths_gate::built_via_child(path, out.path(), Some(Path::new(env!("CARGO_BIN_EXE_wj"))))?.into_iter().find(|(p, _)| p.file_stem().is_some_and(|s| s.to_string_lossy() == stem)).map(|(_, t)| t)
 }
 
 fn n(rust: &str) -> usize {

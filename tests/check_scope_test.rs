@@ -177,7 +177,7 @@ fn the_build_the_widths_gate_reads_never_contains_a_stale_generated_directory() 
         ("build/x.rs", stale),
     ]);
     let scratch = tempfile::tempdir().unwrap();
-    let built = windjammer::cli::widths_gate::built_in_process(d.path(), scratch.path()).expect("the project builds");
+    let built = windjammer::cli::widths_gate::built_via_child(d.path(), scratch.path(), Some(std::path::Path::new(env!("CARGO_BIN_EXE_wj")))).expect("the project builds");
     assert!(!built.is_empty());
     for (p, text) in &built {
         let rel = p.strip_prefix(scratch.path()).unwrap();

@@ -44,7 +44,7 @@ fn follow_lock(path: &Path, strict: bool) -> Result<()> {
 }
 
 /// The compiler configuration of a build of `path`: `config` plus what the project's effects decide (ADR-0021).
-/// Shared with the in-process generator of the predictions (`cli::widths_gate`), which must build as `wj build` does.
+/// Used by `wj build` itself.
 pub(crate) fn with_project_facts(config: crate::compiler_config::CompilerConfig, path: &Path, library: bool) -> Result<crate::compiler_config::CompilerConfig> {
     // ADR-0021: capability findings stop the build; the generated main installs the grant only when needed
     let config = config.with_capability_install(super::build_caps::prepare(path, library)?);

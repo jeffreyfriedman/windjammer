@@ -364,3 +364,17 @@ LLM calls and is an owner decision; this replay is free.
 1. Decided: the policy in (d), warn mode.
 2. The order of the next slices: `--verify`, then B and C, then the opt-in background build; D goes to the backend
    (auto-mut in the `wj test` crate).
+
+## Sixth slice (landed): the build runs in a child process again (t-58dc69)
+
+- The fifth slice silenced the in-process build by pointing descriptors 1 and 2 at the null device
+  (`cli::silenced`). Descriptors are per process, not per thread: while a prediction ran, every other thread's
+  output (a concurrent test's result line, a program's own output) was lost. Lines from the test harness went
+  missing (t-fdab7c).
+- Now the build is a child `wj build --no-cargo --no-lint` with stdin, stdout and stderr null (`built_via_child`;
+  `wj_exe()` finds the binary for library hosts). The parent never swaps a descriptor. Routing the pipeline's output
+  through an explicit writer would touch several hundred print sites across the compiler and leave every new
+  `println!` a way to reintroduce the leak; a process boundary makes it impossible. Cost: one process start per
+  flagged program (the trigger still keeps clean programs free).
+- `built_in_process`, `cli::silenced` and `tests/prediction_parity_test.rs` (which compared the two generators) are
+  deleted; `tests/widths_gate_output_test.rs` pins the property.
