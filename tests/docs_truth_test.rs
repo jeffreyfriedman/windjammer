@@ -14,7 +14,13 @@ use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, genf
 use std::path::{Path, PathBuf};
 
 fn real() -> Ctx {
-    Ctx { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")), cli: wj_cli_args::Cli::command() }
+    let ctx = Ctx { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")), cli: wj_cli_args::Cli::command() };
+    // Published pages are gitignored build output: build them once per run, as every pipeline does with `wj-docs build`.
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    BUILT.call_once(|| {
+        genfiles::build_in_place(&ctx).expect("build the published pages");
+    });
+    ctx
 }
 
 fn show(fs: &[Finding]) -> String {
@@ -156,7 +162,7 @@ impl Scratch {
             s.write(f, "");
         }
         // the llms.txt generators' declared inputs: link targets must exist, inlined documents must have a body
-        let generated = |f: &str| genfiles::FILES.iter().any(|(p, _)| *p == f);
+        let generated = |f: &str| genfiles::COMMITTED.iter().chain(genfiles::PUBLISHED).any(|(p, _)| *p == f);
         for f in docs_truth::gen_llms::link_targets().filter(|f| !generated(f)) {
             s.write(f, "");
         }
@@ -224,6 +230,42 @@ fn published_files_are_not_tracked_and_must_be_ignored() {
     // red: a published path missing from .gitignore
     s.write(".gitignore", "");
     assert!(has(&genfiles::check_published(&s.ctx(), &genfiles::render_file), "gen", "not listed in .gitignore"));
+}
+
+/// The docs pipeline's pages (reference, book reference, llms*.txt, error catalog) are published, not committed:
+/// must be built, current, ignored and untracked; a hand-written page next to them fails, the README does not.
+#[test]
+fn pipeline_pages_are_published_built_current_and_untracked() {
+    assert!(genfiles::COMMITTED.is_empty(), "no generated file is committed");
+    for p in ["docs/reference/cli.md", "docs/book/src/reference/std.md", "llms.txt", "llms-full.txt", "docs/errors/errors.md"] {
+        assert!(genfiles::PUBLISHED.iter().any(|(q, _)| *q == p), "{p} must be published");
+    }
+    let s = Scratch::new();
+    assert_eq!(failures(&s.all()), 0);
+    // red: a published page that was never built, then restored by the build
+    let p = "docs/reference/cli.md";
+    let good = s.read(p);
+    std::fs::remove_file(s.dir.path().join(p)).unwrap();
+    assert!(has(&s.all(), "gen", "not built"), "{}", show(&s.all()));
+    genfiles::build_in_place(&s.ctx()).unwrap();
+    assert_eq!(s.read(p), good);
+    assert_eq!(failures(&s.all()), 0);
+    // red: a stale page
+    s.write(p, &format!("{good}\nhand edit\n"));
+    assert!(has(&s.all(), "gen", "stale"));
+    genfiles::build_in_place(&s.ctx()).unwrap();
+    // red: tracked in git
+    git(s.dir.path(), &["init", "-q"]);
+    git(s.dir.path(), &["add", "-f", p, "llms.txt"]);
+    let fs = s.all();
+    assert!(has(&fs, "gen", "tracked in git"), "{}", show(&fs));
+    git(s.dir.path(), &["rm", "-q", "--cached", p, "llms.txt"]);
+    assert_eq!(failures(&s.all()), 0);
+    // red: hand-written page in docs/reference; the README is allowed
+    s.write("docs/reference/README.md", "# Where the pages live\n");
+    assert_eq!(failures(&s.all()), 0);
+    s.write("docs/reference/notes.md", "# hand written\n");
+    assert!(has(&s.all(), "gen", "hand-written file in docs/reference"));
 }
 
 #[test]

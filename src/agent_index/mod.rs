@@ -8,9 +8,33 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub fn generate_agent_index(output: &Path) -> Result<()> {
-    fs::create_dir_all(output).context("create agent_index output dir")?;
+/// Artifacts that `wj agent-index` renders from the compiler itself, with no repository input beyond `std/`.
+/// None of them is committed: the release and package steps run `wj agent-index -o agent_index` (they are gitignored),
+/// and tests and the MCP server render them in memory with [`render_artifact`].
+pub const ARTIFACTS: [&str; 6] = ["errors.json", "effects_taint.json", "stdlib.json", "spec.json", "changelog.json", "lint_policy.json"];
 
+/// Fresh render of one artifact in [`ARTIFACTS`].
+pub fn render_artifact(name: &str) -> Result<serde_json::Value> {
+    Ok(match name {
+        "errors.json" => errors_json(),
+        "effects_taint.json" => generate_effects_taint_surface(),
+        "stdlib.json" => generate_stdlib_index()?,
+        "spec.json" => generate_spec_index()?,
+        "changelog.json" => json!({
+            "source": "CHANGELOG.md",
+            "note": "Run wj agent-index after release to refresh"
+        }),
+        "lint_policy.json" => json!({
+            "rules": [
+                {"id": "no-rust-leakage", "forbidden": [".as_str()", ".unwrap()", "explicit &"]},
+            ]
+        }),
+        other => anyhow::bail!("unknown agent-index artifact `{other}`"),
+    })
+}
+
+/// Every registry code, keyed by code (the `errors.json` artifact).
+pub fn errors_json() -> serde_json::Value {
     let registry = crate::error_codes::get_registry();
     let errors: serde_json::Map<String, serde_json::Value> = registry
         .all_codes()
@@ -31,29 +55,23 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
             )
         })
         .collect();
-    write_json(output.join("errors.json"), &json!(errors))?;
+    json!(errors)
+}
 
-    let effects_taint = generate_effects_taint_surface();
-    write_json(output.join("effects_taint.json"), &effects_taint)?;
+/// Registry codes that `errors` (an `errors.json` render) does not list. The gate behind
+/// `mcp_guardrails_test::test_agent_index_errors_cover_registry`; empty means the index covers the registry.
+pub fn codes_missing_from(errors: &serde_json::Value) -> Vec<String> {
+    crate::error_codes::get_registry().all_codes().into_iter().filter(|c| errors.get(&c.code).is_none()).map(|c| c.code.clone()).collect()
+}
 
-    let stdlib = generate_stdlib_index()?;
-    write_json(output.join("stdlib.json"), &stdlib)?;
+pub fn generate_agent_index(output: &Path) -> Result<()> {
+    fs::create_dir_all(output).context("create agent_index output dir")?;
 
-    let spec = generate_spec_index()?;
-    write_json(output.join("spec.json"), &spec)?;
+    write_json(output.join("errors.json"), &errors_json())?;
 
-    let changelog = json!({
-        "source": "CHANGELOG.md",
-        "note": "Run wj agent-index after release to refresh"
-    });
-    write_json(output.join("changelog.json"), &changelog)?;
-
-    let lint_policy = json!({
-        "rules": [
-            {"id": "no-rust-leakage", "forbidden": [".as_str()", ".unwrap()", "explicit &"]},
-        ]
-    });
-    write_json(output.join("lint_policy.json"), &lint_policy)?;
+    for name in ARTIFACTS {
+        write_json(output.join(name), &render_artifact(name)?)?;
+    }
 
     // Offline docs index (`wj docs <query>`) and the verified-example manifest. Both are derived
     // from files in the repository, so they are only (re)generated when run from a checkout.
@@ -230,13 +248,21 @@ mod tests {
         assert_eq!(forward, stdlib_modules(rotated));
     }
 
-    /// The committed `agent_index/stdlib.json` lists every `std/*.wj` in module order, on every OS.
+    /// A fresh render of `stdlib.json` lists every `std/*.wj` in module order, on every OS (the file is not committed).
     #[test]
-    fn committed_stdlib_index_is_in_module_order() {
+    fn fresh_stdlib_index_is_in_module_order() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let text = fs::read_to_string(root.join("agent_index/stdlib.json")).unwrap();
-        let committed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let fresh = render_artifact("stdlib.json").unwrap();
         let listed: Vec<PathBuf> = fs::read_dir(root.join("std")).unwrap().map(|e| e.unwrap().path()).collect();
-        assert_eq!(committed["modules"], json!(stdlib_modules(listed)), "run `wj agent-index` to refresh agent_index/stdlib.json");
+        assert_eq!(fresh["modules"], json!(stdlib_modules(listed)));
+        assert_eq!(fresh, render_artifact("stdlib.json").unwrap(), "stdlib.json must render identically twice");
+    }
+
+    #[test]
+    fn every_artifact_renders() {
+        for name in ARTIFACTS {
+            assert!(render_artifact(name).unwrap().is_object(), "{name}");
+        }
+        assert!(render_artifact("nope.json").is_err());
     }
 }

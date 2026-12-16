@@ -113,6 +113,15 @@ jobs:
           
           echo "✓ CHANGELOG.md has proper entry for $VERSION"
 
+      # The agent index is built, not committed (gitignored). Build it here so the package carries it, and fail if it does not.
+      - name: Build the agent index and check the package carries it
+        run: |
+          cargo run --release --features cli --bin wj -- agent-index -o agent_index
+          cargo package --list --allow-dirty | tee "$RUNNER_TEMP/package-list.txt" > /dev/null
+          for f in errors.json stdlib.json spec.json docs_index.json index_meta.json builtins.txt; do
+            grep -qx "agent_index/$f" "$RUNNER_TEMP/package-list.txt" || { echo "ERROR: agent_index/$f is not in the package"; exit 1; }
+          done
+
       - name: Dry run publish (windjammer core only)
         run: |
           echo "Dry run: wj-gpu-worker (the core's jit feature depends on it)"
