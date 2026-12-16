@@ -587,7 +587,7 @@ fn a_mod_inside_an_inline_module_resolves_below_the_inline_modules_directory() {
     let files = [("lib.rs", lib.as_str()), ("deep.rs", READ), ("outer/deep.rs", READ)];
     assert_eq!(counted_files("inlinepath", &files), ["src/deep.rs"]);
     // in a non-mod-rs file the inline module's directory sits below the file's own directory
-    let lib = format!("mod host;\n");
+    let lib = "mod host;\n".to_string();
     let host = format!("{NOT_WASM}mod outer {{\n    mod deep;\n}}\n");
     let files = [("lib.rs", lib.as_str()), ("host.rs", host.as_str()), ("host/outer/deep.rs", READ)];
     assert!(counted_files("inlinehost", &files).is_empty());
