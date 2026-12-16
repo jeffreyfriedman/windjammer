@@ -448,8 +448,18 @@ const RECEIVER_SHAPES: &[(&str, &str)] = &[
     ("self in an inherent method", "    println(\"${make().via_self()}\")\n"),
 ];
 
-/// The program around one shape: the two impls of `T`, helpers that give a `T`, and `main` with the shape.
+/// Helpers that themselves call `id`, each in the program only when the shape's `main` uses it, so that the one `id` call
+/// of a program is the shape's own.
+const SHAPE_HELPERS: &[(&str, &str)] = &[
+    ("via_self", "impl T {\n    fn via_self(self) -> int { self.id() }\n}\n"),
+    ("tried()", "fn tried_id() -> Option<int> { Some((maybe()?).id()) }\nfn tried() -> int {\n    match tried_id() {\n        Some(n) => n,\n        None => 0,\n    }\n}\n"),
+    ("each(", "fn each(v: Vec<T>) {\n    for t in v {\n        println(\"${t.id()}\")\n    }\n}\n"),
+];
+
+/// The program around one shape: the two impls of `T`, helpers that give a `T`, and `main` with the shape; only the
+/// shape calls `id`.
 fn shape_program(uses: &str, main: &str) -> String {
+    let helpers: String = SHAPE_HELPERS.iter().filter(|(name, _)| main.contains(name)).map(|(_, code)| *code).collect();
     format!(
         r#"{TWO_PORTS}{uses}struct T {{ n: int }}
 struct W {{ t: T }}
@@ -471,23 +481,10 @@ mod m2 {{
 impl T {{
     fn new() -> T {{ T {{ n: 0 }} }}
     fn me(self) -> T {{ self }}
-    fn via_self(self) -> int {{ self.id() }}
 }}
 fn make() -> T {{ T {{ n: 0 }} }}
 fn maybe() -> Option<T> {{ Some(make()) }}
-fn tried_id() -> Option<int> {{ Some((maybe()?).id()) }}
-fn tried() -> int {{
-    match tried_id() {{
-        Some(n) => n,
-        None => 0,
-    }}
-}}
-fn each(v: Vec<T>) {{
-    for t in v {{
-        println("${{t.id()}}")
-    }}
-}}
-fn main() {{
+{helpers}fn main() {{
 {main}}}
 "#
     )
