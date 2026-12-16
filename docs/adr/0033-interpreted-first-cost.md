@@ -316,7 +316,7 @@ predictable families, and `--verify` (or the opt-in background build) becomes th
   same reason. The scan's rustc oracle now judges the same Rust the prediction reads.
 - The trigger is unchanged: the checker's cheap generator still decides which programs need the build's text, so a
   clean program pays nothing new.
-- Gate `tests/prediction_parity_test.rs`: over every single-file program of `examples/` and `tests/` (the inference
+- Gate (retired in the sixth slice): the prediction parity test, over every single-file program of `examples/` and `tests/` (the inference
   corpus, the drift repros, engine parity, conformance programs, the pinned flagged files) the in-process Rust is
   byte-identical to a real `wj build --no-cargo --no-lint`'s and the diagnostics are identical; families A, B and C
   are all present; a flagged program never falls back to the child; dropping a family from the in-process side makes
@@ -376,5 +376,5 @@ LLM calls and is an owner decision; this replay is free.
   through an explicit writer would touch several hundred print sites across the compiler and leave every new
   `println!` a way to reintroduce the leak; a process boundary makes it impossible. Cost: one process start per
   flagged program (the trigger still keeps clean programs free).
-- `built_in_process`, `cli::silenced` and `tests/prediction_parity_test.rs` (which compared the two generators) are
+- `built_in_process`, `cli::silenced` and the prediction parity test (which compared the two generators) are
   deleted; `tests/widths_gate_output_test.rs` pins the property.

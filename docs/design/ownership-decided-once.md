@@ -9,7 +9,7 @@ last_verified: 7b2696853fd6
 Run in a checkout of the branch, `CARGO_BUILD_JOBS=2`, through the slot gate; `<all>` is the `--test all` binary.
 
 1. `cargo build --release --bin wj && cargo test --release --lib --no-run && cargo test --release --test all --no-run`
-2. `<all> codegen_correctness_test library_module_receiver_shapes std_ stdlib_scanner heuristic_surface architecture inference_spec_catalog drift_contract width_prediction_test prediction_parity_test explicit_ref_of_an_integer_literal`
+2. `<all> codegen_correctness_test library_module_receiver_shapes std_ stdlib_scanner heuristic_surface architecture inference_spec_catalog drift_contract width_prediction_test explicit_ref_of_an_integer_literal`
 3. `WJ_GATE_JOBS=2 <all> --test-threads=1 convergence_gates_test project_gates_test` (no UPDATE_GOLDEN; a changed golden
    is bisected against the parent commit first)
 4. Gate 5 inventory, printed: `WJ_GATE_FILTER=. WJ_GATE_JOBS=2 <all> --test-threads=1 --exact convergence_gates_test::gate5_formals_emitted_against_the_ir_only_shrink --nocapture`;

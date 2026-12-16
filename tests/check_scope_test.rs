@@ -184,7 +184,7 @@ fn the_build_the_widths_gate_reads_never_contains_a_stale_generated_directory() 
         assert!(!rel.starts_with("gen") && !rel.starts_with("build"), "stale output copied into the build: {}", rel.display());
         assert!(!text.contains("let a: u64"), "stale text in {}", rel.display());
     }
-    assert!(windjammer::cli::widths_gate::predicted_widths(d.path()).is_empty());
+    assert!(windjammer::cli::widths_gate::predicted_widths_with(d.path(), Some(std::path::Path::new(env!("CARGO_BIN_EXE_wj")))).is_empty());
 }
 
 #[test]

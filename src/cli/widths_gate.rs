@@ -44,12 +44,17 @@ pub enum Source {
 
 /// WJ0003 width predictions for the program at `path` (a file or a project directory).
 pub fn predicted_widths(path: &Path) -> Vec<Diagnostic> {
-    predicted_widths_via(path).0
+    predicted_widths_with(path, None)
+}
+
+/// As `predicted_widths`, building with the `wj` binary at `exe` (`None`: `wj_exe()`).
+pub fn predicted_widths_with(path: &Path, exe: Option<&Path>) -> Vec<Diagnostic> {
+    predicted_widths_via(path, exe).0
 }
 
 /// As `predicted_widths`; the second value is how the build's Rust was produced, `None` when no file was suspect
 /// (the trigger only) or the build could not be run.
-pub fn predicted_widths_via(path: &Path) -> (Vec<Diagnostic>, Option<Source>) {
+pub fn predicted_widths_via(path: &Path, exe: Option<&Path>) -> (Vec<Diagnostic>, Option<Source>) {
     let Ok(files) = crate::check::files::collect(path) else { return (Vec::new(), None) };
     let suspects: Vec<&PathBuf> =
         files.iter().filter(|f| widths::generated_rust(f).is_some_and(|r| !widths::clashes(&r).is_empty())).collect();
@@ -57,7 +62,7 @@ pub fn predicted_widths_via(path: &Path) -> (Vec<Diagnostic>, Option<Source>) {
         return (Vec::new(), None);
     }
     let Ok(out) = tempfile::tempdir() else { return (Vec::new(), None) };
-    let Some(built) = built_via_child(path, out.path(), None) else { return (Vec::new(), None) };
+    let Some(built) = built_via_child(path, out.path(), exe) else { return (Vec::new(), None) };
     let how = Source::ChildProcess;
     let mut found = Vec::new();
     for src in suspects {
@@ -97,6 +102,8 @@ pub fn built_via_child(path: &Path, out: &Path, exe: Option<&Path>) -> Option<Ve
         .arg("--output")
         .arg(out)
         .args(["--no-cargo", "--no-lint"])
+        // the child is not part of this process's stage ledger (debug_env::Stage counts one process)
+        .env_remove("WJ_STAGE_COUNTERS")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -110,17 +117,16 @@ pub fn built_via_child(path: &Path, out: &Path, exe: Option<&Path>) -> Option<Ve
     Some(emitted.into_iter().filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t))).collect())
 }
 
-/// The `wj` binary to run a child build with: this process when it is `wj`; otherwise (a test binary or another host
-/// of the library) `WJ_EXE`, cargo's `CARGO_BIN_EXE_wj`, or a `wj` beside this executable or one directory up
-/// (`target/release/deps/..`).
+/// The `wj` binary to run a child build with: this process when it is `wj`, or a `wj` beside this executable or
+/// one directory up (`target/release/deps/..`). A host of the library elsewhere (a test binary copied away) names
+/// it with `predicted_widths_with`.
 pub fn wj_exe() -> Option<PathBuf> {
-    let me = std::env::current_exe().ok();
-    if let Some(e) = me.as_ref().filter(|e| e.file_stem().is_some_and(|s| s == "wj")) {
-        return Some(e.clone());
+    let me = std::env::current_exe().ok()?;
+    if me.file_stem().is_some_and(|s| s == "wj") {
+        return Some(me);
     }
-    let named = ["WJ_EXE", "CARGO_BIN_EXE_wj"].iter().filter_map(|k| std::env::var_os(k)).map(PathBuf::from);
-    let beside = me.iter().flat_map(|e| e.parent().into_iter().flat_map(|d| [d.join("wj"), d.join("..").join("wj")]));
-    named.chain(beside).find(|p| p.is_file())
+    let dir = me.parent()?;
+    [dir.join("wj"), dir.join("..").join("wj")].into_iter().find(|p| p.is_file())
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

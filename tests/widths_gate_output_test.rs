@@ -25,7 +25,6 @@ fn a_concurrent_threads_stdout_survives_the_widths_gate() {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([full.as_str(), "--exact", "--nocapture", "--test-threads=1"])
         .env(INNER, "1")
-        .env("WJ_EXE", env!("CARGO_BIN_EXE_wj"))
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
@@ -55,7 +54,7 @@ fn inner() {
         }
         n
     });
-    let found = windjammer::cli::widths_gate::predicted_widths(&repro);
+    let found = windjammer::cli::widths_gate::predicted_widths_with(&repro, Some(std::path::Path::new(env!("CARGO_BIN_EXE_wj"))));
     stop.store(true, Ordering::SeqCst);
     let n = printer.join().unwrap();
     println!("survivor-predicted {}", if found.is_empty() { "no" } else { "yes" });

@@ -181,8 +181,8 @@ digraph deps {
   "cli" -> "cargo_toml" [label="9"];
   "cli" -> "check" [label="33"];
   "cli" -> "codegen" [label="7"];
-  "cli" -> "compiler" [label="6"];
-  "cli" -> "compiler_config" [label="9"];
+  "cli" -> "compiler" [label="5"];
+  "cli" -> "compiler_config" [label="8"];
   "cli" -> "config" [label="4"];
   "cli" -> "debug_env" [label="7"];
   "cli" -> "diagnostics" [label="41"];

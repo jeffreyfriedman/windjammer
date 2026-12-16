@@ -187,7 +187,8 @@ fn a_two_file_project_analyzes_each_file_twice_and_infers_each_once() {
 // The ledger only shrinks (see tests/stage_counters_test.rs for the pre-session numbers).
 const PIN_SHARED_SMALL: &str = "parse=5 analyzer_pass=2 analyzer_reused=2 numeric=1 numeric_reused=1 ir_lowering=2 registry_copy=3 facts_build=1 rust_generation=1";
 const PIN_OFF_SMALL: &str = "parse=5 analyzer_pass=4 analyzer_reused=0 numeric=2 numeric_reused=0 ir_lowering=2 registry_copy=6 facts_build=1 rust_generation=1";
-const PIN_SHARED_517: &str = "parse=12 analyzer_pass=4 analyzer_reused=2 numeric=2 numeric_reused=1 ir_lowering=4 registry_copy=7 facts_build=1 rust_generation=1";
+// (the build the widths gate runs for this flagged program is a child process now: its stages are not this process's)
+const PIN_SHARED_517: &str = "parse=8 analyzer_pass=2 analyzer_reused=2 numeric=1 numeric_reused=1 ir_lowering=2 registry_copy=3 facts_build=1 rust_generation=1";
 
 fn parse(file: &str, text: &str) -> windjammer::parser::Program<'static> {
     let tokens = windjammer::lexer::Lexer::new(text).tokenize_with_locations();

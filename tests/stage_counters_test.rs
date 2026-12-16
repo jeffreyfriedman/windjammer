@@ -76,4 +76,5 @@ const UNSHARED: [(&str, &str); 1] = [("WJ_NO_SHARED_ANALYSIS", "1")];
 // The ledger only shrinks: step 0 of the design pins what the base does today.
 const PIN_CHECK_SMALL: &str = "parse=5 analyzer_pass=4 analyzer_reused=0 numeric=2 numeric_reused=0 ir_lowering=2 registry_copy=6 facts_build=1 rust_generation=1";
 const PIN_RUN_SMALL: &str = "parse=8 analyzer_pass=4 analyzer_reused=0 numeric=2 numeric_reused=0 ir_lowering=2 registry_copy=6 facts_build=1 rust_generation=1";
-const PIN_CHECK_517: &str = "parse=12 analyzer_pass=6 analyzer_reused=0 numeric=3 numeric_reused=0 ir_lowering=4 registry_copy=10 facts_build=1 rust_generation=1";
+// (the build the widths gate runs for this flagged program is a child process now: its stages are not this process's)
+const PIN_CHECK_517: &str = "parse=8 analyzer_pass=4 analyzer_reused=0 numeric=2 numeric_reused=0 ir_lowering=2 registry_copy=6 facts_build=1 rust_generation=1";

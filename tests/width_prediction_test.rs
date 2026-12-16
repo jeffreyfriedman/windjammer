@@ -9,7 +9,11 @@
 
 use std::path::{Path, PathBuf};
 use windjammer::check::widths::{clashes, predict};
-use windjammer::cli::widths_gate::predicted_widths;
+
+/// Child builds run the `wj` this test binary was built with (a private test copy has none beside it).
+fn predicted_widths(path: &Path) -> Vec<windjammer::diagnostics::Diagnostic> {
+    windjammer::cli::widths_gate::predicted_widths_with(path, Some(Path::new(env!("CARGO_BIN_EXE_wj"))))
+}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

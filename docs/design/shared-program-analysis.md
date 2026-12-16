@@ -114,8 +114,7 @@ module attached (the generator falls back to analyzer ownership and does not see
 NUM-LITERAL-WIDTH), uses one analyzer pass, no global registry and the default `CompilerConfig`. That is why
 `cli/widths_gate.rs` says the in-process check text is only a trigger: the two disagree on widths. The width
 gate is correct to use the build's text, and `moves::predict` is, by today's definition, a function of the check
-text. Both outputs are pinned by gates (`tests/move_prediction_test.rs`, `tests/width_prediction_test.rs`,
-`tests/prediction_parity_test.rs`).
+text. Both outputs are pinned by gates (`tests/move_prediction_test.rs`, `tests/width_prediction_test.rs`).
 
 Consequence for this design: the two emitted texts are not shareable without changing output, and this design
 does not merge them. What is shareable is everything below the text that has the same inputs. Converging the
@@ -248,7 +247,7 @@ never crosses the session. (a) is the real claim and is checked three ways rathe
 
 | Gate | Property | Corpus |
 |---|---|---|
-| G1 differential | `wj check --json`, the stderr of an interpreted run up to the program's first output, the program's stdout, the Rust `wj build --no-cargo` writes, and `wj fix` edits are identical with sharing on and off | the corpora of `tests/prediction_parity_test.rs` (inference corpus, drift repros, engine parity, conformance programs, examples, tests), the generated projects of `tests/check_cache_differential_test.rs`, the move and width prediction corpora, `tests/book_repros/` |
+| G1 differential | `wj check --json`, the stderr of an interpreted run up to the program's first output, the program's stdout, the Rust `wj build --no-cargo` writes, and `wj fix` edits are identical with sharing on and off | the corpora of the retired prediction parity gate (inference corpus, drift repros, engine parity, conformance programs, examples, tests), the generated projects of `tests/check_cache_differential_test.rs`, the move and width prediction corpora, `tests/book_repros/` |
 | G2 verify | no hit differs from its recomputation | same corpus, run once per step |
 | G3 taken | the shared path is taken: a counter of computed vs reused products per stage, asserted on `gen500.sh` output (`A1` computed once per file, `Rust_check` once) and on a two-file project; a silent fallback fails | fixed fixtures |
 | G4 mutations | each of these makes G1 or G2 fail on a designed fixture: renames dropped from the parse key (a program the loader renames); the copy seed dropped from the `A2` key (a struct the build demotes from `Copy`); the peers digest dropped from the build key (a project whose neighbor metadata changes generation, the build-speed finding); a mutating consumer handed the shared registry without a clone | fixtures under tests/fixtures/program_analysis/ (step 1) |
@@ -378,8 +377,7 @@ reading it back; `wj build` keeps writing files through the same stages. When th
 check's (no peers, no external crates, no demotion, same ambient), `A1'`, `A2'` and `N'` are hits.
 
 Expected: for a flagged program, *est.* 200M to 400M of the 1,360M (analysis and numeric inference reused,
-no disk round trip). The fixed-point rounds and the generation remain. `tests/prediction_parity_test.rs` keeps
-proving the in-memory text equals the child build's byte for byte.
+no disk round trip). The fixed-point rounds and the generation remain. (Superseded by ADR-0033's sixth slice: the build runs in a child process again, t-58dc69, so there is no in-memory text to prove equal.)
 
 ### Step 3: lookups memoised per registry epoch
 
