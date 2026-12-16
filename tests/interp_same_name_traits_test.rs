@@ -376,3 +376,55 @@ fn wj_check_accepts_a_method_call_one_trait_in_scope_provides() {
     let (o, s) = run(d.path(), &["check", "main.wj"]);
     assert!(o.status.success(), "{s}");
 }
+
+#[test]
+fn a_closure_in_a_default_method_calls_its_own_traits_method() {
+    let d = TempDir::new().unwrap();
+    write(
+        d.path(),
+        "main.wj",
+        r#"mod a {
+    pub trait Port {
+        fn id(self) -> int
+        fn describe(self) -> int {
+            let f = || self.id() + 100
+            f()
+        }
+    }
+}
+mod b {
+    pub trait Port {
+        fn id(self) -> int
+        fn describe(self) -> int {
+            let f = || self.id() + 200
+            f()
+        }
+    }
+}
+use a::Port as APort
+use b::Port as BPort
+struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    println("${APort::describe(t)} ${BPort::describe(t)}")
+}
+"#,
+    );
+    let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+    assert!(o.status.success(), "{s}");
+    assert!(s.contains("101 202"), "{s}");
+}
