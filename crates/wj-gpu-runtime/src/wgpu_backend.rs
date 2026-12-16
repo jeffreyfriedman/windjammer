@@ -59,7 +59,7 @@ pub struct WgpuBackend {
     caps: AdapterCaps,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    _instance: wgpu::Instance,
+    _instance: wgpu::Instance, // a clone of the process-wide instance (see `shared_instance`)
     /// Set by the device-lost callback.
     lost: Shared<Option<String>>,
     /// Errors wgpu reported outside any scope (asynchronous failures); drained into the next operation's result.
@@ -72,12 +72,30 @@ pub struct WgpuBackend {
     render: HashMap<u64, wgpu::RenderPipeline>,
 }
 
+/// The one `wgpu::Instance` of this process, created on first use and cloned (a cheap, `Send + Sync` handle to
+/// the same instance in wgpu 29) by every `WgpuBackend::open`. Devices and adapters stay per-open.
+///
+/// Why process-wide: creating an instance runs `vkCreateInstance`, which loads and negotiates the ICDs. Two
+/// threads doing that at once race inside the Vulkan loader: one thread sits in
+/// `vk_icdNegotiateLoaderICDInterfaceVersion` (NVIDIA EGL ICD) while another calls
+/// `vkEnumerateInstanceExtensionProperties` and jumps through a null pointer in `libvulkan.so.1`. Colab job 42
+/// (T4, NVIDIA Vulkan 580.82.07) segfaulted in 7 of 29 parallel conformance runs (0 of 18 serial); gdb showed two
+/// test threads in `Instance::new` from `WgpuBackend::open`. `OnceLock` runs the initializer once and blocks the
+/// other callers until it is done, so the loader is only ever entered by one thread.
+///
+/// `WGPU_BACKEND` and the other environment overrides are read when the instance is created, so they are
+/// process-wide: the first `open` fixes them for the life of the process.
+fn shared_instance() -> wgpu::Instance {
+    static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    INSTANCE.get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())).clone()
+}
+
 impl WgpuBackend {
     /// Enumerate the primary backends (Metal, Vulkan, DX12), refuse software adapters, pick the best hardware
     /// one (gate G2). `new_without_display_handle_from_env` lets the `WGPU_BACKEND` environment variable
     /// narrow the backend set, which is how a machine with several graphics stacks is steered.
     pub fn open() -> Result<WgpuBackend, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = shared_instance();
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
         if adapters.is_empty() {
             // Some environments (sandboxes, remote sessions) hide the device list but still serve the default adapter.

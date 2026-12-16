@@ -128,6 +128,38 @@ fn adapter_caps_are_reported(d: &mut Device) {
     assert_eq!(d.supports_native_f64(), c.shader_f64);
 }
 
+/// Open `n` devices from `n` threads released by a barrier at the same instant, then do a trivial operation on each.
+/// On the fake backend this proves the API is usable concurrently; on real hardware it reproduces the
+/// Vulkan loader race in concurrent instance creation (Colab job 42) when `open` is not process-serialized.
+fn concurrent_open(n: usize, open: fn() -> Option<Device>) {
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(n));
+    let threads: Vec<_> = (0..n)
+        .map(|i| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                let Some(mut d) = open() else { return false };
+                let b = d.create_buffer("storage", 16).unwrap();
+                d.write_buffer(b, 0, &[i as u8; 16]).unwrap();
+                assert_eq!(d.read_buffer(b, 0, 16).unwrap(), vec![i as u8; 16], "thread {}", i);
+                true
+            })
+        })
+        .collect();
+    let opened: Vec<bool> = threads.into_iter().map(|t| t.join().expect("a thread panicked while opening")).collect();
+    assert!(opened.iter().all(|o| *o == opened[0]), "devices opened on some threads only: {:?}", opened);
+}
+
+#[test]
+fn eight_threads_open_fake_devices_at_once() {
+    concurrent_open(8, || Some(device()));
+}
+
+#[test]
+fn eight_threads_open_real_devices_at_once() {
+    concurrent_open(8, real_device);
+}
+
 macro_rules! conformance {
     ($($name:ident),* $(,)?) => {
         mod on_fake { use super::*; $( #[test] fn $name() { let mut d = device(); super::$name(&mut d); } )* }
