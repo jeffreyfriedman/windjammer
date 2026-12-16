@@ -474,7 +474,7 @@ digraph deps {
   "toolchain" -> "cargo_cache" [label="3"];
   "type_classification" -> "analyzer" [label="1",color=red,fontcolor=red];
   "type_classification" -> "parser" [label="22"];
-  "type_display" -> "parser" [label="1"];
+  "type_display" -> "parser" [label="2"];
   "type_inference" -> "analyzer" [label="7",color=red,fontcolor=red];
   "type_inference" -> "codegen" [label="7",color=red,fontcolor=red];
   "type_inference" -> "debug_env" [label="5"];
