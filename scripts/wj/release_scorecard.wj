@@ -130,8 +130,8 @@ fn specs() -> Vec<Metric> {
     s.push(m("eco_sweep_failing", 6, "Ecosystem sweep failures", "tests", "max", 0.0, 3.0, "results ecosystem.json"))
     s.push(m("orphan_tests", 6, "Orphan tests (no runner reaches them)", "tests", "max", 0.0, 3.0, "results docs.json"))
     // 7 docs
-    s.push(m("book_pages", 7, "Book pages", "pages", "min", 60.0, 40.0, "file docs/generated/metrics.json"))
-    s.push(m("features_uncovered", 7, "Registry features without a book page", "features", "max", 0.0, 3.0, "file docs/generated/metrics.json"))
+    s.push(m("book_pages", 7, "Book pages", "pages", "min", 60.0, 40.0, "file target/docs-gen/metrics.json"))
+    s.push(m("features_uncovered", 7, "Registry features without a book page", "features", "max", 0.0, 3.0, "file target/docs-gen/metrics.json"))
     s.push(m("docs_stale_numbers", 7, "Stale or hand-typed numbers (docs-truth claims)", "claims", "max", 0.0, 5.0, "results docs.json"))
     s.push(m("roadmap_open_gaps", 7, "Open or partial gaps in the ranked known-gaps table", "gaps", "max", 0.0, 10.0, "file docs/known-gaps.md"))
     // 8 public readiness
@@ -664,15 +664,15 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         None => r = unavailable(r, "interp_f32_vs_python3", "missing", "bench/interp/scaling-node.json absent"),
     }
 
-    match json_file(c, "docs/generated/metrics.json") {
+    match json_file(c, "target/docs-gen/metrics.json") {
         Some(d) => {
             let mm = get(d, "metrics").unwrap_or(object())
             r = set(r, "book_pages", num(get(mm, "book.pages").unwrap_or(from_int(0))).unwrap_or(0.0), "metrics.json book.pages")
             r = set(r, "features_uncovered", num(get(mm, "book.features_uncovered").unwrap_or(from_int(0))).unwrap_or(0.0), "metrics.json book.features_uncovered")
         }
         None => {
-            r = unavailable(r, "book_pages", "missing", "docs/generated/metrics.json absent")
-            r = unavailable(r, "features_uncovered", "missing", "docs/generated/metrics.json absent")
+            r = unavailable(r, "book_pages", "missing", "target/docs-gen/metrics.json absent (build it: scripts/docs_gen.sh --out)")
+            r = unavailable(r, "features_uncovered", "missing", "target/docs-gen/metrics.json absent (build it: scripts/docs_gen.sh --out)")
         }
     }
 
