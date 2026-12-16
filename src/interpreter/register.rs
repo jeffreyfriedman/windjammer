@@ -195,7 +195,6 @@ impl Interpreter {
                     let key = self.declared_type_key(module, &decl.name);
                     self.traits.insert(key.clone(), TraitDef { supertraits: decl.supertraits.clone() });
                     // default bodies run in the trait's module: its names, not the implementor's
-                    self.trait_home.insert(key.clone(), module);
                     self.trait_methods.insert(key, (module, decl.methods.iter().collect()));
                 }
                 Item::Impl { block, .. } => {
@@ -294,26 +293,13 @@ impl Interpreter {
                 // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt
                 self.methods.insert((ty.clone(), format!("{}::{}", tr, func.name)), f.clone());
                 self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
-                self.note_trait_provides(&ty, &func.name, tr);
             } else {
-                self.inherent_methods.insert((ty.clone(), func.name.clone()));
                 self.methods.insert((ty.clone(), func.name.clone()), f);
             }
         }
         if let Some(tr) = tr_key {
             self.trait_impls.push((ty.clone(), tr.clone()));
             self.declared_traits.insert((ty.clone(), tr));
-        }
-    }
-
-    /// Trait `tr` provides method `method` for type `ty`; two traits doing so make a bare call ambiguous (E0034).
-    fn note_trait_provides(&mut self, ty: &str, method: &str, tr: &str) {
-        let traits = self.method_traits.entry((ty.to_string(), method.to_string())).or_default();
-        if !traits.iter().any(|t| t == tr) {
-            traits.push(tr.to_string());
-        }
-        if traits.len() > 1 {
-            self.ambiguous_methods.insert((ty.to_string(), method.to_string()));
         }
     }
 
@@ -336,7 +322,6 @@ impl Interpreter {
                     continue;
                 }
                 if let Some(f) = self.func_from_trait_default(m, trait_module, &ty, &tr) {
-                    self.note_trait_provides(&ty, &m.name, &tr);
                     self.methods.insert(qualified, f.clone());
                     self.methods.entry((ty.clone(), m.name.clone())).or_insert(f);
                 }

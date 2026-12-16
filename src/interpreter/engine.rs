@@ -164,13 +164,9 @@ pub struct Interpreter {
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
-    /// The module that declares each trait, by trait key (a trait is in scope in its own module).
-    pub(crate) trait_home: HashMap<String, usize>,
-    /// `(type, method)` -> the traits (keys) whose impl or default provides it; `ambiguous_methods`: the pairs two traits
-    /// provide, unless `inherent_methods` has them (an inherent method wins). A call finding two in scope is E0034.
-    pub(crate) method_traits: HashMap<(String, String), Vec<String>>,
-    pub(crate) ambiguous_methods: HashSet<(String, String)>,
-    pub(crate) inherent_methods: HashSet<(String, String)>,
+    /// `x.m()` calls two traits in scope both answer (E0034), by the call expression's address, with the error text: the
+    /// resolver's finding (`resolve::AmbiguousMethod`), the one `wj check` reports as WJ0214.
+    pub(crate) ambiguous_calls: HashMap<usize, String>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
@@ -379,10 +375,7 @@ impl Interpreter {
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
             methods: HashMap::new(),
-            trait_home: HashMap::new(),
-            method_traits: HashMap::new(),
-            ambiguous_methods: HashSet::new(),
-            inherent_methods: HashSet::new(),
+            ambiguous_calls: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
             dup_types: Default::default(),

@@ -663,7 +663,7 @@ impl Interpreter {
 
     pub(crate) fn call_callable(&mut self, c: &Rc<Callable>, mut args: Vec<Value>) -> R {
         match &**c {
-            Callable::Closure { params, body, env, module, self_ty, tparams } => {
+            Callable::Closure { params, body, env, module, self_ty, tparams, bound_trait } => {
                 if let Some(r) = self.call_compiled_closure(c, &mut args) {
                     return r;
                 }
@@ -672,6 +672,7 @@ impl Interpreter {
                 scope.vars = env.clone();
                 scope.self_ty = self_ty.clone();
                 scope.tparams = tparams.clone();
+                scope.bound_trait = bound_trait.clone();
                 scope.ret_ty = None;
                 let nenv = scope.vars.len();
                 let saved = std::mem::replace(&mut self.scope, scope);
@@ -1060,7 +1061,7 @@ impl Interpreter {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
-        let user = self.find_method_in_scope(&recv, method)?;
+        let user = self.find_method_in_scope(whole, &recv, method)?;
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
@@ -1109,9 +1110,9 @@ impl Interpreter {
         self.methods.get(&(Self::user_type_key(recv)?, method.to_string())).cloned()
     }
 
-    /// The method `recv.method(..)` calls: inside a trait's default method, `self.m()` for an `m` that trait declares is
-    /// that trait's `m`; otherwise the type's method, unless two traits in scope both provide it (E0034).
-    fn find_method_in_scope(&self, recv: &Value, method: &str) -> Result<Option<Rc<FuncDef>>, Ctl> {
+    /// The method `recv.method(..)` calls: a call the resolver found ambiguous is E0034; inside a trait's default method,
+    /// `self.m()` for an `m` that trait declares is that trait's `m`; otherwise the type's method.
+    fn find_method_in_scope(&self, whole: &'static Expression<'static>, recv: &Value, method: &str) -> Result<Option<Rc<FuncDef>>, Ctl> {
         let Some(ty) = Self::user_type_key(recv) else { return Ok(None) };
         if let Some(tr) = &self.scope.bound_trait {
             if self.scope.self_ty.as_deref() == Some(ty.as_str())
@@ -1123,40 +1124,12 @@ impl Interpreter {
                 return Ok(self.find_user_method(recv, method));
             }
         }
-        if !self.ambiguous_methods.is_empty() {
-            let key = (ty, method.to_string());
-            if self.ambiguous_methods.contains(&key) && !self.inherent_methods.contains(&key) {
-                let visible: Vec<&String> = self.method_traits[&key].iter().filter(|t| self.trait_in_scope(self.scope.module, t)).collect();
-                if visible.len() > 1 {
-                    let names: Vec<String> = visible.iter().map(|t| format!("`{}`", super::type_keys::display_type_name(t))).collect();
-                    return Err(semantic(format!(
-                        "WJ0214 (E0034): multiple applicable items in scope: `{}::{}` is provided by the traits {}; call the trait you mean, `Trait::{}(x)`",
-                        super::type_keys::display_type_name(&key.0), method, names.join(" and "), method
-                    )));
-                }
+        if !self.ambiguous_calls.is_empty() {
+            if let Some(msg) = self.ambiguous_calls.get(&(whole as *const Expression<'static> as usize)) {
+                return Err(semantic(msg.clone()));
             }
         }
         Ok(self.find_user_method(recv, method))
-    }
-
-    /// Is trait `tr` in scope in `module`: declared there, or imported under some name (also through a block-level `use`)?
-    fn trait_in_scope(&self, module: usize, tr: &str) -> bool {
-        let mut m = Some(module);
-        let mut depth = 0;
-        while let Some(cur) = m {
-            if self.trait_home.get(tr) == Some(&cur) {
-                return true;
-            }
-            if self.modules[cur].imports.keys().any(|n| self.trait_key(cur, n) == tr) {
-                return true;
-            }
-            m = self.modules[cur].fallback;
-            depth += 1;
-            if depth > 8 {
-                break;
-            }
-        }
-        false
     }
 
     /// The method `method` of trait `trait_key` that the type of `recv` has (its own or the trait's default): what
