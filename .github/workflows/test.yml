@@ -94,6 +94,9 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: jeffreyfriedman/windjammer-ecosystem
+          # Pinned: the scripts under scripts/wj import wj-proc, which must call std::process::run_with_args
+          # (run_with_output was removed). Ecosystem PR #9 head; bump deliberately, together with the compiler change it needs.
+          ref: 8319912793912a7c5ea4eb1a7d5be8d25e1af701
           path: windjammer-ecosystem
 
       - name: Install Rust toolchain
