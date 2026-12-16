@@ -64,6 +64,9 @@ pub struct Facts {
     /// positions any of them marks `edit`. A call the facts above do not decide (an unknown, ambiguous or std callee)
     /// may mark only these; `false` for functions without a receiver, `true` for methods with one.
     marks_by_name: HashMap<(bool, String), Vec<bool>>,
+    /// `use a::b::show as show_sink`: the alias -> the names it may stand for (last path segments), so a call
+    /// through the alias is judged by the declarations of the original.
+    aliases: HashMap<String, Vec<String>>,
 }
 
 fn strip_generics(name: &str) -> &str {
@@ -210,6 +213,14 @@ impl Facts {
     fn declarations(&mut self, items: &[Item<'static>]) {
         for item in items {
             match item {
+                Item::Use { path, alias: Some(alias), .. } => {
+                    if let Some(original) = path.last() {
+                        let targets = self.aliases.entry(alias.clone()).or_default();
+                        if !targets.contains(original) {
+                            targets.push(original.clone());
+                        }
+                    }
+                }
                 Item::Struct { decl, .. } => {
                     let name = strip_generics(&decl.name).to_string();
                     self.types.insert(name.clone());
@@ -275,13 +286,32 @@ impl Facts {
 
     /// The value-parameter positions some declaration named `name` marks `edit` (`has_self`: a method called on a
     /// value). Empty when no declaration of the program has that name, as for a std function or method.
-    pub fn marks_by_name(&self, has_self: bool, name: &str) -> &[bool] {
-        self.marks_by_name.get(&(has_self, type_name_leaf(name).to_string())).map_or(&[], Vec::as_slice)
+    pub fn marks_by_name(&self, has_self: bool, name: &str) -> Vec<bool> {
+        let leaf = type_name_leaf(name);
+        let mut known: Vec<bool> = Vec::new();
+        let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
+        for n in std::iter::once(leaf).chain(originals.iter().map(String::as_str)) {
+            let marks = self.marks_by_name.get(&(has_self, n.to_string())).map_or(&[][..], Vec::as_slice);
+            known.resize(known.len().max(marks.len()), false);
+            marks.iter().enumerate().for_each(|(i, m)| known[i] |= m);
+        }
+        known
+    }
+
+    /// Some declaration of the program (a function or a method, with or without a receiver) is named `name`.
+    pub fn declares_name(&self, name: &str) -> bool {
+        let leaf = type_name_leaf(name);
+        let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
+        std::iter::once(leaf).chain(originals.iter().map(String::as_str)).any(|n| {
+            self.marks_by_name.contains_key(&(false, n.to_string())) || self.marks_by_name.contains_key(&(true, n.to_string()))
+        })
     }
 
     /// Some declaration of the program is a method named `name` (with a `self` receiver).
     pub fn has_method_named(&self, name: &str) -> bool {
-        self.marks_by_name.contains_key(&(true, type_name_leaf(name).to_string()))
+        let leaf = type_name_leaf(name);
+        let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
+        std::iter::once(leaf).chain(originals.iter().map(String::as_str)).any(|n| self.marks_by_name.contains_key(&(true, n.to_string())))
     }
 
     /// A trait's methods, by their declared receivers: a call through `dyn Trait` (or `Box<dyn Trait>`) of a `&mut self`
