@@ -24,6 +24,8 @@ step() {
   if "$@"; then echo "    ok: $name"; else echo "    FAILED: $name"; failed+=("$name"); fi
 }
 . "$(cd "$(dirname "$0")" && pwd)/lib/test-count.sh"
+# WJ_RATCHET_BASE = the merge-base: ceilings may not rise above it (tests/ratchet_guard_test.rs)
+. "$(cd "$(dirname "$0")" && pwd)/lib/ratchet-base.sh"
 # a filter that matches 0 tests is a failure, not a pass (lib/test-count.sh)
 t() {
   local log rc
@@ -46,6 +48,7 @@ step "library builds without default features (plugins depend on it this way)" c
 step "rustfmt" cargo fmt --all -- --check
 step "test binary" cargo test --release --test all --no-run -q
 step "architecture" t architecture::
+step "ratchets only lower (ceilings vs the merge-base; raise needs a marker)" t ratchet_guard_test::
 step "docs-truth" t docs_truth
 step "promise registry (acceptance through the installed binary)" t promise_registry_test::
 step "untrusted data into sinks (WJ0173 oracle cases)" t taint_flow_test::
