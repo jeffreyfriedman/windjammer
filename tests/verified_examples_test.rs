@@ -19,6 +19,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
+#[path = "common/ratchet.rs"]
+mod ratchet;
 use windjammer::agent_index::verified::{load_examples, ExampleHeader, RustStatus};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
@@ -175,19 +177,16 @@ fn compiled(h: &ExampleHeader, path: &Path) -> Result<Vec<String>, String> {
     Ok(lines(&o))
 }
 
-/// Ratchet: the compiled-path gap count only shrinks. Lower this when a gap is fixed; never raise it.
+/// Ratchet CEILING: the compiled-path gap count may not exceed this. Fewer gaps print `can tighten`
+/// (scripts/ratchet-tighten.sh lowers it); raising it is a deliberate, reviewed edit with a reason.
 /// North star: zero (`// rust: gap` must disappear from the corpus).
 const MAX_RUST_GAPS: usize = 29;
 
 #[test]
-fn rust_gap_count_only_shrinks() {
+fn rust_gap_count_stays_within_ceiling() {
     let all = load_examples(&dir()).unwrap();
     let gaps = all.iter().filter(|(h, _)| matches!(h.rust, RustStatus::Gap(_))).count();
-    assert!(gaps <= MAX_RUST_GAPS, "{gaps} gap programs > ratchet {MAX_RUST_GAPS}: a regression moved a program back to `rust: gap`");
-    assert!(
-        gaps == MAX_RUST_GAPS,
-        "{gaps} gap programs < ratchet {MAX_RUST_GAPS}: lower MAX_RUST_GAPS to {gaps} to lock in the progress"
-    );
+    ratchet::assert_ratchet("rust: gap programs", gaps, MAX_RUST_GAPS, || "a regression moved a program back to `rust: gap`".to_string());
 }
 
 #[test]
