@@ -547,5 +547,19 @@
       "Make the function return the new value"
     ],
     "title": "Function that changes its parameter used as a value"
+  },
+  "WJ0213": {
+    "causes": [
+      "`let v = Vec.new()`: `Vec` is a type, so there is nothing for the dot to read from."
+    ],
+    "code": "WJ0213",
+    "example": null,
+    "explanation": "A type name is followed by `.` and a call, as in `Vec.new()` or `String.from_utf8(b)`. A type is not a value: its functions (`new`, `from_utf8`, `with_capacity`) are reached with `::`. A dot works only on a value.",
+    "maturity": "HighConfidence",
+    "rust_codes": [],
+    "solutions": [
+      "Write the path form: `Vec::new()`, `String::from_utf8(b)`"
+    ],
+    "title": "Type's function called with a dot"
   }
 }

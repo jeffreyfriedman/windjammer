@@ -3047,6 +3047,15 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0213",
+    "signature": "Type's function called with a dot",
+    "source": "",
+    "summary": "A type name is followed by `.` and a call, as in `Vec.new()` or `String.from_utf8(b)`. A type is not a value: its functions (`new`, `from_utf8`, `with_capacity`",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",
