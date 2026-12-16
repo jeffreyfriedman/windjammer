@@ -1061,7 +1061,7 @@ impl Interpreter {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
-        let user = self.find_method_in_scope(whole, &recv, method)?;
+        let user = self.find_method_in_scope(&recv, method);
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
@@ -1110,26 +1110,22 @@ impl Interpreter {
         self.methods.get(&(Self::user_type_key(recv)?, method.to_string())).cloned()
     }
 
-    /// The method `recv.method(..)` calls: a call the resolver found ambiguous is E0034; inside a trait's default method,
-    /// `self.m()` for an `m` that trait declares is that trait's `m`; otherwise the type's method.
-    fn find_method_in_scope(&self, whole: &'static Expression<'static>, recv: &Value, method: &str) -> Result<Option<Rc<FuncDef>>, Ctl> {
-        let Some(ty) = Self::user_type_key(recv) else { return Ok(None) };
+    /// The method `recv.method(..)` calls: inside a trait's default method, `self.m()` for an `m` that trait declares is
+    /// that trait's `m`; otherwise the type's method. (A call two traits in scope both answer never gets here: the
+    /// resolver's WJ0214/E0034 stops the program at load, the same check `wj check` runs.)
+    fn find_method_in_scope(&self, recv: &Value, method: &str) -> Option<Rc<FuncDef>> {
+        let Some(ty) = Self::user_type_key(recv) else { return None };
         if let Some(tr) = &self.scope.bound_trait {
             if self.scope.self_ty.as_deref() == Some(ty.as_str())
                 && self.trait_methods.get(&**tr).is_some_and(|(_, ms)| ms.iter().any(|m| m.name == method))
             {
                 if let Some(f) = self.methods.get(&(ty, format!("{tr}::{method}"))) {
-                    return Ok(Some(f.clone()));
+                    return Some(f.clone());
                 }
-                return Ok(self.find_user_method(recv, method));
+                return self.find_user_method(recv, method);
             }
         }
-        if !self.ambiguous_calls.is_empty() {
-            if let Some(msg) = self.ambiguous_calls.get(&(whole as *const Expression<'static> as usize)) {
-                return Err(semantic(msg.clone()));
-            }
-        }
-        Ok(self.find_user_method(recv, method))
+        self.find_user_method(recv, method)
     }
 
     /// The method `method` of trait `trait_key` that the type of `recv` has (its own or the trait's default): what
