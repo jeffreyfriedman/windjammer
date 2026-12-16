@@ -143,6 +143,35 @@ fn the_historical_miss_is_refused() {
     );
 }
 
+/// Integer methods rustc defines on only signed or only unsigned receivers (WJ0015 in a compiled build): `wj check` and so the
+/// interpreter reject the others, and accept the receivers that have them.
+#[test]
+fn integer_methods_missing_on_a_receiver_are_refused_like_rustc() {
+    let prog = |decl: &str, call: &str| format!("fn main() {{\n    let x: {decl}\n    println(\"${{{call}}}\")\n}}\n");
+    let bad = [
+        ("u32 = 5", "x.checked_abs():?"),
+        ("u32 = 5", "x.checked_isqrt():?"),
+        ("i32 = 5", "x.checked_next_power_of_two():?"),
+        ("i32 = 5", "x.checked_next_multiple_of(3):?"),
+    ];
+    for (decl, call) in bad {
+        let o = exercise(&prog(decl, call));
+        assert!(!o.check_ok && !o.run_ok && o.run_stdout.is_empty(), "{call} on {decl}: check_ok={} run_ok={} stdout={:?}", o.check_ok, o.run_ok, o.run_stdout);
+        assert!(o.run_stderr.contains("WJ0015"), "{call} on {decl}: not WJ0015: {}", o.run_stderr);
+        assert_eq!(judge(call, &o), None);
+    }
+    let good = [
+        ("i32 = -5", "x.checked_abs():?", "Some(5)"),
+        ("i32 = 99", "x.checked_isqrt():?", "Some(9)"),
+        ("u32 = 5", "x.checked_next_power_of_two():?", "Some(8)"),
+        ("u32 = 5", "x.checked_next_multiple_of(3):?", "Some(6)"),
+    ];
+    for (decl, call, want) in good {
+        let o = exercise(&prog(decl, call));
+        assert!(o.check_ok && o.run_ok && o.run_stdout.trim() == want, "{call} on {decl}: check_ok={} run_ok={} stdout={:?} stderr={}", o.check_ok, o.run_ok, o.run_stdout, o.run_stderr);
+    }
+}
+
 #[test]
 fn selftest_judge_detects_a_permissive_interpreter() {
     let permissive = Outcome {
