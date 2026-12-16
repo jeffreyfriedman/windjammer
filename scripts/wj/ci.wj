@@ -123,8 +123,17 @@ fn getenv_or(key: string, default: string) -> string {
     }
 }
 
+fn tally_path() -> string {
+    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; echo \"$t/wj-ci-tally.$PPID\"")
+}
+
 fn say(msg: string) {
     println(msg)
+    // selftest tally: one word per PASS/FAIL/SKIP line, counted by cmd_selftest (the file is per interpreter process)
+    if msg.starts_with("PASS ") || msg.starts_with("FAIL ") || msg.starts_with("SKIP ") {
+        let word = msg[0..4].to_string().trim()
+        run("echo " + word + " >> " + quote(tally_path()))
+    }
 }
 
 fn flag(args: Vec<string>, name: string, default: string) -> string {
@@ -812,7 +821,7 @@ fn job_slug(job: string) -> string {
 
 // files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
 fn tool_files() -> Vec<string> {
-    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/clippyratchet.steps", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
 }
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
@@ -844,6 +853,11 @@ fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
 // `trailers` ("" or job_trailers) end the commit message.
 // `eco` is "" (the runners check out the ecosystem sibling at its default branch) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
 fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string) -> Gate {
+    make_job_commit_f(cfg, repo, sha, lane, id, job, matrix, extra, trailers, eco, env.get_or("WJ_CI_FORCE_TOOLS", "") != "")
+}
+
+// the body. force = true (WJ_CI_FORCE_TOOLS set): the harness's tool files replace the base's own, each logged "forced"; off by default
+fn make_job_commit_f(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string, force: bool) -> Gate {
     let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
@@ -860,7 +874,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     for f in tool_files() {
         let mode = if f.ends_with(".sh") { "100755" } else { "100644" }
         // overlay a tool file only into a base that lacks it: a base that carries its own copy (its shard.wj matches its own wj) is never overwritten
-        cmd = cmd + "if git cat-file -e " + sha + ":" + f + " 2>/dev/null; then echo 'kept from base:  " + f + "' >> " + quote(tmp + "/notes") + "; else b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "; echo 'overlaid:        " + f + "' >> " + quote(tmp + "/notes") + "; fi\n"
+        cmd = cmd + "if " + (if force { "false" } else { "git cat-file -e " + sha + ":" + f + " 2>/dev/null" }) + "; then echo 'kept from base:  " + f + "' >> " + quote(tmp + "/notes") + "; else b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "; if git cat-file -e " + sha + ":" + f + " 2>/dev/null; then echo 'forced:          " + f + "' >> " + quote(tmp + "/notes") + "; else echo 'overlaid:        " + f + "' >> " + quote(tmp + "/notes") + "; fi; fi\n"
     }
     let mut n = 0
     for x in extra {
@@ -874,6 +888,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     cmd = cmd + "git update-ref refs/heads/" + lane + " $j " + ZERO_SHA + "\n"
     cmd = cmd + "echo $j\n"
     let o = run(cmd)
+    run("mkdir -p " + quote(cfg.home) + " && cp " + quote(tmp + "/notes") + " " + quote(cfg.home + "/last-tool-notes") + " 2>/dev/null || true")
     if !cfg.selftest {
         for l in strings.split_lines(out_of("cat " + quote(tmp + "/notes") + " 2>/dev/null")) {
             if l.len() > 0 {
@@ -1845,6 +1860,31 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
     }
+    if name == "z1" {
+        // a selftest run in which every case SKIPs (0 PASS) must exit nonzero, not print OK
+        let sub = run("cd " + quote(real.root) + " && WJ_CI_REWRITE=/nonexistent-selftest-rewrite sh scripts/wj/ci.sh selftest p1 2>&1")
+        let a = show("z1", "a run with 0 PASS (all SKIP) exits nonzero", 1, if sub.status != 0 { 1 } else { 0 }, "exit " + sub.status.to_string())
+        let b = show("z1", "and says why", 1, if strings.contains(sub.out, "0 PASS") { 1 } else { 0 }, "")
+        return a && b
+    }
+    if name == "o3" {
+        // force on: the harness's shard.wj replaces the base's own and is logged "forced"; force off (o1) keeps the base's
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w.src
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p scripts/ci && printf 'base-own-shard\\n' > scripts/ci/shard.wj && git add scripts/ci/shard.wj && git commit -q -m own-shard")
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let off = make_job_commit_f(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "", "", false)
+        let kept = out_of("git -C " + quote(s) + " show " + off.msg + ":scripts/ci/shard.wj")
+        let a = show("o3", "force off: the base's shard.wj is kept", 0, if kept == "base-own-shard" { 0 } else { 1 }, kept)
+        let on = make_job_commit_f(w.cfg, s, sha, "ci/lane-2", "selftest", "suite:linux:2", m, Vec::new(), "", "", true)
+        let forced = out_of("git -C " + quote(s) + " show " + on.msg + ":scripts/ci/shard.wj | head -1")
+        let b = show("o3", "force on: the harness shard.wj replaces the base's", 0, if forced != "base-own-shard" && forced != "" { 0 } else { 1 }, forced)
+        let notes = out_of("cat " + quote(w.cfg.home + "/last-tool-notes"))
+        let c = show("o3", "force on logs 'forced:' for scripts/ci/shard.wj", 0, if strings.contains(notes, "forced:          scripts/ci/shard.wj") { 0 } else { 1 }, notes)
+        drop_world(w)
+        return a && b && c
+    }
     if name == "e1" {
         // --ecosystem-ref: carried as ecosystem_ref in the job-spec commit's .ci/job.toml, read by the plan job, and passed as `ref:` to the ecosystem checkout in the shard job
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -1961,6 +2001,15 @@ fn gap_case(real: Cfg, name: string) -> bool {
 
 // m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
 // m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
+// the real history-rewrite directory (WJ_CI_REWRITE, default [consumer] next to the main checkout); true = SKIP, named
+fn rewrite_missing(real: Cfg, name: string) -> bool {
+    if real.rewrite == "" || run("test -f " + quote(real.rewrite + "/execute.sh")).status != 0 {
+        say("SKIP " + name + "  needs the real history-rewrite directory: set WJ_CI_REWRITE (now '" + real.rewrite + "') to a checkout of [consumer]/history-rewrite")
+        return true
+    }
+    false
+}
+
 fn mirror_case(real: Cfg, name: string) -> bool {
     if name == "m12c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -1971,6 +2020,9 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         let b = show("m12c", "submit refuses when execute.sh exits nonzero (no tail-pipe masking)", 10, submit_in(w), "")
         drop_world(w)
         return a && b
+    }
+    if rewrite_missing(real, name) {
+        return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
         say("SKIP " + name + "  git-filter-repo is not installed (the real rewrite cannot run here)")
@@ -2080,6 +2132,9 @@ fn no_leftovers(lw: LaneWorld) -> int {
 }
 
 fn lane_case(real: Cfg, name: string) -> bool {
+    if rewrite_missing(real, name) {
+        return true
+    }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
         say("SKIP " + name + "  git-filter-repo is not installed (the real rewrite cannot run here)")
         return true
@@ -2344,7 +2399,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
@@ -2764,7 +2819,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
@@ -2802,16 +2857,28 @@ fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
     }
     let wanted = if args.len() > 0 { args } else { all_cases() }
     let mut failed: Vec<string> = Vec::new()
+    let tally = tally_path()
+    run("rm -f " + quote(tally))
+    let ncases = wanted.len()
     for c in wanted {
         if !run_case(cfg, c) {
             failed.push(c)
         }
     }
-    if failed.len() > 0 {
+    let np = out_of("grep -c '^PASS' " + quote(tally) + " 2>/dev/null || true")
+    let nf = out_of("grep -c '^FAIL' " + quote(tally) + " 2>/dev/null || true")
+    let ns = out_of("grep -c '^SKIP' " + quote(tally) + " 2>/dev/null || true")
+    run("rm -f " + quote(tally))
+    say("selftest total: " + ncases.to_string() + " cases, " + np + " PASS, " + nf + " FAIL, " + ns + " SKIP")
+    if failed.len() > 0 || nf != "0" {
         say("selftest FAILED: " + strings.join(failed, " "))
         return 1
     }
-    say("selftest OK: every gate passed its clean case and refused each mutant")
+    if np == "0" {
+        say("selftest FAILED: no case passed (" + ns + " skipped); a run with 0 PASS proves nothing")
+        return 1
+    }
+    say("selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant")
     0
 }
 
