@@ -104,12 +104,16 @@ under a different artifact, update this table and the scorecard together. `--sel
 green fixture in turn and checks that exactly that stage opens.
 
 The C0 to C3 rows, `ib_parity_divergences` and `ib_switches_off` are computed from the checkout alone, read live each
-time `--write` generates the page. `--check` verifies the page's structure and evidence references, not its counts:
-the definition region matches the script, the JSON holds exactly the script's rows with their thresholds and sources,
-the latest-run region renders from the JSON, and a row measured from one named file still finds that file. Other
-changes legitimately move these counts (a fixed divergence, a merged stage), so a count that differs from the head is
-refreshed by the next `--write`, never a `--check` failure. `--selftest` proves both halves: a count change alone
-passes `--check`, and a dropped row, a changed source, a hand-edited definition or a vanished evidence file fails it.
+time `--write` generates the page. `--check` verifies the page's structure, evidence references and age, not its
+counts: the definition region matches the script, the JSON holds exactly the script's rows with their thresholds and
+sources, each stored status agrees with its stored value, each state is one of ok, stale, missing or unset, the
+latest-run region renders from the JSON, a row measured from one named file still finds that file, and the page was
+generated no more than 14 days ago (`COMMITTED_MAX_AGE`, the same STALE rule the rows use). Other changes
+legitimately move these counts (a fixed divergence, a merged stage), so a count that differs from the head is not a
+`--check` failure. What triggers `--write` is the age gate: once the page is more than 14 days old `--check` fails
+until `--write` regenerates it from the head, so the live counts it shows are never older than that. `--selftest`
+proves each part: a count change alone and a 13-day-old page pass `--check`, and a dropped row, a changed source, a
+hand-edited definition, a vanished evidence file or a 15-day-old page fail it.
 
 ## Reading a row
 
