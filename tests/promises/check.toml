@@ -424,7 +424,7 @@ stdout_has = ["\"code\": \"WJ0211\"", "is changed and also returned", "let mut n
 [[case]]
 name = "check accepts a result computed from a changed number (WJ0211)"
 polarity = "positive"
-files = { "m.wj" = "fn next(n: int) -> int {\n    n += 1\n    n * 2\n}\n\nfn main() {\n    let mut a = 1\n    println(\"${next(a)}\")\n    println(\"${a}\")\n}\n" }
+files = { "m.wj" = "fn next(edit n: int) -> int {\n    n += 1\n    n * 2\n}\n\nfn main() {\n    let mut a = 1\n    println(\"${next(edit a)}\")\n    println(\"${a}\")\n}\n" }
 args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
@@ -454,7 +454,7 @@ stdout_has = ["\"code\": \"WJ0212\"", "the closure changes its parameter `x`", "
 [[case]]
 name = "check accepts a function that changes nothing of its caller's as a value (WJ0212)"
 polarity = "positive"
-files = { "m.wj" = "struct P { n: int }\n\nfn add(n: int) -> int {\n    n + 1\n}\n\nfn copy(mut n: int) -> int {\n    n += 1\n    n\n}\n\nfn main() {\n    let f = add\n    let g = copy\n    println(\"${f(1)} ${g(1)}\")\n}\n" }
+files = { "m.wj" = "struct P { n: int }\n\nfn add(n: int) -> int {\n    n + 1\n}\n\nfn copy(n: int) -> int {\n    let mut n = n\n    n += 1\n    n\n}\n\nfn main() {\n    let f = add\n    let g = copy\n    println(\"${f(1)} ${g(1)}\")\n}\n" }
 args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
