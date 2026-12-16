@@ -132,8 +132,9 @@ impl Walker<'_> {
             return;
         }
         let mut known = self.facts.marks_by_name(has_self, callee).to_vec();
-        if !has_self && known.is_empty() && !self.facts.declares_name(callee) && type_name_leaf(callee).starts_with(|c: char| c.is_lowercase()) {
-            // a function no file of the program declares (another crate's, a std function such as `Rc::make_mut`):
+        if known.is_empty() && !self.facts.declares_name(callee) && type_name_leaf(callee).starts_with(|c: char| c.is_lowercase()) {
+            // a function or method no file of the program declares (another crate's, a std function such as
+            // `Rc::make_mut`, a method of a std value of unknown type such as `io::stdin().read_line(edit line)`):
             // its declaration is outside what this check reads, and the build checks the call against it
             return;
         }
