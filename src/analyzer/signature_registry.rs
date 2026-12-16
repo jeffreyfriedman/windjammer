@@ -156,6 +156,9 @@ pub struct SignatureRegistry {
     impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
     /// Types declared by dependencies, with whether their crate derives `Serialize` for them.
     dependency_type_serde: std::collections::BTreeMap<String, bool>,
+    /// `dep_crate::module::Trait` of every extension trait a dependency declares (an inherent impl on a type of a
+    /// further package lowers to one): a file imports each `as _` so the methods resolve.
+    dependency_extension_traits: std::collections::BTreeSet<String>,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
     pub(super) inherent_method_keys: HashSet<String>,
     /// WJ `std::module` names populated by the runtime scanner (`http`, `csv` from
@@ -241,6 +244,7 @@ impl SignatureRegistry {
             impl_method_traits: BTreeMap::new(),
             overloads: Default::default(),
             dependency_type_serde: std::collections::BTreeMap::new(),
+            dependency_extension_traits: std::collections::BTreeSet::new(),
             inherent_method_keys: HashSet::new(),
             runtime_std_modules: HashSet::new(),
             runtime_std_rust_stems: HashMap::new(),
@@ -1860,6 +1864,7 @@ impl SignatureRegistry {
         self.overloads.extend_from(&other.overloads);
         self.dependency_type_serde
             .extend(other.dependency_type_serde.iter().map(|(k, v)| (k.clone(), *v)));
+        self.dependency_extension_traits.extend(other.dependency_extension_traits.iter().cloned());
         self.inherent_method_keys.extend(other.inherent_method_keys.iter().cloned());
         self.runtime_std_modules
             .extend(other.runtime_std_modules.iter().cloned());

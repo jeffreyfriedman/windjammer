@@ -43,6 +43,12 @@ pub(crate) struct IdiomScratch {
     /// Crates the project's `wj.toml` declares as dependencies: `use dep::m::T` names that crate, never a module
     /// of this one, whatever directories sit next to the build output.
     pub(crate) dependency_crates: HashSet<String>,
+    /// Type names this file imports from a declared dependency crate (`use dep::m::T`) and does not declare itself:
+    /// an inherent `impl T` here is rejected by Rust (E0116), so it lowers to an extension trait.
+    pub(crate) dependency_imported_types: HashSet<String>,
+    /// Inherent impl blocks per dependency type in this file, and how many were emitted so far (trait names).
+    pub(crate) extension_impl_counts: std::collections::HashMap<String, usize>,
+    pub(crate) extension_impl_emitted: std::collections::HashMap<String, usize>,
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
@@ -84,6 +90,9 @@ impl<'ast> CodeGenerator<'ast> {
         let idiom = &mut self.idiom;
         idiom.file_scope_type_names.clear();
         idiom.foreign_imported_types.clear();
+        idiom.dependency_imported_types.clear();
+        idiom.extension_impl_counts.clear();
+        idiom.extension_impl_emitted.clear();
         idiom.same_crate_use_paths.clear();
         idiom.dependency_crates = if self.current_wj_file.as_os_str().is_empty() {
             HashSet::new()
@@ -128,6 +137,9 @@ impl<'ast> CodeGenerator<'ast> {
                             && n.chars().next().is_some_and(char::is_uppercase);
                         if foreign {
                             idiom.foreign_imported_types.insert(n.clone());
+                            if idiom.dependency_crates.contains(path[0].as_str()) {
+                                idiom.dependency_imported_types.insert(n.clone());
+                            }
                         }
                     }
                 }
@@ -136,6 +148,28 @@ impl<'ast> CodeGenerator<'ast> {
                     idiom.file_scope_fn_names.insert(decl.name.clone());
                 }
                 _ => {}
+            }
+        }
+        // A type this file declares is its own, whatever it imports under the same name.
+        for item in &program.items {
+            let declared = match item {
+                Item::Struct { decl, .. } => Some(&decl.name),
+                Item::Enum { decl, .. } => Some(&decl.name),
+                Item::Trait { decl, .. } => Some(&decl.name),
+                Item::TypeAlias { name, .. } | Item::BoundAlias { name, .. } => Some(name),
+                _ => None,
+            };
+            if let Some(n) = declared {
+                idiom.dependency_imported_types.remove(n);
+            }
+        }
+        for item in &program.items {
+            if let Item::Impl { block, .. } = item {
+                if block.trait_name.is_none() {
+                    if let Some(base) = super::extension_trait_lowering::dependency_impl_base(&idiom.dependency_imported_types, &idiom.dependency_crates, &block.type_name) {
+                        *idiom.extension_impl_counts.entry(base).or_insert(0) += 1;
+                    }
+                }
             }
         }
     }

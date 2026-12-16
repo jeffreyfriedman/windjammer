@@ -1156,6 +1156,17 @@ impl<'ast> CodeGenerator<'ast> {
             implicit_imports.push_str("#[allow(unused_imports)]\nuse super::*;\n");
         }
 
+        // Methods a dependency adds to a type of a further package are trait methods: import each trait.
+        let mut extension_traits = self.signature_registry.dependency_extension_traits();
+        if let Some(global) = &self.global_signature_registry {
+            extension_traits.extend(global.dependency_extension_traits());
+        }
+        extension_traits.sort();
+        extension_traits.dedup();
+        for path in extension_traits {
+            implicit_imports.push_str(&format!("#[allow(unused_imports)]\nuse {path} as _;\n"));
+        }
+
         // TDD FIX: Auto-import test runtime for files with test functions
         // THE WINDJAMMER WAY: Files with @test decorators should auto-import test utilities
         // Bug: Test functions can't find assert_eq, assert_gt, etc.
