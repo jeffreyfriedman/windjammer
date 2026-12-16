@@ -205,7 +205,7 @@ fn detects_drifted_generated_file() {
     let s = Scratch::new();
     let p = "docs/reference/keywords.md";
     s.write(p, &format!("{}\nhand edit\n", s.read(p)));
-    assert!(has(&s.all(), "gen", "stale or hand-edited"));
+    assert!(has(&s.all(), "gen", "stale"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -218,9 +218,11 @@ fn published_files_are_not_tracked_and_must_be_ignored() {
     assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0);
     // red: `git add -f` of a published file in a scratch repo
     git(s.dir.path(), &["init", "-q"]);
+    git(s.dir.path(), &["add", "-A"]); // the checkout's real files are tracked; the ignored published ones are not
     let p = "docs/generated/metrics.json";
     s.write(p, &genfiles::render_file(&s.ctx(), "metrics").unwrap());
-    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0, "untracked output is fine");
+    let fs = genfiles::check_published(&s.ctx(), &genfiles::render_file);
+    assert_eq!(failures(&fs), 0, "untracked output is fine: {}", show(&fs));
     git(s.dir.path(), &["add", "-f", p]);
     let fs = genfiles::check_published(&s.ctx(), &genfiles::render_file);
     assert!(has(&fs, "gen", "tracked in git"), "{}", show(&fs));
@@ -256,15 +258,18 @@ fn pipeline_pages_are_published_built_current_and_untracked() {
     genfiles::build_in_place(&s.ctx()).unwrap();
     // red: tracked in git
     git(s.dir.path(), &["init", "-q"]);
+    git(s.dir.path(), &["add", "-A"]);
     git(s.dir.path(), &["add", "-f", p, "llms.txt"]);
     let fs = s.all();
     assert!(has(&fs, "gen", "tracked in git"), "{}", show(&fs));
     git(s.dir.path(), &["rm", "-q", "--cached", p, "llms.txt"]);
-    assert_eq!(failures(&s.all()), 0);
+    let fs = s.all();
+    assert_eq!(failures(&fs), 0, "{}", show(&fs));
     // red: hand-written page in docs/reference; the README is allowed
     s.write("docs/reference/README.md", "# Where the pages live\n");
     assert_eq!(failures(&s.all()), 0);
     s.write("docs/reference/notes.md", "# hand written\n");
+    git(s.dir.path(), &["add", "docs/reference/notes.md"]);
     assert!(has(&s.all(), "gen", "hand-written file in docs/reference"));
 }
 

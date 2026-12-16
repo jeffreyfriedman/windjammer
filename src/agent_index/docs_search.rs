@@ -26,8 +26,7 @@ pub struct DocEntry {
 const EMBEDDED: &str = include_str!(concat!(env!("OUT_DIR"), "/docs_index.json"));
 
 pub fn embedded_index() -> Vec<DocEntry> {
-    static INDEX: std::sync::OnceLock<Vec<DocEntry>> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| index_from(EMBEDDED, Path::new(env!("CARGO_MANIFEST_DIR")))).clone()
+    index_from(EMBEDDED, Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
 /// The embedded index when the build had one; otherwise, when `root` is the source tree, an index built from it now.
