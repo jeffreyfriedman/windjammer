@@ -520,11 +520,11 @@
   },
   "WJ0211": {
     "causes": [
-      "`s.push_str(\"!\")` and then `s` as the result, where `s` is a parameter"
+      "`s.push_str(\"!\")` and then `s` as the result, where `s` is an `edit` parameter"
     ],
     "code": "WJ0211",
     "example": null,
-    "explanation": "A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it. Changing a parameter changes the caller's variable (SPEC-OWN-004), so its value cannot also be taken away. Passing it to a function that only reads or only changes it is allowed, and so is an expression computed from it (`n * 2`). `wj fix` adds `let mut s = s` as the first statement: the function then works on a local copy and the caller's variable stays as it was.",
+    "explanation": "An `edit` parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it. An `edit` parameter is the caller's variable (SPEC-OWN-004), so its value cannot also be taken away. Passing it to a function that only reads it, or on as `edit`, is allowed, and so is an expression computed from it (`n * 2`). `wj fix` adds `let mut s = s` as the first statement: the function then works on a local copy, the parameter needs no `edit`, and the caller's variable stays as it was.",
     "maturity": "HighConfidence",
     "rust_codes": [],
     "solutions": [
@@ -535,18 +535,19 @@
   },
   "WJ0212": {
     "causes": [
-      "`let f = add` where `fn add(p: P) { p.n += 1 }`: `f(a)` could not change `a`."
+      "`v.for_each(fill)` where `fn fill(edit w: Vec<int>)`: `for_each` hands `fill` copies, so no change would reach the list."
     ],
     "code": "WJ0212",
     "example": null,
-    "explanation": "A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it. Changing a parameter changes the caller's variable (SPEC-OWN-004), and a call through a value has no variable of the caller to change, so the change would be lost. Call the function directly with the caller's variable, or make it return the new value. A function that changes nothing of its caller's, or works on a copy (`let mut p = p`), is a value like any other, and the items of `iter_mut()` can be changed in a closure.",
+    "explanation": "An `edit` parameter is part of a function's type: `fn fill(edit v: Vec<int>)` has the type `fn(edit Vec<int>)`, and a closure that changes its parameter declares it `|edit v: Vec<int>|`. Such a function or closure is a value only where the type it is given says `edit` at that place (a parameter `f: fn(edit Vec<int>)`, a local holding it), and every call through the value says `edit` too (`f(edit a)`, WJ0218). Given anywhere else (a `fn(Vec<int>)` formal, a field, a list, a core method such as `map` or `for_each`), the call through the value would hand it a copy and the change would be lost; a method that changes its receiver is never such a value. Declare the formal `fn(edit T)`, call the function directly, or make it return the new value. To change each item of a list, loop over it with `for x in mut v`.",
     "maturity": "HighConfidence",
     "rust_codes": [],
     "solutions": [
-      "Call the function directly with the caller's variable",
-      "Make the function return the new value"
+      "Declare the formal that takes the function `fn(edit T)` and call it as `f(edit a)`",
+      "Call the function directly with the caller's variable, or make it return the new value",
+      "Change each item of a list with `for x in mut v`"
     ],
-    "title": "Function that changes its parameter used as a value"
+    "title": "Function that changes its caller's variable used where the change would be lost"
   },
   "WJ0218": {
     "causes": [
@@ -569,7 +570,7 @@
     ],
     "code": "WJ0219",
     "example": null,
-    "explanation": "Inside a call, each `edit` parameter is the only name for its place, so two `edit` arguments of one call may not overlap: `f(edit a, edit a)`, `f(edit p, edit p.x)` and `f(edit v[i], edit v[j])` are refused. Two literal indices of one list (`edit v[0], edit v[1]`) are distinct places and are allowed.",
+    "explanation": "Inside a call, each `edit` parameter is the only name for its place, so two `edit` arguments of one call may not overlap: `f(edit a, edit a)`, `f(edit p, edit p.x)` and `f(edit v[i], edit v[j])` are refused. The receiver of a method is a place too, so it may not overlap an `edit` argument either: `b.take_from(edit b)` and `self.grow(edit self.n)` are refused. Two literal indices of one list (`edit v[0], edit v[1]`) are distinct places and are allowed.",
     "maturity": "HighConfidence",
     "rust_codes": [],
     "solutions": [

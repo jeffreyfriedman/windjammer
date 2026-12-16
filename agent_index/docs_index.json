@@ -3034,16 +3034,16 @@
     "name": "WJ0211",
     "signature": "Parameter changed and also moved out",
     "source": "",
-    "summary": "A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given",
+    "summary": "An `edit` parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure ",
     "tags": []
   },
   {
     "kind": "error",
     "module": "",
     "name": "WJ0212",
-    "signature": "Function that changes its parameter used as a value",
+    "signature": "Function that changes its caller's variable used where the change would be lost",
     "source": "",
-    "summary": "A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option`",
+    "summary": "An `edit` parameter is part of a function's type: `fn fill(edit v: Vec<int>)` has the type `fn(edit Vec<int>)`, and a closure that changes its parameter declare",
     "tags": []
   },
   {

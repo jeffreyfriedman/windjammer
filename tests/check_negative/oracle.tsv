@@ -135,7 +135,7 @@ tests/diagnostics/cases/arity_too_few.wj	5aaaa427e3538cc9	ok	fail
 tests/diagnostics/cases/arity_too_many.wj	172f17e047e8a6dc	ok	fail
 tests/diagnostics/cases/bad_import.wj	7088ca50724bf042	ok	fail
 tests/diagnostics/cases/bad_operand.wj	88d86f2105473804	ok	fail
-tests/diagnostics/cases/borrow_conflict.wj	a345bb8c2b0e0053	fail	skip
+tests/diagnostics/cases/borrow_conflict.wj	9a8eab3c2030e673	fail	skip
 tests/diagnostics/cases/char_eq_string_literal.wj	c6c3ce2a81f48fbc	ok	fail
 tests/diagnostics/cases/char_eq_string_ok.wj	ece29b2b6b5729fb	ok	ok
 tests/diagnostics/cases/char_ne_string_method.wj	c58b2b5d3ea71e8f	ok	fail
