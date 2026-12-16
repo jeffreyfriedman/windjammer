@@ -150,6 +150,43 @@ fn concurrent_open(n: usize, open: fn() -> Option<Device>) {
     assert!(opened.iter().all(|o| *o == opened[0]), "devices opened on some threads only: {:?}", opened);
 }
 
+/// `n` threads open and use a device, wait for each other, then drop their devices at the same instant. A hang
+/// (a deadlock in concurrent device destruction, Colab job 43) fails after 120 s instead of stalling the suite.
+fn concurrent_drop(n: usize, open: fn() -> Option<Device>) {
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(n));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for i in 0..n {
+        let (barrier, tx) = (barrier.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let d = open().map(|mut d| {
+                let b = d.create_buffer("storage", 16).unwrap();
+                d.write_buffer(b, 0, &[i as u8; 16]).unwrap();
+                d
+            });
+            let had = d.is_some();
+            barrier.wait();
+            drop(d);
+            let _ = tx.send(had);
+        });
+    }
+    drop(tx);
+    let mut done = Vec::new();
+    for _ in 0..n {
+        done.push(rx.recv_timeout(std::time::Duration::from_secs(120)).expect("concurrent drops did not finish within 120 s: deadlock"));
+    }
+    assert!(done.iter().all(|o| *o == done[0]), "devices opened on some threads only: {:?}", done);
+}
+
+#[test]
+fn eight_threads_drop_fake_devices_at_once() {
+    concurrent_drop(8, || Some(device()));
+}
+
+#[test]
+fn eight_threads_drop_real_devices_at_once() {
+    concurrent_drop(8, real_device);
+}
+
 #[test]
 fn eight_threads_open_fake_devices_at_once() {
     concurrent_open(8, || Some(device()));
