@@ -46,7 +46,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     // a call through a function value matches the value's type, as a direct call matches the declaration
     ("closure_value_unmarked", "", "let g = |edit w: Vec<int>| w.push(9)\n    g(v)", "`g` changes `v`, so the call says `edit`"),
     ("closure_value_unexpected", "", "let g = |w: Vec<int>| println(\"${w.len()}\")\n    g(edit v)", "`g` does not change this argument"),
-    ("fn_value_local_unmarked", "", "let f = put\n    f(v)", "`f` changes `v`, so the call says `edit`"),
     ("fn_type_param_unmarked", "fn apply(f: fn(edit Vec<int>), edit w: Vec<int>) { f(w) }", "apply(put, edit v)", "`f` changes `w`, so the call says `edit`"),
     // a std or undeclared callee takes no `edit`: only a declaration that says `edit` does
     ("std_method_edit", "", "v.push(edit a)", "`push` does not change this argument: drop `edit`"),
@@ -71,7 +70,6 @@ const ACCEPTED: &[(&str, &str, &str)] = &[
     ("for_mut_loop", "", "for x in mut v {\n        x += 1\n    }"),
     ("impl_follows_trait_edit", "trait Op { fn go(self, edit p: P) }\nstruct O {}\nimpl Op for O { fn go(self, edit p: P) { p.n += 1 } }", "O {}.go(edit p)"),
     ("closure_value_marked", "", "let g = |edit w: Vec<int>| w.push(9)\n    g(edit v)"),
-    ("fn_value_local_marked", "", "let f = put\n    f(edit v)"),
     ("fn_type_param_marked", "fn apply(f: fn(edit Vec<int>), edit w: Vec<int>) { f(edit w) }", "apply(put, edit v)"),
     ("std_method_plain", "", "v.push(a)"),
     ("a_parameter_named_edit", "fn twice(edit: int) -> int { edit * 2 }", "println(\"${twice(a)}\")"),
@@ -111,6 +109,9 @@ fn marked_immutable_local_is_wj0051() {
 /// `(name, items, body, code, message)`: the neighbors of WJ0218. WJ0219: two `edit` arguments of one call reach the
 /// same place. WJ0220: `&mut` written outside an argument.
 const REFUSED_OTHER: &[(&str, &str, &str, &str, &str)] = &[
+    // a function named as a value of no declared type is WJ0212 once, whichever way the call through it is written
+    ("fn_value_local_marked", "", "let f = put\n    f(edit v)", "WJ0212", "`put` changes its parameter `v`, so it cannot be used as a value"),
+    ("fn_value_local_unmarked", "", "let f = put\n    f(v)", "WJ0212", "`put` changes its parameter `v`, so it cannot be used as a value"),
     ("same_place_twice", "", "two(edit p, edit p)", "WJ0219", "two `edit` arguments reach the same place"),
     ("field_of_a_marked_place", "fn both(edit p: P, edit n: int) { p.n += n\n    n += 1 }", "both(edit p, edit p.n)", "WJ0219", "reach the same place"),
     ("two_dynamic_elements", "fn pair(edit a: int, edit b: int) { a += b\n    b += 1 }", "v.push(1)\n    v.push(2)\n    let i = 0\n    let j = 1\n    pair(edit v[i], edit v[j])", "WJ0219", "reach the same place"),

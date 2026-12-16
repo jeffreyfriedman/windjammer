@@ -489,10 +489,19 @@ fn file_tokens(text: &str) -> Option<Vec<Tok>> {
 
 /// Whether the name at `k` is (part of) a pattern that binds it anew: between `let` / `for` / `if let` / `while let`
 /// and its `=` / `in` on the same line, before a match arm's `=>`, or a closure's parameter.
-fn binds_again(toks: &[Tok], k: usize) -> bool {
+fn binds_again(text: &str, toks: &[Tok], k: usize) -> bool {
     use crate::lexer::Token;
-    let line_start = toks[..k].iter().rposition(|t| t.token == Token::Newline).map_or(0, |i| i + 1);
-    let line_end = toks[k..].iter().position(|t| matches!(t.token, Token::Newline | Token::Eof)).map_or(toks.len(), |i| k + i);
+    // the lexer drops newlines: the line of token `k` is read from the text between tokens
+    let broken = |a: usize, b: usize| text.get(toks[a].end..toks[b].start).is_some_and(|gap| gap.contains('\n'));
+    let mut line_start = k;
+    while line_start > 0 && !broken(line_start - 1, line_start) {
+        line_start -= 1;
+    }
+    let mut line_end = k;
+    while line_end + 1 < toks.len() && !broken(line_end, line_end + 1) && toks[line_end + 1].token != Token::Eof {
+        line_end += 1;
+    }
+    let line_end = line_end + 1;
     let before = &toks[line_start..k];
     if let Some(kw) = before.iter().rposition(|t| matches!(t.token, Token::Let | Token::For)) {
         if !before[kw..].iter().any(|t| matches!(t.token, Token::Assign | Token::In)) {
@@ -568,20 +577,33 @@ fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option
         if !matches!(&toks[k].token, Token::Ident(w) if *w == name) {
             continue;
         }
-        let prev = k.checked_sub(1).map(|i| &toks[i].token);
-        let next = toks.get(k + 1).map(|t| &t.token);
+        // the lexer drops newlines: a line break between two tokens is read from the text
+        let broken = |a: usize, b: usize| text.get(toks[a].end..toks[b].start).is_some_and(|gap| gap.contains('\n'));
+        let newline = Token::Newline;
+        let prev = match k.checked_sub(1) {
+            Some(i) if broken(i, k) => Some(&newline),
+            Some(i) => Some(&toks[i].token),
+            None => None,
+        };
+        let next = match toks.get(k + 1) {
+            Some(_) if broken(k, k + 1) => Some(&newline),
+            Some(t) => Some(&t.token),
+            None => None,
+        };
         if prev == Some(&Token::Dot) {
             continue; // `x.r`: a field of another value
         }
-        if next == Some(&Token::Colon) && !binds_again(&toks, k) && matches!(prev, Some(Token::LBrace | Token::Comma | Token::LParen | Token::Newline)) {
+        if next == Some(&Token::Colon) && !binds_again(text, &toks, k) && matches!(prev, Some(Token::LBrace | Token::Comma | Token::LParen | Token::Newline)) {
             continue; // `Q { r: 5 }`, `f(r: 5)`: a field's or a parameter's label, not the reference
         }
+        // `*r` is a dereference when it starts a statement, and a product when a value ends the line before it
         let starred = prev == Some(&Token::Star)
             && !k.checked_sub(2).is_some_and(|i| {
-                matches!(
-                    toks[i].token,
-                    Token::Ident(_) | Token::RParen | Token::RBracket | Token::IntLiteral(_) | Token::FloatLiteral(_) | Token::StringLiteral(_)
-                )
+                !broken(i, k - 1)
+                    && matches!(
+                        toks[i].token,
+                        Token::Ident(_) | Token::RParen | Token::RBracket | Token::IntLiteral(_) | Token::FloatLiteral(_) | Token::StringLiteral(_)
+                    )
             });
         // `Q { r }`, `Q {\n r,\n}` (or a block's last line `r`): a field named by shorthand is left to a person
         let shorthand = matches!(prev, Some(Token::LBrace | Token::Comma | Token::Newline))
@@ -591,7 +613,7 @@ fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option
             || matches!(next, Some(Token::Colon | Token::ColonColon | Token::FatArrow))
             || (!starred && next == Some(&Token::Assign))
             || shorthand
-            || binds_again(&toks, k);
+            || binds_again(text, &toks, k);
         if refused {
             return None; // declared again, pointed at another place, a label or a pattern: a person decides
         }

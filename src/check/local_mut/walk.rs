@@ -98,7 +98,7 @@ pub struct Walker<'f> {
     /// WJ0218 findings at calls and `&mut` expressions.
     pub edits: Vec<super::edit_marker::EditFinding>,
     /// The `edit` positions of a function value held in a local of no declared function type (binding id ->
-    /// markers): `let g = |edit w: Vec<int>| ..`, `let g = fill`. A call through the local matches them.
+    /// markers): `let g = |edit w: Vec<int>| ..`. A call through the local matches them.
     fn_marks: std::collections::HashMap<usize, Vec<bool>>,
 }
 
@@ -577,8 +577,8 @@ impl<'f> Walker<'f> {
         }
     }
 
-    /// The `edit` positions of a function value: a closure literal (`|edit w: Vec<int>| ..`), a function named as a
-    /// value (`fill`), or a local that holds one. `None` when no declaration decides them.
+    /// The `edit` positions of a function value: a closure literal (`|edit w: Vec<int>| ..`) or a local that holds
+    /// one. `None` when no declaration decides them.
     fn value_marks(&self, value: &Expression<'_>) -> Option<Vec<bool>> {
         match value {
             Expression::Closure { parameters, .. } => {
@@ -587,13 +587,9 @@ impl<'f> Walker<'f> {
             }
             Expression::Identifier { name, .. } => match self.lookup(name) {
                 Some(id) => self.fn_marks.get(&id).cloned().or_else(|| self.bindings[id].ty.as_ref().and_then(fn_type_marks)),
-                None => {
-                    let (owner, f) = types::path_call(self.facts, name);
-                    match owner {
-                        Some(o) => self.facts.method(o, f).filter(|c| !c.has_self).map(|c| c.marked.clone()),
-                        None => self.facts.function(name).map(|c| c.marked.clone()),
-                    }
-                }
+                // a function named as a value is WJ0212's (`fn_value.rs`): its `edit` parameter travels only where a declared
+                // function type says so, and a local of no declared type is refused there, once
+                None => None,
             },
             other => types::type_of(self.facts, self, other).as_ref().and_then(fn_type_marks),
         }
