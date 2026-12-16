@@ -55,10 +55,6 @@ fn method_call_generic(
     arguments: &'static [(Option<String>, E)],
     loc: Option<&'static Location>,
 ) -> Option<X> {
-    // a call two traits in scope both answer is refused (E0034) by the walker alone
-    if !cx.it.ambiguous_calls.is_empty() && cx.it.ambiguous_calls.contains_key(&(whole as *const _ as usize)) {
-        return None;
-    }
     // `x.parse::<T>()` parser quirk, legacy `Type.f()` / `module.f()` spellings, `&mut` arguments
     if method.is_empty() || arguments.iter().any(|(_, a)| matches!(a, Expression::Unary { op: UnaryOp::MutRef, .. })) {
         return None;

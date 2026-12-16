@@ -173,14 +173,6 @@ impl Interpreter {
         let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
         let module_ids = self.module_ids(&resolved.collected);
-        // E0034: the calls the resolver found two traits in scope answering (`wj check` reports the same as WJ0214)
-        for a in &resolved.ambiguous_methods {
-            let names: Vec<String> = a.traits.iter().map(|t| format!("`{t}`")).collect();
-            self.ambiguous_calls.insert(
-                a.key.0,
-                format!("WJ0214 (E0034): multiple applicable items in scope: `{}::{}` is provided by the traits {}; call the trait you mean, `Trait::{}(x)`", a.ty, a.method, names.join(" and "), a.method),
-            );
-        }
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
         if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
             return Err(semantic_at(format!("{} (E0603)", bad.message(&resolved)), bad.location.as_ref()));
