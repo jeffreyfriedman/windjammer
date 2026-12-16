@@ -234,7 +234,7 @@ digraph deps {
   "cli_project_build" -> "parser_impl" [label="1"];
   "cli_project_build" -> "project_paths" [label="1"];
   "cli_project_build" -> "type_classification" [label="1"];
-  "codegen" -> "analyzer" [label="667"];
+  "codegen" -> "analyzer" [label="669"];
   "codegen" -> "auto_clone" [label="6"];
   "codegen" -> "compiler" [label="6",color=red,fontcolor=red];
   "codegen" -> "compiler_config" [label="5"];
@@ -248,7 +248,7 @@ digraph deps {
   "codegen" -> "lexer" [label="26"];
   "codegen" -> "linter" [label="2",color=red,fontcolor=red];
   "codegen" -> "module_system" [label="2"];
-  "codegen" -> "parser" [label="755"];
+  "codegen" -> "parser" [label="756"];
   "codegen" -> "parser_impl" [label="4"];
   "codegen" -> "resolve" [label="4"];
   "codegen" -> "source_map" [label="9"];
@@ -276,7 +276,7 @@ digraph deps {
   "compiler" -> "lexer" [label="4"];
   "compiler" -> "linter" [label="3"];
   "compiler" -> "mem_report" [label="10"];
-  "compiler" -> "metadata" [label="54"];
+  "compiler" -> "metadata" [label="55"];
   "compiler" -> "module_system" [label="11"];
   "compiler" -> "optimizer" [label="1"];
   "compiler" -> "package" [label="2"];
@@ -400,7 +400,7 @@ digraph deps {
   "linter" -> "source_map" [label="5"];
   "linter" -> "type_classification" [label="1"];
   "metadata" -> "analyzer" [label="38"];
-  "metadata" -> "codegen" [label="5"];
+  "metadata" -> "codegen" [label="6"];
   "metadata" -> "compiler" [label="5",color=red,fontcolor=red];
   "metadata" -> "debug_env" [label="1"];
   "metadata" -> "parser" [label="34"];

@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 
 use crate::codegen::rust::generator::CodeGenerator;
+use crate::analyzer::AnalyzedFunction;
 use crate::parser::ImplBlock;
 
 /// The doc line above every generated extension trait: `metadata.json` lists the traits found by it.
@@ -187,6 +188,68 @@ pub(crate) fn lower_inherent_impl(
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// `use dep::module::Trait as _;` for each extension trait a dependency declares, so the methods it adds to a
+    /// type of a further package resolve in this file.
+    pub(super) fn dependency_extension_trait_imports(&self) -> String {
+        let mut paths = self.signature_registry.dependency_extension_traits();
+        if let Some(global) = &self.global_signature_registry {
+            paths.extend(global.dependency_extension_traits());
+        }
+        paths.sort();
+        paths.dedup();
+        paths.iter().map(|path| format!("#[allow(unused_imports)]\nuse {path} as _;\n")).collect()
+    }
+
+    /// Emit every method of `impl_block` (callee first) into `output`; returns each method's text.
+    pub(super) fn emit_impl_methods(
+        &mut self,
+        impl_block: &ImplBlock<'ast>,
+        analyzed: &[AnalyzedFunction<'ast>],
+        output: &mut String,
+    ) -> Vec<String> {
+        let mut texts = Vec::new();
+        for idx in Self::impl_functions_callee_first_order(&impl_block.functions) {
+            let func = &impl_block.functions[idx];
+            if let Some(analyzed_func) =
+                analyzed.iter().find(|af| Self::analyzed_matches_impl_ast(af, func, &impl_block.trait_name))
+            {
+                let text = self.generate_function(analyzed_func);
+                output.push_str(&text);
+                output.push('\n');
+                texts.push(text);
+            }
+        }
+        texts
+    }
+
+    /// E0116: an inherent impl on a dependency's type becomes an extension trait. Rewrites the generated
+    /// `output[header_start..]` in place; a local type's impl is left as it is.
+    pub(super) fn lower_dependency_impl(
+        &mut self,
+        impl_block: &ImplBlock<'ast>,
+        output: &mut String,
+        header_start: usize,
+        where_text: &str,
+        method_texts: &[String],
+    ) {
+        let Some(base) = self.dependency_impl_target(impl_block) else { return };
+        let header_end = output[header_start..].find(" {\n").map_or(output.len(), |i| header_start + i);
+        let target = Self::rust_impl_target_name(&impl_block.type_name);
+        let public = method_texts.iter().any(|m| m.contains("pub fn ") || m.contains("pub async fn "));
+        let name = self.extension_trait_name(&base);
+        if let Some(lowered) = lower_inherent_impl(
+            &name,
+            &output[header_start..header_end],
+            &format!("{target}{where_text}"),
+            &target,
+            method_texts,
+            public,
+        ) {
+            output.truncate(header_start);
+            output.push_str(&lowered);
+        }
+    }
+
     /// The dependency type an inherent impl block extends, or `None` when the block is a local type's own impl.
     pub(super) fn dependency_impl_target(&self, block: &ImplBlock<'ast>) -> Option<String> {
         if block.trait_name.is_some() || block.is_extern {
@@ -197,14 +260,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Name of the generated trait: `<Type>Ext_<module path>`, numbered from the second block for the same type.
     pub(super) fn extension_trait_name(&mut self, base: &str) -> String {
-        let module = self
-            .library_source_root
-            .as_ref()
-            .and_then(|root| crate::analyzer::type_collector::wj_file_to_module_path(root, &self.current_wj_file))
-            .filter(|m| !m.is_empty())
-            .map(|m| m.join("_"))
-            .or_else(|| self.current_wj_file.file_stem().and_then(|s| s.to_str()).map(str::to_string))
-            .unwrap_or_default();
+        let module = self.current_caller_module_path().unwrap_or_default().replace("::", "_");
         let mut name = format!("{base}Ext_{module}");
         let total = self.idiom.extension_impl_counts.get(base).copied().unwrap_or(1);
         let seen = self.idiom.extension_impl_emitted.entry(base.to_string()).or_insert(0);

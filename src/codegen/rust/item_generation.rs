@@ -32,7 +32,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// `name` + `parent_type` + `impl_trait` can still bind the wrong analysis when trait
     /// metadata is missing cross-file; parameter names + arity are stable identifiers for the
     /// syntactic method being codegen'd.
-    fn analyzed_matches_impl_ast(
+    pub(super) fn analyzed_matches_impl_ast(
         af: &AnalyzedFunction<'ast>,
         func: &FunctionDecl<'ast>,
         impl_trait: &Option<String>,
@@ -457,7 +457,7 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `impl Trait for int` names a Windjammer primitive alias; Rust needs the concrete type.
-    fn rust_impl_target_name(type_name: &str) -> String {
+    pub(super) fn rust_impl_target_name(type_name: &str) -> String {
         match type_name {
             "int" => "i64",
             "uint" => "u64",
@@ -1213,20 +1213,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let emit_order = Self::impl_functions_callee_first_order(&impl_block.functions);
-        let mut method_texts: Vec<String> = Vec::new();
-        for idx in emit_order {
-            let func = &impl_block.functions[idx];
-            if let Some(analyzed_func) = analyzed
-                .iter()
-                .find(|af| Self::analyzed_matches_impl_ast(af, func, &impl_block.trait_name))
-            {
-                let text = self.generate_function(analyzed_func);
-                output.push_str(&text);
-                output.push('\n');
-                method_texts.push(text);
-            }
-        }
+        let method_texts = self.emit_impl_methods(impl_block, analyzed, &mut output);
 
         self.current_impl_instance_methods.clear();
         self.current_impl_consuming_self_methods.clear();
@@ -1238,24 +1225,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.indent_level -= 1;
         output.push('}');
         self.add_clone_bound_for_self_clones(&mut output, impl_block, header_start);
-        if let Some(base) = self.dependency_impl_target(impl_block) {
-            // E0116: an inherent impl on a dependency's type becomes an extension trait.
-            let header_end = output[header_start..].find(" {\n").map_or(output.len(), |i| header_start + i);
-            let target = Self::rust_impl_target_name(&impl_block.type_name);
-            let public = method_texts.iter().any(|m| m.contains("pub fn ") || m.contains("pub async fn "));
-            let name = self.extension_trait_name(&base);
-            if let Some(lowered) = super::extension_trait_lowering::lower_inherent_impl(
-                &name,
-                &output[header_start..header_end],
-                &format!("{target}{where_text}"),
-                &target,
-                &method_texts,
-                public,
-            ) {
-                output.truncate(header_start);
-                output.push_str(&lowered);
-            }
-        }
+        self.lower_dependency_impl(impl_block, &mut output, header_start, &where_text, &method_texts);
         output
     }
 
@@ -1276,7 +1246,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// Emit impl methods that are `self`-called from siblings before their callers so
     /// `refresh_method_registry_from_emitted_formals` converges (`apply_patch_put` → `&Value`
     /// before `put_value` body emits `apply_patch_put(key, &value)`).
-    fn impl_functions_callee_first_order(functions: &[FunctionDecl<'ast>]) -> Vec<usize> {
+    pub(super) fn impl_functions_callee_first_order(functions: &[FunctionDecl<'ast>]) -> Vec<usize> {
         use std::collections::{HashSet, VecDeque};
 
         let names: Vec<&str> = functions.iter().map(|f| f.name.as_str()).collect();
