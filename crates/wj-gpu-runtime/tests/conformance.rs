@@ -235,7 +235,32 @@ mod real_only {
         let info = d.adapter_info();
         eprintln!("adapter: {} / {} / {} / {} f16={} f64={}", info.name, info.backend, info.driver, info.kind.name(), d.supports_shader_f16(), d.supports_native_f64());
         assert!(!info.name.is_empty() && info.backend != "fake");
+        // With the test switch on a GPU-less lane the adapter is software; `open_refuses_what_only_the_test_switch_admits`
+        // holds the policy there.
+        #[cfg(not(feature = "software-adapter-for-tests"))]
         wj_gpu::check_adapter(&info).unwrap();
+    }
+
+    /// Gate G2 on a real driver stack. The test switch prefers hardware, so when it hands back a software adapter the
+    /// machine has none, and `Device::open` must then refuse by name what the switch admitted (the lavapipe lane).
+    /// When it hands back hardware, `Device::open` must open hardware too.
+    #[cfg(feature = "software-adapter-for-tests")]
+    #[test]
+    fn open_refuses_what_only_the_test_switch_admits() {
+        let Some(switched) = real_device() else { return };
+        let info = switched.adapter_info();
+        match wj_gpu::check_adapter(&info) {
+            Ok(()) => {
+                let d = Device::open().expect("the test switch found hardware, so Device::open must open it");
+                wj_gpu::check_adapter(&d.adapter_info()).expect("Device::open picked a software adapter");
+            }
+            Err(_) => {
+                let e = Device::open().err().unwrap_or_else(|| {
+                    panic!("Device::open admitted software adapter \"{}\": only the test switch may", info.name)
+                });
+                assert!(e.contains("refusing software adapter") && e.contains(&info.name), "refusal does not name {}: {}", info.name, e);
+            }
+        }
     }
 
     const DRAW_WGSL: &str = "struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
