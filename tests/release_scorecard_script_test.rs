@@ -13,6 +13,7 @@ mod scratch;
 use scratch::Scratch;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
+const WJ_DOCS: &str = env!("CARGO_BIN_EXE_wj-docs");
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,7 +32,7 @@ fn ecosystem() -> Option<PathBuf> {
     }
 }
 
-fn run(eco: &Path, flag: &str, scratch: Option<&Path>) -> (bool, String) {
+fn run(eco: &Path, flags: &[&str], scratch: Option<&Path>) -> (bool, String) {
     let out = Command::new(WJ)
         .args([
             "run",
@@ -41,11 +42,13 @@ fn run(eco: &Path, flag: &str, scratch: Option<&Path>) -> (bool, String) {
         ])
         .arg("scripts/wj/release_scorecard.wj")
         .arg("--")
-        .arg(flag)
+        .args(flags)
         .args(scratch.map(|d| vec!["--scratch".to_string(), d.display().to_string()]).unwrap_or_default())
         .env("WJ_ECOSYSTEM", eco)
         // the interpreter-beta tracker row runs the fixture tracker with this same binary
         .env("WJ_BIN", WJ)
+        // the book rows run `wj-docs gen --out` themselves
+        .env("WJ_DOCS", WJ_DOCS)
         .current_dir(root())
         .output()
         .unwrap();
@@ -61,7 +64,7 @@ fn run(eco: &Path, flag: &str, scratch: Option<&Path>) -> (bool, String) {
 fn every_criterion_turns_red_green_stale_and_missing() {
     let Some(eco) = ecosystem() else { return };
     let scratch = Scratch::new("scorecard-selftest");
-    let (ok, text) = run(&eco, "--selftest", Some(scratch.path()));
+    let (ok, text) = run(&eco, &["--selftest"], Some(scratch.path()));
     assert!(ok, "{text}");
     assert!(text.contains("0 failures"), "{text}");
 }
@@ -69,9 +72,25 @@ fn every_criterion_turns_red_green_stale_and_missing() {
 #[test]
 fn committed_page_and_json_match_the_definition() {
     let Some(eco) = ecosystem() else { return };
-    let (ok, text) = run(&eco, "--check", None);
+    let (ok, text) = run(&eco, &["--check"], None);
     assert!(
         ok,
         "regenerate with `wj run scripts/wj/release_scorecard.wj -- --write`:\n{text}"
     );
+}
+
+/// The book rows are measured on a clean checkout: the script generates its own metrics.json instead of reading a
+/// target/docs-gen that nothing in CI builds (a missing file showed both rows MISSING; a stale one showed old numbers).
+#[test]
+fn book_rows_are_measured_without_a_prebuilt_docs_gen() {
+    let Some(eco) = ecosystem() else { return };
+    // print mode: no flags
+    let (_, text) = run(&eco, &[], None);
+    for id in ["book_pages", "features_uncovered"] {
+        let line = text
+            .lines()
+            .find(|l| l.split('\t').nth(1) == Some(id))
+            .unwrap_or_else(|| panic!("no {id} row in:\n{text}"));
+        assert!(!line.starts_with("MISSING"), "{id} not measured: {line}\n{text}");
+    }
 }
