@@ -44,6 +44,8 @@ fn run(eco: &Path, flag: &str, scratch: Option<&Path>) -> (bool, String) {
         .arg(flag)
         .args(scratch.map(|d| vec!["--scratch".to_string(), d.display().to_string()]).unwrap_or_default())
         .env("WJ_ECOSYSTEM", eco)
+        // the interpreter-beta tracker row runs the fixture tracker with this same binary
+        .env("WJ_BIN", WJ)
         .current_dir(root())
         .output()
         .unwrap();
