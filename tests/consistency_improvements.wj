@@ -31,7 +31,7 @@ fn test_number_literals() -> i64 {
 // ============================================================================
 
 // These should work:
-use std::fs::File
+use std::fs::Metadata
 // use math::Vec2  // Would work if math module exists
 
 // These should fail with clear error:
