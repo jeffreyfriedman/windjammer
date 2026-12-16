@@ -131,6 +131,87 @@ fn passed_in(line: string) -> int {
     n
 }
 
+// N from cargo's "test result: FAILED. P passed; N failed; ..." line, else 0
+fn failed_in(line: string) -> int {
+    let mut n = 0
+    if strings.contains(line, "test result:") && strings.contains(line, " measured;") {
+        let words = strings.split_whitespace(line)
+        let mut i = 0
+        while i + 1 < words.len() {
+            if words[i + 1] == "failed;" {
+                n += words[i].parse::<int>().unwrap_or(0)
+            }
+            i += 1
+        }
+    }
+    n
+}
+
+// the names in libtest's closing `failures:` list (the block of indented names right after a `failures:` line; the
+// first `failures:` block, which is followed by a blank line and the `---- NAME stdout ----` replays, holds no list)
+fn failures_list(lines: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 0
+    while i < lines.len() {
+        if lines[i] == "failures:" {
+            let mut j = i + 1
+            while j < lines.len() && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
+                let nm = strings.trim(lines[j])
+                if !out.contains(nm) {
+                    out.push(nm)
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+// cargo's own numbers (the `test result:` summary lines and the `failures:` list) against the harness's per-test tally.
+// Any disagreement is a problem: the tally dropped or invented a test, so no count read from this shard can be trusted.
+fn count_problems(label: string, lines: Vec<string>, p: Parsed) -> Vec<string> {
+    let mut probs: Vec<string> = Vec::new()
+    let mut cargo_passed = 0
+    let mut cargo_failed = 0
+    for l in lines {
+        cargo_passed += passed_in(l)
+        cargo_failed += failed_in(l)
+    }
+    let listed = failures_list(lines)
+    if cargo_passed != p.ok.len() {
+        probs.push("COUNT MISMATCH " + label + ": cargo says " + cargo_passed.to_string() + " passed, the per-test tally has " + p.ok.len().to_string() + " ok")
+    }
+    if cargo_failed != p.failed.len() {
+        probs.push("COUNT MISMATCH " + label + ": cargo says " + cargo_failed.to_string() + " failed, the per-test tally has " + p.failed.len().to_string() + " FAILED")
+    }
+    if cargo_failed != listed.len() {
+        probs.push("COUNT MISMATCH " + label + ": cargo says " + cargo_failed.to_string() + " failed, its failures list names " + listed.len().to_string())
+    }
+    for nm in listed {
+        if !p.failed.contains(nm) {
+            probs.push("COUNT MISMATCH " + label + ": failures list names " + nm + " but the per-test tally has no FAILED line for it")
+        }
+    }
+    for nm in p.failed {
+        if !listed.contains(nm) && listed.len() > 0 {
+            probs.push("COUNT MISMATCH " + label + ": the tally has FAILED " + nm + " that the failures list does not name")
+        }
+    }
+    probs
+}
+
+// failures the per-test tally missed but cargo's failures list names, so the record keeps every failed test
+fn missed_failures(lines: Vec<string>, p: Parsed) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for nm in failures_list(lines) {
+        if !p.failed.contains(nm) {
+            out.push(nm)
+        }
+    }
+    out
+}
+
 // N from cargo-mutants' "N mutants tested in ..." line, else 0
 fn mutants_tested_in(line: string) -> int {
     let mut n = 0
@@ -218,8 +299,51 @@ fn write_record(out: string, fields: Vec<string>) {
     fs.write(out, "{" + strings.join(fields, ",") + "}\n")
 }
 
+// the full shard record; also written after every phase with a partial-run problem so a timeout keeps the per-test record (t-a432e7)
+fn full_record(head: string, listed_total: int, expected: Vec<string>, parsed: Parsed, passed_total: int, problems: Vec<string>) -> Vec<string> {
+    let mut executed: Vec<string> = Vec::new()
+    for t in parsed.ok {
+        executed.push(t)
+    }
+    for t in parsed.failed {
+        executed.push(t)
+    }
+    [
+        head,
+        "\"listed_total\":" + listed_total.to_string(),
+        "\"expected\":" + jarr(expected),
+        "\"executed\":" + jarr(executed),
+        "\"ignored_names\":" + jarr(parsed.ignored),
+        "\"ran\":{\"ok\":" + parsed.ok.len().to_string() + ",\"failed\":" + parsed.failed.len().to_string() + ",\"ignored\":" + parsed.ignored.len().to_string() + ",\"passed_lines\":" + passed_total.to_string() + "}",
+        "\"failed_names\":" + jarr(parsed.failed),
+        "\"problems\":" + jarr(problems),
+    ]
+}
+
+const PARTIAL: string = "INCOMPLETE(partial): the shard did not finish (a timeout or a kill); this record holds the tests recorded so far"
+
+// `--check-log FILE`: run the count cross-check on a captured cargo log; exit 1 on any disagreement (the must-fail fixture drives this)
+fn check_log(path: string) {
+    let lines = strings.split_lines(fs.read_to_string(path) ?? "")
+    let p = parse_results(lines)
+    let probs = count_problems("log", lines, p)
+    println("check-log: tally ok ${p.ok.len()} failed ${p.failed.len()}")
+    if probs.len() > 0 {
+        for x in probs {
+            println("FAIL: ${x}")
+        }
+        process.exit(1)
+    }
+    println("count check ok")
+    process.exit(0)
+}
+
 fn main() {
     let args = env.args()
+    let check = arg_value(args, "--check-log", "")
+    if check != "" {
+        check_log(check)
+    }
     let kind = arg_value(args, "--kind", "")
     let k = arg_value(args, "--shard", "-1").parse::<int>().unwrap_or(-1)
     let n = arg_value(args, "--of", "0").parse::<int>().unwrap_or(0)
@@ -311,6 +435,13 @@ fn main() {
         }
         parsed = parse_results(lines)
         println("shard ${k}/${n}: cargo exit ${code}, ok ${parsed.ok.len()} failed ${parsed.failed.len()} ignored ${parsed.ignored.len()}")
+        for x in count_problems("shard " + k.to_string() + "/" + n.to_string(), lines, parsed) {
+            problems.push(x)
+        }
+        for x in missed_failures(lines, parsed) {
+            parsed.failed.push(x)
+        }
+        write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL]))
     }
     for tspec in targets {
         let tparts = strings.split(tspec, "|")
@@ -355,9 +486,12 @@ fn main() {
         for l in tlines {
             tpassed += passed_in(l)
         }
-        let tp = parse_results(tlines)
-        if tpassed != tp.ok.len() {
-            problems.push("target " + tg + ": " + tpassed.to_string() + " passed per cargo, " + tp.ok.len().to_string() + " ok lines parsed")
+        let mut tp = parse_results(tlines)
+        for x in count_problems("target " + tg, tlines, tp) {
+            problems.push(x)
+        }
+        for x in missed_failures(tlines, tp) {
+            tp.failed.push(x)
         }
         for x in tp.ok {
             let q = qualify(tg, x)
@@ -388,6 +522,7 @@ fn main() {
             problems.push("target " + tg + ": cargo exited " + tcode.to_string() + " with no failed test (a build or runner failure)")
         }
         println("target ${tg}: cargo exit ${tcode}, ok ${tp.ok.len()} failed ${tp.failed.len()}")
+        write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL]))
     }
     if steps_file != "" {
         let steps_text = match fs.read_to_string(steps_file) {
@@ -449,6 +584,7 @@ fn main() {
                 parsed.failed.push(name)
             }
             println("step ${label}: exit ${scode}, tests ok ${sp.ok.len()} failed ${sp.failed.len()}")
+            write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL]))
         }
         if step_lines == 0 {
             problems.push("steps file " + steps_file + " holds no step")
@@ -476,23 +612,7 @@ fn main() {
     if missing.len() > 0 {
         problems.push(missing.len().to_string() + " expected tests did not run, first: " + missing[0])
     }
-    let mut executed: Vec<string> = Vec::new()
-    for t in parsed.ok {
-        executed.push(t)
-    }
-    for t in parsed.failed {
-        executed.push(t)
-    }
-    write_record(out, [
-        head,
-        "\"listed_total\":" + listed.len().to_string(),
-        "\"expected\":" + jarr(expected),
-        "\"executed\":" + jarr(executed),
-        "\"ignored_names\":" + jarr(parsed.ignored),
-        "\"ran\":{\"ok\":" + parsed.ok.len().to_string() + ",\"failed\":" + parsed.failed.len().to_string() + ",\"ignored\":" + parsed.ignored.len().to_string() + ",\"passed_lines\":" + passed_total.to_string() + "}",
-        "\"failed_names\":" + jarr(parsed.failed),
-        "\"problems\":" + jarr(problems),
-    ])
+    write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, problems))
     if problems.len() > 0 {
         for p in problems {
             println("FAIL: ${p}")
