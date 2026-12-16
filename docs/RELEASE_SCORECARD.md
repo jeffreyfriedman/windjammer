@@ -51,8 +51,8 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 | 6 | `eco_without_tests`: Ecosystem packages without tests | green <= 0, amber <= 5 | packages | file ecosystem packages/ (or results ecosystem.json) |
 | 6 | `eco_sweep_failing`: Ecosystem sweep failures | green <= 0, amber <= 3 | tests | results ecosystem.json |
 | 6 | `orphan_tests`: Orphan tests (no runner reaches them) | green <= 0, amber <= 3 | tests | results docs.json |
-| 7 | `book_pages`: Book pages | green >= 60, amber >= 40 | pages | file docs/generated/metrics.json |
-| 7 | `features_uncovered`: Registry features without a book page | green <= 0, amber <= 3 | features | file docs/generated/metrics.json |
+| 7 | `book_pages`: Book pages | green >= 60, amber >= 40 | pages | file target/docs-gen/metrics.json |
+| 7 | `features_uncovered`: Registry features without a book page | green <= 0, amber <= 3 | features | file target/docs-gen/metrics.json |
 | 7 | `docs_stale_numbers`: Stale or hand-typed numbers (docs-truth claims) | green <= 0, amber <= 5 | claims | results docs.json |
 | 7 | `roadmap_open_gaps`: Open or partial gaps in the ranked known-gaps table | green <= 0, amber <= 10 | gaps | file docs/known-gaps.md |
 | 8 | `fmt_failing_files`: Files failing cargo fmt --check | green <= 0, amber <= 20 | files | results fmt.json |
