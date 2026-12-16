@@ -2767,6 +2767,21 @@ fn all_cases() -> Vec<string> {
     ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
 }
 
+// Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
+// silently never run (a merge that drops one from the list stays green), so cmd_selftest refuses that.
+fn unlisted_cases(cfg: Cfg) -> Vec<string> {
+    let src = quote(cfg.root + "/scripts/wj/ci.wj")
+    let listed = all_cases()
+    let mut missing: Vec<string> = Vec::new()
+    for l in strings.split_lines(out_of("grep -o 'name == \"[a-z0-9]*\"' " + src + " | sed 's/name == \"//; s/\"//' | sort -u")) {
+        let n = strings.trim(l)
+        if n.len() > 0 && !listed.contains(n) {
+            missing.push(n)
+        }
+    }
+    missing
+}
+
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
     for need in ["jq", "git", "sh"] {
         if run("command -v " + need).status != 0 {
@@ -2777,6 +2792,13 @@ fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
     if run("git log -1 -P --grep=x >/dev/null 2>&1").status != 0 {
         say("selftest needs a git built with PCRE (git log -P)")
         return 4
+    }
+    if args.len() == 0 {
+        let missing = unlisted_cases(cfg)
+        if missing.len() > 0 {
+            say("selftest FAILED: cases with a body but not in all_cases (they would never run): " + strings.join(missing, " "))
+            return 1
+        }
     }
     let wanted = if args.len() > 0 { args } else { all_cases() }
     let mut failed: Vec<string> = Vec::new()
