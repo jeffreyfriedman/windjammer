@@ -14,6 +14,7 @@ use crate::adapter::pick_adapter;
 use crate::backend::*;
 use crate::formats::{Address, Cull, Filter, Format, Topology, VertexFormat};
 use std::collections::{BTreeMap, HashMap};
+use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 fn convert_kind(t: wgpu::DeviceType) -> DeviceKind {
@@ -57,8 +58,9 @@ pub struct WgpuBackend {
     info: AdapterInfo,
     limits: Limits,
     caps: AdapterCaps,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    // ManuallyDrop: `Drop for WgpuBackend` destroys these explicitly, under the device-lifecycle lock.
+    device: ManuallyDrop<wgpu::Device>,
+    queue: ManuallyDrop<wgpu::Queue>,
     _instance: wgpu::Instance, // a clone of the process-wide instance (see `shared_instance`)
     /// Set by the device-lost callback.
     lost: Shared<Option<String>>,
@@ -90,11 +92,47 @@ fn shared_instance() -> wgpu::Instance {
     INSTANCE.get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())).clone()
 }
 
+/// Process-wide device-lifecycle lock: serializes creating and destroying devices, and nothing else (submission,
+/// mapping, polling and resource creation stay concurrent).
+///
+/// Why: Colab job 43 (T4, NVIDIA Vulkan 580.82.07) deadlocked when several threads dropped a backend at once.
+/// `wgpu_hal::vulkan::DeviceShared::drop` calls `vkDestroyDevice`, and one thread held the Vulkan loader lock
+/// while the driver joined an exiting thread stuck in libnvidia-eglcore TLS teardown (waiting on a PI mutex); the
+/// other droppers, and a concurrent open in `vkEnumeratePhysicalDevices`, blocked on the loader lock.
+///
+/// Handles given to callers are plain integer ids into this backend's tables (no wgpu object is public or
+/// returned), so no user-held handle can outlive the backend and trigger `vkDestroyDevice` elsewhere. Every
+/// wgpu resource is owned by the tables, and `Drop for WgpuBackend` empties them first, then drops the queue and
+/// the device, all under this lock.
+fn lifecycle_lock() -> MutexGuard<'static, ()> {
+    static LIFECYCLE: Mutex<()> = Mutex::new(());
+    lock(&LIFECYCLE)
+}
+
+impl Drop for WgpuBackend {
+    fn drop(&mut self) {
+        let _lifecycle = lifecycle_lock();
+        // Resources first: each holds a reference that would otherwise keep the device alive past this point.
+        self.release_all();
+        debug_assert_eq!(self.live_resources(), 0);
+        // Let the queue finish and wgpu run its deferred destruction, then release the device inside the lock.
+        // A poll failure (device already lost) means there is nothing left to wait for.
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        // SAFETY: each field is dropped exactly once, here, and never used again (the struct is being dropped).
+        unsafe {
+            ManuallyDrop::drop(&mut self.queue);
+            ManuallyDrop::drop(&mut self.device);
+        }
+    }
+}
+
 impl WgpuBackend {
     /// Enumerate the primary backends (Metal, Vulkan, DX12), refuse software adapters, pick the best hardware
     /// one (gate G2). `new_without_display_handle_from_env` lets the `WGPU_BACKEND` environment variable
     /// narrow the backend set, which is how a machine with several graphics stacks is steered.
     pub fn open() -> Result<WgpuBackend, String> {
+        // Held for the whole open: adapter enumeration, `request_adapter` and `request_device` all enter the driver.
+        let _lifecycle = lifecycle_lock();
         let instance = shared_instance();
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
         if adapters.is_empty() {
@@ -152,8 +190,8 @@ impl WgpuBackend {
             info: infos[best].clone(),
             limits,
             caps,
-            device,
-            queue,
+            device: ManuallyDrop::new(device),
+            queue: ManuallyDrop::new(queue),
             _instance: instance,
             lost,
             stray,
