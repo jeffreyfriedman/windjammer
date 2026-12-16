@@ -1453,7 +1453,8 @@ fn plant_scaling(green_dir: string, one_dir: string, t: int, kernels: Vec<string
 }
 
 // --check verifies structure and evidence references, never live counts: a count another PR moves (a fixed divergence)
-// leaves --check clean, while a dropped row, a changed source, a hand-edited page or a vanished evidence file fails it.
+// leaves --check clean, while a dropped row, a changed source, a hand-edited page, a vanished evidence file or a page
+// generated more than COMMITTED_MAX_AGE days ago fails it.
 fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<string> {
     let mut fails = fails_in
     let dir = green_dir + "-check"
@@ -1465,14 +1466,14 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
     let row = ms[find(ms, "ib_parity_divergences") as usize]
     fails = expect(row.state == "ok" && row.value == 2.0, "check fixture: ib_parity_divergences reads ${row.state} ${fmt(row.value)}, want ok 2", fails)
     write_outputs(dir, ms, c, "selftest")
-    let clean = check_problems(dir, c.results, c.max_age)
+    let clean = check_problems(dir, c.results, c.max_age, t)
     fails = expect(clean.len() == 0, "--check on freshly written outputs: ${clean.len()} problems, want 0", fails)
     // a count change alone (two more divergences on trunk) is not a stale page
     let _ = fs.write(ledger, "case_a\ncase_b\ncase_c\ncase_d\n")
     let moved = collect(c)
     let mv = moved[find(moved, "ib_parity_divergences") as usize]
     fails = expect(mv.value == 4.0, "check fixture: the count plant did not move the live value (${fmt(mv.value)})", fails)
-    let after_count = check_problems(dir, c.results, c.max_age)
+    let after_count = check_problems(dir, c.results, c.max_age, t)
     fails = expect(after_count.len() == 0, "--check fails on a count change alone: ${after_count.len()} problems", fails)
     // structural drift: a row dropped from the outputs
     let mut dropped: Vec<Metric> = Vec::new()
@@ -1482,21 +1483,21 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
         }
     }
     write_outputs(dir, dropped, c, "selftest")
-    fails = expect(check_problems(dir, c.results, c.max_age).len() > 0, "--check passes outputs that dropped a row", fails)
+    fails = expect(check_problems(dir, c.results, c.max_age, t).len() > 0, "--check passes outputs that dropped a row", fails)
     // structural drift: a row whose evidence source no longer matches the script
     let mut resourced = ms.clone()
     resourced[find(ms, "ib_parity_divergences") as usize].source = "file tests/drift_corpus/other.txt"
     write_outputs(dir, resourced, c, "selftest")
-    fails = expect(check_problems(dir, c.results, c.max_age).len() > 0, "--check passes a row whose source differs from the script", fails)
+    fails = expect(check_problems(dir, c.results, c.max_age, t).len() > 0, "--check passes a row whose source differs from the script", fails)
     // structural drift: a hand-edited definition region
     write_outputs(dir, ms, c, "selftest")
     let page = read(dir + "/" + PAGE).unwrap_or("")
     let _ = fs.write(dir + "/" + PAGE, strings.replace(page, BEGIN_DEF + "\n", BEGIN_DEF + "\nhand edit\n"))
-    fails = expect(check_problems(dir, c.results, c.max_age).len() > 0, "--check passes a hand-edited definition region", fails)
+    fails = expect(check_problems(dir, c.results, c.max_age, t).len() > 0, "--check passes a hand-edited definition region", fails)
     // evidence reference: the file a measured row was read from is gone
     write_outputs(dir, ms, c, "selftest")
     let _ = sh("rm -f " + quote(ledger))
-    let gone = check_problems(dir, c.results, c.max_age)
+    let gone = check_problems(dir, c.results, c.max_age, t)
     // two rows read that ledger (drift_ledger and ib_parity_divergences): each is reported, nothing else is
     let mut named = 0
     for g in gone {
@@ -1505,6 +1506,19 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
         }
     }
     fails = expect(gone.len() == 2 && named == 2, "--check with the evidence file gone: ${gone.len()} problems (${named} naming known_divergences.txt), want 2 naming it", fails)
+    // a stale page: outputs generated more than COMMITTED_MAX_AGE days before the check fail it, within it pass
+    write_outputs(dir, ms, c, "selftest")
+    let _ = fs.write(ledger, "case_a\ncase_b\n")
+    let fresh = check_problems(dir, c.results, c.max_age, t + 13 * 86400)
+    fails = expect(fresh.len() == 0, "--check fails a page 13 days old: ${fresh.len()} problems, want 0", fails)
+    let old = check_problems(dir, c.results, c.max_age, t + 15 * 86400)
+    let mut aged = 0
+    for g in old {
+        if strings.contains(g, "days ago (limit") {
+            aged = aged + 1
+        }
+    }
+    fails = expect(aged == 1, "--check passes a page 15 days old (limit ${fmt(COMMITTED_MAX_AGE)} days)", fails)
     let _ = sh("rm -rf " + quote(dir))
     fails
 }
@@ -1713,7 +1727,7 @@ fn selftest(base_now: int, scratch: string) -> bool {
 // holds exactly the script's rows in order with the script's criterion, title, unit, direction, thresholds and source,
 // each stored status agrees with its stored value, and the latest-run region renders from the JSON. Evidence: a row that
 // was measured from a single named file still finds that file in the checkout.
-fn check_problems(root: string, results: string, max_age: f64) -> Vec<string> {
+fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let page = read(root + "/" + PAGE).unwrap_or("")
     let def = region(page, BEGIN_DEF, END_DEF)
@@ -1732,6 +1746,11 @@ fn check_problems(root: string, results: string, max_age: f64) -> Vec<string> {
         },
     }
     problems = expect(as_i64(get(d, "schema_version").unwrap_or(from_int(0))).unwrap_or(0) == 1, "${JSON_OUT}: schema_version is not 1", problems)
+    // the definition's own STALE rule applied to the page: a page generated more than COMMITTED_MAX_AGE days ago
+    // carries stale live values, so --check fails until --write regenerates it
+    let generated = as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int
+    let page_age = ((now - generated) as f64) / 86400.0
+    problems = expect(generated > 0 && page_age <= COMMITTED_MAX_AGE, "${JSON_OUT} was generated ${fmt(page_age)} days ago (limit ${fmt(COMMITTED_MAX_AGE)}): its live values are stale (run --write)", problems)
     let want = specs()
     let rows = items(get(d, "criteria").unwrap_or(array()))
     problems = expect(rows.len() == want.len(), "${JSON_OUT} has ${rows.len()} rows, the script defines ${want.len()} (run --write)", problems)
@@ -1849,7 +1868,7 @@ fn main() {
     let ms = collect(c)
     let head = head_of(c)
     if has(args, "--check") {
-        let problems = check_problems(root, c.results, c.max_age)
+        let problems = check_problems(root, c.results, c.max_age, c.now)
         for p in problems {
             println("FAIL ${p}")
         }
