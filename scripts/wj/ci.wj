@@ -817,13 +817,41 @@ fn tool_files() -> Vec<string> {
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
 // `extra` is a "path=content" list: a hook for the selftest mutants (a source file smuggled into the job-spec commit).
+// "" when `eco` is acceptable as --ecosystem-ref, else the refusal message
+fn eco_arg_refusal(eco: string) -> string {
+    if eco != "" && !is_sha40(eco) {
+        return "submit: --ecosystem-ref '" + eco + "' must be a full 40-hex commit sha of jeffreyfriedman/windjammer-ecosystem"
+    }
+    ""
+}
+
+// "" when the workflow the run would use carries the eco_ref plumbing, else the refusal message. A base that has its own offload.yml keeps it
+// (make_job_commit overlays only into a base that lacks one), so an older copy would silently drop --ecosystem-ref.
+fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
+    if eco == "" {
+        return ""
+    }
+    let wf = ".github/workflows/offload.yml"
+    if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + wf + " 2>/dev/null").status != 0 {
+        return ""
+    }
+    if run("git -C " + quote(repo) + " show " + sha + ":" + wf + " | grep -q 'steps.m.outputs.eco_ref'").status == 0 {
+        return ""
+    }
+    "submit: --ecosystem-ref would be ignored: " + sha[0..7].to_string() + " carries its own " + wf + " without the eco_ref plumbing and the run uses that copy. Rebase the tested commit onto a base that has the ecosystem-ref change (PR #32), or drop --ecosystem-ref"
+}
+
 // `trailers` ("" or job_trailers) end the commit message.
-fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string) -> Gate {
+// `eco` is "" (the runners check out the ecosystem sibling at its default branch) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
+fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string) -> Gate {
     let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
     }
-    let spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    let mut spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    if eco != "" {
+        spec = spec + "ecosystem_ref = \"" + eco + "\"\n"
+    }
     let mut cmd = "set -e; ident=''; git -C " + quote(repo) + " config user.email >/dev/null || ident='-c user.name=wj-ci -c user.email=wj-ci@users.noreply.github.com'; export GIT_INDEX_FILE=" + quote(tmp + "/index") + "; cd " + quote(repo) + "; git read-tree " + sha + "\n"
     cmd = cmd + "printf '%s\\n' " + quote(matrix) + " > " + quote(tmp + "/matrix.json") + "\n"
     cmd = cmd + "printf '%s' " + quote(spec) + " > " + quote(tmp + "/job.toml") + "\n"
@@ -1126,8 +1154,14 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let want = parse_lane_arg(flag(args, "--lane", ""))
     let mac = flag(args, "--macos", "macos-latest")
     let base_arg = flag(args, "--base", "")
+    let eco = flag(args, "--ecosystem-ref", "")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF] [--ecosystem-ref FULL_SHA]")
+        return 4
+    }
+    let eco_bad = eco_arg_refusal(eco)
+    if eco_bad != "" {
+        say(eco_bad)
         return 4
     }
     if !mac_label_ok(mac) {
@@ -1138,6 +1172,11 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let sha = strings.trim(rev.out)
     if rev.status != 0 || !is_sha40(sha) {
         say("submit: '" + sha_arg + "' is not a commit of " + repo)
+        return 4
+    }
+    let eco_old = eco_plumbing_refusal(repo, sha, eco)
+    if eco_old != "" {
+        say(eco_old)
         return 4
     }
     let matrix = match matrix_for(job) {
@@ -1208,7 +1247,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 14
     }
     let lane = lane_name(n)
-    let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new(), job_trailers(jb))
+    let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new(), job_trailers(jb), eco)
     if made.code != 0 {
         say("submit: " + made.msg)
         free_lane(cfg, n)
@@ -1578,11 +1617,11 @@ fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, ext
     let lane = "ci/lane-1"
     let m = matrix_for(job) ?? "{}"
     if mode == 0 {
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha))
+        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
         rebuild_mirror(cfg)
     } else if mode == 1 {
         rebuild_mirror(cfg)
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha))
+        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
     }
     World { cfg: cfg, dir: dir, src: src, sha: sha, lane: lane }
 }
@@ -1724,7 +1763,7 @@ fn blank_ticket() -> Ticket {
 // a world whose lane head is a job commit with the given matrix (mirror built after it)
 fn world_with_matrix(real: Cfg, tag: string, matrix: string) -> World {
     let w = make_world(real, tag, "", "suite:linux:2", 2, Vec::new())
-    make_job_commit(w.cfg, w.src, w.sha, w.lane, "selftest", "suite:linux:2", matrix, Vec::new(), "")
+    make_job_commit(w.cfg, w.src, w.sha, w.lane, "selftest", "suite:linux:2", matrix, Vec::new(), "", "")
     rebuild_mirror(w.cfg)
     w
 }
@@ -1756,7 +1795,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && printf 'zz-forbidden-zz\\n' > leak.txt && git add leak.txt && git commit -q -m add && git rm -q leak.txt && git commit -q -m drop")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
-        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "")
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "", "")
         rebuild_mirror(w.cfg)
         let ok = gate_case("g3", "a forbidden blob in an intermediate commit of the range", gates_code(w), 10, "G1c")
         drop_world(w)
@@ -1806,6 +1845,36 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
     }
+    if name == "e1" {
+        // --ecosystem-ref: carried as ecosystem_ref in the job-spec commit's .ci/job.toml, read by the plan job, and passed as `ref:` to the ecosystem checkout in the shard job
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let eco = "f9e673802cb4ba431b6af60aa204e0a03e2efb2d"
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let j = make_job_commit(w.cfg, w.src, w.sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "", eco)
+        let spec = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.ci/job.toml")
+        let a = show("e1", "the job-spec commit carries ecosystem_ref", 0, if strings.contains(spec, "ecosystem_ref = \"" + eco + "\"") { 0 } else { 1 }, spec)
+        let j0 = make_job_commit(w.cfg, w.src, w.sha, "ci/lane-2", "selftest", "suite:linux:2", m, Vec::new(), "", "")
+        let spec0 = out_of("git -C " + quote(w.src) + " show " + j0.msg + ":.ci/job.toml")
+        let b = show("e1", "without --ecosystem-ref the spec has no ecosystem_ref (default branch)", 0, if strings.contains(spec0, "ecosystem_ref") { 1 } else { 0 }, spec0)
+        let wf = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.github/workflows/offload.yml")
+        let c = show("e1", "the workflow passes the plan job's eco_ref as the ref of the ecosystem checkout", 0, if strings.contains(wf, "repository: jeffreyfriedman/windjammer-ecosystem\n          ref: ") && strings.contains(wf, "needs.plan.outputs.eco_ref }}\n          path: windjammer-ecosystem") { 0 } else { 1 }, "")
+        let d = show("e1", "the plan job reads ecosystem_ref from .ci/job.toml and writes eco_ref to GITHUB_OUTPUT", 0, if strings.contains(wf, "echo \"eco_ref=$eco\" >> \"$GITHUB_OUTPUT\"") && strings.contains(wf, "ecosystem_ref") { 0 } else { 1 }, "")
+        let o = show("e1", "jobs.plan.outputs maps eco_ref from the step output (the chain: outputs mapping, GITHUB_OUTPUT line, shard ref)", 0, if strings.contains(wf, "steps.m.outputs.matrix }}\n      eco_ref: ") && strings.contains(wf, "steps.m.outputs.eco_ref }}\n    steps:") { 0 } else { 1 }, "")
+        let ff = show("e1", "the plan job fails closed on an ecosystem_ref line it cannot parse", 0, if strings.contains(wf, "grep -q '^ecosystem_ref' .ci/job.toml && [ -z \"$eco\" ]") && strings.contains(wf, "exit 1; fi\n          echo \"eco_ref=$eco\"") { 0 } else { 1 }, "")
+        let bad = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", "main"])
+        let e = show("e1", "a branch name or short sha is refused with exit 4 (full 40-hex sha only)", 4, bad, "")
+        let em = show("e1", "the refusal message names --ecosystem-ref", 0, if strings.contains(eco_arg_refusal("main"), "--ecosystem-ref") && eco_arg_refusal(eco) == "" { 0 } else { 1 }, eco_arg_refusal("main"))
+        // a tested commit that carries an older offload.yml (no eco_ref plumbing) would silently drop the pin: submit refuses
+        let old_wf = strings.replace(strings.replace(wf, "eco_ref", "xx_ref"), "ecosystem_ref", "xx_ref")
+        let stale = out_of("set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; git checkout -q -b stale-base " + w.sha + "; mkdir -p .github/workflows; printf '%s\\n' " + quote(old_wf) + " > .github/workflows/offload.yml; git add .github/workflows/offload.yml; git commit -q -m 'old offload.yml'; git rev-parse HEAD")
+        let msg_old = eco_plumbing_refusal(w.src, stale, eco)
+        let old_code = cmd_submit(w.cfg, ["--sha", stale, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", eco])
+        let g = show("e1", "submit refuses --ecosystem-ref (exit 4) when the tested commit's offload.yml lacks the eco_ref plumbing", 4, old_code, msg_old)
+        let gm = show("e1", "that refusal names --ecosystem-ref", 0, if strings.contains(msg_old, "--ecosystem-ref") { 0 } else { 1 }, "")
+        let gn = show("e1", "no refusal without --ecosystem-ref, nor when the base has no offload.yml (the harness copy is overlaid), nor when it has the plumbing", 0, if eco_plumbing_refusal(w.src, stale, "") == "" && eco_plumbing_refusal(w.src, w.sha, eco) == "" && eco_plumbing_refusal(w.src, w.sha, "") == "" { 0 } else { 1 }, "")
+        drop_world(w)
+        return a && b && c && d && o && ff && e && em && g && gm && gn
+    }
     if name == "o1" {
         // a base that already carries scripts/ci/shard.wj (and the other tool files) is never overlaid; a base that lacks one gets the harness copy
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -1813,7 +1882,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p scripts/ci && printf 'base-own-shard\\n' > scripts/ci/shard.wj && git add scripts/ci/shard.wj && git commit -q -m own-shard")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let m = matrix_for("suite:linux:2") ?? "{}"
-        let j = make_job_commit(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "")
+        let j = make_job_commit(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "", "")
         let kept = out_of("git -C " + quote(s) + " show " + j.msg + ":scripts/ci/shard.wj")
         let a = show("o1", "a base's own shard.wj is not overwritten by the job commit", 0, if kept == "base-own-shard" { 0 } else { 1 }, kept)
         let agg = out_of("git -C " + quote(s) + " cat-file -e " + j.msg + ":scripts/ci/aggregate.sh && echo yes")
@@ -1828,7 +1897,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         run("cd " + quote(s) + " && git push -q " + quote(w0.dir + "/remote.git") + " next/v0.50.0 && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q next/v0.50.0 && printf 'x\\n' > landed.txt && git add landed.txt && git commit -q -m 'landed' -m '[consumer]: Someone <someone@example.invalid>' && git checkout -q work && git rebase -q next/v0.50.0")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
-        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "")
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "", "")
         rebuild_mirror(w.cfg)
         let ok = gate_case("g7", "a trailer on a landed-but-unpublished ancestor", gates_code(w), 10, "trailer")
         // and a failing ls-remote refuses instead of scanning less
@@ -2114,7 +2183,7 @@ fn lane_case(real: Cfg, name: string) -> bool {
         let pr = out_of("git -C " + quote(w.src) + " rev-parse work")
         let base = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
         let jb = job_base(w.src, pr, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
-        let made = make_job_commit(w.cfg, w.src, pr, "ci/lane-1", "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), job_trailers(jb))
+        let made = make_job_commit(w.cfg, w.src, pr, "ci/lane-1", "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), job_trailers(jb), "")
         let rc = run(lane_cmd(lw, "ci/lane-1", "", "l9.log")).status
         let c = w.cfg
         let lc = Cfg { root: c.root, home: c.home, scratch: lw.sc, mirror: lw.sc + "/windjammer.git", verify: c.verify, map: lw.sc + "/backup-pre-rewrite/windjammer.filter-repo-maps/commit-map", patterns: c.patterns,
@@ -2275,7 +2344,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
@@ -2695,7 +2764,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
