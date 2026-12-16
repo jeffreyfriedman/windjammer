@@ -8,6 +8,9 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+#[path = "exec_copy.rs"]
+mod exec_copy;
+
 pub struct Sandbox {
     _root: TempDir,
     pub bin: PathBuf,
@@ -34,7 +37,7 @@ impl Sandbox {
         let prefix = r.join("prefix/bin");
         fs::create_dir_all(&prefix).unwrap();
         let bin = prefix.join("wj");
-        fs::copy(bin_src, &bin).unwrap();
+        exec_copy::copy_executable(bin_src, &bin);
         let home = r.join("home");
         fs::create_dir_all(&home).unwrap();
         let empty_path = r.join("emptypath");
