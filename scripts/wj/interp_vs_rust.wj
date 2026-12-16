@@ -16,8 +16,10 @@
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --selftest
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --replay FILE
 //
-// --check-ladder: after a valid measurement, exit 3 when a class misses the owner ladder (the threshold check; the file
-// is still written, since a slow interpreter is a result, not a broken run). --replay FILE re-derives every row of a
+// --check-ladder: after a run with no problems (a valid measurement, or a --smoke run whose workloads all ran: smoke
+// is judged too, though its file stays labeled "smoke"), exit 3 when a class misses the owner ladder (the threshold check;
+// the file is still written, since a slow interpreter is a result, not a broken run). A run with problems exits 1
+// before the ladder is looked at; a --smoke --only run has an empty class, so it misses and exits 3. --replay FILE re-derives every row of a
 // results file from its recorded runs through the same code (every workload's percents, and the values.* / classes.*
 // figures the scorecard reads) and runs the same check. --replay exit status: 0 ladder met; 3 (LADDER_EXIT) a class
 // misses it; 1 the file is not judged: unreadable, not a valid measurement ("valid" true and "mode" "measurement", as
@@ -564,6 +566,51 @@ fn gen_doc(slow: f64, valid: bool, mode: string) -> Json {
     with(doc, "workloads", ws)
 }
 
+// Problems between a document's classes.* and literal expectations: workloads, geomean, worst, target, meets_ladder and
+// slower_than_node for the library class and the compute class (the call sites carry the numbers worked out by hand).
+fn class_expectations(
+    doc: Json,
+    ln: int,
+    lgeo: f64,
+    lworst: f64,
+    lmeets: bool,
+    lslow: int,
+    cn: int,
+    cgeo: f64,
+    cworst: f64,
+    cmeets: bool,
+    cslow: int,
+) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    let cl = obj_at(obj_at(doc, "classes"), LIBRARY)
+    let cc = obj_at(obj_at(doc, "classes"), COMPUTE)
+    for t in [
+        (cl, "library", ln, lgeo, lworst, 80.0, lmeets, lslow),
+        (cc, "compute", cn, cgeo, cworst, 10.0, cmeets, cslow),
+    ] {
+        let c = t.0
+        if !near(num_at(c, "workloads"), t.2 as f64) {
+            bad.push("${t.1} workloads ${num_at(c, "workloads")} != ${t.2}")
+        }
+        if !near(num_at(c, "geomean_pct_of_rust"), t.3) {
+            bad.push("${t.1} geomean ${num_at(c, "geomean_pct_of_rust")} != ${t.3}")
+        }
+        if !near(num_at(c, "worst_pct_of_rust"), t.4) {
+            bad.push("${t.1} worst ${num_at(c, "worst_pct_of_rust")} != ${t.4}")
+        }
+        if !near(num_at(c, "target_pct"), t.5) {
+            bad.push("${t.1} target ${num_at(c, "target_pct")} != ${t.5}")
+        }
+        if bool_at(c, "meets_ladder") != (if t.6 { "true" } else { "false" }) {
+            bad.push("${t.1} meets_ladder ${bool_at(c, "meets_ladder")} != ${t.6}")
+        }
+        if !near(num_at(c, "slower_than_node"), t.7 as f64) {
+            bad.push("${t.1} slower_than_node ${num_at(c, "slower_than_node")} != ${t.7}")
+        }
+    }
+    bad
+}
+
 fn rows_of(doc: Json) -> Vec<Row> {
     rederive(obj_at(doc, "workloads"), true).0
 }
@@ -879,6 +926,40 @@ fn selftest(args: Vec<string>) -> bool {
             0,
             false,
         ))
+        ok = false
+    }
+    // classes.* of the generated documents against hand-computed figures, both classes, met and slow (5 library and 5
+    // compute workloads; classes_json built these, so a slip in it, a halved geomean or a meets_ladder stuck true, shows here)
+    for p in class_expectations(
+        good_doc,
+        5,
+        83.3333,
+        83.3333,
+        true,
+        0,
+        5,
+        11.1111,
+        11.1111,
+        true,
+        0,
+    ) {
+        println("FAIL classes.* of the met document: ${p}")
+        ok = false
+    }
+    for p in class_expectations(
+        gen_doc(2.0, true, "measurement"),
+        5,
+        41.6667,
+        41.6667,
+        false,
+        0,
+        5,
+        5.5556,
+        5.5556,
+        false,
+        5,
+    ) {
+        println("FAIL classes.* of the slow document: ${p}")
         ok = false
     }
     let half_rust = with_value(
@@ -1339,6 +1420,11 @@ fn main() {
     doc = with(with(doc, "load_avg_start", from_float(load0)), "load_avg_end", from_float(load1))
     doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
     // the written figures must be the ones the written runs give (the check --replay runs on a file)
+    // test hook (tests/interp_vs_rust_script_test.rs): --plant-figure-error halves the written values.rust_total_s, which the
+    // figure check below must catch (the run is then invalid and exits 1); a main() that ignores the check turns that test red
+    if has(args, "--plant-figure-error") {
+        doc = with_value(doc, "rust_total_s", num_at(obj_at(doc, "values"), "rust_total_s") / 2.0)
+    }
     for p in rederive_doc(doc, false).1 {
         notes = push(notes, from_str("figure check: ${p}"))
         println("  figure check FAILED: ${p}")
