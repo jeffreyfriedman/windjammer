@@ -65,6 +65,25 @@ impl Device {
         self.backend.supports_native_f64()
     }
 
+    /// Optional features and extra limits of the adapter (shader-f16, f64, timestamps, compute limits).
+    pub fn caps(&self) -> AdapterCaps {
+        self.backend.caps()
+    }
+
+    /// True where shaders can use half-precision floats (`shader-f16`).
+    pub fn supports_shader_f16(&self) -> bool {
+        self.backend.caps().shader_f16
+    }
+
+    /// `shader-f16` is required by axiom v0.1: an `Err` naming the adapter when it is missing.
+    pub fn require_shader_f16(&self) -> Result<(), String> {
+        if self.supports_shader_f16() {
+            Ok(())
+        } else {
+            Err(format!("adapter \"{}\" does not support the required shader-f16 feature", self.backend.info().name))
+        }
+    }
+
     pub fn adapter_name(&self) -> String {
         self.backend.info().name
     }

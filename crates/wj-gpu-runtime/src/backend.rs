@@ -35,6 +35,37 @@ impl Limits {
         Limits { max_buffer_size: 256 * 1024 * 1024, max_texture_dimension: 8192, max_workgroups_per_dimension: 65535 };
 }
 
+/// What the adapter offers beyond `Limits`, reported through the adapter API so callers can gate on it.
+/// `shader_f16` is REQUIRED by axiom v0.1: a caller that needs it uses `Device::require_shader_f16`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdapterCaps {
+    /// Half-precision floats in shaders (`enable f16;`).
+    pub shader_f16: bool,
+    /// Native 64-bit floats in shaders.
+    pub shader_f64: bool,
+    /// GPU timestamp queries.
+    pub timestamp_query: bool,
+    pub max_storage_buffer_binding_size: u64,
+    pub max_compute_invocations_per_workgroup: u32,
+    pub max_compute_workgroup_size: [u32; 3],
+    pub max_bind_groups: u32,
+    pub max_storage_buffers_per_shader_stage: u32,
+}
+
+impl AdapterCaps {
+    /// The WebGPU default limits and no optional features: what any conforming adapter must offer.
+    pub const BASELINE: AdapterCaps = AdapterCaps {
+        shader_f16: false,
+        shader_f64: false,
+        timestamp_query: false,
+        max_storage_buffer_binding_size: 128 * 1024 * 1024,
+        max_compute_invocations_per_workgroup: 256,
+        max_compute_workgroup_size: [256, 256, 64],
+        max_bind_groups: 4,
+        max_storage_buffers_per_shader_stage: 8,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceKind {
     Discrete,
@@ -192,6 +223,10 @@ pub trait Backend: Send {
     fn supports_native_f64(&self) -> bool;
     /// The limits `Device` enforces on every size a caller supplies.
     fn limits(&self) -> Limits;
+    /// Optional features and extra limits of the adapter. Defaults to the WebGPU baseline.
+    fn caps(&self) -> AdapterCaps {
+        AdapterCaps::BASELINE
+    }
 
     fn create_buffer(&mut self, kind: BufferKind, size: u64) -> Result<u64, String>;
     fn write_buffer(&mut self, id: u64, offset: u64, data: &[u8]) -> Result<(), String>;

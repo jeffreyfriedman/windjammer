@@ -18,8 +18,12 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
 
-The wgpu path (`src/wgpu_backend.rs`) implements adapter selection, limits and the native-f64 flag only; every other
-call returns "not wired yet". Resource creation, readback and pass submission are the work that closes G2-G4 and G11.
+The wgpu path (`src/wgpu_backend.rs`) implements every `Backend` operation: buffers (aligned and read-modify-write
+writes), textures, padded readback, shaders, compute and render pipelines, pass submission, release, and `caps()`
+(shader-f16, shader-f64, timestamp query, limits). Each operation runs inside wgpu error scopes; device loss and
+validation errors become `Err` strings, never panics. `tests/conformance.rs` runs one set of cases against the fake
+(`on_fake::*`) and against the real adapter (`on_real::*`, plus `real_only::*`). With `WJ_REQUIRE_GPU=1` a missing
+adapter FAILS those tests; without it they print SKIP. Real-adapter results are recorded in the PR that wired the path.
 Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests real `Device` code and is not fake-specific.
 
 ## Commands
@@ -34,6 +38,7 @@ Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests re
 5. `sh scripts/verify-wj-gpu-mutations.sh` plants every mutant below and requires each named test to go red by its own
    assertion (a compile error does not count), after first requiring the unmutated test green with at least one test run.
    CI runs one step per mutant (`wj-gpu-mutant-<id>`, `sh scripts/verify-wj-gpu-mutations.sh <id>`). `--list` prints the ids.
+6. `WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --test conformance` : real-adapter conformance (needs a GPU outside a sandbox that hides Metal).
 Commands 2 and 3 are required because the fake-backend tests never compile the wgpu path. `Cargo.lock` is committed and `--locked` enforces it.
 
 ## Mutants (each must turn its named test red; the script restores the file)

@@ -13,6 +13,7 @@ pub fn fake() -> FakeBackend {
             COMPUTE_WGSL,
             &[("iota_u32", FakeEntry::Compute(FakeProgram::IotaU32)), ("double_u32", FakeEntry::Compute(FakeProgram::DoubleU32))],
         )
+        .with_shader(GUARDED_WGSL, &[("double_guarded", FakeEntry::Compute(FakeProgram::DoubleU32))])
         .with_shader(RENDER_WGSL, &[("vs_main", FakeEntry::Vertex), ("fs_main", FakeEntry::Fragment)])
 }
 
@@ -70,4 +71,35 @@ pub const RENDER_WGSL: &str = "@vertex fn vs_main() -> @builtin(position) vec4<f
 
 pub fn u32s(bytes: &[u8]) -> Vec<u32> {
     bytes.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+/// Bounds-guarded doubling: safe to dispatch more threads than elements on any real GPU, whose out-of-range
+/// access policy (clamp or discard) is unspecified.
+pub const GUARDED_WGSL: &str = "@group(0) @binding(0) var<storage, read_write> data: array<u32>;\n\
+@compute @workgroup_size(64) fn double_guarded(@builtin(global_invocation_id) id: vec3<u32>) { if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] * 2u; } }\n";
+
+/// True when the owner or CI demands a real GPU: a missing adapter is then a FAILURE, not a skip.
+pub fn gpu_required() -> bool {
+    matches!(std::env::var("WJ_REQUIRE_GPU").as_deref(), Ok("1") | Ok("true"))
+}
+
+/// The real backend on this machine, or `None` (skip) when there is no hardware adapter and no GPU is required.
+/// With `WJ_REQUIRE_GPU=1` a missing adapter, or a build without the `wgpu-backend` feature, panics.
+pub fn real_device() -> Option<Device> {
+    #[cfg(feature = "wgpu-backend")]
+    {
+        match Device::open() {
+            Ok(d) => Some(d),
+            Err(e) => {
+                assert!(!gpu_required(), "WJ_REQUIRE_GPU=1 but no usable GPU adapter: {}", e);
+                eprintln!("SKIP (no hardware adapter): {}", e);
+                None
+            }
+        }
+    }
+    #[cfg(not(feature = "wgpu-backend"))]
+    {
+        assert!(!gpu_required(), "WJ_REQUIRE_GPU=1 but wj_gpu was built without the wgpu-backend feature");
+        None
+    }
 }
