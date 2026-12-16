@@ -519,16 +519,12 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 self.note_imported_constant(path);
                 // Track explicit std::ops imports to prevent duplication
-                if path_str.starts_with("std::ops::") {
-                    if let Some(trait_name) = path_str.strip_prefix("std::ops::") {
-                        explicitly_imported_traits.insert(trait_name.to_string());
-                    }
+                if let Some(trait_name) = path_str.strip_prefix("std::ops::") {
+                    explicitly_imported_traits.insert(trait_name.to_string());
                 }
                 // Track explicit std::fmt imports to prevent duplication
-                if path_str.starts_with("std::fmt::") {
-                    if let Some(trait_name) = path_str.strip_prefix("std::fmt::") {
-                        explicitly_imported_traits.insert(trait_name.to_string());
-                    }
+                if let Some(trait_name) = path_str.strip_prefix("std::fmt::") {
+                    explicitly_imported_traits.insert(trait_name.to_string());
                 }
                 // http, time, crypto modules don't need special imports (used directly)
             }
@@ -1088,14 +1084,12 @@ impl<'ast> CodeGenerator<'ast> {
         // Cross-crate types may emit `HashMap<..>` with no `use` in the .wj source: detect from the body.
         if !self.needs_hashmap_import
             && (body.contains("HashMap<") || body.contains("HashMap::"))
-            && !imports.contains("std::collections::HashMap")
             && !imports.contains("HashMap")
         {
             self.needs_hashmap_import = true;
         }
         if !self.needs_hashset_import
             && (body.contains("HashSet<") || body.contains("HashSet::"))
-            && !imports.contains("std::collections::HashSet")
             && !imports.contains("HashSet")
         {
             self.needs_hashset_import = true;
