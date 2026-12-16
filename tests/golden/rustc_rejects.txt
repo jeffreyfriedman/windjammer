@@ -18,7 +18,6 @@ tests/asi_paren_expression_test.wj | error[E0277]: the trait bound `i64: Termina
 tests/bug_newtype_wrapper_inference.wj | error[E0277]: can't compare `String` with `&String`
 tests/bug_vec_index_passed_to_function.wj | error[E0063]: missing field `data` in initializer of `Node`
 tests/conformance/stdlib/async_runtime.wj | error[E0433]: cannot find module or crate `async_runtime` in this scope
-tests/consistency_improvements.wj | error[E0432]: unresolved import `windjammer_runtime::fs::File`
 tests/framework_validation.wj | error[E0659]: `requires` is ambiguous
 tests/function_param_patterns.wj | wj build failed
 tests/generic_owned_param_test.wj | error[E0044]: foreign items may not have type parameters

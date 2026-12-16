@@ -134,7 +134,7 @@ digraph deps {
   "build_utils" -> "config" [label="6"];
   "build_utils" -> "metadata" [label="1"];
   "build_utils" -> "module_system" [label="4"];
-  "build_utils" -> "project_paths" [label="3"];
+  "build_utils" -> "project_paths" [label="2"];
   "build_utils" -> "rust_integration_tests" [label="2"];
   "build_utils" -> "test_module_gate" [label="1"];
   "cargo_cache" -> "compiler_config" [label="5"];
