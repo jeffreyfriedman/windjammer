@@ -187,7 +187,9 @@ fn rust_crate_calls(program: &Program) -> Result<Checked> {
     if !crates.surfaces.is_empty() {
         let parsed = parse_all(&program.sources);
         let refs: Vec<&front::Parsed> = parsed.iter().collect();
-        let idx = semantic::Index::build(&refs.iter().map(|p| &p.program).collect::<Vec<_>>());
+        // the index `wj check` builds: shaders are not part of it
+        let code: Vec<&front::Parsed> = refs.iter().copied().filter(|p| !project::is_shader(p)).collect();
+        let idx = project::semantic_index(&program.root, &code);
         rust_calls::run(&crates, &idx, &refs, &mut out);
     }
     let mut checked = program.checked(finish(out));
@@ -214,12 +216,12 @@ fn missing_modules(program: &Program) -> Checked {
 
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
-    program.checked(silent(|| finish(project::for_iterable_only(&parse_all(&program.sources)))))
+    program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.
 fn iterator_as_list(program: &Program) -> Checked {
-    program.checked(silent(|| finish(project::iterator_as_list_only(&parse_all(&program.sources)))))
+    program.checked(silent(|| finish(project::iterator_as_list_only(&program.root, &parse_all(&program.sources)))))
 }
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
