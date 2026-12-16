@@ -8,6 +8,7 @@ pub mod active;
 pub mod entries;
 pub mod build_profile;
 mod evict;
+pub mod host_lru;
 mod test_api;
 pub use test_api::enforce_size_budget_for_test;
 
@@ -345,6 +346,9 @@ pub fn prune(opts: PruneOptions) -> PruneReport {
     report.freed_bytes += entries::prune_trees(&entries::meta_dir(), entries::META_MAX_TREES, opts.force, &mut report);
 
     report.freed_bytes += entries::prune(&entries::runs_dir(), entries::RUNS_MAX_ENTRIES, opts.force, &mut report);
+
+    // the interpreter's host builds: least recently used first, down to the ceiling (a host a build holds is kept)
+    report.freed_bytes += host_lru::enforce(&mut report);
 
     // The verify tree is ephemeral scratch: always drop it when large or when reclaiming.
     if verify.exists() && deletable(&verify, &verify) && (do_aggressive || dir_size(&verify) > VERIFY_MAX_BYTES) {

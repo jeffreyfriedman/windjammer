@@ -88,7 +88,10 @@ pub fn ensure(project_root: &Path, rust_files: &[PathBuf], sigs: &[ExternSig], l
     let stem = format!("wj_host_{:016x}", h);
     let dir = cache_root().join(&stem);
     let lib = dir.join("target").join("release").join(dylib_name(&stem));
+    // held while the entry is looked up and built, so an eviction cannot remove it underneath
+    let _hold = crate::cargo_cache::host_lru::hold(&dir);
     if lib.is_file() {
+        crate::cargo_cache::host_lru::touch(&dir);
         return Ok(lib);
     }
     log(&format!("wj: building the host bridge for {} extern fn(s) (once; cached in {})", sigs.len(), dir.display()));
@@ -125,6 +128,12 @@ pub fn ensure(project_root: &Path, rust_files: &[PathBuf], sigs: &[ExternSig], l
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     if !out.status.success() || !lib.is_file() {
         return Err(format!("host bridge build failed:\n{}", String::from_utf8_lossy(&out.stderr)));
+    }
+    crate::cargo_cache::host_lru::touch(&dir);
+    let mut report = crate::cargo_cache::PruneReport::default();
+    crate::cargo_cache::host_lru::enforce(&mut report);
+    for m in &report.messages {
+        log(&format!("wj: {m}"));
     }
     Ok(lib)
 }

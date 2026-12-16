@@ -44,6 +44,8 @@ pub struct CrateHost {
     type_names: HashMap<String, &'static str>,
     /// `extern fn` name -> host path, for externs a package's `ffi` code provides.
     externs: HashMap<String, String>,
+    /// Whatever keeps the host's cache entry alive for the run (a lock the driver holds; never read here).
+    _guard: Option<Box<dyn std::any::Any + Send>>,
 }
 
 impl CrateHost {
@@ -72,7 +74,14 @@ impl CrateHost {
             stubs: HashMap::new(),
             release: Default::default(),
             type_names,
+            _guard: None,
         }
+    }
+
+    /// Keep `guard` alive as long as the host (the driver's hold on the host's cache entry).
+    pub fn with_guard(mut self, guard: Box<dyn std::any::Any + Send>) -> CrateHost {
+        self._guard = Some(guard);
+        self
     }
 
     /// Simulation stubs (`fixtures/rust_stubs.json`: `{ "crate::fn": <result> }`).

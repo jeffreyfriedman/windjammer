@@ -130,17 +130,13 @@ pub fn may_delete(tree: &Path, path: &Path) -> bool {
     !held(tree) && !is_recent(newest_mtime(path))
 }
 
-#[cfg(unix)]
+/// Take the advisory lock on `file`: a shared one (`exclusive_probe` false, waits) or an exclusive try that never
+/// waits. One std implementation on every OS (`flock` on Unix, `LockFileEx` on Windows); the lock goes away with the
+/// handle, so it also goes away when the process is killed.
 fn lock(file: &File, exclusive_probe: bool) -> bool {
-    use std::os::unix::io::AsRawFd;
-    let op = if exclusive_probe { libc::LOCK_EX | libc::LOCK_NB } else { libc::LOCK_SH };
-    // SAFETY: `flock` on a descriptor this function's caller owns for the call's duration.
-    unsafe { libc::flock(file.as_raw_fd(), op) == 0 }
-}
-
-#[cfg(not(unix))]
-fn lock(_file: &File, exclusive_probe: bool) -> bool {
-    // no advisory locks: a probe never sees a holder, so only the recent-files rule protects running builds
-    let _ = exclusive_probe;
-    true
+    if exclusive_probe {
+        file.try_lock().is_ok()
+    } else {
+        file.lock_shared().is_ok()
+    }
 }

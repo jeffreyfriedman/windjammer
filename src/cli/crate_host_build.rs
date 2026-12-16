@@ -8,6 +8,7 @@
 //! compiled once per version and feature set, and each host keeps only its binary (moved next to its sources).
 
 use crate::interpreter::crate_host::{gen, sig::CrateFnSig, CrateHost};
+use crate::cargo_cache::host_lru;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,6 +18,8 @@ pub struct Prepared {
     pub key: String,
     pub sigs: Vec<CrateFnSig>,
     pub stubs: std::collections::HashMap<String, serde_json::Value>,
+    /// Keeps the cache entry out of eviction while the host runs (released when the host is dropped).
+    hold: Option<crate::cargo_cache::active::TreeLock>,
 }
 
 fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -131,8 +134,11 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     let dir = crates_root().join(&key);
     let exe = dir.join(exe_name());
     let stubs = stubs(project_root)?;
+    // held before the lookup, so an eviction cannot remove the host between finding it and starting it
+    let hold = host_lru::hold(&dir);
     if exe.is_file() {
-        return Ok(Some(Prepared { exe, key, sigs, stubs }));
+        host_lru::touch(&dir);
+        return Ok(Some(Prepared { exe, key, sigs, stubs, hold }));
     }
     let crates: Vec<&str> = {
         let mut c: Vec<&str> = sigs.iter().map(|s| s.krate.as_str()).collect();
@@ -172,13 +178,21 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     }
     let built = target.join("release").join(if cfg!(windows) { format!("{key}.exe") } else { key.clone() });
     if !built.is_file() && exe.is_file() {
-        return Ok(Some(Prepared { exe, key, sigs, stubs })); // a concurrent run built and moved it
+        host_lru::touch(&dir);
+        return Ok(Some(Prepared { exe, key, sigs, stubs, hold })); // a concurrent run built and moved it
     }
     if !out.status.success() || !built.is_file() {
         return Err(format!("crate host build failed (in {}):\n{}", dir.display(), String::from_utf8_lossy(&out.stderr)));
     }
     std::fs::rename(&built, &exe).or_else(|_| std::fs::copy(&built, &exe).map(|_| ())).map_err(|e| format!("{}: {e}", exe.display()))?;
-    Ok(Some(Prepared { exe, key, sigs, stubs }))
+    host_lru::touch(&dir);
+    // a build is what grows the cache: bring it back under the ceiling (this entry is held, so it stays)
+    let mut report = crate::cargo_cache::PruneReport::default();
+    host_lru::enforce(&mut report);
+    for m in &report.messages {
+        log(&format!("wj: {m}"));
+    }
+    Ok(Some(Prepared { exe, key, sigs, stubs, hold }))
 }
 
 /// Every `.wj` file of the project at `root` (not build output, caches or hidden directories), as text.
@@ -231,7 +245,7 @@ fn host_near(path: &Path, every_crate: bool, log: &mut dyn FnMut(&str)) -> Resul
 
 impl Prepared {
     pub fn into_host(self) -> CrateHost {
-        CrateHost::new(self.exe, self.key, self.sigs).with_stubs(self.stubs)
+        CrateHost::new(self.exe, self.key, self.sigs).with_stubs(self.stubs).with_guard(Box::new(self.hold))
     }
 }
 
