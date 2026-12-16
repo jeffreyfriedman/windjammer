@@ -428,3 +428,201 @@ fn main() {
     assert!(o.status.success(), "{s}");
     assert!(s.contains("101 202"), "{s}");
 }
+
+/// Every way of writing the receiver of `x.id()`, each with a type the declarations fix to `T`. With both `Port`s in
+/// scope each call is E0034 (WJ0214) whatever the receiver's shape; with one in scope it is that trait's `id`.
+const RECEIVER_SHAPES: &[(&str, &str)] = &[
+    ("a local bound to a struct literal", "    let t = T { n: 0 }\n    println(\"${t.id()}\")\n"),
+    ("a local bound to a function's result", "    let t = make()\n    println(\"${t.id()}\")\n"),
+    ("a struct literal", "    println(\"${T { n: 0 }.id()}\")\n"),
+    ("a function's result", "    println(\"${make().id()}\")\n"),
+    ("an associated function's result", "    println(\"${T::new().id()}\")\n"),
+    ("a method's result", "    println(\"${make().me().id()}\")\n"),
+    ("a field", "    let w = W { t: make() }\n    println(\"${w.t.id()}\")\n"),
+    ("a field of a field", "    let o = Outer { w: W { t: make() } }\n    println(\"${o.w.t.id()}\")\n"),
+    ("a for-loop binding over a list literal", "    for t in [make(), make()] {\n        println(\"${t.id()}\")\n    }\n"),
+    ("a for-loop binding over a typed parameter", "    each([make()])\n"),
+    ("an element of a list", "    let v = [make()]\n    println(\"${v[0].id()}\")\n"),
+    ("the `?` of an option", "    println(\"${tried()}\")\n"),
+    ("a match binding of an option", "    match maybe() {\n        Some(t) => println(\"${t.id()}\"),\n        None => {}\n    }\n"),
+    ("self in an inherent method", "    println(\"${make().via_self()}\")\n"),
+];
+
+/// The program around one shape: the two impls of `T`, helpers that give a `T`, and `main` with the shape.
+fn shape_program(uses: &str, main: &str) -> String {
+    format!(
+        r#"{TWO_PORTS}{uses}struct T {{ n: int }}
+struct W {{ t: T }}
+struct Outer {{ w: W }}
+mod m1 {{
+    use super::T
+    use super::a::Port
+    impl Port for T {{
+        fn id(self) -> int {{ 1 }}
+    }}
+}}
+mod m2 {{
+    use super::T
+    use super::b::Port
+    impl Port for T {{
+        fn id(self) -> int {{ 2 }}
+    }}
+}}
+impl T {{
+    fn new() -> T {{ T {{ n: 0 }} }}
+    fn me(self) -> T {{ self }}
+    fn via_self(self) -> int {{ self.id() }}
+}}
+fn make() -> T {{ T {{ n: 0 }} }}
+fn maybe() -> Option<T> {{ Some(make()) }}
+fn tried_id() -> Option<int> {{ Some((maybe()?).id()) }}
+fn tried() -> int {{
+    match tried_id() {{
+        Some(n) => n,
+        None => 0,
+    }}
+}}
+fn each(v: Vec<T>) {{
+    for t in v {{
+        println("${{t.id()}}")
+    }}
+}}
+fn main() {{
+{main}}}
+"#
+    )
+}
+
+#[test]
+fn wj_check_reports_an_ambiguous_method_call_whatever_the_receivers_shape() {
+    let mut missed = Vec::new();
+    for (shape, main) in RECEIVER_SHAPES {
+        let d = TempDir::new().unwrap();
+        write(d.path(), "main.wj", &shape_program("use a::Port as APort\nuse b::Port as BPort\n", main));
+        let (o, s) = run(d.path(), &["check", "main.wj"]);
+        if o.status.success() || !s.contains("WJ0214") {
+            missed.push(format!("{shape}:\n{s}"));
+        }
+    }
+    assert!(missed.is_empty(), "WJ0214 missed {} receiver shape(s):\n{}", missed.len(), missed.join("\n"));
+}
+
+#[test]
+fn the_interpreter_refuses_an_ambiguous_method_call_whatever_the_receivers_shape() {
+    let mut ran = Vec::new();
+    for (shape, main) in RECEIVER_SHAPES {
+        let d = TempDir::new().unwrap();
+        write(d.path(), "main.wj", &shape_program("use a::Port as APort\nuse b::Port as BPort\n", main));
+        let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+        if o.status.success() || !s.contains("E0034") {
+            ran.push(format!("{shape}:\n{s}"));
+        }
+    }
+    assert!(ran.is_empty(), "the interpreter ran {} ambiguous call(s):\n{}", ran.len(), ran.join("\n"));
+}
+
+#[test]
+fn every_receiver_shape_is_accepted_with_one_trait_in_scope() {
+    for (shape, main) in RECEIVER_SHAPES {
+        for one in ["use a::Port\n", "use b::Port\n"] {
+            let d = TempDir::new().unwrap();
+            write(d.path(), "main.wj", &shape_program(one, main));
+            let (o, s) = run(d.path(), &["check", "main.wj"]);
+            assert!(o.status.success(), "{shape} ({one}): {s}");
+        }
+        let d = TempDir::new().unwrap();
+        write(d.path(), "main.wj", &shape_program("use a::Port\n", main));
+        let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+        assert!(o.status.success() && s.contains('1') && !s.contains('2'), "{shape}: {s}");
+    }
+}
+
+/// `B: A`, and `T` implements `A` and an unrelated `C` that also declares `m`. Inside `B`'s default method `self.m()` is
+/// `A::m` (`Self: B` implies `Self: A`; `C` is no bound), however the impls are ordered.
+fn supertrait_program(impls: &str, supers: &str) -> String {
+    format!(
+        "trait A {{\n    fn m(&self) -> int\n}}\ntrait C {{\n    fn m(&self) -> int\n}}\ntrait X: A {{}}\ntrait B: {supers} {{\n    fn g(&self) -> int {{ self.m() }}\n}}\nstruct T {{ n: int }}\n{impls}impl X for T {{}}\nimpl B for T {{}}\nfn main() {{\n    println(\"${{B::g(T {{ n: 0 }})}}\")\n}}\n"
+    )
+}
+
+const IMPL_A: &str = "impl A for T {\n    fn m(self) -> int { 10 }\n}\n";
+const IMPL_C: &str = "impl C for T {\n    fn m(self) -> int { 30 }\n}\n";
+
+fn run_program(src: &str) -> (bool, String) {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", src);
+    let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+    (o.status.success(), s)
+}
+
+#[test]
+fn a_default_method_calls_its_supertraits_method_with_the_unrelated_traits_impl_first() {
+    let (ok, s) = run_program(&supertrait_program(&format!("{IMPL_C}{IMPL_A}"), "A"));
+    assert!(ok && s.contains("10") && !s.contains("30"), "{s}");
+}
+
+#[test]
+fn a_default_method_calls_its_supertraits_method_with_the_supertraits_impl_first() {
+    let (ok, s) = run_program(&supertrait_program(&format!("{IMPL_A}{IMPL_C}"), "A"));
+    assert!(ok && s.contains("10") && !s.contains("30"), "{s}");
+}
+
+#[test]
+fn a_default_method_calls_a_transitive_supertraits_method() {
+    // B: X, X: A: `A::m` two levels up, `C`'s impl registered first
+    let (ok, s) = run_program(&supertrait_program(&format!("{IMPL_C}{IMPL_A}"), "X"));
+    assert!(ok && s.contains("10") && !s.contains("30"), "{s}");
+}
+
+#[test]
+fn a_method_two_supertraits_declare_is_ambiguous_in_a_default_method() {
+    // B: A + C: both are bounds, so `self.m()` names neither (E0034), in either impl order
+    for impls in [format!("{IMPL_C}{IMPL_A}"), format!("{IMPL_A}{IMPL_C}")] {
+        let (ok, s) = run_program(&supertrait_program(&impls, "A + C"));
+        assert!(!ok && s.contains("E0034"), "{s}");
+    }
+}
+
+/// Receivers whose type no declaration fixes (a generic function's result, a closure's, a tuple binding): `wj check`
+/// cannot know them, so the interpreter decides E0034 on the value's type when the call runs.
+const RUNTIME_SHAPES: &[(&str, &str)] = &[
+    ("a generic function's result", "    println(\"${same(make()).id()}\")\n"),
+    ("a closure's result", "    let f = || make()\n    println(\"${f().id()}\")\n"),
+    ("a tuple binding", "    let (t, u) = (make(), make())\n    println(\"${t.id()}\")\n"),
+];
+
+#[test]
+fn the_interpreter_refuses_an_ambiguous_call_on_a_receiver_only_the_running_program_types() {
+    for (shape, main) in RUNTIME_SHAPES {
+        let d = TempDir::new().unwrap();
+        let src = shape_program("use a::Port as APort\nuse b::Port as BPort\n", main).replace("fn make()", "fn same<X>(x: X) -> X { x }\nfn make()");
+        write(d.path(), "main.wj", &src);
+        let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+        assert!(!o.status.success() && s.contains("E0034") && s.contains("a::Port") && s.contains("b::Port"), "{shape}: {s}");
+    }
+}
+
+#[test]
+fn a_receiver_only_the_running_program_types_runs_the_one_trait_in_scope() {
+    for (shape, main) in RUNTIME_SHAPES {
+        let d = TempDir::new().unwrap();
+        let src = shape_program("use a::Port\n", main).replace("fn make()", "fn same<X>(x: X) -> X { x }\nfn make()");
+        write(d.path(), "main.wj", &src);
+        let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+        assert!(o.status.success() && s.contains('1'), "{shape}: {s}");
+    }
+}
+
+#[test]
+fn an_inherent_method_answers_a_receiver_only_the_running_program_types() {
+    // `T` has its own `id`: the call is the inherent one even with both traits in scope (no E0034)
+    let main = "    println(\"${same(make()).id()}\")\n";
+    let src = shape_program("use a::Port as APort\nuse b::Port as BPort\n", main)
+        .replace("fn make()", "fn same<X>(x: X) -> X { x }\nfn make()")
+        .replace("    fn new() -> T", "    fn id(self) -> int { 7 }\n    fn new() -> T")
+        .replace("    fn via_self(self) -> int { self.id() }\n", "");
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &src);
+    let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
+    assert!(o.status.success() && s.contains('7'), "{s}");
+}
