@@ -245,3 +245,37 @@ fn main() {
     assert!(generated.contains("Token::Num(3_i64)"), "{generated}");
     assert!(generated.contains("Token::Num(4_u8)"), "{generated}");
 }
+
+/// `use wide::Token` at the top of the file and a `Token { Num(u8) }` of `mod narrow`'s own: inside `narrow`, `Token`
+/// is the module's own enum (the top-level import is not in scope there), so `Token::Num(2)` takes `u8`, while the
+/// top-level `Token::Num(1)` takes the imported `i64`. Preferring the import inside the module gave `2_i64` (E0308).
+#[test]
+fn module_enum_wins_over_a_top_level_import_inside_its_module() {
+    let generated = emitted(
+        r#"mod wide {
+    pub enum Token {
+        Num(i64),
+    }
+}
+
+mod narrow {
+    pub enum Token {
+        Num(u8),
+    }
+
+    pub fn inside() -> Token {
+        Token::Num(2)
+    }
+}
+
+use wide::Token
+
+fn main() {
+    let a = Token::Num(1)
+    narrow::inside()
+}
+"#,
+    );
+    assert!(generated.contains("Token::Num(2_u8)"), "{generated}");
+    assert!(generated.contains("Token::Num(1_i64)"), "{generated}");
+}
