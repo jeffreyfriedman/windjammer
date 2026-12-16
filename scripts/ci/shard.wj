@@ -308,24 +308,30 @@ fn final_counts(lines: Vec<string>) -> Counts {
     c
 }
 
-// the names in libtest's closing `failures:` list (the block of indented names right after a `failures:` line; the first
-// `failures:` block, which is followed by a blank line and the `---- NAME stdout ----` replays, holds no list). A third
-// source, independent of the per-test lines and of the results file.
+// the names in libtest's closing `failures:` list: the block of indented names right after the LAST `failures:` line. libtest
+// writes `failures:` twice, the first followed by a blank line and the `---- NAME stdout ----` replays (no list), the second
+// followed by the list; a replay can hold a nested program's own `failures:` list, so only the last one is this binary's (the
+// same rule as final_counts' last result line). A third source, independent of the per-test lines and of the results file.
 fn failures_list(lines: Vec<string>) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
+    let mut start = -1
     let mut i = 0
     while i < lines.len() {
         if lines[i] == "failures:" {
-            let mut j = i + 1
-            while j < lines.len() && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
-                let nm = strings.trim(lines[j])
-                if !out.contains(nm) {
-                    out.push(nm)
-                }
-                j += 1
-            }
+            start = i
         }
         i += 1
+    }
+    if start < 0 {
+        return out
+    }
+    let mut j = start + 1
+    while j < lines.len() && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
+        let nm = strings.trim(lines[j])
+        if !out.contains(nm) {
+            out.push(nm)
+        }
+        j += 1
     }
     out
 }

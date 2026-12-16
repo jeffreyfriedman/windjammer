@@ -7,6 +7,8 @@
 #   FAKE_IGNORE=NAME    `#[ignore = "needs gpu"]`: stdout `test NAME ... ignored, needs gpu`, logfile `ignored: needs gpu NAME`
 #   FAKE_NESTED_RESULT=1 the failure replay holds a nested program's full `test result: ok. 3 passed; ...` line
 #   FAKE_NESTED_RUNNING=1 as FAKE_NESTED_RESULT, and the replay also holds the nested program's `Running` / `Doc-tests` headers after its summary
+#   FAKE_NESTED_FAILLIST=1 the failure replay holds a nested program's own failure report: `failures:`, its replay, and its
+#                       closing `failures:` list naming nested::bad (no such test in this binary)
 #   FAKE_PHANTOM_FAIL=1 a child program's output puts a look-alike `test phantom::child ... FAILED` line on stdout (no such test fails)
 #   FAKE_ONLY_TARGET=1  FAKE_FAIL* / FAKE_IGNORE apply to `--test TARGET` / `--lib` runs only, not to the `all` binary
 #   FAKE_EXIT101=1      cargo exits 101 with no failed test at all
@@ -71,6 +73,18 @@ if [ $fail != 0 ]; then
     [ -n "${FAKE_NESTED_RUNNING:-}" ] && nested="test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
      Running tests/nested.rs (target/release/deps/nested-0123456789abcdef)
    Doc-tests nested"
+    [ -n "${FAKE_NESTED_FAILLIST:-}" ] && nested="${nested:+$nested
+}test nested::bad ... FAILED
+
+failures:
+
+---- nested::bad stdout ----
+nested assertion failed
+
+failures:
+    nested::bad
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out"
     printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\n%s\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n" "${fails# }" "$nested"
     for f in $fails; do printf "    %s\n" "$f"; done
     echo
