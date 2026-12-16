@@ -65,7 +65,6 @@ digraph deps {
     "fuzzy_matcher";
     "mem_report";
     "project_paths";
-    "quiet_panics";
     "source_map";
     "stdlib_surface";
     "test_module_gate";
@@ -152,12 +151,12 @@ digraph deps {
   "cargo_toml" -> "embedded_assets" [label="2"];
   "cargo_toml" -> "package" [label="1"];
   "check" -> "analyzer" [label="7"];
-  "check" -> "codegen" [label="2"];
+  "check" -> "codegen" [label="4"];
   "check" -> "compiler_config" [label="3"];
   "check" -> "debug_env" [label="29"];
   "check" -> "diagnostics" [label="49"];
   "check" -> "embedded_assets" [label="4"];
-  "check" -> "fuzzy_matcher" [label="6"];
+  "check" -> "fuzzy_matcher" [label="7"];
   "check" -> "intrinsics" [label="2"];
   "check" -> "ir" [label="39"];
   "check" -> "lexer" [label="10"];
@@ -169,8 +168,7 @@ digraph deps {
   "check" -> "parser_impl" [label="1"];
   "check" -> "program_analysis" [label="13"];
   "check" -> "project_paths" [label="2"];
-  "check" -> "quiet_panics" [label="1"];
-  "check" -> "resolve" [label="6"];
+  "check" -> "resolve" [label="7"];
   "check" -> "source_map" [label="7"];
   "check" -> "stdlib_surface" [label="9"];
   "check" -> "test_module_gate" [label="1"];
@@ -203,7 +201,6 @@ digraph deps {
   "cli" -> "optimizer" [label="1"];
   "cli" -> "package" [label="27"];
   "cli" -> "parser" [label="13"];
-  "cli" -> "quiet_panics" [label="2"];
   "cli" -> "reduce" [label="1"];
   "cli" -> "source_map" [label="6"];
   "cli" -> "stdlib_surface" [label="1"];
@@ -367,8 +364,7 @@ digraph deps {
   "interpreter" -> "lexer" [label="3"];
   "interpreter" -> "module_system" [label="15"];
   "interpreter" -> "package" [label="4"];
-  "interpreter" -> "parser" [label="161"];
-  "interpreter" -> "quiet_panics" [label="2"];
+  "interpreter" -> "parser" [label="162"];
   "interpreter" -> "resolve" [label="14"];
   "interpreter" -> "source_map" [label="22"];
   "interpreter" -> "stdlib_surface" [label="1"];
@@ -414,7 +410,6 @@ digraph deps {
   "module_system" -> "lexer" [label="3"];
   "module_system" -> "parser" [label="3"];
   "module_system" -> "project_paths" [label="1"];
-  "module_system" -> "quiet_panics" [label="1"];
   "module_system" -> "resolve" [label="3"];
   "module_system" -> "test_module_gate" [label="2"];
   "optimizer" -> "debug_env" [label="1"];

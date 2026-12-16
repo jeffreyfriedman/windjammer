@@ -47,6 +47,11 @@ impl Discovery {
         self.files.iter().flat_map(|f| f.tests.clone()).collect()
     }
 
+    /// [`Self::error_summary`] when any file failed, else `None`.
+    pub(crate) fn error_summary_opt(&self) -> Option<String> {
+        (!self.errors.is_empty()).then(|| self.error_summary())
+    }
+
     /// One readable block listing every failing file.
     pub(crate) fn error_summary(&self) -> String {
         let mut out = format!("{} file(s) could not be scanned for tests:\n", self.errors.len());

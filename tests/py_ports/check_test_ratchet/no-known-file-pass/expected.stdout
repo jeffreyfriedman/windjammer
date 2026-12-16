@@ -4,4 +4,5 @@ running 3 tests
 test a::one ... ok
 test a::two ... ok
 
-test result: ok. 3 passed
+test result: ok. 3 passed; 0 failed; 0 ignored
+stderr line
