@@ -335,3 +335,41 @@ fn a_non_utf8_tracked_path_is_hashed_exactly() {
     std::fs::write(&odd, "b\n").unwrap();
     assert_ne!(windjammer::package::lock::dir_hash(&dep).unwrap(), h, "an edit to a non-UTF-8 named tracked file is drift");
 }
+
+/// `wj lock check` (`enforce(.., true)`) on a `git archive` export of the commit that holds the lock: the export has no
+/// `.git`, so its hash comes from the directory walk, and it must equal the one written inside the checkout (Docker and
+/// tarball builds run `--locked` on such a tree).
+#[test]
+fn a_lock_written_in_a_checkout_holds_in_a_git_archive_export() {
+    let d = tempfile::tempdir().unwrap();
+    let (repo, dep) = repo_with_dep(d.path());
+    write(&repo, "dep/src/nested/more.wj", "pub fn g() -> int { 2 }\n");
+    std::fs::write(dep.join("data.bin"), b"\x00\x01binary\r\n\xff").unwrap();
+    write(&repo, "app/wj.toml", "[package]\nname = \"app\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n");
+    let app = repo.join("app");
+    update(&app).unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "lock"]);
+    assert!(enforce(&app, true).is_ok(), "the checkout matches its own lock");
+
+    let export = d.path().join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    if Command::new("git").current_dir(&export).args(["rev-parse", "--is-inside-work-tree"]).output().is_ok_and(|o| o.status.success()) {
+        eprintln!("the temp directory is inside a git work tree; an export without git cannot be set up here");
+        return;
+    }
+    let tarball = d.path().join("head.tar");
+    git(&repo, &["archive", "--format=tar", "-o", &tarball.to_string_lossy(), "HEAD"]);
+    let x = Command::new("tar").arg("-xf").arg(&tarball).arg("-C").arg(&export).output().unwrap();
+    assert!(x.status.success(), "tar: {}", String::from_utf8_lossy(&x.stderr));
+    assert!(!export.join(".git").exists());
+    assert_eq!(
+        windjammer::package::lock::dir_hash(&export.join("dep")).unwrap(),
+        windjammer::package::lock::dir_hash(&dep).unwrap(),
+        "an export of the commit hashes like the checkout"
+    );
+    assert!(enforce(&export.join("app"), true).is_ok(), "`wj lock check` in the export: {:?}", enforce(&export.join("app"), true));
+
+    write(&export, "dep/src/lib.wj", "pub fn f() -> int { 9 }\n");
+    assert!(enforce(&export.join("app"), true).is_err(), "an edit in the export is still drift");
+}
