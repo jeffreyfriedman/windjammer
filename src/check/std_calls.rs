@@ -3,6 +3,11 @@
 //! engine's functions); a module the table does not cover is never judged. Only names bound by an explicit
 //! `use std::<module>` (or its alias) count as the module, so a local value that happens to be called `path` or
 //! `log` is not mistaken for it.
+//!
+//! `WJ0006` for an import of an item a std module does not declare: `use std::fs::File`. The compiled build turns
+//! that import into `use windjammer_runtime::fs::File`, which rustc rejects (E0432). Judged only where both are
+//! known: the module lowers to its own runtime file, and that file's exports are all in
+//! `stdlib_surface::std_functions::STD_ITEMS`; so every import refused here is refused by the compiled build too.
 
 use super::front::Parsed;
 use super::locate::Locator;
@@ -18,7 +23,28 @@ pub fn run(parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
         let mut v = Calls { aliases, shadowed: HashSet::new(), loc: Locator::new(&six), macro_locs: Vec::new(), import_edit_emitted: false, out: &mut *out };
+        v.imports(&p.program.items);
         v.items(&p.program.items);
+    }
+}
+
+/// The std module whose items `use std::<module>::..` imports, when this check can judge them: the module lowers to
+/// `windjammer_runtime::<module>` (or `<module>_mod`), the runtime file the item table was read from.
+fn judged_import_module(module: &str) -> bool {
+    match crate::codegen::rust::stdlib_method_traits::classify_wj_std_import(module) {
+        crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Runtime { rust_stem } => {
+            (rust_stem == module || rust_stem == format!("{module}_mod")) && std_functions::items(module).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// The names one `use` path imports from its last segment: `File`, `{read, Metadata}`; nothing for a glob.
+fn imported_names(last: &str) -> Vec<&str> {
+    match last.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+        Some(group) => group.split(',').map(str::trim).filter(|n| !n.is_empty()).collect(),
+        None if last == "*" => Vec::new(),
+        None => vec![last],
     }
 }
 
@@ -46,6 +72,49 @@ struct Calls<'a, 'o> {
 }
 
 impl Calls<'_, '_> {
+    /// `use std::<module>::<item>` (and `{a, b}` groups) at any module depth.
+    fn imports(&mut self, items: &[Item<'_>]) {
+        for item in items {
+            match item {
+                Item::Use { path, location, .. } => {
+                    // the parser keeps a braced import as one segment: `["std::fs::{read, Metadata}"]`
+                    let full = path.join("::");
+                    let Some((module, last)) = full.strip_prefix("std::").and_then(|r| r.split_once("::")) else { continue };
+                    if last.contains("::") || !judged_import_module(module) {
+                        continue;
+                    }
+                    for name in imported_names(last) {
+                        if name == "self" || std_functions::item_exists(module, name) != Some(false) {
+                            continue;
+                        }
+                        self.missing_import(module, name, location);
+                    }
+                }
+                Item::Mod { items, .. } => self.imports(items),
+                _ => {}
+            }
+        }
+    }
+
+    fn missing_import(&mut self, module: &str, name: &str, loc: &Option<Location>) {
+        let mut d = Diagnostic::error("WJ0006", format!("unresolved import `std::{module}::{name}`: `std::{module}` declares no `{name}`"));
+        if let Some(sp) = self.loc.word(loc, name) {
+            d = d.at(sp.with_label(format!("not an item of std::{module}")));
+        }
+        let items = std_functions::items(module).unwrap_or_default();
+        let fns = std_functions::module(module).unwrap_or_default();
+        let best = items
+            .iter()
+            .chain(fns)
+            .map(|n| (crate::fuzzy_matcher::levenshtein_distance(name, n), *n))
+            .filter(|(dist, _)| *dist <= (name.len() / 3).clamp(1, 3))
+            .min();
+        self.out.push(match best {
+            Some((_, n)) => d.with_help(format!("an item with a similar name exists: `std::{module}::{n}`")),
+            None => d.with_help(format!("`wj docs {module}` lists what std::{module} provides")),
+        });
+    }
+
     fn items(&mut self, items: &[Item<'_>]) {
         for item in items {
             match item {
