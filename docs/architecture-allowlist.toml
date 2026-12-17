@@ -327,15 +327,15 @@
 
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
-"src/codegen/rust/ir_call_site.rs" = 10387
+"src/codegen/rust/ir_call_site.rs" = 10377
 
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 2125
 
 "src/codegen/rust/self_analysis.rs" = 2025
 
-"src/codegen/rust/signature_promotion.rs" = 4334
+"src/codegen/rust/signature_promotion.rs" = 4327
 
-"src/codegen/rust/statement_generation.rs" = 2414
+"src/codegen/rust/statement_generation.rs" = 2410
 
 "src/codegen/rust/stdlib_method_traits.rs" = 2423
 
@@ -395,11 +395,11 @@
 
 "src/codegen/rust/function_generation_prepare.rs::refresh_method_registry_from_emitted_formals" = 373
 
-"src/codegen/rust/function_wrapping_generation.rs::generate_wrapped_function_body" = 383
+"src/codegen/rust/function_wrapping_generation.rs::generate_wrapped_function_body" = 381
 
 "src/codegen/rust/import_generation/use_statement_generation.rs::generate_use" = 380
 
-"src/codegen/rust/ir_call_site.rs::apply_ir_call_site_coercion" = 3770
+"src/codegen/rust/ir_call_site.rs::apply_ir_call_site_coercion" = 3763
 
 "src/codegen/rust/ir_call_site.rs::apply_post_ir_forwarder_owned_outer_and_reuse" = 353
 
@@ -409,7 +409,7 @@
 
 "src/codegen/rust/ir_call_site.rs::maybe_auto_clone_call_arg" = 307
 
-"src/codegen/rust/ir_call_site.rs::reconcile_post_ir_mut_borrow_and_owned_peel" = 1235
+"src/codegen/rust/ir_call_site.rs::reconcile_post_ir_mut_borrow_and_owned_peel" = 1232
 
 "src/codegen/rust/item_generation.rs::generate_impl" = 391
 
@@ -425,7 +425,7 @@
 
 "src/codegen/rust/method_call_expression_generation/receiver.rs::mc_build_method_receiver_string" = 317
 
-"src/codegen/rust/program_generation.rs::generate_program" = 995
+"src/codegen/rust/program_generation.rs::generate_program" = 989
 
 "src/codegen/rust/stdlib_method_signatures.rs::init_stdlib_method_signatures" = 345
 
