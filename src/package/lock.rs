@@ -142,14 +142,37 @@ fn is_wj_output(rel: &[u8]) -> bool {
     false
 }
 
-/// A git command rooted at `dir` with a clean environment: every `GIT_*` variable is dropped (they can redirect the
-/// repository, index, config or namespace) except `GIT_EXEC_PATH`, and the file system monitor is off.
+/// The variables that point git at a repository, index, object store, config or namespace: git's own list of what a
+/// hook must unset before it works on another repository (`git rev-parse --local-env-vars`; `GIT_INTERNAL_SUPER_PREFIX`
+/// is listed by older git) plus `GIT_NAMESPACE`. wj started from a hook or `git rebase -x` inherits them, and they would
+/// make the hash read the calling repository. They are removed from the child by name, so nothing here reads the
+/// environment. A unit test checks that the installed git lists nothing this misses.
+const REPOSITORY_VARS: &[&str] = &[
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+];
+
+/// A git command rooted at `dir` without the calling repository's variables ([`REPOSITORY_VARS`]) and with the file
+/// system monitor off.
 fn git_cmd(dir: &Path, git: &str) -> std::process::Command {
     let mut c = std::process::Command::new(git);
-    for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with("GIT_") && k != "GIT_EXEC_PATH" {
-            c.env_remove(k);
-        }
+    for k in REPOSITORY_VARS {
+        c.env_remove(k);
     }
     c.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false"]);
     c
@@ -231,9 +254,17 @@ fn c_quote(rel: &[u8]) -> Vec<u8> {
 /// The blob ids git computes for these files as they are in the working tree, in order: `git hash-object
 /// --stdin-paths` applies `.gitattributes` (`text`, `-text`, `binary`, `eol`), git's own binary detection and any clean
 /// filter exactly as `git add` would.
+///
+/// `--stdin-paths` reads each path relative to the work tree's top, not to `dir`, so each one is `dir`'s prefix (`git
+/// rev-parse --show-prefix`, always `/`-separated) plus its path under `dir`. No absolute path is built: on Windows a
+/// canonical path has the `\\?\` verbatim prefix, which git does not read as a path inside the work tree.
 fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String> {
     if rels.is_empty() {
         return Ok(Vec::new());
+    }
+    let mut prefix = git_out(dir, git, &["rev-parse", "--show-prefix"])?;
+    if prefix.last() == Some(&b'\n') {
+        prefix.pop();
     }
     let mut child = git_cmd(dir, git)
         .args(["hash-object", "--stdin-paths"])
@@ -243,16 +274,12 @@ fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String
         .spawn()
         .map_err(|e| format!("cannot hash {}: it is inside a git work tree but `{git}` failed to run: {e}", dir.display()))?;
     let mut stdin = child.stdin.take().expect("piped");
-    // `hash-object --stdin-paths` reads paths relative to the work tree's top, not to `dir`: hand it absolute paths.
-    let base = std::fs::canonicalize(dir).map_err(|e| format!("cannot hash {}: {e}", dir.display()))?;
-    let base = path_bytes(&base);
     let input: Vec<u8> = rels
         .iter()
         .flat_map(|r| {
-            let mut abs = base.clone();
-            abs.push(b'/');
-            abs.extend_from_slice(r);
-            c_quote(&abs).into_iter().chain(std::iter::once(b'\n'))
+            let mut from_top = prefix.clone();
+            from_top.extend_from_slice(r);
+            c_quote(&from_top).into_iter().chain(std::iter::once(b'\n'))
         })
         .collect();
     let writer = std::thread::spawn(move || {
@@ -269,6 +296,15 @@ fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String
         return Err(format!("cannot hash {}: `git hash-object` returned {} ids for {} files", dir.display(), ids.len(), rels.len()));
     }
     Ok(ids)
+}
+
+/// The id git gives a blob of these bytes in a SHA-1 repository: SHA-1 of `blob <len>\0` and the bytes. Outside git it
+/// stands in for `git hash-object`, so the walk and the git listing digest an unconverted file the same way.
+fn git_blob_id(bytes: &[u8]) -> String {
+    let mut h = sha1::Sha1::new();
+    h.update(format!("blob {}\0", bytes.len()).as_bytes());
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// SHA-256 over the files of a package directory: sorted relative paths, kinds and content digests.
@@ -289,12 +325,17 @@ fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String
 ///   elsewhere);
 /// * a symlink hashes its link text (as `git archive` stores it), never the file it points at; a submodule hashes its
 ///   pinned commit id; a tracked file missing from the working tree is an error;
-/// * paths are read as raw bytes (`-z`), so non-UTF-8 names are exact; every `GIT_*` variable but `GIT_EXEC_PATH` is
-///   dropped from git's environment.
+/// * paths are read as raw bytes (`-z`), so non-UTF-8 names are exact; the calling repository's variables
+///   (`REPOSITORY_VARS`) are dropped from git's environment.
+///
 /// Inside a work tree a git failure (git missing, corrupt index, conflicts, ownership) is an error, not a fallback. The
-/// directory walk is used only when there is no `.git` above `dir` or git lists nothing (a package whose files are all
-/// ignored, such as generated output): it counts every file and symlink except `.git` and wj's own output, and digests file bytes with
-/// SHA-256 itself, so a hash taken outside git differs from one taken inside by construction.
+/// directory walk is used only when there is no `.git` above `dir` or git lists nothing (a `git archive` or tarball
+/// export, a package whose files are all ignored such as generated output): it counts every file and symlink except
+/// `.git` and wj's own output, and digests each file as the git blob id of its bytes (`git_blob_id`). So a lock written
+/// in a checkout holds in an export of the same commit (`wj lock check`, `wj build --locked` in Docker or from a
+/// tarball): the export's files are the committed blobs. Known limits of that equality: a repository in git's SHA-256
+/// object format (its ids are not SHA-1), a file the export converts on the way out (`eol=crlf`, `export-subst`,
+/// `export-ignore`), a submodule (an export has no pin) and, off Unix, the executable bit (an export has no mode).
 pub fn dir_hash(dir: &Path) -> Result<String, String> {
     dir_hash_with_git(dir, "git")
 }
@@ -348,7 +389,7 @@ fn dir_hash_with_git(dir: &Path, git: &str) -> Result<String, String> {
     } else {
         file_idx
             .iter()
-            .map(|i| std::fs::read(&items[*i].abs).map(|b| Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect::<String>()).map_err(|e| format!("cannot read {}: {e}", items[*i].abs.display())))
+            .map(|i| std::fs::read(&items[*i].abs).map(|b| git_blob_id(&b)).map_err(|e| format!("cannot read {}: {e}", items[*i].abs.display())))
             .collect::<Result<_, _>>()?
     };
     let mut next = digests.into_iter();
@@ -365,41 +406,6 @@ fn dir_hash_with_git(dir: &Path, git: &str) -> Result<String, String> {
         h.update(&bytes);
     }
     Ok(format!("sha256:{}", h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_git_failure_inside_a_work_tree_is_an_error_not_a_fallback() {
-        let d = tempfile::tempdir().unwrap();
-        let run = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(d.path()).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success());
-        std::fs::create_dir_all(d.path().join("dep/src")).unwrap();
-        std::fs::write(d.path().join("dep/src/lib.wj"), "x\n").unwrap();
-        run(&["init", "-q"]);
-        run(&["add", "."]);
-        run(&["commit", "-q", "-m", "init"]);
-        let err = dir_hash_with_git(&d.path().join("dep"), "wj-no-such-git-program").unwrap_err();
-        assert!(err.contains("failed to run"), "{err}");
-        assert!(dir_hash_with_git(&d.path().join("dep"), "git").is_ok());
-    }
-
-    #[test]
-    fn without_a_git_ancestor_the_walk_needs_no_git() {
-        let d = tempfile::tempdir().unwrap();
-        if inside_git_work_tree(d.path()) {
-            return; // TMPDIR inside a checkout: this case cannot be set up here
-        }
-        std::fs::create_dir_all(d.path().join("p/src")).unwrap();
-        std::fs::write(d.path().join("p/src/lib.wj"), "x\n").unwrap();
-        assert!(dir_hash_with_git(&d.path().join("p"), "wj-no-such-git-program").is_ok());
-    }
-
-    #[test]
-    fn c_quote_survives_newlines_quotes_and_high_bytes() {
-        assert_eq!(c_quote(b"a\"b\\c\nd\xff"), b"\"a\\\"b\\\\c\\012d\\377\"".to_vec());
-    }
 }
 
 fn entry_of(n: &DepNode, deps: Vec<String>) -> Result<LockEntry, String> {
@@ -574,3 +580,62 @@ pub fn enforce(root: &Path, strict: bool) -> Result<Vec<String>, String> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_git_failure_inside_a_work_tree_is_an_error_not_a_fallback() {
+        let d = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(d.path()).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success());
+        std::fs::create_dir_all(d.path().join("dep/src")).unwrap();
+        std::fs::write(d.path().join("dep/src/lib.wj"), "x\n").unwrap();
+        run(&["init", "-q"]);
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "init"]);
+        let err = dir_hash_with_git(&d.path().join("dep"), "wj-no-such-git-program").unwrap_err();
+        assert!(err.contains("failed to run"), "{err}");
+        assert!(dir_hash_with_git(&d.path().join("dep"), "git").is_ok());
+    }
+
+    #[test]
+    fn without_a_git_ancestor_the_walk_needs_no_git() {
+        let d = tempfile::tempdir().unwrap();
+        if inside_git_work_tree(d.path()) {
+            return; // TMPDIR inside a checkout: this case cannot be set up here
+        }
+        std::fs::create_dir_all(d.path().join("p/src")).unwrap();
+        std::fs::write(d.path().join("p/src/lib.wj"), "x\n").unwrap();
+        assert!(dir_hash_with_git(&d.path().join("p"), "wj-no-such-git-program").is_ok());
+    }
+
+    #[test]
+    fn every_repository_variable_git_knows_is_dropped() {
+        let Ok(o) = std::process::Command::new("git").args(["rev-parse", "--local-env-vars"]).output() else {
+            return;
+        };
+        let listed = String::from_utf8_lossy(&o.stdout).to_string();
+        let missing: Vec<&str> = listed.lines().filter(|v| !REPOSITORY_VARS.contains(v)).collect();
+        assert!(missing.is_empty(), "git names repository variables the lock hash keeps: {missing:?}");
+        let c = git_cmd(Path::new("."), "git");
+        let dropped = c.get_envs().filter(|(_, v)| v.is_none()).count();
+        assert_eq!(dropped, REPOSITORY_VARS.len());
+    }
+
+    #[test]
+    fn the_walk_digests_a_file_as_git_does() {
+        let d = tempfile::tempdir().unwrap();
+        for (i, bytes) in [&b""[..], &b"x\n"[..], &b"a\r\nb\0c\xff"[..]].iter().enumerate() {
+            let f = d.path().join(format!("f{i}"));
+            std::fs::write(&f, bytes).unwrap();
+            let o = std::process::Command::new("git").args(["hash-object", "--no-filters"]).arg(&f).output().unwrap();
+            assert!(o.status.success());
+            assert_eq!(git_blob_id(bytes), String::from_utf8_lossy(&o.stdout).trim(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn c_quote_survives_newlines_quotes_and_high_bytes() {
+        assert_eq!(c_quote(b"a\"b\\c\nd\xff"), b"\"a\\\"b\\\\c\\012d\\377\"".to_vec());
+    }
+}
