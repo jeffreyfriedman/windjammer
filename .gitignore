@@ -85,3 +85,9 @@ crates/windjammer-playground/target/
 # release scorecard inputs written by the verification flow (contract: results/README.md)
 /results/*.json
 /~/
+
+# Published documentation artifacts: built by `wj-docs gen --out` (default target/docs-gen/), never committed
+# (docs/design/generated-files-out-of-git.md; gated by tools/docs_truth/genfiles.rs)
+/docs/generated/metrics.json
+/docs/generated/deps.md
+/docs/generated/deps.dot
