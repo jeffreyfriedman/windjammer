@@ -10,7 +10,7 @@ use super::engine::*;
 use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
-use crate::resolve::{noun, Collected, Def, DefId, DefKind, Found, ResolvedProgram};
+use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -172,6 +172,7 @@ impl Interpreter {
         }
         let reg: Result<(), RuntimeError> = all.iter().zip(&ids).try_for_each(|(f, &m)| self.register_items(m, &f.program.items));
         self.project_loading = false;
+        let impls = std::mem::take(&mut self.deferred_impls);
         reg?;
         let inputs: Vec<crate::resolve::ParsedFile<'static>> = all
             .iter()
@@ -183,7 +184,6 @@ impl Interpreter {
         self.own_crate = own.clone();
         let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
-        self.reject_shadowed_type_names(&resolved)?;
         let module_ids = self.module_ids(&resolved.collected);
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
         if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
@@ -194,6 +194,10 @@ impl Interpreter {
             return Err(semantic_at(format!("{}: add `{}` to the module (WJ0194)", bad.message(&resolved), bad.line(&resolved)), bad.location.as_ref()));
         }
         self.bind_uses(&resolved, &module_ids)?;
+        // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
+        for (m, block) in impls {
+            self.register_impl(m, block);
+        }
         packages.check_calls(&resolved, &|head, full| self.knows_module(head, full, &rust_crates))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
@@ -262,37 +266,6 @@ impl Interpreter {
             .filter(|d| d.kind == DefKind::Module)
             .filter_map(|d| by_path.get(&d.path).map(|&m| (d.id, m)))
             .collect()
-    }
-
-    /// Structs and enums with a shared name are keyed by module path (`type_keys.rs`); traits are still keyed by name,
-    /// so refuse (loudly) programs where that would merge two traits.
-    fn reject_shadowed_type_names(&self, r: &ResolvedProgram<'static>) -> Result<(), RuntimeError> {
-        let mut seen: HashMap<&str, &Def> = HashMap::new();
-        for d in r.collected.defs.iter() {
-            if !matches!(d.kind, DefKind::Trait) {
-                continue;
-            }
-            if let Some(prev) = seen.get(d.name.as_str()) {
-                if prev.module != d.module {
-                    let m = |x: &Def| {
-                        let p = r.collected.module_path_of(x.module);
-                        if p.is_empty() { "crate".to_string() } else { p.to_string() }
-                    };
-                    let what = format!(
-                        "{} `{}` is defined in two modules (`{}` and `{}`)",
-                        noun(d.kind),
-                        d.name,
-                        m(prev),
-                        m(d)
-                    );
-                    let (file, line, col) = d.location.as_ref().map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
-                    let e = super::preflight::err("modules.same_name_types", what, &file, line, col);
-                    return Err(e);
-                }
-            }
-            seen.insert(&d.name, d);
-        }
-        Ok(())
     }
 
     fn import_for(&self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, d: &Def) -> Option<Import> {
