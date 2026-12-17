@@ -79,12 +79,10 @@ impl<'ast> CodeGenerator<'ast> {
             match cur {
                 Type::Option(inner) | Type::Result(inner, _) => cur = inner.as_ref(),
                 Type::Reference(inner) | Type::MutableReference(inner) => cur = inner.as_ref(),
-                Type::Parameterized(name, args)
-                    if (name == "Option" || name == "Result") && !args.is_empty() =>
-                {
-                    cur = &args[0];
-                }
-                _ => return cur,
+                other => match other.parameterized_wrapper_payload() {
+                    Some(payload) => cur = payload,
+                    None => return cur,
+                },
             }
         }
     }
@@ -275,12 +273,10 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Vec(inner) | Type::Array(inner, _) => {
                 Self::assignment_target_needs_int_codegen_context(inner)
             }
-            Type::Parameterized(name, args)
-                if (name == "Option" || name == "Result") && !args.is_empty() =>
-            {
-                Self::assignment_target_needs_int_codegen_context(&args[0])
-            }
-            other => Self::is_int_numeric_type(other),
+            other => match other.parameterized_wrapper_payload() {
+                Some(payload) => Self::assignment_target_needs_int_codegen_context(payload),
+                None => Self::is_int_numeric_type(other),
+            },
         }
     }
 

@@ -6,11 +6,12 @@ use super::index::Index;
 use crate::diagnostics::Diagnostic;
 use crate::parser::{BinaryOp, EnumPatternBinding, ImplBlock, Literal, MatchArm, Pattern};
 
-/// Required methods of a project trait that the impl does not define.
+/// Required methods of the project trait the impl implements (resolved through the impl's scope) that it does not
+/// define. A trait name the index cannot resolve to one declaration is not judged.
 pub fn missing_trait_items(idx: &Index, block: &ImplBlock<'_>) -> Option<(String, Vec<String>)> {
     let tr = block.trait_name.as_deref()?;
     let tr = tr.rsplit("::").next().unwrap_or(tr);
-    let req = idx.required.get(tr)?;
+    let req = idx.required_items(block)?;
     let missing: Vec<String> = req
         .iter()
         .filter(|m| !block.functions.iter().any(|f| &f.name == *m))
