@@ -9,12 +9,14 @@ use std::process
 use std::strings
 
 const KNOWN: string = ".config/known-test-failures.txt"
-const OUTPUT_COPY: string = "/tmp/test-ratchet-output.txt"
+fn output_copy() -> string {
+    env.get_or("TMPDIR", "/tmp") + "/test-ratchet-output.txt"
+}
 
 // run `cargo test ARGS` with stderr folded into stdout; the output reaches the terminal as it is produced and a copy lands in
-// OUTPUT_COPY. Returns cargo's exit status (not tee's).
+// output_copy(). Returns cargo's exit status (not tee's).
 fn cargo_test_tee(args: Vec<string>) -> int {
-    let mut argv = ["-c", "cargo test \"$@\" 2>&1 | tee " + OUTPUT_COPY + "; exit " + "$" + "{PIPESTATUS[0]}", "bash"]
+    let mut argv = ["-c", "cargo test \"$@\" 2>&1 | tee " + output_copy() + "; exit " + "$" + "{PIPESTATUS[0]}", "bash"]
     for a in args {
         argv.push(a)
     }
@@ -85,7 +87,7 @@ fn main() {
     if !fs.is_file(KNOWN) {
         println("⚠️  No known-failures file at ${KNOWN} — running tests normally")
         let code = cargo_test_tee(cargo_args)
-        if code == 0 && zero_tests(strings.split_lines(fs.read_to_string(OUTPUT_COPY) ?? "")) {
+        if code == 0 && zero_tests(strings.split_lines(fs.read_to_string(output_copy()) ?? "")) {
             println("FAIL: 0 tests ran (the filter matched nothing)")
             process.exit(1)
         }
@@ -104,7 +106,7 @@ fn main() {
     println("🔧 Running tests with ratcheting (known failures: ${known.len()})")
     println("")
     let code = cargo_test_tee(cargo_args)
-    let lines = strings.split_lines(fs.read_to_string(OUTPUT_COPY) ?? "")
+    let lines = strings.split_lines(fs.read_to_string(output_copy()) ?? "")
     if code == 0 {
         if zero_tests(lines) {
             println("FAIL: 0 tests ran (the filter matched nothing)")

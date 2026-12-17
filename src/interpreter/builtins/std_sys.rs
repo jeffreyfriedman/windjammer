@@ -221,6 +221,13 @@ fn register_fs(r: &mut Registry) {
         let r = write_gated(it, path.as_str(), &data, false)?;
         unit_res(r)
     });
+    r.func("fs::append_bytes", |it, a| {
+        let data = bytes_of(it, arg(&a, 1, "append_bytes")?)?;
+        let path = arg_str(&a, 0, "append_bytes")?;
+        let r = write_gated(it, path.as_str(), &data, true)?;
+        unit_res(r)
+    });
+    r.func("fs::sync", |_, a| unit_res(crate::platform::sync_path(Path::new(arg_str(&a, 0, "sync")?.as_str()))));
     r.func("fs::copy", |it, a| {
         use crate::interpreter::caps::WriteOpen;
         let (from, to) = (arg_str(&a, 0, "copy")?, arg_str(&a, 1, "copy")?);

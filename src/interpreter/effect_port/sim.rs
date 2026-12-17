@@ -112,6 +112,7 @@ fn canonical_op(path: &str) -> String {
         "path::canonicalize" => "fs::canonicalize",
         "fs::read_bytes" => "fs::read",
         "fs::write_string" | "fs::write_bytes" => "fs::write",
+        "fs::append_bytes" => "fs::append",
         "env::set_var" => "env::set",
         "env::remove_var" => "env::remove",
         other => return other.to_string(),
@@ -184,6 +185,17 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
                 "fs::remove_dir" => w.fs.remove_dir(&a0),
                 _ => w.fs.remove_dir_all(&a0),
             })
+        }
+        // the simulated disk is always durable: sync only asks that the path exists
+        "fs::sync" => {
+            if w.fault() {
+                return Ok(err_str(EIO));
+            }
+            if w.fs.exists(&a0) {
+                Value::ok(Value::Unit)
+            } else {
+                err_str(ENOENT)
+            }
         }
         "fs::exists" => Value::Bool(w.fs.exists(&a0)),
         "fs::is_file" => Value::Bool(w.fs.is_file(&a0)),

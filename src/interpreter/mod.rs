@@ -59,6 +59,8 @@ mod resolved;
 pub mod repl;
 pub mod source_scan;
 pub mod runner;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod test_watchdog;
 mod sched;
 mod virtual_cwd;
 mod scope;
