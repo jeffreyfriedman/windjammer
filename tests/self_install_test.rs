@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
+#[path = "common/exec_copy.rs"]
+mod exec_copy;
+
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 fn files_under(root: &Path) -> Vec<PathBuf> {
@@ -28,7 +31,7 @@ fn files_under(root: &Path) -> Vec<PathBuf> {
 /// A copy of the `wj` binary in a directory that has no `Cargo.toml`/`src` above it.
 fn detached_wj(dir: &Path) -> PathBuf {
     let dest = dir.join("wj-detached");
-    fs::copy(WJ, &dest).unwrap();
+    exec_copy::copy_executable(Path::new(WJ), &dest);
     dest
 }
 
