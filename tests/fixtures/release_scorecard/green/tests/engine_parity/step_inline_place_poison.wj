@@ -1,0 +1,4 @@
+// fixture: the C2 parity program
+fn main() {
+    println("ok")
+}
