@@ -1230,8 +1230,7 @@ pub(crate) fn emitted_owned_arg_contract(sig: &FunctionSignature, param_idx: usi
                     Some(OwnershipMode::MutBorrowed)
                 )
                 && !converged_to_ref;
-        let is_vec = matches!(bare, Type::Vec(_))
-            || matches!(bare, Type::Parameterized(name, _) if name == "Vec");
+        let is_vec = bare.is_vec_type();
         // Vec defaults to owned emission (regression-056), but body-converged `&Vec` / Borrowed
         // must not claim an owned contract — call sites need `&arg` (cross-crate upload_*).
         if is_non_copy_non_text || (is_vec && !converged_to_ref) {
@@ -1792,9 +1791,9 @@ pub(crate) fn wj_ast_bare_owned_non_text_type(t: &Type) -> bool {
     if crate::codegen::rust::types::is_windjammer_text_type(t) {
         return false;
     }
-    if matches!(t, Type::Vec(_))
-        || matches!(t, Type::Parameterized(name, _) if name == "Vec" || name == "Map" || name == "HashMap")
-        || matches!(t, Type::Custom(name) if { let base = name.split('<').next().unwrap_or(""); base == "Vec" || base == "Map" || base == "HashMap" })
+    use crate::parser::BuiltinContainer::{HashMap, Vec};
+    if matches!(t.builtin_container(), Some(Vec | HashMap))
+        || matches!(t, Type::Custom(name) if matches!(Type::builtin_container_of_custom_text(name), Some(Vec | HashMap)))
     {
         return true;
     }
@@ -1840,13 +1839,7 @@ pub(crate) fn bare_formal_is_vec_or_map(sig: &FunctionSignature, param_idx: usiz
         if matches!(t, Type::Reference(_) | Type::MutableReference(_)) {
             return false;
         }
-        matches!(t, Type::Vec(_))
-            || matches!(t, Type::Parameterized(name, _) if name == "Vec")
-            || matches!(
-                t,
-                Type::Parameterized(name, _)
-                    if name == "HashMap" || name == "Map" || name == "BTreeMap"
-            )
+        t.builtin_container().is_some()
     });
     if !formal_is_container {
         return false;
