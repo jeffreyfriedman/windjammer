@@ -1,3 +1,5 @@
+// oracle: check
 pub fn draw(s: string) {
     println("{}", s)
+//~@5 WARN W0008 `println` with a `{}` format string: use `${..}` i
 }

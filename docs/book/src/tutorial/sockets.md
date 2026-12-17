@@ -4,8 +4,9 @@
 `std::net` has an HTTP client and server for the common case, and raw sockets for the rest: a line protocol, a wire
 format of your own, a metrics port. A socket is a handle you read from and write to. Three types cover it:
 `TcpListener` (accept connections), `TcpStream` (a connection) and `UdpSocket` (datagrams). Errors are plain strings with a
-fixed vocabulary (`connection refused`, `timed out`, `connection reset`, `address in use`, `unexpected end of stream`) so a
-program can match on them.
+fixed vocabulary (`connection refused`, `timed out`, `connection reset`, `connection aborted`, `address in use`,
+`unexpected end of stream`) so a program can match on them. A reset or an abort ends with the OS code when there is one,
+as in `connection reset (os error 10054)`, so match those two with `starts_with`.
 
 A network is an outside resource, so a program must be granted it. `net.listen` covers `bind`, and `net.connect` covers
 `connect` and every datagram a UDP socket sends. Grants name hosts, and a pattern without a port means any port. Without a
