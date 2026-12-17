@@ -1,6 +1,7 @@
 //! `wj-docs`: generate and verify documentation (see docs/CONTRIBUTING-docs.md).
 //!
 //!   wj-docs gen [--check]      rewrite (or verify) generated files and `wj:gen` regions
+//!   wj-docs gen --out [DIR]    write the published artifacts (metrics.json, deps.md, deps.dot) to DIR (default target/docs-gen); they are never committed
 //!   wj-docs check [NAME..]     run all checks (or: gen regions fences links claims freshness proposal ebnf spec-grammar)
 //!   wj-docs book-extract DIR  write the book's runnable samples (scripts/book/book_samples.wj runs them)
 //!   wj-docs book-regen [--wj PATH]  rewrite every `rust,generated` fence from real `wj build --no-cargo` output, and the Run links
@@ -17,7 +18,7 @@ mod docs_truth;
 #[path = "wj_cli_args.rs"]
 mod wj_cli_args;
 
-use docs_truth::{book, book_regen, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, spec_grammar, Ctx, Finding};
+use docs_truth::{book, book_regen, bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, spec_grammar, Ctx, Finding};
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // the parser/lexer panic on junk snippets; checks catch it
@@ -25,7 +26,7 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let ctx = Ctx { root, cli: wj_cli_args::Cli::command() };
     let code = match args.first().map(|s| s.as_str()) {
-        Some("gen") => gen(&ctx, args.iter().any(|a| a == "--check")),
+        Some("gen") => gen(&ctx, args.iter().any(|a| a == "--check"), out_dir(&args)),
         Some("check") => check(&ctx, &args[1..]),
         Some("update-baseline") => update_baseline(&ctx),
         Some("book-extract") if args.len() == 2 => match book::extract(&ctx, std::path::Path::new(&args[1])) {
@@ -69,7 +70,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("usage: wj-docs gen [--check] | check [gen|regions|fences|links|claims|freshness|proposal|ebnf|spec-grammar|book].. | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
+            eprintln!("usage: wj-docs gen [--check] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book].. | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
             2
         }
     };
@@ -85,7 +86,29 @@ fn report(fs: &[Finding]) -> i32 {
     (n > 0) as i32
 }
 
-fn gen(ctx: &Ctx, check_only: bool) -> i32 {
+/// `--out [DIR]`: where to write the published (never committed) artifacts; DIR defaults to `target/docs-gen`.
+fn out_dir(args: &[String]) -> Option<PathBuf> {
+    let i = args.iter().position(|a| a == "--out")?;
+    Some(match args.get(i + 1).filter(|d| !d.starts_with("--")) {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(genfiles::DEFAULT_OUT_DIR),
+    })
+}
+
+fn gen(ctx: &Ctx, check_only: bool, out: Option<PathBuf>) -> i32 {
+    if let Some(dir) = out {
+        let dir = if dir.is_absolute() { dir } else { ctx.root.join(dir) };
+        return match genfiles::write_published(ctx, &dir) {
+            Ok(files) => {
+                files.iter().for_each(|f| println!("wrote {f}"));
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
     if check_only {
         let cfg = config::load(ctx);
         let mut fs = genfiles::check(ctx);
@@ -126,6 +149,7 @@ fn check(ctx: &Ctx, which: &[String]) -> i32 {
             "fences" => fs.extend(fences::check_all(ctx, &cfg)),
             "links" => fs.extend(links::check_all(ctx, &cfg)),
             "claims" => fs.extend(claims::check_all(ctx, &cfg)),
+            "bounds" => fs.extend(bounds::check_all(ctx, &cfg)),
             "freshness" => fs.extend(freshness::check_all(ctx, &cfg)),
             "proposal" => fs.extend(proposal::check_all(ctx)),
             "ebnf" => fs.extend(ebnf::check_all(ctx, &cfg)),
