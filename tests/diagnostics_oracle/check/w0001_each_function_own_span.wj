@@ -1,0 +1,24 @@
+// Every function's W0001 lands on that function's own parameter. A lookup that misses falls back to the first `&mut `
+// in the file, which put the second function's finding on the first and merged a later one into an earlier one.
+
+fn first(v: &mut Vec<int>, n: int) {
+//~@13+5 ERROR W0001 explicit ownership annotation
+    v.push(n)
+}
+
+fn second(v: &mut Vec<int>) {
+//~@14+5 ERROR W0001 explicit ownership annotation
+    v.push(1)
+}
+
+fn third(v: &mut Vec<int>) -> int {
+//~@13+5 ERROR W0001 explicit ownership annotation
+    v.push(2)
+    v.len() as int
+}
+
+fn fourth(v: &mut Vec<int>) -> int {
+//~@14+5 ERROR W0001 explicit ownership annotation
+    v.push(3)
+    v.len() as int
+}

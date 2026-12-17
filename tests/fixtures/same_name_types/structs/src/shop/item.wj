@@ -1,0 +1,23 @@
+pub struct Item {
+    pub label: string,
+    pub price: int,
+    pub sold: bool,
+}
+
+impl Item {
+    pub fn new(label: string, price: int) -> Item {
+        Item { label: label, price: price, sold: false }
+    }
+
+    pub fn describe(self) -> string {
+        "${self.label} @ ${self.price}"
+    }
+
+    pub fn discounted(self, pct: int) -> int {
+        self.price - self.price * pct / 100
+    }
+
+    pub fn sell(self) {
+        self.sold = true
+    }
+}
