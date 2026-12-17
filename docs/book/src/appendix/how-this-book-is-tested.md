@@ -21,20 +21,18 @@ too. The number of ignored blocks and of interpreter-only blocks are each a ratc
 Multi-file projects are shell blocks (`sh,verify`) that write their files and end with `cd DIR && wj run`; each one also
 runs as a project in the interpreter and compiled, with the same agreement check.
 
-<!-- wj:gen name=book_stats -->
-| Measure | Count |
+| Measure | Bound |
 |---|---|
-| Programs in the book | 135 |
-| Blocks marked `ignore` | 0 |
-| Programs that run interpreted only | 4 |
-| Chapters still to be written | 0 |
-| Pages | 62 |
-| Promises no page mentions yet | 0 |
-| Language features in the registry | 44 |
-| Registry features no page covers yet | 0 |
-<!-- wj:end -->
+| Programs in the book | <!-- wj:claim key=book.examples op=>= value=130 -->more than 130<!-- /wj:claim --> |
+| Blocks marked `ignore` | <!-- wj:claim key=book.examples_ignored op=<= value=0 -->none<!-- /wj:claim --> |
+| Programs that run interpreted only | <!-- wj:claim key=book.examples_interpreter_only op=<= value=4 -->at most 4<!-- /wj:claim --> |
+| Chapters still to be written | <!-- wj:claim key=book.drafts op=<= value=0 -->none<!-- /wj:claim --> |
+| Pages | <!-- wj:claim key=book.pages op=>= value=60 -->at least 60<!-- /wj:claim --> |
+| Promises no page mentions yet | <!-- wj:claim key=book.promises_uncovered op=<= value=0 -->none<!-- /wj:claim --> |
+| Language features in the registry | <!-- wj:claim key=book.features op=>= value=40 -->at least 40<!-- /wj:claim --> |
+| Registry features no page covers yet | <!-- wj:claim key=book.features_uncovered op=<= value=0 -->none<!-- /wj:claim --> |
 
-These numbers are generated from the book itself.
+These bounds are checked against the book itself on every run, so each one is true; the exact counts are derived on demand with `wj-docs gen --out`.
 
 ## Reference pages
 

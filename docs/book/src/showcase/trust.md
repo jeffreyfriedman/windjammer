@@ -9,33 +9,17 @@ any difference is a recorded finding that has to shrink.
 ## What is compared
 
 **This book.** Every program in it runs interpreted and compiled, and the two outputs must be equal. The number of programs,
-counting the ones that run only in the interpreter:
-
-<!-- wj:gen name=metric key=book.examples -->
-135
-<!-- wj:end -->
+counting the ones that run only in the interpreter, is <!-- wj:claim key=book.examples op=>= value=130 -->more than 130<!-- /wj:claim -->.
 
 **The specification.** Each rule in the language specification has an executable example with an expected output derived by
-hand from the stated semantics, never copied from an implementation. The number of example files:
+hand from the stated semantics, never copied from an implementation. There are <!-- wj:claim key=spec.example_files op=>= value=300 -->more than 300<!-- /wj:claim --> example files.
 
-<!-- wj:gen name=metric key=spec.example_files -->
-301
-<!-- wj:end -->
-
-**The conformance corpus.** A set of programs is run on every backend and the outputs compared. The number of programs, with
-the pairs that do not pass listed on the [compile targets](../reference/targets.md) page:
-
-<!-- wj:gen name=metric key=conformance.programs -->
-157
-<!-- wj:end -->
+**The conformance corpus.** A set of programs is run on every backend and the outputs compared. The corpus has <!-- wj:claim key=conformance.programs op=>= value=150 -->more than 150<!-- /wj:claim --> programs, with
+the pairs that do not pass listed on the [compile targets](../reference/targets.md) page.
 
 **The drift corpus.** Real programs written by someone other than the interpreter's authors, taken from the
 windjammer-ecosystem repository, run under the tree-walking interpreter, the resolved engine and the compiled
-backend, with each result compared. The number of cases:
-
-<!-- wj:gen name=metric key=drift.corpus_cases -->
-1946
-<!-- wj:end -->
+backend, with each result compared. The corpus has <!-- wj:claim key=drift.corpus_cases op=>= value=1900 -->more than 1,900<!-- /wj:claim --> cases.
 
 ## Differences are ledgers that shrink
 
