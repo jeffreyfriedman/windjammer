@@ -12,6 +12,9 @@ use std::process::{Command, Output};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
+#[path = "common/exec_copy.rs"]
+mod exec_copy;
+
 struct Project {
     _tmp: tempfile::TempDir,
     root: PathBuf,
@@ -362,7 +365,7 @@ fn a_host_returning_a_wrong_value_fails_the_equivalence_check() {
     let b = Command::new("cargo").args(["build", "--release", "--quiet", "--offline"]).current_dir(&dir).env("CARGO_TARGET_DIR", &target).output().unwrap();
     assert!(b.status.success(), "{}", text(&b));
     let key = dir.file_name().unwrap().to_string_lossy().to_string();
-    std::fs::copy(target.join("release").join(&key), &exe).unwrap();
+    exec_copy::copy_executable(&target.join("release").join(&key), &exe);
     let _ = std::fs::remove_dir_all(&target);
     let bad = p.interp(&[]);
     let out = stdout(&bad);
