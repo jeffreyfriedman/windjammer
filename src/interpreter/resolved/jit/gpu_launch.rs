@@ -313,39 +313,39 @@ fn slot_of(refs: &[(&'static str, usize)], name: &str) -> Option<usize> {
 }
 
 /// Send the kernel; the written vectors' new lanes, or `None` (the CPU runs the loop).
+#[cfg(unix)]
 fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
-    #[cfg(unix)]
-    {
-        use wj_gpu_worker::proto::{Job, Reply};
-        let width = k.width;
-        let client = connect(it)?;
-        if !client.admits(width) {
-            bar(it, site, g, "the worker's device did not pass the contract probe at this width");
-            return None;
+    use wj_gpu_worker::proto::{Job, Reply};
+    let width = k.width;
+    let client = connect(it)?;
+    if !client.admits(width) {
+        bar(it, site, g, "the worker's device did not pass the contract probe at this width");
+        return None;
+    }
+    let r = client.submit(&Job { deadline_ms: DEADLINE_MS, kernel: k });
+    match r {
+        Ok(Reply::Ok { flagged: 0, outs, .. }) => Some(outs),
+        Ok(Reply::Ok { flagged, .. }) => {
+            bar(it, site, g, &format!("the device flagged {flagged} lanes"));
+            None
         }
-        let r = client.submit(&Job { deadline_ms: DEADLINE_MS, kernel: k });
-        match r {
-            Ok(Reply::Ok { flagged: 0, outs, .. }) => Some(outs),
-            Ok(Reply::Ok { flagged, .. }) => {
-                bar(it, site, g, &format!("the device flagged {flagged} lanes"));
-                None
-            }
-            Ok(Reply::Err(c)) => {
-                bar(it, site, g, &format!("the worker refused it ({})", c.text()));
-                None
-            }
-            Err(f) => {
-                it.gpu = Conn::Off;
-                say(it, site, &format!("the worker route failed ({f:?}): the CPU runs every loop from now on"));
-                None
-            }
+        Ok(Reply::Err(c)) => {
+            bar(it, site, g, &format!("the worker refused it ({})", c.text()));
+            None
+        }
+        Err(f) => {
+            it.gpu = Conn::Off;
+            say(it, site, &format!("the worker route failed ({f:?}): the CPU runs every loop from now on"));
+            None
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (it, site, g, k);
-        None
-    }
+}
+
+/// No worker route off Unix: the CPU runs the loop.
+#[cfg(not(unix))]
+fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
+    let _ = (it, site, g, k);
+    None
 }
 
 /// The run's client, connecting on first use (one `[gpu]` line when there is no worker).

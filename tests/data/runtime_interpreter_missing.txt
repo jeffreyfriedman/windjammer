@@ -86,8 +86,10 @@ thread::current_name
 thread::current_thread
 thread::is_panicking
 thread::join
+thread::park
 thread::park_thread
 thread::park_thread_timeout
+thread::park_timeout
 thread::sleep_micros
 thread::sleep_millis
 thread::sleep_seconds

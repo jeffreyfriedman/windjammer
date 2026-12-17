@@ -1,6 +1,6 @@
 use windjammer_runtime::env;
 fn main() {
-    let args: Vec<String> = env::args().iter().skip(1).collect::<Vec<String>>();
+    let args: Vec<String> = env::args().iter().skip(1).map(|s| s.to_string()).collect::<Vec<String>>();
     windjammer_runtime::io::println(&format!("args: {}", args.len()));
 }
 
