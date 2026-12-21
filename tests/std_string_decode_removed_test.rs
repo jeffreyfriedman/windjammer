@@ -1,5 +1,6 @@
 //! `String::from_utf8` and `String::from_utf8_lossy` are gone (ADR-0039, one way): `encoding::utf8_decode` is the one
-//! bytes-to-string decode. Using either is `WJ0002` that names the replacement, in `wj check` and `wj run --interpret`;
+//! bytes-to-string decode. Using either is `WJ0002` that names the replacement, in `wj check`, `wj run --interpret`, `wj
+//! build` and `wj run --compiled` (rustc's std still has both, so the compiled path refuses them itself);
 //! `wj fix` and `wj check --fix` rewrite the strict form (and add the import); the lossy form has no equivalent
 //! (nothing is replaced in a std decode), so it is reported and left for the author.
 
@@ -21,6 +22,25 @@ fn write(dir: &TempDir, name: &str, src: &str) -> std::path::PathBuf {
     let f = dir.path().join(name);
     fs::write(&f, src).unwrap();
     f
+}
+
+/// A compiled build reads the program without `wj check`, and rustc's std still has `String::from_utf8`: the build
+/// refuses the removed spelling itself, so the two engines never disagree on it.
+#[test]
+fn removed_decodes_are_refused_by_wj_build_and_compiled_runs() {
+    let dir = TempDir::new().unwrap();
+    for (name, src, call) in [("strict.wj", STRICT, "from_utf8"), ("dotted.wj", DOTTED, "from_utf8")] {
+        let f = write(&dir, name, src);
+        let out = dir.path().join(format!("{name}.out"));
+        let build = vec!["build".to_string(), f.display().to_string(), "-o".to_string(), out.display().to_string(), "--check".to_string()];
+        let run = vec!["run".to_string(), "--compiled".to_string(), f.display().to_string()];
+        for args in [build, run] {
+            let o = Command::new(WJ).args(&args).env("CARGO_TARGET_DIR", dir.path().join("target")).env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1").output().unwrap();
+            let t = text(&o);
+            assert!(!o.status.success() && !t.contains("ok hi") && !t.contains("true"), "{name} {:?} must be refused:\n{t}", &args[..2]);
+            assert!(t.contains("WJ0002") && t.contains(call) && t.contains("encoding::utf8_decode"), "{name} {:?} names the fix:\n{t}", &args[..2]);
+        }
+    }
 }
 
 #[test]
