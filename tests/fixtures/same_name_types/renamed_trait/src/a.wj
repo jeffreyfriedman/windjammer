@@ -1,5 +1,5 @@
 pub trait Show {
-    fn show(self) -> int
+    fn show(&self) -> int
 
     fn twice(self) -> int {
         self.show() * 2
