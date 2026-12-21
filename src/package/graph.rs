@@ -371,20 +371,6 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
     Ok(PackageGraph { declares, depends_on, steps: w.out })
 }
 
-/// The project's `[dependencies]` and its `[dev-dependencies]` (what its tests see; a dependency's own
-/// dev-dependencies are never part of a build, so only the project being tested asks for them).
-pub fn resolve_with_dev(root: &Path) -> Result<Vec<DepNode>, String> {
-    let mut nodes = resolve(root)?;
-    let mut lock = lock::read(root);
-    let mut dirty = false;
-    for dev in resolve_table_in(root, root, &mut lock, Policy::Follow, &mut dirty, "dev-dependencies")? {
-        if !nodes.iter().any(|n| n.name == dev.name) {
-            nodes.push(dev);
-        }
-    }
-    Ok(nodes)
-}
-
 fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, LockEntry>, policy: Policy, dirty: &mut bool, table: &str) -> Result<Vec<DepNode>, String> {
     let root = dir;
     let manifest = root.join("wj.toml");

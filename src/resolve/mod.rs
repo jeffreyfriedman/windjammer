@@ -17,7 +17,6 @@ pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
-pub use prelude::is_prelude_type;
 pub use res::{
     CallKind, CallResolution, Diagnostic, DiagnosticKind, ExprKey, FnRef, Reason, Res, ResolveReport,
 };
