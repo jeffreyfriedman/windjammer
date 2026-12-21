@@ -129,9 +129,12 @@ the interpreter; both now follow `str::lines()` (SPEC-STR-018).
   typed `i32` next to `int`, a `&T` expected where an `int` is passed to a collection lookup or an iterator adapter, `String`
   against `&str` at call boundaries, and iterator chains collected into the wrong element type. Programs that reach std modules
   (`math`, `process`) cannot be checked by rustc alone and need a cargo-backed run.
-- `apps/wj-webhook` (23 cases) is the one ecosystem target still red compiled: its generated test crate fails with rustc E0596
-  (`cannot borrow `app` as mutable`): a binding that is mutated through a method call is emitted without `mut`. The HMAC
-  addition the ledger used to name has landed; `apps/wj-grep` now compiles and its 38 lines are gone.
+- `apps/wj-webhook` (23 cases) was recorded red in the compiled baseline. The old reading, a binding mutated through a method
+  emitted without `mut`, was not a codegen gap to infer away: ADR-0002 makes the explicit `let mut` the rule, a missing one is
+  WJ0051 (`wj check`, `wj run --interpret`, `wj build` alike) and `wj fix` adds it. The app's tests and sources declare every
+  mutated local `let mut`, and `apply_extra_headers` works on a local copy (WJ0211). A live compiled re-record
+  (`drift_corpus.wj --compiled live --record`, 2026-12-15) shows all 23 passing, so their rows are gone, with 32 more rows
+  the same run proved fixed. The HMAC addition the ledger used to name has landed; `apps/wj-grep` now compiles and its 38 lines are gone.
 
 ## L. Ecosystem findings 9-14 and the `mut` receiver (wt/drift7)
 
@@ -142,7 +145,7 @@ Reproduced on `next` (`wj` built from the merge of green7, c2, ownership O4 and 
 | Ecosystem item | Repro | Compiled result | Owner |
 |---|---|---|---|
 | 9 `picked.contains(&i)` loses the `&` | `repros/vec_contains_local_ref.wj` (+ test `contains_with_a_borrowed_local_typechecks`) | fixed (wt/ownership-7): a formal the declaration spells `&T` keeps the borrow for a Copy `T` | done |
-| 10 `env.temp_dir()` missing from the compiled runtime | `repros/env_temp_dir_call.wj` | rustc E0425, no `temp_dir` in the runtime `env` module | runtime agent (add `temp_dir` to the runtime `env`) |
+| 10 `env.temp_dir()` missing from the compiled runtime | `repros/env_temp_dir_call.wj` | fixed: the runtime `env` module has `temp_dir` (+ test `env_temp_dir_runs_interpreted_and_compiled`) | done |
 | 11 function-typed parameter calls mis-adapt arguments | `repros/fn_typed_param_call.wj` (+ test) | fixed (wt/ownership-7): a parameter named like a function is the callee, so only its own type adapts the arguments (the repro declares its mutated local `let mut`, ADR-0002) | done |
 | 12 db connect under explicit capabilities refused | `repro_packages/db_sqlite_url_capability` | the compiled run cannot get past 13 first; interpreted passes | runtime / effects owner |
 | 13 runtime feature groups from library output only | `repro_packages/runtime_feature_from_tests_only` | rustc E0432, `windjammer_runtime::db` configured out | build-pipeline owner (decide features from every compiled crate, tests included) |

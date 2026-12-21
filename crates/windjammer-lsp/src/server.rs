@@ -15,6 +15,7 @@ use crate::hover::HoverProvider;
 use crate::inlay_hints::InlayHintsProvider;
 use crate::refactoring::RefactoringEngine;
 use crate::semantic_tokens::SemanticTokensProvider;
+use windjammer::ide_analysis::format_wj_type;
 
 /// The Windjammer Language Server
 ///
@@ -228,77 +229,6 @@ impl WindjammerLanguageServer {
             uris.len(),
             start.elapsed()
         );
-    }
-
-    /// Helper to convert Type to string for display
-    #[allow(clippy::only_used_in_recursion)]
-    fn type_to_string(&self, ty: &windjammer::parser::Type) -> String {
-        use windjammer::parser::Type;
-        match ty {
-            Type::Int => "int".to_string(),
-            Type::Int32 => "i32".to_string(),
-            Type::Uint => "uint".to_string(),
-            Type::Float => "float".to_string(),
-            Type::Bool => "bool".to_string(),
-            Type::String => "string".to_string(),
-            Type::Custom(name) => name.clone(),
-            Type::Generic(name) => name.clone(),
-            Type::Parameterized(base, params) => {
-                let params_str = params
-                    .iter()
-                    .map(|p| self.type_to_string(p))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{}<{}>", base, params_str)
-            }
-            Type::Associated(base, assoc) => format!("{}::{}", base, assoc),
-            Type::TraitObject(name) => format!("dyn {}", name),
-            Type::ImplTrait(name) => format!("trait {}", name),
-            Type::Option(inner) => format!("Option<{}>", self.type_to_string(inner)),
-            Type::Result(ok, err) => {
-                format!(
-                    "Result<{}, {}>",
-                    self.type_to_string(ok),
-                    self.type_to_string(err)
-                )
-            }
-            Type::Vec(inner) => format!("Vec<{}>", self.type_to_string(inner)),
-            Type::Array(inner, size) => format!("[{}; {}]", self.type_to_string(inner), size),
-            Type::Reference(inner) => format!("&{}", self.type_to_string(inner)),
-            Type::MutableReference(inner) => format!("&mut {}", self.type_to_string(inner)),
-            Type::Tuple(types) => {
-                let types_str = types
-                    .iter()
-                    .map(|t| self.type_to_string(t))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("({})", types_str)
-            }
-            Type::Infer => "_".to_string(),
-            Type::FunctionPointer {
-                params,
-                return_type,
-            } => {
-                let param_strs: Vec<String> =
-                    params.iter().map(|t| self.type_to_string(t)).collect();
-                if let Some(ret) = return_type {
-                    format!(
-                        "fn({}) -> {}",
-                        param_strs.join(", "),
-                        self.type_to_string(ret)
-                    )
-                } else {
-                    format!("fn({})", param_strs.join(", "))
-                }
-            }
-            Type::RawPointer { mutable, pointee } => {
-                if *mutable {
-                    format!("*mut {}", self.type_to_string(pointee))
-                } else {
-                    format!("*const {}", self.type_to_string(pointee))
-                }
-            }
-        }
     }
 
     fn symbol_to_lsp_range(symbol: &DbSymbol) -> Range {
@@ -985,13 +915,13 @@ impl LanguageServer for WindjammerLanguageServer {
                     let params_str: Vec<String> = func_decl
                         .parameters
                         .iter()
-                        .map(|p| format!("{}: {}", p.name, self.type_to_string(&p.type_)))
+                        .map(|p| format!("{}: {}", p.name, format_wj_type(&p.type_)))
                         .collect();
 
                     let return_str = func_decl
                         .return_type
                         .as_ref()
-                        .map(|t| format!(" -> {}", self.type_to_string(t)))
+                        .map(|t| format!(" -> {}", format_wj_type(t)))
                         .unwrap_or_default();
 
                     let signature_label =
@@ -1011,7 +941,7 @@ impl LanguageServer for WindjammerLanguageServer {
                             label: ParameterLabel::Simple(format!(
                                 "{}: {}",
                                 p.name,
-                                self.type_to_string(&p.type_)
+                                format_wj_type(&p.type_)
                             )),
                             documentation: None,
                         })
