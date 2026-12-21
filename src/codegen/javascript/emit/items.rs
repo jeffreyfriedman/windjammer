@@ -155,10 +155,12 @@ impl<'m> Js<'m> {
         }
         self.ind -= 1;
         self.line("}");
-        for v in &e.variants {
+        for (ordinal, v) in e.variants.iter().enumerate() {
             let class = variant_class(&e.name, &v.name);
             self.line(&format!("export class {class} extends {base} {{"));
             self.ind += 1;
+            // the declaration order, which a derived `PartialOrd` / `Ord` compares first (`$cmp`)
+            self.line(&format!("get $o(){} {{ return {ordinal}; }}", if self.ts { ": number" } else { "" }));
             self.field_decls(&v.fields);
             self.ctor(&v.fields, true, Some(&v.name));
             self.clone_method(&class, &v.fields);
