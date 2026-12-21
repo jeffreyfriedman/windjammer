@@ -4,7 +4,7 @@
 //! with simplified error handling and ergonomic APIs.
 
 pub use std::sync::{
-    atomic, mpsc, Arc, Condvar, Mutex, MutexGuard, Once, RwLock, RwLockReadGuard, RwLockWriteGuard,
+    atomic, mpsc, Arc, Barrier, Condvar, Mutex, MutexGuard, Once, RwLock, RwLockReadGuard, RwLockWriteGuard,
 };
 
 pub use atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};

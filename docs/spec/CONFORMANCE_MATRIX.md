@@ -50,6 +50,11 @@ Every normative rule and the executable examples (under `tests/spec/`) that chec
 | SPEC-CONC-004 | concurrency.md | `concurrency/SPEC-CONC-004.wj` |
 | SPEC-CONC-005 | concurrency.md | `concurrency/SPEC-CONC-005.wj` |
 | SPEC-CONC-006 | concurrency.md | untestable |
+| SPEC-CONC-007 | concurrency.md | `concurrency/SPEC-CONC-007.wj` |
+| SPEC-CONC-008 | concurrency.md | `concurrency/SPEC-CONC-008.wj` |
+| SPEC-CONC-009 | concurrency.md | `concurrency/SPEC-CONC-009.wj` |
+| SPEC-CONC-010 | concurrency.md | `concurrency/SPEC-CONC-010.wj` |
+| SPEC-CONC-011 | concurrency.md | `concurrency/SPEC-CONC-011.wj` |
 | SPEC-DOC-001 | doctests.md | `doctests/SPEC-DOC-001.wj` |
 | SPEC-DOC-002 | doctests.md | `doctests/SPEC-DOC-002.wj` |
 | SPEC-DOC-003 | doctests.md | `doctests/SPEC-DOC-003.wj` |
@@ -279,6 +284,8 @@ Every normative rule and the executable examples (under `tests/spec/`) that chec
 | SPEC-STMT-009 | statements.md | `statements/SPEC-STMT-009.wj` |
 | SPEC-STMT-010 | statements.md | `statements/SPEC-STMT-010.wj` |
 | SPEC-STMT-011 | statements.md | `statements/SPEC-STMT-011.wj` |
+| SPEC-STMT-012 | statements.md | `statements/SPEC-STMT-012.wj` |
+| SPEC-STMT-013 | statements.md | `statements/SPEC-STMT-013.wj` |
 | SPEC-STR-001 | strings.md | `strings/SPEC-STR-001.wj` |
 | SPEC-STR-002 | strings.md | `strings/SPEC-STR-002.wj` |
 | SPEC-STR-003 | strings.md | `strings/SPEC-STR-003.wj` |
