@@ -1,0 +1,1180 @@
+// Producers for the interpreter results files of results/README.md (criterion 10 of the release scorecard).
+//
+//   wj run --interpret scripts/results/interp_results.wj -- <subcommand> [flags]
+//
+//   test         wj test --interpret over the repository            -> interp-test-<os>.json   total, failing, skipped_files
+//   heuristics   the heuristic-surface scan over src/interpreter     -> interp-heuristics.json sites
+//   dogfood      the ecosystem, game and tool suites, interpreted    -> interp-dogfood.json     ecosystem_failing, game_failing, tool_failing
+//   switch-qual  walker versus the switched-on engine, per kernel    -> interp-switch-qual.json parity_*, timing_regressions   (timed: quiet machine)
+//   vs-rust      the two totals a benchmark harness measured         -> interp-vs-rust.json     interp_total_s, rust_total_s   (harness: t-c2be93)
+//
+// Common flags: --out DIR (default results), --now EPOCH, --commit SHA, --wj PATH (default $WJ_BIN, else wj).
+// Every file is written by scripts/results/results_write.wj (schema 1, atomic rename), and only after the measurement finished:
+// a failed or incomplete measurement prints why on stderr, exits 1 and leaves the old file (or none: the scorecard row then
+// shows MISSING) in place. Each measure step has a parse-only form for the scorecard `--selftest` fixtures:
+//   test --from-json FILE            the `wj test --interpret --json` output of a run
+//   dogfood --from-json-ecosystem F --from-json-game F --from-json-tool F
+//   switch-qual --from-tsv FILE      lines `set<TAB>kernel<TAB>parity(0|1)<TAB>cpu_off_s<TAB>cpu_on_s`
+//   heuristics --root DIR            scan DIR/src/interpreter instead of the repository's
+// `heuristics --parity [--dir src/ir]` runs the same scan over the compiler directories the Rust gate counts and compares it with
+// docs/heuristic-allowlist.toml (the port is exact when it prints `parity OK`).
+// Run from the repository root. Standard library only: no WJ_ECOSYSTEM needed.
+use std::env
+use std::fs
+use std::process
+use std::strings
+use std::time
+
+// ---------------------------------------------------------------------------------------------
+// Shell access (standard library only: no ecosystem package)
+// ---------------------------------------------------------------------------------------------
+
+struct Out {
+    status: int,
+    stdout: string,
+}
+
+struct Timed {
+    output: Out,
+    user: f64,
+    sys: f64,
+}
+
+fn quote(s: string) -> string {
+    "'${strings.replace(s, "'", "'\\''")}'"
+}
+
+fn sh(command: string) -> Result<Out, string> {
+    match process.run_with_output("sh", ["-c", command]) {
+        Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout }),
+        Err(e) => Err(e),
+    }
+}
+
+fn sh_in(dir: string, command: string) -> Result<Out, string> {
+    sh("cd " + quote(dir) + " && " + command)
+}
+
+/// Run `command` under `/usr/bin/time -p` (10 ms resolution) and return its stdout, status and user + system CPU seconds.
+/// The timer's report goes to a file in a scratch directory that one shell creates and removes on exit (`trap ... EXIT`),
+/// so an interrupted run leaves nothing behind in TMPDIR. The shell prints the report, a marker line, then the command's
+/// own stdout byte for byte, and exits with the command's status.
+fn timed_sh(command: string) -> Result<Timed, string> {
+    let marker = "@@wjres-command-output@@\n"
+    let script = "d=$(mktemp -d " + quote(tmpdir() + "/wjres.XXXXXX") + ") || exit 125; trap 'rm -rf \"$d\"' EXIT; /usr/bin/time -p -o \"$d/time\" " + command + " > \"$d/out\" 2>/dev/null; st=$?; cat \"$d/time\"; printf '%s\\n' '" + strings.trim(marker) + "'; cat \"$d/out\"; exit $st"
+    let both = sh(script)?
+    let cut = strings.split(both.stdout, marker)
+    if cut.len() < 2 {
+        return Err("cannot make a scratch directory under TMPDIR or run the timer (status ${both.status})")
+    }
+    let mut rest = cut[1]
+    let mut k = 2
+    while k < cut.len() {
+        rest = rest + marker + cut[k]
+        k = k + 1
+    }
+    let r = Out { status: both.status, stdout: rest }
+    let t = Out { status: 0, stdout: cut[0] }
+    let mut user = 0.0
+    let mut sys = 0.0
+    for line in strings.split_lines(t.stdout) {
+        let parts = strings.split_whitespace(line)
+        if parts.len() == 2 && parts[0] == "user" {
+            user = parts[1].parse::<f64>() ?? 0.0
+        } else if parts.len() == 2 && parts[0] == "sys" {
+            sys = parts[1].parse::<f64>() ?? 0.0
+        }
+    }
+    Ok(Timed { output: r, user: user, sys: sys })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arguments and output
+// ---------------------------------------------------------------------------------------------
+
+fn flag(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 1
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i = i + 1
+    }
+    default
+}
+
+fn has_flag(args: Vec<string>, name: string) -> bool {
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == name {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+fn die(why: string) {
+    eprintln("interp_results: ${why}")
+    process.exit(1)
+}
+
+fn wj_bin(args: Vec<string>) -> string {
+    flag(args, "--wj", env.get_or("WJ_BIN", "wj"))
+}
+
+fn host_os() -> string {
+    match sh("uname -s") {
+        Ok(o) => {
+            let u = strings.trim(o.stdout)
+            if u == "Darwin" {
+                "macos"
+            } else if strings.starts_with(u, "MINGW") || strings.starts_with(u, "MSYS") || strings.starts_with(u, "CYGWIN") {
+                "windows"
+            } else if u == "Linux" {
+                "linux"
+            } else {
+                die("unknown operating system `${u}`: pass --os linux|macos|windows")
+                ""
+            }
+        },
+        Err(_) => {
+            die("cannot tell the operating system (uname failed): pass --os linux|macos|windows")
+            ""
+        },
+    }
+}
+
+/// The scratch directory: $TMPDIR, never a guessed /tmp.
+fn tmpdir() -> string {
+    let t = env.get_or("TMPDIR", "")
+    if t == "" {
+        die("TMPDIR is not set: set it to a writable scratch directory")
+    }
+    t
+}
+
+/// Write one results file through the shared atomic writer; any failure of the writer is fatal.
+fn write_results(args: Vec<string>, stem: string, sub: string, pairs: Vec<string>) {
+    // a results directory outside the repository and the scratch directories needs its own write grant
+    let out = flag(args, "--out", "results")
+    let mut cmd = quote(wj_bin(args)) + " run --interpret --allow " + quote("fs.write=" + out + "/**") + " scripts/results/results_write.wj -- " + quote(stem)
+    cmd = cmd + " --out " + quote(flag(args, "--out", "results")) + " --producer " + quote("scripts/results/interp_results.wj " + sub)
+    let now = flag(args, "--now", "")
+    if now != "" {
+        cmd = cmd + " --now " + quote(now)
+    }
+    let commit = flag(args, "--commit", "")
+    if commit != "" {
+        cmd = cmd + " --commit " + quote(commit)
+    }
+    for p in pairs {
+        cmd = cmd + " " + quote(p)
+    }
+    match sh(cmd + " 2>&1") {
+        Ok(o) => {
+            if o.status != 0 {
+                die("results_write.wj failed (${o.status}): ${strings.trim(o.stdout)}")
+            }
+            println(strings.trim(o.stdout))
+        },
+        Err(e) => die("cannot run results_write.wj: ${e}"),
+    }
+}
+
+fn read_file(path: string) -> string {
+    let r = sh("cat " + quote(path))
+    match r {
+        Ok(o) => {
+            if o.status != 0 {
+                die("cannot read ${path}")
+            }
+            o.stdout
+        },
+        Err(e) => {
+            die("cannot read ${path}: ${e}")
+            ""
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// test and dogfood: the JSON summary of `wj test --interpret --json`
+// ---------------------------------------------------------------------------------------------
+
+struct Tally {
+    total: int,
+    failing: int,
+    skipped: int,
+}
+
+/// The JSON object a run printed (the last line that is exactly `{` starts it; doctest lines may come first).
+fn json_tail(text: string) -> string {
+    let lines = strings.split_lines(text)
+    let mut start = -1
+    let mut i = 0
+    while i < lines.len() {
+        if lines[i] == "{" {
+            start = i
+        }
+        i = i + 1
+    }
+    if start < 0 {
+        return ""
+    }
+    let mut out = ""
+    let mut k = start
+    while k < lines.len() {
+        out = out + lines[k] + "\n"
+        k = k + 1
+    }
+    out
+}
+
+/// The integer after `  "key": ` on a top-level line of the pretty-printed summary, or -1.
+fn top_int(body: string, key: string) -> int {
+    let want = "  \"" + key + "\": "
+    for line in strings.split_lines(body) {
+        if strings.starts_with(line, want) {
+            let v = strings.trim(strings.replace(line.substring(want.len(), line.len()), ",", ""))
+            return v.parse::<int>() ?? -1
+        }
+    }
+    -1
+}
+
+/// Entries of the top-level `skipped_files` array.
+fn skipped_count(body: string) -> int {
+    let mut inside = false
+    let mut n = 0
+    for line in strings.split_lines(body) {
+        if line == "  \"skipped_files\": []," || line == "  \"skipped_files\": []" {
+            return 0
+        }
+        if strings.starts_with(line, "  \"skipped_files\": [") {
+            inside = true
+        } else if inside {
+            if strings.starts_with(line, "  ]") {
+                return n
+            }
+            n = n + 1
+        }
+    }
+    n
+}
+
+/// total = passed + failed + files the run could not scan; failing = failed + files the run could not scan (the tool calls
+/// such a run incomplete and exits 1, so a skipped file is a failure here too, and also reported by itself).
+fn parse_test_json(text: string) -> Result<Tally, string> {
+    let body = json_tail(text)
+    if body == "" {
+        return Err("no JSON summary in the run output (the run stopped before it finished); last line: ${last_line(text)}")
+    }
+    let passed = top_int(body, "passed")
+    let failed = top_int(body, "failed")
+    if passed < 0 || failed < 0 {
+        return Err("the JSON summary has no passed/failed counts")
+    }
+    let skipped = skipped_count(body)
+    if passed + failed == 0 {
+        return Err("the run executed no tests")
+    }
+    Ok(Tally { total: passed + failed + skipped, failing: failed + skipped, skipped: skipped })
+}
+
+fn last_line(text: string) -> string {
+    let lines = strings.split_lines(text)
+    let mut i = lines.len()
+    while i > 0 {
+        i = i - 1
+        if strings.trim(lines[i]) != "" {
+            return strings.trim(lines[i])
+        }
+    }
+    ""
+}
+
+/// Run `wj test --interpret --json` in `dir` and parse it.
+fn measure_tests(wj: string, dir: string) -> Result<Tally, string> {
+    let cmd = quote(wj) + " test --interpret --json -j 2 --timeout 120 . 2>/dev/null"
+    match sh_in(dir, cmd) {
+        Ok(o) => parse_test_json(o.stdout),
+        Err(e) => Err("cannot start ${wj}: ${e}"),
+    }
+}
+
+fn cmd_test(args: Vec<string>) {
+    let from = flag(args, "--from-json", "")
+    let t = if from != "" {
+        parse_test_json(read_file(from))
+    } else {
+        measure_tests(wj_bin(args), ".")
+    }
+    match t {
+        Ok(t) => {
+            let os_flag = flag(args, "--os", "")
+            let os = if os_flag != "" { os_flag } else { host_os() }
+            if os != "linux" && os != "macos" && os != "windows" {
+                die("--os must be linux, macos or windows, got ${os}")
+            }
+            write_results(args, "interp-test-" + os, "test", ["total=${t.total}", "failing=${t.failing}", "skipped_files=${t.skipped}"])
+        },
+        Err(why) => die("test: ${why}"),
+    }
+}
+
+/// A suite checkout: the flag (`--ecosystem`, `--game`, `--tool`), else the variable (WJ_ECOSYSTEM, WJ_GAME, WJ_TOOL); "" when neither is set.
+/// No directory name or location is guessed.
+fn find_checkout(args: Vec<string>, flagname: string, envname: string) -> string {
+    flag(args, flagname, env.get_or(envname, ""))
+}
+
+fn checkout_env(name: string) -> string {
+    if name == "ecosystem" { "WJ_ECOSYSTEM" } else if name == "game" { "WJ_GAME" } else { "WJ_TOOL" }
+}
+
+fn cmd_dogfood(args: Vec<string>) {
+    let wj = wj_bin(args)
+    let mut vals: Vec<string> = Vec::new()
+    for name in ["ecosystem", "game", "tool"] {
+        let from = flag(args, "--from-json-" + name, "")
+        let t = if from != "" {
+            parse_test_json(read_file(from))
+        } else {
+            let dir = find_checkout(args, "--" + name, checkout_env(name))
+            if dir == "" {
+                Err("no checkout of the ${name} suite: set ${checkout_env(name)} (or pass --${name} DIR)")
+            } else if has_flag(args, "--resolve-only") {
+                println("${name}=${dir}")
+                Ok(Tally { total: 0, failing: 0, skipped: 0 })
+            } else {
+                measure_tests(wj, dir)
+            }
+        }
+        match t {
+            Ok(t) => vals.push("${name}_failing=${t.failing}"),
+            Err(why) => die("dogfood ${name}: ${why}"),
+        }
+    }
+    if has_flag(args, "--resolve-only") {
+        return
+    }
+    write_results(args, "interp-dogfood", "dogfood", vals)
+}
+
+// ---------------------------------------------------------------------------------------------
+// vs-rust: the two totals of a benchmark harness
+// ---------------------------------------------------------------------------------------------
+
+fn cmd_vs_rust(args: Vec<string>) {
+    let a = flag(args, "--interp-s", "")
+    let b = flag(args, "--rust-s", "")
+    if a == "" || b == "" {
+        die("vs-rust needs --interp-s N and --rust-s M: the totals, in seconds, of the benchmark suite run interpreted and as compiled Rust (workloads: bench/interp/*.wj and bench/interp/scaling; the harness that measures them is t-c2be93)")
+    }
+    let x = a.parse::<f64>() ?? -1.0
+    let y = b.parse::<f64>() ?? -1.0
+    if !(x > 0.0) || !(y > 0.0) {
+        die("vs-rust: --interp-s and --rust-s must be positive numbers, got ${a} and ${b}")
+    }
+    write_results(args, "interp-vs-rust", "vs-rust", ["interp_total_s=${a}", "rust_total_s=${b}"])
+}
+
+// ---------------------------------------------------------------------------------------------
+// switch-qual: the walker against the engine with both switches on, kernel by kernel
+// ---------------------------------------------------------------------------------------------
+
+struct Row {
+    set: string,
+    kernel: string,
+    parity: int,
+    off_s: f64,
+    on_s: f64,
+}
+
+/// A kernel is slower with the switches on when it costs over 10 percent and 50 ms more CPU than with them off.
+fn slower(r: Row) -> bool {
+    r.on_s > r.off_s * 1.10 + 0.05
+}
+
+fn summarize(rows: Vec<Row>) -> Result<Vec<string>, string> {
+    let mut out: Vec<string> = Vec::new()
+    for set in ["ecosystem", "game", "tool"] {
+        let mut n = 0
+        let mut bad = 0
+        for r in rows {
+            if r.set == set {
+                n = n + 1
+                bad = bad + r.parity
+            }
+        }
+        if n == 0 {
+            return Err("no kernels for the ${set} set")
+        }
+        out.push("parity_${set}=${bad}")
+    }
+    let mut regress = 0
+    for r in rows {
+        if slower(r) {
+            regress = regress + 1
+        }
+    }
+    out.push("timing_regressions=${regress}")
+    out.push("kernels=${rows.len()}")
+    Ok(out)
+}
+
+fn parse_tsv(text: string) -> Result<Vec<Row>, string> {
+    let mut rows: Vec<Row> = Vec::new()
+    for line in strings.split_lines(text) {
+        if strings.trim(line) == "" || strings.starts_with(line, "#") {
+            continue
+        }
+        let f = strings.split(line, "\t")
+        if f.len() != 5 {
+            return Err("bad kernel row (want 5 tab-separated fields): ${line}")
+        }
+        let p = f[2].parse::<int>() ?? -1
+        let off = f[3].parse::<f64>() ?? -1.0
+        let on = f[4].parse::<f64>() ?? -1.0
+        if p < 0 || p > 1 || off < 0.0 || on < 0.0 {
+            return Err("bad kernel row (parity 0|1, times in seconds): ${line}")
+        }
+        rows.push(Row { set: f[0], kernel: f[1], parity: p, off_s: off, on_s: on })
+    }
+    Ok(rows)
+}
+
+fn kernels_of(args: Vec<string>, set: string, envname: string) -> Vec<string> {
+    let mut dir = flag(args, "--kernels-" + set, "")
+    if dir == "" {
+        let co = find_checkout(args, "--" + set, envname)
+        if co == "" {
+            return Vec::new()
+        }
+        dir = co + "/bench/interp-kernels"
+    }
+    match sh("ls -1 " + quote(dir) + "/*.wj 2>/dev/null") {
+        Ok(o) => {
+            let mut v: Vec<string> = Vec::new()
+            for l in strings.split_lines(o.stdout) {
+                if strings.trim(l) != "" {
+                    v.push(strings.trim(l))
+                }
+            }
+            v
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
+fn cpu_min(wj: string, k: string, engine: string, on: bool, reps: int) -> Result<(f64, string, int), string> {
+    let sw = if on { "1" } else { "0" }
+    let mut best = 1.0e9
+    let mut out = ""
+    let mut status = 0
+    let mut r = 0
+    while r < reps {
+        let cmd = "env WJ_FOR_MUT_LOWER=" + sw + " WJ_JIT_INLINE_STEP=" + sw + " " + quote(wj) + " run --interpret --engine " + engine + " " + quote(k)
+        let t = timed_sh(cmd)?
+        let cpu = t.user + t.sys
+        if cpu < best {
+            best = cpu
+        }
+        if r == 0 {
+            out = t.output.stdout
+            status = t.output.status
+        }
+        r = r + 1
+    }
+    Ok((best, out, status))
+}
+
+fn measure_kernels(args: Vec<string>) -> Result<Vec<Row>, string> {
+    let wj = wj_bin(args)
+    let reps = (flag(args, "--reps", "3").parse::<int>() ?? 3)
+    let mut rows: Vec<Row> = Vec::new()
+    for set in ["ecosystem", "game", "tool"] {
+        let ks = kernels_of(args, set, checkout_env(set))
+        if ks.len() == 0 {
+            return Err("no kernels for the ${set} set: set ${checkout_env(set)} to a checkout with bench/interp-kernels/*.wj (or pass --kernels-${set} DIR)")
+        }
+        for k in ks {
+            let reference = cpu_min(wj, k, "walker", false, 1)?
+            let off = cpu_min(wj, k, "resolved", false, reps)?
+            let on = cpu_min(wj, k, "resolved", true, reps)?
+            let same = reference.1 == on.1 && reference.2 == on.2
+            rows.push(Row { set: set, kernel: k, parity: if same { 0 } else { 1 }, off_s: off.0, on_s: on.0 })
+        }
+    }
+    Ok(rows)
+}
+
+fn cmd_switch_qual(args: Vec<string>) {
+    let from = flag(args, "--from-tsv", "")
+    let rows = if from != "" { parse_tsv(read_file(from)) } else { measure_kernels(args) }
+    match rows {
+        Ok(rs) => match summarize(rs) {
+            Ok(vals) => write_results(args, "interp-switch-qual", "switch-qual", vals),
+            Err(why) => die("switch-qual: ${why}"),
+        },
+        Err(why) => die("switch-qual: ${why}"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// heuristics: the scan of tests/common/heuristic_scan.rs, ported
+// ---------------------------------------------------------------------------------------------
+
+struct Lit {
+    start: int,
+    end: int,
+    text: string,
+}
+
+struct Lexed {
+    code: Vec<char>,
+    lits: Vec<Lit>,
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn blank_range(code: Vec<char>, a: int, b: int) -> Vec<char> {
+    let mut out = code
+    let mut k = a
+    while k < b && k < out.len() as int {
+        if out[k as usize] != '\n' {
+            out[k as usize] = ' '
+        }
+        k = k + 1
+    }
+    out
+}
+
+fn at(cs: Vec<char>, i: int) -> char {
+    if i >= 0 && i < cs.len() as int { cs[i as usize] } else { '\0' }
+}
+
+/// (open length, hashes) when a raw string literal starts at `i`.
+fn raw_open(cs: Vec<char>, i: int) -> Option<(int, int)> {
+    if i > 0 && is_ident_char(at(cs, i - 1)) {
+        return None
+    }
+    let mut j = i
+    if at(cs, j) == 'b' {
+        j = j + 1
+    }
+    if at(cs, j) != 'r' {
+        return None
+    }
+    j = j + 1
+    let mut hashes = 0
+    while at(cs, j) == '#' {
+        hashes = hashes + 1
+        j = j + 1
+    }
+    if at(cs, j) == '"' { Some((j + 1 - i, hashes)) } else { None }
+}
+
+/// Index just past a char literal starting at `i`, or -1 for a lifetime.
+fn char_literal_end(cs: Vec<char>, i: int) -> int {
+    if i + 1 >= cs.len() as int {
+        return -1
+    }
+    if at(cs, i + 1) == '\\' {
+        let mut j = i + 2
+        while j < cs.len() as int && at(cs, j) != '\'' && j < i + 12 {
+            j = j + 1
+        }
+        if at(cs, j) == '\'' { j + 1 } else { -1 }
+    } else if at(cs, i + 2) == '\'' {
+        i + 3
+    } else {
+        -1
+    }
+}
+
+fn lex(cs: Vec<char>) -> Lexed {
+    let n = cs.len() as int
+    let mut code = cs
+    let mut lits: Vec<Lit> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let c = at(cs, i)
+        let nx = at(cs, i + 1)
+        if c == '/' && nx == '/' {
+            let a = i
+            while i < n && at(cs, i) != '\n' {
+                i = i + 1
+            }
+            code = blank_range(code, a, i)
+        } else if c == '/' && nx == '*' {
+            let a = i
+            let mut depth = 0
+            while i < n {
+                if at(cs, i) == '/' && at(cs, i + 1) == '*' {
+                    depth = depth + 1
+                    i = i + 2
+                } else if at(cs, i) == '*' && at(cs, i + 1) == '/' {
+                    depth = depth - 1
+                    i = i + 2
+                    if depth == 0 {
+                        break
+                    }
+                } else {
+                    i = i + 1
+                }
+            }
+            code = blank_range(code, a, i)
+        } else if raw_open(cs, i).is_some() {
+            let (open, hashes) = raw_open(cs, i) ?? (0, 0)
+            let a = i
+            let mut j = i + open
+            let mut text = String::new()
+            let mut done = false
+            while j < n && !done {
+                let mut closes = at(cs, j) == '"'
+                let mut k = 1
+                while closes && k <= hashes {
+                    if at(cs, j + k) != '#' {
+                        closes = false
+                    }
+                    k = k + 1
+                }
+                if closes {
+                    j = j + hashes + 1
+                    done = true
+                } else {
+                    text.push(at(cs, j))
+                    j = j + 1
+                }
+            }
+            lits.push(Lit { start: a, end: j, text: text })
+            code = blank_range(code, a, j)
+            i = j
+        } else if c == '"' {
+            let a = i
+            let mut j = i + 1
+            let mut text = String::new()
+            let mut done = false
+            while j < n && !done {
+                let d = at(cs, j)
+                if d == '\\' {
+                    text.push('\\')
+                    if j + 1 < n {
+                        text.push(at(cs, j + 1))
+                    }
+                    j = j + 2
+                } else if d == '"' {
+                    j = j + 1
+                    done = true
+                } else {
+                    text.push(d)
+                    j = j + 1
+                }
+            }
+            lits.push(Lit { start: a, end: j, text: text })
+            code = blank_range(code, a, j)
+            i = j
+        } else if c == '\'' {
+            let e = char_literal_end(cs, i)
+            if e >= 0 {
+                code = blank_range(code, i, e)
+                i = e
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    Lexed { code: code, lits: lits }
+}
+
+/// An identifier or `::` path, optionally with a leading `::` or `.` and a trailing `<`, `(` or `::`.
+fn spells_name(text: string) -> bool {
+    let mut core = text
+    if strings.starts_with(core, "::") {
+        core = core.substring(2, core.len())
+    } else if strings.starts_with(core, ".") {
+        core = core.substring(1, core.len())
+    }
+    if strings.ends_with(core, "::") {
+        core = core.substring(0, core.len() - 2)
+    } else if strings.ends_with(core, "<") || strings.ends_with(core, "(") {
+        core = core.substring(0, core.len() - 1)
+    }
+    if core.len() == 0 {
+        return false
+    }
+    let mut alpha = false
+    for c in core.chars() {
+        if c.is_ascii_alphabetic() {
+            alpha = true
+        }
+    }
+    if !alpha {
+        return false
+    }
+    for seg in strings.split(core, "::") {
+        if seg.len() == 0 {
+            return false
+        }
+        for c in seg.chars() {
+            if !is_ident_char(c) {
+                return false
+            }
+        }
+        if (seg.chars().next() ?? 'a').is_ascii_digit() {
+            return false
+        }
+    }
+    true
+}
+
+const LANGUAGE_WORDS: string = "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while yield _ bound defer thread int uint float string bool char str i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64"
+const RUST_STD_MODULES: string = "std core alloc any borrow boxed cell char clone cmp collections convert default env error fmt fs hash io iter marker mem net num ops option os path process ptr rc result slice string sync thread time vec"
+
+fn exempt_words(std_mods: Vec<string>, conv: Vec<string>) -> Vec<string> {
+    let mut w: Vec<string> = Vec::new()
+    for x in strings.split_whitespace(LANGUAGE_WORDS) {
+        w.push(x)
+    }
+    for x in strings.split_whitespace(RUST_STD_MODULES) {
+        w.push(x)
+    }
+    for x in std_mods {
+        w.push(x)
+    }
+    for x in conv {
+        w.push(x)
+    }
+    w
+}
+
+fn trim_start_all(s: string, p: string) -> string {
+    let mut out = s
+    while strings.starts_with(out, p) {
+        out = out.substring(p.len(), out.len())
+    }
+    out
+}
+
+fn trim_end_all(s: string, p: string) -> string {
+    let mut out = s
+    while strings.ends_with(out, p) {
+        out = out.substring(0, out.len() - p.len())
+    }
+    out
+}
+
+fn covers(words: Vec<string>, text: string) -> bool {
+    let mut core = trim_start_all(text, "::")
+    core = trim_start_all(core, ".")
+    core = trim_end_all(core, "::")
+    core = trim_end_all(core, "<")
+    core = trim_end_all(core, "(")
+    if core.len() == 0 {
+        return false
+    }
+    for seg in strings.split(core, "::") {
+        if !words.contains(seg) {
+            return false
+        }
+    }
+    true
+}
+
+fn code_before(code: Vec<char>, pos: int, n: int) -> string {
+    let mut rev: Vec<char> = Vec::new()
+    let mut j = pos
+    while j > 0 && (rev.len() as int) < n {
+        j = j - 1
+        if !code[j as usize].is_whitespace() {
+            rev.push(code[j as usize])
+        }
+    }
+    let mut out = String::new()
+    let mut k = rev.len() as int
+    while k > 0 {
+        k = k - 1
+        out.push(rev[k as usize])
+    }
+    out
+}
+
+fn code_after(code: Vec<char>, pos: int, n: int) -> string {
+    let mut out = String::new()
+    let mut j = pos
+    let mut got = 0
+    while j < code.len() as int && got < n {
+        if !code[j as usize].is_whitespace() {
+            out.push(code[j as usize])
+            got = got + 1
+        }
+        j = j + 1
+    }
+    out
+}
+
+fn is_name_comparison(code: Vec<char>, lit: Lit) -> bool {
+    let mut before = code_before(code, lit.start, 16)
+    if strings.ends_with(before, "&") {
+        before = before.substring(0, before.len() - 1)
+    }
+    let after = code_after(code, lit.end, 2)
+    if strings.ends_with(before, "==") || strings.ends_with(before, "!=") || after == "==" || after == "!=" {
+        return true
+    }
+    for m in ["starts_with(", "ends_with(", "contains(", "strip_prefix(", "strip_suffix("] {
+        if strings.ends_with(before, "." + m) {
+            return true
+        }
+    }
+    false
+}
+
+fn is_match_arm_pattern(code: Vec<char>, lits: Vec<Lit>, idx: int) -> bool {
+    let mut k = idx
+    loop {
+        let mut j = lits[k as usize].end
+        while j < code.len() as int && (code[j as usize].is_whitespace() || code[j as usize] == ')') {
+            j = j + 1
+        }
+        let c0 = at(code, j)
+        let c1 = at(code, j + 1)
+        let c2 = at(code, j + 2)
+        if c0 == '=' && c1 == '>' {
+            return true
+        }
+        if c0 == 'i' && c1 == 'f' && c2.is_whitespace() {
+            return true
+        }
+        if c0 != '|' || c1 == '|' {
+            return false
+        }
+        if k + 1 >= lits.len() as int {
+            return false
+        }
+        let nl = lits[(k + 1) as usize]
+        if nl.start > j {
+            let mut only_ws = true
+            let mut q = j + 1
+            while q < nl.start {
+                if !code[q as usize].is_whitespace() {
+                    only_ws = false
+                }
+                q = q + 1
+            }
+            if only_ws {
+                k = k + 1
+            } else {
+                return false
+            }
+        } else {
+            return false
+        }
+    }
+}
+
+fn matching_close(code: Vec<char>, open: int) -> int {
+    let mut depth = 0
+    let mut k = open
+    while k < code.len() as int {
+        let c = code[k as usize]
+        if c == '{' {
+            depth = depth + 1
+        } else if c == '}' {
+            depth = depth - 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    -1
+}
+
+/// Char ranges of `#[cfg(test)] mod name { ... }` blocks.
+fn test_module_ranges(code: Vec<char>) -> Vec<(int, int)> {
+    let mut out: Vec<(int, int)> = Vec::new()
+    let marker: Vec<char> = "#[cfg(test)]".chars().collect()
+    let n = code.len() as int
+    let m = marker.len() as int
+    let mut i = 0
+    while i + m <= n {
+        let mut hit = code[i as usize] == '#'
+        let mut q = 0
+        while hit && q < m {
+            if code[(i + q) as usize] != marker[q as usize] {
+                hit = false
+            }
+            q = q + 1
+        }
+        if !hit {
+            i = i + 1
+            continue
+        }
+        let after = i + m
+        let mut tail = String::new()
+        let mut t = after
+        while t < n && t < after + 200 {
+            tail.push(code[t as usize])
+            t = t + 1
+        }
+        let tr = tail.trim_start()
+        let is_mod = strings.starts_with(tr, "mod ") || strings.starts_with(tr, "pub mod ") || strings.starts_with(tr, "pub(crate) mod ")
+        let mut open = -1
+        let mut p = after
+        while p < n && open < 0 {
+            if code[p as usize] == '{' || code[p as usize] == ';' {
+                open = p
+            }
+            p = p + 1
+        }
+        if open >= 0 && is_mod && code[open as usize] == '{' {
+            let mut close = matching_close(code, open)
+            if close < 0 {
+                close = n
+            }
+            out.push((i, close))
+            i = close
+        } else {
+            i = after
+        }
+    }
+    out
+}
+
+fn in_ranges(rs: Vec<(int, int)>, p: int) -> bool {
+    for r in rs {
+        if p >= r.0 && p <= r.1 {
+            return true
+        }
+    }
+    false
+}
+
+struct Counts {
+    name_matches: int,
+    match_arm_names: int,
+    fallback_legacy: int,
+}
+
+fn count_file(raw: string, words: Vec<string>) -> Counts {
+    let lx = lex(raw.chars().collect())
+    let code = lx.code
+    let skip = test_module_ranges(code)
+    let mut c = Counts { name_matches: 0, match_arm_names: 0, fallback_legacy: 0 }
+    let mut idx = 0
+    while idx < lx.lits.len() as int {
+        let lit = lx.lits[idx as usize]
+        idx = idx + 1
+        if in_ranges(skip, lit.start) || !spells_name(lit.text) || covers(words, lit.text) {
+            continue
+        }
+        if is_match_arm_pattern(code, lx.lits, idx - 1) {
+            c.match_arm_names = c.match_arm_names + 1
+        } else if is_name_comparison(code, lit) {
+            c.name_matches = c.name_matches + 1
+        }
+    }
+    let n = code.len() as int
+    let mut i = 0
+    while i < n {
+        if !is_ident_char(code[i as usize]) || (i > 0 && is_ident_char(code[(i - 1) as usize])) {
+            i = i + 1
+            continue
+        }
+        let start = i
+        let mut tok = String::new()
+        while i < n && is_ident_char(code[i as usize]) {
+            tok.push(code[i as usize])
+            i = i + 1
+        }
+        let lower = tok.to_lowercase()
+        if (strings.contains(lower, "fallback") || strings.contains(lower, "legacy")) && !in_ranges(skip, start) {
+            c.fallback_legacy = c.fallback_legacy + 1
+        }
+    }
+    c
+}
+
+fn is_test_file(rel: string) -> bool {
+    let parts = strings.split(rel, "/")
+    let name = parts[parts.len() - 1]
+    name == "tests.rs" || strings.ends_with(name, "_tests.rs") || strings.ends_with(name, "_test.rs") || strings.contains(rel, "/tests/")
+}
+
+/// The Windjammer std module names: file stems and directory names under std/.
+fn wj_std_modules(root: string) -> Vec<string> {
+    let mut v: Vec<string> = Vec::new()
+    match sh_in(root, "ls -1p std 2>/dev/null") {
+        Ok(o) => {
+            for l in strings.split_lines(o.stdout) {
+                let t = strings.trim(l)
+                if t == "" {
+                    continue
+                }
+                if strings.ends_with(t, "/") {
+                    v.push(t.substring(0, t.len() - 1))
+                } else if strings.ends_with(t, ".wj") {
+                    v.push(t.substring(0, t.len() - 3))
+                } else if strings.ends_with(t, ".wji") {
+                    v.push(t.substring(0, t.len() - 4))
+                }
+            }
+        },
+        Err(_) => {},
+    }
+    v
+}
+
+/// The `[conventions]` names of docs/heuristic-allowlist.toml and the three per-file sections.
+fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
+    let mut conv: Vec<string> = Vec::new()
+    let mut per: Vec<(string, string, int)> = Vec::new()
+    let text = match sh_in(root, "cat docs/heuristic-allowlist.toml") {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+    let mut section = ""
+    for l in strings.split_lines(text) {
+        let t = strings.trim(l)
+        if strings.starts_with(t, "[") && strings.ends_with(t, "]") {
+            section = t.substring(1, t.len() - 1)
+        } else if strings.starts_with(t, "\"") && strings.contains(t, "\" = ") {
+            let parts = strings.split(t, "\" = ")
+            let key = parts[0].substring(1, parts[0].len())
+            if section == "conventions" {
+                conv.push(key)
+            } else {
+                per.push((section, key, parts[1].parse::<int>() ?? 0))
+            }
+        }
+    }
+    (conv, per)
+}
+
+fn rs_files(root: string, dir: string) -> Vec<string> {
+    let mut v: Vec<string> = Vec::new()
+    match sh_in(root, "find " + quote(dir) + " -name '*.rs' | sort") {
+        Ok(o) => {
+            for l in strings.split_lines(o.stdout) {
+                let t = strings.trim(l)
+                if t != "" && !is_test_file(t) {
+                    v.push(t)
+                }
+            }
+        },
+        Err(_) => {},
+    }
+    v
+}
+
+fn scan_dir(root: string, dir: string, words: Vec<string>, verbose: bool) -> Vec<(string, Counts)> {
+    let mut out: Vec<(string, Counts)> = Vec::new()
+    for f in rs_files(root, dir) {
+        let c = count_file(read_file(root + "/" + f), words)
+        if c.name_matches + c.match_arm_names + c.fallback_legacy > 0 {
+            if verbose {
+                println("${f}: name_matches ${c.name_matches}, match_arm_names ${c.match_arm_names}, fallback_legacy ${c.fallback_legacy}")
+            }
+            out.push((f, c))
+        }
+    }
+    out
+}
+
+fn cmd_heuristics(args: Vec<string>) {
+    let root = flag(args, "--root", ".")
+    let verbose = has_flag(args, "--verbose")
+    let (conv, per) = allowlist(".")
+    let words = exempt_words(wj_std_modules("."), conv)
+    if has_flag(args, "--parity") {
+        let only = flag(args, "--dir", "")
+        let mut dirs: Vec<string> = Vec::new()
+        for d in ["src/codegen", "src/analyzer", "src/ir", "src/typing", "src/type_inference"] {
+            if only == "" || only == d {
+                dirs.push(d)
+            }
+        }
+        let mut bad = 0
+        let mut seen = 0
+        for d in dirs {
+            for (f, c) in scan_dir(".", d, words, false) {
+                for (sec, n) in [("name_matches", c.name_matches), ("match_arm_names", c.match_arm_names), ("fallback_legacy", c.fallback_legacy)] {
+                    if n == 0 {
+                        continue
+                    }
+                    let mut want = 0
+                    for (s, k, v) in per {
+                        if s == sec && k == f {
+                            want = v
+                        }
+                    }
+                    seen = seen + 1
+                    if want != n {
+                        println("MISMATCH ${f} ${sec}: scanned ${n}, allowlist ${want}")
+                        bad = bad + 1
+                    }
+                }
+            }
+            for (s, k, v) in per {
+                if strings.starts_with(k, d + "/") && !is_test_file(k) {
+                    let mut got = 0
+                    for (f, c) in scan_dir(".", k, words, false) {
+                        got = got + if s == "name_matches" { c.name_matches } else if s == "match_arm_names" { c.match_arm_names } else { c.fallback_legacy }
+                    }
+                    if got != v {
+                        println("MISMATCH ${k} ${s}: scanned ${got}, allowlist ${v}")
+                        bad = bad + 1
+                    }
+                }
+            }
+        }
+        if bad > 0 {
+            die("heuristics parity: ${bad} mismatch(es) over ${seen} counted file sections")
+        }
+        println("parity OK: ${seen} file sections agree with docs/heuristic-allowlist.toml")
+        return
+    }
+    let mut sites = 0
+    let scanned = scan_dir(root, "src/interpreter", words, verbose)
+    if scanned.len() == 0 {
+        die("heuristics: no .rs source under ${root}/src/interpreter: nothing was scanned, so no count is written")
+    }
+    for (f, c) in scanned {
+        sites = sites + c.name_matches + c.match_arm_names + c.fallback_legacy
+    }
+    write_results(args, "interp-heuristics", "heuristics", ["sites=${sites}"])
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() < 2 {
+        die("usage: interp_results.wj <test|heuristics|dogfood|switch-qual|vs-rust> [flags] (see the header of the script)")
+    }
+    let sub = args[1]
+    let mut rest: Vec<string> = ["wj-interpreted"]
+    let mut i = 2
+    while i < args.len() {
+        rest.push(args[i])
+        i = i + 1
+    }
+    if sub == "test" {
+        cmd_test(rest)
+    } else if sub == "heuristics" {
+        cmd_heuristics(rest)
+    } else if sub == "dogfood" {
+        cmd_dogfood(rest)
+    } else if sub == "switch-qual" {
+        cmd_switch_qual(rest)
+    } else if sub == "vs-rust" {
+        cmd_vs_rust(rest)
+    } else {
+        die("unknown subcommand ${sub}: want test, heuristics, dogfood, switch-qual or vs-rust")
+    }
+}
