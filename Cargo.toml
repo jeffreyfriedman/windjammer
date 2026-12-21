@@ -773,3 +773,8 @@ path = "tests/location_cache_differential_test.rs"
 [[test]]
 name = "hoist_traps"
 path = "tests/hoist_traps_test.rs"
+
+# t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
+[[test]]
+name = "std_http_names"
+path = "tests/interpreter_std_http_names_test.rs"

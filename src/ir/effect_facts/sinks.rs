@@ -93,6 +93,7 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     // network
     ("http::get", &[u(NetConnect, P0)]),
     ("http::post", &[u(NetConnect, P0)]),
+    ("http::post_json", &[u(NetConnect, P0)]),
     ("http::put", &[u(NetConnect, P0)]),
     ("http::patch", &[u(NetConnect, P0)]),
     ("http::delete", &[u(NetConnect, P0)]),
