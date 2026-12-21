@@ -573,7 +573,7 @@ known_violations = []
 layer = "support"
 owner_stage = "build narration, quiet per build (nprintln! and siblings)"
 module_md = ""
-allowed_imports = []
+allowed_imports = ["quiet_panics"]
 known_violations = []
 
 [modules.debug_env]
