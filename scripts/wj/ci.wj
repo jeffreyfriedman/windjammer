@@ -18,7 +18,7 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; d1 (diff_scan cache keyed by the full shas, one-pass matcher, invalid-byte fixture); lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy, 15 macOS cap (5 in flight, GitHub Free).
@@ -394,14 +394,14 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
 
 // The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
 // alternation ONCE and keep every commit header plus every +/- line that matches (anywhere in the line, the +/- included, lookbehinds
-// seeing the real context). The old jq program recompiled the regex for every line and took minutes on 150 commits (exit 1 = no match is fine).
-const SCAN_FILTER: string = "scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
+// seeing the real context). --no-unicode = byte semantics: in PCRE2's invalid-UTF mode `.` cannot step over an invalid byte, so a match
+// after one (Latin-1 text, binary blobs under --text) would be skipped and G1c would fail open. The old jq program recompiled the regex for every line and took minutes on 150 commits (exit 1 = no match is fine).
+const SCAN_FILTER: string = "scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --no-unicode --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
 
 // the cache key of one scan: the FULL sha of the lane head, every excluded public sha (sorted), the regex and the binary flag.
 // The scan is a pure function of these (a commit's diff never changes under its sha), so a repeated submit at the same shas skips it.
 // Empty when the lane does not resolve (then nothing is cached).
-fn diff_scan_key(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool) -> string {
-    let head = out_of("git -C " + quote(cfg.mirror) + " rev-parse --verify " + quote(lane + "^{commit}") + " 2>/dev/null")
+fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> string {
     if !is_sha40(head) {
         return ""
     }
@@ -417,12 +417,15 @@ fn diff_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool
 
 // force_perl: the selftest's way to run the perl matcher on a machine that has rg
 fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool, force_perl: bool) -> Out {
-    let key = diff_scan_key(cfg, lane, shas, re, binary)
+    // resolve the lane ONCE: the key and the scanned range use the same sha, so a lane ref that moves meanwhile cannot store one head's result under another's key
+    let resolved = out_of("git -C " + quote(cfg.mirror) + " rev-parse --verify " + quote(lane + "^{commit}") + " 2>/dev/null")
+    let head = if is_sha40(resolved) { resolved } else { lane }
+    let key = diff_scan_key(resolved, shas, re, binary)
     let cache = cfg.home + "/scan-cache/" + key
     if key != "" && run("test -f " + quote(cache)).status == 0 {
         return Out { status: 0, out: run("cat " + quote(cache)).out, err: "" }
     }
-    let mut revs = lane + "\n"
+    let mut revs = head + "\n"
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
@@ -1841,6 +1844,17 @@ fn mirror_amend(w: World, path: string, content: string, msg: string) {
     run(cmd)
 }
 
+// mirror_amend with printf %b content (octal escapes like \\0377 put raw bytes in the blob)
+fn mirror_amend_raw(w: World, path: string, content: string, msg: string) {
+    let m = w.cfg.mirror
+    let cmd = "set -e; export GIT_INDEX_FILE=" + quote(w.dir + "/amend.idx") + " GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(m)
+        + "; git read-tree refs/heads/" + w.lane + "; printf '%b\\n' " + quote(content) + " > " + quote(w.dir + "/amend.f")
+        + "; b=$(git hash-object -w " + quote(w.dir + "/amend.f") + "); git update-index --add --cacheinfo 100644,$b," + path
+        + "; t=$(git write-tree); p=$(git rev-parse refs/heads/" + w.lane + "^); j=$(git commit-tree $t -p $p -m " + quote(msg)
+        + "); git update-ref refs/heads/" + w.lane + " $j; git pack-refs --all"
+    run(cmd)
+}
+
 fn touch_verify(w: World, stamp: string) {
     run("touch " + (if stamp == "" { "" } else { "-t " + stamp + " " }) + quote(w.cfg.verify))
 }
@@ -2644,6 +2658,24 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("d1", "rg agrees with the old jq program on the same range", 1, if strings.trim(old.out) == fh { 1 } else { 0 }, strings.trim(old.out)) && ok
         let tx = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", false)
         ok = show("d1", "the text pass (no --text) also finds a forbidden line in a text blob", 1, if strings.trim(tx.out) == fh { 1 } else { 0 }, strings.trim(tx.out)) && ok
+        // an invalid UTF-8 byte before the forbidden string (Latin-1 text, binary blobs): rg without --no-unicode skips the match
+        let w2 = make_world(real, "d1b", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
+        let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
+        let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", scratch: w2.cfg.scratch, mirror: w2.cfg.mirror, verify: w2.cfg.verify, map: w2.cfg.map, patterns: w2.cfg.patterns, rewrite: w2.cfg.rewrite, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        // the key covers the public shas: the same lane with every commit excluded is clean, not the cached hit
+        let head2 = out_of("git -C " + quote(w2.cfg.mirror) + " rev-parse " + quote(w2.lane))
+        let excl = diff_scan(w2.cfg, w2.lane, [head2], "zz-forbidden-zz", true)
+        ok = show("d1", "the public shas are part of the cache key (excluding the lane head gives a clean scan)", 1, if excl.status == 0 && strings.trim(excl.out) == "" { 1 } else { 0 }, strings.trim(excl.out)) && ok
+        drop_world(w2)
+        // the key covers the binary flag: a forbidden string in a NUL blob shows under --text only
+        let w3 = make_world(real, "d1c", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend_raw(w3, ".ci/blob.bin", "zz-forbidden-zz\\0000x", "job")
+        let bin_t = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", true)
+        let bin_f = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", false)
+        ok = show("d1", "the binary flag is part of the cache key (--text finds the NUL blob, the plain pass does not)", 1, if strings.trim(bin_t.out).len() > 0 && strings.trim(bin_f.out) == "" { 1 } else { 0 }, "text " + strings.trim(bin_t.out) + " plain " + strings.trim(bin_f.out)) && ok
+        drop_world(w3)
         drop_world(w)
         return ok
     }
