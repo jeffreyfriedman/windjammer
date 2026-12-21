@@ -101,6 +101,8 @@ bounded() {
     wait "$pid"; rc=$?
     kill -TERM -- "-$dog" 2>/dev/null; wait "$dog" 2>/dev/null
     kill_tree "$pid" KILL
+    # The flag wins over the status: if the watchdog's sleep ends just as the job exits on its own, a finished job
+    # reads as 124. That race only ever turns a job at the very limit into a timeout, which is harmless for a timeout gate.
     fired=no
     [ -e "$bounded_flagdir/fired" ] && fired=yes
     rm -rf "$bounded_flagdir"

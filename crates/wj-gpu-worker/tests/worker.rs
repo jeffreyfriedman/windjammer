@@ -66,7 +66,7 @@ fn unopenable_job(path: &Path) -> Option<std::fs::File> {
 #[cfg(windows)]
 fn unopenable_job(path: &Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path).ok()
+    Some(std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path).expect("hold bad1-1.job with no sharing"))
 }
 
 /// A socket (binding one is refused inside some sandboxes: then the entry is simply absent) and a FIFO in `inq`.
