@@ -11,10 +11,22 @@ pub fn fake() -> FakeBackend {
     FakeBackend::hardware()
         .with_shader(
             COMPUTE_WGSL,
-            &[("iota_u32", FakeEntry::Compute(FakeProgram::IotaU32)), ("double_u32", FakeEntry::Compute(FakeProgram::DoubleU32))],
+            &[
+                ("iota_u32", FakeEntry::Compute(FakeProgram::IotaU32)),
+                ("double_u32", FakeEntry::Compute(FakeProgram::DoubleU32)),
+            ],
         )
-        .with_shader(GUARDED_WGSL, &[("double_guarded", FakeEntry::Compute(FakeProgram::DoubleU32))])
-        .with_shader(RENDER_WGSL, &[("vs_main", FakeEntry::Vertex), ("fs_main", FakeEntry::Fragment)])
+        .with_shader(
+            GUARDED_WGSL,
+            &[("double_guarded", FakeEntry::Compute(FakeProgram::DoubleU32))],
+        )
+        .with_shader(
+            RENDER_WGSL,
+            &[
+                ("vs_main", FakeEntry::Vertex),
+                ("fs_main", FakeEntry::Fragment),
+            ],
+        )
 }
 
 pub fn device() -> Device {
@@ -80,7 +92,10 @@ pub const GUARDED_WGSL: &str = "@group(0) @binding(0) var<storage, read_write> d
 
 /// True when the owner or CI demands a real GPU: a missing adapter is then a FAILURE, not a skip.
 pub fn gpu_required() -> bool {
-    matches!(std::env::var("WJ_REQUIRE_GPU").as_deref(), Ok("1") | Ok("true"))
+    matches!(
+        std::env::var("WJ_REQUIRE_GPU").as_deref(),
+        Ok("1") | Ok("true")
+    )
 }
 
 /// The real backend on this machine, or `None` (skip) when there is no hardware adapter and no GPU is required.
@@ -97,7 +112,11 @@ pub fn real_device() -> Option<Device> {
         match opened {
             Ok(d) => Some(d),
             Err(e) => {
-                assert!(!gpu_required(), "WJ_REQUIRE_GPU=1 but no usable GPU adapter: {}", e);
+                assert!(
+                    !gpu_required(),
+                    "WJ_REQUIRE_GPU=1 but no usable GPU adapter: {}",
+                    e
+                );
                 eprintln!("SKIP (no hardware adapter): {}", e);
                 None
             }
@@ -105,7 +124,10 @@ pub fn real_device() -> Option<Device> {
     }
     #[cfg(not(feature = "wgpu-backend"))]
     {
-        assert!(!gpu_required(), "WJ_REQUIRE_GPU=1 but wj_gpu was built without the wgpu-backend feature");
+        assert!(
+            !gpu_required(),
+            "WJ_REQUIRE_GPU=1 but wj_gpu was built without the wgpu-backend feature"
+        );
         None
     }
 }

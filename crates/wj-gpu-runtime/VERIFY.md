@@ -12,8 +12,8 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 | Design gate | Status | What closes it |
 |---|---|---|
 | G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
-| G3 compute golden | OPEN (validation and no-panic checks run in `fake_g3_validation`) | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
-| G4 render golden | OPEN (padding strip runs in `fake_g4_readback_padding`) | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU |
+| G3 compute golden | OPEN. Real-adapter check in place: `conformance::on_real::compute_golden_434k` doubles 434,000 u32 over 6,782 workgroups and requires `read_buffer` bit-equal to the CPU result (green on the M5 Metal run of #96). The design asks for 434k structs (the strand points, vec4 f32); the case uses u32 scalars. Validation and no-panic checks run in `fake_g3_validation` | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
+| G4 render golden | OPEN. Real-adapter check in place: `conformance::real_only::draw_indexed_37x23_into_three_targets` draws one indexed triangle over 37x23 rgba32float + r32uint + depth32float and reads every texel back tight (green on the M5 Metal run of #96). Every pixel gets the same value, so it checks the targets and the row-padding strip but not exact IDs and depth at known pixels. The padding strip also runs in `fake_g4_readback_padding` | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
@@ -81,12 +81,12 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 | open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
 
 ## Not done (tracked)
-- `wgpu_backend.rs` implements adapter selection, limits and the native-f64 flag; the rest returns "not wired yet".
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
 - `Device::open(precise_math)` of the design and the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`).
   The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug builds.
 - Software adapters are still recognized partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
-- wgpu validation errors must become `Err` through error scopes when the backend is wired, and each pass must be validated
-  against its pipeline (color target count and formats, the depth target's render-target flag).
+- `Device` does not yet validate a pass against its pipeline (color target count and formats, the depth target's
+  render-target flag). On the real backend wgpu's validation reports a mismatch and the error scopes turn it into `Err`;
+  the fake does not check it.
 - An automated test that opens a real hardware adapter (needs a hardware GPU lane; the Linux lane is lavapipe).
 - `wj_gpu.wji` is a draft: the `&Handle` versus by-value question is unreconciled.
