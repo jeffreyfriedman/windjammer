@@ -74,8 +74,15 @@ fn merge_variant_payloads_from_items(
             Item::Enum { decl, .. } => {
                 for v in &decl.variants {
                     if let crate::parser::EnumVariantData::Tuple(tys) = &v.data {
-                        let payload = tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect();
-                        let key = qualify_struct_key(module_prefix, &format!("{}::{}", decl.name, v.name));
+                        let payload = tys
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| (i.to_string(), t.clone()))
+                            .collect();
+                        let key = qualify_struct_key(
+                            module_prefix,
+                            &format!("{}::{}", decl.name, v.name),
+                        );
                         fields.insert(key, payload);
                     }
                 }
