@@ -1,7 +1,0 @@
-{
-  "schema": 1,
-  "producer": "scripts/results/results_write.wj",
-  "generated_epoch": 1797868679,
-  "commit": "3a9260012444f7009875a58f46e8ff07df6b0f7",
-  "values": { "reference_total": 9, "reference_verified": 9 }
-}

@@ -1007,7 +1007,7 @@ fn beta_conformance(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 fn beta_tracker(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let id = "ib_correctness_bugs"
     if c.tasks == "" {
-        return unavailable(ms, id, "missing", "WJ_TASKS is not set and no [consumer] checkout with tools/tasks/tasks.wj was found (looked in $WJ_SRC/[consumer], ../[consumer], ./[consumer])")
+        return unavailable(ms, id, "missing", "WJ_TASKS is not set (set it to the task-tracker checkout, the one with tools/tasks/tasks.wj)")
     }
     if !file_exists(c.root, c.tasks + "/tools/tasks/tasks.wj") {
         return unavailable(ms, id, "missing", "WJ_TASKS has no tools/tasks/tasks.wj")
@@ -1545,25 +1545,31 @@ struct ProducerCase {
     stem: string,
     good: string,
     bad: string,
+    more_bad: Vec<string>,
     want: Vec<string>,
 }
 
 fn pc(file: string, script: string, stem: string, good: string, bad: string, want: Vec<string>) -> ProducerCase {
-    ProducerCase { file: file, script: script, stem: stem, good: good, bad: bad, want: want }
+    ProducerCase { file: file, script: script, stem: stem, good: good, bad: bad, more_bad: Vec::new(), want: want }
+}
+
+/// The same case with more broken inputs; each must also exit non-zero and leave no file.
+fn also_bad(k: ProducerCase, more: Vec<string>) -> ProducerCase {
+    ProducerCase { file: k.file, script: k.script, stem: k.stem, good: k.good, bad: k.bad, more_bad: more, want: k.want }
 }
 
 fn producer_cases() -> Vec<ProducerCase> {
     let p = FIXTURES + "/producers"
     let known = "--known " + p + "/suite.known.txt "
     let mut v: Vec<ProducerCase> = Vec::new()
-    v.push(pc("suite.json", "results_produce", "suite", known + "--from-log " + p + "/suite.good.log", known + "--from-log " + p + "/suite.bad.log", ["new_failures=1", "known_failures_seen=1", "total=5"]))
-    v.push(pc("explain-counts.json", "results_produce", "explain-counts", "--from-log " + p + "/explain-counts.good.log", "--from-log " + p + "/explain-counts.bad.log", ["d_width_owners=19"]))
-    v.push(pc("build-meter.json", "results_produce", "build-meter", "--from-log " + p + "/build-meter.good.log", "--from-log " + p + "/build-meter.bad.log", ["n50_rss_mb=100", "n100_rss_mb=200", "n200_rss_mb=400", "n50_wall_s=1.5", "n100_wall_s=3", "n200_wall_s=6.25"]))
-    v.push(pc("engine-transpile.json", "results_produce", "engine-transpile", "--from-log " + p + "/engine-transpile.good.log", "--from-log " + p + "/engine-transpile.bad.log", ["peak_rss_mb=2048", "wall_s=62.5"]))
+    v.push(also_bad(pc("suite.json", "results_produce", "suite", known + "--from-log " + p + "/suite.good.log", known + "--from-log " + p + "/suite.bad.log", ["new_failures=1", "known_failures_seen=1", "total=5"]), [known + "--from-log " + p + "/suite.cut.log"]))
+    v.push(also_bad(pc("explain-counts.json", "results_produce", "explain-counts", "--from-log " + p + "/explain-counts.good.log", "--from-log " + p + "/explain-counts.bad.log", ["d_width_owners=19"]), ["--from-log " + p + "/explain-counts.nofilter.log"]))
+    v.push(also_bad(pc("build-meter.json", "results_produce", "build-meter", "--from-log " + p + "/build-meter.good.log", "--from-log " + p + "/build-meter.bad.log", ["n50_rss_mb=100", "n100_rss_mb=200", "n200_rss_mb=400", "n50_wall_s=1.5", "n100_wall_s=3", "n200_wall_s=6.25"]), ["--from-log " + p + "/build-meter.failed.log", "--from-log " + p + "/build-meter.nostatus.log"]))
+    v.push(also_bad(pc("engine-transpile.json", "results_produce", "engine-transpile", "--from-log " + p + "/engine-transpile.good.log", "--from-log " + p + "/engine-transpile.bad.log", ["peak_rss_mb=2048", "wall_s=62.5"]), ["--from-log " + p + "/engine-transpile.failed.log", "--from-log " + p + "/engine-transpile.nostatus.log"]))
     v.push(pc("pilot7.json", "results_produce", "pilot7", "--from-log " + p + "/pilot7.good.txt", "--from-log " + p + "/pilot7.bad.txt", ["wj_cost_per_task_usd=0.12", "rust_cost_per_task_usd=0.3", "wj_pass_rate=0.9", "reference_total=9", "reference_verified=9"]))
-    let tflags = " --web-stage 1 --playground-failures 2 --web-plan docs/web-plan.md"
-    v.push(pc("targets.json", "results_produce", "targets", "--from-log " + p + "/targets.good.log" + tflags, "--from-log " + p + "/targets.bad.log" + tflags, ["engine_native_build_errors=2", "web_stage=1", "playground_parity_failures=2"]))
-    v.push(pc("fmt.json", "results_produce", "fmt", "--from-log " + p + "/fmt.good.log", "--from-log " + p + "/fmt.bad.log", ["failing_files=2"]))
+    let tgood = " --web-plan " + p + "/web-plan.good.md --parity-log " + p + "/parity.good.log"
+    v.push(also_bad(pc("targets.json", "results_produce", "targets", "--from-log " + p + "/targets.good.log" + tgood, "--from-log " + p + "/targets.bad.log" + tgood, ["engine_native_build_errors=2", "web_stage=1", "playground_parity_failures=2"]), ["--from-log " + p + "/targets.good.log --web-plan " + p + "/web-plan.bad.md --parity-log " + p + "/parity.good.log", "--from-log " + p + "/targets.good.log --web-plan " + p + "/web-plan.unticked.md --parity-log " + p + "/parity.good.log", "--from-log " + p + "/targets.good.log --web-plan " + p + "/web-plan.good.md --parity-log " + p + "/parity.bad.log", "--from-log " + p + "/targets.good.log --web-stage 1 --playground-failures 2"]))
+    v.push(also_bad(pc("fmt.json", "results_produce", "fmt", "--from-log " + p + "/fmt.good.log", "--from-log " + p + "/fmt.bad.log", ["failing_files=2"]), ["--from-log " + p + "/fmt.empty.log", "--from-log " + p + "/fmt.notfound.log", "--from-log " + p + "/fmt.contradict.log"]))
     v.push(pc("ecosystem.json", "results_produce", "ecosystem", "--from-log " + p + "/ecosystem.good.log", "--from-log " + p + "/ecosystem.bad.log", ["sweep_total=3", "sweep_pass=2"]))
     v.push(pc("docs.json", "results_produce", "docs", "--claims-log " + p + "/docs-claims.good.log --orphan-log " + p + "/docs-orphans.good.log", "--claims-log " + p + "/docs-claims.bad.log --orphan-log " + p + "/docs-orphans.bad.log", ["stale_or_hand_typed_numbers=3", "orphan_tests=2"]))
     v.push(pc("interp-test-linux.json", "interp_results", "test", "--os linux --from-json " + p + "/test.good.json", "--os linux --from-json " + p + "/test.bad.json", ["total=11", "failing=3", "skipped_files=1"]))
@@ -1574,9 +1580,17 @@ fn producer_cases() -> Vec<ProducerCase> {
     v
 }
 
+/// The full sha of the checkout's head: the commit the producer fixtures claim to have measured (the writer requires a real one).
+fn head_sha() -> string {
+    match sh("git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+}
+
 fn run_producer(k: ProducerCase, args: string, dir: string, now: int) -> int {
     let wj = env.get_or("WJ_BIN", "wj")
-    let cmd = quote(wj) + " run --interpret scripts/results/" + k.script + ".wj -- " + k.stem + " " + args + " --out " + quote(dir + "/results") + " --now " + now.to_string() + " --commit selftest"
+    let cmd = quote(wj) + " run --interpret scripts/results/" + k.script + ".wj -- " + k.stem + " " + args + " --out " + quote(dir + "/results") + " --now " + now.to_string() + " --commit " + head_sha()
     match sh(cmd + " 2>&1") {
         Ok(o) => o.status,
         Err(_) => 127,
@@ -1607,8 +1621,63 @@ fn check_readme_command(scratch: string, fails: Vec<string>) -> Vec<string> {
     f
 }
 
+/// Run a producer script from the repository root with a raw argument string; (exit status, combined output).
+fn run_raw(script: string, args: string, env_prefix: string) -> (int, string) {
+    let wj = env.get_or("WJ_BIN", "wj")
+    match sh(env_prefix + quote(wj) + " run --interpret scripts/results/" + script + ".wj -- " + args + " 2>&1") {
+        Ok(o) => (o.status, o.stdout),
+        Err(_) => (127, ""),
+    }
+}
+
+/// The writer refuses a commit that is not a full sha of a commit here and a --now that is not Unix seconds or ISO-8601 UTC,
+/// and the producers name the variable of a checkout that is not set (no sibling folder is guessed).
+fn check_writer_and_discovery(scratch: string, now: int, fails: Vec<string>) -> Vec<string> {
+    let mut f = fails
+    let out = scratch + "/writer-checks"
+    let _ = sh("rm -rf " + quote(out) + " && mkdir -p " + quote(out))
+    let base = "t --out " + quote(out) + " x=1 "
+    let head = head_sha()
+    let good = run_raw("results_write", base + "--commit " + head + " --now 2026-12-21T12:00:00Z", "")
+    f = expect(good.0 == 0 && file_exists(".", out + "/t.json"), "results_write with a full sha and an ISO-8601 --now exited ${good.0}: ${good.1}", f)
+    let text = match sh("cat " + quote(out + "/t.json")) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+    f = expect(strings.contains(text, "\"generated_epoch\": 1797854400"), "an ISO-8601 --now of 2026-12-21T12:00:00Z was not written as 1797854400: ${text}", f)
+    f = expect(strings.contains(text, "\"commit\": \"" + head + "\""), "the commit written is not the full sha given", f)
+    let upper = strings.replace(head, "a", "A")
+    let mut bads: Vec<string> = Vec::new()
+    bads.push("--commit abc")
+    bads.push("--commit 0123456789abcdef0123456789abcdef01234567")
+    bads.push("--commit " + head + "0")
+    if upper != head {
+        bads.push("--commit " + upper)
+    }
+    bads.push("--now yesterday")
+    bads.push("--now 2026-13-01T00:00:00Z")
+    bads.push("--now 12.5")
+    bads.push("--now 2026-12-21")
+    for bad in bads {
+        let _ = sh("rm -f " + quote(out + "/t.json"))
+        let r = run_raw("results_write", base + bad, "")
+        let wrote = file_exists(".", out + "/t.json")
+        f = expect(r.0 != 0 && !wrote, "results_write ${bad} exited ${r.0}, wrote the file: ${wrote}", f)
+    }
+    // checkout discovery: only the flag or the variable; unset names the variable
+    let unset = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t", "env -u WJ_GAME ")
+    f = expect(unset.0 != 0 && strings.contains(unset.1, "WJ_GAME"), "dogfood with no game checkout exited ${unset.0}, output: ${unset.1}", f)
+    let by_env = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t", "WJ_GAME=/from/the/variable ")
+    f = expect(by_env.0 == 0 && strings.contains(by_env.1, "game=/from/the/variable"), "dogfood with WJ_GAME set exited ${by_env.0}, output: ${by_env.1}", f)
+    let by_flag = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t --game /from/the/flag", "env -u WJ_GAME ")
+    f = expect(by_flag.0 == 0 && strings.contains(by_flag.1, "game=/from/the/flag"), "dogfood with --game exited ${by_flag.0}, output: ${by_flag.1}", f)
+    let _ = now
+    f
+}
+
 fn check_producers(scratch: string, now: int, fails: Vec<string>) -> Vec<string> {
     let mut f = check_readme_command(scratch, fails)
+    f = check_writer_and_discovery(scratch, now, f)
     for k in producer_cases() {
         let dir = scratch + "/producer-" + k.stem
         let _ = sh("rm -rf " + quote(dir) + " && mkdir -p " + quote(dir + "/results"))
@@ -1628,9 +1697,16 @@ fn check_producers(scratch: string, now: int, fails: Vec<string>) -> Vec<string>
         let old = load_rfile(c, k.file, true)
         f = expect(st2 == 0 && old.state == "stale", "${name}: a 20 day old file is ${old.state}, want stale (exit ${st2})", f)
         let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
-        let st3 = run_producer(k, k.bad, dir, now)
-        let none = load_rfile(c, k.file, true)
-        f = expect(st3 != 0 && none.state == "missing", "${name}: broken input gave exit ${st3}, file state ${none.state}, want non-zero and missing", f)
+        let mut bads: Vec<string> = [k.bad]
+        for extra in k.more_bad {
+            bads.push(extra)
+        }
+        for bad_args in bads {
+            let st3 = run_producer(k, bad_args, dir, now)
+            let none = load_rfile(c, k.file, true)
+            f = expect(st3 != 0 && none.state == "missing", "${name}: broken input (${bad_args}) gave exit ${st3}, file state ${none.state}, want non-zero and missing", f)
+            let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
+        }
         let _ = sh("rm -rf " + quote(dir))
     }
     f
@@ -1755,13 +1831,30 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     no_tracker.tasks = ""
     let nt = collect(no_tracker)
     fails = expect(status(nt[find(nt, "ib_correctness_bugs") as usize]) == "MISSING", "ib_correctness_bugs without WJ_TASKS is not MISSING", fails)
-    // tracker discovery: the variable wins; unset, a [consumer] beside a parent is found; with neither, nothing is invented
-    let tfind = scratch + "/tracker-find"
-    let _ = sh("rm -rf " + quote(tfind) + " && mkdir -p " + quote(tfind + "/docs-home/[consumer]/tools/tasks") + " " + quote(tfind + "/clones/work") + " " + quote(scratch + "/tracker-lonely/a/work") + " && : > " + quote(tfind + "/docs-home/[consumer]/tools/tasks/tasks.wj"))
-    fails = expect(resolve_tasks_from(tfind + "/clones/work", "/explicit/tracker", "") == "/explicit/tracker", "WJ_TASKS set is not used as given", fails)
-    let found = resolve_tasks_from(tfind + "/clones/work", "", "")
-    fails = expect(strings.ends_with(found, "/docs-home/[consumer]"), "WJ_TASKS unset: [consumer] one folder below a parent was not found (got ${found})", fails)
-    fails = expect(resolve_tasks_from(scratch + "/tracker-lonely/a/work", "", "") == "", "WJ_TASKS unset and no [consumer] near the clone did not give an empty answer", fails)
+    // tracker discovery is the variable alone: set, it is used as given; unset, the row is MISSING and names the variable (no guessed folder)
+    fails = expect(resolve_tasks_from("/explicit/tracker") == "/explicit/tracker", "WJ_TASKS set is not used as given", fails)
+    fails = expect(resolve_tasks_from("") == "", "WJ_TASKS unset did not give an empty answer", fails)
+    fails = expect(strings.contains(nt[find(nt, "ib_correctness_bugs") as usize].note, "WJ_TASKS"), "the MISSING note of ib_correctness_bugs does not name WJ_TASKS", fails)
+    // wj-docs is never built here: with no WJ_DOCS and no binary the answer is an error that names the variable, and nothing is created
+    let docs_root = scratch + "/docs-bin-root"
+    let _ = sh("rm -rf " + quote(docs_root) + " && mkdir -p " + quote(docs_root))
+    let on_path = match sh("command -v wj-docs") {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+    if !on_path {
+        match find_docs_in(docs_root, "", "") {
+            Ok(b) => fails = expect(false, "find_docs_in found ${b} in an empty root", fails),
+            Err(why) => {
+                fails = expect(strings.contains(why, "set WJ_DOCS") && !strings.contains(why, "failed"), "no wj-docs: the reason is `${why}`", fails)
+            },
+        }
+        fails = expect(!file_exists(docs_root, docs_root + "/target"), "a missing wj-docs made a target directory (a build was started)", fails)
+    }
+    match find_docs_in(docs_root, docs_root + "/no-such-wj-docs", "") {
+        Ok(b) => fails = expect(false, "a WJ_DOCS that is not a file gave ${b}", fails),
+        Err(_) => {},
+    }
     let mut bad_tracker = fixture_ctx(green_dir, t, "")
     bad_tracker.tasks = red_dir + "/tracker-broken"
     let _ = sh("mkdir -p " + quote(red_dir + "/tracker-broken/tools/tasks") + " && printf 'fn main() {\\n    println(\"not json\")\\n}\\n' > " + quote(red_dir + "/tracker-broken/tools/tasks/tasks.wj"))
@@ -1983,18 +2076,19 @@ fn file_exists(root: string, path: string) -> bool {
 }
 
 // The docs generator: WJ_DOCS when set, else the checkout's own build (target/release/wj-docs, then the directory
-// CARGO_TARGET_DIR names), else a `wj-docs` on PATH, else one built here with `${WJ_CARGO:-cargo} build --release --bin wj-docs`
-// (WJ_CARGO is the whole command prefix, e.g. a build-slot gate; it builds into the checkout's own target/ unless the
-// gate redirects it, in which case set WJ_DOCS to the binary it prints). Err names the reason for the MISSING rows.
+// CARGO_TARGET_DIR names), else a `wj-docs` on PATH. It is never built here: this script builds nothing. Err names the reason for
+// the MISSING rows, including the variable to set.
 fn find_docs_bin(root: string) -> Result<string, string> {
-    let want = env.get_or("WJ_DOCS", "")
+    find_docs_in(root, env.get_or("WJ_DOCS", ""), env.get_or("CARGO_TARGET_DIR", ""))
+}
+
+fn find_docs_in(root: string, want: string, tdir: string) -> Result<string, string> {
     if want != "" {
         if file_exists(root, want) {
             return Ok(want)
         }
         return Err("WJ_DOCS names ${want}, which is not a file")
     }
-    let tdir = env.get_or("CARGO_TARGET_DIR", "")
     let mut cands: Vec<string> = [root + "/target/release/wj-docs"]
     if tdir != "" {
         cands.push(tdir + "/release/wj-docs")
@@ -2012,22 +2106,7 @@ fn find_docs_bin(root: string) -> Result<string, string> {
         },
         Err(_) => {},
     }
-    let cargo = env.get_or("WJ_CARGO", "cargo")
-    match sh_in(root, cargo + " build --release --bin wj-docs") {
-        Ok(o) => {
-            if o.status != 0 {
-                let lines = strings.split_lines(strings.trim(o.stderr))
-                let why = if lines.len() > 0 { strings.replace(lines[lines.len() - 1], "|", "/") } else { "no output" }
-                return Err("wj-docs was not found and `${cargo} build --release --bin wj-docs` failed (exit ${o.status}): ${why}")
-            }
-        },
-        Err(e) => return Err("wj-docs was not found and its build could not start: ${e}"),
-    }
-    let built = root + "/target/release/wj-docs"
-    if file_exists(root, built) {
-        return Ok(built)
-    }
-    Err("wj-docs was built by `${cargo}` outside ${root}/target: set WJ_DOCS to the binary")
+    Err("wj-docs was not found: set WJ_DOCS to a built wj-docs (build it through your build gate: cargo build --release --bin wj-docs)")
 }
 
 // Run `wj-docs gen --out` into a directory emptied first, so this run reads only what it generated; Ok is the path
@@ -2052,39 +2131,15 @@ fn gen_docs_metrics(root: string) -> Result<string, string> {
     }
 }
 
-// The task-tracker checkout: WJ_TASKS, else WJ_SRC/[consumer], else a [consumer]/ beside or inside the checkout;
-// the first that holds tools/tasks/tasks.wj. "" when none does (the row is then MISSING with its reason).
+// The task-tracker checkout: the directory WJ_TASKS names. "" when it is unset (the row is then MISSING and names the variable);
+// no folder name or location is guessed.
 fn resolve_tasks(root: string) -> string {
-    resolve_tasks_from(root, env.get_or("WJ_TASKS", ""), env.get_or("WJ_SRC", ""))
+    resolve_tasks_from(env.get_or("WJ_TASKS", ""))
 }
 
 // The lookup with the two variables passed in, so the selftest can try them set and unset.
-fn resolve_tasks_from(root: string, want: string, src: string) -> string {
-    if want != "" {
-        return want
-    }
-    let mut cands: Vec<string> = Vec::new()
-    if src != "" {
-        cands.push(src + "/[consumer]")
-    }
-    cands.push(root + "/../[consumer]")
-    cands.push(root + "/[consumer]")
-    for cand in cands {
-        if file_exists(root, cand + "/tools/tasks/tasks.wj") {
-            return cand
-        }
-    }
-    // A clone made elsewhere (an agent clone, a worktree) has the tracker beside its parents, or one folder below them: look
-    // there with a glob, so no folder name or home path is assumed.
-    match sh_in(root, "for d in ../../[consumer] ../../*/[consumer] ../../../*/[consumer] ../*/[consumer]; do if [ -f \"$d/tools/tasks/tasks.wj\" ]; then (cd \"$d\" && pwd); break; fi; done") {
-        Ok(o) => {
-            if o.status == 0 {
-                return strings.trim(o.stdout)
-            }
-        },
-        Err(_) => {},
-    }
-    ""
+fn resolve_tasks_from(want: string) -> string {
+    want
 }
 
 // The compiler repository (owner/name) for the bug count: WJ_BUG_REPO, else the `repository` URL of the root Cargo.toml
