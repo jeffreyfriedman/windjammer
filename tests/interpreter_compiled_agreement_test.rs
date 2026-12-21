@@ -136,3 +136,72 @@ fn a_decode_into_a_type_of_a_missing_module_never_uses_a_same_named_local_type()
     );
     assert!(code != 0 || (out.starts_with("err ") && out.contains("other")), "decoded into the local State: {out}{err}");
 }
+
+/// A field's type is a name of the module that declares the struct. The module that decodes imports `parse_string` and
+/// never `json`; it declares an `Inner`, a `Kind` and a `Value` of its own, and none of them is what `Doc`'s fields are.
+/// The decoder used to look field types up in the decoding module: `json::Value` failed with "no module `json` is in
+/// scope", and `Inner` and `Kind` were the caller's.
+#[test]
+fn json_decodes_a_field_as_the_type_its_declaring_module_names() {
+    let models = "use std::json\nuse std::json::Value\n\npub struct Inner { pub x: int }\n\npub enum Kind { Raw(json::Value), Of(Inner) }\n\npub struct Doc {\n    pub inner: Inner,\n    pub extra: json::Value,\n    pub bare: Value,\n    pub many: Vec<json::Value>,\n    pub maybe: Option<json::Value>,\n    pub raw: Kind,\n    pub of: Kind,\n}\n\npub fn text(d: Doc) -> string {\n    json.to_string(d) ?? \"not encodable\"\n}\n";
+    let main = "mod models\nuse models::Doc\nuse std::json::parse_string\n\nstruct Inner { y: string }\n\nstruct Value { z: int }\n\nenum Kind { Off }\n\nfn main() {\n    let r: Result<Doc, string> = parse_string(\"{\\\"inner\\\":{\\\"x\\\":4},\\\"extra\\\":{\\\"a\\\":[1,2]},\\\"bare\\\":null,\\\"many\\\":[1,\\\"s\\\"],\\\"maybe\\\":true,\\\"raw\\\":{\\\"Raw\\\":7},\\\"of\\\":{\\\"Of\\\":{\\\"x\\\":5}}}\")\n    match r {\n        Ok(d) => println(models::text(d)),\n        Err(e) => println(\"err ${e}\"),\n    }\n    let own: Result<Value, string> = parse_string(\"{\\\"z\\\":2}\")\n    match own {\n        Ok(v) => println(\"own ${v.z}\"),\n        Err(e) => println(\"err ${e}\"),\n    }\n}\n";
+    let dir = project(
+        "field-type-scope",
+        &[("main.wj", main), ("models.wj", models)],
+    );
+    let (code, out, err) = wj_in(&dir, &["run", "--interpret", "--no-lint", "main.wj"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let want = "{\"inner\":{\"x\":4},\"extra\":{\"a\":[1,2]},\"bare\":null,\"many\":[1,\"s\"],\"maybe\":true,\"raw\":{\"Raw\":7},\"of\":{\"Of\":{\"x\":5}}}\nown 2\n";
+    assert_eq!((code, out.as_str()), (0, want), "{err}");
+}
+
+/// Every way a `use` brings `json::Value` in names the same type, and a glob never hides a type the module declares.
+#[test]
+fn json_value_is_found_through_each_spelling_of_its_import() {
+    let body = |ty: &str| {
+        format!("struct Doc {{ f: {ty} }}\n\nfn main() {{\n    let r: Result<Doc, string> = parse_string(\"{{\\\"f\\\":{{\\\"z\\\":1}}}}\")\n    match r {{\n        Ok(d) => println(to_string(d) ?? \"not encodable\"),\n        Err(e) => println(\"err ${{e}}\"),\n    }}\n}}\n")
+    };
+    let fns = "use std::json::parse_string\nuse std::json::to_string\n";
+    for (name, src) in [
+        (
+            "module",
+            format!("{fns}use std::json\n{}", body("json::Value")),
+        ),
+        (
+            "renamed",
+            format!("{fns}use std::json as j\n{}", body("j::Value")),
+        ),
+        (
+            "item",
+            format!("{fns}use std::json::Value\n{}", body("Value")),
+        ),
+        ("full-path", format!("{fns}{}", body("std::json::Value"))),
+        ("glob", format!("use std::json::*\n{}", body("Value"))),
+        (
+            "own-type-over-glob",
+            format!(
+                "use std::json::*\nstruct Value {{ z: int }}\n{}",
+                body("Value")
+            ),
+        ),
+    ] {
+        let (code, out, err) = run(&format!("json-value-{name}"), &src);
+        assert_eq!(
+            (code, out.as_str()),
+            (0, "{\"f\":{\"z\":1}}\n"),
+            "{name}: {err}"
+        );
+    }
+    // the declaring module must still import it: the compiled build refuses this struct (WJ0006)
+    let (_, out, _) = run(
+        "json-value-unimported",
+        &format!("{fns}{}", body("json::Value")),
+    );
+    assert!(out.contains("no module `json` is in scope"), "{out}");
+    // a std type JSON cannot make is named as written
+    let (_, out, _) = run(
+        "json-regex",
+        &format!("{fns}use std::regex::Regex\n{}", body("Regex")),
+    );
+    assert!(out.contains("cannot decode JSON into `Regex`"), "{out}");
+}
