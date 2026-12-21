@@ -1,0 +1,7 @@
+[[case]]
+name = "check --fix applies machine-applicable rewrites"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = vec![1, 2]\n    println!(\"{}\", v.len())\n}\n" }
+args = ["check", "--fix", "{w}/m.wj"]
+file_has = { "m.wj" = "println(\"${v.len()}\")" }
+output_has = ["2 edit(s) applied"]

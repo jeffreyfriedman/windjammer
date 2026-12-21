@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a char compared with a char literal"
+polarity = "positive"
+files = { "m.wj" = "use std::strings\n\nfn main() {\n    for ch in strings.chars(\"a?b\") {\n        if ch == '?' {\n            println(\"q\")\n        }\n    }\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

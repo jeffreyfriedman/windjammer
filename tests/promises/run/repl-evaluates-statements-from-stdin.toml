@@ -1,0 +1,6 @@
+[[case]]
+name = "repl evaluates statements from stdin"
+polarity = "positive"
+args = ["repl"]
+stdin = "let x = 1 + 2\nprintln(\"${x}\")\n"
+stdout_has = ["3"]

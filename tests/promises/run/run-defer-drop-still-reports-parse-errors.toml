@@ -1,0 +1,6 @@
+[[case]]
+name = "run --defer-drop still reports parse errors"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["run", "--interpret", "--defer-drop", "never", "{w}/m.wj"]
+exit = 1

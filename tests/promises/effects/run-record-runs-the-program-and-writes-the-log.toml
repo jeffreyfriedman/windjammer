@@ -1,0 +1,6 @@
+[[case]]
+name = "run --record runs the program and writes the log"
+polarity = "positive"
+files = { "m.wj" = "use std::fs\n\nfn main() {\n    fs::write(\"o.txt\", \"x\").unwrap_or(())\n    println(\"recorded\")\n}\n" }
+args = ["run", "--interpret", "--no-lint", "--record", "{w}/run.wjlog", "{w}/m.wj"]
+stdout_has = ["recorded"]

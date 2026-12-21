@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0003",
+    title: "Type mismatch",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0308"],
+    explanation: "A value of one type is used where another type is required. Windjammer never converts between unrelated types implicitly.",
+    cause: "A literal or expression of the wrong type is assigned, passed or returned.",
+    fix: "Change the value, change the declared type, or convert explicitly (for example `parse` or `as`).",
+    example_bad: "fn main() {\n    let x: int = \"hello\"\n    println(\"${x}\")\n}",
+    example_good: "fn main() {\n    let x: int = 42\n    println(\"${x}\")\n}",
+    front_end_checked: true,
+}

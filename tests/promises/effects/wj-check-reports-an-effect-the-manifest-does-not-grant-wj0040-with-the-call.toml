@@ -1,0 +1,7 @@
+[[case]]
+name = "wj check reports an effect the manifest does not grant (WJ0040) with the call chain"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\n", "src/main.wj" = "use std::process\n\nfn run_it() -> bool {\n    process::run(\"ls\").is_ok()\n}\n\nfn main() {\n    println(\"${run_it()}\")\n}\n" }
+args = ["check", "{w}"]
+exit = 1
+output_has = ["WJ0040", "effect `process` is not granted", "main -> run_it -> process::run"]

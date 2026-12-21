@@ -1,0 +1,5 @@
+[[case]]
+name = "new creates a runnable cli project"
+polarity = "positive"
+args = ["new", "app"]
+creates = ["app/wj.toml", "app/src/main.wj", "app/README.md"]

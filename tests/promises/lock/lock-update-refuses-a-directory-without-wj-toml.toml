@@ -1,0 +1,7 @@
+[[case]]
+name = "lock update refuses a directory without wj.toml"
+polarity = "negative"
+files = { "app/src/main.wj" = "fn main() {\n}\n" }
+args = ["lock", "update", "{w}/app"]
+exit = 1
+output_has = ["no wj.toml"]

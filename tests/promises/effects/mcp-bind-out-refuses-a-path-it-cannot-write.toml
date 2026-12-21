@@ -1,0 +1,6 @@
+[[case]]
+name = "mcp bind --out refuses a path it cannot write"
+polarity = "negative"
+files = { "tools.json" = "{\"tools\": [{\"name\": \"ping\", \"description\": \"p\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}, {\"name\": \"echo\", \"description\": \"e\", \"inputSchema\": {\"type\": \"object\", \"required\": [\"text\"], \"properties\": {\"text\": {\"type\": \"string\"}}}}]}" }
+args = ["mcp", "bind", "demo", "--tools", "{w}/tools.json", "--out", "{w}/tools.json/demo.wj"]
+exit = 1

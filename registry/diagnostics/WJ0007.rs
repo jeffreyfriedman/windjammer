@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0007",
+    title: "Value used after it was moved",
+    severity: Severity::Error,
+    category: Category::Ownership,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &["E0382"],
+    explanation: "A value was moved to a new owner and then used again through the old name. The compiler inserts clones automatically wherever a value can be cloned, so this appears only for values it cannot copy (for example handles that own a unique resource).",
+    cause: "Ownership of a non-clonable value was transferred (assignment, call, return) and the original binding is no longer valid.",
+    fix: "Use the new owner, restructure so the value is used before the move, or copy the value explicitly where a copy is intended.",
+    example_bad: "fn consume(v: Vec<int>) {\n    println(\"${v.len()}\")\n}\n\nfn main() {\n    let items = [1, 2, 3]\n    consume(items)\n    println(\"${items.len()}\")\n}",
+    example_good: "fn consume(v: Vec<int>) {\n    println(\"${v.len()}\")\n}\n\nfn main() {\n    let items = [1, 2, 3]\n    println(\"${items.len()}\")\n    consume(items)\n}",
+    front_end_checked: false,
+}

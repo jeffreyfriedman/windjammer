@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache prune --wait"
+statement = "With --force: wait for a running build to finish instead of refusing"

@@ -1,0 +1,6 @@
+[[case]]
+name = "run accepts --defer-drop modes"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["run", "--interpret", "--defer-drop", "always", "--defer-drop-threshold", "64", "{w}/m.wj"]
+stdout_has = ["ok"]

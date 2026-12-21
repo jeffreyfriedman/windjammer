@@ -1,0 +1,7 @@
+[[case]]
+name = "replay --allow rejects an unknown effect"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n", "p/cmds.txt" = "continue\n" }
+args = ["replay", "--simulate", "--allow", "telepathy", "--script", "{w}/p/cmds.txt", "{w}/p/main.wj"]
+exit = 1
+output_has = ["unknown effect `telepathy`"]

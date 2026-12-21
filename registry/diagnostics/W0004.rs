@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0004",
+    title: "Explicit borrow in call",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "The compiler decides whether an argument is passed by value or by reference. Writing `&x` at a call site is Rust leakage.",
+    cause: "`&expr` or `&mut expr` as a call argument.",
+    fix: "Pass the value directly.",
+    example_bad: "fn show(n: int) {\n    println(\"${n}\")\n}\n\nfn main() {\n    let n = 1\n    show(&n)\n}",
+    example_good: "fn show(n: int) {\n    println(\"${n}\")\n}\n\nfn main() {\n    let n = 1\n    show(n)\n}",
+    front_end_checked: true,
+}

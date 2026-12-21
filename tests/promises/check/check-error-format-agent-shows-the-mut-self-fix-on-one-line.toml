@@ -1,0 +1,7 @@
+[[case]]
+name = "check --error-format agent shows the `mut self` fix on one line"
+polarity = "negative"
+files = { "m.wj" = "struct Acc {\n    total: int,\n}\n\nimpl Acc {\n    fn add(mut self, x: int) {\n        self.total += x\n    }\n}\n\nfn main() {\n    let mut a = Acc { total: 0 }\n    a.add(1)\n    println(\"${a.total}\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+exit = 1
+output_has = ["m.wj:6:12: error WJ0011: `mut self` is not Windjammer", "| fix(auto: wj check --fix): remove `mut` => delete 6:12-6:16"]

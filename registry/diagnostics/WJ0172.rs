@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0172",
+    title: "Runtime failure",
+    severity: Severity::Error,
+    category: Category::Runtime,
+    origin: Origin::Runtime,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A run stopped for a reason other than a panic: the interpreter refused a construct, a resource limit was exceeded, or a sink was called without its capability. The message says which.",
+    cause: "The program needs something the run was not granted or the interpreter does not run.",
+    fix: "Follow the message: grant the capability with `--allow`, raise the limit, or run it compiled with `wj run --compiled`.",
+    example_bad: "// raised while running, with a message naming the missing grant or limit\nfn main() {\n    println(\"x\")\n}",
+    example_good: "// grant what the message names, then run again\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: false,
+}

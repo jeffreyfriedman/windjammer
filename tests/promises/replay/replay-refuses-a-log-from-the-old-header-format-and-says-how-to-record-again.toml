@@ -1,0 +1,7 @@
+[[case]]
+name = "replay refuses a log from the old header format and says how to record again"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n", "p/old.wjlog" = "{\"args\":[],\"compiler\":\"0.50.0\",\"det_time\":false,\"hash_seed\":0,\"program\":\"x\",\"rng_seed\":1,\"sched_seed\":0,\"sim_seed\":null,\"wj_effect_log\":1}\n", "p/cmds.txt" = "continue\n" }
+args = ["replay", "--script", "{w}/p/cmds.txt", "{w}/p/old.wjlog", "{w}/p/main.wj"]
+exit = 1
+output_has = ["effect log of format 1", "wj run --record"]

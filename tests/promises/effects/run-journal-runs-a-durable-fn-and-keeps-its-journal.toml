@@ -1,0 +1,6 @@
+[[case]]
+name = "run --journal runs a durable fn and keeps its journal"
+polarity = "positive"
+files = { "m.wj" = "durable fn total() -> int {\n    1 + 2\n}\n\nfn main() {\n    println(\"${total()}\")\n}\n" }
+args = ["run", "--interpret", "--journal", "{w}/j", "{w}/m.wj"]
+stdout_has = ["3"]

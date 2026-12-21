@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj run --release"
+statement = "Like --compiled, with optimizations"
+pending = "no acceptance cases yet"

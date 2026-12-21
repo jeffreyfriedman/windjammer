@@ -1,0 +1,9 @@
+[[case]]
+name = "run --verify shows the output printed before a panic, stops before the build and exits with the panic's status"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"before-panic\")\n    panic(\"verify boom\")\n}\n" }
+args = ["run", "--verify", "{w}/m.wj"]
+exit = 101
+stdout_has = ["before-panic"]
+stderr_has = ["verify boom", "the interpreted run panicked"]
+output_lacks = ["compiled build", "program exit status"]

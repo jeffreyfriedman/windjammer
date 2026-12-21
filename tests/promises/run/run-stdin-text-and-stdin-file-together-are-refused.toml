@@ -1,0 +1,7 @@
+[[case]]
+name = "run --stdin-text and --stdin-file together are refused"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"x\")\n}\n", "in.txt" = "x\n" }
+args = ["run", "--interpret", "--stdin-text", "a", "--stdin-file", "{w}/in.txt", "{w}/m.wj"]
+exit = 2
+output_has = ["--stdin-text", "--stdin-file", "use one"]

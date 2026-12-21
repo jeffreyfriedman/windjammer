@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a valid program"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let n = 40 + 2\n    println(\"n=${n}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

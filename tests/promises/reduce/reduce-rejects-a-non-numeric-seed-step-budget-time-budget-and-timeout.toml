@@ -1,0 +1,6 @@
+[[case]]
+name = "reduce rejects a non-numeric seed, step budget, time budget and timeout"
+polarity = "negative"
+args = ["reduce", "{w}/p", "--oracle", "panic", "-o", "{w}/out", "--seed", "x", "--max-steps", "x", "--time-budget", "x", "--candidate-timeout", "x"]
+exit = 2
+output_has = ["invalid value"]

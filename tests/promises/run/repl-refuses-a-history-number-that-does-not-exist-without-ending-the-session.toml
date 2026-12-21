@@ -1,0 +1,8 @@
+[[case]]
+name = "repl refuses a history number that does not exist without ending the session"
+polarity = "negative"
+args = ["repl"]
+stdin = "!7\nprintln(\"still-here\")\n"
+exit = 0
+stderr_has = ["no input 7 in the history"]
+stdout_has = ["still-here"]

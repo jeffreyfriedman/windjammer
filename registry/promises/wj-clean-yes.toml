@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj clean --yes"
+statement = "Actually remove what --tmp or --generated lists"

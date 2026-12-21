@@ -1,0 +1,5 @@
+[[case]]
+name = "cache prune --wait rejects unexpected arguments"
+polarity = "negative"
+args = ["cache", "prune", "--force", "--wait", "extra"]
+exit = 2

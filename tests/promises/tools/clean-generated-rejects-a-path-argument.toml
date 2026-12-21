@@ -1,0 +1,5 @@
+[[case]]
+name = "clean --generated rejects a path argument"
+polarity = "negative"
+args = ["clean", "--generated", "extra"]
+exit = 2

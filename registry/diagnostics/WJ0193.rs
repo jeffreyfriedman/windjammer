@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0193",
+    title: "Value cannot move to another thread",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `spawn` task runs on another thread and takes its own copy of what it reads (ADR-0004). A value built with `Rc::new`, `RefCell::new`, `Cell::new` or `Weak::new` (or declared with such a type) is bound to the thread that made it. Windjammer reports this itself; the generated Rust never fails with a `Send` error.",
+    cause: "A `spawn { .. }` block or `spawn f(x)` that reads a local holding an `Rc`, `RefCell`, `Cell` or `Weak`.",
+    fix: "Start the task with `async` (it stays on the current thread), or build the value inside the task.",
+    example_bad: "use std::rc::Rc\n\nfn main() {\n    let r = Rc::new(5)\n    let t = spawn { *r + 1 }\n    println(\"${t.wait()}\")\n}",
+    example_good: "use std::rc::Rc\n\nfn main() {\n    let r = Rc::new(5)\n    let t = async { *r + 1 }\n    println(\"${t.wait()}\")\n}",
+    front_end_checked: true,
+}

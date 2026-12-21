@@ -1,0 +1,7 @@
+[[case]]
+name = "run --verify cannot be combined with --compiled"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"x\")\n}\n" }
+args = ["run", "--verify", "--compiled", "{w}/m.wj"]
+exit = 2
+output_has = ["cannot be used with"]

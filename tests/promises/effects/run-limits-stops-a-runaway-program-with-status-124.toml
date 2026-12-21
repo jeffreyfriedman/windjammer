@@ -1,0 +1,7 @@
+[[case]]
+name = "run --limits stops a runaway program with status 124"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    while true { }\n}\n" }
+args = ["run", "--interpret", "--limits", "fuel=50000", "{w}/m.wj"]
+exit = 124
+output_has = ["limit exceeded: fuel"]

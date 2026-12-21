@@ -1,0 +1,7 @@
+[[case]]
+name = "cache prune --force deletes even a tree written within the hour"
+polarity = "positive"
+files = { "cache/cargo-target/verify/debug/deps/libx.rlib" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "prune", "--aggressive", "--force"]
+absent = ["cache/cargo-target/verify"]

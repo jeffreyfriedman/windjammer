@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj replay --simulate"
+statement = "Debug the run of the deterministic simulated world instead of a recorded one"

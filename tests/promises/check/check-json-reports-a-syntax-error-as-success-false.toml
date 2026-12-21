@@ -1,0 +1,9 @@
+[[case]]
+name = "check --json reports a syntax error as success=false"
+polarity = "negative"
+covers = ["feature json-diagnostics"]
+files = { "m.wj" = "fn main( {\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+json = true
+stdout_has = ["\"success\": false", "expected parameter name"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "run --jit-loop-hot 0 --jit-debug: the loop runs as machine code from its first iteration, same result"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let mut t = 0\n    let mut i = 0\n    while i < 300 {\n        t += i * 3\n        i += 1\n    }\n    println(\"${t}\")\n}\n" }
+args = ["run", "--interpret", "--jit-loop-hot", "0", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["134550"]
+stderr_has = ["[jit] loop", "compiled"]

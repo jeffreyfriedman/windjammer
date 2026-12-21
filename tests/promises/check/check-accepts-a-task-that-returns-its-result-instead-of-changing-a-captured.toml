@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a task that returns its result instead of changing a captured variable (WJ0192)"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let t = spawn { 1 }\n    let total = t.wait()\n    println(\"${total}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

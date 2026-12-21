@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a for loop over a value whose declared type is not iterable (WJ0210)"
+polarity = "negative"
+files = { "m.wj" = "fn count(n: int) {\n    for i in n {\n        println(\"${i}\")\n    }\n}\n\nfn main() {\n    count(3)\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0210\"", "which is not iterable", "0..n"]

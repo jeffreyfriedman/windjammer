@@ -1,0 +1,6 @@
+[[case]]
+name = "add outside a project fails"
+polarity = "negative"
+args = ["add", "serde", "-v", "1.0", "-f", "derive"]
+exit = 1
+output_has = ["wj.toml not found"]

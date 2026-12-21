@@ -1,0 +1,6 @@
+[[case]]
+name = "test --interpret runs @test functions"
+polarity = "positive"
+files = { "t/math_test.wj" = "fn add(a: int, b: int) -> int {\n    a + b\n}\n\n@test\nfn test_add() {\n    assert_eq(add(2, 2), 4)\n}\n" }
+args = ["test", "--interpret", "{w}/t"]
+stdout_has = ["test_add ... ok", "1 passed; 0 failed"]

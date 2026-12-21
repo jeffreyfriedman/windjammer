@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0017",
+    title: "Trait bound not satisfied",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0277"],
+    explanation: "A type is used where a trait is required, but the type does not implement it.",
+    cause: "A generic bound, an operator, or a formatting directive needs a trait the type lacks.",
+    fix: "Implement the trait for the type, or use a type that has it.",
+    example_bad: "struct Opaque {\n    n: int,\n}\n\nfn main() {\n    let o = Opaque { n: 1 }\n    println(\"${o}\")\n}",
+    example_good: "struct Opaque {\n    n: int,\n}\n\nfn main() {\n    let o = Opaque { n: 1 }\n    println(\"${o.n}\")\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,6 @@
+[[case]]
+name = "eject --library emits a library crate"
+polarity = "positive"
+files = { "m.wj" = "pub fn answer() -> int {\n    42\n}\n" }
+args = ["eject", "{w}/m.wj", "-o", "{w}/ejected", "--library"]
+creates = ["ejected/Cargo.toml"]

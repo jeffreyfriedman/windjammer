@@ -1,0 +1,8 @@
+[[case]]
+name = "fix --check fails on a local changed without mut (WJ0051) and does not write"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let v = Vec::new()\n    v.push(1)\n    println(\"${v.len()}\")\n}\n" }
+args = ["fix", "--check", "{w}/m.wj"]
+exit = 1
+file_has = { "m.wj" = "let v = Vec::new()" }
+output_has = ["`v` is changed: `mut` is missing (WJ0051)"]

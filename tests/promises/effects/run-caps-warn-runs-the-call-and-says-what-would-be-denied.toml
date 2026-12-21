@@ -1,0 +1,8 @@
+[[case]]
+name = "run --caps warn runs the call and says what would be denied"
+polarity = "positive"
+covers = ["wj run --caps"]
+files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
+args = ["run", "--interpret", "--caps", "warn", "{w}/m.wj"]
+stdout_has = ["exists true"]
+output_has = ["warning[WJ0040]", "fs.read(/etc/hosts)"]

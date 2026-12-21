@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --simulate"
+statement = "Interpreted runs in the deterministic simulated world: virtual clock, seeded random numbers and scheduler, in-memory files, no network (ADR-0021)"

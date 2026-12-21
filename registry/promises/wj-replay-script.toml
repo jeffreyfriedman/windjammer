@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj replay --script"
+statement = "Debugger commands, one per line; `-` or no script reads them from standard input"

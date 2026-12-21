@@ -1,0 +1,5 @@
+[[case]]
+name = "mcp bind --out writes the module to a file"
+polarity = "positive"
+files = { "tools.json" = "{\"tools\": [{\"name\": \"ping\", \"description\": \"p\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}, {\"name\": \"echo\", \"description\": \"e\", \"inputSchema\": {\"type\": \"object\", \"required\": [\"text\"], \"properties\": {\"text\": {\"type\": \"string\"}}}}]}" }
+args = ["mcp", "bind", "demo", "--tools", "{w}/tools.json", "--out", "{w}/bindings/demo.wj"]

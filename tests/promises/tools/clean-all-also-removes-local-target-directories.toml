@@ -1,0 +1,7 @@
+[[case]]
+name = "clean --all also removes local target directories"
+polarity = "positive"
+files = { "proj/target/debug/x" = "x", "proj/Cargo.toml" = "[package]\nname = \"x\"\n" }
+cwd = "proj"
+args = ["clean", "--all"]
+absent = ["proj/target/debug/x"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "install-dev --force reinstalls over an existing install"
+polarity = "positive"
+setup = [["install-dev", "--to", "{w}/dest/wj"]]
+args = ["install-dev", "--to", "{w}/dest/wj", "--force"]
+stdout_has = ["already holds this build"]

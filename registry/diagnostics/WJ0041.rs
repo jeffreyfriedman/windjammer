@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0041",
+    title: "Resource outside the grant",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "The effect is granted, but not for this resource: a literal host, path, variable name or program lies outside the patterns in `[capabilities]`.",
+    cause: "The grant is narrower than the call, or the literal in the call is wrong.",
+    fix: "Widen the pattern in `[capabilities]` or change the call. Hosts match exactly (`api.example.com`) or by subdomain (`*.example.com`); paths are checked after `..` and symlinks are resolved.",
+    example_bad: "// wj.toml: [capabilities] net.connect = [\"api.example.com\"]\nuse std::http\nfn main() {\n    let _ = http::get(\"http://other.example/\")\n}",
+    example_good: "// wj.toml: [capabilities] net.connect = [\"api.example.com\"]\nuse std::http\nfn main() {\n    let _ = http::get(\"http://api.example.com/\")\n}",
+    front_end_checked: false,
+}

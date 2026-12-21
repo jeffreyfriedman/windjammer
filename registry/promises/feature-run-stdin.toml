@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature run-stdin"
+source = "docs/reference/cli.md"
+quote = "A .wj file, a directory, or `-` (the program read from stdin)"

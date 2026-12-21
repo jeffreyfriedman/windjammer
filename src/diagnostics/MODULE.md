@@ -7,7 +7,7 @@ Diagnostics as data: the single schema (docs/diagnostics-schema.json, v2) shared
 In: native diagnostics of each producer (lints, surface-syntax findings, IR solver messages, translated rustc errors). Out: `Diagnostic` / `Report` values, rendered text, applied text edits.
 
 ## Invariants
-- A code is never renumbered or reused; every code has an entry in `codes_errors.rs` / `codes_lints.rs` with explanation, cause, fix and example (enforced by tests/diagnostics_suite.rs).
+- A code is never renumbered or reused; every code is one file in `registry/diagnostics/<CODE>.rs` (assembled by build.rs into `codes::CODES`) with explanation, cause, fix and example (enforced by tests/diagnostics_suite.rs).
 - Only `machine_applicable` fixes are ever applied automatically; overlapping fixes are skipped whole.
 - Lines/columns are 1-based chars; byte offsets are 0-based half-open.
 - A rustc error that has no translation becomes `WJ0099`, never raw rustc text. `wj run --compiled`, `wj build` and `wj build --json` all go through `rustc_text` + `rustc_map`.

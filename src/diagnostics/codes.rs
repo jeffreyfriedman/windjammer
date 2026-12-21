@@ -1,8 +1,10 @@
 //! The diagnostic code registry: one entry per stable code, each with an `explain` text.
 //!
-//! `tests/diagnostics_codes_test.rs` fails when a code literal appears in `src/` without an
-//! entry here, when an entry lacks cause / fix / example, or when a front-end example does not
-//! actually produce its code. Codes are never renumbered or reused.
+//! Each code is one file, `registry/diagnostics/<CODE>.rs`, holding a `CodeInfo { .. }` expression; `build.rs`
+//! assembles them into [`CODES`] (sorted by code) and the compiler type-checks every entry. Adding a code adds a file
+//! and edits no list (registry/README.md). `tests/diagnostics_suite.rs` fails when a code literal appears in `src/`
+//! without an entry, when an entry lacks cause / fix / example, or when a front-end example does not actually
+//! produce its code. Codes are never renumbered or reused.
 
 use super::model::{Category, Origin, Severity};
 
@@ -28,10 +30,11 @@ pub struct CodeInfo {
     pub front_end_checked: bool,
 }
 
+/// Every code (`WJxxxx` errors and `Wxxxx` lints), sorted by code.
+pub static CODES: &[CodeInfo] = include!(concat!(env!("OUT_DIR"), "/diagnostic_codes.rs"));
+
 pub fn all() -> impl Iterator<Item = &'static CodeInfo> {
-    super::codes_errors::ERRORS
-        .iter()
-        .chain(super::codes_lints::LINTS.iter())
+    CODES.iter()
 }
 
 pub fn lookup(code: &str) -> Option<&'static CodeInfo> {

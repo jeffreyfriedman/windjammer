@@ -21,6 +21,8 @@ pub const INPUTS: &[&str] = &[
     "Cargo.lock",
     "build.rs",
     "build_support",
+    "registry/diagnostics",
+    "registry/std_methods",
 ];
 
 /// FNV-1a over 128 bits (two independent 64-bit lanes): stable across Rust versions and machines, no dependencies.

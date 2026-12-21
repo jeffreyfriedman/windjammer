@@ -1,0 +1,7 @@
+[[case]]
+name = "check reports a {}-style format string (W0008)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let n = 1\n    println(\"n={}\", n)\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 0
+stdout_has = ["\"code\": \"W0008\""]

@@ -1,0 +1,7 @@
+[[case]]
+name = "run without --fix reports WJ0035 and does not run"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let parts = \"a b c\".split(\" \")\n    println(\"first=${parts[0]}\")\n}\n" }
+args = ["run", "--interpret", "{w}/m.wj"]
+exit = 1
+output_has = ["WJ0035", "collect"]

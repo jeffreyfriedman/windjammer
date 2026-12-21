@@ -1,0 +1,5 @@
+[[case]]
+name = "cache warm rejects unknown flags"
+polarity = "negative"
+args = ["cache", "warm", "--bogus"]
+exit = 2

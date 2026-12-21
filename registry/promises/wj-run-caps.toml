@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --caps"
+statement = "Interpreted runs without a [capabilities] table: `warn` (default) runs outside-the-profile calls with a warning, `enforce` stops them (exit 126), `off` disables the gate"

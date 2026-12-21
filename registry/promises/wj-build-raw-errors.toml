@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj build --raw-errors"
+statement = "Show raw Rust errors instead of translated Windjammer errors"
+pending = "needs a cargo build of the generated crate (add a needs = cargo case)"

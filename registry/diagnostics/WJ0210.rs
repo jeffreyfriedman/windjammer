@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0210",
+    title: "`for` loop over a value that is not iterable",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `for` loop runs over a value whose declared type has no iteration protocol: a number or a bool (`for i in 5`), a project struct or enum that implements no iterator and has no `iter` or `into_iter`, or a standard-library value type such as `Instant` or `Duration`. The compiled build rejects it (rustc: the type is not an iterator) and the interpreter has nothing to walk. The type is read from a declaration (an annotation, a parameter, a function's declared return, a struct literal), never guessed from a name; lists, maps, sets, ranges, strings, iterators, `Option`, user iterators, generic parameters and values of unknown type are never reported.",
+    cause: "`for t in started` where `started` is an `Instant`, or `for i in n` where `n` is an `int`.",
+    fix: "Loop over a list, a map, a set, a range or an iterator: `for i in 0..n` repeats a body `n` times; to wait on a clock use a `while` loop that compares `elapsed()`.",
+    example_bad: "fn main() {\n    let n: int = 3\n    for i in n {\n        println(\"${i}\")\n    }\n}",
+    example_good: "fn main() {\n    let n: int = 3\n    for i in 0..n {\n        println(\"${i}\")\n    }\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj build --check"
+statement = "Run cargo build after transpilation and show errors"
+pending = "needs a cargo build of the generated crate (add a needs = cargo case)"

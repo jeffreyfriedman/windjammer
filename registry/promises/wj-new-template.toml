@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj new --template"
+statement = "Project template (cli, web, lib, wasm)"

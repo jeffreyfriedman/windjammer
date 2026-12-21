@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj check --error-format"
+statement = "Diagnostic format: `human` (default) or `agent`, one compact line per diagnostic (location, code, message, first help, fixes) for tools and coding agents; `WJ_ERROR_FORMAT=agent` sets it for every command"

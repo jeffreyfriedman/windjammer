@@ -1,0 +1,7 @@
+[[case]]
+name = "explain-effects reports a parse error"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["explain-effects", "{w}/m.wj"]
+exit = 1
+output_has = ["Expected parameter name"]

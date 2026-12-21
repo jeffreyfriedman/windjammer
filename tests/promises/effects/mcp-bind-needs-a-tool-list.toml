@@ -1,0 +1,6 @@
+[[case]]
+name = "mcp bind needs a tool list"
+polarity = "negative"
+args = ["mcp", "bind", "demo"]
+exit = 1
+output_has = ["--tools"]

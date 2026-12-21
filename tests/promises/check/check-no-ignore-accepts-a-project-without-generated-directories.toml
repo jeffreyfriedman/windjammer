@@ -1,0 +1,7 @@
+[[case]]
+name = "check --no-ignore accepts a project without generated directories"
+polarity = "positive"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+cwd = "proj"
+args = ["check", "--no-ignore"]
+output_has = ["0 error(s)"]

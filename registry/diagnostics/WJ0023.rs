@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0023",
+    title: "Forbidden Rust pattern",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "The source uses a Rust-specific construct that Windjammer deliberately does not have, such as an explicit `@derive(Copy)`, `@derive(Serialize)` or `@derive(Deserialize)` of a trait the compiler derives on its own.",
+    cause: "Rust habits carried over into Windjammer code.",
+    fix: "Delete the construct; the compiler produces the right derive on its own.",
+    example_bad: "@derive(Copy)\nstruct P { x: int }\n\nfn main() {\n    let p = P { x: 1 }\n    println(\"${p.x}\")\n}",
+    example_good: "struct P { x: int }\n\nfn main() {\n    let p = P { x: 1 }\n    println(\"${p.x}\")\n}",
+    front_end_checked: true,
+}

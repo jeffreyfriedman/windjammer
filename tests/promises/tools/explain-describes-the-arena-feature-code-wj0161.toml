@@ -1,0 +1,5 @@
+[[case]]
+name = "explain describes the arena feature code (WJ0161)"
+polarity = "positive"
+args = ["explain", "WJ0161"]
+stdout_has = ["WJ0161", "unstable"]

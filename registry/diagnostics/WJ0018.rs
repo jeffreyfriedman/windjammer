@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0018",
+    title: "Missing trait item",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0046", "E0407"],
+    explanation: "An `impl` of a trait does not define every required method, or defines one the trait does not declare.",
+    cause: "A required method was left out, or its name is misspelled.",
+    fix: "Add the missing methods, or remove the extra one.",
+    example_bad: "trait Shape {\n    fn area(self) -> float\n}\n\nstruct Dot {}\n\nimpl Shape for Dot {\n}\n\nfn main() {\n    println(\"x\")\n}",
+    example_good: "trait Shape {\n    fn area(self) -> float\n}\n\nstruct Dot {}\n\nimpl Shape for Dot {\n    fn area(self) -> float {\n        0.0\n    }\n}\n\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: true,
+}

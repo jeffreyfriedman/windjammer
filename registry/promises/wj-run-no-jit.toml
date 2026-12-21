@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --no-jit"
+statement = "Interpreted runs: do not compile hot integer functions to machine code (ADR-0020; the same as `WJ_JIT=0`); they run in the resolved engine's closures"

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --max-steps"
+statement = "Maximum number of oracle runs"

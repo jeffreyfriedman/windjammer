@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --defer-drop"
+statement = "Defer drop optimization mode (auto, always, never)"

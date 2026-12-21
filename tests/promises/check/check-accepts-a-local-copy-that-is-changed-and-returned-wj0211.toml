@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a local copy that is changed and returned (WJ0211)"
+polarity = "positive"
+files = { "m.wj" = "fn exclaim(s: string) -> string {\n    let mut s = s\n    s.push_str(\"!\")\n    s\n}\n\nfn main() {\n    let a = \"hi\"\n    println(exclaim(a))\n    println(a)\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

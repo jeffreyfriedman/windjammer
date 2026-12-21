@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0021",
+    title: "Duplicate definition",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0428", "E0201", "E0124"],
+    explanation: "Two items (or two fields of one struct) share a name in the same scope.",
+    cause: "A copy-paste leftover or a name collision between modules merged into one file.",
+    fix: "Rename one of them or delete the duplicate.",
+    example_bad: "fn helper() -> int {\n    1\n}\n\nfn helper() -> int {\n    2\n}\n\nfn main() {\n    println(\"${helper()}\")\n}",
+    example_good: "fn helper() -> int {\n    1\n}\n\nfn main() {\n    println(\"${helper()}\")\n}",
+    front_end_checked: true,
+}

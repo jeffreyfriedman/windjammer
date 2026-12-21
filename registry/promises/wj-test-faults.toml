@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --faults"
+statement = "With --simulate: probability that a file or network call fails, drawn from the seed"

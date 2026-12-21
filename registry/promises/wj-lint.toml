@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj lint"
+statement = "Run Rust leakage linter on .wj files (W0001-W0004)"

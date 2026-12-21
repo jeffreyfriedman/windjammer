@@ -1,0 +1,5 @@
+[[case]]
+name = "clean removes stale build artifacts"
+polarity = "positive"
+args = ["clean"]
+output_has = ["Cleaning Windjammer build artifacts"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "run --fix of a missing file names the file and exits 1"
+polarity = "negative"
+args = ["run", "--interpret", "--fix", "{w}/missing.wj"]
+exit = 1
+output_has = ["no such file or directory"]

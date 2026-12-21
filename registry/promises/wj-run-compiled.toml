@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj run --compiled"
+statement = "Transpile to Rust and run with cargo (the release path), skipping the interpreter"
+pending = "no acceptance cases yet"

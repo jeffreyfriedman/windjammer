@@ -1,0 +1,9 @@
+[[case]]
+name = "rust-surface --write refuses a crate that is not a dependency"
+polarity = "negative"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+cwd = "proj"
+args = ["rust-surface", "nosuchcrate", "--write"]
+exit = 1
+output_has = ["is not a [dependencies] entry"]
+absent = ["proj/rust/nosuchcrate.wji"]

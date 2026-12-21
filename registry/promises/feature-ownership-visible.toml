@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature ownership-visible"
+source = "README.md"
+quote = "`wj build --no-cargo FILE` writes out the Rust"

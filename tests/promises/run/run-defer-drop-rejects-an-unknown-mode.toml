@@ -1,0 +1,7 @@
+[[case]]
+name = "run --defer-drop rejects an unknown mode"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--defer-drop", "bogus", "{w}/m.wj"]
+exit = 2
+output_has = ["invalid value 'bogus'"]

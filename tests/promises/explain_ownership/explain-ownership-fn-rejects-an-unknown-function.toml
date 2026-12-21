@@ -1,0 +1,7 @@
+[[case]]
+name = "explain-ownership --fn rejects an unknown function"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["explain-ownership", "{w}/m.wj", "--fn", "nope", "--json"]
+exit = 1
+output_has = ["no function named `nope`"]

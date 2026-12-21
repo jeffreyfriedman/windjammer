@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --stdin-text"
+statement = "The program's standard input, as one shell-safe argument with C escapes (`\\n` `\\t` `\\\\` `\\'` `\\\"` `\\xNN` `\\NNN` `\\u{...}`); write a literal `=` `$` `<` `>` as `\\x3d` `\\x24` `\\x3c` `\\x3e`. Interpreted and compiled runs get the same bytes; not with --stdin-file. Repeat it to run the program once per input, in order: each run's output sits between `=== input N ===` and `=== input N: exit status K ===`, a last line lists every status, and wj exits with the first non-zero one; `--compiled` builds once. One value prints no headers"

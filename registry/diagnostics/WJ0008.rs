@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0008",
+    title: "Cannot borrow as mutable",
+    severity: Severity::Error,
+    category: Category::Mutability,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &["E0596"],
+    explanation: "rustc reported a value changed (or lent out for change) through a binding that is not mutable in the generated code. Local bindings are declared `mut` explicitly (ADR-0002) and `wj check` reports a missing one as WJ0051; this code remains for rustc errors E0596 translated back to `.wj` source.",
+    cause: "A mutating method or assignment is applied to an immutable binding.",
+    fix: "Declare the binding with `let mut`.",
+    example_bad: "// No known plain reproduction: locals and parameters get `mut` inferred, so this program is valid Windjammer;\n// the code exists for rustc errors E0384/E0596 in generated code.\nfn main() {\n    let items = [1, 2, 3]\n    items.push(4)\n    println(\"${items.len()}\")\n}",
+    example_good: "fn main() {\n    let mut items = [1, 2, 3]\n    items.push(4)\n    println(\"${items.len()}\")\n}",
+    front_end_checked: false,
+}

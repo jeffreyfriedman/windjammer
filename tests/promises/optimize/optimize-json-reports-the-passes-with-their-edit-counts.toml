@@ -1,0 +1,7 @@
+[[case]]
+name = "optimize --json reports the passes with their edit counts"
+polarity = "positive"
+files = { "s.wj" = "fn build(words: Vec<string>) -> string {\n    let mut out = \"\"\n    for w in words {\n        out = out + w + \",\"\n    }\n    out\n}\n\nfn main() {\n    println(build([\"a\", \"b\"]))\n}\n" }
+args = ["optimize", "{w}/s.wj", "--json"]
+json = true
+stdout_has = ["\"name\": \"string_append\"", "\"edits\": 1", "\"clones_before\""]

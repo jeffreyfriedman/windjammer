@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0006",
+    title: "String literal .to_string()",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "String literals are already `string`; `\"x\".to_string()` is Rust leakage.",
+    cause: "`.to_string()` called on a string literal.",
+    fix: "Delete `.to_string()`.",
+    example_bad: "fn main() {\n    let s = \"hello\".to_string()\n    println(\"${s}\")\n}",
+    example_good: "fn main() {\n    let s = \"hello\"\n    println(\"${s}\")\n}",
+    front_end_checked: true,
+}

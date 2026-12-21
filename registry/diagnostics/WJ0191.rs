@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0191",
+    title: "Removed concurrency syntax",
+    severity: Severity::Error,
+    category: Category::Syntax,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "ADR-0004 removed `thread { }` (write `spawn { }`, inside a `scope { }` or with `.wait()`) and the channel operators `ch <- v` (write `ch.send(v)`) and `<-ch` (write `ch.recv()`); `<-` was also ambiguous with `x < -1`. The parser rejects the old forms with a machine-applicable fix; `wj fix` and `wj check --fix` rewrite them.",
+    cause: "Code written for the concurrency surface before ADR-0004.",
+    fix: "Run `wj fix <path>`, or rewrite by hand: `spawn { }`, `ch.send(v)`, `ch.recv()`.",
+    example_bad: "use std::sync\n\nfn main() {\n    let (tx, rx) = sync::channel()\n    tx <- 5\n    println(\"${rx.recv()}\")\n}",
+    example_good: "use std::sync\n\nfn main() {\n    let (tx, rx) = sync::channel()\n    tx.send(5)\n    println(\"${rx.recv()}\")\n}",
+    front_end_checked: true,
+}

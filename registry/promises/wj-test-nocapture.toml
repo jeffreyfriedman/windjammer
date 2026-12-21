@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --nocapture"
+statement = "Show output from passing tests"
+pending = "BUG: ignored with --interpret (xfail case); compiled mode needs cargo"

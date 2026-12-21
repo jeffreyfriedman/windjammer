@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj eval"
+statement = "Evaluate Windjammer and print the result: `wj eval 'strings.to_upper(\"hi\")'`, `wj eval 'let x = 6; x * 7'`. A `;` or newline inside a string or a block does not split the input. The common std modules are imported (strings, math, json, time, fs, env, HashMap, HashSet); runs interpreted"

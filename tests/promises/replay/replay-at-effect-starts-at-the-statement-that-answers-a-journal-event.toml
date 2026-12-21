@@ -1,0 +1,7 @@
+[[case]]
+name = "replay --at-effect starts at the statement that answers a journal event"
+polarity = "positive"
+files = { "p/main.wj" = "use std::fs\n\nfn main() {\n    let text = fs::read_to_string(\"data.txt\").unwrap()\n    println(text.trim())\n}\n", "data.txt" = "hello journal\n", "p/cmds.txt" = "step\nprint text\n" }
+setup = [["run", "--interpret", "--no-lint", "--allow", "fs.read", "--record", "{w}/p/run.wjlog", "{w}/p/main.wj"]]
+args = ["replay", "--json", "--at-effect", "1", "--script", "{w}/p/cmds.txt", "{w}/p/run.wjlog", "{w}/p/main.wj"]
+stdout_has = ["\"reason\":\"effect\"", "\"step\":1", "\"line\":4", "\"value\":\"\\\"hello journal\\\\n\\\"\""]

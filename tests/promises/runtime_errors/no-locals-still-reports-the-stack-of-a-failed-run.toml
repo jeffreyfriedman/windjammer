@@ -1,0 +1,8 @@
+[[case]]
+name = "--no-locals still reports the stack of a failed run"
+polarity = "positive"
+covers = ["feature interpreter-matches-compiled"]
+files = { "m.wj" = "fn pick(scores: Vec<int>, which: int) -> int {\n    scores[which]\n}\n\nfn main() {\n    println(\"${pick([90, 85, 70], 5)}\")\n}\n" }
+args = ["run", "--interpret", "--no-lint", "--no-locals", "{w}/m.wj"]
+exit = 101
+stderr_has = ["0: `pick` at", "1: `main` at"]

@@ -1,0 +1,5 @@
+[[case]]
+name = "eval keeps a semicolon inside a string literal"
+polarity = "positive"
+args = ["eval", "let s = \"a;b\"; s"]
+stdout_has = ["a;b"]

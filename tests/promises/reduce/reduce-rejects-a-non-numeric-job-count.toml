@@ -1,0 +1,6 @@
+[[case]]
+name = "reduce rejects a non-numeric job count"
+polarity = "negative"
+args = ["reduce", "{w}/p", "--oracle", "panic", "-o", "{w}/out", "--jobs", "many"]
+exit = 2
+output_has = ["invalid value"]

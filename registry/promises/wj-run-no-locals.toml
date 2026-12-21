@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --no-locals"
+statement = "Interpreted runs: leave the bindings of the failing frame out of the error report (they are redacted when they look like secrets, and this drops them altogether)"

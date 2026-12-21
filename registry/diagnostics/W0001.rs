@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0001",
+    title: "Explicit ownership annotation",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Windjammer infers whether a parameter is owned, borrowed or mutably borrowed. Writing `&`, `&mut` or `&self` on a parameter is Rust leakage.",
+    cause: "A Rust-style reference type on a parameter or receiver.",
+    fix: "Remove the `&` / `&mut`; the compiler infers it. Use `extern fn` for FFI signatures that must match Rust exactly.",
+    example_bad: "fn total(items: &Vec<int>) -> int {\n    0\n}\n\nfn main() {\n    println(\"${total([1])}\")\n}",
+    example_good: "fn total(items: Vec<int>) -> int {\n    0\n}\n\nfn main() {\n    println(\"${total([1])}\")\n}",
+    front_end_checked: true,
+}

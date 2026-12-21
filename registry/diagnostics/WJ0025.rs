@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0025",
+    title: "Tainted data reaches a sink",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Data from an untrusted source flows into a sensitive sink without passing a sanitizer.",
+    cause: "Input from the network or user is used directly in a query, command or response.",
+    fix: "Pass the value through a sanitizer function before the sink.",
+    example_bad: "// untrusted input flows to a query without sanitizing\nfn main() {\n    println(\"x\")\n}",
+    example_good: "// sanitize the input before it reaches the query\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: false,
+}

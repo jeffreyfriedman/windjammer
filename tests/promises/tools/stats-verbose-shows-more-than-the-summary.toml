@@ -1,0 +1,5 @@
+[[case]]
+name = "stats --verbose shows more than the summary"
+polarity = "positive"
+args = ["stats", "--verbose"]
+output_has = ["details"]

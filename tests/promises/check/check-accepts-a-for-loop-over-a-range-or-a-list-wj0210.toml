@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a for loop over a range or a list (WJ0210)"
+polarity = "positive"
+files = { "m.wj" = "fn count(n: int) {\n    for i in 0..n {\n        println(\"${i}\")\n    }\n    for x in [1, 2] {\n        println(\"${x}\")\n    }\n}\n\nfn main() {\n    count(3)\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

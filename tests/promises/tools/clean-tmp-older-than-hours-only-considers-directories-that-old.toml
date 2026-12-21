@@ -1,0 +1,5 @@
+[[case]]
+name = "clean --tmp --older-than-hours only considers directories that old"
+polarity = "positive"
+args = ["clean", "--tmp", "--older-than-hours", "100000000"]
+output_has = ["0 stale wj-* dir(s)"]

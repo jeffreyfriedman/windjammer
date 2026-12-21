@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache path"
+statement = "Print the shared (or --verify) Cargo target directory"

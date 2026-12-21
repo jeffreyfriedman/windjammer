@@ -1,0 +1,7 @@
+[[case]]
+name = "run --no-jit still panics on integer overflow"
+polarity = "negative"
+files = { "m.wj" = "fn sq(n: int) -> int {\n    n * n\n}\nfn main() {\n    let mut i = 0\n    while i < 200 {\n        println(\"${sq(i * 100000000)}\")\n        i += 1\n    }\n}\n" }
+args = ["run", "--interpret", "--no-jit", "{w}/m.wj"]
+exit = 101
+output_has = ["attempt to multiply with overflow"]

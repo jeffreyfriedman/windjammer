@@ -1,0 +1,6 @@
+[[case]]
+name = "explain fails on an unknown code"
+polarity = "negative"
+args = ["explain", "WJ9999"]
+exit = 1
+output_has = ["not found"]

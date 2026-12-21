@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0004",
+    title: "Cannot assign to immutable variable",
+    severity: Severity::Error,
+    category: Category::Mutability,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &["E0384"],
+    explanation: "rustc reported an assignment to a binding that is not mutable in the generated code. `wj check` reports the same mistake in Windjammer source as WJ0051 (ADR-0002: explicit `let mut`); this code remains for rustc errors E0384 translated back to `.wj` source.",
+    cause: "The binding is immutable and a later statement tries to change it.",
+    fix: "Declare the variable with `let mut`.",
+    example_bad: "fn main() {\n    let x = 10\n    x = 20\n    println(\"${x}\")\n}",
+    example_good: "fn main() {\n    let mut x = 10\n    x = 20\n    println(\"${x}\")\n}",
+    front_end_checked: false,
+}

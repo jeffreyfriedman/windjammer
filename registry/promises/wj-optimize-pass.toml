@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj optimize --pass"
+statement = "Only this pass (an unknown name is an error that lists the known passes)"

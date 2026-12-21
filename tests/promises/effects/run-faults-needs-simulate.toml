@@ -1,0 +1,7 @@
+[[case]]
+name = "run --faults needs --simulate"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--faults", "0.5", "{w}/m.wj"]
+exit = 2
+output_has = ["--simulate"]

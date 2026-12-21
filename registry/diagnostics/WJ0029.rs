@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0029",
+    title: "Collected element type differs",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "`collect()` builds a collection of the element type the iterator produces. Iterating a collection by reference yields references, so collecting them into a collection of owned values does not type-check.",
+    cause: "Collecting `v.iter()` (references) into a `Vec` of owned values, or collecting `&str` pieces into a `Vec<string>`.",
+    fix: "Add `.cloned()` before `.collect()` to copy each element, or `.map(|s| s.to_string())` to turn each piece into an owned `string`.",
+    example_bad: "fn main() {\n    let names: Vec<string> = [\"a\".to_string()]\n    let copy: Vec<string> = names.iter().collect()\n    println(\"${copy.len()}\")\n}",
+    example_good: "fn main() {\n    let names: Vec<string> = [\"a\".to_string()]\n    let copy: Vec<string> = names.iter().cloned().collect()\n    println(\"${copy.len()}\")\n}",
+    front_end_checked: false,
+}

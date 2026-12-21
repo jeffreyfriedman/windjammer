@@ -1,0 +1,5 @@
+[[case]]
+name = "stats --verbose rejects unexpected arguments"
+polarity = "negative"
+args = ["stats", "--verbose", "bogus"]
+exit = 2

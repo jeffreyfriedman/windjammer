@@ -1,0 +1,6 @@
+[[case]]
+name = "run --engine walker executes a file"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"hello\")\n}\n" }
+args = ["run", "--interpret", "--engine", "walker", "{w}/m.wj"]
+stdout_has = ["hello"]

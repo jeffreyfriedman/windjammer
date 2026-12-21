@@ -1,0 +1,6 @@
+[[case]]
+name = "run --fix applies the WJ0035 fix, then runs the program"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let parts = \"a b c\".split(\" \")\n    println(\"first=${parts[0]}\")\n}\n" }
+args = ["run", "--interpret", "--fix", "{w}/m.wj"]
+stdout_has = ["first=a"]

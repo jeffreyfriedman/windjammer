@@ -1,0 +1,7 @@
+[[case]]
+name = "run --mock-http fails on a missing mock file"
+polarity = "negative"
+files = { "m.wj" = "use std::http\n\nfn main() {\n    match http::get(\"http://127.0.0.1:9/hello\") {\n        Ok(r) => println(\"${r.status_code()}\"),\n        Err(e) => println(\"ERR ${e}\"),\n    }\n}\n" }
+args = ["run", "--interpret", "--mock-http", "{w}/nope.json", "{w}/m.wj"]
+exit = 1
+output_has = ["cannot read mock file"]

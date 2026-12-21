@@ -1,0 +1,5 @@
+[[case]]
+name = "eval prints the value of an expression with std imported"
+polarity = "positive"
+args = ["eval", "let x = 6; strings.to_upper(\"ok\") + \" ${x * 7}\""]
+stdout_has = ["OK 42"]

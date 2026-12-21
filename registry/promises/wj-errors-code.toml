@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj errors --code"
+statement = "Show only this diagnostic code (e.g. WJ0010, W0002)"

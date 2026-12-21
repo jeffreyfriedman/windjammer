@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0005",
+    title: "Type not found",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0412", "E0422"],
+    explanation: "A struct, enum or type alias is named but no such type exists in scope.",
+    cause: "A typo in the type name, a type that was never defined, or a missing `use`.",
+    fix: "Fix the spelling, define the type, or import it.",
+    example_bad: "fn main() {\n    let p = Missing { x: 1 }\n    println(\"${p.x}\")\n}",
+    example_good: "struct Missing {\n    x: int,\n}\n\nfn main() {\n    let p = Missing { x: 1 }\n    println(\"${p.x}\")\n}",
+    front_end_checked: true,
+}

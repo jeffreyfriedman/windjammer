@@ -1,0 +1,7 @@
+[[case]]
+name = "run --hash-seed rejects a non-numeric seed"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"hello\")\n}\n" }
+args = ["run", "--interpret", "--hash-seed", "abc", "{w}/m.wj"]
+exit = 2
+output_has = ["invalid value 'abc' for '--hash-seed <N>'"]

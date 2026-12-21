@@ -1,0 +1,6 @@
+[[case]]
+name = "add records a path dependency"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "dep/wj.toml" = "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n" }
+args = ["add", "dep", "--path", "{w}/dep"]
+file_has = { "wj.toml" = "path = " }

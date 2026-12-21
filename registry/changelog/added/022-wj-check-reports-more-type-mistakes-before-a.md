@@ -1,0 +1,1 @@
+- `wj check` reports more type mistakes before a program runs: a bare literal where an `Option` or `Vec` is declared (also inside `Some(..)`), a struct literal of the wrong struct as an argument, and a `Result`/`Option`-returning call used as a scalar.

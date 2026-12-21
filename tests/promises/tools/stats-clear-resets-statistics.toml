@@ -1,0 +1,5 @@
+[[case]]
+name = "stats --clear resets statistics"
+polarity = "positive"
+args = ["stats", "--clear"]
+stdout_has = ["Statistics cleared"]

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0030",
+    title: "No such enum variant",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A path `Enum::Variant` names a variant the enum does not declare.",
+    cause: "A typo in the variant name, or a variant that was never added to the enum.",
+    fix: "Use one of the declared variants, or add the variant to the enum.",
+    example_bad: "enum Shape {\n    Circle(int),\n    Square(int),\n}\n\nfn main() {\n    let s = Shape::Triangle(3)\n    match s {\n        Shape::Circle(r) => println(\"${r}\"),\n        Shape::Square(a) => println(\"${a}\"),\n    }\n}",
+    example_good: "enum Shape {\n    Circle(int),\n    Square(int),\n}\n\nfn main() {\n    let s = Shape::Circle(3)\n    match s {\n        Shape::Circle(r) => println(\"${r}\"),\n        Shape::Square(a) => println(\"${a}\"),\n    }\n}",
+    front_end_checked: true,
+}

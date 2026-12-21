@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix"
+statement = "Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms, and add the `pub use` lines a module needs to re-export its child modules' items (ADR-0040)"

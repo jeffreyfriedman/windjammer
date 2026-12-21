@@ -1,0 +1,1 @@
+- **`wj test --interpret` fails only the tests that call an `extern fn` nothing serves.** A package that declares one host function without a bridge used to fail every test it has at load, including tests that never call it; now each calling test fails with the same `[ffi.extern_fn]` refusal at its call site and the rest run. `wj run` still refuses the program before `main`.

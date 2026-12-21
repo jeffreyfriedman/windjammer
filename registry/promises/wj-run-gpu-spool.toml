@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --gpu-spool"
+statement = "Interpreted runs (internal, hidden from help; env WJ_GPU_SPOOL): the GPU worker's spool directory for `--gpu force`, instead of the user's cache directory; a missing directory means no worker, and the output is unchanged"

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj clean --tmp"
+statement = "Remove stale `wj-*` scratch directories from the OS temp dir (dry run unless --yes)"

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --for-mut-lower"
+statement = "Interpreted tests (internal, hidden from help; env WJ_FOR_MUT_LOWER; on by default, WJ_FOR_MUT_LOWER=0 turns it off): the same switch as `wj run --for-mut-lower`, applied to every test's interpreter; output is unchanged"

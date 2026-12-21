@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0028",
+    title: "Semantic analysis error",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "heuristic",
+    rust_codes: &[],
+    explanation: "The ownership/type analysis rejected the program; the message carries the specific reason.",
+    cause: "See the message.",
+    fix: "Follow the help text; if the message looks wrong, report a compiler bug with the smallest program that reproduces it.",
+    example_bad: "fn main() {\n    let x: int = 1\n    let y: int = x.nonexistent\n    println(\"${y}\")\n}",
+    example_good: "fn main() {\n    let x: int = 1\n    let y: int = x\n    println(\"${y}\")\n}",
+    front_end_checked: false,
+}

@@ -1,0 +1,1 @@
+- **Explicit `let mut` is required** (ADR-0002, Q-007 resolved): a local changed without `mut` is now the error `WJ0051` in `wj check`, `wj build` and `wj run`, and the Rust backend no longer adds `mut` to locals on its own (parameters, `self` and match-arm bindings stay inferred). `wj fix <dir>` adds every missing `mut` (docs/language-guide/explicit-mut-migration.md).

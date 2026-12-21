@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --oracle"
+statement = "Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)"

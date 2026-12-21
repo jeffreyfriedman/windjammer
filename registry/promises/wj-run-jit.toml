@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --jit"
+statement = "Interpreted runs: `on` (default) or `off`: machine code for hot integer functions (ADR-0020)"

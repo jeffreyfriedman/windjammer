@@ -1,0 +1,6 @@
+[[case]]
+name = "run --interpret passes program arguments"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let args = std::env::args()\n    println(\"argc=${args.len()}\")\n}\n" }
+args = ["run", "--interpret", "{w}/m.wj", "alpha", "beta"]
+stdout_has = ["argc=3"]

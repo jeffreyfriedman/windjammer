@@ -1,0 +1,1 @@
+- **`wj test --interpret --timeout SECS`**: a test still running after SECS seconds stops the run with exit status 124, printing `test NAME ... TIMEOUT` and the test's file, so a hanging test is named instead of the run ending in silence.

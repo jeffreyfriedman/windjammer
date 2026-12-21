@@ -1,0 +1,6 @@
+[[case]]
+name = "optimize --list rejects an unknown flag"
+polarity = "negative"
+args = ["optimize", "--list", "--bogus"]
+exit = 2
+output_has = ["unexpected argument '--bogus'"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --source-maps"
+statement = "Generate source maps"

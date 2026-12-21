@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0020",
+    title: "Operator cannot be applied to these types",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0369", "E0368", "E0600", "E0604", "E0605", "E0606"],
+    explanation: "A binary, unary or cast operator is used with operand types it does not support.",
+    cause: "Mixing numbers with strings or structs, or comparing values that cannot be compared.",
+    fix: "Convert the operands to a common type first.",
+    example_bad: "fn main() {\n    let a = \"1\"\n    let b = a - 1\n    println(\"${b}\")\n}",
+    example_good: "fn main() {\n    let a = 1\n    let b = a - 1\n    println(\"${b}\")\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,6 @@
+[[case]]
+name = "test --gpu force --gpu-spool: no worker, the test's loops run on the CPU, stdout as without"
+polarity = "positive"
+files = { "t/m_test.wj" = "fn twice(y: Vec<f32>) {\n    let a: f32 = 2.0\n    for i in 0..64 {\n        y[i] = a * y[i]\n    }\n}\n\n@test\nfn test_twice() {\n    let mut y: Vec<f32> = Vec::new()\n    for k in 0..64 {\n        y.push(k as f32)\n    }\n    twice(y)\n    assert_eq(y[3], 6.0)\n}\n" }
+args = ["test", "--interpret", "--gpu", "force", "--gpu-spool", "{w}/no-spool", "{w}/t"]
+stdout_has = ["test_twice ... ok", "1 passed; 0 failed"]

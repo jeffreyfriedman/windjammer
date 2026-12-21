@@ -1,0 +1,7 @@
+[[case]]
+name = "test --jit-shadow-check takes no value"
+polarity = "negative"
+files = { "t/m_test.wj" = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n}\n" }
+args = ["test", "--interpret", "--jit-shadow-check=yes", "{w}/t"]
+exit = 2
+output_has = ["unexpected value"]

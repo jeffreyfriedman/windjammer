@@ -171,9 +171,8 @@ fn a_test_path_that_drops_the_switches_is_caught() {
 #[test]
 fn the_paths_that_ignore_the_switches_are_listed_and_stay_the_only_others() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let promises = std::fs::read_to_string(root.join("docs/promises.toml")).unwrap();
-    let at = promises.find("id = \"wj test --jit-inline-step\"").expect("promise entry");
-    let entry = &promises[at..promises[at..].find("[[promise]]").map_or(promises.len(), |e| at + e)];
+    let entry = std::fs::read_to_string(root.join("registry/promises/wj-test-jit-inline-step.toml")).expect("promise entry");
+    assert!(entry.contains("id = \"wj test --jit-inline-step\""), "registry/promises/wj-test-jit-inline-step.toml is that promise");
     for ignored in ["src/doctest/check.rs", "pair_run", "code_mode", "hot", "debugger", "repl"] {
         assert!(entry.contains(ignored), "the promise must list `{ignored}` as ignoring the switches:\n{entry}");
     }

@@ -1,0 +1,6 @@
+[[case]]
+name = "run --seed picks the world"
+polarity = "positive"
+files = { "m.wj" = "use std::random\n\nfn main() {\n    println(\"${random::range(0, 1000000)}\")\n}\n" }
+args = ["run", "--interpret", "--simulate", "--seed", "5", "{w}/m.wj"]
+stdout_has = ["342126"]

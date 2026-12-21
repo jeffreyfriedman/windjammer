@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0099",
+    title: "Unmapped Rust compiler error (internal)",
+    severity: Severity::Error,
+    category: Category::Internal,
+    origin: Origin::Internal,
+    maturity: "heuristic",
+    rust_codes: &[],
+    explanation: "The generated Rust failed to compile with an error that has no Windjammer translation yet. This is a gap in the compiler's front end, not a mistake you should have to diagnose from Rust output.",
+    cause: "The front end did not catch the problem and the error mapper has no rule for the rustc error.",
+    fix: "Report it with the smallest `.wj` program that reproduces it; the original rustc code is included as a note.",
+    example_bad: "// raised when rustc rejects generated code in a way the mapper does not know\nfn main() {\n    println(\"x\")\n}",
+    example_good: "// report the program that triggers it\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: false,
+}

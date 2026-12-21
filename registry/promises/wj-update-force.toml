@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj update --force"
+statement = "Force reinstall even if already up to date"
+pending = "needs network access to the release server; add a case against a local mirror"

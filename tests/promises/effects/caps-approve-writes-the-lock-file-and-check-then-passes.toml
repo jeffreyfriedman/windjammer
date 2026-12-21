@@ -1,0 +1,7 @@
+[[case]]
+name = "caps approve writes the lock file and check then passes"
+polarity = "positive"
+covers = ["wj caps"]
+files = { "app/wj.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n\n[capabilities]\nfs.read = [\"./**\"]\n", "app/src/main.wj" = "use lib\n\nfn main() {\n    println(\"${lib::size(\"abc\")}\")\n}\n", "lib/wj.toml" = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n", "lib/src/lib.wj" = "use std::fs\n\npub fn size(s: string) -> int {\n    s.len()\n}\n\npub fn load(p: string) -> string {\n    fs::read_to_string(p).unwrap_or(\"\")\n}\n" }
+args = ["caps", "approve", "{w}/app"]
+stdout_has = ["wrote", ".wj-capabilities.lock"]

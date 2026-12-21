@@ -1,0 +1,8 @@
+[[case]]
+name = "doctor --strict passes on a healthy machine outside a checkout"
+polarity = "positive"
+files = { "cache/cargo-target/shared/keep" = "" }
+env = { PATH = "{bin_dir}", WJ_TOOLCHAIN_NOW = "1", WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["doctor", "--strict"]
+stdout_has = ["no problems found"]
+output_lacks = ["warning [behind]"]

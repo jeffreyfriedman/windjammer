@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a by-value loop variable that changes a copy of a collection element (WJ0208) and names both ways out"
+polarity = "negative"
+files = { "m.wj" = "struct P {\n    x: int,\n}\n\nfn main() {\n    let ps = [P { x: 1 }]\n    for mut p in ps {\n        p.x = 2\n    }\n    println(\"${ps.len()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0208\"", "for p in mut ps", "ps.clone()"]

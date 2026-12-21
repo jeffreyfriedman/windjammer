@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --jit-mutant"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_MUTANT): in debug builds, leave one machine-code check out for the mutation gate; release builds ignore it"

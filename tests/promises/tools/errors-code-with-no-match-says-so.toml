@@ -1,0 +1,7 @@
+[[case]]
+name = "errors --code with no match says so"
+polarity = "negative"
+exit = 0
+files = { "m.wj" = "fn main() {\n    println(\"${missing}\")\n}\n" }
+args = ["errors", "{w}/m.wj", "--code", "WJ0010"]
+stdout_has = ["No diagnostics match", "0 of 1 diagnostic(s) shown"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --result-json"
+statement = "Write the exit status, effects used and resources used of a run to a JSON file"

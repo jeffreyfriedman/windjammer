@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj build --verbose"
+statement = "Show verbose error output (includes all notes and suggestions)"
+pending = "needs a cargo build of the generated crate (add a needs = cargo case)"

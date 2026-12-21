@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0034",
+    title: "Trait used as a plain type",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &["E0782"],
+    explanation: "A trait name was written where a type is required. A trait describes behavior; a parameter or field needs either a generic type that has the behavior or a boxed trait object.",
+    cause: "A parameter such as `fn area(s: Shape)` where `Shape` is a trait.",
+    fix: "Make the function generic (`fn area<T: Shape>(s: T)`), or store a `Box<dyn Shape>`.",
+    example_bad: "trait Shape {\n    fn area(self) -> float\n}\n\nfn report(s: Shape) -> float {\n    s.area()\n}\n\nfn main() {}",
+    example_good: "trait Shape {\n    fn area(self) -> float\n}\n\nfn report<T: Shape>(s: T) -> float {\n    s.area()\n}\n\nfn main() {}",
+    front_end_checked: false,
+}

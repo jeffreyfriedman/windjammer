@@ -1,0 +1,5 @@
+[[case]]
+name = "cache path prints the shared target dir"
+polarity = "positive"
+args = ["cache", "path"]
+stdout_has = ["cargo-target/shared"]

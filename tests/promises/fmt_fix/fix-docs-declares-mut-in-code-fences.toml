@@ -1,0 +1,6 @@
+[[case]]
+name = "fix --docs declares mut in code fences"
+polarity = "positive"
+files = { "d.md" = "# t\n\n```wj\nfn main() {\n    let n = 0\n    n += 1\n    println(\"${n}\")\n}\n```\n" }
+args = ["fix", "--docs", "{w}/d.md"]
+file_has = { "d.md" = "    let mut n = 0" }

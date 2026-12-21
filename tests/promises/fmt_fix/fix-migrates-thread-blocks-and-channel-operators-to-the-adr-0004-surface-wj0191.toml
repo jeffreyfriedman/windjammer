@@ -1,0 +1,6 @@
+[[case]]
+name = "fix migrates thread blocks and channel operators to the ADR-0004 surface (WJ0191, WJ0190)"
+polarity = "positive"
+files = { "m.wj" = "use std::sync\nfn main() {\n    let (tx, rx) = sync::channel()\n    thread {\n        tx <- 1\n    }\n    let v = <-rx\n    println(\"${v}\")\n}\n" }
+args = ["fix", "{w}/m.wj"]
+file_has = { "m.wj" = "    scope {\n        spawn {\n            tx.send(1)\n        }\n        let v = rx.recv()\n" }

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0006",
+    title: "Module or import not found",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0432", "E0433"],
+    explanation: "A `use` declaration names a module or item that does not exist.",
+    cause: "A typo in the path, a missing file, or a module that is not declared.",
+    fix: "Fix the path, create the module file, or declare it with `mod`.",
+    example_bad: "mod util {\n    pub fn helper() -> int {\n        1\n    }\n}\n\nuse util::missing\n\nfn main() {\n    println(\"hi\")\n}",
+    example_good: "mod util {\n    pub fn helper() -> int {\n        1\n    }\n}\n\nuse util::helper\n\nfn main() {\n    println(\"${helper()}\")\n}",
+    front_end_checked: true,
+}

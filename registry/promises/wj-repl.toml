@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj repl"
+statement = "Start the Windjammerscript REPL (interactive interpreter): a persistent session whose input continues on the next line until it parses, with `:history` and `!N` to recall inputs; it warns when the compiled build would reject an input and runs it anyway"

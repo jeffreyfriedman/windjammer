@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --runtime-path"
+statement = "Explicit path to windjammer-runtime (with `--no-runtime-copy`)"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

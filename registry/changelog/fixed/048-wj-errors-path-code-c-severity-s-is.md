@@ -1,0 +1,1 @@
+- `wj errors [PATH] [--code C] [--severity S]` is a real error browser (summary by code, filterable) instead of a stub.

@@ -1,0 +1,7 @@
+[[case]]
+name = "build --locked fails without a wj.lock"
+polarity = "negative"
+files = { "app/wj.toml" = "[package]\nname = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n", "app/src/main.wj" = "fn main() {\n}\n", "lib/wj.toml" = "[package]\nname = \"lib\"\n", "lib/src/lib.wj" = "pub fn f() -> int { 1 }\n" }
+args = ["build", "{w}/app/src", "--locked", "--no-cargo", "-o", "{w}/out"]
+exit = 1
+output_has = ["needs a wj.lock"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "agent mode: a failing check reports its diagnostic on stdout and the exit status line"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let x: int = \"s\"\n    println(\"${x}\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+exit = 1
+stdout_has = ["m.wj:2:", "error", "exit status: 1"]

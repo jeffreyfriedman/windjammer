@@ -1,0 +1,6 @@
+[[case]]
+name = "eval rejects code the compiler rejects"
+polarity = "negative"
+args = ["eval", "let x: int = \"text\"; x"]
+exit = 1
+output_has = ["WJ0003"]

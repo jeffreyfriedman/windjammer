@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a writing loop and a loop over a copy (WJ0208)"
+polarity = "positive"
+files = { "m.wj" = "struct P {\n    x: int,\n}\n\nfn main() {\n    let mut ps = [P { x: 1 }]\n    for p in mut ps {\n        p.x = 2\n    }\n    for mut p in ps.clone() {\n        p.x = 3\n    }\n    println(\"${ps[0].x}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

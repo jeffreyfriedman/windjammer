@@ -1,0 +1,5 @@
+[[case]]
+name = "install-dev --from installs another build"
+polarity = "positive"
+args = ["install-dev", "--from", "{bin_dir}/wj", "--to", "{w}/dest/wj"]
+creates = ["dest/wj"]

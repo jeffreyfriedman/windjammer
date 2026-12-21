@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0031",
+    title: "Cannot dereference a plain value",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &["E0614"],
+    explanation: "The `*` operator was applied to a value that is not a reference. Windjammer dereferences automatically, so a leading `*` is never needed.",
+    cause: "A `*` written out of Rust habit in front of a number, string or struct value (often a loop variable or a `for` binding). When the reported `.wj` line has no `*`, the dereference is in the generated code: a compiler defect, not your code.",
+    fix: "Remove the `*` and use the value directly. If your line has no `*`, keep the code and report it with `wj reduce`.",
+    example_bad: "fn main() {\n    let x: int = 3\n    let y = *x\n    println(\"${y}\")\n}",
+    example_good: "fn main() {\n    let x: int = 3\n    let y = x\n    println(\"${y}\")\n}",
+    front_end_checked: false,
+}

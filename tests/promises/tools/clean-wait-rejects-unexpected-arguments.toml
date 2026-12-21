@@ -1,0 +1,5 @@
+[[case]]
+name = "clean --wait rejects unexpected arguments"
+polarity = "negative"
+args = ["clean", "--all", "--wait", "extra"]
+exit = 2

@@ -1,0 +1,7 @@
+[[case]]
+name = "fix --check fails on a vec! argument of a declared Vec formal and does not write"
+polarity = "negative"
+files = { "m.wj" = "fn total(xs: Vec<int>) -> int {\n    xs.len()\n}\n\nfn main() {\n    let n = total(vec![1, 2])\n    println(\"${n}\")\n}\n" }
+args = ["fix", "--check", "{w}/m.wj"]
+exit = 1
+file_has = { "m.wj" = "total(vec![1, 2])" }

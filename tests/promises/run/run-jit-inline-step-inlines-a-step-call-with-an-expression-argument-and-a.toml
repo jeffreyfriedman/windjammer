@@ -1,0 +1,7 @@
+[[case]]
+name = "run --jit-inline-step inlines a step call with an expression argument and a mutated scalar local"
+polarity = "positive"
+files = { "m.wj" = "fn bump(v: Vec<int>, c: int, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        c += 1\n        i += 1\n    }\n}\n\nfn main() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut c: int = 0\n    let mut s: int = 0\n    while s < 100 {\n        bump(v, c, s * 2)\n        s += 1\n    }\n    println(\"${v[0]} ${v[1]} ${c}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["9901 9902 200"]
+stderr_has = ["inlines a step call", "stepinline 1", "inlargexpr 1", "inlmutparam 1"]

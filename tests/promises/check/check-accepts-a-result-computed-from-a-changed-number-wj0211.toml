@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a result computed from a changed number (WJ0211)"
+polarity = "positive"
+files = { "m.wj" = "fn next(n: int) -> int {\n    n += 1\n    n * 2\n}\n\nfn main() {\n    let mut a = 1\n    println(\"${next(a)}\")\n    println(\"${a}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj mcp bind --stdio"
+statement = "Ask a live MCP server for its tool list by starting it as a child process"

@@ -1,0 +1,7 @@
+[[case]]
+name = "economics --twin --json reports both counts and the Windjammer / Rust ratios"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = [1, 2]\n    // note\n    println(\"${v.len()}\")\n}\n", "m.rs" = "fn main() {\n    let v = vec![1, 2];\n    println!(\"{}\", v.len());\n    let w: Vec<i64> = v.iter().map(|x| *x).collect();\n    let s = &w;\n}\n" }
+args = ["economics", "{w}/m.wj", "--twin", "{w}/m.rs", "--json", "--dims", "static"]
+json = true
+stdout_has = ["\"tokens\": 18", "\"tokens\": 62", "\"ceremony\": 2", "\"ratio\""]

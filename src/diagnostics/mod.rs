@@ -4,8 +4,6 @@
 
 pub mod apply;
 pub mod codes;
-mod codes_errors;
-mod codes_lints;
 pub mod convert;
 pub mod hints;
 pub mod model;

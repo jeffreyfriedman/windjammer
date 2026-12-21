@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj replay --at-effect"
+statement = "Start stopped at the statement that answers the K-th event of the journal (K counts from 1; a recorded run only)"

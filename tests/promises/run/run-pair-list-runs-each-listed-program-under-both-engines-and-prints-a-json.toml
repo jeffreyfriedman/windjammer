@@ -1,0 +1,6 @@
+[[case]]
+name = "run --pair-list runs each listed program under both engines and prints a JSON line each"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"pair-ok\")\n}\n", "list.txt" = "{w}/m.wj\n" }
+args = ["run", "--pair-list", "{w}/list.txt"]
+stdout_has = ["\"engine\":\"walker\"", "\"engine\":\"resolved\"", "pair-ok"]

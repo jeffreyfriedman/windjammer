@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --unchecked-arithmetic"
+statement = "Let integer arithmetic wrap on overflow in release builds (default: it panics, as in debug builds and the interpreter); same as `[build] overflow_checks = false` in wj.toml"

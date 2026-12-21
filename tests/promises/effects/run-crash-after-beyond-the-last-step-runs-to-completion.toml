@@ -1,0 +1,6 @@
+[[case]]
+name = "run --crash-after beyond the last step runs to completion"
+polarity = "positive"
+files = { "m.wj" = "durable fn job() -> int {\n    println(\"step\")\n    7\n}\n\nfn main() {\n    println(\"${job()}\")\n}\n" }
+args = ["run", "--interpret", "--journal", "{w}/j", "--crash-after", "9", "{w}/m.wj"]
+stdout_has = ["step", "7"]

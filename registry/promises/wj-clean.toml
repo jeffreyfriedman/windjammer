@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj clean"
+statement = "Clean build artifacts and stale temp files"

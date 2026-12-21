@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0048",
+    title: "Iteration order is not stable",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "heuristic",
+    rust_codes: &[],
+    explanation: "Iterating a `HashMap` or `HashSet` visits entries in an unspecified order that can differ between runs and backends. A `durable fn` replays its body after a crash, so anything that depends on that order could take a different path the second time.",
+    cause: "A `for` loop in a durable body iterates a `HashMap` or `HashSet`.",
+    fix: "Use `BTreeMap`, `OrderedMap` or `OrderedSet`, or sort the keys first.",
+    example_bad: "use std::collections::HashMap\ndurable fn first_key(m: HashMap<string, int>) -> string {\n    let mut out = \"\"\n    for (k, v) in m {\n        if out == \"\" { out = k }\n    }\n    out\n}\nfn main() {\n    let mut m = HashMap::new()\n    m.insert(\"a\", 1)\n    println(first_key(m))\n}",
+    example_good: "use std::collections::BTreeMap\ndurable fn first_key(m: BTreeMap<string, int>) -> string {\n    let mut out = \"\"\n    for (k, v) in m {\n        if out == \"\" { out = k }\n    }\n    out\n}\nfn main() {\n    let mut m = BTreeMap::new()\n    m.insert(\"a\", 1)\n    println(first_key(m))\n}",
+    front_end_checked: true,
+}

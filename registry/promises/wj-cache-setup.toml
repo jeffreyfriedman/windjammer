@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache setup"
+statement = "Write env.sh / env.ps1 for bare `cargo` invocations"

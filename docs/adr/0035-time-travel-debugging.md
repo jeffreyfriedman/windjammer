@@ -212,7 +212,7 @@ Implemented (second slice): `print EXPR` behind the read-only guard; `next` and 
 `--at-effect K`; `watch NAME`; `break LINE if EXPR`; the grants and a format version in the journal header (format 2) with
 a clear error for a format-1 log. Gates in `tests/time_travel_test.rs` (hand-traced steps for every command, the refused
 expressions and that a refusal changes nothing and consumes no journal event, `back` after `next`/`finish`/watch/at-effect,
-the header, the hot-path shape) and acceptance cases for each command in `tests/promises/replay.toml`. The first-slice
+the header, the hot-path shape) and acceptance cases for each command in `tests/promises/replay/`. The first-slice
 goldens are unchanged.
 
 Implemented (first slice): both command forms, `--script`, `--json`, `--allow`; the commands `break`, `continue`,

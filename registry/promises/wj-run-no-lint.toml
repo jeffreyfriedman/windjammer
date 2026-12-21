@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --no-lint"
+statement = "Interpreted runs: hide the Rust-leakage lint warnings (W####, such as `.unwrap()`). Lints never stop `wj run` (they print as warnings with a `wj fix` hint; `wj build` refuses them); real compile errors still refuse it"

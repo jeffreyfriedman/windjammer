@@ -1,0 +1,5 @@
+[[case]]
+name = "explain describes a lint code"
+polarity = "positive"
+args = ["explain", "W0002"]
+stdout_has = ["W0002", "unwrap"]

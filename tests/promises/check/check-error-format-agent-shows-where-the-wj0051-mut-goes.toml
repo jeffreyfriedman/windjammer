@@ -1,0 +1,7 @@
+[[case]]
+name = "check --error-format agent shows where the WJ0051 `mut` goes"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let cur = 0\n    cur += 1\n    println(\"${cur}\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+exit = 1
+output_has = ["m.wj:3:5: error WJ0051", "| fix(auto: wj check --fix): declare `cur` as `mut` => insert `mut ` at 2:9"]

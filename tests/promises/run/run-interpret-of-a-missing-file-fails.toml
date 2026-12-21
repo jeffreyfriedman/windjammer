@@ -1,0 +1,6 @@
+[[case]]
+name = "run --interpret of a missing file fails"
+polarity = "negative"
+args = ["run", "--interpret", "{w}/nope.wj"]
+exit = 1
+output_has = ["no such file or directory"]

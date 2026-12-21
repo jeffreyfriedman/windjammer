@@ -1,0 +1,6 @@
+[[case]]
+name = "test --parallel still reports a failure"
+polarity = "negative"
+files = { "t/a_test.wj" = "@test\nfn test_a() {\n    assert(true)\n}\n\n@test\nfn test_b() {\n    assert(false)\n}\n" }
+args = ["test", "--interpret", "--parallel", "{w}/t"]
+exit = 1

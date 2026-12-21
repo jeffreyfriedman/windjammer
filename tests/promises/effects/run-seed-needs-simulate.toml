@@ -1,0 +1,7 @@
+[[case]]
+name = "run --seed needs --simulate"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--seed", "4", "{w}/m.wj"]
+exit = 2
+output_has = ["--simulate"]

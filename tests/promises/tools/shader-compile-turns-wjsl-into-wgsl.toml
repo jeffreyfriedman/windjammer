@@ -1,0 +1,6 @@
+[[case]]
+name = "shader-compile turns WJSL into WGSL"
+polarity = "positive"
+files = { "s.wjsl" = "shader S { uniform screen_size: Vec2<f32> storage out: array<Vec4<f32>> }\n" }
+args = ["shader-compile", "{w}/s.wjsl", "--output", "{w}/s.wgsl"]
+creates = ["s.wgsl"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix --docs"
+statement = "Also migrate ```windjammer / ```wj code fences in .md files"

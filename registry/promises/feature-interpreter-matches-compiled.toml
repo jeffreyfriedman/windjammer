@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature interpreter-matches-compiled"
+source = "docs/testing/INTERPRETER_CONTRACT.md"
+quote = "its standard output, its exit status and the source location of"

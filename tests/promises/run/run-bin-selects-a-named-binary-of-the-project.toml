@@ -1,0 +1,6 @@
+[[case]]
+name = "run --bin selects a named binary of the project"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "src/main.wj" = "fn main() {\n    println(\"main\")\n}\n", "cmd/tool/main.wj" = "fn main() {\n    println(\"tool\")\n}\n" }
+args = ["run", "--interpret", "--bin", "tool", "{w}"]
+stdout_has = ["tool"]

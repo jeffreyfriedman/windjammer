@@ -1,0 +1,8 @@
+[[case]]
+name = "caps rejects an unknown action"
+polarity = "negative"
+covers = ["wj caps"]
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["caps", "forget", "{w}"]
+exit = 2
+output_has = ["invalid value 'forget'"]

@@ -1,0 +1,8 @@
+[[case]]
+name = "check rejects a string assigned to an int"
+polarity = "negative"
+covers = ["feature json-diagnostics"]
+files = { "m.wj" = "fn main() {\n    let x: int = \"s\"\n    println(\"${x}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0003\""]

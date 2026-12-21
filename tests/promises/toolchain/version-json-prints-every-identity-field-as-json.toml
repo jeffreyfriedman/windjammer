@@ -1,0 +1,6 @@
+[[case]]
+name = "version --json prints every identity field as JSON"
+polarity = "positive"
+args = ["version", "--json"]
+json = true
+stdout_has = ["\"commit\"", "\"commit_date\"", "\"dirty\"", "\"profile\"", "\"build_date\""]

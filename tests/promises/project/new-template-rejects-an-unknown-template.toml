@@ -1,0 +1,7 @@
+[[case]]
+name = "new --template rejects an unknown template"
+polarity = "negative"
+args = ["new", "x", "-t", "nope"]
+exit = 1
+output_has = ["Invalid template 'nope'"]
+absent = ["x"]

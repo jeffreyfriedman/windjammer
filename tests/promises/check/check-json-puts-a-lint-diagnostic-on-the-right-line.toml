@@ -1,0 +1,7 @@
+[[case]]
+name = "check --json puts a lint diagnostic on the right line"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let v = [1, 2]\n    let w = v.clone()\n    println(\"${w.len()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 0
+stdout_has = ["\"line_start\": 3"]

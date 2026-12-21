@@ -1,0 +1,10 @@
+[[case]]
+name = "a computed host outside [capabilities] is stopped at run time with exit status 126"
+polarity = "negative"
+covers = ["wj run --allow"]
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\nnet.connect = [\"api.example.com\"]\n", "src/main.wj" = "use std::http\n\nfn main() {\n    let host = \"other\" + \".example\"\n    println(\"start\")\n    let r = http::get(\"http://\" + host + \"/\")\n    println(\"done ${r.is_ok()}\")\n}\n" }
+args = ["run", "--interpret", "{w}"]
+exit = 126
+stdout_has = ["start"]
+output_has = ["capability denied: net.connect(other.example)"]
+output_lacks = ["done"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "code WJ0005"
+pending = "`wj check` does not emit it yet and only cargo-backed `wj build --check` translates the rustc error (see xfail cases)"

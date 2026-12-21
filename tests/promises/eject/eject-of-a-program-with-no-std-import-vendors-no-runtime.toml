@@ -1,0 +1,7 @@
+[[case]]
+name = "eject of a program with no std import vendors no runtime"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"hi ${40 + 2}\")\n}\n" }
+args = ["eject", "{w}/m.wj", "--output", "{w}/ejected"]
+creates = ["ejected/m.rs", "ejected/Cargo.toml"]
+absent = ["ejected/vendor"]

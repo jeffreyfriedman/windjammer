@@ -1,0 +1,7 @@
+[[case]]
+name = "test --jobs 0 is rejected"
+polarity = "negative"
+files = { "t/x_test.wj" = "@test\nfn test_a() {\n    assert(true)\n}\n" }
+args = ["test", "--interpret", "--jobs", "0", "{w}/t"]
+exit = 2
+output_has = ["job count"]

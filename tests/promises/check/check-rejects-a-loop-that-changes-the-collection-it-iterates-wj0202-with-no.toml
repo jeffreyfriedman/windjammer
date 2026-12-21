@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a loop that changes the collection it iterates (WJ0202), with no automatic fix"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let mut names = [1, 2, 3]\n    for n in &names {\n        names.push(*n)\n    }\n    println(\"${names.len()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0202\"", "for i in 0..names.len()", "names.clone()"]

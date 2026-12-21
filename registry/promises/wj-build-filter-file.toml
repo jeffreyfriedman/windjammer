@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj build --filter-file"
+statement = "Filter errors by file path"
+pending = "needs a cargo build of the generated crate (add a needs = cargo case)"

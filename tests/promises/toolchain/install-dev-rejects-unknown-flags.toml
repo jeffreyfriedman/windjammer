@@ -1,0 +1,5 @@
+[[case]]
+name = "install-dev rejects unknown flags"
+polarity = "negative"
+args = ["install-dev", "--bogus"]
+exit = 2

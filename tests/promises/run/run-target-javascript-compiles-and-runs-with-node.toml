@@ -1,0 +1,7 @@
+[[case]]
+name = "run --target javascript compiles and runs with node"
+polarity = "positive"
+needs = "toolchain"
+files = { "m.wj" = "fn main() {\n    println(\"js ${6 * 7}\")\n}\n" }
+args = ["run", "--target", "javascript", "{w}/m.wj"]
+stdout_has = ["js 42"]

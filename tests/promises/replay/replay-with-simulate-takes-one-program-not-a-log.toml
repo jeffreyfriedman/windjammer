@@ -1,0 +1,7 @@
+[[case]]
+name = "replay with --simulate takes one program, not a log"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n" }
+args = ["replay", "--simulate", "{w}/p/run.wjlog", "{w}/p/main.wj"]
+exit = 1
+output_has = ["takes one program"]

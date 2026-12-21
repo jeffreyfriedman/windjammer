@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj update --check"
+statement = "Check for updates without installing"
+pending = "needs network access to the release server; add a case against a local mirror"

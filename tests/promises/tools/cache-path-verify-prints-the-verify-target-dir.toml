@@ -1,0 +1,5 @@
+[[case]]
+name = "cache path --verify prints the verify target dir"
+polarity = "positive"
+args = ["cache", "path", "--verify"]
+stdout_has = ["cargo-target/verify"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "explain-effects --fn limits output to one function"
+polarity = "positive"
+files = { "m.wj" = "use std::random\n\nfn roll() -> int {\n    random::range(1, 7)\n}\n\nfn main() {\n    println(\"${roll()}\")\n}\n" }
+args = ["explain-effects", "{w}/m.wj", "--fn", "roll"]
+stdout_has = ["roll: random"]
+output_lacks = ["main:"]

@@ -1,0 +1,5 @@
+[[case]]
+name = "docs --json rejects a bad --limit"
+polarity = "negative"
+args = ["docs", "hashmap", "--json", "--limit", "-3"]
+exit = 2

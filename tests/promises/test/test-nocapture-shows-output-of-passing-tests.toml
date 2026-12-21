@@ -1,0 +1,7 @@
+[[case]]
+name = "test --nocapture shows output of passing tests"
+polarity = "positive"
+xfail = "BUG: `--nocapture` is ignored with --interpret (stdout of passing tests is swallowed)"
+files = { "t/x_test.wj" = "@test\nfn test_one() {\n    println(\"visible-output\")\n    assert(true)\n}\n" }
+args = ["test", "--interpret", "--nocapture", "{w}/t"]
+stdout_has = ["visible-output"]

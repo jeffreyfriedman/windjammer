@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --keep-names"
+statement = "Accept a partially anonymized result when some names cannot be renamed without losing the bug"

@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj check --watch"
+statement = "Re-check whenever a .wj file changes"
+pending = "long-running watch loop: needs a case that edits a file and reads the re-check"

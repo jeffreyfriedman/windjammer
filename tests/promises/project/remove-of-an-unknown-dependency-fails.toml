@@ -1,0 +1,7 @@
+[[case]]
+name = "remove of an unknown dependency fails"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["remove", "nothere"]
+exit = 1
+output_has = ["not found in wj.toml"]

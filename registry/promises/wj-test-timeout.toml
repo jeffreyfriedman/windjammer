@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --timeout"
+statement = "With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)"

@@ -1,0 +1,5 @@
+[[case]]
+name = "stats shows the statistics summary"
+polarity = "positive"
+args = ["stats"]
+stdout_has = ["Total Compilations"]

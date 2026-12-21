@@ -1,0 +1,7 @@
+[[case]]
+name = "replay prints a read-only expression in the stopped frame"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n    let xs = [3, 1, 4]\n    let total = xs[0] + xs[2]\n    println(\"${total}\")\n}\n" }
+args = ["replay", "--simulate", "--seed", "3", "{w}/p/main.wj"]
+stdin = "break 4\ncontinue\nprint xs.len() * 10\nprint total - xs[1]\n"
+stdout_has = ["xs.len() * 10 = 30", "total - xs[1] = 6"]

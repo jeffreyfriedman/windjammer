@@ -1,0 +1,6 @@
+[[case]]
+name = "run --error-format agent runs a valid program unchanged"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["run", "--interpret", "--error-format", "agent", "{w}/m.wj"]
+stdout_has = ["ok"]

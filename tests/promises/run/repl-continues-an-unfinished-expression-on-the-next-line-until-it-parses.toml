@@ -1,0 +1,6 @@
+[[case]]
+name = "repl continues an unfinished expression on the next line until it parses"
+polarity = "positive"
+args = ["repl"]
+stdin = "let total = 1 +\n  2 +\n  3\nprintln(\"total=${total}\")\n"
+stdout_has = ["total=6"]

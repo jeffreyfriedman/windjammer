@@ -1,0 +1,6 @@
+[[case]]
+name = "economics reports a missing file"
+polarity = "negative"
+args = ["economics", "{w}/missing.wj"]
+exit = 1
+output_has = ["reading"]

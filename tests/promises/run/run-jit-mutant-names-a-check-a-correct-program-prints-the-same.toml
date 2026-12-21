@@ -1,0 +1,6 @@
+[[case]]
+name = "run --jit-mutant names a check; a correct program prints the same"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let mut t = 0\n    let mut i = 0\n    while i < 300 {\n        t += i * 3\n        i += 1\n    }\n    println(\"${t}\")\n}\n" }
+args = ["run", "--interpret", "--jit-mutant", "nan", "{w}/m.wj"]
+stdout_has = ["134550"]

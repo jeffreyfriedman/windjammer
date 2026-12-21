@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --jit-inline-step"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code, or call it natively, and inline a pure helper called in an expression (a measurement switch)"

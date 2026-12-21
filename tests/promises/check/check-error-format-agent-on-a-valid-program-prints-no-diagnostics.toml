@@ -1,0 +1,6 @@
+[[case]]
+name = "check --error-format agent on a valid program prints no diagnostics"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+output_has = ["0 error(s)"]

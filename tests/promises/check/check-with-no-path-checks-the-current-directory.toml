@@ -1,0 +1,6 @@
+[[case]]
+name = "check with no path checks the current directory"
+polarity = "positive"
+files = { "src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["check"]
+output_has = ["0 error(s)"]

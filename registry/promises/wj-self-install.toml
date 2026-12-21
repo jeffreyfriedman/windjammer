@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj self-install"
+statement = "Install wj and plugins to ~/.wj/bin/ and ensure PATH"

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --candidate-timeout"
+statement = "Timeout for a single oracle run, in seconds"

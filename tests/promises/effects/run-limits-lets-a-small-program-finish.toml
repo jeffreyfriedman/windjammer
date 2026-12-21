@@ -1,0 +1,6 @@
+[[case]]
+name = "run --limits lets a small program finish"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"fine\")\n}\n" }
+args = ["run", "--interpret", "--limits", "fuel=100000,wall=5", "{w}/m.wj"]
+stdout_has = ["fine"]

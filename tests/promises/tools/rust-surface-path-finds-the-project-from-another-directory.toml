@@ -1,0 +1,6 @@
+[[case]]
+name = "rust-surface --path finds the project from another directory"
+polarity = "positive"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ntinycrate = { path = \"tinycrate\" }\n", "proj/tinycrate/Cargo.toml" = "[package]\nname = \"tinycrate\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "proj/tinycrate/src/lib.rs" = "pub fn double(x: i64) -> i64 {\n    x * 2\n}\n" }
+args = ["rust-surface", "tinycrate", "--path", "proj"]
+stdout_has = ["double"]

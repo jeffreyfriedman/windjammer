@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --jit-shadow-check"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_SHADOW_CHECK; off by default, always on in debug builds): with --jit-inline-step, an exit from machine code inside an inlined call checks that the callee's variables were saved with their current values, and fails loudly on a difference (a test switch); output is unchanged"

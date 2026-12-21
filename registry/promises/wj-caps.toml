@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj caps"
+statement = "What the project's dependencies are known to do (per-package capabilities and the lock file)"

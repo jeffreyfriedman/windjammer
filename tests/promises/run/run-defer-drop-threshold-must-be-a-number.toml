@@ -1,0 +1,7 @@
+[[case]]
+name = "run --defer-drop-threshold must be a number"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--defer-drop-threshold", "x", "{w}/m.wj"]
+exit = 2
+output_has = ["invalid value 'x'"]

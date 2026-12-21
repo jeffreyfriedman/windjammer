@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0042",
+    title: "Effect not declared",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A function declares its effects with `@uses(...)` or `@pure` but performs an effect the declaration does not list. The declaration is a claim the compiler checks.",
+    cause: "The function (or something it calls) gained an effect, or the declaration is too narrow.",
+    fix: "Add the effect to `@uses(..)`, or remove the call that introduces it.",
+    example_bad: "use std::fs\n@pure\nfn size() -> int {\n    fs::read_to_string(\"x\").unwrap_or(\"\").len()\n}\nfn main() {\n    println(\"${size()}\")\n}",
+    example_good: "use std::fs\n@uses(fs.read)\nfn size() -> int {\n    fs::read_to_string(\"x\").unwrap_or(\"\").len()\n}\nfn main() {\n    println(\"${size()}\")\n}",
+    front_end_checked: true,
+}

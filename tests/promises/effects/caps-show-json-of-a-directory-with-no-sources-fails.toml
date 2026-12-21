@@ -1,0 +1,8 @@
+[[case]]
+name = "caps show --json of a directory with no sources fails"
+polarity = "negative"
+covers = ["wj caps --json"]
+files = { "notes.txt" = "nothing to analyze\n" }
+args = ["caps", "show", "{w}", "--json"]
+exit = 1
+output_has = ["no .wj files"]

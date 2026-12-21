@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --allow"
+statement = "Interpreted runs: grant an effect, e.g. `--allow net.connect=api.example.com`"

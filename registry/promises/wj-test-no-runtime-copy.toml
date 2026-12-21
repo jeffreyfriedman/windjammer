@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --no-runtime-copy"
+statement = "Use a Cargo path dependency for windjammer-runtime (no recursive copy into temp). Also the default when `wj.toml` declares a path dep on `windjammer-runtime`"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

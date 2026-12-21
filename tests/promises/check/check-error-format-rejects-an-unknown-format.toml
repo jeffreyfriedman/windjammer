@@ -1,0 +1,7 @@
+[[case]]
+name = "check --error-format rejects an unknown format"
+polarity = "negative"
+files = { "m.wj" = "fn main() {}\n" }
+args = ["check", "--error-format", "terse", "{w}/m.wj"]
+exit = 2
+output_has = ["possible values"]

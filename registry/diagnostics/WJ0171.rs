@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0171",
+    title: "main returned an error",
+    severity: Severity::Error,
+    category: Category::Runtime,
+    origin: Origin::Runtime,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "`fn main() -> Result<..>` returned `Err(value)`. The program prints `Error: <value>` and exits with status 1, as compiled Rust does.",
+    cause: "An operation in `main` failed and its error was propagated with `?`.",
+    fix: "Fix the failing operation, or handle the error in `main` with `match` and choose the exit status.",
+    example_bad: "fn main() -> Result<(), string> {\n    Err(\"no input\")\n}",
+    example_good: "fn main() -> Result<(), string> {\n    Ok(())\n}",
+    front_end_checked: false,
+}

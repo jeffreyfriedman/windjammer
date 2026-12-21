@@ -109,7 +109,7 @@ diagnostic code or the standard library updates the book in the same pull reques
 * the Rust shown next to a program in a `rust,generated` fence is compared with the compiler's real output, so a codegen
   improvement changes it: run `wj-docs book-regen` (it also refreshes the "Run this in the playground" links; it rebuilds every such fence with `wj build --no-cargo`, prints the diff
   and refuses to touch anything when a program does not build), review the diff and commit it;
-* every entry of `docs/promises.toml` (each command, flag, code and feature) must be mentioned on a page of the book.
+* every promise in `registry/promises/` (each command, flag, code and feature) must be mentioned on a page of the book.
 
 See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the details.
 
@@ -142,7 +142,7 @@ See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the det
 
 4. **Update documentation**
    - Update README.md if needed
-   - Update CHANGELOG.md for user-facing changes
+   - Add a changelog entry for user-facing changes: one new file in `registry/changelog/<section>/` (registry/README.md)
    - Add/update inline documentation
 
 5. **Push and create PR**

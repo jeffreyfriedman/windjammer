@@ -1,0 +1,8 @@
+[[case]]
+name = "run - reports a parse error in the program from stdin"
+polarity = "negative"
+covers = ["feature run-stdin"]
+args = ["run", "--interpret", "-"]
+stdin = "fn main( {\n"
+exit = 1
+output_has = ["expected parameter name"]

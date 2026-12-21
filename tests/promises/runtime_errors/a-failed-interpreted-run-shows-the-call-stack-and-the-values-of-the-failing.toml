@@ -1,0 +1,9 @@
+[[case]]
+name = "a failed interpreted run shows the call stack and the values of the failing frame"
+polarity = "positive"
+covers = ["feature interpreter-matches-compiled"]
+files = { "m.wj" = "fn pick(scores: Vec<int>, which: int) -> int {\n    scores[which]\n}\n\nfn main() {\n    println(\"picking\")\n    println(\"${pick([90, 85, 70], 5)}\")\n}\n" }
+args = ["run", "--interpret", "--no-lint", "{w}/m.wj"]
+exit = 101
+stdout_has = ["picking"]
+stderr_has = ["0: `pick` at", "1: `main` at", "locals in `pick`:", "which = 5", "scores = [90, 85, 70]"]

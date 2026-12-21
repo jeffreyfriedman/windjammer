@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0049",
+    title: "Replay diverged",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A run that replays recorded effects (`--replay LOG`, or a resumed `durable fn`) asked for something the log or journal does not contain at that position: a different call, an extra call, or fewer calls than were recorded. Raised at run time; the message shows the logged request and the actual one.",
+    cause: "The program changed after the log or journal was written, or it depends on something the recording did not capture.",
+    fix: "Record again (`--record LOG`) or delete the journal to start over; or restore the program that wrote it.",
+    example_bad: "// record a run of this program, edit the file name below, then replay the log\nuse std::fs\nfn main() {\n    println(\"${fs::exists(\"a.txt\")}\")\n}",
+    example_good: "// replay the log with the program that recorded it\nuse std::fs\nfn main() {\n    println(\"${fs::exists(\"a.txt\")}\")\n}",
+    front_end_checked: false,
+}

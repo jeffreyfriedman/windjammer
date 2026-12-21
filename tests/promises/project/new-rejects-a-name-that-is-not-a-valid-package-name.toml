@@ -1,0 +1,7 @@
+[[case]]
+name = "new rejects a name that is not a valid package name"
+polarity = "negative"
+args = ["new", "Bad Name"]
+exit = 1
+output_has = ["Invalid project name 'Bad Name'", "try `wj new bad-name`"]
+absent = ["Bad Name"]

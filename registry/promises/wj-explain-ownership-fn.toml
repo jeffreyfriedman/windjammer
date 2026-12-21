@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj explain-ownership --fn"
+statement = "Only this function (`name` or `Type::name`)"

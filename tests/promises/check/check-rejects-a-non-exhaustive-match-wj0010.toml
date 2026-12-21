@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a non-exhaustive match (WJ0010)"
+polarity = "negative"
+files = { "m.wj" = "enum E {\n    A,\n    B,\n}\n\nfn main() {\n    let e = E::A\n    match e {\n        E::A => println(\"a\"),\n    }\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0010\""]

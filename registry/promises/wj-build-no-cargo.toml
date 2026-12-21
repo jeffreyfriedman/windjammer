@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --no-cargo"
+statement = "Skip cargo build after transpilation (transpile only)"

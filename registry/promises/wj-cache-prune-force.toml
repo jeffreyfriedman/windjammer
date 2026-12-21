@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache prune --force"
+statement = "Also delete what a running build holds or wrote within the last hour (normally left alone)"

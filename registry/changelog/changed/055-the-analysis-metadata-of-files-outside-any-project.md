@@ -1,0 +1,1 @@
+- The analysis metadata of files outside any project (no `wj.toml` or `Cargo.toml` above them) moved from `<temp dir>/wj-meta` to `meta` under the shared cache root (`WJ_CARGO_TARGET_ROOT`, else the platform cache directory, as for `wj cache path`), and `wj cache prune` now bounds it (30 days, newest 2048 trees).

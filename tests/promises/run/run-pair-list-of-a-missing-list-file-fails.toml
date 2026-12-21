@@ -1,0 +1,6 @@
+[[case]]
+name = "run --pair-list of a missing list file fails"
+polarity = "negative"
+args = ["run", "--pair-list", "{w}/nope.txt"]
+exit = 1
+output_has = ["cannot read"]

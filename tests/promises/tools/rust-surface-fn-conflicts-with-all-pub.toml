@@ -1,0 +1,5 @@
+[[case]]
+name = "rust-surface --fn conflicts with --all-pub"
+polarity = "negative"
+args = ["rust-surface", "tinycrate", "--fn", "double", "--all-pub"]
+exit = 2

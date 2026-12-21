@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a syntax error"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["check", "{w}/m.wj"]
+exit = 1
+output_has = ["expected parameter name", "m.wj:1:10"]

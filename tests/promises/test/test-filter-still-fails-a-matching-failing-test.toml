@@ -1,0 +1,6 @@
+[[case]]
+name = "test --filter still fails a matching failing test"
+polarity = "negative"
+files = { "t/x_test.wj" = "@test\nfn test_good() {\n    assert(true)\n}\n\n@test\nfn test_bad() {\n    assert(false)\n}\n" }
+args = ["test", "--interpret", "-f", "test_bad", "{w}/t"]
+exit = 1

@@ -1,0 +1,7 @@
+[[case]]
+name = "errors rejects an unknown severity"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["errors", "{w}/m.wj", "--severity", "fatal"]
+exit = 1
+output_has = ["invalid --severity 'fatal'"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj shader-compile --output"
+statement = "Output path for .wgsl file (default: stdout)"

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0007",
+    title: "Macro spelling is deprecated",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Windjammer has no macros. `println!(..)`, `vec![..]`, `format!(..)` and friends are accepted for now and will become errors (ADR-0014).",
+    cause: "A Rust macro spelling such as `println!` or `vec![]`.",
+    fix: "Run `wj check --fix` (or `wj fix`) to rewrite it, for example `println!(\"x\")` becomes `println(\"x\")`.",
+    example_bad: "fn main() {\n    println!(\"hello\")\n}",
+    example_good: "fn main() {\n    println(\"hello\")\n}",
+    front_end_checked: true,
+}

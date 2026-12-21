@@ -1,0 +1,6 @@
+[[case]]
+name = "optimize --list --json is machine readable"
+polarity = "positive"
+args = ["optimize", "--list", "--json"]
+json = true
+stdout_has = ["\"name\": \"dead_helpers\"", "\"default_on\": false"]

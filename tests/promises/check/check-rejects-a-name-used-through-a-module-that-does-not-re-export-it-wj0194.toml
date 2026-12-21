@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a name used through a module that does not re-export it (WJ0194)"
+polarity = "negative"
+files = { "m.wj" = "mod adapters {\n    pub mod http {\n        pub fn serve() -> int {\n            1\n        }\n    }\n}\n\nfn main() {\n    println(\"${adapters::serve()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0194\"", "pub use http::serve"]

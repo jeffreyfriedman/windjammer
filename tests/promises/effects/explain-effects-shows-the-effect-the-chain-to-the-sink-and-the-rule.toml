@@ -1,0 +1,6 @@
+[[case]]
+name = "explain-effects shows the effect, the chain to the sink and the rule"
+polarity = "positive"
+files = { "m.wj" = "use std::fs\n\nfn load() -> string {\n    fs::read_to_string(\"cfg.toml\").unwrap_or(\"\")\n}\n\nfn main() {\n    println(load())\n}\n" }
+args = ["explain-effects", "{w}/m.wj"]
+stdout_has = ["load: fs.read", "main: console, fs.read", "main -> load -> fs::read_to_string", "SPEC-EFF-002"]

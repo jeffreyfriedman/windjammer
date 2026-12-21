@@ -1,0 +1,1 @@
+- **`wj run --hot` no longer loses an edit made right after start.** The watcher took its starting file times itself, on its own thread; when it first ran after an edit, the edited file became its baseline and the edit was never reloaded. The baseline is now taken before the watcher starts, so the edit is reloaded.

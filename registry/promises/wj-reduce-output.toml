@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --output"
+statement = "Output directory for the minimal project and repro.md"

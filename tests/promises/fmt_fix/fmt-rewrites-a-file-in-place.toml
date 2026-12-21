@@ -1,0 +1,6 @@
+[[case]]
+name = "fmt rewrites a file in place"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\nlet x=1\n    println(\"${x}\")\n}\n" }
+args = ["fmt", "{w}/m.wj"]
+file_has = { "m.wj" = "    let x = 1\n" }

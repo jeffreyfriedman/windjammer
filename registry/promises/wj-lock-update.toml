@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj lock update"
+statement = "Re-resolve every path and git dependency, in dependency order, and write wj.lock"

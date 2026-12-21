@@ -1,0 +1,6 @@
+[[case]]
+name = "docs searches the offline index"
+polarity = "positive"
+covers = ["feature offline-docs"]
+args = ["docs", "hashmap", "entry", "--limit", "1"]
+stdout_has = ["or_insert"]

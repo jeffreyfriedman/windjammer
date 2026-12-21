@@ -1,0 +1,7 @@
+[[case]]
+name = "replay a simulated run from commands on standard input"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n    let x = 6 * 7\n    println(\"${x}\")\n}\n" }
+args = ["replay", "--simulate", "--seed", "3", "--faults", "0", "{w}/p/main.wj"]
+stdin = "break 3\ncontinue\nprint x\ncontinue\n"
+stdout_has = ["x = 42", "[exited] status 0"]

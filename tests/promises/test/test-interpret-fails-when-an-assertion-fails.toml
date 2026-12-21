@@ -1,0 +1,7 @@
+[[case]]
+name = "test --interpret fails when an assertion fails"
+polarity = "negative"
+files = { "t/math_test.wj" = "@test\nfn test_bad() {\n    assert_eq(2 + 2, 5)\n}\n" }
+args = ["test", "--interpret", "{w}/t"]
+exit = 1
+output_has = ["test_bad ... FAILED", "left: 4", "right: 5"]

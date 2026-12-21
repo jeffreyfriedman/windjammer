@@ -1,0 +1,7 @@
+[[case]]
+name = "run --simulate cannot be combined with --record"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--simulate", "--record", "{w}/a.wjlog", "{w}/m.wj"]
+exit = 2
+output_has = ["cannot be used with"]

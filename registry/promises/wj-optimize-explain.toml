@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj optimize --explain"
+statement = "Report each pass that changed the file: edit count, soundness section, default state"

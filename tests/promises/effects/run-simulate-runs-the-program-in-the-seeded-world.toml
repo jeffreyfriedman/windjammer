@@ -1,0 +1,6 @@
+[[case]]
+name = "run --simulate runs the program in the seeded world"
+polarity = "positive"
+files = { "m.wj" = "use std::time\n\nfn main() {\n    println(\"${time::now().timestamp()}\")\n}\n" }
+args = ["run", "--interpret", "--simulate", "--seed", "4", "{w}/m.wj"]
+stdout_has = ["1700000000"]

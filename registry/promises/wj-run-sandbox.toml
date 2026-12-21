@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --sandbox"
+statement = "Interpreted runs: ignore the project's grants and start from an empty one (only time, random and console); add authority with --allow (ADR-0021)"

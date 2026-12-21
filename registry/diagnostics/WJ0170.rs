@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0170",
+    title: "Runtime panic",
+    severity: Severity::Error,
+    category: Category::Runtime,
+    origin: Origin::Runtime,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "The program panicked while running: a failed `unwrap`/`expect`, an index out of bounds, a division by zero, an arithmetic overflow, an explicit `panic`, or a failed `assert`/`assert_eq`. The exit status is 101, as for compiled Rust.",
+    cause: "A value the program assumed was present, in range or non-zero was not.",
+    fix: "Read `primary_span` for the failing expression and `locals` for the values of the failing frame (`stack` gives the callers), then handle the case: match instead of unwrap, check the index, guard the divisor.",
+    example_bad: "fn main() {\n    let v = vec![1, 2, 3]\n    let i = 7\n    println(\"${v[i]}\")\n}",
+    example_good: "fn main() {\n    let v = vec![1, 2, 3]\n    let i = 2\n    println(\"${v[i]}\")\n}",
+    front_end_checked: false,
+}

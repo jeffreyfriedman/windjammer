@@ -1,0 +1,6 @@
+[[case]]
+name = "run --no-jit runs hot integer functions as closures"
+polarity = "positive"
+files = { "m.wj" = "fn sq(n: int) -> int {\n    n * n\n}\nfn main() {\n    let mut t = 0\n    let mut i = 0\n    while i < 200 {\n        t += sq(i)\n        i += 1\n    }\n    println(\"${t}\")\n}\n" }
+args = ["run", "--interpret", "--no-jit", "{w}/m.wj"]
+stdout_has = ["2646700"]

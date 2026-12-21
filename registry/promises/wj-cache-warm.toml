@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache warm"
+statement = "Build a tiny program once so the shared runtime cache is warm"

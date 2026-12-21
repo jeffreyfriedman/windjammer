@@ -1,0 +1,7 @@
+[[case]]
+name = "install-dev --dry-run still validates the source"
+polarity = "negative"
+files = { "fake" = "not a program" }
+args = ["install-dev", "--dry-run", "--from", "{w}/fake", "--to", "{w}/dest/wj"]
+exit = 1
+stderr_has = ["cannot run"]

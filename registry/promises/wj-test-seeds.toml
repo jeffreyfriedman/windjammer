@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --seeds"
+statement = "With --simulate: try every seed in A..B; a test fails with the first failing seed and the command that reproduces it"

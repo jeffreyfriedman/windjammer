@@ -1,0 +1,7 @@
+[[case]]
+name = "optimize reports a file that does not compile"
+polarity = "negative"
+files = { "bad.wj" = "fn main( {\n" }
+args = ["optimize", "--explain", "{w}/bad.wj"]
+exit = 1
+output_has = ["does not compile"]

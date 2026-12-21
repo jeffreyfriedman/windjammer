@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0032",
+    title: "Type has no text form",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A value was printed or interpolated with `${..}` but its type has no `Display` implementation. `Result`, `Option`, collections and plain structs have no default text form.",
+    cause: "Interpolating a `Result`, an `Option`, a `Vec`, or a struct without a `Display` implementation.",
+    fix: "Unwrap first (`x?`, `x ?? default`, `match`), print the fields you care about, or implement `Display` for the type.",
+    example_bad: "fn main() {\n    let r: Result<int, string> = Ok(1)\n    println(\"${r}\")\n}",
+    example_good: "fn main() {\n    let r: Result<int, string> = Ok(1)\n    let n = r ?? 0\n    println(\"${n}\")\n}",
+    front_end_checked: false,
+}

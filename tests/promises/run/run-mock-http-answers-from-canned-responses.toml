@@ -1,0 +1,6 @@
+[[case]]
+name = "run --mock-http answers from canned responses"
+polarity = "positive"
+files = { "m.wj" = "use std::http\n\nfn main() {\n    match http::get(\"http://127.0.0.1:9/hello\") {\n        Ok(r) => println(\"${r.status_code()}\"),\n        Err(e) => println(\"ERR ${e}\"),\n    }\n}\n", "mock.json" = "[{\"method\":\"GET\",\"url\":\"http://127.0.0.1:9/hello\",\"status\":201,\"headers\":{},\"body\":\"c\"}]" }
+args = ["run", "--interpret", "--mock-http", "{w}/mock.json", "{w}/m.wj"]
+stdout_has = ["201"]

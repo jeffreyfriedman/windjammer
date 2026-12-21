@@ -1,0 +1,7 @@
+[[case]]
+name = "run --stdin-text with a bad escape names the offset"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"x\")\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "ab\\q", "{w}/m.wj"]
+exit = 2
+output_has = ["--stdin-text", "unknown escape", "byte 2"]

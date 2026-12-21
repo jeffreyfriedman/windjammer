@@ -1,0 +1,7 @@
+[[case]]
+name = "test --simulate needs --interpret"
+polarity = "negative"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert(true)\n}\n" }
+args = ["test", "--simulate", "{w}/t"]
+exit = 2
+output_has = ["--interpret"]

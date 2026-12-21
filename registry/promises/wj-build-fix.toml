@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj build --fix"
+statement = "Automatically apply fixes for fixable errors"
+pending = "needs a cargo build of the generated crate (add a needs = cargo case)"

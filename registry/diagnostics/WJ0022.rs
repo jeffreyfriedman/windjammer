@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0022",
+    title: "Value does not live long enough",
+    severity: Severity::Error,
+    category: Category::Ownership,
+    origin: Origin::RustcMapped,
+    maturity: "heuristic",
+    rust_codes: &["E0106", "E0597", "E0515", "E0716", "E0373"],
+    explanation: "A reference outlives the value it points to, or a signature needs a lifetime it does not state.",
+    cause: "Returning or storing a reference to a local value.",
+    fix: "Return an owned value instead of a reference, or restructure so the owner lives longer.",
+    example_bad: "fn longest() -> &string {\n    let s = \"hi\"\n    &s\n}\n\nfn main() {\n    println(\"x\")\n}",
+    example_good: "fn longest() -> string {\n    let s = \"hi\"\n    s\n}\n\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: false,
+}

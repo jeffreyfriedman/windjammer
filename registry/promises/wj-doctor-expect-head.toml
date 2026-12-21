@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj doctor --expect-head"
+statement = "Only check that the wj PATH resolves first was built from HEAD of the enclosing compiler checkout (merge gate)"

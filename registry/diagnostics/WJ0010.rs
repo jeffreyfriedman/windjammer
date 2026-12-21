@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0010",
+    title: "Non-exhaustive match",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0004"],
+    explanation: "A `match` does not cover every possible value of the matched type.",
+    cause: "One or more enum variants (or value ranges) have no arm.",
+    fix: "Add the missing arms or a final `_` arm.",
+    example_bad: "enum Color {\n    Red,\n    Green,\n}\n\nfn name(c: Color) -> string {\n    match c {\n        Color::Red => \"red\",\n    }\n}",
+    example_good: "enum Color {\n    Red,\n    Green,\n}\n\nfn name(c: Color) -> string {\n    match c {\n        Color::Red => \"red\",\n        Color::Green => \"green\",\n    }\n}",
+    front_end_checked: true,
+}

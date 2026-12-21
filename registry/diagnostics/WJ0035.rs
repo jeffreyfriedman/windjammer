@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0035",
+    title: "Iterator cannot be indexed",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0608"],
+    explanation: "An iterator produces its items one at a time; it has no positions to index. Indexing needs a list.",
+    cause: "Writing `it[i]` on the result of `.map(..)`, `.filter(..)`, `.chars()` or `.split(..)` without collecting it.",
+    fix: "Collect into a list first (`let items = it.collect()`), then index `items[i]`, or use `.nth(i)`.",
+    example_bad: "fn main() {\n    let parts = \"a b\".split(\" \")\n    println(parts[0])\n}",
+    example_good: "fn main() {\n    let parts = \"a b\".split(\" \").collect()\n    println(parts[0])\n}",
+    front_end_checked: false,
+}

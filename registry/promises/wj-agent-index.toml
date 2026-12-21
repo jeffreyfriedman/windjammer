@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj agent-index"
+statement = "Generate agent index artifacts for MCP (errors, stdlib, spec JSON)"

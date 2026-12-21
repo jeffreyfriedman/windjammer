@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --fix"
+statement = "Apply every machine-applicable fix `wj check` reports (such as `.collect()` on an iterator used as a list, WJ0035) to the sources, then run the result"

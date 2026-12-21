@@ -1,0 +1,1 @@
+- `wj fmt -` and `wj fmt FILE` refuse input that does not parse; `wj fmt --rust PATH` formats the crate at PATH.

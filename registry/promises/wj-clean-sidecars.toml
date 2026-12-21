@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj clean --sidecars"
+statement = "Only remove legacy `*.wj.meta` sidecars next to sources under the current directory"

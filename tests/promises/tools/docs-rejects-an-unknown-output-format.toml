@@ -1,0 +1,6 @@
+[[case]]
+name = "docs rejects an unknown output format"
+polarity = "negative"
+args = ["docs", "-o", "{w}/errs", "-f", "nope"]
+exit = 1
+output_has = ["Unknown format: nope"]

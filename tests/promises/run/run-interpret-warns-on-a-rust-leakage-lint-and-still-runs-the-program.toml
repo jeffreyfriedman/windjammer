@@ -1,0 +1,9 @@
+[[case]]
+name = "run --interpret warns on a Rust-leakage lint and still runs the program"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}\n" }
+args = ["run", "--interpret", "{w}/m.wj"]
+exit = 0
+stdout_has = ["1"]
+stderr_has = ["warning[W0002]", "wj fix"]
+output_lacks = ["not running"]

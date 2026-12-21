@@ -1,0 +1,9 @@
+[[case]]
+name = "clean --generated --yes removes untracked gen/ and keeps sources"
+polarity = "positive"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/gen/x.rs" = "// stale\n", "proj/src/a.wj" = "fn main() {}\n" }
+cwd = "proj"
+args = ["clean", "--generated", "--yes"]
+absent = ["proj/gen/x.rs"]
+creates = ["proj/src/a.wj"]
+output_has = ["removed gen/"]

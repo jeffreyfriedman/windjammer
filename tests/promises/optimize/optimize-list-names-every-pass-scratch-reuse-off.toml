@@ -1,0 +1,5 @@
+[[case]]
+name = "optimize --list names every pass, scratch_reuse off"
+polarity = "positive"
+args = ["optimize", "--list"]
+stdout_has = ["temp_clone", "macro_arg_clone", "bounded_counter", "scratch_reuse    off", "soundness: docs/optimization/PASSES.md#p8"]

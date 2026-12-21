@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a task that changes a captured variable (WJ0192)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let mut total = 0\n    scope {\n        spawn { total += 1 }\n    }\n    println(\"${total}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0192\""]

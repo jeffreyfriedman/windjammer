@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0012",
+    title: "Redundant .as_str()",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Windjammer has one string type, so `.as_str()` converts nothing: every backend treats it as the identity.",
+    cause: "A call to `.as_str()` carried over from Rust.",
+    fix: "Delete the call, or run `wj fix`.",
+    example_bad: "fn main() {\n    let name = \"wj\"\n    match name.as_str() {\n        \"wj\" => println(\"ok\"),\n        _ => println(\"no\"),\n    }\n}",
+    example_good: "fn main() {\n    let name = \"wj\"\n    match name {\n        \"wj\" => println(\"ok\"),\n        _ => println(\"no\"),\n    }\n}",
+    front_end_checked: false,
+}

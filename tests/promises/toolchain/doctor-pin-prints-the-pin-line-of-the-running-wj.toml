@@ -1,0 +1,5 @@
+[[case]]
+name = "doctor --pin prints the pin line of the running wj"
+polarity = "positive"
+args = ["doctor", "--pin"]
+stdout_has = ["wj = \""]

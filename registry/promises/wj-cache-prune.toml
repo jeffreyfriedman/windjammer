@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache prune"
+statement = "Reclaim space (old incremental; aggressive when disk is low)"

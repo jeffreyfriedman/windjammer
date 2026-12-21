@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --stdin-file"
+statement = "Read standard input from this file (a plain way to give input without a shell pipe, quoting or `printf`)"

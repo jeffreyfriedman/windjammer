@@ -1,0 +1,4 @@
+[[case]]
+name = "cache prune --aggressive reclaims space"
+polarity = "positive"
+args = ["cache", "prune", "--aggressive"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "economics reports the source dimension of a file with the suite's counting rules"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = [1, 2]\n    // note\n    println(\"${v.len()}\")\n}\n" }
+args = ["economics", "{w}/m.wj"]
+stdout_has = ["lines          4", "chars         41", "tokens        18", "ceremony       0"]

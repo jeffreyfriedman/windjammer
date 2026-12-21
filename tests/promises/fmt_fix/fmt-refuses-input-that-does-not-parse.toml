@@ -1,0 +1,7 @@
+[[case]]
+name = "fmt - refuses input that does not parse"
+polarity = "negative"
+args = ["fmt", "-"]
+stdin = "fn main( {\n"
+exit = 1
+output_has = ["does not parse"]

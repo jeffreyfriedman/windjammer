@@ -45,4 +45,4 @@ Layer `tooling`: `check`, `formatter`, `lexer`, `module_system`, `embedded_asset
 
 ## Tests
 Unit tests per file; `tests/reduce_*_test.rs` (planted bugs in a ~100-file program, anonymizer property test over
-`examples/verified`, mutation test, determinism, CLI); promise cases in `tests/promises/reduce.toml`.
+`examples/verified`, mutation test, determinism, CLI); promise cases in `tests/promises/reduce/`.

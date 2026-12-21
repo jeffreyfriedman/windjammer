@@ -1,0 +1,6 @@
+[[case]]
+name = "fix --docs migrates code fences in Markdown"
+polarity = "positive"
+files = { "d.md" = "# t\n\n```windjammer\nfn main() {\n    println!(\"hi\")\n}\n```\n" }
+args = ["fix", "--docs", "{w}/d.md"]
+file_has = { "d.md" = "    println(\"hi\")" }

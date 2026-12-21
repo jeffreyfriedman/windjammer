@@ -1,0 +1,5 @@
+[[case]]
+name = "eval runs statements and prints nothing for a final statement"
+polarity = "positive"
+args = ["eval", "let mut n = 1\nn += 2\nprintln(\"n=${n}\")"]
+stdout_has = ["n=3"]

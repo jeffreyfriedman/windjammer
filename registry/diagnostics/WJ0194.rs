@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0194",
+    title: "Name is not re-exported",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0425", "E0433"],
+    explanation: "A path or import names an item through a module that only gets it from one of its child modules. `pub mod child` declares the child; it does not re-export the child's items. A module re-exports a name only through an explicit `pub use` (ADR-0040).",
+    cause: "`adapters::serve` where `serve` is declared in `adapters::http` and `adapters` has no `pub use http::serve`.",
+    fix: "Add `pub use http::serve` to the re-exporting module (`wj fix` does), or name the item by its declaring module, `adapters::http::serve`.",
+    example_bad: "mod adapters {\n    pub mod http {\n        pub fn serve() -> int {\n            1\n        }\n    }\n}\n\nfn main() {\n    println(\"${adapters::serve()}\")\n}",
+    example_good: "mod adapters {\n    pub mod http {\n        pub fn serve() -> int {\n            1\n        }\n    }\n\n    pub use http::serve\n}\n\nfn main() {\n    println(\"${adapters::serve()}\")\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,6 @@
+[[case]]
+name = "run --allow-network still reports parse errors"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["run", "--interpret", "--allow-network", "{w}/m.wj"]
+exit = 1

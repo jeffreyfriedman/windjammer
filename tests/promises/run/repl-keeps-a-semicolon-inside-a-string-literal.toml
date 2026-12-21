@@ -1,0 +1,6 @@
+[[case]]
+name = "repl keeps a semicolon inside a string literal"
+polarity = "positive"
+args = ["repl"]
+stdin = "println(\"a;b\")\n"
+stdout_has = ["a;b"]

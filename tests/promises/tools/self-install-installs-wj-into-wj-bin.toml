@@ -1,0 +1,5 @@
+[[case]]
+name = "self-install installs wj into ~/.wj/bin"
+polarity = "positive"
+args = ["self-install"]
+output_has = [".wj/bin"]

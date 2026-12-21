@@ -1,0 +1,7 @@
+[[case]]
+name = "test --timeout names the test still running"
+polarity = "negative"
+files = { "t/spin_test.wj" = "@test\nfn test_spins() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n" }
+args = ["test", "--interpret", "--timeout", "1", "{w}/t"]
+exit = 124
+output_has = ["test test_spins ... TIMEOUT", "spin_test.wj", "--timeout 1"]

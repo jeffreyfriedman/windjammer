@@ -1,0 +1,6 @@
+[[case]]
+name = "errors fails on a missing file"
+polarity = "negative"
+args = ["errors", "{w}/nope.wj"]
+exit = 1
+output_has = ["path not found"]

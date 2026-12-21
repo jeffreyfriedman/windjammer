@@ -1,0 +1,6 @@
+[[case]]
+name = "errors --code narrows the list"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"${missing}\")\n}\n" }
+args = ["errors", "{w}/m.wj", "--code", "wj0001", "--severity", "error"]
+stdout_has = ["1 of 1 diagnostic(s) shown"]

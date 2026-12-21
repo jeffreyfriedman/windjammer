@@ -1,0 +1,6 @@
+[[case]]
+name = "fix of a missing path fails"
+polarity = "negative"
+args = ["fix", "{w}/nope.wj"]
+exit = 1
+output_has = ["Path does not exist"]

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0011",
+    title: "Syntax error",
+    severity: Severity::Error,
+    category: Category::Syntax,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "The source does not follow Windjammer's grammar at the reported position.",
+    cause: "A missing or extra token, an unclosed bracket, or syntax from another language.",
+    fix: "Compare the line with the language guide; the message names the token that was expected.",
+    example_bad: "fn main() {\n    let x = \n}",
+    example_good: "fn main() {\n    let x = 1\n    println(\"${x}\")\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,431 @@
+// Moves entries of the retired shared lists into one-file-per-entry registries (registry/README.md).
+//
+//   wj run scripts/wj/registry_split.wj -- --since REV      (an open branch: only the entries it added or changed)
+//   wj run scripts/wj/registry_split.wj -- --all            (the one-time migration: every entry)
+//
+// Run from the repository root, on a branch that still has the old lists (before merging a base that retired them).
+// It reads each old list at HEAD (and, with --since, at REV, usually `git merge-base HEAD <base>`), and writes one
+// fragment per entry that is new or different at HEAD:
+//
+//   src/diagnostics/codes_errors.rs, codes_lints.rs  ->  registry/diagnostics/<CODE>.rs
+//   docs/promises.toml [[promise]]                    ->  registry/promises/<slug of id>.toml
+//   tests/promises/<group>.toml [[case]]              ->  tests/promises/<group>/<slug of name>.toml
+//   CHANGELOG.md, `## [Unreleased]` bullets           ->  registry/changelog/<section>/<slug>.md
+//   src/stdlib_surface/known_methods.rs               ->  registry/std_methods/<name>
+//
+// Entries a branch deleted are listed, not deleted: delete those fragment files by hand. After it runs, merge the base
+// and resolve each old list in favor of the base (`git checkout --theirs -- FILE`, or `git rm FILE` when the base
+// deleted it). `cargo test --test all registry_fragments` then checks every fragment.
+use std::collections::HashMap
+use std::collections::HashSet
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+const SLUG_MAX: usize = 80
+
+// ---- text helpers (ASCII prefixes only, so they hold for any text) ----
+
+fn after(s: string, prefix: string) -> string {
+    if s.starts_with(prefix) { strings.replacen(s, prefix, "", 1) } else { s }
+}
+
+fn ends_trimmed(lines: Vec<string>) -> Vec<string> {
+    let mut out = lines
+    while out.len() > 0 && strings.trim(out[out.len() - 1]) == "" {
+        out.pop()
+    }
+    out
+}
+
+fn text_of(lines: Vec<string>) -> string {
+    strings.join(ends_trimmed(lines), "\n") + "\n"
+}
+
+// the first `key = "value"` line's value (registry values never hold escapes: the gate checks ids against stems)
+fn quoted_value(lines: Vec<string>, key: string) -> string {
+    for l in lines {
+        if l.starts_with(key + " = \"") {
+            let rest = after(l, key + " = \"")
+            return strings.replace(rest, "\"", "")
+        }
+    }
+    ""
+}
+
+// same rule as build_support/fragments.rs `slug`
+fn slug(id: string) -> string {
+    let mut s = ""
+    for c in id.chars() {
+        if c.is_ascii_alphanumeric() {
+            s = s + c.to_ascii_lowercase().to_string()
+        } else if s != "" && !s.ends_with("-") {
+            s = s + "-"
+        }
+    }
+    let cs: Vec<char> = s.chars().collect()
+    if cs.len() > SLUG_MAX {
+        let mut cut = SLUG_MAX
+        let mut i = SLUG_MAX
+        while i > SLUG_MAX * 3 / 4 + 1 {
+            i = i - 1
+            if cs[i] == '-' {
+                cut = i
+                break
+            }
+        }
+        s = strings.substring(s, 0, cut)
+    }
+    while s.ends_with("-") {
+        s = strings.substring(s, 0, strings.char_count(s) - 1)
+    }
+    s
+}
+
+struct Entry {
+    dir: string,
+    stem: string,
+    ext: string,
+    text: string,
+}
+
+fn path_of(e: Entry) -> string {
+    if e.ext == "" { "${e.dir}/${e.stem}" } else { "${e.dir}/${e.stem}.${e.ext}" }
+}
+
+// ---- splitters: old list text -> entries ----
+
+fn split_codes(text: string) -> Vec<Entry> {
+    let mut out = Vec::new()
+    let mut cur: Vec<string> = Vec::new()
+    let mut code = ""
+    let mut inside = false
+    for l in text.lines() {
+        if l == "    CodeInfo {" {
+            inside = true
+            cur = ["CodeInfo {"]
+            code = ""
+        } else if inside && l == "    }," {
+            cur.push("}")
+            out.push(Entry { dir: "registry/diagnostics", stem: code, ext: "rs", text: text_of(cur) })
+            inside = false
+        } else if inside {
+            let mut t = after(l, "    ")
+            // one spelling for every entry: the type names, not the per-file aliases
+            if t == "    severity: Error," {
+                t = "    severity: Severity::Error,"
+            } else if t.starts_with("    category: C::") {
+                t = strings.replacen(t, "C::", "Category::", 1)
+            } else if t.starts_with("    origin: O::") {
+                t = strings.replacen(t, "O::", "Origin::", 1)
+            } else if t == "    category: Lint," {
+                t = "    category: Category::Lint,"
+            } else if t == "    origin: L," {
+                t = "    origin: Origin::Lint,"
+            }
+            if t.starts_with("    code: \"") {
+                code = strings.replace(after(t, "    code: \""), "\",", "")
+            }
+            cur.push(t)
+        }
+    }
+    out
+}
+
+// `[[header]]` tables; the lines before the first table are the preamble (returned as entry 0 with stem "")
+fn split_tables(text: string, header: string, key: string, dir: string, keep_header_comments: bool) -> Vec<Entry> {
+    let mut out = Vec::new()
+    let mut pre: Vec<string> = Vec::new()
+    let mut cur: Vec<string> = Vec::new()
+    let mut started = false
+    for l in text.lines() {
+        if l == header {
+            if started {
+                out.push(Entry { dir: dir, stem: slug(quoted_value(cur, key)), ext: "toml", text: text_of(cur) })
+            }
+            started = true
+            cur = [l]
+        } else if started {
+            cur.push(l)
+        } else if keep_header_comments {
+            pre.push(l)
+        }
+    }
+    if started {
+        out.push(Entry { dir: dir, stem: slug(quoted_value(cur, key)), ext: "toml", text: text_of(cur) })
+    }
+    let mut readme: Vec<string> = Vec::new()
+    for l in ends_trimmed(pre) {
+        readme.push(after(after(l, "#"), " "))
+    }
+    let mut all: Vec<Entry> = [Entry { dir: dir, stem: "", ext: "md", text: if readme.len() == 0 { "" } else { text_of(readme) } }]
+    for e in out {
+        all.push(e)
+    }
+    all
+}
+
+fn section_dir(title: string) -> string {
+    strings.to_lower(strings.trim(title))
+}
+
+// bullets of `## [Unreleased]`; `numbered` keeps their order with a `NNN-` prefix (the one-time migration)
+fn split_changelog(text: string, numbered: bool) -> Vec<Entry> {
+    let mut out = Vec::new()
+    let mut in_unreleased = false
+    let mut section = ""
+    let mut cur: Vec<string> = Vec::new()
+    let mut n = 0
+    for l in text.lines() {
+        if l.starts_with("## ") {
+            if cur.len() > 0 {
+                out.push(bullet(section, cur, n, numbered))
+                cur = Vec::new()
+            }
+            in_unreleased = l == "## [Unreleased]"
+        } else if in_unreleased {
+            if l.starts_with("### ") {
+                if cur.len() > 0 {
+                    out.push(bullet(section, cur, n, numbered))
+                    cur = Vec::new()
+                }
+                section = section_dir(after(l, "### "))
+            } else if l.starts_with("- ") {
+                if cur.len() > 0 {
+                    out.push(bullet(section, cur, n, numbered))
+                }
+                n = n + 1
+                cur = [l]
+            } else if cur.len() > 0 {
+                cur.push(l)
+            }
+        }
+    }
+    if cur.len() > 0 {
+        out.push(bullet(section, cur, n, numbered))
+    }
+    out
+}
+
+fn bullet(section: string, lines: Vec<string>, n: int, numbered: bool) -> Entry {
+    let first = strings.replace(after(lines[0], "- "), "*", "")
+    let words: Vec<string> = strings.split_whitespace(first)
+    let mut head: Vec<string> = Vec::new()
+    for w in words {
+        if head.len() < 8 {
+            head.push(w)
+        }
+    }
+    let base = slug(strings.join(head, " "))
+    let stem = if numbered {
+        let num = "${n}"
+        let pad = strings.repeat("0", 3 - strings.char_count(num))
+        "${pad}${num}-${base}"
+    } else {
+        base
+    }
+    Entry { dir: "registry/changelog/${section}", stem: stem, ext: "md", text: text_of(lines) }
+}
+
+fn split_methods(text: string) -> Vec<Entry> {
+    let mut out = Vec::new()
+    let mut inside = false
+    for l in text.lines() {
+        if l.starts_with("pub const KNOWN_METHODS") {
+            inside = true
+        } else if inside && l == "];" {
+            inside = false
+        } else if inside {
+            let parts = strings.split(l, "\"")
+            let mut i = 1
+            while i < parts.len() {
+                out.push(Entry { dir: "registry/std_methods", stem: parts[i], ext: "", text: "" })
+                i = i + 2
+            }
+        }
+    }
+    out
+}
+
+// ---- sources ----
+
+fn git_show(rev: string, path: string) -> string {
+    match process::run("git show '${rev}:${path}' 2>/dev/null") {
+        Ok(t) => t,
+        Err(_) => "",
+    }
+}
+
+fn read_at(rev: string, path: string) -> string {
+    if rev == "" { "" } else if rev == "WORKTREE" { fs.read_to_string(path) ?? "" } else { git_show(rev, path) }
+}
+
+fn case_groups(rev: string) -> Vec<string> {
+    let mut out = Vec::new()
+    let listing = if rev == "WORKTREE" {
+        let mut names: Vec<string> = Vec::new()
+        for e in fs.read_dir("tests/promises") ?? Vec::new() {
+            names.push(fs.file_name(e.path()) ?? "")
+        }
+        strings.join(names, "\n")
+    } else {
+        match process::run("git ls-tree --name-only '${rev}' tests/promises/") {
+            Ok(t) => t,
+            Err(_) => "",
+        }
+    }
+    for l in listing.lines() {
+        let name = after(l, "tests/promises/")
+        if name.ends_with(".toml") {
+            out.push(strings.replace(name, ".toml", ""))
+        }
+    }
+    out.sort()
+    out
+}
+
+fn entries_at(rev: string, numbered: bool) -> Vec<Entry> {
+    let mut out = Vec::new()
+    for e in split_codes(read_at(rev, "src/diagnostics/codes_errors.rs")) {
+        out.push(e)
+    }
+    for e in split_codes(read_at(rev, "src/diagnostics/codes_lints.rs")) {
+        out.push(e)
+    }
+    for e in split_tables(read_at(rev, "docs/promises.toml"), "[[promise]]", "id", "registry/promises", false) {
+        if e.stem != "" {
+            out.push(e)
+        }
+    }
+    let groups = if rev == "" { Vec::new() } else { case_groups(rev) }
+    for g in groups {
+        for e in split_tables(read_at(rev, "tests/promises/${g}.toml"), "[[case]]", "name", "tests/promises/${g}", true) {
+            if e.stem != "" || e.text != "" {
+                out.push(e)
+            }
+        }
+    }
+    for e in split_changelog(read_at(rev, "CHANGELOG.md"), numbered) {
+        out.push(e)
+    }
+    for e in split_methods(read_at(rev, "src/stdlib_surface/known_methods.rs")) {
+        out.push(e)
+    }
+    out
+}
+
+fn key_of(e: Entry) -> string {
+    // changelog bullets are matched by text (their stems are derived from it); everything else by path
+    if e.dir.starts_with("registry/changelog/") { "${e.dir}|${e.text}" } else { path_of(e) }
+}
+
+/// wj-taint: sanitizer
+/// A fragment path: one of the registry roots, then names of ASCII letters, digits, `_` and `-` (no `..`, no
+/// absolute path), so text read from the old lists can only name a file inside a registry.
+fn safe_path(dir: string, stem: string, ext: string) -> string {
+    let mut ok = dir.starts_with("registry/") || dir.starts_with("tests/promises/")
+    for c in (dir + "/" + stem + ext).chars() {
+        if !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/' || c == '.') {
+            ok = false
+        }
+    }
+    if dir.contains("..") || stem == "" || stem.contains(".") {
+        ok = false
+    }
+    if !ok {
+        return ""
+    }
+    if ext == "" { "${dir}/${stem}" } else { "${dir}/${stem}.${ext}" }
+}
+
+fn write_entry(e: Entry) -> bool {
+    let name = if e.stem == "" { "README" } else { e.stem }
+    let path = safe_path(e.dir, name, e.ext)
+    if path == "" {
+        println("REFUSED ${e.dir}/${name}: not a valid registry entry name")
+        return false
+    }
+    let _ = fs.create_dir_all(fs.parent(path) ?? "registry")
+    if fs.exists(path) {
+        let old = fs.read_to_string(path) ?? ""
+        if old != e.text {
+            println("CONFLICT ${path}: a different entry already has this name; rename one of them")
+            return false
+        }
+        return true
+    }
+    match fs.write(path, e.text) {
+        Ok(_) => {
+            println("wrote ${path}")
+            true
+        }
+        Err(err) => {
+            println("FAILED ${path}: ${err}")
+            false
+        }
+    }
+}
+
+fn main() {
+    let args = env::args()
+    let mut since = ""
+    let mut all = false
+    let mut i = 0
+    while i < args.len() {
+        if args[i] == "--since" && i + 1 < args.len() {
+            since = args[i + 1]
+        } else if args[i] == "--all" {
+            all = true
+        }
+        i = i + 1
+    }
+    if !all && since == "" {
+        println("usage: registry_split.wj --since REV | --all")
+        process::exit(2)
+    }
+    let head = entries_at("WORKTREE", all)
+    let mut before: HashSet<string> = HashSet::new()
+    if !all {
+        for e in entries_at(since, false) {
+            before.insert(key_of(e))
+        }
+    }
+    let mut seen: HashMap<string, string> = HashMap::new()
+    let mut ok = true
+    let mut written = 0
+    for e in head {
+        if before.contains(key_of(e)) {
+            continue
+        }
+        if e.stem != "" {
+            let p = path_of(e)
+            if seen.contains_key(p) {
+                println("DUPLICATE ${p}: two entries share this id; give one a distinct id")
+                ok = false
+                continue
+            }
+            seen.insert(p, p)
+        }
+        if write_entry(e) {
+            written = written + 1
+        } else {
+            ok = false
+        }
+    }
+    if !all {
+        let mut head_keys: HashSet<string> = HashSet::new()
+        for e in entries_at("WORKTREE", false) {
+            head_keys.insert(key_of(e))
+        }
+        for e in entries_at(since, false) {
+            if e.stem != "" && !head_keys.contains(key_of(e)) && !e.dir.starts_with("registry/changelog/") {
+                println("REMOVED-OR-CHANGED ${path_of(e)}: the branch changed or deleted this entry; if deleted, delete the fragment")
+            }
+        }
+    }
+    println("${written} fragment(s) written")
+    if !ok {
+        process::exit(1)
+    }
+}

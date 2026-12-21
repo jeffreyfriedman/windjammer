@@ -1,0 +1,7 @@
+[[case]]
+name = "test --timeout passes tests within the limit"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" }
+args = ["test", "--interpret", "--timeout", "30", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]
+output_lacks = ["TIMEOUT"]
