@@ -38,10 +38,10 @@ if [ "$allow" = yes ]; then introduce=1; fi
 echo "platform-cfg-merge-base: base $base (recorded by ci.sh submit), allow-introduce $allow"
 . "$(pwd)/scripts/lib/test-count.sh"
 log=$(mktemp "${TMPDIR:-/tmp}/platform-cfg-merge-base.XXXXXX")
+trap 'rm -f "$log"' EXIT
 rc=0
 WJ_REQUIRE_MERGE_BASE=1 WJ_PLATFORM_CFG_BASE="$base" WJ_PLATFORM_CFG_ALLOW_INTRODUCE="$introduce" \
   cargo test --release --test all -- --exact platform_cfg_gate_test::the_baseline_is_not_longer_than_the_merge_bases >"$log" 2>&1 || rc=$?
 cat "$log"
-if [ "$rc" -ne 0 ]; then rm -f "$log"; exit "$rc"; fi
-tc_require "$log" || { rm -f "$log"; exit 1; }
-rm -f "$log"
+if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+tc_require "$log" || exit 1
