@@ -1,7 +1,7 @@
 //! Error codes (`WJxxxx`).
 
 use super::codes::CodeInfo;
-use super::model::{Category as C, Origin as O, Severity::{Error, Warning}};
+use super::model::{Category as C, Origin as O, Severity::Error};
 
 pub static ERRORS: &[CodeInfo] = &[
     CodeInfo {
