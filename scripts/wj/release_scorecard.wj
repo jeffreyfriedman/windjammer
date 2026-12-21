@@ -32,6 +32,7 @@ use wj_json_doc::members
 use wj_json_doc::as_str
 use wj_json_doc::as_i64
 use wj_json_doc::as_f64
+use wj_json_doc::as_bool
 use wj_json_doc::object
 use wj_json_doc::with
 use wj_json_doc::from_str
@@ -390,6 +391,14 @@ fn expected_producer(name: string) -> string {
     ""
 }
 
+// interp-vs-rust.json has a second registered producer: the harness that measures it, which writes the whole file itself
+// (the two totals with `valid`, `mode` and the per-workload runs). `interp_results.wj vs-rust` only records two totals.
+const VS_RUST_HARNESS: string = "scripts/wj/interp_vs_rust.wj"
+
+fn is_registered_producer(name: string, producer: string) -> bool {
+    producer == expected_producer(name) || (name == "interp-vs-rust.json" && producer == VS_RUST_HARNESS)
+}
+
 // A full sha: exactly 40 lowercase hex characters (what results_write stamps; a short or hand-typed sha is not one).
 fn is_full_sha(s: string) -> bool {
     if s.len() != 40 {
@@ -416,7 +425,7 @@ fn provenance_problem(root: string, name: string, doc: Json, now: int) -> string
     if want == "" {
         return "results/${name} is not a known results file (no registered producer for its stem)"
     }
-    if producer != want {
+    if !is_registered_producer(name, producer) {
         return "results/${name} names producer `${producer}`, not its registered producer `${want}` (a hand-typed or bare-writer file is never read: run the producer)"
     }
     let commit = match get(doc, "commit") {
@@ -457,6 +466,20 @@ fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
     match get(doc, "schema") {
         Some(j) => if as_i64(j).unwrap_or(0) != 1 {
             return RFile { state: "missing", note: "results/${name} has an unknown schema version (this scorecard reads schema 1)", epoch: 0, commit: "", values: object(), doc: object() }
+        },
+        None => {},
+    }
+    // a run that was not a valid measurement (a failed workload, differing outputs, a loaded start, a smoke or partial run)
+    // is never a result: the harness writes "valid": false, or a mode other than "measurement", and the row reads MISSING
+    match get(doc, "valid") {
+        Some(j) => if as_bool(j) != Some(true) {
+            return RFile { state: "missing", note: "results/${name} is marked invalid (not a valid measurement; see its invalid_reasons)", epoch: 0, commit: "", values: object(), doc: object() }
+        },
+        None => {},
+    }
+    match get(doc, "mode") {
+        Some(j) => if as_str(j).unwrap_or("") != "measurement" {
+            return RFile { state: "missing", note: "results/${name} is a ${as_str(j).unwrap_or("")} run, not a measurement", epoch: 0, commit: "", values: object(), doc: object() }
         },
         None => {},
     }
@@ -1809,6 +1832,7 @@ fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<strin
     plants.push(("registered producer, unknown 40-hex commit", strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", "0123456789abcdef0123456789abcdef01234567"), t, "not a commit"))
     let real_file = strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", head)
     plants.push(("registered producer, dated a day in the future", strings.replace(real_file, t.to_string(), (t + 86400).to_string()), t, "future"))
+    plants.push(("the interp-vs-rust harness named for another stem", strings.replace(real_file, real, VS_RUST_HARNESS), t, "producer"))
     for p in plants {
         let _ = fs.write(file, p.1)
         let c = fixture_ctx(dir, p.2, "")
@@ -1912,6 +1936,23 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     let gr = beta_runtime_vs_rust(specs(), fixture_ctx(green_dir, t, ""), 1.0, 1.5)
     fails = expect(status(rr[find(rr, "ib_runtime_vs_rust") as usize]) == "RED", "ib_runtime_vs_rust over a set target is not RED", fails)
     fails = expect(status(gr[find(gr, "ib_runtime_vs_rust") as usize]) == "GREEN", "ib_runtime_vs_rust under a set target is not GREEN", fails)
+    // must-fail fixture: a run that is not a valid measurement (invalid, smoke, partial) never reads GREEN or AMBER, even with a
+    // target set and numbers that would pass; the same file marked valid and a measurement still reads GREEN
+    let inv_dir = green_dir + "-invalid"
+    let rpath = inv_dir + "/results/interp-vs-rust.json"
+    // the harness's own producer and a commit of the fixture checkout: only valid/mode may decide these rows
+    let inv_head = match sh_in(green_dir, "git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    let base_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"interp_total_s\": 9, \"rust_total_s\": 10}"
+    for (label, extra, want) in [("valid measurement", ", \"valid\": true, \"mode\": \"measurement\"}", "GREEN"), ("valid:false", ", \"valid\": false, \"mode\": \"measurement\"}", "MISSING"), ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\"}", "MISSING"), ("valid not a bool", ", \"valid\": \"yes\"}", "MISSING")] {
+        let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
+        let _ = fs.write(rpath, base_text + extra)
+        let iv = beta_runtime_vs_rust(specs(), fixture_ctx(inv_dir, t, ""), 1.0, 1.5)
+        let got = status(iv[find(iv, "ib_runtime_vs_rust") as usize])
+        fails = expect(got == want, "ib_runtime_vs_rust with a ${label} results file gave ${got}, want ${want}", fails)
+    }
     // exact RED values: every key of a multi-key results file has its own value, so reading the wrong key is caught
     for (id, want) in [("ib_dogfood_ecosystem", 4.0), ("ib_dogfood_game", 10.0), ("ib_dogfood_tool", 20.0), ("ib_switch_parity", 7.0), ("ib_switch_timing", 3.0), ("ib_bug_issues_open", 4.0), ("ib_correctness_bugs", 4.0), ("ib_test_linux", 10.0), ("ib_test_macos", 11.0), ("ib_test_windows", 12.0), ("ib_f32_vs_python3", F32_RED), ("interp_f32_vs_python3", F32_RED), ("ib_node_rows_lost", NODE_RED), ("interp_kernels_slower_than_node", NODE_RED_PAIRS)] {
         let x = red[find(red, id) as usize]

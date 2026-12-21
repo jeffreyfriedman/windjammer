@@ -1238,9 +1238,9 @@ Generated from `tests/conformance_programs/SUPPORT.toml` and the program corpus 
 
 | Backend | Corpus programs | Passing | Known unsupported |
 |---|---|---|---|
-| `rust` | 159 | 135 | 24 |
-| `go` | 159 | 158 | 1 |
-| `js` | 159 | 159 | 0 |
+| `rust` | 160 | 136 | 24 |
+| `go` | 160 | 159 | 1 |
+| `js` | 160 | 160 | 0 |
 
 ### Known-unsupported pairs by cause
 
