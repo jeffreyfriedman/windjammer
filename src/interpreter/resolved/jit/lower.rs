@@ -75,10 +75,73 @@ pub(crate) struct Exit {
 /// definition that reaches the exit stored its value there (`shadow.rs`).
 pub(crate) struct CalleeExit {
     /// The callee's variables in scope (its parameters bound to variables, its lets, its `for` counters); a slot is
-    /// the callee frame's (`NO_SLOT` for a parameter or a hidden variable).
+    /// the callee frame's (`NO_SLOT` for a parameter or a hidden variable). The scopes of the callee only: a nested
+    /// inlined helper's or method's are not here (`nested`).
     pub(crate) spills: Vec<Spill>,
     /// The name of each of `spills` (a struct local's for its fields; a hidden variable's starts with `\0`).
     pub(crate) names: Vec<&'static str>,
+    /// One entry per parameter, in declaration order: how the callee's frame gets it back (`ParamEntry`).
+    pub(crate) params: Vec<ParamEntry>,
+    /// The same parameters as the callee's parameter scope holds them at the exit, found from the callee's declared
+    /// parameter names and not from `params`: the oracle `shadow::check` compares the table with.
+    pub(crate) scope_params: Vec<ScopeParam>,
+    /// The variables of frames nested in the callee at the exit (an inlined helper's or method's), by buffer index
+    /// and name. Never in `spills`: the shadow check asserts it (mutant `inlpurepath`).
+    pub(crate) nested: Vec<(usize, &'static str)>,
+}
+
+/// How a parameter of an inlined step call is rebuilt in the callee's frame on resume.
+#[derive(Clone)]
+pub(crate) struct ParamEntry {
+    pub(crate) name: &'static str,
+    pub(crate) kind: ParamKind,
+    /// The variables that hold its value (a scalar's one, a mutated struct's fields in declaration order); none for a
+    /// handle (the walker's slot is the caller's).
+    pub(crate) cells: Vec<ParamCell>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ParamKind {
+    /// A scalar passed by value: a frame variable of the callee.
+    ByValue,
+    /// A scalar the callee mutates: a frame variable copied in and out (the caller's variable, `Arg::Place`).
+    Place,
+    /// A vector, map or struct handle the callee mutates.
+    MutHandle,
+    /// A handle the callee only reads.
+    ReadHandle,
+    /// A struct local the callee mutates, held as its fields.
+    MutStruct,
+}
+
+/// One value of a parameter: the buffer index the table reads and the type it rebuilds it as (the shadow check
+/// compares them with the callee's scope; the mutants `inlstructfield`, `inlwidth` and `inlf32as64` change them).
+#[derive(Clone, Copy)]
+pub(crate) struct ParamCell {
+    pub(crate) buf: usize,
+    pub(crate) ty: Ty,
+}
+
+/// What the callee's parameter scope binds a parameter name to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum ScopeKind {
+    /// A scalar variable (`ParamKind::ByValue` or `Place`): one cell.
+    Var,
+    /// A struct local held as its fields (`ParamKind::MutStruct`): one cell per field, in declaration order.
+    Struct,
+    /// A handle (`ParamKind::MutHandle` or `ReadHandle`): no cell.
+    Handle,
+    /// The callee declares the parameter but its parameter scope does not bind it: an internal error that
+    /// `shadow::check` reports (never silently skipped).
+    Missing,
+}
+
+/// One declared parameter of the inlined callee, as its scope binds it at an exit: the variable and type of each cell.
+#[derive(Clone)]
+pub(crate) struct ScopeParam {
+    pub(crate) name: &'static str,
+    pub(crate) kind: ScopeKind,
+    pub(crate) cells: Vec<(usize, Ty)>,
 }
 
 /// A struct local machine code keeps as one variable per field: written back as a struct value.
@@ -712,11 +775,13 @@ impl Lo<'_, '_> {
     /// Inside an inlined step call: the callee part of an exit (`CalleeExit`). `caller` are the caller's spills (a
     /// parameter bound to a caller variable or struct is the caller's, not stored twice).
     fn callee_exit(&self, caller: &[Spill]) -> Option<Box<CalleeExit>> {
-        self.inl.as_ref()?;
+        let inl = self.inl.as_ref()?;
         let top = self.frames.first().copied().unwrap_or(self.scopes.len());
+        // the callee's scopes end where a nested inlined frame's begin (mutant `inlpurepath` takes them all)
+        let end = if self.it.mutant("inlpurepath") { self.scopes.len() } else { self.frames.get(1).copied().unwrap_or(self.scopes.len()) };
         let theirs = |b: usize| caller.iter().any(|sp| sp.buf == b);
         let (mut spills, mut names) = (Vec::new(), Vec::new());
-        for scope in &self.scopes[top..] {
+        for scope in &self.scopes[top..end.max(top)] {
             for (name, bind) in scope {
                 match bind {
                     Bind::Var(id) if !theirs(*id) => {
@@ -739,7 +804,41 @@ impl Lo<'_, '_> {
                 }
             }
         }
-        Some(Box::new(CalleeExit { spills, names }))
+        // the frames nested in the callee: their variables are never the callee's
+        let mut nested = Vec::new();
+        if let Some(&n) = self.frames.get(1) {
+            for scope in &self.scopes[n.min(self.scopes.len())..] {
+                for (name, bind) in scope {
+                    match bind {
+                        Bind::Var(id) => nested.push((*id, *name)),
+                        Bind::Struct(sid) => nested.extend(self.struct_spill(*sid).fields.iter().map(|(_, b, _)| (*b, *name))),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // the oracle for the parameter table: each parameter the callee declares (`inl.names`), looked up in the callee's
+        // parameter scope (`scopes[top]`, where the parameters are bound first): its binding's kind, and the variable and
+        // type of each cell now. `shadow::check` requires exactly one table entry per name, of the matching kind and with the
+        // same cells, and an entry for no parameter is an error
+        let mut scope_params = Vec::new();
+        if let Some(scope) = self.scopes.get(top) {
+            for name in &inl.names {
+                let found = scope.iter().find(|(n, _)| n == name).filter(|_| !(self.it.mutant("inlmissingparam") && Some(name) == inl.names.first()));
+                let Some((_, bind)) = found else {
+                    scope_params.push(ScopeParam { name, kind: ScopeKind::Missing, cells: Vec::new() });
+                    continue;
+                };
+                let (kind, cells) = match bind {
+                    Bind::Var(id) => (ScopeKind::Var, vec![(*id, self.vars[*id].ty)]),
+                    Bind::Struct(sid) => (ScopeKind::Struct, self.struct_spill(*sid).fields.iter().map(|(_, b, t)| (*b, *t)).collect()),
+                    Bind::Handle(..) => (ScopeKind::Handle, Vec::new()),
+                };
+                scope_params.push(ScopeParam { name, kind, cells });
+            }
+        }
+        let params = inl.params.clone();
+        Some(Box::new(CalleeExit { spills, names, params, scope_params, nested }))
     }
 
     fn new_exit(&mut self, planned: bool) -> usize {
@@ -832,14 +931,22 @@ impl Lo<'_, '_> {
         if self.shadow_base > 0 {
             self.shadow_oracle(id);
         }
+        let spill = |lo: &mut Self| {
+            for sp in lo.exits[id].spills.clone() {
+                let x = lo.b.use_var(lo.vars[sp.buf].var);
+                let x = lo.to_bits(x, sp.ty);
+                lo.b.ins().store(MemFlags::trusted(), x, lo.buf, (sp.buf * 8) as i32);
+            }
+        };
         if let Some(dirty) = self.exit_dirty.get(&id).copied() {
+            // a poisoned exit resumes nothing, but `shadow::check` compares the exit's values with the oracle's: they
+            // are stored before the poison branch when the check is on
+            if self.shadow_base > 0 {
+                spill(self);
+            }
             self.poison_if(id, dirty);
         }
-        for sp in self.exits[id].spills.clone() {
-            let x = self.b.use_var(self.vars[sp.buf].var);
-            let x = self.to_bits(x, sp.ty);
-            self.b.ins().store(MemFlags::trusted(), x, self.buf, (sp.buf * 8) as i32);
-        }
+        spill(self);
         let r = self.b.ins().iconst(types::I64, id as i64);
         self.b.ins().return_(&[r]);
     }
