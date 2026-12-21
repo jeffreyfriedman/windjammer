@@ -247,7 +247,8 @@ fn manifest_and_docs_index_are_fresh() {
     let manifest = || windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
     assert_eq!(manifest(), manifest(), "the verified-example manifest must render identically twice");
     assert_eq!(manifest_problems(&manifest(), &example_files()), Vec::<String>::new());
-    // docs_index.json is build output (gitignored, embedded through OUT_DIR): the gate is that the render is deterministic.
+    // docs_index.json is build output (gitignored; `wj docs` builds the same index from embedded sources): the gate is
+    // that the render is deterministic.
     let render = || serde_json::to_value(windjammer::agent_index::docs_search::build_index(root).unwrap()).unwrap();
     assert_eq!(render(), render(), "the docs index must render identically twice");
 }

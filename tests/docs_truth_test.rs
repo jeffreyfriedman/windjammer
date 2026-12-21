@@ -314,7 +314,7 @@ fn llms_pages_link_and_inline_every_source() {
     let link = gen_llms::link_targets().next().unwrap();
     let unlinked: String = txt
         .lines()
-        .filter(|l| !l.contains(&format!("/{link})")))
+        .filter(|l| !l.contains(&format!("]({})", gen_llms::link(link))))
         .map(|l| format!("{l}\n"))
         .collect();
     assert_eq!(
@@ -322,6 +322,67 @@ fn llms_pages_link_and_inline_every_source() {
         1,
         "a dropped link must be reported"
     );
+}
+
+/// A committed page that links a built page links a 404 on GitHub and in a fresh clone; it must link the published copy.
+/// Every published copy `site_url` names is one the book workflow actually copies to the site.
+#[test]
+fn committed_pages_link_built_pages_through_the_site() {
+    let msg = links::built_link("README.md", "docs/reference/cli.md")
+        .expect("a README link to a built page fails");
+    assert!(
+        msg.contains("https://jeffreyfriedman.github.io/windjammer/reference/cli.md"),
+        "{msg}"
+    );
+    assert!(links::built_link("docs/index.md", "llms.txt").is_some());
+    assert!(
+        links::built_link("docs/README.md", "docs/generated/deps.md")
+            .unwrap()
+            .contains("not published")
+    );
+    assert_eq!(
+        links::built_link("README.md", "docs/agent/WINDJAMMER_FOR_AGENTS.md"),
+        None,
+        "committed target"
+    );
+    assert_eq!(
+        links::built_link("docs/book/src/why.md", "docs/book/src/reference/targets.md"),
+        None,
+        "same site"
+    );
+    assert_eq!(
+        links::built_link("docs/reference/cli.md", "docs/reference/errors.md"),
+        None,
+        "built to built"
+    );
+    // red through the whole links check: a scratch page that links a built page fails
+    let s = Scratch::new();
+    s.write(
+        "docs/guide.md",
+        "# Guide\n\nSee [the CLI](reference/cli.md).\n",
+    );
+    assert!(
+        has(&s.all(), "links", "a built page that is not in git"),
+        "{}",
+        show(&s.all())
+    );
+    // the site holds what site_url promises
+    let book = std::fs::read_to_string(real().root.join(".github/workflows/book.yml")).unwrap();
+    for (path, _) in genfiles::PUBLISHED {
+        let Some(url) = genfiles::site_url(path) else {
+            continue;
+        };
+        let served = url.strip_prefix(genfiles::SITE).unwrap();
+        let copied = match served.rsplit_once('/') {
+            _ if path.starts_with("docs/book/src/") => true, // mdbook builds these
+            Some((dir, _)) => book.contains(&format!("target/book/{dir}/")),
+            None => {
+                book.contains("cp llms.txt llms-full.txt target/book/")
+                    && served.starts_with("llms")
+            }
+        };
+        assert!(copied, "book.yml does not publish {path} at {url}");
+    }
 }
 
 /// The docs pipeline's pages (reference, book reference, llms*.txt, error catalog) are published, not committed:

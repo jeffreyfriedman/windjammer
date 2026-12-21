@@ -7,10 +7,9 @@ fn agent_index_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agent_index")
 }
 
+/// The index provenance (`index_meta.json`): the built file when `wj agent-index` has written one, else rendered now.
 pub fn load_embedded_index() -> Result<Value, String> {
-    let path = agent_index_dir().join("index_meta.json");
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    artifact("index_meta.json")
 }
 
 /// The built `errors.json` when `wj agent-index` has written one, else a fresh render from the registry. The index files
@@ -20,8 +19,14 @@ pub fn load_errors_json() -> Result<Value, String> {
 }
 
 fn artifact(name: &str) -> Result<Value, String> {
-    if let Ok(text) = std::fs::read_to_string(agent_index_dir().join(name)) {
-        return serde_json::from_str(&text).map_err(|e| e.to_string());
+    artifact_in(&agent_index_dir(), name)
+}
+
+/// `name` from the built index in `dir`, else rendered now; a built file that does not parse is an error, never skipped.
+fn artifact_in(dir: &std::path::Path, name: &str) -> Result<Value, String> {
+    if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
+        return serde_json::from_str(&text)
+            .map_err(|e| format!("{}: {e}", dir.join(name).display()));
     }
     windjammer::agent_index::render_artifact(name).map_err(|e| e.to_string())
 }
@@ -63,4 +68,51 @@ pub fn read_resource(uri: &str) -> Result<String, String> {
         return Ok(text);
     }
     serde_json::to_string_pretty(&artifact(name)?).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The index files are gitignored build output: with none built, every artifact MCP reads, `index_meta.json`
+    /// included, is rendered from the compiler; a built file wins; a corrupt one is an error that names it.
+    #[test]
+    fn every_artifact_loads_without_a_built_index() {
+        let empty = tempfile::tempdir().unwrap();
+        for name in [
+            "index_meta.json",
+            "errors.json",
+            "stdlib.json",
+            "spec.json",
+            "effects_taint.json",
+        ] {
+            let v = artifact_in(empty.path(), name)
+                .unwrap_or_else(|e| panic!("{name} with no built index: {e}"));
+            assert!(!v.is_null(), "{name}");
+        }
+        let meta = artifact_in(empty.path(), "index_meta.json").unwrap();
+        assert_eq!(
+            meta["windjammer_version"],
+            env!("CARGO_PKG_VERSION"),
+            "rendered meta names this compiler"
+        );
+        std::fs::write(
+            empty.path().join("index_meta.json"),
+            r#"{"windjammer_version":"built"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            artifact_in(empty.path(), "index_meta.json").unwrap()["windjammer_version"],
+            "built",
+            "a built file wins"
+        );
+        // red: a corrupt built file is an error naming it, not a silent fallback
+        std::fs::write(empty.path().join("index_meta.json"), "{not json").unwrap();
+        let err = artifact_in(empty.path(), "index_meta.json").unwrap_err();
+        assert!(err.contains("index_meta.json"), "{err}");
+        assert!(
+            artifact_in(empty.path(), "no_such.json").is_err(),
+            "an unknown artifact is an error"
+        );
+    }
 }

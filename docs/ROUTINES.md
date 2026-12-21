@@ -28,5 +28,6 @@ criterion can turn RED.
 
 Generated files are not committed (`tools/docs_truth/genfiles.rs`, `PUBLISHED`; `wj agent-index` output), so a PR never
 regenerates one. The one generated file kept in git, the release scorecard, is refreshed by the train: on the `train/N`
-branch, after the last PR is merged in, run the two scorecard commands above and commit the result as the train's last
-commit when it changed.
+branch, after the last PR is merged in, run `-- --write` and commit the result as the train's last commit when it changed,
+then verify the train head with `scripts/merge_gate.sh --train` (with `--full` on the suite machine). `--train` adds the
+`-- --check-committed` step, so a scorecard the train did not refresh, or one older than 14 days, fails the train's gate.

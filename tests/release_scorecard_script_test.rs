@@ -95,3 +95,98 @@ fn book_rows_are_measured_without_a_prebuilt_docs_gen() {
         assert!(!line.starts_with("MISSING"), "{id} not measured: {line}\n{text}");
     }
 }
+
+/// `--check-committed` (the merge train's step, `scripts/merge_gate.sh --train`) fails on a committed copy that is older than
+/// the age limit or whose definition no longer matches the script; the untouched copy has neither problem.
+#[test]
+fn check_committed_fails_on_an_aged_or_mismatched_copy() {
+    let Some(eco) = ecosystem() else { return };
+    const DEF: &str = "definition region missing or differs from the script";
+    let fixture = Scratch::new("scorecard-committed");
+    let copy = |page: &str| {
+        let d = fixture.path();
+        std::fs::create_dir_all(d.join("docs/generated")).unwrap();
+        std::fs::write(d.join("docs/RELEASE_SCORECARD.md"), page).unwrap();
+        std::fs::copy(
+            root().join("docs/generated/release_scorecard.json"),
+            d.join("docs/generated/release_scorecard.json"),
+        )
+        .unwrap();
+        let (ok, text) = run(
+            &eco,
+            &[
+                "--check-committed",
+                "--root",
+                d.to_str().unwrap(),
+                "--results",
+                root().join("results").to_str().unwrap(),
+            ],
+            None,
+        );
+        (ok, text)
+    };
+    let page = std::fs::read_to_string(root().join("docs/RELEASE_SCORECARD.md")).unwrap();
+    let (_, control) = copy(&page);
+    assert!(
+        !control.contains(DEF),
+        "the committed definition matches the script:\n{control}"
+    );
+    // red: a definition edited by hand
+    let tampered = page.replacen(
+        "<!-- scorecard:begin definition -->\n",
+        "<!-- scorecard:begin definition -->\n| hand edit |\n",
+        1,
+    );
+    assert_ne!(
+        tampered, page,
+        "the fixture plants an edit inside the definition region"
+    );
+    let (ok, text) = copy(&tampered);
+    assert!(
+        !ok && text.contains(DEF),
+        "--check-committed must fail on a mismatched definition:\n{text}"
+    );
+    // red: the committed copy aged past the limit (checked 15 days from now)
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 15 * 86_400;
+    let (ok, text) = run(
+        &eco,
+        &["--check-committed", "--now", &now.to_string()],
+        None,
+    );
+    assert!(
+        !ok && text.contains("days ago (limit 14)"),
+        "--check-committed must fail on an aged copy:\n{text}"
+    );
+}
+
+/// The train's gate runs `--check-committed`; the PR gate never does (a PR does not regenerate the committed copy).
+#[test]
+fn merge_gate_checks_the_committed_scorecard_only_on_the_train() {
+    let gate = std::fs::read_to_string(root().join("scripts/merge_gate.sh")).unwrap();
+    let lines: Vec<&str> = gate.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains("release_scorecard.wj -- --check-committed"))
+        .expect("merge_gate.sh --train runs --check-committed");
+    assert!(
+        lines[..at]
+            .iter()
+            .rev()
+            .find(|l| l.starts_with("if "))
+            .is_some_and(|l| l.contains("$train = 1")),
+        "the step runs under --train only"
+    );
+    assert!(
+        gate.contains("--train) train=1"),
+        "merge_gate.sh accepts --train"
+    );
+    let routines = std::fs::read_to_string(root().join("docs/ROUTINES.md")).unwrap();
+    assert!(
+        routines.contains("scripts/merge_gate.sh --train"),
+        "the train routine names the gate"
+    );
+}

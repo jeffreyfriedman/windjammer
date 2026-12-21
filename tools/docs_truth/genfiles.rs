@@ -121,13 +121,53 @@ pub fn write_all(ctx: &Ctx) -> Result<Vec<String>, String> {
         let full = ctx.root.join(path);
         if std::fs::read_to_string(&full).ok().as_deref() != Some(new.as_str()) {
             std::fs::create_dir_all(full.parent().unwrap()).map_err(|e| e.to_string())?;
-            let tmp = full.with_extension("tmp-gen");
-            std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &full)).map_err(|e| e.to_string())?;
+            let tmp = temp_path(&full);
+            std::fs::write(&tmp, new)
+                .and_then(|_| std::fs::rename(&tmp, &full))
+                .map_err(|e| {
+                    let _ = std::fs::remove_file(&tmp);
+                    format!("{}: {e}", full.display())
+                })?;
             changed.push(path.to_string());
         }
     }
     Ok(changed)
 }
+
+/// A temp file next to `full` that no other writer uses. Tests, `wj-docs` subprocesses and parallel test threads all build
+/// in place on a fresh clone at the same time; a shared temp name let one writer truncate or rename another's file. Each
+/// writer gets its own name (process id plus a per-process counter), and the rename that publishes it is atomic.
+pub fn temp_path(full: &std::path::Path) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = full
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    full.with_file_name(format!(".{name}.{}.{n}.tmp-gen", std::process::id()))
+}
+
+/// Where the book workflow (`.github/workflows/book.yml`) serves a published file, or `None` when it is not on the site.
+/// Committed documents link built pages through this URL: the repository copy is gitignored, so a relative link is a 404
+/// on GitHub and in a fresh clone (gate: `links::built_link`).
+pub fn site_url(path: &str) -> Option<String> {
+    let rel = if let Some(page) = path.strip_prefix("docs/reference/") {
+        format!("reference/{page}")
+    } else if let Some(page) = path.strip_prefix("docs/book/src/") {
+        page.strip_suffix(".md").map(|p| format!("{p}.html"))?
+    } else if path == "docs/errors/errors.md" || path == "llms.txt" || path == "llms-full.txt" {
+        path.strip_prefix("docs/").unwrap_or(path).to_string()
+    } else {
+        return None;
+    };
+    PUBLISHED
+        .iter()
+        .any(|(p, _)| *p == path)
+        .then(|| format!("{SITE}{rel}"))
+}
+
+/// The published site (GitHub Pages for the public repository; `site-url` in `docs/book/book.toml`).
+pub const SITE: &str = "https://jeffreyfriedman.github.io/windjammer/";
 
 /// Render every published file into `out` (`wj-docs gen --out`); returns the paths written.
 pub fn write_published(ctx: &Ctx, out: &std::path::Path) -> Result<Vec<String>, String> {

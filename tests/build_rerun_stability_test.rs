@@ -116,6 +116,54 @@ fn build_rs_uses_the_stable_helpers_and_does_not_watch_the_index() {
     }
 }
 
+/// Cargo treats a rerun-if-changed path that does not exist as always stale, so a watched path missing from a fresh clone
+/// reruns build.rs on every build (for example `agent_index/docs_index.json`, gitignored build output). Every literal
+/// watched path in build.rs must be tracked in git.
+#[test]
+fn build_rs_watches_only_paths_a_fresh_clone_has() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(root.join("build.rs")).unwrap();
+    let watched = watched_literals(&src);
+    assert!(
+        watched.iter().any(|w| w == "build_support"),
+        "the scan finds build.rs's watched paths: {watched:?}"
+    );
+    assert!(
+        watched.iter().any(|w| w == "agent_index/builtins.txt"),
+        "the docs sources are watched: {watched:?}"
+    );
+    let out = git_command(root, &["ls-files", "-z", "--", "."])
+        .output()
+        .unwrap();
+    let tracked = String::from_utf8_lossy(&out.stdout).into_owned();
+    let tracked: Vec<&str> = tracked.split('\0').collect();
+    for w in &watched {
+        let present = tracked
+            .iter()
+            .any(|t| t == w || t.starts_with(&format!("{w}/")));
+        assert!(present, "build.rs watches `{w}`, which a fresh clone does not have: every build would rerun build.rs");
+    }
+    // red: a watched build output is reported
+    let planted =
+        watched_literals("println!(\"cargo:rerun-if-changed=agent_index/docs_index.json\");");
+    assert!(
+        !tracked.iter().any(|t| *t == planted[0]),
+        "the planted path is untracked, so the loop above would fail on it"
+    );
+}
+
+/// The literal paths in `cargo:rerun-if-changed=PATH` lines (paths built from variables are skipped).
+fn watched_literals(src: &str) -> Vec<String> {
+    src.lines()
+        .filter_map(|l| {
+            l.split_once("cargo:rerun-if-changed=")
+                .map(|(_, rest)| rest)
+        })
+        .map(|rest| rest.split('"').next().unwrap_or_default().to_string())
+        .filter(|p| !p.is_empty() && !p.contains('{'))
+        .collect()
+}
+
 /// build.rs no longer watches `tests/` as a whole (test output files made every build dirty), so a test
 /// file added after the last build-script run is not in the `all` binary yet. This is the loud signal.
 #[test]

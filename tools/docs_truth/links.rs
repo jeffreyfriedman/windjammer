@@ -115,6 +115,23 @@ fn rule_ids(ctx: &Ctx, cfg: &Config, files: &[String]) -> Vec<(String, BTreeSet<
         .collect()
 }
 
+/// A committed document that links a built page (`genfiles::PUBLISHED`, gitignored) links a file that is a 404 on GitHub
+/// and absent from a fresh clone, even though the page exists in a checkout that ran `wj-docs build`. Built pages may link
+/// each other, and the book's chapters may link the book's built reference chapter (mdbook builds them into one site).
+pub fn built_link(file: &str, rel: &str) -> Option<String> {
+    let published = |p: &str| super::genfiles::PUBLISHED.iter().any(|(q, _)| *q == p);
+    if !published(rel)
+        || published(file)
+        || (file.starts_with("docs/book/src/") && rel.starts_with("docs/book/src/"))
+    {
+        return None;
+    }
+    Some(match super::genfiles::site_url(rel) {
+        Some(url) => format!("links `{rel}`, a built page that is not in git (404 on GitHub and in a fresh clone); link the published copy {url}"),
+        None => format!("links `{rel}`, a built file that is not in git and not published; name its generator (`wj-docs gen --out`) instead"),
+    })
+}
+
 pub fn check_doc(ctx: &Ctx, cfg: &Config, file: &str, text: &str, known: &BTreeSet<String>, adrs: &BTreeSet<String>, rules: &[(String, BTreeSet<String>)], all: &BTreeSet<String>) -> Vec<Finding> {
     let mut out = Vec::new();
     // `status: proposal` documents name commands, flags and codes that do not exist yet.
@@ -145,7 +162,9 @@ pub fn check_doc(ctx: &Ctx, cfg: &Config, file: &str, text: &str, known: &BTreeS
                 Some(rest) => format!("docs/book/playground/{rest}"),
                 None => rel,
             };
-            if !util::exists(&ctx.root, &rel) {
+            if let Some(why) = built_link(file, &rel) {
+                fail(ln, format!("`{t}`: {why}"));
+            } else if !util::exists(&ctx.root, &rel) {
                 fail(ln, format!("dead link: `{t}` -> {rel} does not exist"));
             } else if let Some(fr) = frag {
                 if rel.ends_with(".md") && !fr.is_empty() && !fr.starts_with('L') && !md::anchors(&ctx.read(&rel)).iter().any(|a| a == fr) {

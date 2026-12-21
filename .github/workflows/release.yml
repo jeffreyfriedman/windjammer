@@ -87,10 +87,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
       
-      # `wj docs` embeds agent_index/docs_index.json (built, never committed): build the index with a host build first.
-      - name: Build the agent index
-        run: cargo run --release --features cli --bin wj -- agent-index -o agent_index
-
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }} --verbose
       
