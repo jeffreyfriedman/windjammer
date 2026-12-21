@@ -391,6 +391,14 @@ fn expected_producer(name: string) -> string {
     ""
 }
 
+// interp-vs-rust.json has a second registered producer: the harness that measures it, which writes the whole file itself
+// (the two totals with `valid`, `mode` and the per-workload runs). `interp_results.wj vs-rust` only records two totals.
+const VS_RUST_HARNESS: string = "scripts/wj/interp_vs_rust.wj"
+
+fn is_registered_producer(name: string, producer: string) -> bool {
+    producer == expected_producer(name) || (name == "interp-vs-rust.json" && producer == VS_RUST_HARNESS)
+}
+
 // A full sha: exactly 40 lowercase hex characters (what results_write stamps; a short or hand-typed sha is not one).
 fn is_full_sha(s: string) -> bool {
     if s.len() != 40 {
@@ -417,7 +425,7 @@ fn provenance_problem(root: string, name: string, doc: Json, now: int) -> string
     if want == "" {
         return "results/${name} is not a known results file (no registered producer for its stem)"
     }
-    if producer != want {
+    if !is_registered_producer(name, producer) {
         return "results/${name} names producer `${producer}`, not its registered producer `${want}` (a hand-typed or bare-writer file is never read: run the producer)"
     }
     let commit = match get(doc, "commit") {
@@ -1824,6 +1832,7 @@ fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<strin
     plants.push(("registered producer, unknown 40-hex commit", strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", "0123456789abcdef0123456789abcdef01234567"), t, "not a commit"))
     let real_file = strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", head)
     plants.push(("registered producer, dated a day in the future", strings.replace(real_file, t.to_string(), (t + 86400).to_string()), t, "future"))
+    plants.push(("the interp-vs-rust harness named for another stem", strings.replace(real_file, real, VS_RUST_HARNESS), t, "producer"))
     for p in plants {
         let _ = fs.write(file, p.1)
         let c = fixture_ctx(dir, p.2, "")
@@ -1931,7 +1940,12 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     // target set and numbers that would pass; the same file marked valid and a measurement still reads GREEN
     let inv_dir = green_dir + "-invalid"
     let rpath = inv_dir + "/results/interp-vs-rust.json"
-    let base_text = "{\"schema\": 1, \"generated_epoch\": ${t}, \"commit\": \"x\", \"values\": {\"interp_total_s\": 9, \"rust_total_s\": 10}"
+    // the harness's own producer and a commit of the fixture checkout: only valid/mode may decide these rows
+    let inv_head = match sh_in(green_dir, "git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    let base_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"interp_total_s\": 9, \"rust_total_s\": 10}"
     for (label, extra, want) in [("valid measurement", ", \"valid\": true, \"mode\": \"measurement\"}", "GREEN"), ("valid:false", ", \"valid\": false, \"mode\": \"measurement\"}", "MISSING"), ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\"}", "MISSING"), ("valid not a bool", ", \"valid\": \"yes\"}", "MISSING")] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
         let _ = fs.write(rpath, base_text + extra)

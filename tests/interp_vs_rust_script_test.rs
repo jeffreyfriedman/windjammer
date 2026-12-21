@@ -161,6 +161,8 @@ fn main_invalid_run_writes_only_the_invalid_file_and_exits_1() {
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(invalid).unwrap()).unwrap();
     assert_eq!(doc["valid"], serde_json::Value::Bool(false), "{doc}");
+    // the producer release_scorecard.wj registers for interp-vs-rust.json (VS_RUST_HARNESS); without it no result is read
+    assert_eq!(doc["producer"], "scripts/wj/interp_vs_rust.wj", "{doc}");
 }
 
 /// main()'s figure check: a planted wrong written figure (--plant-figure-error halves values.rust_total_s) makes the run

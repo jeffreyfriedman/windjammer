@@ -33,7 +33,7 @@
 // it does so through the real `wj run --interpret` process (tests/interp_vs_rust_script_test.rs runs it that way).
 //
 // --smoke: 2 runs, no warm-up, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file).
-// A real run writes results/interp-vs-rust.json (schema 1: schema, generated_epoch, commit, values{...}; the scorecard
+// A real run writes results/interp-vs-rust.json (schema 1: schema, producer, generated_epoch, commit, values{...}; the scorecard
 // reads values.interp_total_s / rust_total_s; the rest is for people and the ladder). Run it on a quiet machine: the
 // 1-minute load average at start and end is recorded, and a loaded start makes the run invalid.
 // A run that is not a valid measurement (failed or mismatching workload, loaded start, fewer than all workloads, --only)
@@ -71,6 +71,9 @@ const COMPUTE_TARGET_PCT: f64 = 10.0
 const LOAD_QUIET: f64 = 1.5
 
 // ---------------------------------------------------------------- the workload set
+
+// The producer this harness stamps; release_scorecard.wj (VS_RUST_HARNESS) reads interp-vs-rust.json only from a registered one.
+const PRODUCER: string = "scripts/wj/interp_vs_rust.wj"
 
 // class, name, wj source, node twin ("" = none), needs a writable dir (gets the work dir)
 fn workloads() -> Vec<(string, string, string, string, bool)> {
@@ -1408,7 +1411,11 @@ fn main() {
     let load1 = load_avg()
     let values = values_json(rows)
     let mut doc = with(
-        with(with(object(), "schema", from_int(1)), "generated_epoch", from_int(epoch)),
+        with(
+            with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER)),
+            "generated_epoch",
+            from_int(epoch),
+        ),
         "commit",
         from_str(commit),
     )
