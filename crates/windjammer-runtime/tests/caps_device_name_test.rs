@@ -8,7 +8,10 @@ const CHILD: &str = "WJ_TEST_DEVICE_CHILD";
 
 fn read_device(name: &str) -> String {
     let mut s = String::new();
-    windjammer_runtime::caps_core::grant::open_by_name(Path::new(name)).unwrap().read_to_string(&mut s).unwrap();
+    windjammer_runtime::caps_core::grant::open_by_name(Path::new(name))
+        .unwrap()
+        .read_to_string(&mut s)
+        .unwrap();
     s
 }
 
@@ -26,14 +29,26 @@ fn dev_stdin_reads_the_standard_input() {
         return;
     }
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "dev_stdin_reads_the_standard_input", "--nocapture"])
+        .args([
+            "--exact",
+            "dev_stdin_reads_the_standard_input",
+            "--nocapture",
+        ])
         .env(CHILD, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"one\ntwo\n").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"one\ntwo\n")
+        .unwrap();
     let out = child.wait_with_output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success() && text.contains("child read its input"), "{text}");
+    assert!(
+        out.status.success() && text.contains("child read its input"),
+        "{text}"
+    );
 }

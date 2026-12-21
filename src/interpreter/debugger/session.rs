@@ -75,7 +75,12 @@ fn without_verbatim_prefix(p: PathBuf) -> PathBuf {
 }
 
 fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
-    let root = spec.entry.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let root = spec
+        .entry
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
     let root = without_verbatim_prefix(std::fs::canonicalize(&root).unwrap_or(root));
     let mut d = Box::new(Debugger::new(spec.script.clone(), root));
     if let Some(k) = spec.at_effect {

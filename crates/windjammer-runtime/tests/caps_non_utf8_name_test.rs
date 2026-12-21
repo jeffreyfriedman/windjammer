@@ -11,7 +11,14 @@ fn odd_name() -> OsString {
 
 #[cfg(windows)]
 fn odd_name() -> OsString {
-    std::os::windows::ffi::OsStringExt::from_wide(&[b'f' as u16, 0xD800, b'.' as u16, b't' as u16, b'x' as u16, b't' as u16])
+    std::os::windows::ffi::OsStringExt::from_wide(&[
+        b'f' as u16,
+        0xD800,
+        b'.' as u16,
+        b't' as u16,
+        b'x' as u16,
+        b't' as u16,
+    ])
 }
 
 /// `None` where the file system itself refuses a non-UTF-8 name (macOS APFS and HFS+ fail with EILSEQ); Linux file systems accept any
@@ -22,8 +29,13 @@ fn scratch_file(test: &str) -> Option<(std::path::PathBuf, std::path::PathBuf)> 
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(odd_name());
     if let Err(e) = std::fs::write(&file, "hello") {
-        assert!(cfg!(target_os = "macos"), "creating a non-UTF-8 name failed: {e}");
-        eprintln!("skipped: this file system refuses non-UTF-8 names ({e}); the Linux run is the gate");
+        assert!(
+            cfg!(target_os = "macos"),
+            "creating a non-UTF-8 name failed: {e}"
+        );
+        eprintln!(
+            "skipped: this file system refuses non-UTF-8 names ({e}); the Linux run is the gate"
+        );
         let _ = std::fs::remove_dir_all(&dir);
         return None;
     }
@@ -39,7 +51,9 @@ fn read(mut f: std::fs::File) -> String {
 
 #[test]
 fn caps_open_read_opens_a_non_utf8_name() {
-    let Some((dir, file)) = scratch_file("caps_open_read") else { return };
+    let Some((dir, file)) = scratch_file("caps_open_read") else {
+        return;
+    };
     let got = windjammer_runtime::caps::open_read(&file).map(read);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got.unwrap(), "hello");
@@ -47,7 +61,9 @@ fn caps_open_read_opens_a_non_utf8_name() {
 
 #[test]
 fn open_by_name_opens_a_non_utf8_name() {
-    let Some((dir, file)) = scratch_file("open_by_name") else { return };
+    let Some((dir, file)) = scratch_file("open_by_name") else {
+        return;
+    };
     let got = windjammer_runtime::caps_core::grant::open_by_name(&file).map(read);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(got.unwrap(), "hello");
@@ -55,7 +71,9 @@ fn open_by_name_opens_a_non_utf8_name() {
 
 #[test]
 fn granted_open_read_opens_a_non_utf8_name() {
-    let Some((dir, file)) = scratch_file("granted_open_read") else { return };
+    let Some((dir, file)) = scratch_file("granted_open_read") else {
+        return;
+    };
     let grant = windjammer_runtime::caps_core::grant::Grant::local_profile(&dir);
     let got = grant.open_read(&file).map(read);
     let _ = std::fs::remove_dir_all(&dir);

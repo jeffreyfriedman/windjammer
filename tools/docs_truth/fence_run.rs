@@ -32,12 +32,26 @@ pub fn run_sh(body: &str, wj_bin: &Path) -> Result<(), String> {
         }
     }
     for (cmd, expected) in cmds {
-        let out = std::process::Command::new("sh").arg("-c").arg(&cmd).current_dir(dir.path()).env("PATH", &path).env("WJ_NO_STALE_WARN", "1")
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&cmd)
+            .current_dir(dir.path())
+            .env("PATH", &path)
+            .env("WJ_NO_STALE_WARN", "1")
             // Git Bash (MSYS) rewrites arguments that look like Unix paths (`fs.read=/etc/hosts` became `C:/Program Files/Git/etc/hosts`)
             // before wj sees them; a fence means the text it shows. No effect on other shells.
             .env("MSYS_NO_PATHCONV", "1")
-            .env("MSYS2_ARG_CONV_EXCL", "*").output().map_err(|e| e.to_string())?;
-        let text = normalize_scratch(&format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), dir.path());
+            .env("MSYS2_ARG_CONV_EXCL", "*")
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = normalize_scratch(
+            &format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            dir.path(),
+        );
         if !out.status.success() {
             return Err(format!("`{cmd}` exited {:?}: {}", out.status.code(), text.trim()));
         }
@@ -66,7 +80,12 @@ pub fn normalize_scratch(text: &str, root: &Path) -> String {
     let mut add = |p: &Path| {
         let s = p.to_string_lossy().to_string();
         let plain = s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
-        for f in [s.clone(), s.replace('\\', "/"), plain.clone(), plain.replace('\\', "/")] {
+        for f in [
+            s.clone(),
+            s.replace('\\', "/"),
+            plain.clone(),
+            plain.replace('\\', "/"),
+        ] {
             if !f.is_empty() && !forms.contains(&f) {
                 forms.push(f);
             }
@@ -79,10 +98,18 @@ pub fn normalize_scratch(text: &str, root: &Path) -> String {
     let ends_path = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ']' | ',');
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some((i, len)) = forms.iter().filter_map(|f| rest.find(f.as_str()).map(|i| (i, f.len()))).min_by_key(|&(i, len)| (i, std::cmp::Reverse(len))) {
+    while let Some((i, len)) = forms
+        .iter()
+        .filter_map(|f| rest.find(f.as_str()).map(|i| (i, f.len())))
+        .min_by_key(|&(i, len)| (i, std::cmp::Reverse(len)))
+    {
         out.push_str(&rest[..i]);
         let tail = &rest[i + len..];
-        if !tail.chars().next().is_none_or(|c| c == '/' || c == '\\' || c == ':' || ends_path(c)) {
+        if !tail
+            .chars()
+            .next()
+            .is_none_or(|c| c == '/' || c == '\\' || c == ':' || ends_path(c))
+        {
             // `…/.tmpAb12x`: another name that starts with the root's; keep it
             out.push_str(&rest[i..i + len]);
             rest = tail;
@@ -105,26 +132,50 @@ mod scratch_tests {
     fn a_path_under_the_scratch_root_reads_as_the_token_on_every_os() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let native = format!("capability denied: fs.read({})", root.join("notes.txt").display());
-        assert_eq!(normalize_scratch(&native, root), "capability denied: fs.read(<fence>/notes.txt)");
+        let native = format!(
+            "capability denied: fs.read({})",
+            root.join("notes.txt").display()
+        );
+        assert_eq!(
+            normalize_scratch(&native, root),
+            "capability denied: fs.read(<fence>/notes.txt)"
+        );
         let windows_style = format!("at {}\\sub\\sum.wj:16:16 then", root.display());
-        assert_eq!(normalize_scratch(&windows_style, root), "at <fence>/sub/sum.wj:16:16 then");
+        assert_eq!(
+            normalize_scratch(&windows_style, root),
+            "at <fence>/sub/sum.wj:16:16 then"
+        );
         let canonical = std::fs::canonicalize(root).unwrap();
         let c = format!("x {}/a.txt", canonical.display());
         assert_eq!(normalize_scratch(&c, root), "x <fence>/a.txt");
-        assert_eq!(normalize_scratch(&root.display().to_string(), root), "<fence>");
+        assert_eq!(
+            normalize_scratch(&root.display().to_string(), root),
+            "<fence>"
+        );
     }
 
     #[test]
     fn text_outside_the_scratch_root_is_left_alone_backslashes_included() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        for s in [r"C:\etc\hosts and a\b", "/etc/hosts", r"printf 'a\nb'", "plain text"] {
+        for s in [
+            r"C:\etc\hosts and a\b",
+            "/etc/hosts",
+            r"printf 'a\nb'",
+            "plain text",
+        ] {
             assert_eq!(normalize_scratch(s, root), s);
         }
         let sibling = format!("{}x\\y", root.display());
-        assert_eq!(normalize_scratch(&sibling, root), sibling, "a longer name is not the root");
+        assert_eq!(
+            normalize_scratch(&sibling, root),
+            sibling,
+            "a longer name is not the root"
+        );
         let mixed = format!(r"{}\n.txt then C:\other\path", root.display());
-        assert_eq!(normalize_scratch(&mixed, root), r"<fence>/n.txt then C:\other\path");
+        assert_eq!(
+            normalize_scratch(&mixed, root),
+            r"<fence>/n.txt then C:\other\path"
+        );
     }
 }

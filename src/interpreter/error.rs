@@ -236,7 +236,10 @@ mod short_path_tests {
     #[test]
     fn a_file_below_the_directory_is_shown_relative() {
         let rel = Path::new("src").join("p.wj");
-        assert_eq!(shortened(cwd().join(&rel).to_str().unwrap(), &cwd()), rel.to_str().unwrap());
+        assert_eq!(
+            shortened(cwd().join(&rel).to_str().unwrap(), &cwd()),
+            rel.to_str().unwrap()
+        );
     }
 
     #[test]
@@ -244,15 +247,24 @@ mod short_path_tests {
         let cwd = cwd();
         let root = cwd.ancestors().last().unwrap();
         let file = root.join("etc").join("p.wj");
-        assert_eq!(shortened(file.to_str().unwrap(), root), file.to_str().unwrap());
+        assert_eq!(
+            shortened(file.to_str().unwrap(), root),
+            file.to_str().unwrap()
+        );
     }
 
     #[test]
     fn a_sibling_sharing_the_name_prefix_and_the_directory_itself_stay_whole() {
         let dir = cwd().join("ab");
         let sibling = cwd().join("abc").join("p.wj");
-        assert_eq!(shortened(sibling.to_str().unwrap(), &dir), sibling.to_str().unwrap());
-        assert_eq!(shortened(dir.to_str().unwrap(), &dir), dir.to_str().unwrap());
+        assert_eq!(
+            shortened(sibling.to_str().unwrap(), &dir),
+            sibling.to_str().unwrap()
+        );
+        assert_eq!(
+            shortened(dir.to_str().unwrap(), &dir),
+            dir.to_str().unwrap()
+        );
         assert_eq!(shortened("p.wj", &dir), "p.wj");
     }
 }

@@ -3,9 +3,9 @@
 //! A grant maps each effect to a scope: `Any`, or a list of resource patterns (paths, hosts, names).
 //! `time`, `random` and `console` are granted unless denied (decision D5). `deny` always wins.
 
+use super::super::platform_core::open_device;
 use super::kind::EffectKind;
 use super::scope_match as m;
-use super::super::platform_core::open_device;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

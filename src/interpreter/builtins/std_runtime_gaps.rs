@@ -237,11 +237,12 @@ fn register_misc(r: &mut Registry) {
                 let mut b = Vec::new();
                 f.read_to_end(&mut b).map(|_| b)
             }
-            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(p.as_str())).and_then(|mut f| {
-                use std::io::Read;
-                let mut b = Vec::new();
-                f.read_to_end(&mut b).map(|_| b)
-            }),
+            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(p.as_str()))
+                .and_then(|mut f| {
+                    use std::io::Read;
+                    let mut b = Vec::new();
+                    f.read_to_end(&mut b).map(|_| b)
+                }),
         };
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),

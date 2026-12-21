@@ -29,7 +29,12 @@ pub fn sync_path(p: &Path) -> std::io::Result<()> {
 pub fn open_device(name: &Path) -> Option<std::io::Result<std::fs::File>> {
     use std::os::windows::io::AsHandle;
     match name.to_str()? {
-        "/dev/stdin" => Some(std::io::stdin().as_handle().try_clone_to_owned().map(std::fs::File::from)),
+        "/dev/stdin" => Some(
+            std::io::stdin()
+                .as_handle()
+                .try_clone_to_owned()
+                .map(std::fs::File::from),
+        ),
         "/dev/null" => Some(std::fs::File::open("NUL")),
         _ => None,
     }
