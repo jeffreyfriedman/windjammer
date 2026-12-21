@@ -36,7 +36,7 @@ pub fn add_to(mut checked: Checked, path: &Path) -> Checked {
 pub enum Source {
     /// Generated in this process by the build's own pipeline (`compiler::build_project_with_config`).
     InProcess,
-    /// A `wj build --no-cargo` child process (platforms that cannot silence the pipeline, or an in-process failure).
+    /// A `wj build --no-cargo` child process, after the in-process build failed or panicked.
     ChildProcess,
 }
 
