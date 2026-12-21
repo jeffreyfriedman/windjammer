@@ -360,6 +360,89 @@ fn schema_problems(doc: Json) -> Vec<string> {
     out
 }
 
+// Seconds a results file may be dated after the reader's clock (two machines' clocks differ by a little); the writer
+// refuses a later --now by the same allowance (scripts/results/results_write.wj).
+const CLOCK_SKEW_S: int = 600
+
+// The registered producer of a results file: every stem has exactly one subcommand of the two producer scripts, and
+// that is the only `producer` the scorecard reads. A file from the bare writer (its default producer is
+// `scripts/results/results_write.wj`), one typed by hand, or one with an unknown stem has none: "" here.
+fn expected_producer(name: string) -> string {
+    if !strings.ends_with(name, ".json") {
+        return ""
+    }
+    let stem = name.substring(0, name.len() - 5)
+    for s in ["suite", "explain-counts", "build-meter", "engine-transpile", "pilot7", "targets", "fmt", "ecosystem", "docs"] {
+        if stem == s {
+            return "scripts/results/results_produce.wj " + s
+        }
+    }
+    for os in ["linux", "macos", "windows"] {
+        if stem == "interp-test-" + os {
+            return "scripts/results/interp_results.wj test"
+        }
+    }
+    for (s, sub) in [("interp-dogfood", "dogfood"), ("interp-switch-qual", "switch-qual"), ("interp-heuristics", "heuristics"), ("interp-vs-rust", "vs-rust")] {
+        if stem == s {
+            return "scripts/results/interp_results.wj " + sub
+        }
+    }
+    ""
+}
+
+// A full sha: exactly 40 lowercase hex characters (what results_write stamps; a short or hand-typed sha is not one).
+fn is_full_sha(s: string) -> bool {
+    if s.len() != 40 {
+        return false
+    }
+    for ch in s.chars() {
+        if !strings.contains("0123456789abcdef", ch.to_string()) {
+            return false
+        }
+    }
+    true
+}
+
+// Why a results file may not be read as a measurement, or "" when it may. It must name its stem's registered producer,
+// its `commit` must be a full sha of a commit in the checkout at `root` (the head that was measured), and it must not be
+// dated more than CLOCK_SKEW_S after `now` (a future date would keep the row fresh forever). Shared by load_rfile (the
+// row reads MISSING with this reason) and --check (the same reason is a problem).
+fn provenance_problem(root: string, name: string, doc: Json, now: int) -> string {
+    let want = expected_producer(name)
+    let producer = match get(doc, "producer") {
+        Some(j) => as_str(j).unwrap_or(""),
+        None => "",
+    }
+    if want == "" {
+        return "results/${name} is not a known results file (no registered producer for its stem)"
+    }
+    if producer != want {
+        return "results/${name} names producer `${producer}`, not its registered producer `${want}` (a hand-typed or bare-writer file is never read: run the producer)"
+    }
+    let commit = match get(doc, "commit") {
+        Some(j) => as_str(j).unwrap_or(""),
+        None => "",
+    }
+    if !is_full_sha(commit) {
+        return "results/${name} commit `${commit}` is not a full 40-hex sha"
+    }
+    let resolves = match sh_in(root, "git rev-parse --verify --quiet " + commit + "^{commit}") {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+    if !resolves {
+        return "results/${name} commit ${commit} is not a commit in this checkout"
+    }
+    let epoch = match get(doc, "generated_epoch") {
+        Some(j) => as_i64(j).unwrap_or(0) as int,
+        None => 0,
+    }
+    if epoch > now + CLOCK_SKEW_S {
+        return "results/${name} is dated ${epoch - now} seconds in the future (generated_epoch ${epoch})"
+    }
+    ""
+}
+
 fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
     let path = c.results + "/" + name
     let empty = RFile { state: "missing", note: "missing: results/${name} (written by the PC verification flow)", epoch: 0, commit: "", values: object(), doc: object() }
@@ -390,10 +473,15 @@ fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
     if epoch == 0 {
         return RFile { state: "missing", note: "results/${name} has no generated_epoch", epoch: 0, commit: commit, values: values, doc: doc }
     }
-    if enforce_age && age > c.max_age {
-        return RFile { state: "stale", note: "results/${name} is ${fmt(age)} days old (limit ${fmt(c.max_age)})", epoch: epoch, commit: commit, values: values, doc: doc }
+    let why = provenance_problem(c.root, name, doc, c.now)
+    if why != "" {
+        return RFile { state: "missing", note: why, epoch: epoch, commit: commit, values: values, doc: doc }
     }
-    RFile { state: "ok", note: "results/${name}, ${fmt(age)} days old", epoch: epoch, commit: commit, values: values, doc: doc }
+    let short = commit.substring(0, 12)
+    if enforce_age && age > c.max_age {
+        return RFile { state: "stale", note: "results/${name} at ${short} is ${fmt(age)} days old (limit ${fmt(c.max_age)})", epoch: epoch, commit: commit, values: values, doc: doc }
+    }
+    RFile { state: "ok", note: "results/${name} at ${short}, ${fmt(age)} days old", epoch: epoch, commit: commit, values: values, doc: doc }
 }
 
 fn rv(f: RFile, key: string) -> Option<f64> {
@@ -1646,6 +1734,13 @@ fn check_writer_and_discovery(scratch: string, now: int, fails: Vec<string>) -> 
     }
     f = expect(strings.contains(text, "\"generated_epoch\": 1797854400"), "an ISO-8601 --now of 2026-12-21T12:00:00Z was not written as 1797854400: ${text}", f)
     f = expect(strings.contains(text, "\"commit\": \"" + head + "\""), "the commit written is not the full sha given", f)
+    // a leap day exists in a leap year
+    let leap = run_raw("results_write", base + "--commit " + head + " --now 2024-02-29T00:00:00Z", "")
+    let leap_text = match sh("cat " + quote(out + "/t.json")) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+    f = expect(leap.0 == 0 && strings.contains(leap_text, "\"generated_epoch\": 1709164800"), "results_write --now 2024-02-29T00:00:00Z exited ${leap.0} (want 0 and epoch 1709164800): ${leap.1}", f)
     let upper = strings.replace(head, "a", "A")
     let mut bads: Vec<string> = Vec::new()
     bads.push("--commit abc")
@@ -1658,6 +1753,14 @@ fn check_writer_and_discovery(scratch: string, now: int, fails: Vec<string>) -> 
     bads.push("--now 2026-13-01T00:00:00Z")
     bads.push("--now 12.5")
     bads.push("--now 2026-12-21")
+    // impossible calendar dates (no roll-over into the next month) and a date in the future (it would never go STALE)
+    bads.push("--now 2026-02-31T00:00:00Z")
+    bads.push("--now 2025-02-29T00:00:00Z")
+    bads.push("--now 2026-04-31T00:00:00Z")
+    bads.push("--now 2026-12-21T23:59:60Z")
+    bads.push("--now 2099-01-01T00:00:00Z")
+    bads.push("--now 4070908800")
+    bads.push("--now " + (now + 2 * 86400).to_string())
     for bad in bads {
         let _ = sh("rm -f " + quote(out + "/t.json"))
         let r = run_raw("results_write", base + bad, "")
@@ -1671,7 +1774,57 @@ fn check_writer_and_discovery(scratch: string, now: int, fails: Vec<string>) -> 
     f = expect(by_env.0 == 0 && strings.contains(by_env.1, "game=/from/the/variable"), "dogfood with WJ_GAME set exited ${by_env.0}, output: ${by_env.1}", f)
     let by_flag = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t --game /from/the/flag", "env -u WJ_GAME ")
     f = expect(by_flag.0 == 0 && strings.contains(by_flag.1, "game=/from/the/flag"), "dogfood with --game exited ${by_flag.0}, output: ${by_flag.1}", f)
-    let _ = now
+    f
+}
+
+/// The same context with another checkout root (where results commits are resolved and git rows run).
+fn rooted(c: Ctx, root: string) -> Ctx {
+    Ctx { root: root, results: c.results, now: c.now, max_age: c.max_age, eco: c.eco, siblings: c.siblings, tasks: c.tasks, gh: c.gh, bug_repo: c.bug_repo, docs_metrics: c.docs_metrics, docs_error: c.docs_error }
+}
+
+/// Provenance plants: only a file its registered producer wrote, naming a commit of this checkout and not dated in the
+/// future, is read. Each plant replaces the GREEN fixture's ecosystem.json (whose row is GREEN as committed) and must
+/// read MISSING with the reason, and --check must report it. The first plant is the hand-typed file of the PR #116 round-1
+/// review, byte for byte: the bare writer's producer and a 39-character commit.
+fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<string>) -> Vec<string> {
+    let mut f = fails
+    let dir = scratch + "/provenance"
+    let file = dir + "/results/ecosystem.json"
+    let _ = sh("rm -rf " + quote(dir) + " && cp -R " + quote(green_dir) + " " + quote(dir))
+    let head = match sh_in(dir, "git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    let typed = fs.read_to_string(FIXTURES + "/producers/handtyped-ecosystem.json").unwrap_or("")
+    f = expect(strings.contains(typed, "\"producer\": \"scripts/results/results_write.wj\""), "the hand-typed plant fixture is missing or changed", f)
+    let real = "scripts/results/results_produce.wj ecosystem"
+    let typed_epoch = "1797868618"
+    // (name, file text, the clock the scorecard reads it with, a word the MISSING reason must contain)
+    let mut plants: Vec<(string, string, int, string)> = Vec::new()
+    plants.push(("hand-typed (round-1 review file)", typed, t, "producer"))
+    let now_typed = strings.replace(typed, typed_epoch, t.to_string())
+    plants.push(("bare writer, real commit", strings.replace(now_typed, "3a9260012444f7009875a58f46e8ff07df6b0f7", head), t, "producer"))
+    let with_producer = strings.replace(now_typed, "scripts/results/results_write.wj", real)
+    plants.push(("registered producer, 39-character commit", with_producer, t, "40-hex"))
+    plants.push(("registered producer, unknown 40-hex commit", strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", "0123456789abcdef0123456789abcdef01234567"), t, "not a commit"))
+    let real_file = strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", head)
+    plants.push(("registered producer, dated a day in the future", strings.replace(real_file, t.to_string(), (t + 86400).to_string()), t, "future"))
+    for p in plants {
+        let _ = fs.write(file, p.1)
+        let c = fixture_ctx(dir, p.2, "")
+        let ms = collect(c)
+        let row = ms[find(ms, "eco_sweep_failing") as usize]
+        f = expect(status(row) == "MISSING" && strings.contains(row.note, p.3), "provenance plant `${p.0}`: eco_sweep_failing gave ${status(row)} (${row.note}), want MISSING naming ${p.3}", f)
+        let probs = results_provenance_problems(dir, dir + "/results", p.2, Vec::new())
+        f = expect(probs.len() == 1 && strings.contains(probs[0], "results/ecosystem.json"), "provenance plant `${p.0}`: --check gave ${probs.len()} results problems (${strings.join(probs, "; ")}), want one for results/ecosystem.json", f)
+    }
+    // control: the same file with its registered producer, a commit of the checkout and the present time reads GREEN
+    let _ = fs.write(file, real_file)
+    let ms = collect(fixture_ctx(dir, t, ""))
+    let row = ms[find(ms, "eco_sweep_failing") as usize]
+    f = expect(status(row) == "GREEN" && strings.contains(row.note, head.substring(0, 12)), "provenance control: eco_sweep_failing gave ${status(row)} (${row.note}), want GREEN showing the commit", f)
+    f = expect(results_provenance_problems(dir, dir + "/results", t, Vec::new()).len() == 0, "provenance control: --check reports a results problem for a well-formed file", f)
+    let _ = sh("rm -rf " + quote(dir))
     f
 }
 
@@ -1681,7 +1834,8 @@ fn check_producers(scratch: string, now: int, fails: Vec<string>) -> Vec<string>
     for k in producer_cases() {
         let dir = scratch + "/producer-" + k.stem
         let _ = sh("rm -rf " + quote(dir) + " && mkdir -p " + quote(dir + "/results"))
-        let c = fixture_ctx(dir, now, "")
+        // the producers stamp this checkout's head, so the files' commits resolve here, not in the scratch directory
+        let c = rooted(fixture_ctx(dir, now, ""), ".")
         let name = k.stem + " -> " + k.file
         let st = run_producer(k, k.good, dir, now)
         let good = load_rfile(c, k.file, true)
@@ -1930,6 +2084,7 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     fails = expect(run_md(back, c, head) == run_md(green, c, head), "JSON round trip changes the rendered run", fails)
     fails = check_selftest(green_dir, t, fails)
     fails = check_producers(scratch, t, fails)
+    fails = check_provenance(scratch, green_dir, t, fails)
     let _ = sh("rm -rf " + quote(red_dir) + " " + quote(green_dir) + " " + quote(none_dir))
     let _ = missing
     for f in fails {
@@ -1946,7 +2101,35 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
 // count that differs from the checkout is not a stale page. Structure: the definition region matches the script, the JSON
 // holds exactly the script's rows in order with the script's criterion, title, unit, direction, thresholds and source,
 // each stored status agrees with its stored value, and the latest-run region renders from the JSON. Evidence: a row that
-// was measured from a single named file still finds that file in the checkout.
+// was measured from a single named file still finds that file in the checkout. Provenance: each committed results file
+// passes results_provenance_problems (below).
+
+// --check on the committed results: every `results/*.json` must name its registered producer and a full sha of a commit
+// in this checkout, and must not be dated in the future (provenance_problem). Its age is not checked: an old file is
+// STALE on the page, not a broken tree.
+fn results_provenance_problems(root: string, results: string, now: int, problems_in: Vec<string>) -> Vec<string> {
+    let mut problems = problems_in
+    let mut names: Vec<string> = Vec::new()
+    for e in fs.read_dir(results).unwrap_or(Vec::new()) {
+        let n = e.name()
+        if strings.ends_with(n, ".json") && !strings.starts_with(n, ".") {
+            names.push(n)
+        }
+    }
+    names.sort()
+    for n in names {
+        let text = read(results + "/" + n).unwrap_or("")
+        match parse(text) {
+            Ok(doc) => {
+                let why = provenance_problem(root, n, doc, now)
+                problems = expect(why == "", why, problems)
+            },
+            Err(_) => problems.push("results/${n} is not valid JSON"),
+        }
+    }
+    problems
+}
+
 fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let page = read(root + "/" + PAGE).unwrap_or("")
@@ -1995,6 +2178,7 @@ fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<
         }
         i = i + 1
     }
+    problems = results_provenance_problems(root, results, now, problems)
     let run = region(page, BEGIN_RUN, END_RUN)
     let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "", docs_metrics: "", docs_error: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
     problems = expect(run.is_some() && run.unwrap_or("") == want_run, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)

@@ -33,12 +33,6 @@ struct Out {
     stdout: string,
 }
 
-struct Timed {
-    output: Out,
-    user: f64,
-    sys: f64,
-}
-
 fn quote(s: string) -> string {
     "'${strings.replace(s, "'", "'\\''")}'"
 }
@@ -52,27 +46,6 @@ fn sh(command: string) -> Result<Out, string> {
 
 fn sh_in(dir: string, command: string) -> Result<Out, string> {
     sh("cd " + quote(dir) + " && " + command)
-}
-
-/// Run `command` under `/usr/bin/time -p` (10 ms resolution) and return its stdout, status and user + system CPU seconds.
-fn timed_sh(command: string) -> Result<Timed, string> {
-    let tf = match sh("mktemp " + quote(tmpdir() + "/wjres.XXXXXX")) {
-        Ok(o) => strings.trim(o.stdout),
-        Err(e) => return Err(e),
-    }
-    let r = sh("/usr/bin/time -p -o " + quote(tf) + " " + command + " 2>/dev/null")?
-    let t = sh("cat " + quote(tf) + "; rm -f " + quote(tf))?
-    let mut user = 0.0
-    let mut sys = 0.0
-    for line in strings.split_lines(t.stdout) {
-        let parts = strings.split_whitespace(line)
-        if parts.len() == 2 && parts[0] == "user" {
-            user = parts[1].parse::<f64>() ?? 0.0
-        } else if parts.len() == 2 && parts[0] == "sys" {
-            sys = parts[1].parse::<f64>() ?? 0.0
-        }
-    }
-    Ok(Timed { output: r, user: user, sys: sys })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -594,25 +567,30 @@ fn synthetic(n: int) -> string {
     out + "\nfn main() {\n    let _ = f0(\"a\", 3)\n    let _ = fs::read_to_string(\"x\")\n    let _ = process::run(\"true\")\n}\n"
 }
 
-/// `<timer> <command>` with the program's own output discarded: only the timer's report (stderr) is returned.
-fn timed_report(command: string) -> string {
-    let tf = match sh("mktemp " + quote(tmpdir() + "/wjres.XXXXXX")) {
-        Ok(o) => strings.trim(o.stdout),
+/// `<timer> <command>` with the program's own output discarded: only the timer's report (stderr) is returned, followed by
+/// the command's exit status. Everything the run needs on disk lives in one scratch directory `$d` that a single shell
+/// creates and removes on exit (`trap ... EXIT`), so an interrupted or failed run leaves nothing behind in TMPDIR:
+/// `source`, when not empty, is written to `$d/source.wj` before the timer starts, and `command` refers to `"$d"` for its
+/// input and output paths.
+fn timed_report(source: string, command: string) -> string {
+    let mut script = "d=$(mktemp -d " + quote(tmpdir() + "/wjres.XXXXXX") + ") || exit 125; trap 'rm -rf \"$d\"' EXIT\n"
+    if source != "" {
+        script = script + "cat > \"$d/source.wj\" <<'WJRES_SOURCE_END'\n" + source + "\nWJRES_SOURCE_END\n"
+    }
+    script = script + timer_prefix() + " " + command + " > /dev/null 2> \"$d/report\"; st=$?; cat \"$d/report\"; echo \"exit status: $st\"\n"
+    match sh(script) {
+        // the build's own status travels with its report, and the parsers refuse a non-zero one
+        Ok(o) => {
+            if o.status != 0 {
+                die("cannot make a scratch directory under TMPDIR (status ${o.status})")
+            }
+            o.stdout
+        },
         Err(e) => {
-            die("mktemp: ${e}")
+            die("cannot run the timer: ${e}")
             ""
         },
     }
-    let ran = match sh(timer_prefix() + " " + command + " > /dev/null 2> " + quote(tf)) {
-        Ok(o) => o.status,
-        Err(_) => 127,
-    }
-    let r = match sh("cat " + quote(tf) + "; rm -f " + quote(tf)) {
-        Ok(o) => o.stdout,
-        Err(_) => "",
-    }
-    // the build's own status travels with its report, and the parsers refuse a non-zero one
-    r + "exit status: ${ran}\n"
 }
 
 fn cmd_build_meter(args: Vec<string>) {
@@ -622,23 +600,10 @@ fn cmd_build_meter(args: Vec<string>) {
         text = read_file(log)
     } else {
         let wj = wj_bin(args)
-        let scratch = match sh("mktemp -d " + quote(tmpdir() + "/wjres.XXXXXX")) {
-            Ok(o) => strings.trim(o.stdout),
-            Err(e) => {
-                die("mktemp: ${e}")
-                ""
-            },
-        }
         for n in [50, 100, 200] {
-            let file = "${scratch}/synthetic_${n}.wj"
-            match fs.write(file, synthetic(n)) {
-                Ok(_) => {},
-                Err(e) => die("cannot write ${file}: ${e}"),
-            }
-            let rep = timed_report(quote(wj) + " build " + quote(file) + " --no-cargo --no-generate-cargo-toml -o " + quote(scratch + "/out_${n}"))
+            let rep = timed_report(synthetic(n), quote(wj) + " build \"$d/source.wj\" --no-cargo --no-generate-cargo-toml -o \"$d/out\"")
             text = text + "N=${n}\n" + rep
         }
-        let _ = sh("rm -rf " + quote(scratch))
     }
     let pairs = need(parse_series(text), "build-meter")
     write_results(args, "build-meter", "build-meter", pairs)
@@ -654,9 +619,7 @@ fn cmd_engine(args: Vec<string>) {
         if engine == "" {
             die("engine-transpile: pass --engine DIR (the flagship engine checkout) or set WJ_GAME, or --from-log FILE")
         }
-        let out = tmpdir() + "/engine-transpile-out"
-        text = timed_report(quote(wj_bin(args)) + " build " + quote(engine + "/src") + " --no-cargo --no-generate-cargo-toml -o " + quote(out))
-        let _ = sh("rm -rf " + quote(out))
+        text = timed_report("", quote(wj_bin(args)) + " build " + quote(engine + "/src") + " --no-cargo --no-generate-cargo-toml -o \"$d/out\"")
     }
     let m = need(parse_time(text), "engine-transpile")
     write_results(args, "engine-transpile", "engine-transpile", ["peak_rss_mb=${m.rss_mb}", "wall_s=${m.wall_s}"])

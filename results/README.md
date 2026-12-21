@@ -10,20 +10,28 @@ The weekly **PC verification flow** (the quiet machine that builds the integrati
 files they write. A file that is absent shows **MISSING** on the scorecard; one older than the age limit (8 days by default,
 `--max-age`) shows **STALE**. Neither counts as green.
 
+**Provenance is checked on read.** The scorecard reads a file only when its `producer` is the registered producer of its
+stem (the `results_produce.wj <stem>` or `interp_results.wj <subcommand>` named in the Producer column below), its `commit`
+is a full 40-hex sha of a commit in the checkout, and its `generated_epoch` is not more than 10 minutes after the reader's
+clock. Anything else (a file typed by hand, one written by the bare writer, whose default producer is
+`scripts/results/results_write.wj`, a short or unknown sha, a date in the future) shows **MISSING** with the reason, and
+`--check` reports it as a problem for the committed `results/*.json`. The row note shows the first 12 characters of the
+measured commit.
+
 ## Format
 
 ```json
 {
   "schema": 1,
-  "producer": "pc-flow build-meter",
+  "producer": "scripts/results/results_produce.wj build-meter",
   "generated_epoch": 1794500000,
-  "commit": "f0ae7eaf1686",
+  "commit": "f0ae7eaf1686c3a9d6e1b2c4a5f7e8d9c0b1a2f3",
   "values": { "n50_rss_mb": 410, "n200_rss_mb": 1630 }
 }
 ```
 
-`schema` (always 1; a file with another version shows MISSING), `generated_epoch` (Unix seconds, required) and `commit`
-(the head measured) are top level; `values` is a flat object of numbers. `--selftest` checks every fixture file against
+`schema` (always 1; a file with another version shows MISSING), `producer` (the registered producer, above),
+`generated_epoch` (Unix seconds, required, never in the future) and `commit` (the full sha of the head measured) are top level; `values` is a flat object of numbers. `--selftest` checks every fixture file against
 this shape (`schema_problems` in the script). Write the file atomically (temp file, then rename) and only after the measurement finished: a partial run must
 leave the previous file in place, not a half-filled one.
 
@@ -34,13 +42,13 @@ All files are written by the PC verification flow. Key names are the contract.
 | File | Keys | Measured by |
 |---|---|---|
 | `suite.json` | `new_failures` (failures not in `.config/known-test-failures.txt`), `known_failures_seen`, `total`; `commit` = the head tested | the full `cargo test --release --test all` run on the integration head (`generated_epoch` = when it finished) |
-| `explain-counts.json` | `d_width_owners` (live count of `wj explain-ownership` findings over the convergence corpus) | the convergence gate |
+| `explain-counts.json` | `d_width_owners` (the `ID N` count the convergence gate 3 prints for D-WIDTH-OWNERS) | the convergence gate 3, run with `WJ_GATE_FILTER` set |
 | `build-meter.json` | `n50_rss_mb`, `n100_rss_mb`, `n200_rss_mb`, `n50_wall_s`, `n100_wall_s`, `n200_wall_s` | the synthetic library-build meter at N=50/100/200 |
 | `engine-transpile.json` | `peak_rss_mb`, `wall_s` | the flagship engine library transpile |
 | `pilot7.json` | `wj_cost_per_task_usd`, `rust_cost_per_task_usd`, `wj_pass_rate`, `reference_total`, `reference_verified`; optional `cost_per_task.<model>.<arm>` | the pilot-7 report and `wj run --verify` over the nine reference solutions |
 | `targets.json` | `engine_native_build_errors`, `web_stage` (0a = 0, then 1, 2, ...), `playground_parity_failures`; top-level string `web_plan` = path of the web-target plan document the stage was counted from, relative to the project that owns it | the flagship engine native build, its web-target plan checkboxes, the playground sample parity run |
 | `ecosystem.json` | `sweep_total`, `sweep_pass`; `packages`, `packages_without_tests` (used when no ecosystem checkout is visible to the scorecard) | the ecosystem test sweep |
-| `docs.json` | `stale_or_hand_typed_numbers` (docs-truth claim violations), `orphan_tests` (`check_orphan_tests.wj`) | `scripts/docs_gen.sh --verify` and the orphan check |
+| `docs.json` | `stale_or_hand_typed_numbers` (docs-truth claim violations), `orphan_tests` (`check_orphan_tests.wj`) | `wj-docs check claims` and the orphan check |
 | `fmt.json` | `failing_files` | `cargo fmt --check` |
 | `interp-test-linux.json`, `interp-test-macos.json`, `interp-test-windows.json` | `total`, `failing`; `commit` = the head tested | `wj test --interpret` on the full repository suite, one file per OS (Linux and macOS lanes, the Windows PC) |
 | `interp-heuristics.json` | `sites` | the heuristic-surface scan (`tests/heuristic_surface_test.rs` patterns) run over `src/interpreter` |
@@ -56,7 +64,7 @@ atomic rename, refusal of a non-number) is the same everywhere. Run it from the 
 
 ```
 export WJ_ECOSYSTEM=/path/to/windjammer-ecosystem
-wj run --interpret scripts/results/results_write.wj -- <file stem> [--out DIR] [--commit SHA] key=number ... [top:key=text]
+wj run --interpret scripts/results/results_write.wj -- <file stem> [--out DIR] [--producer WHO] [--commit SHA] [--now EPOCH|ISO8601] key=number ... [top:key=text]
 # e.g.  wj run --interpret scripts/results/results_write.wj -- suite new_failures=0 known_failures_seen=67 total=9000
 ```
 
@@ -68,7 +76,11 @@ The default `--out results` (and any directory under the repository, `/tmp` or `
 wj run --interpret --allow 'fs.write=/path/to/out/**' scripts/results/results_write.wj -- suite new_failures=0 --out /path/to/out
 ```
 
-The scorecard `--selftest` runs the `# e.g.` line above, verbatim, so the documented command cannot rot.
+The scorecard `--selftest` runs the `# e.g.` line above, verbatim, so the documented command cannot rot. A file written
+this way names the writer itself as its producer, so the scorecard shows it MISSING: the bare writer is for checking the
+format, and only the stem's producer (which passes `--producer` itself) writes a file the scorecard reads. `--commit` must
+be a full sha of a commit here (default: `git rev-parse HEAD`); `--now` must be a real UTC time (`2026-02-31` is refused,
+not rolled over) and no more than 10 minutes after this machine's clock.
 
 A non-number, an unknown flag or a missing name exits 2 and leaves the old file untouched. The measure step comes first;
 run the write step only when it finished. "Producer" says what exists today: a script that prints the numbers, or "none
@@ -78,13 +90,13 @@ changes this table).
 | File | Measure (from the repository root) | OS / needs | Producer |
 |---|---|---|---|
 | `suite.json` | `cargo test --release --test all` (through your build gate) on the integration head; `new_failures` = failing tests not in `.config/known-test-failures.txt`, `known_failures_seen` = those that are, `total` = tests run | any OS; a quiet machine, one whole suite at a time | producer: `results_produce.wj` (`--from-log`) |
-| `explain-counts.json` | `wj explain-ownership` over the convergence corpus (`docs/design/ownership-decided-once.md`); `d_width_owners` = findings | any OS; needs a built `wj` | producer: `results_produce.wj` (`--from-log`) |
+| `explain-counts.json` | `WJ_GATE_FILTER=tests/ cargo test --release --test all convergence_gates_test::gate3 -- --nocapture` (through your build gate); `d_width_owners` = its `ID N` line for D-WIDTH-OWNERS. A log without `WJ_GATE_FILTER` prints no counts and is refused | any OS; needs a build | producer: `results_produce.wj` (`--from-log`) |
 | `build-meter.json` | synthetic library builds at N=50/100/200 under `/usr/bin/time -l` (macOS) or `-v` (GNU), the way `scripts/wj/build_ceiling_gate.wj` measures one build (`wj run --allow process --allow 'fs.read=**' --allow 'fs.write=**' scripts/wj/build_ceiling_gate.wj <wj-binary>`) | macOS or Linux; a quiet machine | producer: `results_produce.wj` (the N series; refuses a build that exited non-zero) |
 | `engine-transpile.json` | `wj build --no-cargo` of the flagship engine library under `/usr/bin/time -l`/`-v`; `peak_rss_mb`, `wall_s` | macOS or Linux; needs the engine checkout | producer: `results_produce.wj` (`--from-log`) |
 | `pilot7.json` | the pilot-7 report (`bench/agent-dx`, `scripts/readiness/pilot.py`) and `wj run --verify` over the nine reference solutions | any OS; the report needs recorded trials | producer: `results_produce.wj` (`--from-log`) |
 | `targets.json` | flagship engine native build error count, the web-target plan stage, the playground sample parity run; `top:web_plan=<path>` | the engine checkout; native build on the PC | producer: `results_produce.wj` (`--from-log`) |
 | `ecosystem.json` | `wj run --allow process --allow fs.read --allow fs.write --allow env.read "$WJ_ECOSYSTEM/scripts/health_sweep.wj" <wj-binary> <logdir> interp`; `sweep_total` = rows, `sweep_pass` = rows with status PASS | any OS; needs the ecosystem checkout | producer: `results_produce.wj` (counts the sweep rows) |
-| `docs.json` | `scripts/docs_gen.sh --verify` (docs-truth claim violations) and `wj run --interpret scripts/wj/check_orphan_tests.wj` (files it lists) | any OS; builds `wj-docs` | producer: `results_produce.wj` (`--claims-log`, `--orphan-log`) |
+| `docs.json` | `wj-docs check claims` (docs-truth claim violations; `WJ_DOCS` names a built `wj-docs`) and `wj run --interpret scripts/wj/check_orphan_tests.wj` (files it lists) | any OS; needs a built `wj-docs` | producer: `results_produce.wj` (`--claims-log`, `--orphan-log`) |
 | `fmt.json` | `wj run --interpret scripts/results/results_produce.wj -- fmt` (runs `cargo fmt --check`, counts `Diff in FILE` files; parse-only with `--from-log FILE`) | any OS | producer: `scripts/results/results_produce.wj` |
 | `interp-test-linux.json`, `interp-test-macos.json`, `interp-test-windows.json` | `wj run --interpret scripts/results/interp_results.wj -- test` (runs `wj test --interpret` over the whole repository; add `--os linux\|macos\|windows` to name the file, default is the host OS); writes `interp-test-<os>.json` (`total`, `failing`) through `scripts/results/results_write.wj`. Env: `WJ_BIN` (the `wj` for the nested test run, default `wj` on PATH) | the OS of the lane: Linux and macOS lanes, the Windows PC for `windows`; not timed, a loaded machine is fine | producer: this PR |
 | `interp-heuristics.json` | `wj run --interpret scripts/results/interp_results.wj -- heuristics`; writes `sites` through `scripts/results/results_write.wj`. Env: none | any OS; not timed | producer: this PR |
@@ -113,7 +125,7 @@ there is no flag to type a number in.
 ```
 export WJ_ECOSYSTEM=/path/to/windjammer-ecosystem   # packages of scripts/wj/wj.toml, and the live ecosystem counts
 wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --write
-wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # CI: the committed page and JSON match the script's definition and each other: structure, evidence references and page age (fails once the page is over 14 days old: run --write), never live counts (reads no results)
+wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # CI: the committed page and JSON match the script's definition and each other: structure, evidence references and page age (fails once the page is over 14 days old: run --write), and the provenance of each committed results file (producer, full commit, not future-dated), never live counts
 wj run --interpret scripts/wj/release_scorecard.wj -- --selftest   # fixtures: every criterion turns RED, GREEN, STALE, MISSING; results files follow the schema
 ```
 

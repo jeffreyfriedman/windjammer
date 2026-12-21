@@ -6,7 +6,10 @@
 //   key=number  one entry of `values` (a finite number; anything else is refused and nothing is written)
 //   top:key=text  a top-level string such as `top:web_plan=docs/plans/web.md`
 //   --commit    the head measured: a full 40-hex sha that names a commit here (default: `git rev-parse HEAD`); anything else exits 2
-//   --now       when it was measured: Unix seconds, or ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ` (default: now); anything else exits 2
+//   --now       when it was measured: Unix seconds, or ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ` naming a real date (default: now); a date
+//               that does not exist (2026-02-31), or one more than 10 minutes after this machine's clock, exits 2
+//   --producer  the producer script and subcommand; the scorecard reads a file only when this names the registered producer of
+//               its stem (the default, this writer itself, is never read as a measurement: run the stem's producer)
 //
 // The file is written to a temp name in DIR and renamed over the old one only when every argument checked out, so a
 // failed measurement leaves the previous file in place. Run from the repository root.
@@ -66,6 +69,19 @@ fn epoch_of(y0: int, m: int, d: int, hh: int, mm: int, ss: int) -> int {
     days * 86400 + hh * 3600 + mm * 60 + ss
 }
 
+/// Days in month `m` of year `y` (proleptic Gregorian): February has 29 days in a leap year, otherwise 28.
+fn days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        return if leap { 29 } else { 28 }
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+
+/// Seconds a `--now` may lie ahead of this machine's clock (two machines' clocks differ by a little). The scorecard
+/// refuses a file dated later than its own clock by the same allowance (CLOCK_SKEW_S in release_scorecard.wj).
+const CLOCK_SKEW_S: int = 600
+
 /// `--now`: all digits (Unix seconds), or `YYYY-MM-DDTHH:MM:SSZ`; the answer is Unix seconds. Anything else is refused.
 fn parse_now(s: string) -> int {
     if all_digits(s) {
@@ -80,8 +96,8 @@ fn parse_now(s: string) -> int {
             }
             nums.push(p.parse::<int>().unwrap_or(-1))
         }
-        if nums[1] < 1 || nums[1] > 12 || nums[2] < 1 || nums[2] > 31 || nums[3] > 23 || nums[4] > 59 || nums[5] > 60 {
-            die("--now ${s} has a field out of range")
+        if nums[0] < 1970 || nums[1] < 1 || nums[1] > 12 || nums[2] < 1 || nums[2] > days_in_month(nums[0], nums[1]) || nums[3] > 23 || nums[4] > 59 || nums[5] > 59 {
+            die("--now ${s} is not a real UTC time (month 1-12, a day that exists in that month, 00:00:00-23:59:59)")
         }
         return epoch_of(nums[0], nums[1], nums[2], nums[3], nums[4], nums[5])
     }
@@ -184,7 +200,11 @@ fn main() {
         process.exit(2)
     }
     let now_text = flag_value(args, "--now", "")
-    let now = if now_text == "" { time.now_unix() } else { parse_now(now_text) }
+    let clock = time.now_unix()
+    let now = if now_text == "" { clock } else { parse_now(now_text) }
+    if now > clock + CLOCK_SKEW_S {
+        die("--now ${now_text} is ${now - clock} seconds after this machine's clock: a measurement cannot be dated in the future")
+    }
     let head = checked_commit(flag_value(args, "--commit", ""))
     let _ = fs.create_dir_all(out_dir)
     let body = "{\n  \"schema\": 1,\n  \"producer\": \"" + escape(producer) + "\",\n  \"generated_epoch\": " + now.to_string() + ",\n  \"commit\": \"" + escape(head) + "\"" + tops + ",\n  \"values\": { " + values + " }\n}\n"
