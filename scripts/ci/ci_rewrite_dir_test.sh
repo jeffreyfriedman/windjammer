@@ -1,8 +1,9 @@
 #!/bin/sh
 # Gate for where scripts/wj/ci.wj finds the private history-rewrite directory (selftest case rw1): only WJ_CI_REWRITE names it.
 # A scratch checkout gets a planted [consumer]/history-rewrite BESIDE it whose scripts leave a mark when they run. With
-# WJ_CI_REWRITE unset, the cases that need the real scripts (m12, m12b, m14, p1-p9) must SKIP, say why, exit 0 and never run the
-# planted ones (a fresh clone has no sibling repos). With WJ_CI_REWRITE naming a directory that lacks a script, they SKIP and say so;
+# WJ_CI_REWRITE unset, the cases that need the real scripts (m12, m12b, m14, p1-p9) must SKIP, say why and never run the
+# planted ones (a fresh clone has no sibling repos). A run where every case SKIPs has 0 PASS, so trunk's z1 rule makes ci.wj exit 1
+# with "no case passed ... 0 PASS": the all-SKIP checks below assert that nonzero exit and message, never exit 0. With WJ_CI_REWRITE naming a directory that lacks a script, they SKIP and say so;
 # with it naming one that has the script, that directory is used. A git-filter-repo stand-in on PATH gets every case past its own SKIP.
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -36,13 +37,13 @@ check() { # label condition_rc output
 o=$(run_ci m12 m12b m14 p1 p5); rc=$?
 miss=0
 for c in m12 m12b m14 p1 p5; do printf '%s\n' "$o" | grep -q "^SKIP $c  WJ_CI_REWRITE is not set" || miss=1; done
-check "WJ_CI_REWRITE unset: m12, m12b, m14, p1, p5 SKIP and say WJ_CI_REWRITE is not set (exit $rc)" "$([ "$rc" = 0 ] && [ "$miss" = 0 ] && echo 0 || echo 1)" "$o"
+check "WJ_CI_REWRITE unset: m12, m12b, m14, p1, p5 SKIP and say WJ_CI_REWRITE is not set; the all-SKIP run exits 1 with the 0 PASS line (exit $rc)" "$([ "$rc" = 1 ] && printf '%s\n' "$o" | grep -q "0 PASS" && [ "$miss" = 0 ] && echo 0 || echo 1)" "$o"
 check "WJ_CI_REWRITE unset: the history-rewrite directory beside the checkout is never run" "$([ ! -e "$d/sibling-used" ] && echo 0 || echo 1)" "$o"
 o=$(WJ_CI_REWRITE="$d/empty" run_ci m12 p1 p5); rc=$?
 miss=0
 for c in m12 p1; do printf '%s\n' "$o" | grep -q "^SKIP $c  no execute.sh in WJ_CI_REWRITE" || miss=1; done
 printf '%s\n' "$o" | grep -q "^SKIP p5  no selftest.sh in WJ_CI_REWRITE" || miss=1
-check "WJ_CI_REWRITE without the scripts: m12, p1, p5 SKIP and name the missing file (exit $rc)" "$([ "$rc" = 0 ] && [ "$miss" = 0 ] && echo 0 || echo 1)" "$o"
+check "WJ_CI_REWRITE without the scripts: m12, p1, p5 SKIP and name the missing file; the all-SKIP run exits 1 with the 0 PASS line (exit $rc)" "$([ "$rc" = 1 ] && printf '%s\n' "$o" | grep -q "0 PASS" && [ "$miss" = 0 ] && echo 0 || echo 1)" "$o"
 o=$(WJ_CI_REWRITE="$d/named" run_ci p5); rc=$?
 check "WJ_CI_REWRITE with selftest.sh: p5 runs that directory's script and passes (exit $rc)" "$([ "$rc" = 0 ] && [ -e "$d/named-used" ] && echo 0 || echo 1)" "$o"
 check "... and still never the one beside the checkout" "$([ ! -e "$d/sibling-used" ] && echo 0 || echo 1)" "$o"
