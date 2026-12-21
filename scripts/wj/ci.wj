@@ -18,14 +18,15 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; the cases that run the
+//        real history-rewrite scripts (m12, m12b, m14, lane scrub cases p1-p9) need WJ_CI_REWRITE and SKIP, saying so, when it is unset
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy, 15 macOS cap (5 in flight, GitHub Free).
 //
 // Locations come from the environment, never from the clone path: WJ_CI_ROOT (the checkout holding the workflow and scripts/ci,
 // set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
-// history-rewrite directory; default: [consumer] next to the main checkout) and WJ_CI_SCRATCH (the scrub mirror directory;
+// history-rewrite directory; no default: a directory beside the clone is never read) and WJ_CI_SCRATCH (the scrub mirror directory;
 // the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
 // printed push / delete line must equal the canonical allow-rule line (HOME's histscrub mirror) or ci.sh exits 10.
 // execute.sh owns the mirror locks and ci.sh never takes them. submit runs `LANE=ci/lane-N execute.sh phase1-build`: the build is private to
@@ -182,14 +183,8 @@ fn cfg_from_env() -> Cfg {
     let home = env.get_or("HOME", "")
     let root = getenv_or("WJ_CI_ROOT", out_of("git rev-parse --show-toplevel 2>/dev/null"))
     let scratch = getenv_or("WJ_CI_SCRATCH", home + "/Library/Caches/windjammer/histscrub")
-    let mut rewrite = env.get_or("WJ_CI_REWRITE", "")
-    if rewrite == "" {
-        // [consumer] sits next to the main checkout: <main>/../[consumer] (the main checkout is the parent of the git common dir)
-        let common = out_of("git -C " + quote(root) + " rev-parse --path-format=absolute --git-common-dir 2>/dev/null")
-        if common != "" {
-            rewrite = out_of("dirname \"$(dirname " + quote(common) + ")\"") + "/[consumer]/history-rewrite"
-        }
-    }
+    // the history-rewrite directory comes only from WJ_CI_REWRITE: never guessed from the clone's location (a fresh clone has no sibling repos)
+    let rewrite = env.get_or("WJ_CI_REWRITE", "")
     let map_dir = scratch + "/backup-pre-rewrite/windjammer.filter-repo-maps"
     Cfg {
         root: root,
@@ -198,7 +193,7 @@ fn cfg_from_env() -> Cfg {
         mirror: scratch + "/windjammer.git",
         verify: scratch + "/windjammer.verify",
         map: map_dir + "/commit-map",
-        patterns: rewrite + "/forbidden-patterns.txt",
+        patterns: if rewrite == "" { "" } else { rewrite + "/forbidden-patterns.txt" },
         rewrite: rewrite,
         slug: PUBLIC_SLUG,
         push_url: PUBLIC_URL,
@@ -2143,17 +2138,20 @@ fn gap_case(real: Cfg, name: string) -> bool {
     false
 }
 
-// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
-// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
-// the real history-rewrite directory (WJ_CI_REWRITE, default [consumer] next to the main checkout); true = SKIP, named
-fn rewrite_missing(real: Cfg, name: string) -> bool {
-    if real.rewrite == "" || run("test -f " + quote(real.rewrite + "/execute.sh")).status != 0 {
-        say("SKIP " + name + "  needs the real history-rewrite directory: set WJ_CI_REWRITE (now '" + real.rewrite + "') to a checkout of [consumer]/history-rewrite")
-        return true
+// The cases that run the real history-rewrite scripts read them only from WJ_CI_REWRITE (never from a directory beside the clone):
+// "" when FILE is there, else the reason the case SKIPs.
+fn rewrite_skip_reason(real: Cfg, file: string) -> string {
+    if real.rewrite == "" {
+        return "WJ_CI_REWRITE is not set (the private history-rewrite directory; it is never looked for beside the clone)"
     }
-    false
+    if run("test -f " + quote(real.rewrite + "/" + file)).status != 0 {
+        return "no " + file + " in WJ_CI_REWRITE (" + real.rewrite + ")"
+    }
+    ""
 }
 
+// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
+// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
 fn mirror_case(real: Cfg, name: string) -> bool {
     if name == "m12c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2165,7 +2163,9 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b
     }
-    if rewrite_missing(real, name) {
+    let why = rewrite_skip_reason(real, "execute.sh")
+    if why != "" {
+        say("SKIP " + name + "  " + why)
         return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
@@ -2276,7 +2276,9 @@ fn no_leftovers(lw: LaneWorld) -> int {
 }
 
 fn lane_case(real: Cfg, name: string) -> bool {
-    if rewrite_missing(real, name) {
+    let why = rewrite_skip_reason(real, if name == "p5" { "selftest.sh" } else { "execute.sh" })
+    if why != "" {
+        say("SKIP " + name + "  " + why)
         return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
@@ -2827,14 +2829,25 @@ fn run_case(real: Cfg, name: string) -> bool {
         let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
         return a
     }
-    if name == "c1" {
+    if name == "sc1" {
         // shard.wj's count cross-check: a log where cargo's summary and the per-test tally disagree must fail the shard, an agreeing one must not
         let o = run("cd " + quote(real.root) + " && WJ=" + quote(getenv_or("WJ", "wj")) + " sh scripts/ci/selftest/shard_count_selftest.sh 2>&1")
         let mut ok = true
         for line in o.out.split("\n") {
             if line.starts_with("FAIL ") { ok = false }
         }
-        return show("c1", "shard_count_selftest.sh: disagree.log fails the shard, agree.log passes", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return show("sc1", "shard_count_selftest.sh: disagree.log fails the shard, agree.log passes", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+    }
+    if name == "rw1" {
+        // the history-rewrite directory comes only from WJ_CI_REWRITE: one planted beside a scratch checkout is never run, and the cases
+        // that need it SKIP with the reason (a fresh clone has no sibling repos)
+        let o = run("WJ=" + quote(getenv_or("WJ", "wj")) + " sh " + quote(real.root + "/scripts/ci/ci_rewrite_dir_test.sh") + " 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        let a = show("rw1", "ci_rewrite_dir_test.sh: every case PASSes (no sibling history-rewrite read, SKIP with the reason, WJ_CI_REWRITE honored)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return a
     }
     if name == "e4" {
         // job-spec options: repeat=N and nocapture=1 reach the matrix; anything else is refused (fail closed)
@@ -3165,7 +3178,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "c1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
