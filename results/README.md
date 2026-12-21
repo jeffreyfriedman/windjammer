@@ -46,6 +46,40 @@ All files are written by the PC verification flow. Key names are the contract.
 | `interp-switch-qual.json` | `parity_ecosystem`, `parity_game`, `parity_tool` (kernels where the walker and the engine with both switches on disagree), `timing_regressions` | the switch-qualification run over the ecosystem, game and tool kernels |
 | `interp-vs-rust.json` | `interp_total_s`, `rust_total_s` | the benchmark suite run interpreted and as compiled Rust; the row has no threshold until the owner sets one |
 
+## Produce with
+
+Every file is written with one command, `scripts/wj/results_write.wj`, so the shape (schema 1, `generated_epoch`, `commit`,
+atomic rename, refusal of a non-number) is the same everywhere. Run it from the repository root; it needs `WJ_ECOSYSTEM`
+(its packages come from the ecosystem checkout) and any `wj` on PATH:
+
+```
+export WJ_ECOSYSTEM=/path/to/windjammer-ecosystem
+wj run --interpret scripts/wj/results_write.wj -- <file stem> [--out DIR] [--commit SHA] key=number ... [top:key=text]
+# e.g.  wj run --interpret scripts/wj/results_write.wj -- suite new_failures=0 known_failures_seen=67 total=9000
+```
+
+A non-number, an unknown flag or a missing name exits 2 and leaves the old file untouched. The measure step comes first;
+run the write step only when it finished. "Producer" says what exists today: a script that prints the numbers, or "none
+yet" (the measure column is then the command whose output the flow reads by hand, and the PR that adds a script for it
+changes this table).
+
+| File | Measure (from the repository root) | OS / needs | Producer |
+|---|---|---|---|
+| `suite.json` | `~/src/wj-wt/bin/slot2.sh run -- cargo test --release --test all` on the integration head; `new_failures` = failing tests not in `.config/known-test-failures.txt`, `known_failures_seen` = those that are, `total` = tests run | any OS; a quiet machine, one whole suite at a time | none yet |
+| `explain-counts.json` | `wj explain-ownership` over the convergence corpus (`docs/design/ownership-decided-once.md`); `d_width_owners` = findings | any OS; needs a built `wj` | none yet |
+| `build-meter.json` | synthetic library builds at N=50/100/200 under `/usr/bin/time -l` (macOS) or `-v` (GNU), the way `scripts/wj/build_ceiling_gate.wj` measures one build (`wj run --allow process --allow 'fs.read=**' --allow 'fs.write=**' scripts/wj/build_ceiling_gate.wj <wj-binary>`) | macOS or Linux; a quiet machine | none yet (the gate measures one build, not the N series) |
+| `engine-transpile.json` | `wj build --no-cargo` of the flagship engine library under `/usr/bin/time -l`/`-v`; `peak_rss_mb`, `wall_s` | macOS or Linux; needs the engine checkout | none yet |
+| `pilot7.json` | the pilot-7 report (`bench/agent-dx`, `scripts/readiness/pilot.py`) and `wj run --verify` over the nine reference solutions | any OS; the report needs recorded trials | none yet |
+| `targets.json` | flagship engine native build error count, the web-target plan stage, the playground sample parity run; `top:web_plan=<path>` | the engine checkout; native build on the PC | none yet |
+| `ecosystem.json` | `wj run --allow process --allow fs.read --allow fs.write --allow env.read "$WJ_ECOSYSTEM/scripts/health_sweep.wj" <wj-binary> <logdir> interp`; `sweep_total` = rows, `sweep_pass` = rows with status PASS | any OS; needs the ecosystem checkout | the sweep prints the rows; counting them is by hand |
+| `docs.json` | `scripts/docs_gen.sh --verify` (docs-truth claim violations) and `wj run --interpret scripts/wj/check_orphan_tests.wj` (files it lists) | any OS; builds `wj-docs` | the two checks exist; the JSON is written by hand |
+| `fmt.json` | `cargo fmt --check` (count the files it reports) | any OS | none yet |
+| `interp-test-linux.json`, `interp-test-macos.json`, `interp-test-windows.json` | `wj run --interpret scripts/wj/interp_results.wj -- test` | the OS of the lane; the file name follows the OS | producer: this PR |
+| `interp-heuristics.json` | `wj run --interpret scripts/wj/interp_results.wj -- heuristics` | any OS | producer: this PR |
+| `interp-dogfood.json` | `wj run --interpret scripts/wj/interp_results.wj -- dogfood` (needs `WJ_ECOSYSTEM`, `WJ_GAME`, `WJ_TOOL` or checkouts beside the repository) | any OS | producer: this PR |
+| `interp-switch-qual.json` | `wj run --interpret scripts/wj/interp_results.wj -- switch-qual` | any OS | producer: this PR |
+| `interp-vs-rust.json` | `wj run --interpret scripts/wj/interp_results.wj -- vs-rust --interp-s N --rust-s M` (records totals the benchmark harness measured) | quiet machine, compiled Rust available | producer: this PR (writer); the harness is t-c2be93 |
+
 Names that mention the flagship engine stay generic in this public repository; the flow knows which private project they
 map to. The scorecard row for the web stage ends with `plan: <web_plan>`, so a reader finds the plan document without this
 repository naming the project.
