@@ -109,7 +109,7 @@ fn temp_dir_uses_outside_the_helper_stay_within_the_ceiling_allowlist() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     let head: ratchet::Counts = found.iter().map(|(k, v)| (k.clone(), *v as u64)).collect();
     let tree = Scratch::new("ratchet-tmp-base");
-    let v = ratchet::check_against_base("tmp allowlist", repo(), ALLOWLIST, ratchet::Format::Tsv, None, &["tests", "scripts"], tree.path(), &head, &|r| {
+    let v = ratchet::check_against_base("tmp allowlist", repo(), ratchet::Ceiling { rel: ALLOWLIST, format: ratchet::Format::Tsv, section: None }, &["tests", "scripts"], tree.path(), &head, &|r| {
         scan(r).into_iter().map(|(k, v)| (k, v as u64)).collect()
     });
     assert!(v.is_empty(), "temp uses rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}", v.join("\n"));

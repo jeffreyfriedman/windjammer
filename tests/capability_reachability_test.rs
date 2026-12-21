@@ -128,9 +128,7 @@ fn assert_not_above_merge_base(r: &reach::Report) {
     let v = ratchet::check_against_base(
         "dead capabilities",
         &root(),
-        ALLOWLIST,
-        ratchet::Format::Toml,
-        None,
+        ratchet::Ceiling { rel: ALLOWLIST, format: ratchet::Format::Toml, section: None },
         &["src", "crates/windjammer-lsp/src", "crates/windjammer-mcp/src", "docs/MODULE_MAP.toml", "Cargo.toml"],
         tree.path(),
         &head,

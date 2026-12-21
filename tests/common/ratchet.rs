@@ -252,6 +252,15 @@ pub fn guard_files(repo: &Path, base: &str) -> Vec<String> {
     out
 }
 
+/// Which ceiling file a base guard reads: its repo-relative path, its row format, and (TOML only) the section
+/// whose rows apply.
+#[derive(Clone, Copy, Debug)]
+pub struct Ceiling<'a> {
+    pub rel: &'a str,
+    pub format: Format,
+    pub section: Option<&'a str>,
+}
+
 /// The base guard for a ratchet whose measurement is a function of a source tree: extract `dirs` of the base
 /// into `dest` (an empty `Scratch`), measure there with `measure_base(root)`, and require
 /// `head <= base` per key unless this PR added a raise marker for the key. Returns the violations (empty when
@@ -259,9 +268,7 @@ pub fn guard_files(repo: &Path, base: &str) -> Vec<String> {
 pub fn check_against_base(
     label: &str,
     repo: &Path,
-    ceiling_rel: &str,
-    format: Format,
-    section: Option<&str>,
+    ceiling: Ceiling<'_>,
     dirs: &[&str],
     dest: &Path,
     head: &Counts,
@@ -276,9 +283,9 @@ pub fn check_against_base(
         return Vec::new();
     }
     let base_measured = measure_base(dest);
-    let base_text = git_show(repo, &base, ceiling_rel).unwrap_or_default();
-    let head_text = std::fs::read_to_string(repo.join(ceiling_rel)).unwrap_or_default();
-    let allowed = raise_allowed(&base_text, &head_text, format, section);
+    let base_text = git_show(repo, &base, ceiling.rel).unwrap_or_default();
+    let head_text = std::fs::read_to_string(repo.join(ceiling.rel)).unwrap_or_default();
+    let allowed = raise_allowed(&base_text, &head_text, ceiling.format, ceiling.section);
     slack_reuse(label, head, &base_measured, &allowed)
 }
 

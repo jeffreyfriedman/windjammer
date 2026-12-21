@@ -8,13 +8,15 @@
 # docs/MODULE_MAP.toml (layer, allowed_imports) with a MODULE.md.
 # Source of truth: tests/architecture.rs.
 set -euo pipefail
+tmpd=$(mktemp -d "${TMPDIR:-/tmp}/arch-baselines.XXXXXX")
+trap 'rm -rf "$tmpd"' EXIT
 cd "$(dirname "$0")/.."
 case "${1:-}" in
   "") test_name=regenerate_architecture_baselines ;;
   *) echo "usage: $0" >&2; exit 2 ;;
 esac
 . "$(pwd)/scripts/lib/test-count.sh"
-log=$(mktemp "${TMPDIR:-/tmp}/arch-baselines.XXXXXX")
+log=$(mktemp "$tmpd/arch-baselines.XXXXXX")
 cargo test --release --test all "architecture::${test_name}" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
 cat "$log"
 tc_require "$log" || { rm -f "$log"; exit 1; }

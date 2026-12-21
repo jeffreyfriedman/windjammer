@@ -276,9 +276,7 @@ fn assert_no_regression(section: &str) {
     let v = ratchet::check_against_base(
         &format!("heuristic [{section}]"),
         &root(),
-        ALLOWLIST_PATH,
-        ratchet::Format::Toml,
-        Some(section),
+        ratchet::Ceiling { rel: ALLOWLIST_PATH, format: ratchet::Format::Toml, section: Some(section) },
         &["src"],
         tree.path(),
         &measured[section],

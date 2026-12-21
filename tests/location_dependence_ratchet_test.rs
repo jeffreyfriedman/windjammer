@@ -88,7 +88,7 @@ fn location_probes_do_not_grow() {
     let d = compare(&head, &load_baseline());
     assert!(d.regressions.is_empty(), "filesystem probes grew in src/codegen (decide from declarations):\n{}", format_diff("grew", &d.regressions));
     let tree = scratch::Scratch::new("ratchet-loc-base");
-    let v = ratchet::check_against_base("location probes", &root(), BASELINE_PATH, ratchet::Format::Toml, None, &["src"], tree.path(), &head, &measure_at);
+    let v = ratchet::check_against_base("location probes", &root(), ratchet::Ceiling { rel: BASELINE_PATH, format: ratchet::Format::Toml, section: None }, &["src"], tree.path(), &head, &measure_at);
     assert!(v.is_empty(), "filesystem probes rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}", v.join("\n"));
 }
 
