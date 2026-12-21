@@ -313,11 +313,12 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
                 return;
             }
         };
-        out.defined.extend(extern_defs(&ffi_files));
+        let defs = extern_defs(&ffi_files);
+        out.defined.extend(defs.iter().cloned());
         for d in externs(&programs) {
             // an `extern fn` links by symbol: the package whose `ffi` code defines it serves it, however many
             // packages declare it (an app declares what a sibling's `ffi` defines)
-            if !defines_extern(&ffi_files, &d.name) {
+            if !defs.contains(&d.name) {
                 continue;
             }
             match crate_fn_sig_in(&Opaque { krate, types: &[], self_ty: None }, d) {
@@ -505,12 +506,6 @@ fn extern_defs(files: &[syn::File]) -> BTreeSet<String> {
     d.0
 }
 
-/// Does one of the parsed files define the C symbol `name`?
-#[cfg(test)]
-fn defines_extern(files: &[syn::File], name: &str) -> bool {
-    extern_defs(files).contains(name)
-}
-
 /// The path segments that follow the crate `sibling` (or a name it is imported under) in the parsed files, without repeats:
 /// the second segment of every `use` path and every path in an expression, a type, a pattern or a macro's arguments
 /// (`sib::ffi::x` -> `ffi`; `use sib::{A, B}` -> `{..}`; `pub use sib::*` -> `*`).
@@ -649,18 +644,21 @@ mod tests {
         let ffi = parsed(
             "#[no_mangle]\npub extern \"C\" fn wal_delete_ffi(p: FfiString) -> bool { true }\n",
         );
-        assert!(defines_extern(&ffi, "wal_delete_ffi"));
-        assert!(!defines_extern(&ffi, "wal_delete"));
-        assert!(!defines_extern(&ffi, "other_ffi"));
+        assert!(extern_defs(&ffi).contains("wal_delete_ffi"));
+        assert!(!extern_defs(&ffi).contains("wal_delete"));
+        assert!(!extern_defs(&ffi).contains("other_ffi"));
     }
 
     #[test]
     fn an_extern_is_defined_by_an_item_not_by_text() {
         // a comment, a string, a foreign declaration, a non-C function and a generic spelling the old text search got wrong
         let decoys = parsed("// pub extern \"C\" fn hidden_ffi(x: i64) -> i64 {}\n/* extern \"C\" fn hidden_ffi( */\nconst S: &str = \"extern \\\"C\\\" fn hidden_ffi(\";\nextern \"C\" { pub fn hidden_ffi(x: i64) -> i64; }\nfn hidden_ffi(x: i64) -> i64 { x }\n");
-        assert!(!defines_extern(&decoys, "hidden_ffi"));
+        assert!(!extern_defs(&decoys).contains("hidden_ffi"));
         let spaced = parsed("pub extern \"C\" fn   shown_ffi <T: Copy> (x: T) -> T { x }\nmod inner { #[no_mangle] pub extern \"C\" fn nested_ffi() {} }\n");
-        assert!(defines_extern(&spaced, "shown_ffi") && defines_extern(&spaced, "nested_ffi"));
+        assert!(
+            extern_defs(&spaced).contains("shown_ffi")
+                && extern_defs(&spaced).contains("nested_ffi")
+        );
     }
 
     #[test]
