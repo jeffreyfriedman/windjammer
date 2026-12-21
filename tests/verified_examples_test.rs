@@ -242,10 +242,48 @@ fn harness_rejects_wrong_output() {
 #[test]
 fn manifest_and_docs_index_are_fresh() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest = windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
-    let committed: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir().join("manifest.json")).expect("manifest.json: run `wj agent-index`")).unwrap();
-    assert_eq!(manifest, committed, "examples/verified/manifest.json is stale: run `wj agent-index`");
+    // examples/verified/manifest.json is build output (gitignored; `wj agent-index` writes it), so the gate checks the
+    // generator: it renders identically twice and lists every example file once, in file-name order.
+    let manifest = || windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
+    assert_eq!(manifest(), manifest(), "the verified-example manifest must render identically twice");
+    assert_eq!(manifest_problems(&manifest(), &example_files()), Vec::<String>::new());
     // docs_index.json is build output (gitignored, embedded through OUT_DIR): the gate is that the render is deterministic.
     let render = || serde_json::to_value(windjammer::agent_index::docs_search::build_index(root).unwrap()).unwrap();
     assert_eq!(render(), render(), "the docs index must render identically twice");
+}
+
+/// `*.wj` file names in the corpus, sorted.
+fn example_files() -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir())
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().to_string()))
+        .filter(|n| n.ends_with(".wj"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// What is wrong with a manifest render: its `count` or its `file` list differs from the corpus.
+fn manifest_problems(manifest: &serde_json::Value, files: &[String]) -> Vec<String> {
+    let listed: Vec<String> = manifest["examples"].as_array().map(|a| a.iter().filter_map(|e| e["file"].as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut out = Vec::new();
+    if manifest["count"].as_u64() != Some(files.len() as u64) {
+        out.push(format!("count is {} but the corpus has {} files", manifest["count"], files.len()));
+    }
+    if listed != files {
+        out.push(format!("listed files differ from the corpus: listed {} of {}", listed.len(), files.len()));
+    }
+    out
+}
+
+/// Must-fail: a manifest generator that drops an example, or miscounts, is caught.
+#[test]
+fn manifest_generator_that_drops_an_example_is_caught() {
+    let files = example_files();
+    let mut dropped = windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
+    dropped["examples"].as_array_mut().unwrap().remove(0);
+    assert_eq!(manifest_problems(&dropped, &files).len(), 1, "a dropped example must be reported");
+    let mut miscounted = windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
+    miscounted["count"] = serde_json::json!(files.len() + 1);
+    assert_eq!(manifest_problems(&miscounted, &files).len(), 1, "a wrong count must be reported");
 }
