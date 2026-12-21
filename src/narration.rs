@@ -10,7 +10,8 @@
 //!
 //! Quiet is a property of the thread. Work the pipeline hands to other threads carries it: a parallel section maps
 //! through [`carried`] (or captures [`current`] and runs each item through [`Narration::within`]); gate:
-//! `tests/build_narration_is_per_build_test.rs`. A panic inside a quiet build prints no message either.
+//! `tests/build_narration_is_per_build_test.rs`. A panic inside a quiet build prints no message either
+//! (`crate::quiet_panics`, which owns the process's one panic hook).
 
 use std::cell::Cell;
 
@@ -60,26 +61,13 @@ impl Narration {
                 QUIET.with(|q| q.set(self.0));
             }
         }
-        if self.quiet {
-            quiet_panics();
-        }
         let _restore = Restore(QUIET.with(|q| q.replace(self.quiet)));
-        f()
+        if self.quiet {
+            crate::quiet_panics::quietly(f)
+        } else {
+            f()
+        }
     }
-}
-
-/// Install, once, a panic hook that leaves out the message of a panic on a quiet thread and otherwise defers to the
-/// hook that was in place.
-fn quiet_panics() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            if !is_quiet() {
-                previous(info);
-            }
-        }));
-    });
 }
 
 /// `print!` unless this thread's narration is silenced ([`quietly`]).
