@@ -57,7 +57,10 @@ pub fn run(start: &Path, yes: bool) -> Result<()> {
     } else if !yes {
         crate::nprintln!("  dry run: pass --yes to remove");
     } else {
-        crate::nprintln!("  removed {removed} generated director{}", if removed == 1 { "y" } else { "ies" });
+        crate::nprintln!(
+            "  removed {removed} generated director{}",
+            if removed == 1 { "y" } else { "ies" }
+        );
     }
     Ok(())
 }

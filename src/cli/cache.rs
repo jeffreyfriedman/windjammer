@@ -139,6 +139,11 @@ pub fn execute_warm() -> Result<()> {
         .status()?;
     anyhow::ensure!(status.success(), "warm-up build failed");
     let s = cargo_cache::status();
-    crate::nprintln!("{} runtime cache ready ({} in {})", "Warm:".green().bold(), format_size(s.shared_bytes), s.shared.display());
+    crate::nprintln!(
+        "{} runtime cache ready ({} in {})",
+        "Warm:".green().bold(),
+        format_size(s.shared_bytes),
+        s.shared.display()
+    );
     Ok(())
 }

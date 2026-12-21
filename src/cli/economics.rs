@@ -112,7 +112,10 @@ pub fn execute(file: &Path, dims: &[String], twin: Option<&Path>, json: bool) ->
         crate::nprintln!("{}", serde_json::to_string_pretty(&doc)?);
         return Ok(());
     }
-    crate::nprintln!("{} (source dimension, docs/economics/DEFINITION.md D7)", file.display());
+    crate::nprintln!(
+        "{} (source dimension, docs/economics/DEFINITION.md D7)",
+        file.display()
+    );
     let row = |name: &str, w: usize, r: Option<usize>| match r {
         Some(r) => crate::nprintln!(
             "  {name:<9} {w:>6}   twin {r:>6}   ratio {}",

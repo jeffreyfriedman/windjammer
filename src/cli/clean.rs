@@ -56,7 +56,11 @@ fn remove_sidecars(root: &Path) {
     for p in &removed {
         crate::nprintln!("  {} {}", "removed".green(), p.display());
     }
-    crate::nprintln!("  {} {} legacy sidecar(s) removed", "done".green().bold(), removed.len());
+    crate::nprintln!(
+        "  {} {} legacy sidecar(s) removed",
+        "done".green().bold(),
+        removed.len()
+    );
 }
 
 /// Temp dirs younger than this are left alone (another process may be using them).

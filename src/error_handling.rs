@@ -179,7 +179,9 @@ pub fn lint_project(
             "{}",
             "Note: Full linting integration with windjammer-lsp coming soon.".yellow()
         );
-        crate::nprintln!("      The diagnostics engine is implemented and tested (83 tests passing).");
+        crate::nprintln!(
+            "      The diagnostics engine is implemented and tested (83 tests passing)."
+        );
         crate::nprintln!("      Use the LSP server for real-time linting in your editor.");
     }
 

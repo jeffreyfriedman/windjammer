@@ -138,7 +138,9 @@ mod tests {
     #[test]
     fn a_captured_state_carries_to_another_thread_and_no_further() {
         let state = quietly(current);
-        let seen = std::thread::spawn(move || (is_quiet(), state.within(is_quiet), is_quiet())).join().unwrap();
+        let seen = std::thread::spawn(move || (is_quiet(), state.within(is_quiet), is_quiet()))
+            .join()
+            .unwrap();
         assert_eq!(seen, (false, true, false));
     }
 }

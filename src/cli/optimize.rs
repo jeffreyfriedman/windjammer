@@ -77,11 +77,19 @@ pub fn list(json: bool) -> Result<()> {
             .iter()
             .map(|p| serde_json::json!({"name": p.name, "default_on": p.default_on, "rewrite": p.rewrite, "soundness": format!("{DOC}{}", p.soundness)}))
             .collect();
-        crate::nprintln!("{}", serde_json::to_string_pretty(&serde_json::json!({ "passes": v }))?);
+        crate::nprintln!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "passes": v }))?
+        );
         return Ok(());
     }
     for p in PASSES {
-        crate::nprintln!("{:<16} {:<4} {}", p.name, if p.default_on { "on" } else { "off" }, p.rewrite);
+        crate::nprintln!(
+            "{:<16} {:<4} {}",
+            p.name,
+            if p.default_on { "on" } else { "off" },
+            p.rewrite
+        );
         crate::nprintln!("{:<21} soundness: {DOC}{}", "", p.soundness);
     }
     Ok(())
@@ -123,6 +131,10 @@ pub fn explain(file: &Path, only: Option<&str>, json: bool) -> Result<()> {
         crate::nprintln!("  {}: {} edit(s)  {}", p.name, n, p.rewrite);
         crate::nprintln!("    soundness: {DOC}{}", p.soundness);
     }
-    crate::nprintln!("  .clone() in the emitted Rust: {} before, {} after", clones(&before), clones(&out.code));
+    crate::nprintln!(
+        "  .clone() in the emitted Rust: {} before, {} after",
+        clones(&before),
+        clones(&out.code)
+    );
     Ok(())
 }

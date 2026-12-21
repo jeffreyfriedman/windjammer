@@ -18,11 +18,27 @@ pub fn update(dir: Option<&Path>) -> Result<()> {
     lock::update(&root).map_err(anyhow::Error::msg)?;
     let after = lock::read_lock(&root);
     if before == after {
-        crate::nprintln!("{} is up to date ({} package(s))", lock::LOCKFILE, after.packages.len());
+        crate::nprintln!(
+            "{} is up to date ({} package(s))",
+            lock::LOCKFILE,
+            after.packages.len()
+        );
     } else {
-        crate::nprintln!("wrote {} ({} package(s), dependencies first)", lock::LOCKFILE, after.packages.len());
+        crate::nprintln!(
+            "wrote {} ({} package(s), dependencies first)",
+            lock::LOCKFILE,
+            after.packages.len()
+        );
         for (name, e) in &after.packages {
-            crate::nprintln!("  {name}  {}{}", e.source, if e.rev.is_empty() { String::new() } else { format!(" @ {}", &e.rev[..e.rev.len().min(12)]) });
+            crate::nprintln!(
+                "  {name}  {}{}",
+                e.source,
+                if e.rev.is_empty() {
+                    String::new()
+                } else {
+                    format!(" @ {}", &e.rev[..e.rev.len().min(12)])
+                }
+            );
         }
     }
     Ok(())

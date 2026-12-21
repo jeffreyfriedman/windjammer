@@ -137,7 +137,15 @@ pub fn report_build_lints(file: &Path, gate_reports_errors: bool) {
     if !compact {
         for d in &lints {
             let would_fail = d.level == crate::linter::LintLevel::Error;
-            crate::neprintln!("{}{}", d, if would_fail { "  (error in `wj build`)" } else { "" });
+            crate::neprintln!(
+                "{}{}",
+                d,
+                if would_fail {
+                    "  (error in `wj build`)"
+                } else {
+                    ""
+                }
+            );
         }
         return;
     }

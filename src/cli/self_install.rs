@@ -66,7 +66,12 @@ fn install_compiler_binary(bin: &Path, dry_run: bool) -> Result<usize> {
 
     let dest = bin.join("wj");
     if dry_run {
-        crate::nprintln!("  {} wj: {} -> {}", "would install".yellow(), source.display(), dest.display());
+        crate::nprintln!(
+            "  {} wj: {} -> {}",
+            "would install".yellow(),
+            source.display(),
+            dest.display()
+        );
         return Ok(1);
     }
     if source == &dest {
@@ -105,7 +110,13 @@ fn install_plugins(bin: &Path, dry_run: bool, plugin_dirs: &[PathBuf]) -> Result
             if source.exists() {
                 let dest = bin.join(name);
                 if dry_run {
-                    crate::nprintln!("  {} {}: {} -> {}", "would install".yellow(), name, source.display(), dest.display());
+                    crate::nprintln!(
+                        "  {} {}: {} -> {}",
+                        "would install".yellow(),
+                        name,
+                        source.display(),
+                        dest.display()
+                    );
                     count += 1;
                     break;
                 }
@@ -146,7 +157,12 @@ fn install_stdlib(dry_run: bool) -> Result<()> {
     }
     crate::embedded_assets::write_to(crate::embedded_assets::Asset::StdWj, &std_dest)
         .with_context(|| format!("Failed to install stdlib into {}", std_dest.display()))?;
-    crate::nprintln!("  {} stdlib ({} files) -> {}", "installed".green(), files, std_dest.display());
+    crate::nprintln!(
+        "  {} stdlib ({} files) -> {}",
+        "installed".green(),
+        files,
+        std_dest.display()
+    );
     Ok(())
 }
 

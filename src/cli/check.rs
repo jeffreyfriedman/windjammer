@@ -186,7 +186,10 @@ fn watch_loop(root: &Path, json: bool, fix: bool, format: render::Format, no_ign
         let before = check::watch::snapshot(root);
         let _ = run_once(root, json, fix, format, no_ignore)?;
         if !json {
-            crate::neprintln!("watching {} for changes (Ctrl-C to stop)...", root.display());
+            crate::neprintln!(
+                "watching {} for changes (Ctrl-C to stop)...",
+                root.display()
+            );
         }
         check::watch::wait_for_change(root, &before, Duration::from_millis(250));
     }

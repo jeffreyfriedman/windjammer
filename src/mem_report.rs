@@ -104,7 +104,10 @@ impl MemReport {
     /// Print a report line for a phase boundary (no-op when the report is off).
     pub fn phase(&self, name: &str) {
         if let Some(start) = self.start {
-            crate::neprintln!("{}", format_line(start.elapsed().as_millis(), sample(), name));
+            crate::neprintln!(
+                "{}",
+                format_line(start.elapsed().as_millis(), sample(), name)
+            );
         }
     }
 

@@ -189,7 +189,11 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
                                 // Only copy hand-written .rs files (like ffi.rs)
                                 let dest = output_dir.join(name);
                                 if let Err(e) = std::fs::copy(&path, &dest) {
-                                    crate::neprintln!("Warning: Failed to copy {}: {}", name_str, e);
+                                    crate::neprintln!(
+                                        "Warning: Failed to copy {}: {}",
+                                        name_str,
+                                        e
+                                    );
                                 }
                             } else {
                                 crate::neprintln!(
