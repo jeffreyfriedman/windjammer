@@ -10,6 +10,7 @@ edition = "2025"
 # and the scratch directories.
 [capabilities]
 fs.read = ["./**", "../../**", "/tmp/**", "$TMP/**"]
-fs.write = ["./**", "../../**", "/tmp/**", "$TMP/**"]
+# sources are named by suffix (`*.wj`): a bare `**` never reaches them (build-meter writes its synthetic programs)
+fs.write = ["./**", "../../**", "/tmp/**", "$TMP/**", "/tmp/**/*.wj", "$TMP/**/*.wj"]
 process = ["sh", "git", "env"]
 env.read = ["*"]

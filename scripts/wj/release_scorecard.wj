@@ -1134,7 +1134,7 @@ fn beta_os_suite(ms: Vec<Metric>, c: Ctx, id: string, name: string) -> Vec<Metri
 fn beta_bug_issues(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let id = "ib_bug_issues_open"
     if c.bug_repo == "" {
-        return unavailable(ms, id, "missing", "WJ_BUG_REPO is not set (owner/name of the compiler repository)")
+        return unavailable(ms, id, "missing", "WJ_BUG_REPO is not set and no origin remote names the compiler repository (set WJ_BUG_REPO=owner/name)")
     }
     let cmd = quote(c.gh) + " issue list --repo " + quote(c.bug_repo) + " --label bug --state open --limit 1000 --json number </dev/null"
     let out = match sh_in(c.root, cmd) {
@@ -1636,7 +1636,13 @@ fn check_producers(scratch: string, now: int, fails: Vec<string>) -> Vec<string>
     f
 }
 
-fn selftest(base_now: int, scratch: string) -> bool {
+fn selftest(base_now: int, scratch_in: string) -> bool {
+    // absolute: the fixture contexts run commands from their own root
+    let _ = sh("mkdir -p " + quote(scratch_in))
+    let scratch = match sh("cd " + quote(scratch_in) + " && pwd") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => scratch_in,
+    }
     let mut fails: Vec<string> = Vec::new()
     let red_dir = stage(scratch, "red", true, base_now)
     let green_dir = stage(scratch, "green", false, base_now)
