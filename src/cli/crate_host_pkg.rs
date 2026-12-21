@@ -21,8 +21,11 @@ pub struct PkgCrate {
     pub lib_rs: String,
     /// Every Rust file the crate mounts (their contents are part of the host key).
     pub inputs: Vec<PathBuf>,
-    /// Sibling Windjammer packages whose `ffi` module this crate's Rust names (`sib::ffi::..`), as crate names.
-    pub needs: Vec<String>,
+    /// The package directory (canonical) this crate is the Rust half of.
+    pub pkg_dir: PathBuf,
+    /// Sibling Windjammer packages whose `ffi` module this crate's Rust names (`sib::ffi::..`): the name Rust code uses
+    /// (the Cargo dependency key) and the sibling's canonical directory. A sibling is found by directory, never by name.
+    pub needs: Vec<(String, PathBuf)>,
 }
 
 /// The Rust halves of a program's packages.
@@ -36,6 +39,12 @@ pub struct PkgHalves {
     pub problems: Vec<String>,
     /// Rust halves the host cannot serve yet, each with its reason (W0020, a warning); the calls into them stay unbridged.
     pub unserved: Vec<String>,
+    /// Every `extern fn` the packages' `.wj` code declares, with the file that declares it.
+    pub declared: Vec<(String, PathBuf)>,
+    /// Every C symbol the packages' `ffi` code defines (`extern "C" fn` items).
+    pub defined: std::collections::BTreeSet<String>,
+    /// Some package has an `ffi` module (the program has a Rust half to check the declarations against).
+    pub ffi_seen: bool,
 }
 
 impl PkgHalves {
@@ -69,18 +78,20 @@ impl PkgHalves {
 }
 
 /// The packages whose Rust half the program can reach: the root package (named by its library name) and every
-/// Windjammer path dependency, `(crate name, package directory, the dependencies its own wj.toml declares)`.
-fn packages(project_root: &Path) -> Vec<(String, PathBuf, Vec<crate::package::graph::DepNode>)> {
+/// Windjammer path dependency, `(crate name, canonical package directory)`, from the one walk of the dependency graph
+/// (`graph::package_graph`, the one `wj build` and the interpreter's loader use).
+fn packages(
+    project_root: &Path,
+    graph: &crate::package::graph::PackageGraph,
+) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
-    // one walk of the dependency graph (`graph::package_graph`, the one `wj build` and the interpreter's loader use):
-    // each package's own `wj.toml` declarations come from it, so the host links exactly the declared edges
-    let graph = crate::package::graph::package_graph(project_root, false).ok();
+    let root = crate::package::cargo_edges::canon(project_root);
     if let Some(name) = crate::module_system::project::own_lib_name(project_root) {
-        out.push((name, project_root.to_path_buf(), graph.as_ref().map(|g| g.declares.clone()).unwrap_or_default()));
+        out.push((name, root));
     }
-    for step in graph.iter().flat_map(|g| g.steps.iter()) {
-        if !out.iter().any(|(_, d, _)| d == &step.dir) {
-            out.push((step.node.crate_name(), step.dir.clone(), step.declares.clone()));
+    for step in &graph.steps {
+        if !out.iter().any(|(_, d)| d == &step.dir) {
+            out.push((step.node.crate_name(), step.dir.clone()));
         }
     }
     out
@@ -211,23 +222,17 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     format!("pub mod __wj_extern {{\n    mod raw {{\n        #[allow(improper_ctypes, clashing_extern_declarations)]\n        extern \"C\" {{\n{raw}        }}\n    }}\n{wrap}}}\n")
 }
 
-fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepNode], out: &mut PkgHalves) {
+fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else { return };
-    let declared = declared_siblings(declares);
-    for (name, path, root) in cargo_siblings(dir, &cargo) {
-        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        if !declared.iter().any(|(_, r)| canon(r) == canon(&root)) {
-            out.problems.push(format!(
-                "WJ0221: package `{krate}`: its Cargo.toml links the Windjammer package `{name}` ({path}) but its wj.toml does not declare it; add `{name} = {{ path = \"{path}\" }}` under [dependencies] in {}",
-                dir.join("wj.toml").display()
-            ));
-        }
-    }
     let lib_rel = cargo.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs").to_string();
     let lib = dir.join(&lib_rel);
     let files = wj_files(dir);
-    let texts: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
+    let sources_wj: Vec<(PathBuf, String)> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
+        .collect();
+    let texts: Vec<String> = sources_wj.iter().map(|(_, t)| t.clone()).collect();
     let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
     let dir_name = format!("wj_pkg_{krate}");
     let mut lib_rs = String::from("// generated by wj (crate host: a package's own Rust half). Do not edit.\n#![allow(dead_code, unused_imports, unused_variables, non_snake_case, clippy::all)]\n");
@@ -281,8 +286,20 @@ fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepN
     }
     // `extern fn`s whose bodies the package's `ffi` directory provides (the compiled test build mounts the same one)
     let ffi_dir = [dir.join("ffi"), dir.join("src").join("ffi")].into_iter().find(|d| d.join("mod.rs").is_file());
+    // every `extern fn` this package declares, with its file: some package's `ffi` must define each (checked in `collect`)
+    let parsed: Vec<(PathBuf, &'static crate::parser::Program<'static>)> = sources_wj
+        .iter()
+        .filter(|(_, t)| t.contains("extern"))
+        .filter_map(|(f, _)| parse_wj(f).map(|p| (f.clone(), p)))
+        .collect();
+    for (file, program) in &parsed {
+        for d in externs(&[*program]) {
+            out.declared.push((d.name.clone(), file.clone()));
+        }
+    }
     if let Some(ffi_dir) = ffi_dir {
-        let programs: Vec<_> = files.iter().zip(&texts).filter(|(_, t)| t.contains("extern")).filter_map(|(f, _)| parse_wj(f)).collect();
+        out.ffi_seen = true;
+        let programs: Vec<_> = parsed.iter().map(|(_, p)| *p).collect();
         let mut decls = Vec::new();
         let mut extern_sigs = Vec::new();
         // the hand-written Rust of `ffi/`, parsed once: a symbol is defined by an `extern "C" fn` item, never by text
@@ -291,10 +308,12 @@ fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepN
         let ffi_files = match parse_all(&ffi_paths) {
             Ok(f) => f,
             Err(why) => {
-                out.skipped.push(format!("extern fns of `{krate}`: {why}"));
+                // Rust that does not parse would not compile in the compiled build either: stop the load, naming the file
+                out.problems.push(format!("extern fns of `{krate}`: {why}"));
                 return;
             }
         };
+        out.defined.extend(extern_defs(&ffi_files));
         for d in externs(&programs) {
             // an `extern fn` links by symbol: the package whose `ffi` code defines it serves it, however many
             // packages declare it (an app declares what a sibling's `ffi` defines)
@@ -333,24 +352,32 @@ fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepN
         let mut files = match parse_all(&paths) {
             Ok(f) => f,
             Err(why) => {
-                out.skipped.push(format!("package `{krate}`: {why}"));
+                out.problems.push(format!("package `{krate}`: {why}"));
                 return;
             }
         };
         if let Ok(generated) = syn::parse_file(&lib_rs) {
             files.push(generated);
         }
-        for (sib, _) in &declared {
+        // Rust names a dependency by its Cargo key; the sibling it is, is the package directory the key's path reaches
+        for link in crate::package::cargo_edges::cargo_links(dir, &cargo) {
+            let (sib, root) = (&link.key, link.root);
             let used = sibling_uses(&files, sib);
             if used.is_empty() {
                 continue;
             }
             if used.iter().all(|seg| seg == "ffi") {
-                needs.push(sib.clone());
+                if !needs.iter().any(|(k, d)| k == sib && d == &root) {
+                    needs.push((sib.clone(), root));
+                }
             } else {
                 // the Rust half names items the sibling's Windjammer code generates; only a compiled build of that
                 // sibling provides them, so the host cannot serve this package yet (its calls stay unbridged)
-                let other: Vec<&str> = used.iter().filter(|s| *s != "ffi").map(|s| s.as_str()).collect();
+                let other: Vec<&str> = used
+                    .iter()
+                    .filter(|s| *s != "ffi")
+                    .map(|s| s.as_str())
+                    .collect();
                 out.unserved.push(format!("W0020: package `{krate}`: its Rust half names items `{sib}`'s Windjammer code generates ({}); the crate host serves a sibling's `ffi` module only, so this package's externs stay unbridged", other.join(", ")));
                 return;
             }
@@ -364,14 +391,45 @@ fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepN
         cargo_toml.push('\n');
     }
     out.sigs.extend(sigs);
-    out.crates.push(PkgCrate { dir_name, cargo_toml, lib_rs, inputs, needs });
+    out.crates.push(PkgCrate {
+        dir_name,
+        cargo_toml,
+        lib_rs,
+        inputs,
+        pkg_dir: dir.to_path_buf(),
+        needs,
+    });
 }
 
 /// The Rust halves of the packages of the program rooted at `project_root`.
 pub fn collect(project_root: &Path) -> PkgHalves {
     let mut out = PkgHalves::default();
-    for (krate, dir, declares) in packages(project_root) {
-        package_half(&krate, &dir, &declares, &mut out);
+    // a graph that does not resolve is the error, never an empty graph (every Cargo link would then read as undeclared)
+    let graph = match crate::package::graph::package_graph(project_root, false) {
+        Ok(g) => g,
+        Err(e) => {
+            out.problems.push(format!(
+                "the package graph of {} does not resolve: {e}",
+                project_root.display()
+            ));
+            return out;
+        }
+    };
+    out.problems
+        .extend(crate::package::cargo_edges::problems(project_root, &graph));
+    for (krate, dir) in packages(project_root, &graph) {
+        package_half(&krate, &dir, &mut out);
+    }
+    if out.ffi_seen {
+        let mut seen = BTreeSet::new();
+        for (name, file) in &out.declared {
+            if !out.defined.contains(name) && seen.insert(name.clone()) {
+                out.problems.push(format!(
+                    "extern fn `{name}` is declared in {} but no package's `ffi` defines it as `extern \"C\" fn {name}`; check the spelling (a call to it could never be bridged)",
+                    file.display()
+                ));
+            }
+        }
     }
     link_siblings(&mut out);
     out
@@ -382,16 +440,32 @@ pub fn collect(project_root: &Path) -> PkgHalves {
 /// are dropped with their functions, and the host builds without them.
 fn link_siblings(out: &mut PkgHalves) {
     loop {
-        let have: Vec<String> = out.crates.iter().map(|c| c.dir_name.clone()).collect();
-        let Some(i) = out.crates.iter().position(|c| c.needs.iter().any(|n| !have.contains(&format!("wj_pkg_{n}")))) else { break };
+        let have: Vec<PathBuf> = out.crates.iter().map(|c| c.pkg_dir.clone()).collect();
+        let Some(i) = out
+            .crates
+            .iter()
+            .position(|c| c.needs.iter().any(|(_, d)| !have.contains(d)))
+        else {
+            break;
+        };
         let gone = out.crates.remove(i);
         let krate = gone.dir_name.trim_start_matches("wj_pkg_").to_string();
         out.sigs.retain(|s| s.krate != krate);
-        out.unserved.push(format!("W0020: package `{krate}`: its Rust half needs a sibling package whose Rust half the crate host does not serve; its externs stay unbridged"));
+        out.unserved.push(format!("W0020: package `{krate}`: its Rust half needs a sibling package whose Rust half the crate host does not serve; its externs stay unbridged"))
     }
+    let dirs: Vec<(PathBuf, String)> = out
+        .crates
+        .iter()
+        .map(|c| (c.pkg_dir.clone(), c.dir_name.clone()))
+        .collect();
     for c in &mut out.crates {
-        for n in &c.needs {
-            c.cargo_toml.push_str(&format!("{n} = {{ package = \"wj_pkg_{n}\", path = \"../wj_pkg_{n}\" }}\n"));
+        for (key, d) in &c.needs {
+            let Some((_, dep)) = dirs.iter().find(|(p, _)| p == d) else {
+                continue;
+            };
+            c.cargo_toml.push_str(&format!(
+                "{key} = {{ package = \"{dep}\", path = \"../{dep}\" }}\n"
+            ));
         }
     }
 }
@@ -402,29 +476,39 @@ fn parse_all(paths: &[PathBuf]) -> Result<Vec<syn::File>, String> {
         .iter()
         .map(|p| {
             let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            syn::parse_file(&text).map_err(|e| format!("{} does not parse as Rust: {e}", p.display()))
+            syn::parse_file(&text)
+                .map_err(|e| format!("{} does not parse as Rust: {e}", p.display()))
         })
         .collect()
 }
 
-/// Does one of the parsed files define the C symbol `name`: an `extern "C" fn name` item (a foreign declaration inside
-/// `extern "C" { .. }` is a use, not a definition)?
-fn defines_extern(files: &[syn::File], name: &str) -> bool {
+/// The C symbols the parsed files define: every `extern "C" fn` item (a foreign declaration inside
+/// `extern "C" { .. }` is a use, not a definition).
+fn extern_defs(files: &[syn::File]) -> BTreeSet<String> {
     use syn::visit::Visit;
-    struct Defs<'a> {
-        name: &'a str,
-        found: bool,
-    }
-    impl<'ast> Visit<'ast> for Defs<'_> {
+    struct Defs(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Defs {
         fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-            let c_abi = f.sig.abi.as_ref().is_some_and(|a| a.name.as_ref().is_none_or(|n| matches!(n.value().as_str(), "C" | "C-unwind")));
-            self.found |= c_abi && f.sig.ident == self.name;
+            let c_abi = f.sig.abi.as_ref().is_some_and(|a| {
+                a.name
+                    .as_ref()
+                    .is_none_or(|n| matches!(n.value().as_str(), "C" | "C-unwind"))
+            });
+            if c_abi {
+                self.0.insert(f.sig.ident.to_string());
+            }
             syn::visit::visit_item_fn(self, f);
         }
     }
-    let mut d = Defs { name, found: false };
+    let mut d = Defs(BTreeSet::new());
     files.iter().for_each(|f| d.visit_file(f));
-    d.found
+    d.0
+}
+
+/// Does one of the parsed files define the C symbol `name`?
+#[cfg(test)]
+fn defines_extern(files: &[syn::File], name: &str) -> bool {
+    extern_defs(files).contains(name)
 }
 
 /// The path segments that follow the crate `sibling` (or a name it is imported under) in the parsed files, without repeats:
@@ -432,7 +516,7 @@ fn defines_extern(files: &[syn::File], name: &str) -> bool {
 /// (`sib::ffi::x` -> `ffi`; `use sib::{A, B}` -> `{..}`; `pub use sib::*` -> `*`).
 fn sibling_uses(files: &[syn::File], sibling: &str) -> Vec<String> {
     use syn::visit::Visit;
-    use syn::{UseTree, Ident};
+    use syn::{Ident, UseTree};
     // the segment `tree` names right after the crate; None when it only imports the crate itself
     fn next_segs(tree: &UseTree, out: &mut Vec<String>) {
         match tree {
@@ -474,7 +558,9 @@ fn sibling_uses(files: &[syn::File], sibling: &str) -> Vec<String> {
         /// An import of the crate itself (`use sib;`, `use sib as s;`, `extern crate sib as s;`): `s` names the crate from here on.
         fn aliases(&mut self, t: &UseTree) {
             match t {
-                UseTree::Rename(r) if self.is_crate(&r.ident) => self.names.push(r.rename.to_string()),
+                UseTree::Rename(r) if self.is_crate(&r.ident) => {
+                    self.names.push(r.rename.to_string())
+                }
                 UseTree::Group(g) => g.items.iter().for_each(|t| self.aliases(t)),
                 _ => {}
             }
@@ -488,7 +574,9 @@ fn sibling_uses(files: &[syn::File], sibling: &str) -> Vec<String> {
                 match &toks[i] {
                     T::Group(g) => self.tokens(g.stream()),
                     T::Ident(id) if !prev_colons && self.is_crate(id) => {
-                        if let (Some(T::Punct(a)), Some(T::Punct(b)), Some(T::Ident(seg))) = (toks.get(i + 1), toks.get(i + 2), toks.get(i + 3)) {
+                        if let (Some(T::Punct(a)), Some(T::Punct(b)), Some(T::Ident(seg))) =
+                            (toks.get(i + 1), toks.get(i + 2), toks.get(i + 3))
+                        {
                             if a.as_char() == ':' && b.as_char() == ':' {
                                 self.note(seg.to_string());
                             }
@@ -529,31 +617,15 @@ fn sibling_uses(files: &[syn::File], sibling: &str) -> Vec<String> {
             syn::visit::visit_macro(self, m);
         }
     }
-    let mut u = Uses { names: vec![sibling.to_string()], out: Vec::new(), aliases_only: true };
+    let mut u = Uses {
+        names: vec![sibling.to_string()],
+        out: Vec::new(),
+        aliases_only: true,
+    };
     files.iter().for_each(|f| u.visit_file(f));
     u.aliases_only = false;
     files.iter().for_each(|f| u.visit_file(f));
     u.out
-}
-
-/// The Windjammer packages a package's `wj.toml` declares (crate name, root): the one source of the edges.
-fn declared_siblings(declares: &[crate::package::graph::DepNode]) -> Vec<(String, PathBuf)> {
-    declares.iter().filter(|n| n.kind == crate::package::graph::DepKind::Windjammer).filter_map(|n| n.root.clone().map(|r| (n.crate_name(), r))).collect()
-}
-
-/// The Windjammer packages `dir`'s `Cargo.toml` links by path: (name, path as written, directory).
-fn cargo_siblings(dir: &Path, cargo: &toml::Value) -> Vec<(String, String, PathBuf)> {
-    let mut out = Vec::new();
-    if let Some(deps) = cargo.get("dependencies").and_then(|d| d.as_table()) {
-        for (name, spec) in deps {
-            let Some(p) = spec.get("path").and_then(|p| p.as_str()) else { continue };
-            let d = crate::package::graph::dep_path(dir, p);
-            if crate::package::graph::is_windjammer_path_dep(&d) {
-                out.push((name.clone(), p.to_string(), crate::package::graph::package_of_build_output(d)));
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -574,7 +646,9 @@ mod tests {
 
     #[test]
     fn an_extern_is_served_by_the_package_whose_ffi_defines_it() {
-        let ffi = parsed("#[no_mangle]\npub extern \"C\" fn wal_delete_ffi(p: FfiString) -> bool { true }\n");
+        let ffi = parsed(
+            "#[no_mangle]\npub extern \"C\" fn wal_delete_ffi(p: FfiString) -> bool { true }\n",
+        );
         assert!(defines_extern(&ffi, "wal_delete_ffi"));
         assert!(!defines_extern(&ffi, "wal_delete"));
         assert!(!defines_extern(&ffi, "other_ffi"));
@@ -593,7 +667,10 @@ mod tests {
     fn sibling_uses_tell_ffi_modules_from_generated_items() {
         let t = parsed("use sib::ffi::http::post;\nuse other::{Key, Value};\n// ghost::x\nfn f() { let a = my_sib::q; }\n");
         assert_eq!(sibling_uses(&t, "sib"), vec!["ffi".to_string()]);
-        assert_eq!(sibling_uses(&t, "other"), vec!["Key".to_string(), "Value".to_string()]);
+        assert_eq!(
+            sibling_uses(&t, "other"),
+            vec!["Key".to_string(), "Value".to_string()]
+        );
         assert!(sibling_uses(&t, "ghost").is_empty());
     }
 
@@ -601,19 +678,31 @@ mod tests {
     #[test]
     fn a_sibling_is_named_by_a_path_not_by_a_line_of_text() {
         let none = parsed("/* use sib::Key; */\nconst S: &str = \"sib::Key\";\n// sib::Key\n");
-        assert!(sibling_uses(&none, "sib").is_empty(), "comments and strings name nothing");
+        assert!(
+            sibling_uses(&none, "sib").is_empty(),
+            "comments and strings name nothing"
+        );
         let aliased = parsed("use sib as s;\nfn f() -> s::Key { s::make() }\n");
-        assert_eq!(sibling_uses(&aliased, "sib"), vec!["Key".to_string(), "make".to_string()]);
+        assert_eq!(
+            sibling_uses(&aliased, "sib"),
+            vec!["Key".to_string(), "make".to_string()]
+        );
         let renamed = parsed("extern crate sib as t;\nfn f() { t::ffi::go(); }\n");
         assert_eq!(sibling_uses(&renamed, "sib"), vec!["ffi".to_string()]);
         let glob = parsed("pub use sib::*;\n");
         assert_eq!(sibling_uses(&glob, "sib"), vec!["*".to_string()]);
         let grouped = parsed("use sib::{ffi::go, Key};\n");
-        assert_eq!(sibling_uses(&grouped, "sib"), vec!["ffi".to_string(), "Key".to_string()]);
+        assert_eq!(
+            sibling_uses(&grouped, "sib"),
+            vec!["ffi".to_string(), "Key".to_string()]
+        );
         let in_macro = parsed("fn f() { println!(\"{}\", sib::Key::new()); }\n");
         assert_eq!(sibling_uses(&in_macro, "sib"), vec!["Key".to_string()]);
         let local = parsed("fn f() { crate::sib::Key::new(); other::sib::K; }\n");
-        assert!(sibling_uses(&local, "sib").is_empty(), "a `sib` that is not the crate root is not the crate");
+        assert!(
+            sibling_uses(&local, "sib").is_empty(),
+            "a `sib` that is not the crate root is not the crate"
+        );
     }
 
     #[test]
@@ -621,5 +710,115 @@ mod tests {
         let v: toml::Value = "x = { path = \"/a\", features = [\"web\"], default-features = false }".parse().unwrap();
         let s = inline(v.get("x").unwrap());
         assert!(s.contains("path = \"/a\"") && s.contains("features = [\"web\"]") && s.contains("default-features = false"), "{s}");
+    }
+
+    fn write(p: &Path, body: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+
+    /// `sib` (defines `sib_twice_ffi`) and `app` (its `ffi` calls `sib::ffi::helper::twice`). `app`'s wj.toml names the
+    /// sibling `wj_key`; its Cargo.toml names it `sib`.
+    fn app_and_sibling(root: &Path, wj_key: &str) -> PathBuf {
+        let sib = root.join("sib");
+        write(
+            &sib.join("wj.toml"),
+            "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n",
+        );
+        write(&sib.join("Cargo.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
+        write(&sib.join("lib.rs"), "mod ffi;\n");
+        write(&sib.join("ffi/mod.rs"), "pub mod helper;\n");
+        write(&sib.join("ffi/helper.rs"), "pub fn twice(x: i64) -> i64 {\n    x * 2\n}\n\n#[no_mangle]\npub extern \"C\" fn sib_twice_ffi(x: i64) -> i64 {\n    twice(x)\n}\n");
+        write(&sib.join("src/mod.wj"), "pub mod twice\n");
+        write(&sib.join("src/twice.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\n\npub fn twice(x: i64) -> i64 {\n    sib_twice_ffi(x)\n}\n");
+        let app = root.join("app");
+        write(&app.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n[dependencies]\n{wj_key} = {{ path = \"../sib\" }}\n"));
+        write(&app.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = { path = \"../sib\" }\n");
+        write(&app.join("lib.rs"), "mod ffi;\n");
+        write(&app.join("ffi/mod.rs"), "pub mod quad;\n");
+        write(&app.join("ffi/quad.rs"), "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    sib::ffi::helper::twice(sib::ffi::helper::twice(x))\n}\n");
+        write(&app.join("src/mod.wj"), "pub mod quad\n");
+        write(&app.join("src/quad.wj"), "extern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+        app
+    }
+
+    /// Finding 8: Rust names the sibling by its Cargo key (`sib`), the wj.toml by another (`sib_a`); the link is by directory.
+    #[test]
+    fn a_sibling_is_linked_by_directory_under_its_cargo_key() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib_a");
+        let halves = collect(&app);
+        assert!(
+            halves.problems.is_empty() && halves.unserved.is_empty(),
+            "{:?} {:?}",
+            halves.problems,
+            halves.unserved
+        );
+        let sib = halves
+            .crates
+            .iter()
+            .find(|c| c.dir_name == "wj_pkg_sib_a")
+            .expect("the sibling's crate (named as the app's wj.toml names it)");
+        let app_crate = halves
+            .crates
+            .iter()
+            .find(|c| c.dir_name == "wj_pkg_app")
+            .expect("the app's crate");
+        let line = format!(
+            "sib = {{ package = \"{0}\", path = \"../{0}\" }}",
+            sib.dir_name
+        );
+        assert!(
+            app_crate.cargo_toml.contains(&line),
+            "{}",
+            app_crate.cargo_toml
+        );
+    }
+
+    /// Finding 7: a graph that does not resolve is the error; it never makes every declared edge look undeclared.
+    #[test]
+    fn a_graph_that_does_not_resolve_is_the_error_not_a_false_wj0221() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib");
+        write(&tmp.path().join("sib/wj.toml"), "[package\nname = ");
+        let halves = collect(&app);
+        let all = halves.problems.join("\n");
+        assert!(
+            all.contains("does not resolve") && !all.contains("WJ0221"),
+            "{all}"
+        );
+    }
+
+    /// Finding 4: Rust in `ffi/` that does not parse stops the load and names the file.
+    #[test]
+    fn an_ffi_file_that_does_not_parse_stops_the_load_naming_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib");
+        write(&app.join("ffi/x.rs"), "pub fn broken( {\n");
+        let halves = collect(&app);
+        let all = halves.problems.join("\n");
+        assert!(
+            all.contains("x.rs") && all.contains("does not parse as Rust"),
+            "{all}"
+        );
+    }
+
+    /// Finding 5: an extern no package's `ffi` defines is reported at load, naming the symbol and the declaring file.
+    #[test]
+    fn an_extern_no_package_defines_is_reported_at_load() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib");
+        write(&app.join("src/quad.wj"), "extern fn app_quad_fff(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+        let halves = collect(&app);
+        let all = halves.problems.join("\n");
+        assert!(
+            all.contains("app_quad_fff")
+                && all.contains("quad.wj")
+                && !all.contains("`app_quad_ffi`"),
+            "{all}"
+        );
+        // the control: a symbol a sibling defines is not reported
+        write(&app.join("src/quad.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+        assert!(collect(&app).problems.is_empty());
     }
 }

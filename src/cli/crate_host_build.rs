@@ -111,6 +111,10 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     for why in &pkgs.unserved {
         log(&format!("warning: {why}"));
     }
+    // functions that could not cross to the host (the load goes on without them)
+    for why in &pkgs.skipped {
+        log(&format!("warning: {why}"));
+    }
     let mut sigs = Vec::new();
     if !crate::package::rust_surface::load(project_root).is_empty() {
         // the same refresh `wj build` does: crates without a hand-written surface get a generated one (never downloads)

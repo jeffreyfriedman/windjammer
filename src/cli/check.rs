@@ -18,6 +18,10 @@ pub fn execute(path: Option<&Path>, json: bool, watch: bool, fix: bool, format: 
             }
         }
     }
+    if let Some(dir) = crate::module_system::project::find_manifest_dir(root) {
+        // WJ0221: the same Cargo-vs-wj.toml edge check `wj build` and the interpreter run
+        crate::package::cargo_edges::check(&dir).map_err(|e| anyhow::anyhow!(e))?;
+    }
     if path.is_none() && Path::new("Cargo.toml").exists() && !has_wj_files(root) {
         return cargo_check();
     }

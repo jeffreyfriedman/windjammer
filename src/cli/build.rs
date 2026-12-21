@@ -110,6 +110,10 @@ pub fn execute(
                 }
             }
         }
+        // WJ0221: a Cargo link the wj.toml does not declare is refused here as in `wj check` and the interpreter
+        if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
+            crate::package::cargo_edges::check(&root).map_err(|e| anyhow::anyhow!(e))?;
+        }
         // the error checks of every file of the program, the list `wj test` stops on too
         crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| eprintln!("{text}"))?;
         follow_lock(path, options.locked)?;

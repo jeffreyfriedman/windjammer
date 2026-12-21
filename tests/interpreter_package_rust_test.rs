@@ -195,23 +195,73 @@ fn a_rust_module_of_a_dependency_runs_interpreted() {
     parity(&app, "frames_test.wj", "assert_eq(frame_total(), 9)", "assert_eq(frame_total(), 10)", false);
 }
 
-/// An `extern fn` links by symbol: a package that declares one its own `ffi` does not define (another package's
-/// `ffi` does, as an app declares what its sibling defines) must not stop its own externs from being served.
+/// An `extern fn` links by symbol: a package that declares one its own `ffi` does not define (a sibling's `ffi`
+/// does, as an app declares what its sibling defines) must not stop its own externs from being served.
+/// The sibling really defines `sib_twice_ffi`: the control for the defined-nowhere case below.
 #[test]
 fn a_declared_extern_another_package_defines_does_not_block_the_host() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), true);
+    let quad = std::fs::read_to_string(dir.join("src/quad.wj")).unwrap();
+    write(
+        &dir.join("src/quad.wj"),
+        &format!("extern fn sib_twice_ffi(x: i64) -> i64\n{quad}"),
+    );
+    parity(
+        &dir,
+        "quad_test.wj",
+        "assert_eq(quad(5), 20)",
+        "assert_eq(quad(5), 21)",
+        false,
+    );
+}
+
+/// Must fail: a misspelled extern (no package's `ffi` defines it) stops the load, naming the symbol and the file.
+#[test]
+fn an_extern_no_package_defines_stops_the_load_not_the_call() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = tmp.path().join("pkgrs");
     ffi_package(&dir);
     let bits = std::fs::read_to_string(dir.join("src/bits.wj")).unwrap();
-    write(&dir.join("src/bits.wj"), &format!("extern fn pkgrs_defined_elsewhere_ffi(x: i64) -> i64\n{bits}"));
-    parity(&dir, "bits_test.wj", "assert_eq(total(v), 42)", "assert_eq(total(v), 43)", false);
+    write(
+        &dir.join("src/bits.wj"),
+        &format!("extern fn pkgrs_sumo_ffi(v: Vec<i64>) -> i64\n{bits}"),
+    );
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "{out}");
+    assert!(
+        out.contains("pkgrs_sumo_ffi")
+            && out.contains("bits.wj")
+            && out.contains("no package's `ffi` defines it"),
+        "{out}"
+    );
+}
+
+/// Must fail: Rust in `ffi/` that does not parse stops the load and names the file (it would not compile either).
+#[test]
+fn an_ffi_file_that_does_not_parse_stops_the_load_naming_the_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("pkgrs");
+    ffi_package(&dir);
+    write(&dir.join("ffi/x.rs"), "pub fn broken( {\n");
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "{out}");
+    assert!(
+        out.contains("x.rs") && out.contains("does not parse as Rust"),
+        "{out}"
+    );
 }
 
 // ---- a Rust half that links a sibling Windjammer package: the edge is declared in wj.toml, never inferred ----
 
 /// `sib`: a Windjammer package whose `ffi` module defines `sib_twice_ffi`.
 fn sibling_package(dir: &Path) {
-    write(&dir.join("wj.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n");
+    write(
+        &dir.join("wj.toml"),
+        "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n",
+    );
     write(&dir.join("Cargo.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
     write(&dir.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
     write(&dir.join("ffi/mod.rs"), "pub mod helper;\n");
@@ -225,7 +275,11 @@ fn sibling_package(dir: &Path) {
 fn linking_package(root: &Path, declared: bool) -> PathBuf {
     sibling_package(&root.join("sib"));
     let dir = root.join("app");
-    let dep = if declared { "\n[dependencies]\nsib = { path = \"../sib\" }\n" } else { "" };
+    let dep = if declared {
+        "\n[dependencies]\nsib = { path = \"../sib\" }\n"
+    } else {
+        ""
+    };
     write(&dir.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n{dep}\n[capabilities]\nffi = [\"app_quad_ffi\", \"sib_twice_ffi\"]\n"));
     write(&dir.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = { path = \"../sib\" }\n");
     write(&dir.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
@@ -241,7 +295,13 @@ fn linking_package(root: &Path, declared: bool) -> PathBuf {
 fn a_rust_half_reaches_a_declared_sibling_ffi_interpreted() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = linking_package(tmp.path(), true);
-    parity(&dir, "quad_test.wj", "assert_eq(quad(5), 20)", "assert_eq(quad(5), 21)", false);
+    parity(
+        &dir,
+        "quad_test.wj",
+        "assert_eq(quad(5), 20)",
+        "assert_eq(quad(5), 21)",
+        false,
+    );
 }
 
 /// Must fail: the Cargo manifest links `sib` but `wj.toml` does not declare it. The diagnostic names the line to add.
@@ -252,7 +312,107 @@ fn an_undeclared_sibling_edge_is_refused_with_the_line_to_add() {
     let o = wj(&dir, &["test", "--interpret", "tests"]);
     let out = text(&o);
     assert!(!o.status.success(), "{out}");
-    assert!(out.contains("WJ0221") && out.contains("does not declare it") && out.contains("sib = { path = \"../sib\" }"), "{out}");
+    assert!(
+        out.contains("WJ0221")
+            && out.contains("does not declare it")
+            && out.contains("sib = { path = \"../sib\" }"),
+        "{out}"
+    );
+}
+
+/// W0020, the Rust half names an item the sibling's Windjammer code generates (`use sib::Key;`): the host serves a
+/// sibling's `ffi` only, so the warning names the package and the call stays unbridged.
+#[test]
+fn a_rust_half_naming_generated_sibling_items_warns_w0020_and_stays_unbridged() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), true);
+    write(&dir.join("ffi/quad.rs"), "use sib::Key;\n\n#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    x * 4\n}\n");
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "the call to `quad` must stop: {out}");
+    assert!(
+        out.contains("W0020")
+            && out.contains("package `app`")
+            && out.contains("`extern fn app_quad_ffi` is not served"),
+        "{out}"
+    );
+}
+
+/// W0020 from `link_siblings`: the sibling's `ffi` defines helpers but no `extern "C"` fn, so it has no crate to link.
+#[test]
+fn a_sibling_without_an_ffi_crate_drops_the_dependent_with_w0020() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), true);
+    let sib = tmp.path().join("sib");
+    write(
+        &sib.join("ffi/helper.rs"),
+        "pub fn twice(x: i64) -> i64 {\n    x * 2\n}\n",
+    );
+    write(
+        &sib.join("src/twice.wj"),
+        "pub fn twice(x: i64) -> i64 {\n    x * 2\n}\n",
+    );
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "the call to `quad` must stop: {out}");
+    assert!(
+        out.contains("W0020")
+            && out.contains("package `app`")
+            && out.contains("needs a sibling package"),
+        "{out}"
+    );
+}
+
+/// WJ0221 is the same refusal in every loop: `wj check` and `wj build` stop on the undeclared edge the interpreter stops on.
+#[test]
+fn an_undeclared_sibling_edge_is_refused_by_check_and_build_too() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), false);
+    let check = wj(&dir, &["check"]);
+    let c = text(&check);
+    assert!(
+        !check.status.success()
+            && c.contains("WJ0221")
+            && c.contains("sib = { path = \"../sib\" }"),
+        "{c}"
+    );
+    let build = wj(
+        &dir,
+        &[
+            "build",
+            "src",
+            "-o",
+            "gen",
+            "--library",
+            "--module-file",
+            "--no-cargo",
+            "--no-generate-cargo-toml",
+            "--no-lint",
+        ],
+    );
+    let b = text(&build);
+    assert!(
+        !build.status.success()
+            && b.contains("WJ0221")
+            && b.contains("sib = { path = \"../sib\" }"),
+        "{b}"
+    );
+}
+
+/// Declared in `wj.toml` and linked in `[build-dependencies]` / `[target.*.dependencies]`: still the same edge (and the
+/// undeclared one in those tables is refused, unit-tested in `package::cargo_edges`).
+#[test]
+fn a_declared_edge_linked_under_a_target_table_is_accepted_by_check() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), true);
+    let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    write(
+        &dir.join("Cargo.toml"),
+        &cargo.replace("[dependencies]", "[target.'cfg(unix)'.dependencies]"),
+    );
+    let o = wj(&dir, &["check"]);
+    let out = text(&o);
+    assert!(!out.contains("WJ0221"), "{out}");
 }
 
 // ---- loader cases from the same downstream run ----
