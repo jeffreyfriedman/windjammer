@@ -177,7 +177,12 @@ fn git_cmd(dir: &Path, git: &str) -> std::process::Command {
 }
 
 fn git_out(dir: &Path, git: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let o = git_cmd(dir, git).args(args).output().map_err(|e| format!("cannot hash {}: it is inside a git work tree but `{git}` failed to run: {e}", dir.display()))?;
+    let o = git_cmd(dir, git).args(args).output().map_err(|e| {
+        format!(
+            "cannot hash {}: it is inside a git work tree but `{git}` failed to run: {e}",
+            dir.display()
+        )
+    })?;
     if !o.status.success() {
         return Err(format!("cannot hash {}: `git {}` failed: {} (a `safe.directory` or ownership problem shows up here too)", dir.display(), args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
     }
@@ -193,30 +198,77 @@ fn git_items(dir: &Path, git: &str) -> Result<Option<Vec<Item>>, String> {
         return Ok(None);
     }
     let mut items = Vec::new();
-    for rec in git_out(dir, git, &["ls-files", "-s", "-z", "--", "."])?.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+    for rec in git_out(dir, git, &["ls-files", "-s", "-z", "--", "."])?
+        .split(|b| *b == 0)
+        .filter(|r| !r.is_empty())
+    {
         // "<mode> <sha> <stage>\t<path>"
-        let tab = rec.iter().position(|b| *b == b'\t').ok_or_else(|| format!("unexpected `git ls-files -s` record in {}", dir.display()))?;
+        let tab = rec
+            .iter()
+            .position(|b| *b == b'\t')
+            .ok_or_else(|| format!("unexpected `git ls-files -s` record in {}", dir.display()))?;
         let meta = String::from_utf8_lossy(&rec[..tab]).to_string();
         let rel = rec[tab + 1..].to_vec();
         let mut f = meta.split(' ');
-        let (mode, sha, stage) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+        let (mode, sha, stage) = (
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+        );
         if stage != "0" {
-            return Err(format!("cannot hash {}: `{}` has unresolved merge conflicts", dir.display(), String::from_utf8_lossy(&rel)));
+            return Err(format!(
+                "cannot hash {}: `{}` has unresolved merge conflicts",
+                dir.display(),
+                String::from_utf8_lossy(&rel)
+            ));
         }
         let kind = match mode {
             "160000" => Kind::Gitlink(sha.as_bytes().to_vec()),
             "120000" => Kind::Link,
-            m => Kind::File { exec: m == "100755" },
+            m => Kind::File {
+                exec: m == "100755",
+            },
         };
-        items.push(Item { abs: dir.join(path_from_bytes(&rel)), rel, kind });
+        items.push(Item {
+            abs: dir.join(path_from_bytes(&rel)),
+            rel,
+            kind,
+        });
     }
-    for rel in git_out(dir, git, &["ls-files", "--others", "--exclude-standard", "-z", "--", "."])?.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+    for rel in git_out(
+        dir,
+        git,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ],
+    )?
+    .split(|b| *b == 0)
+    .filter(|r| !r.is_empty())
+    {
         if rel.ends_with(b"/") || is_wj_output(rel) {
             continue; // a nested repository, or wj's own output
         }
         let abs = dir.join(path_from_bytes(rel));
-        let kind = if std::fs::symlink_metadata(&abs).map(|m| m.file_type().is_symlink()).unwrap_or(false) { Kind::Link } else { Kind::File { exec: fs_exec(&abs) } };
-        items.push(Item { abs, rel: rel.to_vec(), kind });
+        let kind = if std::fs::symlink_metadata(&abs)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            Kind::Link
+        } else {
+            Kind::File {
+                exec: fs_exec(&abs),
+            }
+        };
+        items.push(Item {
+            abs,
+            rel: rel.to_vec(),
+            kind,
+        });
     }
     Ok(if items.is_empty() { None } else { Some(items) })
 }
@@ -224,7 +276,9 @@ fn git_items(dir: &Path, git: &str) -> Result<Option<Vec<Item>>, String> {
 #[cfg(unix)]
 fn fs_exec(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    std::fs::metadata(p)
+        .map(|m| m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
 }
 
 #[cfg(not(unix))]
@@ -280,7 +334,12 @@ fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot hash {}: it is inside a git work tree but `{git}` failed to run: {e}", dir.display()))?;
+        .map_err(|e| {
+            format!(
+                "cannot hash {}: it is inside a git work tree but `{git}` failed to run: {e}",
+                dir.display()
+            )
+        })?;
     let mut stdin = child.stdin.take().expect("piped");
     let input: Vec<u8> = rels
         .iter()
@@ -294,14 +353,28 @@ fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String
         use std::io::Write;
         let _ = stdin.write_all(&input);
     });
-    let o = child.wait_with_output().map_err(|e| format!("cannot hash {}: {e}", dir.display()))?;
+    let o = child
+        .wait_with_output()
+        .map_err(|e| format!("cannot hash {}: {e}", dir.display()))?;
     let _ = writer.join();
     if !o.status.success() {
-        return Err(format!("cannot hash {}: `git hash-object` failed: {}", dir.display(), String::from_utf8_lossy(&o.stderr).trim()));
+        return Err(format!(
+            "cannot hash {}: `git hash-object` failed: {}",
+            dir.display(),
+            String::from_utf8_lossy(&o.stderr).trim()
+        ));
     }
-    let ids: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
+    let ids: Vec<String> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
     if ids.len() != rels.len() {
-        return Err(format!("cannot hash {}: `git hash-object` returned {} ids for {} files", dir.display(), ids.len(), rels.len()));
+        return Err(format!(
+            "cannot hash {}: `git hash-object` returned {} ids for {} files",
+            dir.display(),
+            ids.len(),
+            rels.len()
+        ));
     }
     Ok(ids)
 }
@@ -365,7 +438,11 @@ fn dir_hash_with_git(dir: &Path, git: &str) -> Result<String, String> {
                     walk(&p, base, out)?;
                 }
             } else if (ft.is_file() || ft.is_symlink()) && !is_wj_output(&rel) {
-                let kind = if ft.is_symlink() { Kind::Link } else { Kind::File { exec: fs_exec(&p) } };
+                let kind = if ft.is_symlink() {
+                    Kind::Link
+                } else {
+                    Kind::File { exec: fs_exec(&p) }
+                };
                 out.push(Item { rel, abs: p, kind });
             }
         }
@@ -385,32 +462,63 @@ fn dir_hash_with_git(dir: &Path, git: &str) -> Result<String, String> {
         if matches!(it.kind, Kind::Gitlink(_)) {
             continue;
         }
-        let md = std::fs::symlink_metadata(&it.abs).map_err(|e| format!("tracked file {} is missing or unreadable ({e}); restore it or `git rm` it", it.abs.display()))?;
+        let md = std::fs::symlink_metadata(&it.abs).map_err(|e| {
+            format!(
+                "tracked file {} is missing or unreadable ({e}); restore it or `git rm` it",
+                it.abs.display()
+            )
+        })?;
         if md.file_type().is_symlink() {
             it.kind = Kind::Link;
         } else if md.is_dir() {
             return Err(format!("{} is now a directory", it.abs.display()));
         } else if matches!(it.kind, Kind::Link) {
-            it.kind = Kind::File { exec: fs_exec(&it.abs) };
+            it.kind = Kind::File {
+                exec: fs_exec(&it.abs),
+            };
         } else if fs_has_exec_bit() {
-            it.kind = Kind::File { exec: fs_exec(&it.abs) }; // an unstaged chmod is drift; elsewhere the index mode stands
+            it.kind = Kind::File {
+                exec: fs_exec(&it.abs),
+            }; // an unstaged chmod is drift; elsewhere the index mode stands
         }
     }
-    let file_idx: Vec<usize> = (0..items.len()).filter(|i| matches!(items[*i].kind, Kind::File { .. })).collect();
+    let file_idx: Vec<usize> = (0..items.len())
+        .filter(|i| matches!(items[*i].kind, Kind::File { .. }))
+        .collect();
     let digests: Vec<String> = if in_git {
-        blob_ids(dir, git, &file_idx.iter().map(|i| items[*i].rel.as_slice()).collect::<Vec<_>>())?
+        blob_ids(
+            dir,
+            git,
+            &file_idx
+                .iter()
+                .map(|i| items[*i].rel.as_slice())
+                .collect::<Vec<_>>(),
+        )?
     } else {
         file_idx
             .iter()
-            .map(|i| std::fs::read(&items[*i].abs).map(|b| git_blob_id(&b)).map_err(|e| format!("cannot read {}: {e}", items[*i].abs.display())))
+            .map(|i| {
+                std::fs::read(&items[*i].abs)
+                    .map(|b| git_blob_id(&b))
+                    .map_err(|e| format!("cannot read {}: {e}", items[*i].abs.display()))
+            })
             .collect::<Result<_, _>>()?
     };
     let mut next = digests.into_iter();
     let mut h = Sha256::new();
     for it in &items {
         let (tag, bytes): (u8, Vec<u8>) = match &it.kind {
-            Kind::File { exec } => (if *exec { b'x' } else { b'f' }, next.next().unwrap_or_default().into_bytes()),
-            Kind::Link => (b'l', path_bytes(&std::fs::read_link(&it.abs).map_err(|e| format!("cannot read link {}: {e}", it.abs.display()))?)),
+            Kind::File { exec } => (
+                if *exec { b'x' } else { b'f' },
+                next.next().unwrap_or_default().into_bytes(),
+            ),
+            Kind::Link => (
+                b'l',
+                path_bytes(
+                    &std::fs::read_link(&it.abs)
+                        .map_err(|e| format!("cannot read link {}: {e}", it.abs.display()))?,
+                ),
+            ),
             Kind::Gitlink(sha) => (b'g', sha.clone()),
         };
         h.update(&it.rel);
@@ -600,7 +708,16 @@ mod tests {
     #[test]
     fn a_git_failure_inside_a_work_tree_is_an_error_not_a_fallback() {
         let d = tempfile::tempdir().unwrap();
-        let run = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(d.path()).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap().status.success());
+        let run = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .current_dir(d.path())
+                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success())
+        };
         std::fs::create_dir_all(d.path().join("dep/src")).unwrap();
         std::fs::write(d.path().join("dep/src/lib.wj"), "x\n").unwrap();
         run(&["init", "-q"]);
@@ -624,12 +741,21 @@ mod tests {
 
     #[test]
     fn every_repository_variable_git_knows_is_dropped() {
-        let Ok(o) = std::process::Command::new("git").args(["rev-parse", "--local-env-vars"]).output() else {
+        let Ok(o) = std::process::Command::new("git")
+            .args(["rev-parse", "--local-env-vars"])
+            .output()
+        else {
             return;
         };
         let listed = String::from_utf8_lossy(&o.stdout).to_string();
-        let missing: Vec<&str> = listed.lines().filter(|v| !REPOSITORY_VARS.contains(v)).collect();
-        assert!(missing.is_empty(), "git names repository variables the lock hash keeps: {missing:?}");
+        let missing: Vec<&str> = listed
+            .lines()
+            .filter(|v| !REPOSITORY_VARS.contains(v))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "git names repository variables the lock hash keeps: {missing:?}"
+        );
         let c = git_cmd(Path::new("."), "git");
         let dropped = c.get_envs().filter(|(_, v)| v.is_none()).count();
         assert_eq!(dropped, REPOSITORY_VARS.len());
@@ -638,17 +764,31 @@ mod tests {
     #[test]
     fn the_walk_digests_a_file_as_git_does() {
         let d = tempfile::tempdir().unwrap();
-        for (i, bytes) in [&b""[..], &b"x\n"[..], &b"a\r\nb\0c\xff"[..]].iter().enumerate() {
+        for (i, bytes) in [&b""[..], &b"x\n"[..], &b"a\r\nb\0c\xff"[..]]
+            .iter()
+            .enumerate()
+        {
             let f = d.path().join(format!("f{i}"));
             std::fs::write(&f, bytes).unwrap();
-            let o = std::process::Command::new("git").args(["hash-object", "--no-filters"]).arg(&f).output().unwrap();
+            let o = std::process::Command::new("git")
+                .args(["hash-object", "--no-filters"])
+                .arg(&f)
+                .output()
+                .unwrap();
             assert!(o.status.success());
-            assert_eq!(git_blob_id(bytes), String::from_utf8_lossy(&o.stdout).trim(), "{bytes:?}");
+            assert_eq!(
+                git_blob_id(bytes),
+                String::from_utf8_lossy(&o.stdout).trim(),
+                "{bytes:?}"
+            );
         }
     }
 
     #[test]
     fn c_quote_survives_newlines_quotes_and_high_bytes() {
-        assert_eq!(c_quote(b"a\"b\\c\nd\xff"), b"\"a\\\"b\\\\c\\012d\\377\"".to_vec());
+        assert_eq!(
+            c_quote(b"a\"b\\c\nd\xff"),
+            b"\"a\\\"b\\\\c\\012d\\377\"".to_vec()
+        );
     }
 }
