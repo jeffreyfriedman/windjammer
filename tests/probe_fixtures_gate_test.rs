@@ -16,8 +16,11 @@
 //! ratchet of `--merge-spreads`) prints `BAD  <name>`, and this test fails with that name. The runner is the same
 //! interpreted program a person runs by hand, so the test and the hand run cannot drift apart.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "common/exec_copy.rs"]
+mod exec_copy;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
@@ -64,7 +67,7 @@ fn provenance_lines_name_the_binary_by_its_file_name_whatever_the_separator() {
     let tmp = tempfile::TempDir::new().expect("temp dir");
     std::fs::create_dir_all(tmp.path().join("a")).expect("dir a");
     let bin = tmp.path().join("a\\b-wj.exe");
-    std::fs::copy(WJ, &bin).expect("copy wj");
+    exec_copy::copy_executable(Path::new(WJ), &bin);
     let bin = bin.to_string_lossy().to_string();
     let out = Command::new(WJ)
         .args(["run", "--allow", "process", "--allow", "fs.read=**", "bench/interp/probes/kernels.wj", "--"])
