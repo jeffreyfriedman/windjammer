@@ -197,7 +197,7 @@ pub fn path_key_case(key: String) -> String {
 pub fn plain_path(p: PathBuf) -> PathBuf {
     let text = p.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.len() > 2 && rest.as_bytes()[0].is_ascii_alphabetic() && &rest[1..3] == r":\" => PathBuf::from(rest),
+        Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && rest.get(1..3) == Some(r":\") => PathBuf::from(rest),
         _ => p,
     }
 }
@@ -291,5 +291,14 @@ mod tests {
         assert_eq!(plain_path(PathBuf::from(r"\\?\C:")), PathBuf::from(r"\\?\C:"));
         assert_eq!(plain_path(PathBuf::from("/usr/lib")), PathBuf::from("/usr/lib"));
         assert_eq!(plain_path(PathBuf::from(r"C:\work")), PathBuf::from(r"C:\work"));
+    }
+
+    #[test]
+    fn plain_path_never_slices_inside_a_utf8_character() {
+        // A letter followed by a 3- or 4-byte character: byte 3 falls inside it (this used to panic).
+        for s in [r"\\?\C€rest", r"\\?\C😀rest", r"\\?\Ä:\x", r"\\?\€:\x", r"\\?\é", r"\\?\"] {
+            assert_eq!(plain_path(PathBuf::from(s)), PathBuf::from(s), "{s}");
+        }
+        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\Ä€")), PathBuf::from(r"C:\Ä€"));
     }
 }
