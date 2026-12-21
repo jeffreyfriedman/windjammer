@@ -80,11 +80,27 @@ fn json_ref<T>(v: &Value, f: impl FnOnce(&serde_json::Value) -> T) -> R<T> {
         .ok_or_else(|| semantic(format!("expected a json::Value, found {}", v.type_name())))
 }
 
-/// Nodes copied out of a document by `json_owned` on this thread (test builds only): the op count the ratchet reads.
-/// Thread-local, so tests running in parallel do not add to each other's count.
+/// Nodes copied out of a document by `json_owned`, per thread (test builds only): the op count the ratchet reads. Keyed by
+/// thread so tests running in parallel do not add to each other's count (a `thread_local!` would, but the architecture gate
+/// holds the number of those down).
 #[cfg(test)]
-thread_local! {
-    static JSON_NODES_COPIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+static JSON_NODES_COPIED: std::sync::Mutex<Vec<(std::thread::ThreadId, u64)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn json_nodes_add(n: u64) {
+    let me = std::thread::current().id();
+    let mut all = JSON_NODES_COPIED.lock().unwrap_or_else(|e| e.into_inner());
+    match all.iter_mut().find(|(t, _)| *t == me) {
+        Some((_, c)) => *c += n,
+        None => all.push((me, n)),
+    }
+}
+
+/// Nodes copied by `json_owned` on this thread so far.
+#[cfg(test)]
+fn json_nodes_copied() -> u64 {
+    let me = std::thread::current().id();
+    JSON_NODES_COPIED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| *t == me).map_or(0, |(_, c)| *c)
 }
 
 #[cfg(test)]
@@ -99,7 +115,7 @@ fn json_nodes(j: &serde_json::Value) -> u64 {
 /// An owned copy of a document or a part of one: the only place a document is copied.
 fn json_owned(j: &serde_json::Value) -> serde_json::Value {
     #[cfg(test)]
-    JSON_NODES_COPIED.with(|c| c.set(c.get() + json_nodes(j)));
+    json_nodes_add(json_nodes(j));
     j.clone()
 }
 
@@ -814,7 +830,7 @@ mod json_ops_tests {
     }
 
     fn copied() -> u64 {
-        JSON_NODES_COPIED.with(|c| c.get())
+        json_nodes_copied()
     }
 
     /// Every read accessor borrows the document and copies only the part it hands back. Each of the 15 is called on the
