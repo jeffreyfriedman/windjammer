@@ -1,0 +1,22 @@
+pub trait Port {
+    fn play(&mut self, name: string)
+    fn played(&self) -> int
+
+    fn summary(self) -> string {
+        "audio played ${self.played()}"
+    }
+}
+
+pub struct Speaker {
+    pub count: int,
+}
+
+impl Port for Speaker {
+    fn play(self, name: string) {
+        self.count += name.len() as int
+    }
+
+    fn played(self) -> int {
+        self.count
+    }
+}

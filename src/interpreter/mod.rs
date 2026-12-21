@@ -20,6 +20,7 @@ pub mod effect_port;
 mod c_library;
 mod call;
 mod coerce;
+mod contracts;
 pub mod crate_host;
 pub mod compiled_facts;
 pub mod parse_share;
@@ -58,6 +59,8 @@ mod resolved;
 pub mod repl;
 pub mod source_scan;
 pub mod runner;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod test_watchdog;
 mod sched;
 mod virtual_cwd;
 mod scope;
