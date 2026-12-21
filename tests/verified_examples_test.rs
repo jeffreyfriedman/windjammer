@@ -134,6 +134,26 @@ fn every_program_matches_its_oracle_in_the_interpreter() {
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
 
+/// The corpus runs on every OS, so no program names a place only Unix has: scratch files go in `env::temp_dir()`
+/// (granted as `$TMP/..`). `/tmp` is not the temp directory on macOS, and on Windows it is a folder at the root of the
+/// current drive that exists only when something else happened to create it, so a program writing there passed or
+/// failed by test order.
+#[test]
+fn every_program_is_location_free() {
+    let mut problems = Vec::new();
+    for (h, src) in load_examples(&dir()).unwrap() {
+        for a in &h.allow {
+            if a.split_once('=').is_some_and(|(_, pat)| pat.trim().starts_with("/tmp")) {
+                problems.push(format!("{}: `// allow: {a}` names /tmp; grant `$TMP/..` and use env::temp_dir()", h.name));
+            }
+        }
+        if src.lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| l.contains("\"/tmp/") || l.contains("\"/tmp\"")) {
+            problems.push(format!("{}: a string names /tmp; build the path from env::temp_dir()", h.name));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 #[test]
 fn every_program_is_lint_clean() {
     let ex = load_examples(&dir()).unwrap();
