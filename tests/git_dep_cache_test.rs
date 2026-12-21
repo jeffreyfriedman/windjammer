@@ -548,3 +548,31 @@ fn git_dep_clone_checks_received_objects() {
     let err = resolve(&r.join("app")).expect_err("a repository with a corrupt tree must be refused at clone");
     assert!(err.contains("fsck") || err.contains("duplicate") || err.contains("failed"), "{err}");
 }
+
+/// The export has the committed bytes whatever line-end settings git runs with. They are set in the cached repository, so
+/// the test does not depend on the machine's own git config.
+#[test]
+fn git_dep_export_keeps_line_ends_whatever_the_git_config() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "lib/.gitattributes", "auto.txt text=auto\n");
+    write(r, "lib/auto.txt", "a\nb\n");
+    write(r, "lib/plain.txt", "a\nb\n");
+    setup(r);
+    let n = resolve(&r.join("app")).unwrap();
+    let bare = n[0].git_dir.clone().unwrap();
+    for (autocrlf, eol) in [("true", "native"), ("false", "crlf")] {
+        git(&bare, &["config", "core.autocrlf", autocrlf]);
+        git(&bare, &["config", "core.eol", eol]);
+        std::fs::remove_dir_all(r.join("app/.wj-cache/git-src")).unwrap();
+        let n = resolve(&r.join("app")).unwrap();
+        let root = n[0].root.clone().unwrap();
+        for f in ["auto.txt", "plain.txt"] {
+            let got = std::fs::read_to_string(root.join(f)).unwrap();
+            assert_eq!(got, "a\nb\n", "{f}: autocrlf={autocrlf} eol={eol}");
+        }
+    }
+}
