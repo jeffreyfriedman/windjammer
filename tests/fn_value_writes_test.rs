@@ -197,10 +197,16 @@ fn an_item_lent_by_iter_mut_may_be_passed_on() {
 fn the_help_names_the_copy_that_works() {
     let scratch = Scratch::new("fn_value_copy");
     let p = scratch.join("main.wj");
-    let items = |param: &str, copy: &str| program(&format!("fn close({param}: P) {{\n{copy}    close_all(edit db)\n}}\nfn close_all(edit q: P) {{\n    q.n = 0\n}}\nfn run(f: fn(P), q: P) {{\n    f(q)\n}}"), "run(close, p.clone())");
+    let items = |param: &str, copy: &str| {
+        program(&format!("fn close({param}: P) {{\n{copy}    close_all(edit db)\n}}\nfn close_all(edit q: P) {{\n    q.n = 0\n}}\nfn run(f: fn(P), q: P) {{\n    f(q)\n}}"), "run(close, p.clone())")
+    };
     std::fs::write(&p, items("edit db", "")).unwrap();
     for (engine, out) in engines(&p, &scratch) {
-        assert!(text(&out).contains("(`let mut db = db` works on a copy"), "{engine}: {}", text(&out));
+        assert!(
+            text(&out).contains("(`let mut db = db` works on a copy"),
+            "{engine}: {}",
+            text(&out)
+        );
     }
     std::fs::write(&p, items("db", "    let mut db = db\n")).unwrap();
     let walked = wj(&["run", "--interpret", "--engine", "walker"], &p);
@@ -214,8 +220,16 @@ fn a_function_of_another_file_is_judged_by_its_own_declaration() {
     for (import, refused) in [("use crate::writes::step", true), ("use crate::reads::step", false)] {
         let scratch = Scratch::new("fn_value_files");
         std::fs::write(scratch.join("types.wj"), "pub struct P { pub n: int }\n").unwrap();
-        std::fs::write(scratch.join("writes.wj"), "use crate::types::P\npub fn step(edit p: P) { p.n += 1 }\n").unwrap();
-        std::fs::write(scratch.join("reads.wj"), "use crate::types::P\npub fn step(p: P) { println(\"${p.n}\") }\n").unwrap();
+        std::fs::write(
+            scratch.join("writes.wj"),
+            "use crate::types::P\npub fn step(edit p: P) { p.n += 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            scratch.join("reads.wj"),
+            "use crate::types::P\npub fn step(p: P) { println(\"${p.n}\") }\n",
+        )
+        .unwrap();
         let p = scratch.join("main.wj");
         std::fs::write(&p, format!("mod types\nmod writes\nmod reads\nuse crate::types::P\n{import}\nfn main() {{\n    let p = P {{ n: 1 }}\n    let f = step\n    f(p)\n}}\n")).unwrap();
         for (engine, o) in engines(&p, &scratch) {

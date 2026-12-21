@@ -126,7 +126,13 @@ impl Parser {
 
     /// Span of parameter `index` of the function whose `parameters` buffer starts at `params_addr`.
     pub fn param_span_at_address(&self, params_addr: usize, index: usize) -> Option<NodeSpan> {
-        self.span_log.borrow().as_ref()?.params.get(&params_addr)?.get(index).copied()
+        self.span_log
+            .borrow()
+            .as_ref()?
+            .params
+            .get(&params_addr)?
+            .get(index)
+            .copied()
     }
 
     fn span_for(&self, addr: usize) -> Option<NodeSpan> {

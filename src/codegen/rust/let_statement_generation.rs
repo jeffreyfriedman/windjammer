@@ -1510,12 +1510,22 @@ impl<'ast> CodeGenerator<'ast> {
     /// `let mut x = x` (or `let mut x = x` with MutBinding) must move, not auto-clone.
     /// `let mut n = n` over an owned binding (the private copy of a parameter): the old `n` is unreachable after the
     /// statement, so the value moves into the copy instead of being cloned.
-    fn move_into_private_copy(&self, pattern: &Pattern, value: &Expression, mutable: bool, value_str: &mut String) {
+    fn move_into_private_copy(
+        &self,
+        pattern: &Pattern,
+        value: &Expression,
+        mutable: bool,
+        value_str: &mut String,
+    ) {
         if !Self::is_mut_local_self_rebind(pattern, value, mutable) {
             return;
         }
-        let Expression::Identifier { name, .. } = value else { return };
-        if *value_str == format!("{name}.clone()") && !self.identifier_binding_already_rust_ref(name) {
+        let Expression::Identifier { name, .. } = value else {
+            return;
+        };
+        if *value_str == format!("{name}.clone()")
+            && !self.identifier_binding_already_rust_ref(name)
+        {
             *value_str = name.to_string();
         }
     }

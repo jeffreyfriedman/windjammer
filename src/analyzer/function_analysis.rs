@@ -332,7 +332,9 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
                 OwnershipHint::Mut => {
-                    if Self::is_generic_type_param(&param.type_) && !crate::parser::edit_marker::is_edit_parameter(param) {
+                    if Self::is_generic_type_param(&param.type_)
+                        && !crate::parser::edit_marker::is_edit_parameter(param)
+                    {
                         OwnershipMode::Owned
                     } else {
                         OwnershipMode::MutBorrowed

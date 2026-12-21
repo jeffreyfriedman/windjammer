@@ -37,7 +37,11 @@ impl<'ast> CodeGenerator<'ast> {
                 ));
             } else if crate::parser::edit_marker::is_edit_parameter(param) {
                 // `edit state: S` lends the caller's value: the foreign side receives `&mut S`
-                params.push(format!("{}: &mut {}", param.name, self.type_to_rust(&param.type_)));
+                params.push(format!(
+                    "{}: &mut {}",
+                    param.name,
+                    self.type_to_rust(&param.type_)
+                ));
             } else {
                 params.push(format!(
                     "{}: {}",

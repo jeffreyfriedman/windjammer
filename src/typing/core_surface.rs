@@ -242,7 +242,11 @@ impl CoreSurface {
     /// `&mut`, or `None` when no core type declares a method of that name. For a call whose receiver's type is
     /// unknown: every declaration of the name is a candidate, so a position is changed if any of them changes it.
     pub fn method_marks_by_name(&self, method: &str) -> Option<Vec<bool>> {
-        let declared_in = |text: &str| [format!("fn {method}("), format!("fn {method}<")].iter().any(|h| text.contains(h.as_str()));
+        let declared_in = |text: &str| {
+            [format!("fn {method}("), format!("fn {method}<")]
+                .iter()
+                .any(|h| text.contains(h.as_str()))
+        };
         let mut found: Option<Vec<bool>> = None;
         let candidates = self
             .inner

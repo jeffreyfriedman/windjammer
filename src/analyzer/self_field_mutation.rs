@@ -231,7 +231,9 @@ impl<'ast> Analyzer<'ast> {
     /// contract: no signature lookup needed, the same in every module).
     fn passes_self_field_as_edit(&self, expr: &Expression) -> bool {
         let arguments = match expr {
-            Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => arguments,
+            Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => {
+                arguments
+            }
             _ => return false,
         };
         arguments.iter().any(|(_, a)| {

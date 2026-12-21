@@ -78,8 +78,8 @@ fn test_generic_owned_param_inference() {
 
     // THE BUG (FIXED): the private copy (`let mut game = game`) keeps `game: G` owned, not borrowed `game: &G`
     assert!(
-        generated_code.contains("pub fn run_game<G: GameState>(game: G)") ||
-        generated_code.contains("pub fn run_game<G>(game: G)\nwhere"),
+        generated_code.contains("pub fn run_game<G: GameState>(game: G)")
+            || generated_code.contains("pub fn run_game<G>(game: G)\nwhere"),
         "run_game should have owned parameter `game: G`, not borrowed `game: &G`.\nGenerated: {}",
         generated_code
     );

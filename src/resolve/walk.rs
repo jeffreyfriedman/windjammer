@@ -695,10 +695,11 @@ fn ident_args(e: &Expression<'_>) -> Vec<Option<String>> {
     };
     args.iter()
         .map(|(_, a)| match a {
-            Expression::Unary { op: UnaryOp::MutRef, operand, .. } => match &**operand {
-                Expression::Identifier { name, .. } => Some(name.clone()),
-                _ => None,
-            },
+            Expression::Unary {
+                op: UnaryOp::MutRef,
+                operand: Expression::Identifier { name, .. },
+                ..
+            } => Some(name.clone()),
             Expression::Identifier { name, .. } => Some(name.clone()),
             _ => None,
         })

@@ -99,7 +99,10 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
     let mut out = Vec::new();
     // a parameter writes through to its caller only when it says `edit`; `mut` is the callee's own copy
     for p in f.params.iter().filter(|p| p.name != "self") {
-        out.push(matches!(p.type_, Type::MutableReference(_)) || crate::parser::edit_marker::is_edit_parameter(p));
+        out.push(
+            matches!(p.type_, Type::MutableReference(_))
+                || crate::parser::edit_marker::is_edit_parameter(p),
+        );
     }
     let self_mut = set.contains("self")
         || f.params.first().map(|p| p.name == "self" && p.ownership == crate::parser::OwnershipHint::Mut).unwrap_or(false);

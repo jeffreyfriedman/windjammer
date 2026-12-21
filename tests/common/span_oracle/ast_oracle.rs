@@ -416,10 +416,13 @@ impl<'a> Ctx<'a> {
             let mut p = Parser::new_with_source(tokens, String::new(), wrapped);
             p.parse().map(|prog| match prog.items.first() {
                 Some(Item::Function { decl, .. }) if decl.body.len() == 1 => match decl.body[0] {
-                    Statement::Expression { expr: Expression::Call { arguments, .. }, .. } if marked && arguments.len() == 1 => {
-                        Some((expr_kind(arguments[0].1), true))
+                    Statement::Expression {
+                        expr: Expression::Call { arguments, .. },
+                        ..
+                    } if marked && arguments.len() == 1 => Some((expr_kind(arguments[0].1), true)),
+                    Statement::Expression { expr, .. } if !writing && !marked => {
+                        Some((expr_kind(expr), true))
                     }
-                    Statement::Expression { expr, .. } if !writing && !marked => Some((expr_kind(expr), true)),
                     Statement::For { iterable, .. } if writing => Some((expr_kind(iterable), true)),
                     _ => None,
                 },

@@ -179,8 +179,19 @@ fn renamed_trait_bound_in_one_file_borrows_mutably() {
 
 /// `wj check` on `main_wj`: its exit status and its output.
 fn check(main_wj: &Path) -> (bool, String) {
-    let o = Command::new(wj()).arg("check").arg(main_wj).output().expect("wj check");
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    let o = Command::new(wj())
+        .arg("check")
+        .arg(main_wj)
+        .output()
+        .expect("wj check");
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 /// Must fail without the bound resolution: a parameter changed through a method of a trait bound written with a
@@ -198,13 +209,21 @@ fn an_unmarked_parameter_changed_through_a_renamed_bound_is_refused() {
     let (ok, out) = check(&src.join("main.wj"));
     assert!(!ok, "{out}");
     for p in ["p", "q", "r"] {
-        assert!(out.contains(&format!("error[WJ0218]: parameter `{p}` is changed but is not declared `edit`")), "`{p}`:\n{out}");
+        assert!(
+            out.contains(&format!(
+                "error[WJ0218]: parameter `{p}` is changed but is not declared `edit`"
+            )),
+            "`{p}`:\n{out}"
+        );
     }
 
     let single = tmp.path().join("single.wj");
     std::fs::write(&single, SINGLE_FILE.replace("edit ", "")).unwrap();
     let (ok, out) = check(&single);
-    assert!(!ok && out.contains("error[WJ0218]: parameter `p` is changed but is not declared `edit`"), "{out}");
+    assert!(
+        !ok && out.contains("error[WJ0218]: parameter `p` is changed but is not declared `edit`"),
+        "{out}"
+    );
 }
 
 /// The bound is read in a nested module from that module's own `use`, not the file's.
@@ -219,5 +238,8 @@ fn a_renamed_bound_in_a_nested_module_reads_that_modules_import() {
     assert!(nested.contains("mod wire"), "{nested}");
     std::fs::write(&main_wj, nested).unwrap();
     let (ok, out) = check(&main_wj);
-    assert!(!ok && out.contains("error[WJ0218]: parameter `p` is changed but is not declared `edit`"), "{out}");
+    assert!(
+        !ok && out.contains("error[WJ0218]: parameter `p` is changed but is not declared `edit`"),
+        "{out}"
+    );
 }

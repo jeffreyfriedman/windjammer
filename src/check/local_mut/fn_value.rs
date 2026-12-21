@@ -43,9 +43,20 @@ impl Declared {
             .zip(&c.lends_param)
             .filter(|(p, lends)| **lends && !crate::parser::edit_marker::is_edit_parameter(p))
             .map(|(p, _)| p.name.clone());
-        let edits = decl.parameters.iter().filter(|p| p.name != "self").enumerate().filter(|(_, p)| crate::parser::edit_marker::is_edit_parameter(p)).map(|(i, p)| (p.name.clone(), i)).collect();
+        let edits = decl
+            .parameters
+            .iter()
+            .filter(|p| p.name != "self")
+            .enumerate()
+            .filter(|(_, p)| crate::parser::edit_marker::is_edit_parameter(p))
+            .map(|(i, p)| (p.name.clone(), i))
+            .collect();
         let receiver = c.changes_receiver.then(|| "self".to_string());
-        Declared { file: file.to_string(), changes: receiver.into_iter().chain(lent).collect(), edits }
+        Declared {
+            file: file.to_string(),
+            changes: receiver.into_iter().chain(lent).collect(),
+            edits,
+        }
     }
 }
 
@@ -95,7 +106,12 @@ fn closure_params(t: &Type) -> Option<&Vec<Type>> {
 impl Values<'_> {
     fn expect(&mut self, e: &Expression<'_>, contract: Contract) {
         // a closure, or a name that may be a function
-        if self.scope.is_some() && matches!(e, Expression::Closure { .. } | Expression::Identifier { .. }) {
+        if self.scope.is_some()
+            && matches!(
+                e,
+                Expression::Closure { .. } | Expression::Identifier { .. }
+            )
+        {
             self.contracts.entry(key(e)).or_insert(contract);
         }
     }
@@ -188,14 +204,25 @@ impl<'f> Walker<'f> {
             let written = annotation.map(str::trim).filter(|t| self.facts.types.contains(type_name_leaf(t))).map(|t| Type::Custom(t.to_string()));
             let ty = if whole { written.or_else(|| formal.map(|t| strip_refs(t).clone())) } else { None };
             let kind = if named { Kind::Closure } else { Kind::Other };
-            self.bind(Binding { name: w.to_string(), kind, declared_mut: false, ty, stmt_end: None, param: None });
+            self.bind(Binding {
+                name: w.to_string(),
+                kind,
+                declared_mut: false,
+                ty,
+                stmt_end: None,
+                param: None,
+            });
         }
     }
 
     /// The argument `a` is changed by `callee`: whatever its type, a closure's own parameter is changed with it.
     pub(super) fn closure_parameter_lent(&mut self, a: &Expression<'_>, callee: &str) {
         let a = match a {
-            Expression::Unary { op: crate::parser::UnaryOp::MutRef, operand, .. } => *operand,
+            Expression::Unary {
+                op: crate::parser::UnaryOp::MutRef,
+                operand,
+                ..
+            } => *operand,
             other => other,
         };
         let Some((root, at)) = place_root(a) else { return };
@@ -205,7 +232,12 @@ impl<'f> Walker<'f> {
     }
 
     /// `name` (the expression `e`) is read as a value: a function, when it is not a binding.
-    pub(super) fn function_value(&mut self, e: &Expression<'_>, name: &str, location: &SourceLocation) {
+    pub(super) fn function_value(
+        &mut self,
+        e: &Expression<'_>,
+        name: &str,
+        location: &SourceLocation,
+    ) {
         if self.values.scope.is_none() || self.lookup(name).is_some() {
             return;
         }
@@ -227,8 +259,17 @@ impl<'f> Walker<'f> {
         if self.values.scope.is_none() || self.lookup(name).is_some() {
             return false;
         }
-        let owner = if name == "Self" { self.self_type_name() } else { Some(type_name_leaf(name).to_string()) };
-        let Some(changes) = owner.filter(|o| self.facts.types.contains(o)).and_then(|o| self.changed_by(Some(&o), field, field, None)) else { return false };
+        let owner = if name == "Self" {
+            self.self_type_name()
+        } else {
+            Some(type_name_leaf(name).to_string())
+        };
+        let Some(changes) = owner
+            .filter(|o| self.facts.types.contains(o))
+            .and_then(|o| self.changed_by(Some(&o), field, field, None))
+        else {
+            return false;
+        };
         let at = self.written_at(location);
         self.values.functions.push((field.to_string(), changes, at));
         true
@@ -237,7 +278,13 @@ impl<'f> Walker<'f> {
     /// The parameter the function `path` names here changes through a value given `contract`, when its declaration
     /// decides it: an inferred receiver change always, an `edit` parameter unless the value's declared function type
     /// says `edit` at its place.
-    fn changed_by(&self, owner: Option<&str>, name: &str, path: &str, contract: Option<&Contract>) -> Option<String> {
+    fn changed_by(
+        &self,
+        owner: Option<&str>,
+        name: &str,
+        path: &str,
+        contract: Option<&Contract>,
+    ) -> Option<String> {
         let scope = self.values.scope?;
         let all = self.facts.declared.get(&(owner.map(str::to_string), name.to_string()))?;
         let here: Vec<&Declared> = all.iter().filter(|d| d.file == scope.file).collect();
@@ -251,12 +298,24 @@ impl<'f> Walker<'f> {
             (false, true) => here,
             (true, true) => all.iter().collect(),
         };
-        if let Some(first) = candidates.first()?.changes.first().filter(|_| candidates.iter().all(|d| !d.changes.is_empty())) {
+        if let Some(first) = candidates
+            .first()?
+            .changes
+            .first()
+            .filter(|_| candidates.iter().all(|d| !d.changes.is_empty()))
+        {
             return Some(first.clone());
         }
         let typed_edit = |i: usize| matches!(contract, Some(Contract::Formal(ts)) if matches!(ts.get(i), Some(Type::MutableReference(_))));
-        let (first, _) = candidates.first()?.edits.iter().find(|(_, i)| !typed_edit(*i))?;
-        candidates.iter().all(|d| d.edits.iter().any(|(_, i)| !typed_edit(*i))).then(|| first.clone())
+        let (first, _) = candidates
+            .first()?
+            .edits
+            .iter()
+            .find(|(_, i)| !typed_edit(*i))?;
+        candidates
+            .iter()
+            .all(|d| d.edits.iter().any(|(_, i)| !typed_edit(*i)))
+            .then(|| first.clone())
     }
 
     fn self_type_name(&self) -> Option<String> {
@@ -320,8 +379,16 @@ fn span(ix: &SourceIndex<'_>, loc: &crate::check::locate::Locator<'_>, at: &Sour
 const NOTE: &str = "an `edit` parameter is the caller's variable (SPEC-OWN-004): a function value carries it only where its type says `edit` (`fn(edit T)`, `|edit v: T|`), and the call through it says `edit` too";
 
 fn function_diagnostic(function: &str, changed: &str, at: Span) -> Diagnostic {
-    let what = if changed == "self" { "its receiver".to_string() } else { format!("its parameter `{changed}`") };
-    let copy = if changed == "self" { String::new() } else { format!(" (`let mut {changed} = {changed}` works on a copy; a value of a function type that says `edit` passes the caller's)") };
+    let what = if changed == "self" {
+        "its receiver".to_string()
+    } else {
+        format!("its parameter `{changed}`")
+    };
+    let copy = if changed == "self" {
+        String::new()
+    } else {
+        format!(" (`let mut {changed} = {changed}` works on a copy; a value of a function type that says `edit` passes the caller's)")
+    };
     let d = Diagnostic::error(CODE, format!("`{function}` changes {what}, so it cannot be used as a value"))
         .at(at.with_label("used as a value here: the change would be lost"))
         .with_help(format!("call `{function}` directly with the caller's variable, or make it return the new value{copy}"));

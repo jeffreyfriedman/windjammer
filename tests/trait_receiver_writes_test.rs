@@ -163,10 +163,24 @@ fn any_implementation_that_writes_makes_the_method_a_write() {
     let two = "struct Idle { n: int }\nimpl Meter for Idle {\n    fn tick(self) { println(\"${self.n}\") }\n}\n";
     let mut programs = Vec::new();
     for (name, items, body, _) in &PROGRAMS[..4] {
-        let body = body.replace("go(edit p)", "go(edit p)\n    let mut i = Idle { n: 9 }\n    go(edit i)");
+        let body = body.replace(
+            "go(edit p)",
+            "go(edit p)\n    let mut i = Idle { n: 9 }\n    go(edit i)",
+        );
         let (main, _) = main_of(&body, "6", true);
-        programs.push((format!("two {name}"), format!("{}{two}{items}\n{main}", head("fn tick(self)", WRITES, true)), "9|6".to_string()));
-        let (main, _) = main_of(&body.replace("\n    let mut i = Idle { n: 9 }\n    go(edit i)", ""), "6", true);
+        programs.push((
+            format!("two {name}"),
+            format!(
+                "{}{two}{items}\n{main}",
+                head("fn tick(self)", WRITES, true)
+            ),
+            "9|6".to_string(),
+        ));
+        let (main, _) = main_of(
+            &body.replace("\n    let mut i = Idle { n: 9 }\n    go(edit i)", ""),
+            "6",
+            true,
+        );
         programs.push((
             format!("default {name}"),
             format!("{}{items}\n{main}", head("fn add(self, k: int)\n    fn tick(self) { self.add(5) }", "fn add(self, k: int) { self.n += k }", true)),
@@ -192,7 +206,15 @@ fn a_trait_whose_implementations_only_read_asks_for_nothing() {
         for (kind, other) in [("alone", ""), ("homonym", other)] {
             for copy in [true, false] {
                 let (main, _) = main_of("let p = @\n    go(p)\n    go(p)", "1", copy);
-                programs.push((format!("{name} {kind} copy={copy}"), format!("{}{other}{}\n{main}", head("fn tick(self)", reads, copy), unmarked(items)), "1|1|1".to_string()));
+                programs.push((
+                    format!("{name} {kind} copy={copy}"),
+                    format!(
+                        "{}{other}{}\n{main}",
+                        head("fn tick(self)", reads, copy),
+                        unmarked(items)
+                    ),
+                    "1|1|1".to_string(),
+                ));
             }
         }
     }
@@ -218,8 +240,20 @@ fn a_method_of_the_same_name_elsewhere_says_nothing() {
             let place = |other: &str, own: String| if before { format!("{other}{own}") } else { format!("{own}{other}") };
             for (k, other) in others("self.n += 5").iter().enumerate() {
                 let (main, _) = main_of(&unmarked(&body.replace("let mut p", "let p")), "1", true);
-                let own = format!("{}{}\n", head("fn tick(self)", &format!("fn tick(self) {{ {reads} }}"), true), unmarked(items));
-                programs.push((format!("{name} reads {k} {before}"), place(other, own) + &main, "1|1".to_string()));
+                let own = format!(
+                    "{}{}\n",
+                    head(
+                        "fn tick(self)",
+                        &format!("fn tick(self) {{ {reads} }}"),
+                        true
+                    ),
+                    unmarked(items)
+                );
+                programs.push((
+                    format!("{name} reads {k} {before}"),
+                    place(other, own) + &main,
+                    "1|1".to_string(),
+                ));
             }
             for (k, other) in others(reads).iter().enumerate().filter(|(k, _)| *k != 1) {
                 for decl in ["fn tick(self)", "fn tick(&mut self)"] {
@@ -345,9 +379,21 @@ fn package_compiled(src: &Path, scratch: &Scratch) -> Result<String, String> {
 fn a_write_in_another_file_is_the_callers_whatever_the_file_order() {
     let mut bad = Vec::new();
     for (name, function, forwarder) in [
-        ("impl", "fn go(edit d: impl Meter) { d.tick() }", "fn on(edit d: impl Meter) { go(edit d) }"),
-        ("generic", "fn go<Dev: Meter>(edit d: Dev) { d.tick() }", "fn on<Dev: Meter>(edit d: Dev) { go(edit d) }"),
-        ("dyn", "fn go(edit d: dyn Meter) { d.tick() }", "fn on(edit d: dyn Meter) { go(edit d) }"),
+        (
+            "impl",
+            "fn go(edit d: impl Meter) { d.tick() }",
+            "fn on(edit d: impl Meter) { go(edit d) }",
+        ),
+        (
+            "generic",
+            "fn go<Dev: Meter>(edit d: Dev) { d.tick() }",
+            "fn on<Dev: Meter>(edit d: Dev) { go(edit d) }",
+        ),
+        (
+            "dyn",
+            "fn go(edit d: dyn Meter) { d.tick() }",
+            "fn on(edit d: dyn Meter) { go(edit d) }",
+        ),
     ] {
         let scratch = Scratch::new("trait_receivers_files");
         let src = package(&scratch, function, forwarder, WRITES);

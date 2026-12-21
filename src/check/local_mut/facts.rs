@@ -213,7 +213,11 @@ impl Facts {
     fn declarations(&mut self, items: &[Item<'static>]) {
         for item in items {
             match item {
-                Item::Use { path, alias: Some(alias), .. } => {
+                Item::Use {
+                    path,
+                    alias: Some(alias),
+                    ..
+                } => {
                     if let Some(original) = path.last() {
                         let targets = self.aliases.entry(alias.clone()).or_default();
                         if !targets.contains(original) {
@@ -260,11 +264,16 @@ impl Facts {
                 }
                 Item::Mod { items, .. } => self.declarations(items),
                 Item::Trait { decl, .. } => {
-                    decl.methods.iter().for_each(|m| self.marks_of(&m.name, &m.parameters));
+                    decl.methods
+                        .iter()
+                        .for_each(|m| self.marks_of(&m.name, &m.parameters));
                     self.trait_methods(decl)
                 }
                 Item::Impl { block, .. } => {
-                    block.functions.iter().for_each(|f| self.marks_of(&f.name, &f.parameters));
+                    block
+                        .functions
+                        .iter()
+                        .for_each(|f| self.marks_of(&f.name, &f.parameters));
                     if let Some(t) = &block.trait_name {
                         self.trait_impls.entry(strip_generics(t).to_string()).or_default().push(strip_generics(&block.type_name).to_string());
                     }
@@ -279,7 +288,10 @@ impl Facts {
     fn marks_of(&mut self, name: &str, parameters: &[crate::parser::ast::core::Parameter<'_>]) {
         let has_self = parameters.iter().any(|p| p.name == "self");
         let marked = marked_params(parameters);
-        let known = self.marks_by_name.entry((has_self, name.to_string())).or_default();
+        let known = self
+            .marks_by_name
+            .entry((has_self, name.to_string()))
+            .or_default();
         known.resize(known.len().max(marked.len()), false);
         marked.iter().enumerate().for_each(|(i, m)| known[i] |= m);
     }
@@ -291,7 +303,10 @@ impl Facts {
         let mut known: Vec<bool> = Vec::new();
         let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
         for n in std::iter::once(leaf).chain(originals.iter().map(String::as_str)) {
-            let marks = self.marks_by_name.get(&(has_self, n.to_string())).map_or(&[][..], Vec::as_slice);
+            let marks = self
+                .marks_by_name
+                .get(&(has_self, n.to_string()))
+                .map_or(&[][..], Vec::as_slice);
             known.resize(known.len().max(marks.len()), false);
             marks.iter().enumerate().for_each(|(i, m)| known[i] |= m);
         }
@@ -302,16 +317,21 @@ impl Facts {
     pub fn declares_name(&self, name: &str) -> bool {
         let leaf = type_name_leaf(name);
         let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
-        std::iter::once(leaf).chain(originals.iter().map(String::as_str)).any(|n| {
-            self.marks_by_name.contains_key(&(false, n.to_string())) || self.marks_by_name.contains_key(&(true, n.to_string()))
-        })
+        std::iter::once(leaf)
+            .chain(originals.iter().map(String::as_str))
+            .any(|n| {
+                self.marks_by_name.contains_key(&(false, n.to_string()))
+                    || self.marks_by_name.contains_key(&(true, n.to_string()))
+            })
     }
 
     /// Some declaration of the program is a method named `name` (with a `self` receiver).
     pub fn has_method_named(&self, name: &str) -> bool {
         let leaf = type_name_leaf(name);
         let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
-        std::iter::once(leaf).chain(originals.iter().map(String::as_str)).any(|n| self.marks_by_name.contains_key(&(true, n.to_string())))
+        std::iter::once(leaf)
+            .chain(originals.iter().map(String::as_str))
+            .any(|n| self.marks_by_name.contains_key(&(true, n.to_string())))
     }
 
     /// A trait's methods, by their declared receivers: a call through `dyn Trait` (or `Box<dyn Trait>`) of a `&mut self`
@@ -386,8 +406,19 @@ impl Facts {
             Some(o) => self_to(t, o),
             None => t.clone(),
         });
-        let c = Callable { changes_receiver, has_self, lends_param, marked: marked_params(&decl.parameters), ret };
-        let kept: Vec<bool> = decl.parameters.iter().filter(|p| p.name != "self").map(|p| matches!(modes.get(&p.name), Some(OwnedType::Owned))).collect();
+        let c = Callable {
+            changes_receiver,
+            has_self,
+            lends_param,
+            marked: marked_params(&decl.parameters),
+            ret,
+        };
+        let kept: Vec<bool> = decl
+            .parameters
+            .iter()
+            .filter(|p| p.name != "self")
+            .map(|p| matches!(modes.get(&p.name), Some(OwnedType::Owned)))
+            .collect();
         self.kept
             .entry((owner.clone(), decl.name.clone()))
             .and_modify(|k| {
@@ -462,7 +493,10 @@ pub fn marked_params(parameters: &[crate::parser::ast::core::Parameter<'_>]) -> 
     parameters
         .iter()
         .filter(|p| p.name != "self")
-        .map(|p| crate::parser::edit_marker::is_edit_parameter(p) || matches!(p.type_, Type::MutableReference(_)))
+        .map(|p| {
+            crate::parser::edit_marker::is_edit_parameter(p)
+                || matches!(p.type_, Type::MutableReference(_))
+        })
         .collect()
 }
 

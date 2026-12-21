@@ -35,17 +35,28 @@ impl Parser {
     }
 
     /// Parse a marked argument: the marker, then the place (any expression; `wj check` requires a place).
-    pub(in crate::parser) fn parse_edit_argument(&mut self) -> Result<&'static Expression<'static>, String> {
+    pub(in crate::parser) fn parse_edit_argument(
+        &mut self,
+    ) -> Result<&'static Expression<'static>, String> {
         let location = self.current_location();
         // a speculative parse may read the same argument twice
-        if let Some(l) = location.as_ref().filter(|l| !self.edit_markers.contains(&(l.line, l.column))) {
+        if let Some(l) = location
+            .as_ref()
+            .filter(|l| !self.edit_markers.contains(&(l.line, l.column)))
+        {
             self.edit_markers.push((l.line, l.column));
         }
         // the marked argument's span runs from the marker (span_log.rs)
         self.span_enter();
         self.advance(); // `edit`
         let operand = self.parse_expression();
-        let marked = operand.map(|operand| self.alloc_expr(Expression::Unary { op: UnaryOp::MutRef, operand, location }));
+        let marked = operand.map(|operand| {
+            self.alloc_expr(Expression::Unary {
+                op: UnaryOp::MutRef,
+                operand,
+                location,
+            })
+        });
         self.span_exit();
         marked
     }
@@ -53,7 +64,12 @@ impl Parser {
     /// `edit` marks this parameter: `edit x: T`. The forms that are never a marked parameter are errors here
     /// (`edit mut x`, `edit self`, `edit (a, b): T`); `edit: T` is a parameter named `edit`.
     pub(in crate::parser) fn take_edit_parameter_marker(&mut self) -> Result<bool, String> {
-        if !self.edit_followed_by(|t| matches!(t, Token::Ident(_) | Token::Mut | Token::Self_ | Token::LParen | Token::Ampersand)) {
+        if !self.edit_followed_by(|t| {
+            matches!(
+                t,
+                Token::Ident(_) | Token::Mut | Token::Self_ | Token::LParen | Token::Ampersand
+            )
+        }) {
             return Ok(false);
         }
         match self.peek(1) {
@@ -80,7 +96,12 @@ impl Parser {
     /// marker is carried as the lent-for-change type every engine already reads (`&mut T`), so a function value
     /// matches its type exactly. `fn(edit)` stays a parameter of a type named `edit`.
     pub(in crate::parser) fn parse_function_type_param(&mut self) -> Result<Type, String> {
-        if self.edit_followed_by(|t| !matches!(t, Token::Comma | Token::RParen | Token::Colon | Token::Lt | Token::ColonColon)) {
+        if self.edit_followed_by(|t| {
+            !matches!(
+                t,
+                Token::Comma | Token::RParen | Token::Colon | Token::Lt | Token::ColonColon
+            )
+        }) {
             self.advance();
             return Ok(Type::MutableReference(Box::new(self.parse_type()?)));
         }
@@ -105,5 +126,7 @@ impl Parser {
 /// A declared `edit` parameter: lent for change on its plain declared type (`x: &mut T` is the old spelling, which
 /// `wj check` refuses with WJ0218).
 pub fn is_edit_parameter(p: &Parameter<'_>) -> bool {
-    p.name != "self" && p.ownership == OwnershipHint::Mut && !matches!(p.type_, Type::MutableReference(_) | Type::Reference(_))
+    p.name != "self"
+        && p.ownership == OwnershipHint::Mut
+        && !matches!(p.type_, Type::MutableReference(_) | Type::Reference(_))
 }

@@ -45,13 +45,19 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     let copied: std::collections::HashSet<(String, Option<usize>)> = out
         .iter()
         .filter(|d| d.code == param_moved::CODE)
-        .filter_map(|d| d.primary_span.as_ref().map(|s| (s.file.clone(), Some(s.byte_start))))
+        .filter_map(|d| {
+            d.primary_span
+                .as_ref()
+                .map(|s| (s.file.clone(), Some(s.byte_start)))
+        })
         .collect();
     for p in parsed {
         if facts.unanalyzed.contains(&p.file) {
             continue;
         }
-        let mut w = Walker::new(&facts).with_loop_mut(p.parser.loop_mut_bindings()).checking_edit(p.parser.edit_markers());
+        let mut w = Walker::new(&facts)
+            .with_loop_mut(p.parser.loop_mut_bindings())
+            .checking_edit(p.parser.edit_markers());
         functions(&p.program.items, &mut w);
         let ix = SourceIndex::new(p.file.clone(), &p.text);
         let loc = super::locate::Locator::new(&ix);
@@ -59,7 +65,14 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
         for f in &w.found {
             let d = match f.binding.kind {
                 // a parameter WJ0211 reports (changed and its value also leaves) gets WJ0211's private copy instead
-                Kind::Unmarked if copied.contains(&(p.file.clone(), loc.word(&f.at, &f.binding.name).map(|s| s.byte_start))) => None,
+                Kind::Unmarked
+                    if copied.contains(&(
+                        p.file.clone(),
+                        loc.word(&f.at, &f.binding.name).map(|s| s.byte_start),
+                    )) =>
+                {
+                    None
+                }
                 Kind::Unmarked => edit_marker::param_write(f, p, &ix, &loc),
                 _ => diagnostic(f, &ix, &loc, &masked),
             };
@@ -80,7 +93,10 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
 
 /// Every function body of `items`, with the `use` items of that scope (a `mod` has its own).
 fn functions(items: &[Item<'static>], w: &mut Walker<'_>) {
-    let outer = std::mem::replace(&mut w.imports, std::sync::Arc::new(crate::parser::use_imports::imported_paths(items)));
+    let outer = std::mem::replace(
+        &mut w.imports,
+        std::sync::Arc::new(crate::parser::use_imports::imported_paths(items)),
+    );
     for item in items {
         match item {
             Item::Function { decl, .. } => w.function(decl),

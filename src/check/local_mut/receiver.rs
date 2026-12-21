@@ -160,7 +160,11 @@ pub fn run(parsed: &[&Parsed], facts: &Facts, root: Option<&Path>, out: &mut Vec
 /// WJ0218: an implementation's parameter is `edit` where its trait's is not, or the other way. The trait's
 /// declaration is what a call through `dyn Trait` or a generic reads, so the two agree parameter by parameter.
 /// Judged only against the program's own trait declarations, when every declaration of the name agrees.
-fn edit_agreement(blocks: &[(&Parsed, &ImplBlock<'static>)], parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+fn edit_agreement(
+    blocks: &[(&Parsed, &ImplBlock<'static>)],
+    parsed: &[&Parsed],
+    out: &mut Vec<Diagnostic>,
+) {
     use crate::parser::edit_marker::is_edit_parameter;
     if blocks.is_empty() {
         return;
@@ -170,16 +174,30 @@ fn edit_agreement(blocks: &[(&Parsed, &ImplBlock<'static>)], parsed: &[&Parsed],
         traits(&p.program.items, &p.file, &mut table);
     }
     let edits = |ps: &[crate::parser::ast::core::Parameter<'_>]| -> Vec<(String, bool)> {
-        ps.iter().filter(|p| p.name != "self").map(|p| (p.name.clone(), is_edit_parameter(p))).collect()
+        ps.iter()
+            .filter(|p| p.name != "self")
+            .map(|p| (p.name.clone(), is_edit_parameter(p)))
+            .collect()
     };
     for (p, block) in blocks {
         let leaf = type_name_leaf(block.trait_name.as_deref().unwrap_or_default());
-        let Some(homes) = table.get(leaf) else { continue };
+        let Some(homes) = table.get(leaf) else {
+            continue;
+        };
         for f in &block.functions {
-            let declared: Vec<Vec<(String, bool)>> =
-                homes.iter().filter_map(|h| h.decl.methods.iter().find(|m| m.name == f.name)).map(|m| edits(&m.parameters)).collect();
-            let Some(want) = declared.first() else { continue };
-            if declared.len() != homes.len() || declared.iter().any(|d| d.iter().map(|x| x.1).ne(want.iter().map(|x| x.1))) {
+            let declared: Vec<Vec<(String, bool)>> = homes
+                .iter()
+                .filter_map(|h| h.decl.methods.iter().find(|m| m.name == f.name))
+                .map(|m| edits(&m.parameters))
+                .collect();
+            let Some(want) = declared.first() else {
+                continue;
+            };
+            if declared.len() != homes.len()
+                || declared
+                    .iter()
+                    .any(|d| d.iter().map(|x| x.1).ne(want.iter().map(|x| x.1)))
+            {
                 continue;
             }
             let have = edits(&f.parameters);
@@ -188,7 +206,9 @@ fn edit_agreement(blocks: &[(&Parsed, &ImplBlock<'static>)], parsed: &[&Parsed],
                 if edit == trait_edit {
                     continue;
                 }
-                let Some(sp) = p.parser.span_snapshot().param(&f.parameters, i + offset) else { continue };
+                let Some(sp) = p.parser.span_snapshot().param(&f.parameters, i + offset) else {
+                    continue;
+                };
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let owner = type_name_leaf(&block.type_name);
                 let (msg, help) = if *edit {

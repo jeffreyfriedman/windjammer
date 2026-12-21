@@ -14,8 +14,20 @@ fn check(name: &str, items: &str, body: &str) -> (bool, String) {
     let s = Scratch::new(&format!("edit_marker_check_{name}"));
     let p = s.join("m.wj");
     std::fs::write(&p, format!("{HEAD}{items}\nfn main() {{\n    let mut a = 1\n    let mut p = P {{ n: 1 }}\n    let mut q = P {{ n: 1 }}\n    let mut v: Vec<int> = []\n    {body}\n    println(\"${{a}} ${{p.n}} ${{q.n}} ${{v.len()}}\")\n}}\n")).unwrap();
-    let o = Command::new(WJ).arg("check").arg(&p).stdin(Stdio::null()).output().unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    let o = Command::new(WJ)
+        .arg("check")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 /// `(name, items, body, message)`: refused with WJ0218 and the message.
@@ -164,17 +176,57 @@ fn overlap_and_local_references_are_refused() {
 /// overlap check (as the undeclared-function route once did, returning before it) fails here.
 const ONE_PLACE_TWICE: &[(&str, &str, &str)] = &[
     ("declared_function", "", "two(edit p, edit p)"),
-    ("declared_method_known_receiver", "impl P { fn both(self, edit a: P, edit b: P) { a.n += b.n } }", "q.both(edit p, edit p)"),
-    ("receiver_and_argument", "impl P { fn take(self, edit o: P) { self.n += o.n } }", "p.take(edit p)"),
-    ("path_call_with_receiver", "impl P { fn take(self, edit o: P) { self.n += o.n } }", "P::take(edit p, edit p)"),
+    (
+        "declared_method_known_receiver",
+        "impl P { fn both(self, edit a: P, edit b: P) { a.n += b.n } }",
+        "q.both(edit p, edit p)",
+    ),
+    (
+        "receiver_and_argument",
+        "impl P { fn take(self, edit o: P) { self.n += o.n } }",
+        "p.take(edit p)",
+    ),
+    (
+        "path_call_with_receiver",
+        "impl P { fn take(self, edit o: P) { self.n += o.n } }",
+        "P::take(edit p, edit p)",
+    ),
     ("path_call_undeclared", "", "P::frob(edit a, edit a)"),
-    ("closure_value", "", "let g = |edit x: int, edit y: int| x += y\n    g(edit a, edit a)"),
-    ("fn_value_of_unknown_type", "fn add2(edit x: int, edit y: int) { x += y }", "let fs = vec![add2]\n    fs[0](edit a, edit a)"),
-    ("fn_type_parameter", "fn apply(f: fn(edit int, edit int), edit x: int) { f(edit x, edit x) }", "apply(|edit x: int, edit y: int| x += y, edit a)"),
-    ("undeclared_std_function", "", "std::mem::swap(edit a, edit a)"),
-    ("undeclared_method_known_receiver", "", "v.frob(edit a, edit a)"),
-    ("undeclared_method_unknown_receiver", "", "vec![1].frob(edit a, edit a)"),
-    ("core_method_name_unknown_receiver", "", "vec![1].contains(edit a, edit a)"),
+    (
+        "closure_value",
+        "",
+        "let g = |edit x: int, edit y: int| x += y\n    g(edit a, edit a)",
+    ),
+    (
+        "fn_value_of_unknown_type",
+        "fn add2(edit x: int, edit y: int) { x += y }",
+        "let fs = vec![add2]\n    fs[0](edit a, edit a)",
+    ),
+    (
+        "fn_type_parameter",
+        "fn apply(f: fn(edit int, edit int), edit x: int) { f(edit x, edit x) }",
+        "apply(|edit x: int, edit y: int| x += y, edit a)",
+    ),
+    (
+        "undeclared_std_function",
+        "",
+        "std::mem::swap(edit a, edit a)",
+    ),
+    (
+        "undeclared_method_known_receiver",
+        "",
+        "v.frob(edit a, edit a)",
+    ),
+    (
+        "undeclared_method_unknown_receiver",
+        "",
+        "vec![1].frob(edit a, edit a)",
+    ),
+    (
+        "core_method_name_unknown_receiver",
+        "",
+        "vec![1].contains(edit a, edit a)",
+    ),
 ];
 
 #[test]
@@ -196,11 +248,27 @@ fn fix_names_the_place_instead_of_the_reference() {
     let p = s.join("m.wj");
     let src = "struct P { n: int }\nfn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    let mut p = P { n: 1 }\n    let rp = &mut p\n    rp.n = 10\n    println(\"${z} ${p.n} ${rp.n}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .arg("fix")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let got = std::fs::read_to_string(&p).unwrap();
     let want = "struct P { n: int }\nfn main() {\n    let mut z = 7\n    z += 1\n    let mut p = P { n: 1 }\n    p.n = 10\n    println(\"${z} ${p.n} ${p.n}\")\n}\n";
-    assert_eq!(got, want, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    let run = Command::new(WJ).args(["run", "--interpret"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(
+        got,
+        want,
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let run = Command::new(WJ)
+        .args(["run", "--interpret"])
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "8 10 10");
 }
 
@@ -211,11 +279,27 @@ fn fix_gives_the_private_copy_its_own_line() {
     let p = s.join("m.wj");
     let src = "fn one(mut n: int) -> int { n += 1\n    n }\nfn two(mut n: int) -> int {\n    n += 2\n    n\n}\nfn main() {\n    let a = 1\n    println(\"${one(a)} ${two(a)} ${a}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .arg("fix")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let got = std::fs::read_to_string(&p).unwrap();
     let want = "fn one(n: int) -> int {\n    let mut n = n\n    n += 1\n    n }\nfn two(n: int) -> int {\n    let mut n = n\n    n += 2\n    n\n}\nfn main() {\n    let a = 1\n    println(\"${one(a)} ${two(a)} ${a}\")\n}\n";
-    assert_eq!(got, want, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    let run = Command::new(WJ).args(["run", "--interpret"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(
+        got,
+        want,
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let run = Command::new(WJ)
+        .args(["run", "--interpret"])
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "2 3 1");
 }
 
@@ -228,8 +312,19 @@ fn function_types_and_closures_carry_edit() {
     let src = "fn fill(edit v: Vec<int>) {\n    v.push(7)\n}\n\nfn apply(f: fn(edit Vec<int>), edit v: Vec<int>) {\n    f(edit v)\n}\n\nfn main() {\n    let mut a: Vec<int> = []\n    apply(fill, edit a)\n    let g = |edit w: Vec<int>| w.push(9)\n    g(edit a)\n    println(\"${a.len()} ${a[0]} ${a[1]}\")\n}\n";
     std::fs::write(&p, src).unwrap();
     for engine in ["--interpret", "--compiled"] {
-        let o = Command::new(WJ).args(["run", engine]).arg(&p).current_dir(s.path()).stdin(Stdio::null()).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "2 7 9", "{engine}: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new(WJ)
+            .args(["run", engine])
+            .arg(&p)
+            .current_dir(s.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout).trim(),
+            "2 7 9",
+            "{engine}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
     }
 }
 
@@ -241,24 +336,47 @@ fn fix_leaves_a_pipe_into_edit_for_the_direct_call() {
     let p = s.join("m.wj");
     let src = "struct P { n: int }\nfn add(edit q: P) {\n    q.n += 1\n}\nfn main() {\n    let mut p = P { n: 1 }\n    p |> add\n    println(\"${p.n}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), src, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let o = Command::new(WJ)
+        .arg("fix")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        src,
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 /// A struct literal's `&mut` field names no `edit` (no call is there), and the JSON report carries each refusal's
 /// sub-kind (`kind`).
 #[test]
 fn struct_field_reference_suggests_no_edit_and_json_has_kinds() {
-    let (_, out) = check("struct_field_no_edit", "struct H { r: int }", "let h = H { r: &mut a }\n    println(\"${h.r}\")");
+    let (_, out) = check(
+        "struct_field_no_edit",
+        "struct H { r: int }",
+        "let h = H { r: &mut a }\n    println(\"${h.r}\")",
+    );
     assert!(out.contains("WJ0220") && !out.contains("edit a"), "{out}");
     let s = Scratch::new("edit_marker_json_kind");
     let p = s.join("m.wj");
     let src = "struct B { n: int }\nimpl B {\n    fn take_from(self, edit o: B) {\n        self.n += o.n\n        o.n = 0\n    }\n}\nfn bump(edit n: int) {\n    n += 1\n}\nfn main() {\n    let mut a = 1\n    let mut b = B { n: 1 }\n    bump(a)\n    b.take_from(edit b)\n    println(\"${a} ${b.n}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).args(["check", "--json"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .args(["check", "--json"])
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     for kind in ["edit-arg-missing", "receiver-alias"] {
-        assert!(out.contains(&format!("\"{kind}\"")), "no kind {kind}:\n{out}");
+        assert!(
+            out.contains(&format!("\"{kind}\"")),
+            "no kind {kind}:\n{out}"
+        );
     }
 }
 
@@ -270,17 +388,28 @@ fn fix_renames_only_the_reference() {
     let p = s.join("m.wj");
     let src = "struct Q { r: int }\nfn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    let q = Q { r: 5 }\n    let n = q.r\n    'r: for i in 0..3 {\n        if i == 1 {\n            break 'r\n        }\n    }\n    println(\"r ${*r} ${n} {r}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .arg("fix")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let got = std::fs::read_to_string(&p).unwrap();
     let want = "struct Q { r: int }\nfn main() {\n    let mut z = 7\n    z += 1\n    let q = Q { r: 5 }\n    let n = q.r\n    'r: for i in 0..3 {\n        if i == 1 {\n            break 'r\n        }\n    }\n    println(\"r ${z} ${n} {r}\")\n}\n";
-    assert_eq!(got, want, "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        got,
+        want,
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     // a pattern binding `r` again, and a shorthand field: no fix, the file is untouched
     for (name, tail) in [
         ("pattern", "    let o: int? = Some(3)\n    match o {\n        Some(r) => println(\"${r}\"),\n        None => {}\n    }\n"),
         ("closure_param", "    let f = |r: int| r + 1\n    println(\"${f(1)}\")\n"),
         ("shorthand_field", "    let q = Q {\n        r,\n    }\n    println(\"${q.r}\")\n"),
     ] {
-        let p = s.join(&format!("{name}.wj"));
+        let p = s.join(format!("{name}.wj"));
         let src = format!("struct Q {{ r: int }}\nfn main() {{\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n{tail}    println(\"${{z}}\")\n}}\n");
         std::fs::write(&p, &src).unwrap();
         let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
@@ -295,14 +424,34 @@ fn fix_keeps_crlf_and_bodiless_trait_methods() {
     let p = s.join("m.wj");
     let src = "fn two(mut n: int) -> int {\r\n    n += 2\r\n    n\r\n}\r\nfn main() {\r\n    let mut z = 7\r\n    let r = &mut z\r\n    *r += 1\r\n    println(\"${two(1)} ${z}\")\r\n}\r\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .arg("fix")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let want = "fn two(n: int) -> int {\r\n    let mut n = n\r\n    n += 2\r\n    n\r\n}\r\nfn main() {\r\n    let mut z = 7\r\n    z += 1\r\n    println(\"${two(1)} ${z}\")\r\n}\r\n";
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), want, "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        want,
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
     let p = s.join("t.wj");
     let src = "trait T {\n    fn f(mut n: int) -> int\n}\nstruct S {}\nimpl T for S {\n    fn f(n: int) -> int {\n        n + 1\n    }\n}\nfn main() {\n    println(\"${S::f(1)}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).arg("fix").arg(&p).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), src.replace("f(mut n", "f(n"), "{}", String::from_utf8_lossy(&o.stdout));
+    let o = Command::new(WJ)
+        .arg("fix")
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        src.replace("f(mut n", "f(n"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
 }
 
 /// `wj fix --check` counts one rewrite per fix (not per edit) and counts what it cannot fix as manual.
@@ -312,8 +461,21 @@ fn fix_counts_fixes_and_manual_migrations() {
     let p = s.join("m.wj");
     let src = "fn bump(edit n: int) {\n    n += 1\n}\nfn make() -> int {\n    1\n}\nfn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    *r += 2\n    bump(edit make())\n    println(\"${z}\")\n}\n";
     std::fs::write(&p, src).unwrap();
-    let o = Command::new(WJ).args(["fix", "--check"]).arg(&p).stdin(Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .args(["fix", "--check"])
+        .arg(&p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.contains("1 rewrite(s), 1 occurrence(s) need manual migration"), "{out}{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), src, "--check writes nothing");
+    assert!(
+        out.contains("1 rewrite(s), 1 occurrence(s) need manual migration"),
+        "{out}{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        src,
+        "--check writes nothing"
+    );
 }

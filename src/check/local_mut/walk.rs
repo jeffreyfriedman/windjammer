@@ -232,22 +232,42 @@ impl<'f> Walker<'f> {
     }
 
     fn bind_other(&mut self, name: &str) {
-        self.bind(Binding { name: name.to_string(), kind: Kind::Other, declared_mut: false, ty: None, stmt_end: None, param: None });
+        self.bind(Binding {
+            name: name.to_string(),
+            kind: Kind::Other,
+            declared_mut: false,
+            ty: None,
+            stmt_end: None,
+            param: None,
+        });
     }
 
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
         self.self_type = decl.parent_type.as_ref().map(|p| Type::Custom(crate::type_classification::type_name_leaf(p).to_string()));
         // the traits each type parameter is bound by, from `<P: T>` and `where P: T` alike, each by its declared name
         self.bounds = Default::default();
-        let declared = decl.type_params.iter().map(|t| (&t.name, &t.bounds)).chain(decl.where_clause.iter().map(|(n, b)| (n, b)));
+        let declared = decl
+            .type_params
+            .iter()
+            .map(|t| (&t.name, &t.bounds))
+            .chain(decl.where_clause.iter().map(|(n, b)| (n, b)));
         for (name, traits) in declared {
-            let named = traits.iter().map(|t| crate::type_classification::declared_trait_name(t, &self.imports));
+            let named = traits
+                .iter()
+                .map(|t| crate::type_classification::declared_trait_name(t, &self.imports));
             self.bounds.entry(name.clone()).or_default().extend(named);
         }
         self.scopes.push(Vec::new());
         if self.watch_receiver && decl.parameters.iter().any(|p| p.name == "self") {
             let ty = self.self_type.clone();
-            self.bind(Binding { name: "self".to_string(), kind: Kind::Receiver, declared_mut: false, ty, stmt_end: None, param: None });
+            self.bind(Binding {
+                name: "self".to_string(),
+                kind: Kind::Receiver,
+                declared_mut: false,
+                ty,
+                stmt_end: None,
+                param: None,
+            });
         }
         for (index, p) in decl.parameters.iter().enumerate() {
             if p.name == "self" {
@@ -257,7 +277,9 @@ impl<'f> Walker<'f> {
                 Some(pat) => self.bind_pattern(pat, None, Kind::Other, false, &None),
                 None => {
                     // WJ0211 judges the unmarked parameters; an `edit` parameter is the caller's variable
-                    let judged = self.watch_parameters && !is_reference(&p.type_) && !crate::parser::edit_marker::is_edit_parameter(p);
+                    let judged = self.watch_parameters
+                        && !is_reference(&p.type_)
+                        && !crate::parser::edit_marker::is_edit_parameter(p);
                     let unmarked = self.check_edit
                         && !is_reference(&p.type_)
                         && !p.is_mutable
@@ -269,7 +291,14 @@ impl<'f> Walker<'f> {
                     } else {
                         Kind::Other
                     };
-                    self.bind(Binding { name: p.name.clone(), kind, declared_mut: p.is_mutable, ty: Some(p.type_.clone()), stmt_end: None, param: Some((decl.parameters.as_ptr() as usize, index)) })
+                    self.bind(Binding {
+                        name: p.name.clone(),
+                        kind,
+                        declared_mut: p.is_mutable,
+                        ty: Some(p.type_.clone()),
+                        stmt_end: None,
+                        param: Some((decl.parameters.as_ptr() as usize, index)),
+                    })
                 }
             }
         }
@@ -303,10 +332,24 @@ impl<'f> Walker<'f> {
         let part = |t: Option<Type>| if through_ref { t.map(|t| Type::Reference(Box::new(t))) } else { t };
         match p {
             Pattern::Identifier(n) => {
-                self.bind(Binding { name: n.clone(), kind, declared_mut: all_mut, ty, stmt_end: end.clone(), param: None });
+                self.bind(Binding {
+                    name: n.clone(),
+                    kind,
+                    declared_mut: all_mut,
+                    ty,
+                    stmt_end: end.clone(),
+                    param: None,
+                });
             }
             Pattern::MutBinding(n) => {
-                self.bind(Binding { name: n.clone(), kind, declared_mut: true, ty, stmt_end: end.clone(), param: None });
+                self.bind(Binding {
+                    name: n.clone(),
+                    kind,
+                    declared_mut: true,
+                    ty,
+                    stmt_end: end.clone(),
+                    param: None,
+                });
             }
             Pattern::Ref(n) | Pattern::RefMut(n) => self.bind_other(n),
             Pattern::Tuple(ps) => {
@@ -336,7 +379,14 @@ impl<'f> Walker<'f> {
                 match binding {
                     EnumPatternBinding::Single(n) => {
                         let t = payload.as_ref().and_then(|ts| ts.first().cloned());
-                        self.bind(Binding { name: n.clone(), kind, declared_mut: all_mut, ty: part(t), stmt_end: end.clone(), param: None });
+                        self.bind(Binding {
+                            name: n.clone(),
+                            kind,
+                            declared_mut: all_mut,
+                            ty: part(t),
+                            stmt_end: end.clone(),
+                            param: None,
+                        });
                     }
                     EnumPatternBinding::Tuple(ps) => {
                         for (i, q) in ps.iter().enumerate() {
@@ -380,10 +430,17 @@ impl<'f> Walker<'f> {
                 if let Some(b) = else_block {
                     self.block(b, None);
                 }
-                let ty = type_.clone().or_else(|| types::type_of(self.facts, self, value));
-                let marks = if type_.is_none() { self.value_marks(value) } else { None };
+                let ty = type_
+                    .clone()
+                    .or_else(|| types::type_of(self.facts, self, value));
+                let marks = if type_.is_none() {
+                    self.value_marks(value)
+                } else {
+                    None
+                };
                 self.bind_pattern(pattern, ty, Kind::Let, *mutable, location);
-                if let (Some(m), Pattern::Identifier(_) | Pattern::MutBinding(_)) = (marks, pattern) {
+                if let (Some(m), Pattern::Identifier(_) | Pattern::MutBinding(_)) = (marks, pattern)
+                {
                     self.fn_marks.insert(self.bindings.len() - 1, m);
                 }
             }
@@ -549,7 +606,9 @@ impl<'f> Walker<'f> {
             return;
         }
         let judged_through = match b.kind {
-            Kind::Let | Kind::Receiver | Kind::Parameter | Kind::Unmarked => b.ty.as_ref().is_some_and(|t| !is_reference(t)),
+            Kind::Let | Kind::Receiver | Kind::Parameter | Kind::Unmarked => {
+                b.ty.as_ref().is_some_and(|t| !is_reference(t))
+            }
             Kind::For | Kind::Closure => true,
             Kind::Other => false,
         };
@@ -593,21 +652,40 @@ impl<'f> Walker<'f> {
         match value {
             Expression::Closure { parameters, .. } => {
                 // the parser writes `|edit w: T|` as `w: &mut T` in the closure's text
-                Some(parameters.iter().map(|p| p.split_once(':').is_some_and(|(_, t)| t.trim_start().starts_with("&mut"))).collect())
+                Some(
+                    parameters
+                        .iter()
+                        .map(|p| {
+                            p.split_once(':')
+                                .is_some_and(|(_, t)| t.trim_start().starts_with("&mut"))
+                        })
+                        .collect(),
+                )
             }
             Expression::Identifier { name, .. } => match self.lookup(name) {
-                Some(id) => self.fn_marks.get(&id).cloned().or_else(|| self.bindings[id].ty.as_ref().and_then(fn_type_marks)),
+                Some(id) => self
+                    .fn_marks
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| self.bindings[id].ty.as_ref().and_then(fn_type_marks)),
                 // a function named as a value is WJ0212's (`fn_value.rs`): its `edit` parameter travels only where a declared
                 // function type says so, and a local of no declared type is refused there, once
                 None => None,
             },
-            other => types::type_of(self.facts, self, other).as_ref().and_then(fn_type_marks),
+            other => types::type_of(self.facts, self, other)
+                .as_ref()
+                .and_then(fn_type_marks),
         }
     }
 
     /// A call through a function value (`g(edit a)` with `g` a closure or a parameter of type `fn(edit T)`): the value's
     /// type decides the markers, as a declaration does for a direct call (SPEC-OWN-004, WJ0218).
-    fn call_through_value(&mut self, function: &Expression<'_>, callee: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
+    fn call_through_value(
+        &mut self,
+        function: &Expression<'_>,
+        callee: &str,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
         match self.value_marks(function) {
             Some(marks) => self.check_marks(&marks, callee, arguments, None),
             // a value whose type is not known here: its markers are not checked, but its `edit` places may still not
@@ -639,13 +717,27 @@ impl<'f> Walker<'f> {
                             self.args_lent(&lends, f, arguments);
                             let marked = c.marked.clone();
                             self.check_marks(&marked, f, arguments, None);
-                        } else if let Some(c) = owner.and_then(|o| self.facts.method(o, f)).filter(|c| c.has_self) {
+                        } else if let Some(c) = owner
+                            .and_then(|o| self.facts.method(o, f))
+                            .filter(|c| c.has_self)
+                        {
                             // `Q::up(q)`: the receiver is the first argument, marked when `up` changes `self`
-                            let marked: Vec<bool> = std::iter::once(c.changes_receiver).chain(c.marked.iter().copied()).collect();
-                            self.check_marks(&marked, f, arguments, arguments.first().map(|(_, r)| *r));
-                        } else if matches!(name.as_str(), "println" | "print" | "eprintln" | "eprint" | "format" | "panic") {
+                            let marked: Vec<bool> = std::iter::once(c.changes_receiver)
+                                .chain(c.marked.iter().copied())
+                                .collect();
+                            self.check_marks(
+                                &marked,
+                                f,
+                                arguments,
+                                arguments.first().map(|(_, r)| *r),
+                            );
+                        } else if matches!(
+                            name.as_str(),
+                            "println" | "print" | "eprintln" | "eprint" | "format" | "panic"
+                        ) {
                             // the printing builtins only read, as their `!` forms do
-                            let args: Vec<&Expression<'_>> = arguments.iter().map(|(_, a)| *a).collect();
+                            let args: Vec<&Expression<'_>> =
+                                arguments.iter().map(|(_, a)| *a).collect();
                             self.macro_arguments(name, &args);
                         } else {
                             // a std function, a constructor (`Some`, a tuple struct, a variant) or a name two
@@ -661,7 +753,8 @@ impl<'f> Walker<'f> {
                 } else {
                     self.values.expect_by_value(function);
                     self.expr(function);
-                    let callee = place_text(function).unwrap_or_else(|| "the function value".to_string());
+                    let callee =
+                        place_text(function).unwrap_or_else(|| "the function value".to_string());
                     self.call_through_value(function, &callee, arguments);
                 }
                 for (_, a) in arguments {
@@ -687,7 +780,12 @@ impl<'f> Walker<'f> {
                 self.scopes.pop();
             }
             Expression::Block { statements, .. } => self.block(statements, None),
-            Expression::MacroInvocation { args, location, name, .. } => {
+            Expression::MacroInvocation {
+                args,
+                location,
+                name,
+                ..
+            } => {
                 self.macro_arguments(name, args);
                 self.macro_locs.push(location.clone());
                 for a in args {
@@ -769,8 +867,15 @@ impl<'f> Walker<'f> {
                     self.check_marks(&marked, method, arguments, None);
                 } else if let Some(c) = self.facts.method(name, method).filter(|c| c.has_self) {
                     // `Q.up(q)`: the receiver is the first argument, marked when `up` changes `self`
-                    let marked: Vec<bool> = std::iter::once(c.changes_receiver).chain(c.marked.iter().copied()).collect();
-                    self.check_marks(&marked, method, arguments, arguments.first().map(|(_, r)| *r));
+                    let marked: Vec<bool> = std::iter::once(c.changes_receiver)
+                        .chain(c.marked.iter().copied())
+                        .collect();
+                    self.check_marks(
+                        &marked,
+                        method,
+                        arguments,
+                        arguments.first().map(|(_, r)| *r),
+                    );
                 } else {
                     self.check_undecided(false, method, arguments, None);
                 }
@@ -786,7 +891,10 @@ impl<'f> Walker<'f> {
         let bound = match strip_refs(&recv) {
             Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| b.iter().find(|t| self.facts.method(t, method).is_some()).cloned()),
             // `impl Meter` / `impl Seen + Meter`: the bound that declares the method
-            Type::ImplTrait(n) => n.split('+').map(|t| crate::type_classification::declared_trait_name(t, &self.imports)).find(|t| self.facts.method(t, method).is_some()),
+            Type::ImplTrait(n) => n
+                .split('+')
+                .map(|t| crate::type_classification::declared_trait_name(t, &self.imports))
+                .find(|t| self.facts.method(t, method).is_some()),
             _ => None,
         };
         if let Some(owner) = bound.as_deref().or_else(|| user_type(self.facts, &recv)) {
@@ -808,13 +916,22 @@ impl<'f> Walker<'f> {
             self.changed_through(object, Change::Method(method.to_string()));
         }
         // a declared formal that is not a reference takes the value
-        let Some(sig) = self.facts.core.as_ref().and_then(|core| core.method_signature(&recv, method, &[])) else {
+        let Some(sig) = self
+            .facts
+            .core
+            .as_ref()
+            .and_then(|core| core.method_signature(&recv, method, &[]))
+        else {
             // not a core method: a user trait implemented for a core type, or no method at all
             self.check_undecided(true, method, arguments, Some(object));
             return;
         };
         // a std method changes only its receiver: every argument it declares lent is `&mut` in the core surface
-        let marks: Vec<bool> = sig.params.iter().map(|t| matches!(t, Type::MutableReference(_))).collect();
+        let marks: Vec<bool> = sig
+            .params
+            .iter()
+            .map(|t| matches!(t, Type::MutableReference(_)))
+            .collect();
         self.check_marks(&marks, method, arguments, Some(object));
         self.core_takes(&recv, method, &sig.params, arguments);
         let kept: Vec<bool> = sig.params.iter().map(|t| !is_reference(t)).collect();
@@ -827,8 +944,17 @@ impl<'f> Walker<'f> {
 /// carries a marked parameter type as `&mut T`.
 fn fn_type_marks(t: &Type) -> Option<Vec<bool>> {
     match strip_refs(t) {
-        Type::FunctionPointer { params, .. } | Type::ClosureTrait { params, .. } => Some(params.iter().map(|p| matches!(p, Type::MutableReference(_))).collect()),
-        Type::Parameterized(n, args) if crate::type_classification::type_name_leaf(n) == "Box" && args.len() == 1 => fn_type_marks(&args[0]),
+        Type::FunctionPointer { params, .. } | Type::ClosureTrait { params, .. } => Some(
+            params
+                .iter()
+                .map(|p| matches!(p, Type::MutableReference(_)))
+                .collect(),
+        ),
+        Type::Parameterized(n, args)
+            if crate::type_classification::type_name_leaf(n) == "Box" && args.len() == 1 =>
+        {
+            fn_type_marks(&args[0])
+        }
         _ => None,
     }
 }

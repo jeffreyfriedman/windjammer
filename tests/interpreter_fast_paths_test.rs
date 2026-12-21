@@ -219,9 +219,17 @@ fn the_scalar_pipeline_takes_and_declines_exactly_these_chains() {
 fn function_units_never_see_aliased_parameters() {
     let program = "tests/diagnostics_oracle/check/edit_args_alias_vec.wj";
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(program);
-    let o = Command::new(WJ).arg("check").arg(&p).stdin(std::process::Stdio::null()).output().unwrap();
+    let o = Command::new(WJ)
+        .arg("check")
+        .arg(&p)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     let err = String::from_utf8_lossy(&o.stderr).to_string() + &String::from_utf8_lossy(&o.stdout);
-    assert!(!o.status.success() && err.contains("WJ0219"), "{program}: the aliased calls are not refused:\n{err}");
+    assert!(
+        !o.status.success() && err.contains("WJ0219"),
+        "{program}: the aliased calls are not refused:\n{err}"
+    );
 }
 
 /// A `for` loop over a vector of structs is compiled code in every form (`resolved/forloop.rs`,

@@ -15,11 +15,16 @@
 
 use windjammer::lexer::Lexer;
 use windjammer::parser::edit_marker::is_edit_parameter;
-use windjammer::parser::{Expression, FunctionDecl, Item, Parser, Program, Statement, Type, UnaryOp};
-
+use windjammer::parser::{
+    Expression, FunctionDecl, Item, Parser, Program, Statement, Type, UnaryOp,
+};
 
 fn parse(src: &str) -> Result<(Program<'static>, Vec<(usize, usize)>), String> {
-    let mut p = Parser::new_with_source(Lexer::new(src).tokenize_with_locations(), "t.wj".into(), src.into());
+    let mut p = Parser::new_with_source(
+        Lexer::new(src).tokenize_with_locations(),
+        "t.wj".into(),
+        src.into(),
+    );
     let prog = p.parse()?;
     let markers = p.edit_markers().to_vec();
     Ok((prog, markers))
@@ -44,13 +49,21 @@ fn first_call_args(prog: &Program<'static>) -> Vec<(Option<String>, &'static Exp
         other => panic!("unexpected {other:?}"),
     };
     match e {
-        Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => arguments.clone(),
+        Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => {
+            arguments.clone()
+        }
         other => panic!("not a call: {other:?}"),
     }
 }
 
 fn is_marked(e: &Expression<'_>) -> bool {
-    matches!(e, Expression::Unary { op: UnaryOp::MutRef, .. })
+    matches!(
+        e,
+        Expression::Unary {
+            op: UnaryOp::MutRef,
+            ..
+        }
+    )
 }
 
 #[test]
@@ -76,7 +89,10 @@ fn marked_generic_and_method_parameters() {
     let (prog, _) = parse("struct S { n: int }\nimpl S { fn add(self, edit out: Vec<int>) { out.push(self.n) } }\nfn set<T>(edit a: T, b: T) { a = b }").unwrap();
     let set = function(&prog, "set");
     assert!(is_edit_parameter(&set.parameters[0]));
-    let Some(Item::Impl { block, .. }) = prog.items.iter().find(|i| matches!(i, Item::Impl { .. })) else { panic!() };
+    let Some(Item::Impl { block, .. }) = prog.items.iter().find(|i| matches!(i, Item::Impl { .. }))
+    else {
+        panic!()
+    };
     let add = &block.functions[0];
     assert_eq!(add.parameters[0].name, "self");
     assert!(is_edit_parameter(&add.parameters[1]));
@@ -84,7 +100,11 @@ fn marked_generic_and_method_parameters() {
 
 #[test]
 fn marker_forms_that_are_errors() {
-    for src in ["fn f(edit mut x: int) {}", "struct S {}\nimpl S { fn f(edit self) {} }", "fn f(edit (a, b): (int, int)) {}"] {
+    for src in [
+        "fn f(edit mut x: int) {}",
+        "struct S {}\nimpl S { fn f(edit self) {} }",
+        "fn f(edit (a, b): (int, int)) {}",
+    ] {
         assert!(parse(src).is_err(), "{src} should not parse");
     }
 }
@@ -117,13 +137,16 @@ fn edit_stays_an_identifier_elsewhere() {
         let args = first_call_args(&prog);
         assert!(!is_marked(args[0].1), "{src}");
     }
-    let (_, markers) = parse("fn main() { let edit = 3\n let s = S { edit: edit }\n s.edit }").unwrap();
+    let (_, markers) =
+        parse("fn main() { let edit = 3\n let s = S { edit: edit }\n s.edit }").unwrap();
     assert!(markers.is_empty());
 }
 
 #[test]
 fn marker_then_a_variable_named_edit_and_label_plus_marker() {
-    let (prog, markers) = parse("fn main() { f(edit edit, edit: edit a) }\nfn f(edit a: int, edit edit: int) {}").unwrap();
+    let (prog, markers) =
+        parse("fn main() { f(edit edit, edit: edit a) }\nfn f(edit a: int, edit edit: int) {}")
+            .unwrap();
     let args = first_call_args(&prog);
     assert!(is_marked(args[0].1) && is_marked(args[1].1));
     assert_eq!(markers.len(), 2);
@@ -147,6 +170,8 @@ fn marked_argument_in_a_method_call_and_interpolation() {
 fn a_non_place_still_parses_for_check_to_refuse() {
     let (prog, _) = parse("fn main() { f(edit a + 1) }").unwrap();
     let args = first_call_args(&prog);
-    let Expression::Unary { operand, .. } = args[0].1 else { panic!() };
+    let Expression::Unary { operand, .. } = args[0].1 else {
+        panic!()
+    };
     assert!(matches!(operand, Expression::Binary { .. }));
 }

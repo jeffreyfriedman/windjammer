@@ -170,7 +170,11 @@ fn render(p: &Program) -> String {
     for &t in &p.templates {
         let tpl = &TEMPLATES[t];
         let edit = |m: &Mode| if matches!(m, Mode::Mut) { "edit " } else { "" };
-        let params: Vec<String> = tpl.params.iter().map(|(n, ty, m)| format!("{}{n}: {}", edit(m), ty_src(*ty))).collect();
+        let params: Vec<String> = tpl
+            .params
+            .iter()
+            .map(|(n, ty, m)| format!("{}{n}: {}", edit(m), ty_src(*ty)))
+            .collect();
         let ret = match tpl.ret {
             Some(ty) => ty_src(ty).to_string(),
             None => "int".to_string(),
@@ -211,15 +215,29 @@ fn render(p: &Program) -> String {
             .params
             .iter()
             .zip(&c.args)
-            .map(|((_, ty, m), n)| format!("{}{}", if matches!(m, Mode::Mut) { "edit " } else { "" }, var_name(*ty, *n)))
+            .map(|((_, ty, m), n)| {
+                format!(
+                    "{}{}",
+                    if matches!(m, Mode::Mut) { "edit " } else { "" },
+                    var_name(*ty, *n)
+                )
+            })
             .collect();
         match tpl.ret {
             Some(rt) => {
                 let n = made.entry(rt).or_insert(if matches!(rt, Ty::Holder) { 0 } else { 1 });
                 let name = var_name(rt, *n);
                 *n += 1;
-                let kw = if matches!(rt, Ty::Bag | Ty::Cell) { "let mut" } else { "let" };
-                s.push_str(&format!("    {kw} {name} = {}({})\n", tpl.name, args.join(", ")));
+                let kw = if matches!(rt, Ty::Bag | Ty::Cell) {
+                    "let mut"
+                } else {
+                    "let"
+                };
+                s.push_str(&format!(
+                    "    {kw} {name} = {}({})\n",
+                    tpl.name,
+                    args.join(", ")
+                ));
                 let show = match rt {
                     Ty::Vec => format!("{name}.len()"),
                     Ty::Bag => format!("{name}.items.len()"),

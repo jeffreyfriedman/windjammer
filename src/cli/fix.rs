@@ -201,7 +201,10 @@ fn add_missing_mut_round(path: &Path, check: bool, docs: bool) -> Result<MutRoun
             if d.severity == crate::diagnostics::Severity::Error {
                 manual += 1;
                 if let Some(s) = d.primary_span.as_ref() {
-                    println!("{}:{}: {} ({}, needs a manual migration)", s.file, s.line_start, d.message, d.code);
+                    println!(
+                        "{}:{}: {} ({}, needs a manual migration)",
+                        s.file, s.line_start, d.message, d.code
+                    );
                 }
             }
             continue;
@@ -215,14 +218,28 @@ fn add_missing_mut_round(path: &Path, check: bool, docs: bool) -> Result<MutRoun
             c if c == crate::check::local_mut::edit_marker::CODE => "`edit`",
             _ => "`mut`",
         };
-        if d.code == crate::check::local_mut::edit_marker::CODE || d.code == crate::check::local_mut::edit_marker::CODE_LOCAL_REF {
+        if d.code == crate::check::local_mut::edit_marker::CODE
+            || d.code == crate::check::local_mut::edit_marker::CODE_LOCAL_REF
+        {
             let fix = &d.fixes[0].description;
-            println!("{}:{}: {fix} ({}{})", decl.file, decl.line_start, d.code, if check { ", not applied" } else { "" });
+            println!(
+                "{}:{}: {fix} ({}{})",
+                decl.file,
+                decl.line_start,
+                d.code,
+                if check { ", not applied" } else { "" }
+            );
         } else {
-            println!("{}:{}: `{name}` is changed: {what} {verb} ({})", decl.file, decl.line_start, d.code);
+            println!(
+                "{}:{}: `{name}` is changed: {what} {verb} ({})",
+                decl.file, decl.line_start, d.code
+            );
         }
     }
-    let names: Vec<String> = crate::diagnostics::apply::collect_edits(&checked.report.diagnostics).into_keys().filter(|f| !outcome.files_skipped.contains(f)).collect();
+    let names: Vec<String> = crate::diagnostics::apply::collect_edits(&checked.report.diagnostics)
+        .into_keys()
+        .filter(|f| !outcome.files_skipped.contains(f))
+        .collect();
     let (mut files, mut edits) = (outcome.files_changed, rewrites);
     if docs {
         let mut md = Vec::new();
@@ -240,7 +257,12 @@ fn add_missing_mut_round(path: &Path, check: bool, docs: bool) -> Result<MutRoun
             }
         }
     }
-    Ok(MutRound { files, rewrites: edits, manual, names })
+    Ok(MutRound {
+        files,
+        rewrites: edits,
+        manual,
+        names,
+    })
 }
 
 /// ADR-0040 (WJ0194): add the `pub use child::Name` lines a program relies on without having. Each round adds the

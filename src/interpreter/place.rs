@@ -219,7 +219,11 @@ impl Interpreter {
     /// The place an `edit` argument lends (`f(edit p.x)` is `p.x`); any other argument as written.
     pub(crate) fn edit_arg(e: &'static Expression<'static>) -> &'static Expression<'static> {
         match e {
-            Expression::Unary { op: crate::parser::UnaryOp::MutRef, operand, .. } if Self::is_place_expr(operand) => operand,
+            Expression::Unary {
+                op: crate::parser::UnaryOp::MutRef,
+                operand,
+                ..
+            } if Self::is_place_expr(operand) => operand,
             _ => e,
         }
     }

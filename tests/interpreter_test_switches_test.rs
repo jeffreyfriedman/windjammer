@@ -123,7 +123,12 @@ fn the_environment_names_work_like_the_flags() {
 /// The switches change nothing a test run prints on stdout, and the counters need `--jit-debug`.
 #[test]
 fn stdout_is_the_same_with_the_switches_and_stderr_is_quiet_without_debug() {
-    let both = format!("{STEP}\n{}", FORMUT.replace("fn bump", "fn bump_c").replace("bump(edit v, 0.25)", "bump_c(edit v, 0.25)"));
+    let both = format!(
+        "{STEP}\n{}",
+        FORMUT
+            .replace("fn bump", "fn bump_c")
+            .replace("bump(edit v, 0.25)", "bump_c(edit v, 0.25)")
+    );
     let d = project(&both);
     let base = wj_test(d.path(), &[], &[], Arm::NONE);
     let all = wj_test(d.path(), &["--jit-inline-step", "--for-mut-lower"], &[], Arm::NONE);

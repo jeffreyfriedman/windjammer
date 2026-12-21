@@ -213,7 +213,9 @@ impl Parser {
                 Token::Ident(_) => {
                     // `|edit v: T|` is lent for change: carried as the `&mut` type every engine reads
                     let edit = self.take_edit_closure_marker();
-                    let Token::Ident(name) = self.current_token() else { unreachable!("an identifier follows the marker") };
+                    let Token::Ident(name) = self.current_token() else {
+                        unreachable!("an identifier follows the marker")
+                    };
                     let n = name.clone();
                     self.advance();
                     let ty = if self.current_token() == &Token::Colon {
@@ -223,8 +225,15 @@ impl Parser {
                         None
                     };
                     match (edit, ty) {
-                        (true, ty) => format!("{}: &mut {}", n, ty.map(|t| crate::parser::type_format::format_wj_type(&t)).unwrap_or_else(|| "_".into())),
-                        (false, Some(ty)) => format!("{}: {}", n, crate::parser::type_format::format_wj_type(&ty)),
+                        (true, ty) => format!(
+                            "{}: &mut {}",
+                            n,
+                            ty.map(|t| crate::parser::type_format::format_wj_type(&t))
+                                .unwrap_or_else(|| "_".into())
+                        ),
+                        (false, Some(ty)) => {
+                            format!("{}: {}", n, crate::parser::type_format::format_wj_type(&ty))
+                        }
                         (false, None) => n,
                     }
                 }

@@ -67,7 +67,14 @@ fn every_engine_writes_the_callers_value() {
 #[test]
 fn an_immutable_local_is_refused_by_every_engine() {
     let scratch = Scratch::new("written_params_immut");
-    for (i, (body, call)) in [("x += 1", "f(edit a)"), ("x = x + 1", "f(edit a)"), ("x += 1\n    return x * 2", "println(\"${f(edit a)}\")")].iter().enumerate() {
+    for (i, (body, call)) in [
+        ("x += 1", "f(edit a)"),
+        ("x = x + 1", "f(edit a)"),
+        ("x += 1\n    return x * 2", "println(\"${f(edit a)}\")"),
+    ]
+    .iter()
+    .enumerate()
+    {
         let p = scratch.join(format!("immut{i}.wj"));
         std::fs::write(&p, format!("fn f(edit x: int){} {{\n    {body}\n}}\nfn main() {{\n    let a = 1\n    {call}\n    println(\"${{a}}\")\n}}\n", if body.contains("return") { " -> int" } else { "" })).unwrap();
         for (engine, o) in [
@@ -86,8 +93,13 @@ fn an_immutable_local_is_refused_by_every_engine() {
 fn an_immutable_local_is_refused_through_a_trait() {
     let scratch = Scratch::new("written_params_trait");
     let p = scratch.join("m.wj");
-    for call in ["fn go(t: &dyn T, d: int) -> int { t.m(edit d) }", "fn go<U: T>(t: &U, d: int) -> int { t.m(edit d) }"] {
-        let call = call.replace(", d: int) -> int { t", ") -> int {\n    let d = 1\n    t").replace("m(edit d) }", "m(edit d)\n}");
+    for call in [
+        "fn go(t: &dyn T, d: int) -> int { t.m(edit d) }",
+        "fn go<U: T>(t: &U, d: int) -> int { t.m(edit d) }",
+    ] {
+        let call = call
+            .replace(", d: int) -> int { t", ") -> int {\n    let d = 1\n    t")
+            .replace("m(edit d) }", "m(edit d)\n}");
         std::fs::write(&p, format!("trait T {{\n    fn m(self, edit d: int) -> int\n}}\nstruct P {{ n: int }}\nimpl T for P {{\n    fn m(self, edit d: int) -> int {{\n        d += self.n\n        d * 2\n    }}\n}}\n{call}\nfn main() {{\n    let p = P {{ n: 2 }}\n    println(\"${{go(&p)}}\")\n}}\n")).unwrap();
         let o = interpreted(&p, "walker");
         let all = text(&o);
@@ -102,7 +114,11 @@ fn a_local_that_shadows_a_constant_is_written() {
     let p = scratch.join("m.wj");
     std::fs::write(&p, "const K: int = 4\nfn g(edit x: int) { x += 10 }\nfn main() {\n    println(\"${K}\")\n    let mut K = 1\n    g(edit K)\n    println(\"${K}\")\n}\n").unwrap();
     for engine in ["walker", "resolved"] {
-        assert_eq!(printed(interpreted(&p, engine)).as_deref(), Ok("4\n11"), "{engine}");
+        assert_eq!(
+            printed(interpreted(&p, engine)).as_deref(),
+            Ok("4\n11"),
+            "{engine}"
+        );
     }
 }
 

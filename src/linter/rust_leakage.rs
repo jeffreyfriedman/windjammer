@@ -534,8 +534,14 @@ impl<'ast> RustLeakageLinter<'ast> {
     /// The node at `location` is written `edit` (a marked argument lowers to the same node as `&mut a`).
     /// Read at the node's true span when there is one: an argument inside a string interpolation (`"${f(edit a)}"`)
     /// carries a location relative to the interpolation.
-    fn is_edit_marker(&self, arg: &Expression<'ast>, location: &Option<crate::source_map::Location>) -> bool {
-        let Some(source) = &self.source else { return false };
+    fn is_edit_marker(
+        &self,
+        arg: &Expression<'ast>,
+        location: &Option<crate::source_map::Location>,
+    ) -> bool {
+        let Some(source) = &self.source else {
+            return false;
+        };
         let (line, column) = match self.spans.as_ref().and_then(|s| s.expr(arg)) {
             Some(sp) => (sp.line, sp.column),
             None => match location {
@@ -545,8 +551,13 @@ impl<'ast> RustLeakageLinter<'ast> {
         };
         // inside `${..}` the column is an interpolation key (`source_map::INTERP_COLUMN_BASE`): read the one in the line
         let column = crate::source_map::display_column(column);
-        let Some(text) = source.lines().nth(line.saturating_sub(1)) else { return false };
-        text.chars().skip(column.saturating_sub(1)).collect::<String>().starts_with("edit")
+        let Some(text) = source.lines().nth(line.saturating_sub(1)) else {
+            return false;
+        };
+        text.chars()
+            .skip(column.saturating_sub(1))
+            .collect::<String>()
+            .starts_with("edit")
     }
 
     /// W0004: Check if a function call argument is an explicit borrow (&expr)

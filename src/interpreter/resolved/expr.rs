@@ -432,7 +432,11 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         // `edit place` through a closure or function value: the callee gets the place, as a named call does
         let cs: Vec<Code> = arg_exprs()
             .map(|e| match e {
-                Expression::Unary { op: UnaryOp::MutRef, operand, .. } if Interpreter::is_place_expr(operand) => super::place::arg(cx, operand),
+                Expression::Unary {
+                    op: UnaryOp::MutRef,
+                    operand,
+                    ..
+                } if Interpreter::is_place_expr(operand) => super::place::arg(cx, operand),
                 _ => Some(expr_arg(cx, e)?.code()),
             })
             .collect::<Option<_>>()?;
@@ -454,8 +458,14 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         // `edit place` lends the place to an `edit` parameter (one the callee changes); any other `edit` argument, or
         // one given to a parameter the callee leaves alone, runs in the walker (`eval_args`)
         let lends = |i: usize, e: &'static Expression<'static>| {
-            !matches!(e, Expression::Unary { op: UnaryOp::MutRef, .. })
-                || (mutated.get(i).copied().unwrap_or(false) && !std::ptr::eq(Interpreter::edit_arg(e), e))
+            !matches!(
+                e,
+                Expression::Unary {
+                    op: UnaryOp::MutRef,
+                    ..
+                }
+            ) || (mutated.get(i).copied().unwrap_or(false)
+                && !std::ptr::eq(Interpreter::edit_arg(e), e))
         };
         if !arg_exprs().enumerate().all(|(i, e)| lends(i, e)) {
             return None;

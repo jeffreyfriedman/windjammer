@@ -286,11 +286,22 @@ fn settle(fname: &str, mut src: String, before: &BTreeMap<String, usize>) -> Vec
         let counts = code_counts(&ds);
         let follow: Vec<Diagnostic> = ds
             .iter()
-            .filter(|d| counts.get(&d.code).copied().unwrap_or(0) > before.get(&d.code).copied().unwrap_or(0))
+            .filter(|d| {
+                counts.get(&d.code).copied().unwrap_or(0)
+                    > before.get(&d.code).copied().unwrap_or(0)
+            })
             .cloned()
             .collect();
-        let edits: Vec<_> = apply::collect_edits(&follow).into_values().flatten().collect();
-        let Some(next) = (!edits.is_empty()).then(|| apply::apply_edits(&src, &edits)).flatten() else { break };
+        let edits: Vec<_> = apply::collect_edits(&follow)
+            .into_values()
+            .flatten()
+            .collect();
+        let Some(next) = (!edits.is_empty())
+            .then(|| apply::apply_edits(&src, &edits))
+            .flatten()
+        else {
+            break;
+        };
         if next == src {
             break;
         }

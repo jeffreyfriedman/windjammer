@@ -35,16 +35,38 @@ pub(super) fn writes_through(func: &AnalyzedFunction<'_>, param: &Parameter<'_>)
 impl<'ast> Analyzer<'ast> {
     /// The last word on parameter modes: a parameter is changed by its caller only when it says `edit` (or is a game
     /// lifecycle's state, or a `@render3d` camera). The body's writes never upgrade an unmarked one; writing it is WJ0218.
-    pub(super) fn settle_written_params(&self, func: &FunctionDecl<'ast>, modes: &mut HashMap<String, OwnershipMode>) {
+    pub(super) fn settle_written_params(
+        &self,
+        func: &FunctionDecl<'ast>,
+        modes: &mut HashMap<String, OwnershipMode>,
+    ) {
         use crate::parser::DecoratorKind;
-        let lifecycle = func.decorators.iter().any(|d| d.kind().is_some_and(DecoratorKind::is_game_lifecycle));
-        let render3d = func.decorators.iter().any(|d| d.is(DecoratorKind::Render3d));
-        for (i, param) in func.parameters.iter().enumerate().filter(|(_, p)| p.name != "self") {
+        let lifecycle = func
+            .decorators
+            .iter()
+            .any(|d| d.kind().is_some_and(DecoratorKind::is_game_lifecycle));
+        let render3d = func
+            .decorators
+            .iter()
+            .any(|d| d.is(DecoratorKind::Render3d));
+        for (i, param) in func
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.name != "self")
+        {
             let given = (lifecycle && i == 0) || (render3d && i == 2);
             if crate::parser::edit_marker::is_edit_parameter(param) {
                 modes.insert(param.name.clone(), OwnershipMode::MutBorrowed);
-            } else if !given && modes.get(&param.name) == Some(&OwnershipMode::MutBorrowed) && !matches!(param.type_, Type::MutableReference(_)) {
-                let read = if self.is_copy_type(&param.type_) { OwnershipMode::Owned } else { OwnershipMode::Borrowed };
+            } else if !given
+                && modes.get(&param.name) == Some(&OwnershipMode::MutBorrowed)
+                && !matches!(param.type_, Type::MutableReference(_))
+            {
+                let read = if self.is_copy_type(&param.type_) {
+                    OwnershipMode::Owned
+                } else {
+                    OwnershipMode::Borrowed
+                };
                 modes.insert(param.name.clone(), read);
             }
         }

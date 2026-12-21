@@ -1006,7 +1006,10 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     for (i, arg) in args.iter_mut().enumerate() {
         crate::codegen::rust::expression_utilities::sanitize_mut_borrow_clone_temp(arg);
         let already_rust_ref = arguments.get(i).is_some_and(|(_, expr)| match expr {
-            Expression::Unary { op: UnaryOp::MutRef, .. } => true, // `edit`: lent for change, never re-borrowed shared
+            Expression::Unary {
+                op: UnaryOp::MutRef,
+                ..
+            } => true, // `edit`: lent for change, never re-borrowed shared
             Expression::Identifier { name, .. } => gen.identifier_binding_already_rust_ref(name),
             _ => false,
         });

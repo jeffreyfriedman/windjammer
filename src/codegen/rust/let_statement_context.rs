@@ -39,7 +39,8 @@ impl<'ast> CodeGenerator<'ast> {
             (Some(Type::Tuple(types)), Expression::Tuple { .. }) => Some(types.clone()),
             _ => None,
         };
-        let outer_tuple_slots = std::mem::replace(&mut self.idiom.expected_tuple_slots, tuple_slots);
+        let outer_tuple_slots =
+            std::mem::replace(&mut self.idiom.expected_tuple_slots, tuple_slots);
         self.idiom.binding_value_depth += 1;
         let out = self.generate_let_statement(pattern, mutable, type_, value, location);
         self.idiom.binding_value_depth -= 1;
