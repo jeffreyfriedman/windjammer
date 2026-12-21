@@ -18,14 +18,15 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; the cases that run the
+//        real history-rewrite scripts (m12, m12b, m14, lane scrub cases p1-p9) need WJ_CI_REWRITE and SKIP, saying so, when it is unset
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy, 15 macOS cap (5 in flight, GitHub Free).
 //
 // Locations come from the environment, never from the clone path: WJ_CI_ROOT (the checkout holding the workflow and scripts/ci,
 // set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
-// history-rewrite directory; default: [consumer] next to the main checkout) and WJ_CI_SCRATCH (the scrub mirror directory;
+// history-rewrite directory; no default: a directory beside the clone is never read) and WJ_CI_SCRATCH (the scrub mirror directory;
 // the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
 // printed push / delete line must equal the canonical allow-rule line (the per-OS cache root's windjammer/histscrub mirror) or ci.sh exits 10.
 // execute.sh owns the mirror locks and ci.sh never takes them. submit runs `LANE=ci/lane-N execute.sh phase1-build`: the build is private to
@@ -286,14 +287,8 @@ fn cfg_from_env() -> Cfg {
     }
     // on a refused root the default scratch is a path that cannot exist; every printed line is refused by G1d anyway
     let scratch = getenv_or("WJ_CI_SCRATCH", if canon_err == "" { canon_scratch } else { "/nonexistent-histscrub-refused" })
-    let mut rewrite = env.get_or("WJ_CI_REWRITE", "")
-    if rewrite == "" {
-        // [consumer] sits next to the main checkout: <main>/../[consumer] (the main checkout is the parent of the git common dir)
-        let common = out_of("git -C " + quote(root) + " rev-parse --path-format=absolute --git-common-dir 2>/dev/null")
-        if common != "" {
-            rewrite = out_of("dirname \"$(dirname " + quote(common) + ")\"") + "/[consumer]/history-rewrite"
-        }
-    }
+    // the history-rewrite directory comes only from WJ_CI_REWRITE: never guessed from the clone's location (a fresh clone has no sibling repos)
+    let rewrite = env.get_or("WJ_CI_REWRITE", "")
     let map_dir = scratch + "/backup-pre-rewrite/windjammer.filter-repo-maps"
     Cfg {
         root: root,
@@ -302,7 +297,7 @@ fn cfg_from_env() -> Cfg {
         mirror: scratch + "/windjammer.git",
         verify: scratch + "/windjammer.verify",
         map: map_dir + "/commit-map",
-        patterns: rewrite + "/forbidden-patterns.txt",
+        patterns: if rewrite == "" { "" } else { rewrite + "/forbidden-patterns.txt" },
         rewrite: rewrite,
         slug: PUBLIC_SLUG,
         push_url: PUBLIC_URL,
@@ -2362,17 +2357,20 @@ fn gap_case(real: Cfg, name: string) -> bool {
     false
 }
 
-// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
-// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
-// the real history-rewrite directory (WJ_CI_REWRITE, default [consumer] next to the main checkout); true = SKIP, named
-fn rewrite_missing(real: Cfg, name: string) -> bool {
-    if real.rewrite == "" || run("test -f " + quote(real.rewrite + "/execute.sh")).status != 0 {
-        say("SKIP " + name + "  needs the real history-rewrite directory: set WJ_CI_REWRITE (now '" + real.rewrite + "') to a checkout of [consumer]/history-rewrite")
-        return true
+// The cases that run the real history-rewrite scripts read them only from WJ_CI_REWRITE (never from a directory beside the clone):
+// "" when FILE is there, else the reason the case SKIPs.
+fn rewrite_skip_reason(real: Cfg, file: string) -> string {
+    if real.rewrite == "" {
+        return "WJ_CI_REWRITE is not set (the private history-rewrite directory; it is never looked for beside the clone)"
     }
-    false
+    if run("test -f " + quote(real.rewrite + "/" + file)).status != 0 {
+        return "no " + file + " in WJ_CI_REWRITE (" + real.rewrite + ")"
+    }
+    ""
 }
 
+// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
+// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
 fn mirror_case(real: Cfg, name: string) -> bool {
     if name == "m12c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2384,7 +2382,9 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b
     }
-    if rewrite_missing(real, name) {
+    let why = rewrite_skip_reason(real, "execute.sh")
+    if why != "" {
+        say("SKIP " + name + "  " + why)
         return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
@@ -2495,7 +2495,9 @@ fn no_leftovers(lw: LaneWorld) -> int {
 }
 
 fn lane_case(real: Cfg, name: string) -> bool {
-    if rewrite_missing(real, name) {
+    let why = rewrite_skip_reason(real, if name == "p5" { "selftest.sh" } else { "execute.sh" })
+    if why != "" {
+        say("SKIP " + name + "  " + why)
         return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
@@ -3046,6 +3048,26 @@ fn run_case(real: Cfg, name: string) -> bool {
         let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
         return a
     }
+    if name == "sc1" {
+        // shard.wj's count cross-check: a log where cargo's summary and the per-test tally disagree must fail the shard, an agreeing one must not
+        let o = run("cd " + quote(real.root) + " && WJ=" + quote(getenv_or("WJ", "wj")) + " sh scripts/ci/selftest/shard_count_selftest.sh 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL ") { ok = false }
+        }
+        return show("sc1", "shard_count_selftest.sh: disagree.log fails the shard, agree.log passes", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+    }
+    if name == "rw1" {
+        // the history-rewrite directory comes only from WJ_CI_REWRITE: one planted beside a scratch checkout is never run, and the cases
+        // that need it SKIP with the reason (a fresh clone has no sibling repos)
+        let o = run("WJ=" + quote(getenv_or("WJ", "wj")) + " sh " + quote(real.root + "/scripts/ci/ci_rewrite_dir_test.sh") + " 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        let a = show("rw1", "ci_rewrite_dir_test.sh: every case PASSes (no sibling history-rewrite read, SKIP with the reason, WJ_CI_REWRITE honored)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return a
+    }
     if name == "e4" {
         // job-spec options: repeat=N and nocapture=1 reach the matrix; anything else is refused (fail closed)
         let mut ok = true
@@ -3139,6 +3161,89 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("v1", "and the record says the list was empty", 0, run("jq -e '.problems | map(test(\"found no tests\")) | any' " + quote(w.dir + "/v1f.json") + " >/dev/null").status, "") && ok
         let c5 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/v1e.json", "abc", "FAKE_BUILD_FAIL=broken")
         ok = show("v1", "control: satisfiable selectors stay green", 0, c5, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "l1" {
+        // result lines lost between libtest and the collector (a test that swaps fd 1 for /dev/null swallows the result
+        // lines of tests finishing meanwhile; the `test result: N passed` count still includes them)
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        let c0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1a.json", "abc", "")
+        ok = show("l1+", "control: nothing lost is green", 0, c0, "") && ok
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1b.json", "abc", "FAKE_DROP_STDOUT=1")
+        ok = show("l1", "the last result line missing from stdout is recovered from the results file: green", 0, c1, "") && ok
+        ok = show("l1", "and all 3 tests count, passed_lines equals ok", 0, run("jq -e '.ran.ok == 3 and .ran.passed_lines == 3 and (.problems | length) == 0' " + quote(w.dir + "/l1b.json") + " >/dev/null").status, "") && ok
+        let c2 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1c.json", "abc", "FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1")
+        ok = show("l1", "MUST FAIL: the last result line lost with no second source fails the shard", 1, c2, "") && ok
+        ok = show("l1", "and the record names the lost lines, not just 'not run'", 0, run("jq -e '.problems | map(test(\"result lines were lost\")) | any' " + quote(w.dir + "/l1c.json") + " >/dev/null").status, "") && ok
+        // the aggregate refuses that record too (a lost line is never a quiet 'not run')
+        let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+        let rec = run("cat " + quote(w.dir + "/l1c.json")).out
+        ok = show("l1", "MUST FAIL: aggregate does not turn a record with lost result lines green", 12, known_agg(real, w.dir, mx, rec, "abc"), "") && ok
+        // the same test name repeated on stdout (a nested program's inherited fd 1): cargo's count and the results file agree,
+        // so it is green; it must never collapse below stdout's line count and panic the problem message
+        let c3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1d.json", "abc", "FAKE_DUP_STDOUT=2")
+        ok = show("l1", "a test name repeated on stdout with the results file complete: green, no panic", 0, c3, "") && ok
+        ok = show("l1", "and all 3 tests count once each", 0, run("jq -e '.ran.ok == 3 and .ran.passed_lines == 3 and (.problems | length) == 0' " + quote(w.dir + "/l1d.json") + " >/dev/null").status, "") && ok
+        let c4 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1e.json", "abc", "FAKE_DUP_STDOUT=2 FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1")
+        ok = show("l1", "MUST FAIL: repeated stdout lines plus a dropped one, no results file: fails with a record, not a crash", 1, c4, "") && ok
+        ok = show("l1", "and the record carries both counts as a problem line", 0, run("jq -e '.problems | map(test(\"cargo reports 3 passed but 2 result lines survived.*stdout held 4 ok lines, 2 distinct\")) | any' " + quote(w.dir + "/l1e.json") + " >/dev/null").status, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "l2" {
+        // libtest's real multi-line result forms (captured from a real test crate, see selftest/cargo.sh): `failed: MSG NAME`,
+        // `ignored: REASON NAME`, `failed (time limit exceeded) NAME`, and nested `test result:` lines and `failures:` lists
+        // inside failure output
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        // (a) a should_panic test that stopped panicking, reached by a ~filter (passes there) and an @target (fails there)
+        let a0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/l2a0.json", "abc", "")
+        ok = show("l2a", "control: ~a_test and @a_test, nothing failing, are green", 0, a0, "") && ok
+        let a1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/l2a1.json", "abc", "FAKE_ONLY_TARGET=1 FAKE_FAIL_SP=a_test::x")
+        ok = show("l2a", "a should_panic test that did not panic (`failed: MSG NAME`) is a failed test, shard still records and exits 0", 0, a1, "") && ok
+        ok = show("l2a", "MUST FAIL: the failure is in the record, named once, and is not also counted ok", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 1 and .ran.failed == 1 and (.executed | length) == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2a1.json") + " >/dev/null").status, "") && ok
+        let a3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2a3.json", "abc", "FAKE_FAIL_MSG=a_test::x FAKE_FAIL_TL=b_test::z")
+        ok = show("l2a", "a multi-line panic-message failure is named by its last token", 0, a3, "") && ok
+        ok = show("l2a", "MUST FAIL: both failures (multi-line message, time limit exceeded) are recorded", 0, run("jq -e '(.failed_names | sort) == [\"a_test::x\",\"b_test::z\"] and .ran.ok == 1 and (.problems | length) == 0' " + quote(w.dir + "/l2a3.json") + " >/dev/null").status, "") && ok
+        // (b) #[ignore = "reason"]
+        let b1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2b1.json", "abc", "FAKE_IGNORE=b_test::z")
+        ok = show("l2b", "an #[ignore = reason] test (`ignored: REASON NAME`) is ignored, not 'did not run': green", 0, b1, "") && ok
+        ok = show("l2b", "MUST FAIL: the record counts it ignored, 2 ok, no problems", 0, run("jq -e '.ran.ignored == 1 and .ran.ok == 2 and .ran.passed_lines == 2 and .ignored_names == [\"b_test::z\"] and (.problems | length) == 0' " + quote(w.dir + "/l2b1.json") + " >/dev/null").status, "") && ok
+        // (c) nested `test result: ok. 3 passed` inside the failure report
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2c1.json", "abc", "FAKE_NESTED_RESULT=1")
+        ok = show("l2c", "a nested `test result: ok. 3 passed` in failing output is not 'result lines were lost': green", 0, c1, "") && ok
+        ok = show("l2c", "MUST FAIL: passed comes from the final result line (2), the failure is recorded, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and .ran.passed_lines == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2c1.json") + " >/dev/null").status, "") && ok
+        // (e) nested `Running` / `Doc-tests` headers after a nested summary: one binary per run, only the last result line counts
+        let e1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2e1.json", "abc", "FAKE_NESTED_RESULT=1 FAKE_NESTED_RUNNING=1")
+        ok = show("l2e", "a nested summary followed by nested Running/Doc-tests headers is not a second binary: green", 0, e1, "") && ok
+        ok = show("l2e", "MUST FAIL: passed comes from the run's last result line (2), the failure is recorded, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and .ran.passed_lines == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2e1.json") + " >/dev/null").status, "") && ok
+        // (f) the time-limit form carries a trailing `<N.NNNs>` token in the logfile and on stdout; only the stdout form is read when the logfile is absent
+        let f1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2f1.json", "abc", "FAKE_FAIL_TL=b_test::z FAKE_NO_LOGFILE=1")
+        ok = show("l2f", "a time-limit failure read from stdout only (`FAILED (time limit exceeded) <0.401s>`) is a failed test named without the time token", 0, f1, "") && ok
+        ok = show("l2f", "MUST FAIL: stdout-only record names b_test::z failed, no problems", 0, run("jq -e '.failed_names == [\"b_test::z\"] and .ran.ok == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2f1.json") + " >/dev/null").status, "") && ok
+        // (g) a child program's look-alike FAILED line on stdout is no failure when the results file already holds every failure
+        let g1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2g1.json", "abc", "FAKE_PHANTOM_FAIL=1")
+        ok = show("l2g", "a look-alike `test phantom::child ... FAILED` line on stdout, nothing failing, is green", 0, g1, "") && ok
+        ok = show("l2g", "MUST FAIL: no phantom failure in the record, no problems", 0, run("jq -e '(.failed_names | length) == 0 and .ran.ok == 3 and (.problems | length) == 0' " + quote(w.dir + "/l2g1.json") + " >/dev/null").status, "") && ok
+        // a failure the parser cannot read must never pass quietly
+        // (h) libtest's closing failures list names a failure whose line survived nowhere (stdout dropped it, no results file)
+        // while a look-alike stdout FAILED line keeps the failed count right: only the failures-list cross-check sees it
+        let h1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "b_test::z", "0", w.dir + "/l2h1.json", "abc", "FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1 FAKE_PHANTOM_FAIL=1")
+        ok = show("l2h", "a listed failure with no surviving failure line fails the shard", 1, h1, "") && ok
+        ok = show("l2h", "MUST FAIL: the record names the COUNT MISMATCH and counts b_test::z failed (it did not 'not run')", 0, run("jq -e '(.failed_names | any(. == \"b_test::z\")) and any(.problems[]; contains(\"failures list names b_test::z\")) and all(.problems[]; contains(\"did not run\") | not)' " + quote(w.dir + "/l2h1.json") + " >/dev/null").status, "") && ok
+        // (i) a failing test's replay holds a nested program's own `failures:` list: only the last list is this binary's
+        let i1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2i1.json", "abc", "FAKE_NESTED_FAILLIST=1")
+        ok = show("l2i", "a nested failures list inside a failure replay is not this binary's: green", 0, i1, "") && ok
+        ok = show("l2i", "MUST FAIL: only a_test::x failed, nested::bad is not in the record, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2i1.json") + " >/dev/null").status, "") && ok
+        // (j) l2h on the per-target path: an @target run (`--test TARGET` / `--lib`) whose failure line was lost is caught by the
+        // same failures-list cross-check, not only the `all` binary's
+        let j1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names @b_test", "b_test::z", "0", w.dir + "/l2j1.json", "abc", "FAKE_ONLY_TARGET=1 FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1 FAKE_PHANTOM_FAIL=1")
+        ok = show("l2j", "an @target run: a listed failure with no surviving failure line fails the shard", 1, j1, "") && ok
+        ok = show("l2j", "MUST FAIL: the record names the target's COUNT MISMATCH and counts b_test::z failed (it did not 'not run')", 0, run("jq -e '(.failed_names | any(. == \"b_test::z\")) and any(.problems[]; contains(\"COUNT MISMATCH target b_test: failures list names b_test::z\")) and all(.problems[]; contains(\"did not run\") | not)' " + quote(w.dir + "/l2j1.json") + " >/dev/null").status, "") && ok
+        let d1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2d1.json", "abc", "FAKE_EXIT101=1")
+        ok = show("l2d", "MUST FAIL: cargo exits 101 with no failed test anywhere fails the shard", 1, d1, "") && ok
         drop_world(w)
         return ok
     }
@@ -3292,7 +3397,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
