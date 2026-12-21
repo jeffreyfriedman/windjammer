@@ -1,15 +1,13 @@
 //! Offline docs index and search behind `wj docs <query>` and the MCP `docs_search` tool.
 //!
-//! The index is built in memory, once per process, from sources compiled into the binary: the std modules (already
-//! embedded for the compiler, `crate::embedded_assets`), `agent_index/builtins.txt`, `examples/verified/*.wj`,
+//! The index is built in memory, per call, from sources compiled into the binary: the std modules (already
+//! embedded for the compiler, read through `crate::stdlib_scanner::embedded_sources`), `agent_index/builtins.txt`, `examples/verified/*.wj`,
 //! `docs/agent/*.md` (`build.rs`, `embed_docs_sources`) and the error registry. Every build answers the same way in every
 //! directory, with no network, no checkout and no generated file: nothing is read from the build machine's paths or the
 //! current directory. `wj agent-index` still writes the same index to `docs_index.json` for tools that read JSON.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DocEntry {
@@ -43,11 +41,7 @@ pub struct IndexSources {
 impl IndexSources {
     /// The sources compiled into this binary.
     pub fn embedded() -> IndexSources {
-        let std = crate::embedded_assets::STD_WJ
-            .iter()
-            .filter(|(p, _)| p.ends_with(".wj"))
-            .map(|(p, b)| (p.to_string(), String::from_utf8_lossy(b).into_owned()))
-            .collect();
+        let std = crate::stdlib_scanner::embedded_sources::embedded_std_wj();
         let own = |files: &[(&str, &str)]| -> Vec<(String, String)> {
             files
                 .iter()
@@ -61,52 +55,12 @@ impl IndexSources {
             guides: own(embedded::DOCS_AGENT),
         }
     }
-
-    /// The sources in the source tree at `root` (`wj agent-index`, tests).
-    pub fn from_dir(root: &Path) -> Result<IndexSources> {
-        let mut std = Vec::new();
-        let mut files = Vec::new();
-        wj_files(&root.join("std"), &mut files);
-        for f in files {
-            std.push((rel(&f, &root.join("std")), fs::read_to_string(&f)?));
-        }
-        let builtins =
-            fs::read_to_string(root.join("agent_index/builtins.txt")).unwrap_or_default();
-        Ok(IndexSources {
-            std,
-            builtins,
-            examples: flat(&root.join("examples/verified"), "wj")?,
-            guides: flat(&root.join("docs/agent"), "md")?,
-        })
-    }
 }
 
-/// The files of `dir` (not recursive) with extension `ext`, by file name.
-fn flat(dir: &Path, ext: &str) -> Result<Vec<(String, String)>> {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for p in rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some(ext))
-    {
-        out.push((
-            p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            fs::read_to_string(&p)?,
-        ));
-    }
-    Ok(out)
-}
-
-/// The index `wj docs` and the MCP `docs_search` tool search, built once from [`IndexSources::embedded`].
-pub fn embedded_index() -> &'static [DocEntry] {
-    static INDEX: std::sync::OnceLock<Vec<DocEntry>> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| index_of(IndexSources::embedded()))
+/// The index `wj docs` and the MCP `docs_search` tool search, built from [`IndexSources::embedded`] (no process-wide
+/// cache: a caller that searches more than once keeps the returned index).
+pub fn embedded_index() -> Vec<DocEntry> {
+    index_of(IndexSources::embedded())
 }
 
 /// Rank entries for `query` (whitespace-separated terms, case-insensitive; all terms must match somewhere).
@@ -184,10 +138,6 @@ pub fn format_entry(e: &DocEntry) -> String {
 // Index construction (used by `wj agent-index` and by the drift test)
 // ---------------------------------------------------------------------------------------------
 
-pub fn build_index(root: &Path) -> Result<Vec<DocEntry>> {
-    Ok(index_of(IndexSources::from_dir(root)?))
-}
-
 /// The index of `src`, in a fixed order (the same sources give the same index wherever they were read from).
 pub fn index_of(mut src: IndexSources) -> Vec<DocEntry> {
     for files in [&mut src.std, &mut src.examples, &mut src.guides] {
@@ -204,23 +154,6 @@ pub fn index_of(mut src: IndexSources) -> Vec<DocEntry> {
             .cmp(&(b.kind.as_str(), b.module.as_str(), b.name.as_str(), b.signature.as_str()))
     });
     out
-}
-
-fn rel(path: &Path, root: &Path) -> String {
-    path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
-}
-
-fn wj_files(dir: &Path, acc: &mut Vec<std::path::PathBuf>) {
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                wj_files(&p, acc);
-            } else if p.extension().and_then(|x| x.to_str()) == Some("wj") {
-                acc.push(p);
-            }
-        }
-    }
 }
 
 /// Top-level `fn` / `struct` / `enum` / `trait` declarations of std modules, with the `//` comment
@@ -375,7 +308,8 @@ fn error_entries(out: &mut Vec<DocEntry>) {
 
 /// `wj docs <query>`: print ranked results from the embedded index.
 pub fn run_cli(query: &str, limit: usize, json: bool) -> Result<()> {
-    let hits = search(embedded_index(), query, limit);
+    let index = embedded_index();
+    let hits = search(&index, query, limit);
     if json {
         println!("{}", serde_json::to_string_pretty(&hits).unwrap_or_else(|_| "[]".into()));
     } else if hits.is_empty() {
@@ -384,7 +318,7 @@ pub fn run_cli(query: &str, limit: usize, json: bool) -> Result<()> {
         if terms.len() > 1 {
             println!("all terms must match; results per term:");
             for t in &terms {
-                println!("  `{t}`: {} entr(ies)", search(embedded_index(), t, usize::MAX).len());
+                println!("  `{t}`: {} entr(ies)", search(&index, t, usize::MAX).len());
             }
             println!("drop the term with 0 entries, or search one term at a time.");
         } else {
@@ -404,15 +338,10 @@ mod tests {
 
     #[test]
     fn the_binary_carries_every_index_source() {
-        // Every build indexes what the source tree holds: the embedded sources give exactly the tree's index.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let tree = build_index(root).unwrap();
-        assert!(tree.len() > 100, "the tree is indexed");
-        assert_eq!(
-            embedded_index(),
-            tree.as_slice(),
-            "the binary's index differs from the tree's: a source is not embedded"
-        );
+        // Every source kind is compiled in (the comparison with the source tree is
+        // verified_examples_test::manifest_and_docs_index_are_fresh, which reads the tree itself).
+        let tree = embedded_index();
+        assert!(tree.len() > 100, "the embedded sources are indexed");
         for kind in ["stdlib", "builtin", "example", "guide", "error"] {
             assert!(tree.iter().any(|e| e.kind == kind), "no {kind} entry");
         }

@@ -17,12 +17,24 @@ fn test_mcp_manifest_matches_catalog_count() {
     assert!(!tools.is_empty(), "manifest lists no MCP tools");
 }
 
+/// Registry codes that `errors` (an `errors.json` render) does not list; empty means the render covers the registry.
+fn codes_missing_from(errors: &serde_json::Value) -> Vec<String> {
+    let registry = windjammer::error_codes::get_registry();
+    registry
+        .all_codes()
+        .into_iter()
+        .filter(|c| errors.get(&c.code).is_none())
+        .map(|c| c.code.clone())
+        .collect()
+}
+
 /// `agent_index/errors.json` is build output (gitignored; the release and package steps write it), so the gate renders
 /// it fresh and checks that render covers the registry.
 #[test]
 fn test_agent_index_errors_cover_registry() {
-    let fresh = windjammer::agent_index::render_artifact("errors.json").expect("render errors.json");
-    let missing = windjammer::agent_index::codes_missing_from(&fresh);
+    let fresh =
+        windjammer::agent_index::render_artifact("errors.json").expect("render errors.json");
+    let missing = codes_missing_from(&fresh);
     assert!(missing.is_empty(), "errors.json missing {missing:?}");
 }
 
@@ -30,9 +42,11 @@ fn test_agent_index_errors_cover_registry() {
 #[test]
 fn agent_index_generator_that_drops_a_code_is_caught() {
     let mut fresh = windjammer::agent_index::render_artifact("errors.json").unwrap();
-    let dropped = windjammer::error_codes::get_registry().all_codes()[0].code.clone();
+    let dropped = windjammer::error_codes::get_registry().all_codes()[0]
+        .code
+        .clone();
     fresh.as_object_mut().unwrap().remove(&dropped);
-    assert_eq!(windjammer::agent_index::codes_missing_from(&fresh), vec![dropped]);
+    assert_eq!(codes_missing_from(&fresh), vec![dropped]);
 }
 
 /// MCP serves the index rendered now; a built `agent_index/*.json` (gitignored, kept current by nothing) is read only when
