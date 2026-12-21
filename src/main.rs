@@ -3,6 +3,7 @@
 #![allow(clippy::only_used_in_recursion)]
 
 pub mod analyzer;
+pub mod platform; // The one module that branches on the OS (docs/design/platform-boundary.md)
 pub mod auto_clone; // Automatic clone insertion for ergonomics
 pub mod auto_fix; // Automatic error fixing
 pub mod build_utils;

@@ -77,7 +77,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
+      - name: Go toolchain (macOS runner image has no go on PATH; book_test runs the Go samples)
+        if: runner.os == 'macOS'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: stable
       - name: Check out the ecosystem sibling (the commit named by the submission's --ecosystem-ref; empty means its default branch)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

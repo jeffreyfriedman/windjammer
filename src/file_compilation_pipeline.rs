@@ -78,16 +78,8 @@ pub fn compile_file_with_compiler(
             .replace("\\\\?\\", "") // Remove Windows UNC prefix
             .replace('\\', "/"); // Normalize to forward slashes
 
-        // Only lowercase on Windows (case-insensitive filesystem)
-        // macOS/Linux filesystems are case-sensitive!
-        #[cfg(target_os = "windows")]
-        {
-            normalized.to_lowercase()
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            normalized
-        }
+        // Case folding follows the filesystem (Windows only); see platform::path_key_case.
+        crate::platform::path_key_case(normalized)
     };
 
     // DEBUG: Print ALL currently compiling files for Windows debugging
