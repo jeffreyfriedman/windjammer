@@ -1,0 +1,8 @@
+use dep_a::Pair
+
+// app -> dep-a -> dep-b: dep-b is declared only by dep-a's wj.toml, with a path relative to that manifest
+fn main() {
+    let p = Pair::of(3, 5)
+    println("${p.total()}")
+    println("${dep_a::scaled(4)}")
+}
