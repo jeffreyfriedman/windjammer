@@ -28,7 +28,7 @@
 // set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
 // history-rewrite directory; no default: a directory beside the clone is never read) and WJ_CI_SCRATCH (the scrub mirror directory;
 // the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
-// printed push / delete line must equal the canonical allow-rule line (HOME's histscrub mirror) or ci.sh exits 10.
+// printed push / delete line must equal the canonical allow-rule line (the per-OS cache root's windjammer/histscrub mirror) or ci.sh exits 10.
 // execute.sh owns the mirror locks and ci.sh never takes them. submit runs `LANE=ci/lane-N execute.sh phase1-build`: the build is private to
 // the lane ($SCRATCH/windjammer.ci-lock.ci-lane-N, windjammer.git.build.ci-lane-N), so all four public lanes scrub in parallel; only the swap
 // into the approved path takes the global $SCRATCH/windjammer.ci-lock (seconds). ci.sh refuses (14) while a publish or a whole-run
@@ -75,6 +75,8 @@ struct Cfg {
     gh: string,
     base_ref: string,
     selftest: bool,
+    canon: string,
+    canon_err: string,
 }
 
 // a gate verdict: code 0 = pass
@@ -177,12 +179,114 @@ fn is_sha40(s: string) -> bool {
     s.len() == 40 && is_hex(s)
 }
 
+// ---- the per-OS cache root (std has no cache-dir function; this is the one resolver) -----------------------------------------
+
+// the OS family from its two probes: the OS variable (Windows sets OS=Windows_NT) and `uname -s` (Darwin, Linux, MINGW*/MSYS*/CYGWIN* under Git for Windows).
+// Fails closed: a failed or unrecognized probe is an Err, never a default to "linux".
+fn os_family(os_var: string, uname: string, uname_status: int) -> Result<string, string> {
+    if os_var == "Windows_NT" {
+        return Ok("windows")
+    }
+    let u = strings.trim(uname)
+    if uname_status != 0 || u == "" {
+        return Err("G1d: cannot tell the OS (`uname -s` failed or printed nothing); refusing to guess the histscrub root")
+    }
+    if u.starts_with("MINGW") || u.starts_with("MSYS") || u.starts_with("CYGWIN") {
+        return Ok("windows")
+    }
+    if u == "Darwin" {
+        return Ok("macos")
+    }
+    if u == "Linux" {
+        return Ok("linux")
+    }
+    Err("G1d: unrecognized OS '" + u + "' from `uname -s`; refusing to guess the histscrub root")
+}
+
+// absolute: /... (Unix, MSYS) or X:/... (Windows drive, already forward-slashed)
+fn is_abs_path(p: string) -> bool {
+    if p.starts_with("/") {
+        return true
+    }
+    if p.len() < 3 {
+        return false
+    }
+    let cs = strings.chars(p)
+    let drive = cs[0]
+    ((drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')) && cs[1] == ':' && cs[2] == '/'
+}
+
+// the allow-rule line is unquoted, so the root may hold only [A-Za-z0-9/._:-]: no space, ;, $, #, quote or backslash
+fn root_chars_ok(p: string) -> bool {
+    for c in strings.chars(p) {
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || c == ':' || c == '-'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+// the per-user cache root: macOS $HOME/Library/Caches, Linux $HOME/.cache, Windows %LOCALAPPDATA% (forward slashes, so the line is the
+// same for every sh that runs it). XDG_CACHE_HOME is deliberately NOT an input: our sessions export XDG_CACHE_HOME=$TMPDIR/ghcache
+// for gh, and that must never move the canonical root (the owner's allow rule is one fixed line per machine).
+// Every input is validated before a line is built: non-empty, absolute, and only [A-Za-z0-9/._:-].
+fn cache_root_for(os: string, home: string, localappdata: string) -> Result<string, string> {
+    let name = if os == "windows" { "LOCALAPPDATA" } else { "HOME" }
+    let base = if os == "windows" { strings.replace(localappdata, "\\", "/") } else { home }
+    if base == "" {
+        return Err("G1d: " + name + " is empty or unset; refusing to build the allow-rule line")
+    }
+    if !is_abs_path(base) {
+        return Err("G1d: " + name + " '" + base + "' is not an absolute path; refusing to build the allow-rule line")
+    }
+    let root = if os == "windows" { base } else if os == "macos" { base + "/Library/Caches" } else { base + "/.cache" }
+    if !root_chars_ok(root) {
+        return Err("G1d: " + name + " '" + base + "' has a character outside [A-Za-z0-9/._:-] (space, ;, $, #, quote ...); refusing to build the allow-rule line")
+    }
+    Ok(root)
+}
+
+// HOME, or USERPROFILE where a native Windows shell sets no HOME
+fn home_dir() -> string {
+    getenv_or("HOME", env.get_or("USERPROFILE", ""))
+}
+
+fn histscrub_dir_for(os: string, home: string, localappdata: string) -> Result<string, string> {
+    match cache_root_for(os, home, localappdata) {
+        Ok(root) => Ok(root + "/windjammer/histscrub"),
+        Err(e) => Err(e),
+    }
+}
+
+// the canonical scrub scratch of this machine from its raw probes (pure, so the selftest injects every hostile value)
+fn canon_scratch_for(os_var: string, uname: string, uname_status: int, home: string, localappdata: string) -> Result<string, string> {
+    match os_family(os_var, uname, uname_status) {
+        Ok(os) => histscrub_dir_for(os, home, localappdata),
+        Err(e) => Err(e),
+    }
+}
+
+// the real probes, `uname` called exactly once per run (cfg_from_env stores the verdict in Cfg)
+fn canon_scratch_probe() -> Result<string, string> {
+    let o = run("uname -s 2>/dev/null")
+    canon_scratch_for(env.get_or("OS", ""), o.out, o.status, home_dir(), env.get_or("LOCALAPPDATA", ""))
+}
+
 // ---- configuration -------------------------------------------------------------------------------------------------
 
 fn cfg_from_env() -> Cfg {
-    let home = env.get_or("HOME", "")
+    let home = home_dir()
     let root = getenv_or("WJ_CI_ROOT", out_of("git rev-parse --show-toplevel 2>/dev/null"))
-    let scratch = getenv_or("WJ_CI_SCRATCH", home + "/Library/Caches/windjammer/histscrub")
+    let canon = canon_scratch_probe()
+    let mut canon_scratch = ""
+    let mut canon_err = ""
+    match canon {
+        Ok(d) => { canon_scratch = d },
+        Err(e) => { canon_err = e },
+    }
+    // on a refused root the default scratch is a path that cannot exist; every printed line is refused by G1d anyway
+    let scratch = getenv_or("WJ_CI_SCRATCH", if canon_err == "" { canon_scratch } else { "/nonexistent-histscrub-refused" })
     // the history-rewrite directory comes only from WJ_CI_REWRITE: never guessed from the clone's location (a fresh clone has no sibling repos)
     let rewrite = env.get_or("WJ_CI_REWRITE", "")
     let map_dir = scratch + "/backup-pre-rewrite/windjammer.filter-repo-maps"
@@ -201,6 +305,8 @@ fn cfg_from_env() -> Cfg {
         gh: "gh",
         base_ref: "refs/heads/next/v0.50.0",
         selftest: false,
+        canon: canon_scratch,
+        canon_err: canon_err,
     }
 }
 
@@ -224,9 +330,9 @@ fn lane_name(n: int) -> string {
     "ci/lane-" + n.to_string()
 }
 
-// the canonical allow-rule line: HOME's histscrub mirror, the public URL, exactly one lane ref (design section 9)
-fn canonical(lane: string, del: bool) -> string {
-    let m = env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git"
+// the canonical allow-rule line: the machine canonical histscrub mirror (per-OS root), the public URL, exactly one lane ref (design section 9)
+fn canonical_for(scratch: string, lane: string, del: bool) -> string {
+    let m = scratch + "/windjammer.git"
     if del {
         "git -C " + m + " push " + PUBLIC_URL + " --delete refs/heads/" + lane
     } else {
@@ -235,6 +341,14 @@ fn canonical(lane: string, del: bool) -> string {
 }
 
 fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
+    if cfg.canon_err != "" {
+        return Err(cfg.canon_err)
+    }
+    line_for_canon(cfg, cfg.canon, lane, del)
+}
+
+// `canon_scratch` is the machine canonical scrub scratch (Cfg.canon, resolved once by cfg_from_env); a parameter so the selftest can stand in for each OS
+fn line_for_canon(cfg: Cfg, canon_scratch: string, lane: string, del: bool) -> Result<string, string> {
     if !lane_ok(lane) {
         return Err("G1d: lane name '" + lane + "' is not exactly one of ci/lane-1, ci/lane-2, ci/lane-3, ci/lane-4")
     }
@@ -243,8 +357,8 @@ fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
     } else {
         "git -C " + cfg.mirror + " push " + cfg.push_url + " refs/heads/" + lane + ":refs/heads/" + lane
     }
-    if !cfg.selftest && line != canonical(lane, del) {
-        return Err("G1d: the line to print differs from the allow-rule line (" + canonical(lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path")
+    if !cfg.selftest && line != canonical_for(canon_scratch, lane, del) {
+        return Err("G1d: the line to print differs from the allow-rule line (" + canonical_for(canon_scratch, lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path (" + canon_scratch + ")")
     }
     Ok(line)
 }
@@ -1757,6 +1871,7 @@ fn world_cfg(real: Cfg, dir: string) -> Cfg {
         patterns: dir + "/rewrite/forbidden-patterns.txt", rewrite: dir + "/rewrite", slug: "selftest/windjammer",
         push_url: "https://example.invalid/windjammer", remote: dir + "/remote.git", gh: "sh " + dir + "/gh", base_ref: "refs/heads/next/v0.50.0",
         selftest: true,
+        canon: "", canon_err: "",
     }
 }
 
@@ -1805,6 +1920,14 @@ fn mirror_amend(w: World, path: string, content: string, msg: string) {
 
 fn touch_verify(w: World, stamp: string) {
     run("touch " + (if stamp == "" { "" } else { "-t " + stamp + " " }) + quote(w.cfg.verify))
+}
+
+// 10 when a resolver verdict is a refusal (Err), else 0
+fn refused(r: Result<string, string>) -> int {
+    match r {
+        Ok(_) => 0,
+        Err(_) => 10,
+    }
 }
 
 fn show(name: string, what: string, expect: int, got: int, detail: string) -> bool {
@@ -1907,7 +2030,7 @@ fn fetch_code(w: World) -> int {
 
 fn with_root(c: Cfg, root: string) -> Cfg {
     Cfg { root: root, home: c.home, scratch: c.scratch, mirror: c.mirror, verify: c.verify, map: c.map, patterns: c.patterns,
-        rewrite: c.rewrite, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest }
+        rewrite: c.rewrite, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest, canon: c.canon, canon_err: c.canon_err }
 }
 
 fn blank_ticket() -> Ticket {
@@ -1984,11 +2107,30 @@ fn gap_case(real: Cfg, name: string) -> bool {
         return ok
     }
     if name == "g6" {
-        // the printed command must be the owner's allow-rule line byte for byte (canonical HOME path; the shell's SCRATCH is not read)
+        // the printed command must be the owner's allow-rule line byte for byte (the shell's SCRATCH is not read). `want` is an independent
+        // literal per OS, never the resolver's own output: macOS is pinned to $HOME/Library/Caches, Linux to $HOME/.cache
         let c = cfg_from_env()
-        let want = "git -C " + env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let uname = out_of("uname -s 2>/dev/null")
+        let home = home_dir()
+        let mut root = ""
+        let mut fam = ""
+        if uname == "Darwin" {
+            root = home + "/Library/Caches"
+            fam = "macos"
+        } else if uname == "Linux" {
+            root = home + "/.cache"
+            fam = "linux"
+        } else {
+            root = strings.replace(env.get_or("LOCALAPPDATA", ""), "\\", "/")
+            fam = "windows"
+        }
+        let want = "git -C " + root + "/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let want_del = "git -C " + root + "/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer --delete refs/heads/ci/lane-1"
         let got = push_cmd(c, "ci/lane-1") ?? ""
-        let a = show("g6", "cfg_from_env prints the allow-rule line", 0, if got == want { 0 } else { 1 }, got)
+        let a = show("g6", "cfg_from_env prints the allow-rule line (literal " + fam + " root)", 0, if got == want { 0 } else { 1 }, got)
+        let gotd = delete_cmd(c, "ci/lane-1") ?? ""
+        let e = show("g6", "cfg_from_env prints the matching --delete line", 0, if gotd == want_del { 0 } else { 1 }, gotd)
+        let f = show("g6", "the OS family agrees with uname (Darwin is macos, Linux is linux)", 0, if canon_scratch_probe() == Ok(root + "/windjammer/histscrub") { 0 } else { 1 }, fam)
         // outside the selftest a different mirror path or URL must exit 10 instead of printing a line the allow rule does not cover
         let mut other = c
         other.scratch = "/tmp/elsewhere"
@@ -1997,7 +2139,84 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let mut url = c
         url.push_url = "https://example.invalid/windjammer"
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
-        return a && b && d
+        return a && b && d && e && f
+    }
+    if name == "c1" {
+        // the per-OS cache root: resolved from injected OS and env inputs, so one machine proves all three
+        let a = show("c1", "macOS root is $HOME/Library/Caches", 0, if histscrub_dir_for("macos", "/Users/u", "C:\\L") == Ok("/Users/u/Library/Caches/windjammer/histscrub") { 0 } else { 1 }, "")
+        let b = show("c1", "Linux root is $HOME/.cache", 0, if histscrub_dir_for("linux", "/home/u", "") == Ok("/home/u/.cache/windjammer/histscrub") { 0 } else { 1 }, "")
+        let d = show("c1", "Windows root is %LOCALAPPDATA% with forward slashes", 0, if histscrub_dir_for("windows", "", "C:\\Users\\u\\AppData\\Local") == Ok("C:/Users/u/AppData/Local/windjammer/histscrub") { 0 } else { 1 }, "")
+        let e = show("c1", "OS family from OS and uname probes", 0, if os_family("", "Darwin\n", 0) == Ok("macos") && os_family("", "Linux", 0) == Ok("linux") && os_family("Windows_NT", "", 1) == Ok("windows") && os_family("", "MINGW64_NT-10.0", 0) == Ok("windows") { 0 } else { 1 }, "")
+        let f = show("c1", "a failed or unknown uname refuses (no default to linux)", 10, if os_family("", "", 127).is_err() && os_family("", "Linux", 1).is_err() && os_family("", "FreeBSD", 0).is_err() && os_family("", "\n", 0).is_err() { 10 } else { 0 }, "")
+        return a && b && d && e && f
+    }
+    if name == "c3" {
+        // G1d fails closed: every hostile or empty input refuses (exit 10) before any line is built
+        let inj = "/x y;touch $TMPDIR/pwn #"
+        let mut ok = true
+        ok = show("c3", "OS=Windows_NT, LOCALAPPDATA with a space, ; $ and #", 10, refused(canon_scratch_for("Windows_NT", "", 127, "", inj)), "") && ok
+        ok = show("c3", "OS=Windows_NT, LOCALAPPDATA unset", 10, refused(canon_scratch_for("Windows_NT", "", 127, "/home/u", "")), "") && ok
+        ok = show("c3", "OS=Windows_NT, relative LOCALAPPDATA", 10, refused(canon_scratch_for("Windows_NT", "", 127, "", "AppData/Local")), "") && ok
+        ok = show("c3", "HOME containing ; (Linux)", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/u;id", "")), "") && ok
+        ok = show("c3", "HOME containing ; (macOS, the base path)", 10, refused(canon_scratch_for("", "Darwin\n", 0, "/Users/x;id", "")), "") && ok
+        ok = show("c3", "HOME containing a space", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/a b", "")), "") && ok
+        ok = show("c3", "HOME containing a dollar sign", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/$u", "")), "") && ok
+        ok = show("c3", "HOME containing a quote", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/'u", "")), "") && ok
+        ok = show("c3", "a relative HOME", 10, refused(canon_scratch_for("", "Linux\n", 0, "home/u", "")), "") && ok
+        ok = show("c3", "an empty HOME", 10, refused(canon_scratch_for("", "Darwin\n", 0, "", "")), "") && ok
+        ok = show("c3", "a failed uname (status 127, empty output)", 10, refused(canon_scratch_for("", "", 127, "/home/u", "")), "") && ok
+        ok = show("c3", "an unknown uname output", 10, refused(canon_scratch_for("", "Plan9\n", 0, "/home/u", "")), "") && ok
+        // end to end: a Cfg whose root was refused prints no line
+        let mut c = cfg_from_env()
+        c.selftest = false
+        c.canon = ""
+        c.canon_err = match canon_scratch_for("Windows_NT", "", 127, "", inj) { Ok(_) => "", Err(e) => e }
+        ok = show("c3", "a Cfg built from hostile env prints no push line", 10, match push_cmd(c, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        ok = show("c3", "and no delete line", 10, match delete_cmd(c, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        ok = show("c3", "valid roots are accepted", 0, if canon_scratch_for("", "Linux\n", 0, "/home/u", "") == Ok("/home/u/.cache/windjammer/histscrub") && canon_scratch_for("Windows_NT", "", 127, "", "C:\\Users\\u\\AppData\\Local").is_ok() { 0 } else { 1 }, "") && ok
+        // XDG_CACHE_HOME must not move the Linux root: a child process runs c3p with it exported
+        let sub = run("cd " + quote(env.get_or("WJ_CI_ROOT", "")) + " && XDG_CACHE_HOME=/x/xdg sh scripts/wj/ci.sh selftest c3p 2>&1")
+        ok = show("c3", "XDG_CACHE_HOME=/x/xdg does not change the Linux line", 0, if sub.status == 0 && strings.contains(sub.out, "PASS c3p") && !strings.contains(sub.out, "FAIL c3p") { 0 } else { 1 }, "exit " + sub.status.to_string()) && ok
+        return ok
+    }
+    if name == "c3p" {
+        // run by c3 under XDG_CACHE_HOME=/x/xdg: the Linux root is still $HOME/.cache
+        return show("c3p", "Linux root ignores XDG_CACHE_HOME", 0, if canon_scratch_for("", "Linux\n", 0, "/home/u", "") == Ok("/home/u/.cache/windjammer/histscrub") { 0 } else { 1 }, env.get_or("XDG_CACHE_HOME", ""))
+    }
+    if name == "c2" {
+        // on every OS, a WJ_CI_SCRATCH that is not the canonical path is refused outside the selftest; the canonical one is accepted
+        let mut ok = true
+        let mut i = 0
+        let oses = ["macos", "linux", "windows"]
+        let lits = ["/h/u/Library/Caches", "/h/u/.cache", "C:/L"]
+        while i < 3 {
+            let os = oses[i]
+            let canon = histscrub_dir_for(os, "/h/u", "C:\\L") ?? ""
+            let mut c = cfg_from_env()
+            c.selftest = false
+            c.scratch = "/tmp/elsewhere"
+            c.mirror = "/tmp/elsewhere/windjammer.git"
+            let bad = match line_for_canon(c, canon, "ci/lane-1", false) { Ok(_) => 0, Err(_) => 10 }
+            ok = show("c2", os + ": a non-canonical WJ_CI_SCRATCH is refused", 10, bad, "") && ok
+            let mut good = c
+            good.scratch = canon
+            good.mirror = canon + "/windjammer.git"
+            let line = line_for_canon(good, canon, "ci/lane-1", false) ?? ""
+            let want = "git -C " + lits[i] + "/windjammer/histscrub/windjammer.git push " + PUBLIC_URL + " refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+            ok = show("c2", os + ": the canonical allow-rule line is built from that OS's literal root", 0, if line == want { 0 } else { 1 }, line) && ok
+            i = i + 1
+        }
+        let home = home_dir()
+        let uname = out_of("uname -s 2>/dev/null")
+        let lit = if uname == "Darwin" { home + "/Library/Caches/windjammer/histscrub" } else if uname == "Linux" { home + "/.cache/windjammer/histscrub" } else { "" }
+        if lit != "" {
+            let mut here = cfg_from_env()
+            here.selftest = false
+            here.scratch = lit
+            here.mirror = lit + "/windjammer.git"
+            ok = show("c2", "this machine's literal canonical scratch is accepted", 0, match push_cmd(here, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        }
+        return ok
     }
     if name == "z1" {
         // a selftest run in which every case SKIPs (0 PASS) must exit nonzero, not print OK
@@ -2388,7 +2607,7 @@ fn lane_case(real: Cfg, name: string) -> bool {
         let rc = run(lane_cmd(lw, "ci/lane-1", "", "l9.log")).status
         let c = w.cfg
         let lc = Cfg { root: c.root, home: c.home, scratch: lw.sc, mirror: lw.sc + "/windjammer.git", verify: c.verify, map: lw.sc + "/backup-pre-rewrite/windjammer.filter-repo-maps/commit-map", patterns: c.patterns,
-            rewrite: lw.hr, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest }
+            rewrite: lw.hr, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest, canon: c.canon, canon_err: c.canon_err }
         let image = map_lookup(lc, base)
         let mj = out_of("git -C " + quote(lc.mirror) + " rev-parse refs/heads/ci/lane-1")
         let msha = map_lookup(lc, pr)
@@ -2583,7 +2802,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "c3" || name == "c3p" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
@@ -3178,7 +3397,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
