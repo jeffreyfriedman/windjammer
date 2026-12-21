@@ -195,6 +195,66 @@ fn a_rust_module_of_a_dependency_runs_interpreted() {
     parity(&app, "frames_test.wj", "assert_eq(frame_total(), 9)", "assert_eq(frame_total(), 10)", false);
 }
 
+/// An `extern fn` links by symbol: a package that declares one its own `ffi` does not define (another package's
+/// `ffi` does, as an app declares what its sibling defines) must not stop its own externs from being served.
+#[test]
+fn a_declared_extern_another_package_defines_does_not_block_the_host() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("pkgrs");
+    ffi_package(&dir);
+    let bits = std::fs::read_to_string(dir.join("src/bits.wj")).unwrap();
+    write(&dir.join("src/bits.wj"), &format!("extern fn pkgrs_defined_elsewhere_ffi(x: i64) -> i64\n{bits}"));
+    parity(&dir, "bits_test.wj", "assert_eq(total(v), 42)", "assert_eq(total(v), 43)", false);
+}
+
+// ---- a Rust half that links a sibling Windjammer package: the edge is declared in wj.toml, never inferred ----
+
+/// `sib`: a Windjammer package whose `ffi` module defines `sib_twice_ffi`.
+fn sibling_package(dir: &Path) {
+    write(&dir.join("wj.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n");
+    write(&dir.join("Cargo.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
+    write(&dir.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
+    write(&dir.join("ffi/mod.rs"), "pub mod helper;\n");
+    write(&dir.join("ffi/helper.rs"), "pub fn twice(x: i64) -> i64 {\n    x * 2\n}\n\n#[no_mangle]\npub extern \"C\" fn sib_twice_ffi(x: i64) -> i64 {\n    twice(x)\n}\n");
+    write(&dir.join("src/mod.wj"), "pub mod twice\n");
+    write(&dir.join("src/twice.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\n\npub fn twice(x: i64) -> i64 {\n    sib_twice_ffi(x)\n}\n");
+}
+
+/// `app` links `sib` in its Cargo.toml (its Rust half calls `sib::ffi::helper::twice`); `declared` says whether its
+/// wj.toml names the edge too.
+fn linking_package(root: &Path, declared: bool) -> PathBuf {
+    sibling_package(&root.join("sib"));
+    let dir = root.join("app");
+    let dep = if declared { "\n[dependencies]\nsib = { path = \"../sib\" }\n" } else { "" };
+    write(&dir.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n{dep}\n[capabilities]\nffi = [\"app_quad_ffi\", \"sib_twice_ffi\"]\n"));
+    write(&dir.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = { path = \"../sib\" }\n");
+    write(&dir.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
+    write(&dir.join("ffi/mod.rs"), "pub mod quad;\n");
+    write(&dir.join("ffi/quad.rs"), "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    sib::ffi::helper::twice(sib::ffi::helper::twice(x))\n}\n");
+    write(&dir.join("src/mod.wj"), "pub mod quad\n");
+    write(&dir.join("src/quad.wj"), "extern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+    write(&dir.join("tests/quad_test.wj"), "use std::test\nuse crate::quad::quad\n\n@test\nfn quad_through_the_sibling() {\n    assert_eq(quad(5), 20)\n}\n");
+    dir
+}
+
+#[test]
+fn a_rust_half_reaches_a_declared_sibling_ffi_interpreted() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), true);
+    parity(&dir, "quad_test.wj", "assert_eq(quad(5), 20)", "assert_eq(quad(5), 21)", false);
+}
+
+/// Must fail: the Cargo manifest links `sib` but `wj.toml` does not declare it. The diagnostic names the line to add.
+#[test]
+fn an_undeclared_sibling_edge_is_refused_with_the_line_to_add() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), false);
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "{out}");
+    assert!(out.contains("WJ0221") && out.contains("does not declare it") && out.contains("sib = { path = \"../sib\" }"), "{out}");
+}
+
 // ---- loader cases from the same downstream run ----
 
 /// A test file names its own package by library name (`use money_lib::..`), as the compiled build allows.

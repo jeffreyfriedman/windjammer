@@ -105,6 +105,12 @@ fn stubs(project_root: &Path) -> Result<std::collections::HashMap<String, serde_
 pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) -> Result<Option<Prepared>, String> {
     // the Rust half of the program's own packages (`ffi/` externs, `crate::<rust module>` paths)
     let pkgs = super::crate_host_pkg::collect(project_root);
+    if !pkgs.problems.is_empty() {
+        return Err(pkgs.problems.join("\n"));
+    }
+    for why in &pkgs.unserved {
+        log(&format!("warning: {why}"));
+    }
     let mut sigs = Vec::new();
     if !crate::package::rust_surface::load(project_root).is_empty() {
         // the same refresh `wj build` does: crates without a hand-written surface get a generated one (never downloads)

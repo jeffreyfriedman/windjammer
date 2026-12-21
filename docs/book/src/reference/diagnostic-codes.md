@@ -42,6 +42,8 @@ Generated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/code
 | `WJ0211` | Parameter changed and also moved out | HighConfidence |  | A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it |
 | `WJ0212` | Function that changes its parameter used as a value | HighConfidence |  | A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it |
 | `WJ0213` | Type's function called with a dot | HighConfidence |  | A type name is followed by `.` and a call, as in `Vec.new()` or `String.from_utf8(b)` |
+| `WJ0214` | Method call two traits in scope both answer | HighConfidence | E0034 | Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we |
+| `WJ0221` | Windjammer package linked by Cargo.toml but not declared in wj.toml | HighConfidence |  | A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]` |
 
 ## Error catalog (translated rustc and intrinsic codes)
 

@@ -561,5 +561,35 @@
       "Write the path form: `Vec::new()`, `String::from_utf8(b)`"
     ],
     "title": "Type's function called with a dot"
+  },
+  "WJ0214": {
+    "causes": [
+      "`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported"
+    ],
+    "code": "WJ0214",
+    "example": null,
+    "explanation": "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.",
+    "maturity": "HighConfidence",
+    "rust_codes": [
+      "E0034"
+    ],
+    "solutions": [
+      "Write `a::Port::id(t)` (or `Port::id(t)` under the import you mean), or leave the trait you do not need out of scope."
+    ],
+    "title": "Method call two traits in scope both answer"
+  },
+  "WJ0221": {
+    "causes": [
+      "`Cargo.toml` has `sib = { path = \"../sib\" }` where `../sib` is a Windjammer package, and `wj.toml` has no `sib` dependency."
+    ],
+    "code": "WJ0221",
+    "example": null,
+    "explanation": "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.",
+    "maturity": "HighConfidence",
+    "rust_codes": [],
+    "solutions": [
+      "Add `sib = { path = \"../sib\" }` under `[dependencies]` in `wj.toml` (the message gives the exact line)."
+    ],
+    "title": "Windjammer package linked by Cargo.toml but not declared in wj.toml"
   }
 }

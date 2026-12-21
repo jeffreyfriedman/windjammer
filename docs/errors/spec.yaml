@@ -89,6 +89,12 @@ codes:
   - code: WJ0213
     title: Type's function called with a dot
     rust_codes: []
+  - code: WJ0214
+    title: Method call two traits in scope both answer
+    rust_codes: [E0034]
+  - code: WJ0221
+    title: Windjammer package linked by Cargo.toml but not declared in wj.toml
+    rust_codes: []
   - code: WJ0195
     title: Undefined shader function
     rust_codes: []

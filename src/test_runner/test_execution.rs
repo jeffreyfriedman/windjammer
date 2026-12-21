@@ -301,6 +301,46 @@ fn windjammer_runtime_path_from_cargo_toml(cargo_toml: &Path) -> Option<PathBuf>
     }
 }
 
+/// Library name from the config, else inferred from the project directory.
+fn library_name(config: Option<&crate::config::WjConfig>, project_root: &Path) -> String {
+    config
+        .and_then(|c| {
+            if !c.package.name.is_empty() {
+                Some(c.package.name.clone())
+            } else {
+                c.project.as_ref().map(|p| p.name.clone())
+            }
+        })
+        .or_else(|| {
+            project_root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.replace('-', "_"))
+        })
+        .unwrap_or_else(|| "lib".to_string())
+}
+
+/// The library output directory, emptied first to avoid stale files.
+fn fresh_library_output_dir(project_root: &Path, test_output_dir: &Path, opts: &TestRunOptions) -> Result<PathBuf> {
+    use std::fs;
+    let lib_output_dir = opts
+        .output
+        .as_ref()
+        .map(|p| {
+            if p.is_absolute() {
+                p.clone()
+            } else {
+                project_root.join(p)
+            }
+        })
+        .unwrap_or_else(|| test_output_dir.join("lib"));
+    if lib_output_dir.exists() {
+        fs::remove_dir_all(&lib_output_dir)?;
+    }
+    fs::create_dir_all(&lib_output_dir)?;
+    Ok(lib_output_dir)
+}
+
 /// Detect and compile the library being tested (if it exists)
 /// Returns `(crate_name, package_name, cargo_dep_path, metadata_dir)`, or None
 fn detect_and_compile_library(
@@ -343,40 +383,9 @@ fn detect_and_compile_library(
         return Ok(None);
     }
 
-    // Get library name from config or infer from directory
-    let lib_name = config
-        .as_ref()
-        .and_then(|c| {
-            if !c.package.name.is_empty() {
-                Some(c.package.name.clone())
-            } else {
-                c.project.as_ref().map(|p| p.name.clone())
-            }
-        })
-        .or_else(|| {
-            project_root
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|s| s.replace('-', "_"))
-        })
-        .unwrap_or_else(|| "lib".to_string());
+    let lib_name = library_name(config.as_ref(), project_root);
 
-    // Create library output directory (clean it first to avoid stale files)
-    let lib_output_dir = opts
-        .output
-        .as_ref()
-        .map(|p| {
-            if p.is_absolute() {
-                p.clone()
-            } else {
-                project_root.join(p)
-            }
-        })
-        .unwrap_or_else(|| test_output_dir.join("lib"));
-    if lib_output_dir.exists() {
-        fs::remove_dir_all(&lib_output_dir)?;
-    }
-    fs::create_dir_all(&lib_output_dir)?;
+    let lib_output_dir = fresh_library_output_dir(project_root, test_output_dir, opts)?;
 
     // Compile the library
     use colored::*;
@@ -507,6 +516,7 @@ fn detect_and_compile_library(
                                     branch,
                                     package,
                                     registry: _,
+                                    rev,
                                 } => {
                                     deps_section.push_str(&format!("{} = {{ ", dep_name));
                                     if let Some(v) = version {
@@ -533,6 +543,9 @@ fn detect_and_compile_library(
                                     }
                                     if let Some(b) = branch {
                                         deps_section.push_str(&format!("branch = \"{}\", ", b));
+                                    }
+                                    if let Some(r) = rev {
+                                        deps_section.push_str(&format!("rev = \"{}\", ", r));
                                     }
                                     if let Some(pkg) = package {
                                         deps_section.push_str(&format!("package = \"{}\", ", pkg));

@@ -1,0 +1,15 @@
+# Written by measure.wj record. command: {switch} is the switch column, {size} is 1x or 10x.
+# bars allowed to rise: re-recorded with a commit-stamped build of the same sources; rebuild and run-to-run differences of a few Ir
+# command: WJ_NO_STALE_WARN=1 <wj> run --allow process --allow 'fs.read=**' bench/interp/probes/measure.wj -- <wj> record --source-sha 3acf96f1a --allow-raise <reason above>
+# <wj>: a release build of 3acf96f1a with WJ_GIT_HASH=3acf96f1a, identified by wj_sha256.
+# Against the bars these replace: nbody off 6999 -> 6995; nbody on 1257 -> 1258; nbodyf32 off 2294 -> 2295; nbodyf32 on 737 -> 740;
+# ret off 7001 -> 7010; ret on 1263 -> 1261; mutscalar off 7544 -> 7546; mutscalar on 1263 -> 1264.
+probe	switch	ir_1x	ir_10x	ir_per_step	bar	stepinline	outputs_equal	source_sha	wj_sha256	command
+nbody	0	357856886	1580429285	6792	6995	0	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj
+nbody	1	227630196	447642580	1222	1258	1	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbody_{size}.wj
+nbodyf32	0	305169909	706475402	2229	2295	0	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbodyf32_{size}.wj
+nbodyf32	1	234317096	363808281	719	740	1	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint nbodyf32_{size}.wj
+ret	0	359244891	1584410513	6806	7010	0	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint ret_{size}.wj
+ret	1	229088711	449683812	1225	1261	1	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint ret_{size}.wj
+mutscalar	0	368460771	1687437633	7327	7546	0	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint mutscalar_{size}.wj
+mutscalar	1	226938854	447998797	1228	1264	1	yes	3acf96f1a	2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7	WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint mutscalar_{size}.wj
