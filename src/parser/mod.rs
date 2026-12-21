@@ -16,6 +16,9 @@ pub mod ast;
 // Type parsing module - extracted from parser_impl.rs
 pub mod type_parser;
 
+// The one Type formatter (re-exported by crate::type_display)
+pub mod type_format;
+
 // Pattern parsing module - extracted from parser_impl.rs
 pub mod pattern_parser;
 
