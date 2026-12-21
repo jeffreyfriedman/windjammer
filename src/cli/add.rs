@@ -95,7 +95,7 @@ pub fn build_spec(
         Some(v) => DependencySpec::Simple(v.to_string()),
         None => {
             // Fetch latest version from crates.io (for now, use a placeholder)
-            println!("Warning: No version specified, using latest from crates.io");
+            crate::nprintln!("Warning: No version specified, using latest from crates.io");
             DependencySpec::Simple("*".to_string())
         }
     })
