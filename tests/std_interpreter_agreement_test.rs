@@ -1,10 +1,12 @@
 //! Gates: the standard library the compiler offers and the interpreter's builtins agree, in the module-qualified
 //! form programs use (`mime.APPLICATION_JSON`, `encoding.url_decode(..)`, `regex.find_all(..)`).
 //!
-//! 1. Every top-level `fn` / `const` declared in `std/<mod>.wj` or `std/<mod>/mod.wj` is registered in the
+//! 1. Every top-level `fn` / `const` declared in `std/<mod>.wj`, `std/<mod>/mod.wj` or a submodule file
+//!    `std/<mod>/<sub>.wj` (as `<mod>::<sub>::<name>`) is registered in the
 //!    interpreter registry as `"<mod>::<name>"` (a function or a constant), or is listed in
 //!    `tests/data/std_interpreter_missing.txt`.
-//! 2. The same for every public free function / constant of `crates/windjammer-runtime/src/<mod>.rs`, which is what
+//! 2. The same for every public free function / constant reachable from a public module of the runtime crate (the
+//!    module tree from `lib.rs`: `mod x;` files, nested `pub mod`s, `pub use` re-exports and globs), which is what
 //!    compiled programs actually call (`std/regex.wj` does not even declare `find_all`), against
 //!    `tests/data/runtime_interpreter_missing.txt`.
 //! 3. Qualified use works end to end: a constant read as `mod.NAME` and `mod::NAME` through the real interpreter,
@@ -13,7 +15,7 @@
 //! The lists are ratchets: they may only shrink. A listed name that gains a builtin must be removed; a new
 //! declaration without a builtin fails. (Arity is not checked: builtins take `&[Value]`.)
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,11 +68,25 @@ fn declared_std() -> BTreeSet<String> {
         } else {
             continue;
         };
-        if matches!(module.as_str(), "basic_test" | "test_simple") || !file.is_file() {
+        if matches!(module.as_str(), "basic_test" | "test_simple") {
             continue;
         }
-        for name in top_level_names(&fs::read_to_string(&file).unwrap(), false) {
-            set.insert(format!("{module}::{name}"));
+        if file.is_file() {
+            for name in top_level_names(&fs::read_to_string(&file).unwrap(), false) {
+                set.insert(format!("{module}::{name}"));
+            }
+        }
+        // Submodules: every other `.wj` file in `std/<module>/` is `std::<module>::<file>` (`sync/atomic.wj`), also
+        // when the parent module itself lives in a sibling `std/<module>.wj`.
+        if p.is_dir() {
+            for sub in fs::read_dir(&p).unwrap().flatten().map(|e| e.path()) {
+                if sub.extension().is_some_and(|x| x == "wj") && sub.file_name().is_some_and(|n| n != "mod.wj") {
+                    let sub_name = sub.file_stem().unwrap().to_string_lossy().to_string();
+                    for name in top_level_names(&fs::read_to_string(&sub).unwrap(), false) {
+                        set.insert(format!("{module}::{sub_name}::{name}"));
+                    }
+                }
+            }
         }
     }
     set
@@ -88,24 +104,192 @@ const NOT_PROGRAM_STD: &[&str] =
 /// (src/interpreter/sched.rs, tests/conformance/concurrency/), and no program names these functions.
 const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn"];
 
-/// `module::name` for the public free functions / constants of the runtime crate.
-fn declared_runtime() -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    for e in fs::read_dir(root().join("crates/windjammer-runtime/src")).unwrap().flatten() {
-        let p = e.path();
-        if p.extension().is_none_or(|x| x != "rs") {
-            continue;
+/// Runtime top-level modules that are implementation cores or platform glue, not a surface programs import: their
+/// public face is the sibling module (`caps`, `durable`, `net`/`http`, `fs`, ...), which re-exports or wraps them.
+const INTERNAL_RUNTIME_MODULES: &[&str] = &["platform", "profiling", "caps_core", "durable_core", "net_core"];
+
+/// Lowercase names a `pub use` of an external crate brings in that are modules, not functions (`std::sync::atomic`).
+/// Rust naming decides the rest of an external leaf (its declaration is outside this tree): `snake_case` is a
+/// function, `SCREAMING_CASE` a constant, anything else a type (not a function or constant, so out of scope here).
+const EXTERNAL_MODULE_REEXPORTS: &[&str] = &["atomic", "mpsc"];
+
+/// One module of the runtime crate's module tree, resolved from `lib.rs` through `mod x;` declarations.
+#[derive(Default)]
+struct RtModule {
+    /// Public free fns / consts declared here or brought in by a `pub use`.
+    names: BTreeSet<String>,
+    /// Child modules by name: (is `pub`, path from the crate root).
+    children: BTreeMap<String, (bool, Vec<String>)>,
+    /// `pub use` declarations still to resolve: (path segments, alias or None, is glob).
+    uses: Vec<(Vec<String>, Option<String>, bool)>,
+}
+
+fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("cfg") && a.meta.require_list().is_ok_and(|l| l.tokens.to_string().split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "test")))
+}
+
+fn is_pub(v: &syn::Visibility) -> bool {
+    matches!(v, syn::Visibility::Public(_))
+}
+
+fn flatten_use(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(Vec<String>, Option<String>, bool)>) {
+    match tree {
+        syn::UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            flatten_use(&p.tree, prefix, out);
+            prefix.pop();
         }
-        let stem = p.file_stem().unwrap().to_string_lossy().to_string();
-        if stem == "lib" || NOT_PROGRAM_STD.contains(&std_module(&stem)) {
-            continue;
+        syn::UseTree::Name(n) => {
+            let mut path = prefix.clone();
+            path.push(n.ident.to_string());
+            out.push((path, None, false));
         }
-        for name in top_level_names(&fs::read_to_string(&p).unwrap(), true) {
-            if COMPILED_ONLY.contains(&format!("{}::{}", std_module(&stem), name).as_str()) {
-                continue;
+        syn::UseTree::Rename(r) => {
+            let mut path = prefix.clone();
+            path.push(r.ident.to_string());
+            out.push((path, Some(r.rename.to_string()), false));
+        }
+        syn::UseTree::Glob(_) => out.push((prefix.clone(), None, true)),
+        syn::UseTree::Group(g) => {
+            for t in &g.items {
+                flatten_use(t, prefix, out);
             }
-            set.insert(format!("{}::{}", std_module(&stem), name));
         }
+    }
+}
+
+/// Parse `file` (and, recursively, its `mod x;` children) into `mods`, keyed by module path from the crate root.
+fn load_rt_module(mods: &mut BTreeMap<Vec<String>, RtModule>, path: Vec<String>, file: &Path, child_dir: &Path) {
+    let src = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let ast = syn::parse_file(&src).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let mut m = RtModule::default();
+    let mut pending_children = Vec::new();
+    for item in &ast.items {
+        match item {
+            syn::Item::Fn(f) if is_pub(&f.vis) && !is_cfg_test(&f.attrs) => {
+                m.names.insert(f.sig.ident.to_string());
+            }
+            syn::Item::Const(c) if is_pub(&c.vis) && !is_cfg_test(&c.attrs) => {
+                m.names.insert(c.ident.to_string());
+            }
+            syn::Item::Use(u) if is_pub(&u.vis) && !is_cfg_test(&u.attrs) => {
+                flatten_use(&u.tree, &mut Vec::new(), &mut m.uses);
+            }
+            syn::Item::Mod(md) if md.content.is_none() && !is_cfg_test(&md.attrs) => {
+                let name = md.ident.to_string();
+                let mut child_path = path.clone();
+                child_path.push(name.clone());
+                m.children.insert(name.clone(), (is_pub(&md.vis), child_path.clone()));
+                pending_children.push((name, child_path));
+            }
+            _ => {}
+        }
+    }
+    mods.insert(path, m);
+    for (name, child_path) in pending_children {
+        let flat = child_dir.join(format!("{name}.rs"));
+        let nested = child_dir.join(&name).join("mod.rs");
+        if flat.is_file() {
+            load_rt_module(mods, child_path, &flat, &child_dir.join(&name));
+        } else if nested.is_file() {
+            load_rt_module(mods, child_path, &nested, &child_dir.join(&name));
+        } else {
+            panic!("module `{name}` declared in {} has neither {} nor {}", file.display(), flat.display(), nested.display());
+        }
+    }
+}
+
+/// Resolve every `pub use` to the declarations it exports, to a fixpoint (a glob can re-export another re-export).
+fn resolve_rt_uses(mods: &mut BTreeMap<Vec<String>, RtModule>) {
+    loop {
+        let mut added: Vec<(Vec<String>, String)> = Vec::new();
+        for (here, m) in mods.iter() {
+            for (use_path, alias, glob) in &m.uses {
+                let mut segs: &[String] = use_path;
+                let mut cur: Vec<String>;
+                match segs.first().map(String::as_str) {
+                    Some("crate") => {
+                        cur = Vec::new();
+                        segs = &segs[1..];
+                    }
+                    Some("self") => {
+                        cur = here.clone();
+                        segs = &segs[1..];
+                    }
+                    Some("super") => {
+                        cur = here.clone();
+                        while segs.first().is_some_and(|s| s == "super") {
+                            cur.pop();
+                            segs = &segs[1..];
+                        }
+                    }
+                    Some(first) if m.children.contains_key(first) => cur = here.clone(),
+                    _ => {
+                        // External crate (`std`, `serde_json`, `regex`, ..): the declaration is outside this tree.
+                        if !glob {
+                            let leaf = use_path.last().unwrap();
+                            let is_fn_or_const = leaf.chars().next().is_some_and(|c| c.is_lowercase())
+                                || (leaf.len() > 1 && leaf.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'));
+                            if use_path.len() > 1 && is_fn_or_const && !EXTERNAL_MODULE_REEXPORTS.contains(&leaf.as_str()) {
+                                added.push((here.clone(), alias.clone().unwrap_or_else(|| leaf.clone())));
+                            }
+                        }
+                        continue;
+                    }
+                }
+                let (target_mod, leaf): (&[String], Option<&String>) = if *glob { (segs, None) } else { (&segs[..segs.len() - 1], segs.last()) };
+                cur.extend(target_mod.iter().cloned());
+                let Some(tm) = mods.get(&cur) else { continue };
+                match leaf {
+                    None => {
+                        for n in &tm.names {
+                            added.push((here.clone(), n.clone()));
+                        }
+                    }
+                    Some(l) if tm.names.contains(l) => added.push((here.clone(), alias.clone().unwrap_or_else(|| l.clone()))),
+                    Some(_) => {}
+                }
+            }
+        }
+        let mut changed = false;
+        for (at, n) in added {
+            changed |= mods.get_mut(&at).unwrap().names.insert(n);
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// Every name a module exports as `<prefix>::<name>`, descending into child modules only when they are `pub`.
+fn emit_rt_names(mods: &BTreeMap<Vec<String>, RtModule>, path: &[String], prefix: &str, out: &mut BTreeSet<String>) {
+    let m = &mods[path];
+    for n in &m.names {
+        out.insert(format!("{prefix}::{n}"));
+    }
+    for (name, (public, child_path)) in &m.children {
+        if *public {
+            emit_rt_names(mods, child_path, &format!("{prefix}::{name}"), out);
+        }
+    }
+}
+
+/// `module::name` for every public free function / constant reachable from a public module of the runtime crate,
+/// resolved from the module tree (`mod x;` declarations from `lib.rs`, nested `pub mod`s, `pub use` re-exports
+/// including globs), never by matching text. Nested public modules are `module::sub::name`.
+fn declared_runtime() -> BTreeSet<String> {
+    let src_dir = root().join("crates/windjammer-runtime/src");
+    let mut mods = BTreeMap::new();
+    load_rt_module(&mut mods, Vec::new(), &src_dir.join("lib.rs"), &src_dir);
+    resolve_rt_uses(&mut mods);
+    let mut set = BTreeSet::new();
+    for (name, (public, child_path)) in &mods[&Vec::<String>::new()].children {
+        if !*public || INTERNAL_RUNTIME_MODULES.contains(&name.as_str()) || NOT_PROGRAM_STD.contains(&std_module(name)) {
+            continue;
+        }
+        let mut names = BTreeSet::new();
+        emit_rt_names(&mods, child_path, std_module(name), &mut names);
+        set.extend(names.into_iter().filter(|n| !COMPILED_ONLY.contains(&n.as_str())));
     }
     set
 }
