@@ -47,6 +47,18 @@ pub fn home_dir() -> Option<String> {
     get("HOME")
 }
 
+/// The temporary directory (`std::env::temp_dir`)
+#[cfg(not(target_arch = "wasm32"))]
+pub fn temp_dir() -> String {
+    std::env::temp_dir().to_string_lossy().to_string()
+}
+
+/// The temporary directory: the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics
+#[cfg(target_arch = "wasm32")]
+pub fn temp_dir() -> String {
+    "/tmp".to_string()
+}
+
 /// Get all environment variables
 pub fn vars() -> Vec<(String, String)> {
     crate::caps::env_read_all();
@@ -91,6 +103,13 @@ mod tests {
         assert_eq!(var("WINDJAMMER_TEST"), Ok("hello".to_string()));
         remove_var("WINDJAMMER_TEST");
         assert!(var("WINDJAMMER_TEST").is_err());
+    }
+
+    #[test]
+    fn test_temp_dir() {
+        let dir = temp_dir();
+        assert!(!dir.is_empty());
+        assert!(std::path::Path::new(&dir).is_absolute());
     }
 
     #[test]
