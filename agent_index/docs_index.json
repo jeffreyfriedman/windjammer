@@ -9647,7 +9647,7 @@
     "name": "run",
     "signature": "fn run(command: string) -> Result<string, string>",
     "source": "std/process.wj",
-    "summary": "/ Execute a command and return its output as a string / Returns Result<string, string> (Ok(output) or Err(error))",
+    "summary": "std/process - Process management Wraps std::process from Rust / Execute a command and return its output as a string / Returns Result<string, string> (Ok(output)",
     "tags": [
       "fn"
     ]
