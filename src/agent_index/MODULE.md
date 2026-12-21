@@ -8,7 +8,7 @@ In: output path, `std/`, `agent_index/builtins.txt`, `docs/agent/*.md`, `example
 
 ## Invariants
 - Deterministic output (docs index is sorted; no timestamps).
-- Every output is build output (gitignored): `wj agent-index -o agent_index` writes it in the release and package steps. `agent_index/docs_index.json` is embedded through `OUT_DIR` (`build.rs`); `tests/verified_examples_test.rs` checks that the docs index and the verified-example manifest render deterministically and that the manifest lists every program.
+- Every output is build output (gitignored): `wj agent-index -o agent_index` writes it in the release and package steps. The docs index (`docs_index.json` in the output path) is embedded through `OUT_DIR` by `build.rs`, which embeds an empty index when it is absent; `tests/verified_examples_test.rs` checks that the docs index and the verified-example manifest render deterministically and that the manifest lists every program.
 
 ## Owns
 Index generation and search ranking (`docs_search::search`), example header parsing (`verified::parse_header`).
