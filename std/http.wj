@@ -368,7 +368,7 @@ impl Request {
     
     @async
     fn body_string(self) -> Result<string, string> {
-        // Wraps: String::from_utf8(body.to_bytes())
+        // Wraps: encoding.utf8_decode(body.to_bytes())
         Err("Not yet implemented")
     }
     

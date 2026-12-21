@@ -38,7 +38,7 @@ pub const KNOWN_METHODS: &[&str] = &[
     "first_key_value", "first_mut", "flag", "flat_map", "flatten", "float", "floor",
     "flush", "fold", "for_each", "forbidden", "format", "format_standard", "fract",
     "frequencies", "fromCharCode", "from_bits", "from_char_code", "from_reader", "from_str",
-    "from_str_radix", "from_utf8", "from_writer", "front", "front_mut", "full_match",
+    "from_str_radix", "from_writer", "front", "front_mut", "full_match",
     "fuse", "ge", "gen", "gen_bool", "gen_range", "generation", "get", "get_bool",
     "get_context", "get_header", "get_int", "get_int_at", "get_int_opt", "get_key_value",
     "get_many", "get_matches", "get_mut", "get_or_insert", "get_or_insert_with",
