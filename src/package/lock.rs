@@ -95,28 +95,26 @@ struct Item {
     kind: Kind,
 }
 
+#[cfg(unix)]
 fn path_bytes(p: &Path) -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        p.as_os_str().as_bytes().to_vec()
-    }
-    #[cfg(not(unix))]
-    {
-        p.to_string_lossy().replace('\\', "/").into_bytes()
-    }
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().to_vec()
 }
 
+#[cfg(not(unix))]
+fn path_bytes(p: &Path) -> Vec<u8> {
+    p.to_string_lossy().replace('\\', "/").into_bytes()
+}
+
+#[cfg(unix)]
 fn path_from_bytes(b: &[u8]) -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(b))
-    }
-    #[cfg(not(unix))]
-    {
-        PathBuf::from(String::from_utf8_lossy(b).to_string())
-    }
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(b))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(b: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(b).to_string())
 }
 
 /// True when `dir` or one of its ancestors holds a `.git` (a directory, or the file of a worktree or submodule).
@@ -223,17 +221,27 @@ fn git_items(dir: &Path, git: &str) -> Result<Option<Vec<Item>>, String> {
     Ok(if items.is_empty() { None } else { Some(items) })
 }
 
+#[cfg(unix)]
 fn fs_exec(p: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = p;
-        false
-    }
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn fs_exec(p: &Path) -> bool {
+    let _ = p;
+    false
+}
+
+/// Whether the file system carries an executable bit that can drift from the index (so a tracked file is re-read).
+#[cfg(unix)]
+fn fs_has_exec_bit() -> bool {
+    true
+}
+
+#[cfg(not(unix))]
+fn fs_has_exec_bit() -> bool {
+    false
 }
 
 /// One path in the C-quoted form `git hash-object --stdin-paths` reads (so newlines and quotes in names are safe).
@@ -379,7 +387,7 @@ fn dir_hash_with_git(dir: &Path, git: &str) -> Result<String, String> {
             return Err(format!("{} is now a directory", it.abs.display()));
         } else if matches!(it.kind, Kind::Link) {
             it.kind = Kind::File { exec: fs_exec(&it.abs) };
-        } else if cfg!(unix) {
+        } else if fs_has_exec_bit() {
             it.kind = Kind::File { exec: fs_exec(&it.abs) }; // an unstaged chmod is drift; elsewhere the index mode stands
         }
     }
