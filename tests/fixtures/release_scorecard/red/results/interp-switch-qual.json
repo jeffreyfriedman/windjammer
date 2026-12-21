@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"parity_ecosystem": 1, "parity_game": 2, "parity_tool": 4, "timing_regressions": 3}}
+{"schema": 1, "producer": "scripts/results/interp_results.wj switch-qual", "generated_epoch": "@NOW@", "commit": "@FIRST@", "values": {"parity_ecosystem": 1, "parity_game": 2, "parity_tool": 4, "timing_regressions": 3}}
