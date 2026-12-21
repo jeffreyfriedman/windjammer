@@ -32,7 +32,7 @@ jobs:
         path: windjammer-ecosystem
 
     - name: Install Rust
-      uses: actions-rust-lang/setup-rust-toolchain@v1
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         # rust-toolchain.toml is the one pin: the action must not override it (its default, override: true, would).
         override: false
