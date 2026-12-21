@@ -86,7 +86,9 @@ impl Interpreter {
         }
         // a durable fn is tree-walked: its steps are journaled at the call expressions the walker evaluates
         let durable = f.decorators.iter().any(|d| d.name == "durable");
-        let c = if self.drop_types.is_empty() && !durable { compile::compile_fn(self, f).map(Rc::new) } else { None };
+        // a function with `@requires` / `@ensures` is tree-walked too: the walker checks the contracts
+        let walk_only = durable || Self::has_contracts(f);
+        let c = if self.drop_types.is_empty() && !walk_only { compile::compile_fn(self, f).map(Rc::new) } else { None };
         self.compiled.insert(key, (f.clone(), c.clone()));
         c
     }
