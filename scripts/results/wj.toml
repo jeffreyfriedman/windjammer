@@ -1,0 +1,16 @@
+[package]
+name = "wj-results-producers"
+version = "0.1.0"
+edition = "2025"
+
+# Producers of the results files of results/README.md. Standard library only (no ecosystem package, so no WJ_ECOSYSTEM):
+# they run with any `wj` that has the interpreter, from the repository root:
+#   wj run --interpret scripts/results/results_write.wj -- <stem> k=v ...
+# Scripts here start `sh` (which starts wj, git, find, ls, cat, uname, /usr/bin/time) and read and write inside the repository
+# and the scratch directories.
+[capabilities]
+fs.read = ["./**", "../../**", "$TMP/**"]
+# sources are named by suffix (`*.wj`): a bare `**` never reaches them (build-meter writes its synthetic programs)
+fs.write = ["../../results", "../../results/**", "../../target/**", "$TMP/**", "$TMP/**/*.wj"]
+process = ["sh", "git", "env"]
+env.read = ["*"]

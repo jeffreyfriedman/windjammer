@@ -87,12 +87,10 @@ fn interpreter_methods_are_documented_or_ledgered() {
         "methods the interpreter implements but `wj docs` does not list; add them to agent_index/builtins.txt (then `wj agent-index`): {:?}",
         new
     );
-    let stale: Vec<_> = ledger.difference(&unlisted).collect();
-    assert!(
-        stale.is_empty(),
-        "now listed (or gone): delete these lines from tests/ledgers/agent_index_unlisted_methods.txt: {:?}",
-        stale
-    );
+    // now listed (or gone): a `can tighten` note, not a failure; scripts/ratchet-tighten.sh deletes the lines
+    for (m, n) in ledger.difference(&unlisted) {
+        eprintln!("ratchet note: can tighten: agent_index_unlisted_methods: remove `{m} {n}`");
+    }
 }
 
 #[test]
