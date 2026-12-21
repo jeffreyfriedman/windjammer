@@ -378,7 +378,7 @@ impl Interpreter {
             module: self.scope.module,
             self_ty: self.scope.self_ty.clone(),
             tparams: self.scope.tparams.clone(),
-                    bound_trait: self.scope.bound_trait.clone(),
+            bound_trait: self.scope.bound_trait.clone(),
         })))
     }
 
