@@ -76,6 +76,9 @@ pub struct Walker<'f> {
     watch_receiver: bool,
     /// The traits each type parameter of the walked function is bound by.
     bounds: std::collections::HashMap<String, Vec<String>>,
+    /// The names the `use` items in scope bring in (`imported_paths`): a bound written with a renamed import
+    /// (`use crate::net::Bump as NetPort`, then `P: NetPort`) names the trait it imports (`Bump`).
+    pub(super) imports: std::sync::Arc<std::collections::HashMap<String, String>>,
     /// Parameters are watched bindings: see [`Kind::Parameter`].
     pub(super) watch_parameters: bool,
     /// Where the value of the statement walked next goes, when it is the last of such a block.
@@ -180,6 +183,7 @@ impl<'f> Walker<'f> {
             loop_mut: Default::default(),
             watch_receiver: false,
             bounds: Default::default(),
+            imports: Default::default(),
             watch_parameters: false,
             tail: None,
             captures: false,
@@ -233,7 +237,13 @@ impl<'f> Walker<'f> {
 
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
         self.self_type = decl.parent_type.as_ref().map(|p| Type::Custom(crate::type_classification::type_name_leaf(p).to_string()));
-        self.bounds = decl.type_params.iter().map(|t| (t.name.clone(), t.bounds.clone())).collect();
+        // the traits each type parameter is bound by, from `<P: T>` and `where P: T` alike, each by its declared name
+        self.bounds = Default::default();
+        let declared = decl.type_params.iter().map(|t| (&t.name, &t.bounds)).chain(decl.where_clause.iter().map(|(n, b)| (n, b)));
+        for (name, traits) in declared {
+            let named = traits.iter().map(|t| crate::parser::use_imports::declared_trait_name(t, &self.imports));
+            self.bounds.entry(name.clone()).or_default().extend(named);
+        }
         self.scopes.push(Vec::new());
         if self.watch_receiver && decl.parameters.iter().any(|p| p.name == "self") {
             let ty = self.self_type.clone();
@@ -773,7 +783,7 @@ impl<'f> Walker<'f> {
         let bound = match strip_refs(&recv) {
             Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| b.iter().find(|t| self.facts.method(t, method).is_some()).cloned()),
             // `impl Meter` / `impl Seen + Meter`: the bound that declares the method
-            Type::ImplTrait(n) => n.split('+').map(|t| crate::type_classification::type_name_leaf(t.trim()).to_string()).find(|t| self.facts.method(t, method).is_some()),
+            Type::ImplTrait(n) => n.split('+').map(|t| crate::parser::use_imports::declared_trait_name(t, &self.imports)).find(|t| self.facts.method(t, method).is_some()),
             _ => None,
         };
         if let Some(owner) = bound.as_deref().or_else(|| user_type(self.facts, &recv)) {

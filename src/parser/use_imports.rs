@@ -31,6 +31,16 @@ pub fn imported_paths(items: &[Item<'_>]) -> HashMap<String, String> {
     out
 }
 
+/// The trait a bound names, by its declaration: a bare name the file imports under an alias
+/// (`use crate::net::Port as NetPort`, then `P: NetPort`) names the imported trait (`Port`), not the alias.
+/// `imports` is what [`imported_paths`] returns for the items in scope.
+pub fn declared_trait_name(written: &str, imports: &HashMap<String, String>) -> String {
+    use crate::type_classification::type_name_leaf;
+    let leaf = type_name_leaf(written.trim());
+    let imported = (!written.contains("::")).then(|| imports.get(leaf)).flatten();
+    type_name_leaf(imported.map_or(leaf, String::as_str)).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

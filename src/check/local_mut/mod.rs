@@ -78,7 +78,9 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     out
 }
 
+/// Every function body of `items`, with the `use` items of that scope (a `mod` has its own).
 fn functions(items: &[Item<'static>], w: &mut Walker<'_>) {
+    let outer = std::mem::replace(&mut w.imports, std::sync::Arc::new(crate::parser::use_imports::imported_paths(items)));
     for item in items {
         match item {
             Item::Function { decl, .. } => w.function(decl),
@@ -87,6 +89,7 @@ fn functions(items: &[Item<'static>], w: &mut Walker<'_>) {
             _ => {}
         }
     }
+    w.imports = outer;
 }
 
 fn label(f: &Found) -> String {
