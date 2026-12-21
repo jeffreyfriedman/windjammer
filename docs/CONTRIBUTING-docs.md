@@ -9,7 +9,7 @@ and `tests/docs_truth_test.rs` runs the same code under `cargo test` (so `make t
 Commands: `scripts/docs_gen.sh` (regenerate), `--check` (drift only), `--verify` (everything), `make docs-check`.
 
 ## 1. Generated files (never hand-edit)
-`docs/reference/*.md` and `docs/generated/metrics.json` carry a `GENERATED FILE` header. Sources of truth:
+`docs/reference/*.md` carry a `GENERATED FILE` header. Whole-repo aggregates (`metrics.json`, `deps.md`, `deps.dot`) are *published*: `scripts/docs_gen.sh --out [DIR]` (`wj-docs gen --out`) builds them into `target/docs-gen/` when needed, and they are never committed (`.gitignore` lists them, and the `gen` check fails if one is tracked or a tracked file carries a `GENERATED` header that is not registered). Sources of truth:
 
 | File | Source in code |
 |------|----------------|
@@ -19,7 +19,8 @@ Commands: `scripts/docs_gen.sh` (regenerate), `--check` (drift only), `--verify`
 | `reference/errors.md` | `src/error_codes.rs`, `src/error_catalog.rs`, `src/linter/codes.rs` |
 | `reference/targets.md` | `tests/conformance_programs/SUPPORT.toml` + corpus |
 | `reference/stdlib.md` | scan of `std/**/*.wj` |
-| `generated/metrics.json` | computed counts (see below) |
+| `target/docs-gen/metrics.json` (published) | computed counts (see below) |
+| `target/docs-gen/deps.md`, `deps.dot` (published) | module dependency graph from `crate::` references in `src/` and `docs/MODULE_MAP.toml`, `tools/docs_truth/gen_deps.rs` |
 | `/llms.txt`, `/llms-full.txt` | `tools/docs_truth/gen_llms.rs`: index and inline bundle of the agent guide, CLI/targets/keywords references, MCP tool manifest and known gaps (a missing source fails the check) |
 
 Adding a generator: write `fn(&Ctx) -> String`, register it in `tools/docs_truth/genfiles.rs`. Anything else
@@ -58,7 +59,7 @@ checked against the compiler (they name things that do not exist yet) but it mus
 * `examples/EXAMPLES.toml` assigns every example and project template (`templates/`) a mode (`run`, `test`, `check`); `tests/examples_gate_test.rs` fails on an unlisted example.
 
 ## 4. Claims
-Never type a statistic. Use `<!-- wj:gen name=metric key=conformance.programs -->`. Computed keys are in `metrics.json`;
+Never type a statistic. Aggregate counts are bounds: write `<!-- wj:claim key=conformance.programs op=>= value=150 -->more than 150<!-- /wj:claim -->` (`>=` floors for good counts, `<=` ceilings for unsupported or failing ones; the text must state the bound; the `bounds` check fails when the measured count is outside it, so unrelated PRs never make it stale). Exact numbers come from `wj-docs gen --out`. Single-source values still use `<!-- wj:gen name=metric key=... -->`. Computed keys are in `target/docs-gen/metrics.json`;
 numbers that need a CI run go in `docs/generated/measured.json` as `{"key": {"value": .., "commit": .., "command": ..}}`
 written by the CI job that measured them. The lint flags `<N> tests|programs|keywords|intrinsics|subcommands|error codes|lint rules`
 and `N / M` ratios on conformance/test lines.
@@ -87,8 +88,8 @@ The Windjammer Book is an mdBook (`docs/book/book.toml`, pages under `docs/book/
   a `<!-- promise: feature ID -->` comment on the page that teaches it. `wj-docs book-uncovered` lists what is missing.
 * Pages under `docs/book/src/reference/` are generated (CLI, CLI guarantees from `promises.toml`, keywords, diagnostic codes, targets,
   standard library from `std/**/*.wj`, grammar from the parser-checked `docs/spec/grammar.ebnf`); regenerate with `scripts/docs_gen.sh`.
-* Counts in prose come from `<!-- wj:gen name=metric key=book.examples -->` (keys `book.pages`, `book.drafts`, `book.examples`,
-  `book.examples_ignored`, `book.promises_uncovered`) or the `book_stats` region, never from typing.
+* Counts in prose are bounds, `<!-- wj:claim key=book.examples op=>= value=130 -->more than 130<!-- /wj:claim -->` (keys `book.pages`, `book.drafts`, `book.examples`,
+  `book.examples_ignored`, `book.promises_uncovered`), never typed numbers.
 * Links to repository files use `https://github.com/jeffreyfriedman/windjammer/blob/main/<path>` and are checked against the tree.
 * A ```` ```rust,generated ```` (or ```` ```go,run ````, ```` ```ts,run ````) fence right after a program is a companion: the runner compares the
   Rust with `wj build --no-cargo` output (whitespace-insensitive, contiguous) and runs the Go and TypeScript and compares their output.
@@ -102,8 +103,4 @@ The Windjammer Book is an mdBook (`docs/book/book.toml`, pages under `docs/book/
 pre-existing problems. A file may not exceed its baseline; `scripts/docs_gen.sh --update-baseline` lowers it and refuses to raise or add one. Fix, do not raise.
 
 ## Live example
-Number of programs in the conformance corpus (a generated region; edit the code, not this number):
-
-<!-- wj:gen name=metric key=conformance.programs -->
-157
-<!-- wj:end -->
+The conformance corpus has <!-- wj:claim key=conformance.programs op=>= value=150 -->more than 150<!-- /wj:claim --> programs (a claim region: the gate checks the bound against the measured count, so it never goes stale).
