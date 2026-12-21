@@ -5,7 +5,8 @@
 //! check). There is no second implementation of path, host or name matching to drift; the conformance vectors
 //! in `tests/effects/vectors.json` pin the behavior for the ports that cannot share Rust (Go, JS).
 //!
-//! Only `std` is used here (and `libc` for the descriptor-relative calls of `fdio`, a dependency of both crates on unix).
+//! The including module provides `platform_core` (the OS-specific file operations, also one source in both crates).
+//! Otherwise only `std` is used here (and `libc` for the descriptor-relative calls of `fdio`, a dependency of both crates on unix).
 
 #[cfg(unix)]
 pub mod fdio;

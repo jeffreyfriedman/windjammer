@@ -65,18 +65,9 @@ pub fn run(mut spec: SessionSpec) -> Result<Vec<Json>, String> {
     with_big_stack(move || run_here(&spec))
 }
 
-/// Windows `canonicalize` returns a verbatim path (`\\?\C:\dir`); source locations are plain (`C:\dir\main.wj`), and a
-/// verbatim prefix never matches a plain one, so every file showed in full. A plain drive path compares with them.
-fn without_verbatim_prefix(p: PathBuf) -> PathBuf {
-    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => p,
-    }
-}
-
 fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
     let root = spec.entry.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-    let root = without_verbatim_prefix(std::fs::canonicalize(&root).unwrap_or(root));
+    let root = crate::platform::without_verbatim_prefix(std::fs::canonicalize(&root).unwrap_or(root));
     let mut d = Box::new(Debugger::new(spec.script.clone(), root));
     if let Some(k) = spec.at_effect {
         d.start_at_effect(k);

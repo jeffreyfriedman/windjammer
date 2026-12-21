@@ -5,6 +5,7 @@
 
 use super::kind::EffectKind;
 use super::scope_match as m;
+use super::super::platform_core::open_device;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -745,20 +746,10 @@ fn root_base(root: &Path) -> PathBuf {
     }
 }
 
-/// Open `res` for reading by name, devices included. The device names are portable (`device_effect`): Unix opens them as
-/// they are; Windows has no `/dev`, so there `/dev/stdin` is a duplicate of this process's standard input handle and
-/// `/dev/null` is `NUL`. (`/dev/urandom` and `/dev/random` have no file on Windows and fail to open as before.)
+/// Open `name` for reading by name, devices included. The device names are portable (`device_effect`): where the system has no
+/// file for one, `platform_core::open_device` supplies it.
 pub fn open_by_name(name: &Path) -> std::io::Result<std::fs::File> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsHandle;
-        match name.to_str() {
-            Some("/dev/stdin") => return std::io::stdin().as_handle().try_clone_to_owned().map(std::fs::File::from),
-            Some("/dev/null") => return std::fs::File::open("NUL"),
-            _ => {}
-        }
-    }
-    std::fs::File::open(name)
+    open_device(name).unwrap_or_else(|| std::fs::File::open(name))
 }
 
 /// `/dev/stdin` (read) and `/dev/stdout`, `/dev/stderr` (write) are the console; `/dev/urandom`, `/dev/random` (read) are
