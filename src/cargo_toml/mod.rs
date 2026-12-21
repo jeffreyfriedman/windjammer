@@ -83,7 +83,8 @@ pub(crate) fn extra_bin_sections(output_dir: &Path, source_dir: &Path) -> String
 
 /// The `.rs` file names directly in `output_dir`, sorted. `read_dir` order is filesystem dependent (APFS sorts, ext4
 /// hashes), so every manifest decision that walks the directory starts from this list: the same sources give the same
-/// Cargo.toml on every OS.
+/// Cargo.toml on every OS. The sort is `String` byte order on purpose (no locale collation), so it is the same
+/// everywhere.
 pub(crate) fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
     let mut files: Vec<String> = std::fs::read_dir(output_dir)
         .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| n.ends_with(".rs")).collect())
@@ -92,24 +93,26 @@ pub(crate) fn sorted_rs_files(output_dir: &Path) -> Vec<String> {
     files
 }
 
-/// The root module among the emitted `files`: the one file no emitted file declares as a module (`mod <stem>;`) or
-/// reaches as one by path (`use crate::<stem>`, `crate::<stem>::item`). Decided by the crate graph alone; with no such
-/// file, or several, there is no root (`None`), never a pick by name or listing order.
+/// The root module among the emitted `files`: the one file that no emitted file declares as a module, where a
+/// declaration is a file-level `mod` item read with `syn` ([`crate::project_paths::declared_modules`]). Decided by the
+/// crate graph alone: with no such file, several, or a file that is not valid Rust, there is no root (`None`), never a
+/// pick by name or listing order.
 fn pick_lib_root<'a>(files: &'a [String], texts: &[String]) -> Option<&'a str> {
-    use crate::project_paths::{crate_child_referenced_in, mod_declared_in};
-    let mut roots = files.iter().filter(|f| {
-        let stem = f.strip_suffix(".rs").unwrap_or(f);
-        !texts.iter().any(|t| mod_declared_in(t, stem) || crate_child_referenced_in(t, stem))
-    });
+    let mut declared = std::collections::BTreeSet::new();
+    for text in texts {
+        declared.extend(crate::project_paths::declared_modules(text)?);
+    }
+    let mut roots = files.iter().filter(|f| !declared.contains(f.strip_suffix(".rs").unwrap_or(f)));
     match (roots.next(), roots.next()) {
         (Some(root), None) => Some(root.as_str()),
         _ => None,
     }
 }
 
-/// The crate-root file (relative name) of a generated output directory, shared by native library-only and WASM
-/// `[lib] path` selection: `lib.rs`, else `mod.rs`, else the one top-level non-`main.rs` file that no sibling declares
-/// with `mod <stem>;` or reaches as `crate::<stem>` (see [`pick_lib_root`]). `None` when the declarations do not single one out.
+/// The crate-root file (relative name) of a generated output directory: the one root picker behind native
+/// library-only `[lib] path` and both WASM manifest writers (through `resolve_wasm_lib_path`). `lib.rs`, else `mod.rs`
+/// (the roots the module generator writes; WASM output gets them too), else the one top-level non-`main.rs` file that
+/// no sibling declares as a module (see [`pick_lib_root`]). `None` when the declarations do not single one out.
 pub(crate) fn lib_root_file(output_dir: &Path) -> Option<String> {
     for fixed in ["lib.rs", "mod.rs"] {
         if output_dir.join(fixed).is_file() {
@@ -117,6 +120,9 @@ pub(crate) fn lib_root_file(output_dir: &Path) -> Option<String> {
         }
     }
     let files: Vec<String> = sorted_rs_files(output_dir).into_iter().filter(|f| f != "main.rs").collect();
+    if let [only] = files.as_slice() {
+        return Some(only.clone());
+    }
     let texts: Vec<String> = files.iter().map(|f| fs::read_to_string(output_dir.join(f)).unwrap_or_default()).collect();
     pick_lib_root(&files, &texts).map(str::to_string)
 }
@@ -213,6 +219,7 @@ pub fn generate_single_file_cargo_toml_with_config(
 pub(crate) mod runtime_alignment;
 pub(crate) use toml_generation::find_wj_config;
 pub use toml_generation::{generate_wasm_cargo_toml, generate_wasm_cargo_toml_with_config};
+pub(crate) use toml_generation::resolve_wasm_lib_path;
 pub use toml_generation::infer_configured_package_name;
 pub use toml_generation::infer_project_name_from;
 
@@ -463,29 +470,51 @@ mod lib_root_tests {
         }
     }
 
-    /// The WASM emitter writes `use crate::ffi;` in the program but no `mod ffi;` anywhere (every file starts with
-    /// `use super::*;`). The path still names `ffi` as a child of the crate root, so the program is the root.
+    /// Every way rustc reads a declaration counts, whatever the visibility or attributes; `#[path]` names the sibling
+    /// it loads. Written as the review listed them: `pub(crate) mod`, `#[path] mod`, `#[cfg] mod`, an inline `mod {}`.
     #[test]
-    fn a_module_reached_as_crate_path_is_never_the_lib_root() {
-        let support = "use super::*;\npub fn ffi_ready() -> bool {\n    true\n}\n".to_string();
-        for program in ["use super::*;\nuse crate::ffi;\npub struct S;\n", "use super::*;\npub fn f() -> bool { crate::ffi::ffi_ready() }\n"] {
-            for names in [["ffi.rs", "program.rs"], ["program.rs", "ffi.rs"]] {
-                let texts: Vec<String> = names.iter().map(|n| if *n == "ffi.rs" { support.clone() } else { program.to_string() }).collect();
+    fn every_declaration_form_makes_a_module_not_the_root() {
+        for program in [
+            "pub(crate) mod a_util;\npub struct S;\n",
+            "#[path = \"a_util.rs\"]\nmod helpers;\n",
+            "#[path = \"a_util/mod.rs\"]\nmod helpers;\n",
+            "#[cfg(target_arch = \"wasm32\")]\npub mod a_util;\n",
+            "pub(in crate) mod a_util;\n",
+        ] {
+            for names in [["a_util.rs", "program.rs"], ["program.rs", "a_util.rs"]] {
+                let texts: Vec<String> =
+                    names.iter().map(|n| if *n == "a_util.rs" { "pub fn noop() {}\n".to_string() } else { program.to_string() }).collect();
                 let files: Vec<String> = names.iter().map(|n| n.to_string()).collect();
                 assert_eq!(pick_lib_root(&files, &texts), Some("program.rs"), "{program}");
             }
         }
     }
 
-    /// Only the path `crate::<stem>` itself counts: a longer name, another crate's path, a commented-out use and a
-    /// macro's `$crate` do not make `ffi.rs` a child, so two undeclared files stay ambiguous.
+    /// Text that only looks like a declaration does not declare anything: a `mod` in a comment or a string, a nested
+    /// inline module's child (it loads `outer/a_util.rs`, not the sibling), or a crate path without a declaration.
+    /// Each leaves two undeclared files, so there is no root.
     #[test]
-    fn crate_path_must_name_the_stem_exactly() {
-        let files = vec!["ffi.rs".to_string(), "program.rs".to_string()];
-        for program in ["use crate::ffi_ext;\n", "use my_crate::ffi;\n", "// use crate::ffi;\n", "$crate::ffi::x()\n"] {
-            let texts = vec!["pub fn x() {}\n".to_string(), program.to_string()];
+    fn text_that_only_looks_like_a_declaration_declares_nothing() {
+        let files = vec!["a_util.rs".to_string(), "program.rs".to_string()];
+        for program in [
+            "// mod a_util;\npub struct S;\n",
+            "/* mod a_util; */\npub struct S;\n",
+            "pub const DOC: &str = \"mod a_util;\";\n",
+            "mod outer {\n    mod a_util;\n}\n",
+            "use crate::a_util;\n",
+            "#[path = \"../a_util.rs\"]\nmod a_util_up;\n",
+        ] {
+            let texts = vec!["pub fn noop() {}\n".to_string(), program.to_string()];
             assert_eq!(pick_lib_root(&files, &texts), None, "{program}");
         }
+    }
+
+    /// A file that is not valid Rust gives no root: the picker never guesses from a file it could not read.
+    #[test]
+    fn an_unreadable_file_gives_no_root() {
+        let files = vec!["a_util.rs".to_string(), "program.rs".to_string()];
+        let texts = vec!["pub fn noop( {\n".to_string(), "mod a_util;\n".to_string()];
+        assert_eq!(pick_lib_root(&files, &texts), None);
     }
 
     #[test]

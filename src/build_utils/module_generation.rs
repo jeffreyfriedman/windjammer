@@ -417,7 +417,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                 }
                 let content = filtered_lines.join("\n") + "\n";
                 // Stub / hand-merged mod.rs: add sibling `foo.rs` modules and `foo/mod.rs` dirs.
-                let mut extra_modules = Vec::new();
+                let (mut extra_modules, declared) = (Vec::new(), crate::project_paths::declared_modules(&content).unwrap_or_default());
                 for entry in fs::read_dir(output_dir)? {
                     let entry = entry?;
                     let path = entry.path();
@@ -425,7 +425,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                         if let Some(dir_name) = path.file_name().and_then(|n| n.to_str()) {
                             if !is_reserved_cargo_layout_dir(dir_name)
                                 && path.join("mod.rs").exists()
-                                && !mod_declared_in(&content, dir_name)
+                                && !declared.contains(dir_name)
                                 && should_merge_extra_module(
                                     dir_name,
                                     sibling_src.as_deref(),
@@ -452,7 +452,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                                     if is_crate_binary_rs(&path) {
                                         continue;
                                     }
-                                    if !mod_declared_in(&content, module_name)
+                                    if !declared.contains(module_name)
                                         && should_merge_extra_module(
                                             module_name,
                                             sibling_src.as_deref(),

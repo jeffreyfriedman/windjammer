@@ -37,6 +37,13 @@ fn global_mut<'a>(
     std::sync::Arc::make_mut(registry)
 }
 
+/// Whether this target's output is a Rust crate whose root (`lib.rs`/`mod.rs`) must declare every emitted module.
+/// Native and WASM both emit one `.rs` file per source with `use super::*;`, so both need the generated root; without
+/// it a WASM build of several files had no file that declares the others, and `[lib] path` named a support module.
+fn crate_root_declares_modules(target: CompilationTarget) -> bool {
+    matches!(target, CompilationTarget::Rust | CompilationTarget::Wasm)
+}
+
 /// Re-scan output for hand-written / cfg-gated `.rs` siblings and refresh `mod.rs`/`lib.rs`
 /// even when incremental transpile is skipped (Bug #11 platform modules).
 fn refresh_mod_declarations_for_handwritten_rs(
@@ -44,7 +51,7 @@ fn refresh_mod_declarations_for_handwritten_rs(
     src_base: &Path,
     target: CompilationTarget,
 ) -> Result<()> {
-    if target == CompilationTarget::Rust {
+    if crate_root_declares_modules(target) {
         crate::build_utils::generate_mod_file_with_layout(output, Some((output, src_base)))?;
     }
     Ok(())
@@ -1441,17 +1448,17 @@ pub(crate) fn build_library_multipass(
     // Generate mod.rs, Cargo.toml, stale checks only when files were actually
     // regenerated. When nothing changed, skip these expensive I/O operations.
     if codegen_written_count > 0 {
-        if target == CompilationTarget::Rust {
+        if crate_root_declares_modules(target) {
             crate::build_utils::generate_mod_file_with_layout(
                 output,
                 Some((output, src_base.as_path())),
             )?;
             crate::build_utils::cleanup_stale_module_files(output)?;
-            // Wire Rust integration tests of the generated crate only: a build writes into its output (and
+            // Wire Rust integration tests of the generated native crate only: a build writes into its output (and
             // its cache), never into the source tree (it used to rewrite a hand-written `src/lib.rs`).
             if let Some(crate_root) =
                 crate::rust_integration_tests::find_project_root_with_tests(output)
-                    .filter(|root| root.starts_with(output))
+                    .filter(|root| target == CompilationTarget::Rust && root.starts_with(output))
             {
                 let _ = crate::rust_integration_tests::sync_rust_integration_tests(&crate_root);
             }

@@ -548,9 +548,8 @@ pub fn create_wasm_cargo_toml(
     // Find windjammer-runtime path
     let windjammer_runtime_path = find_windjammer_runtime_path_with(config.runtime_path.as_deref());
 
-    // The crate root, chosen by declaration (the one file no sibling declares with `mod <stem>;`), exactly as the
-    // library-only and `generate_wasm_cargo_toml` paths do.
-    let lib_file = crate::cargo_toml::lib_root_file(output_dir).unwrap_or_else(|| "lib.rs".to_string());
+    // The crate root, from the one WASM root picker `generate_wasm_cargo_toml` uses too (decided by declaration).
+    let lib_file = crate::cargo_toml::resolve_wasm_lib_path(output_dir)?;
 
     let cargo_toml = format!(
         r#"[package]
