@@ -5,7 +5,9 @@
 //
 // suite:   `cargo test --release --test all -- --list` gives the listed set L; a test's module is its first path segment,
 //          bucket = FNV-1a-32(module) mod N (the same on every OS, no plan-time build); this shard runs the filters
-//          `module::` of the modules in bucket K and records what it listed, expected and executed.
+//          `module::` of the modules in bucket K and records what it listed, expected and executed. --names may add one
+//          `#NAME` (run scripts/ci/jobs/NAME.steps after the tests: ci.sh submit puts the per-PR steps on Linux shard 0);
+//          any other name is a problem. A step's `step::LABEL` is expected and executed but not counted in the listed set.
 // tests:   --names are modules (or full test names) run as one shard.
 // mutants: `cargo mutants --shard K/N --timeout-multiplier 2`; a shard that tested 0 mutants fails.
 //
@@ -260,15 +262,33 @@ fn main() {
     let mut filters: Vec<string> = Vec::new()
     let mut targets: Vec<string> = Vec::new()
     let mut steps_file = ""
+    // a suite shard takes only `#steps` names; anything else is reported once `problems` exists
+    let mut suite_bad: Vec<string> = Vec::new()
+    // one #steps name per shard: a second one would silently replace the first
+    let mut extra_steps: Vec<string> = Vec::new()
     if kind == "suite" {
         for m in bucket_modules(listed, k, n) {
             filters.push(m + "::")
+        }
+        for nm in strings.split(names, ",") {
+            let t = strings.trim(nm)
+            if t.starts_with("#") && t.len() > 1 {
+                if steps_file != "" {
+                    extra_steps.push(t)
+                }
+                steps_file = "scripts/ci/jobs/" + t[1..t.len()].to_string() + ".steps"
+            } else if t.len() > 0 {
+                suite_bad.push(t)
+            }
         }
     } else {
         for nm in strings.split(names, ",") {
             let t = strings.trim(nm)
             if t.len() > 0 {
                 if t.starts_with("#") {
+                    if steps_file != "" {
+                        extra_steps.push(t)
+                    }
                     steps_file = "scripts/ci/jobs/" + t[1..t.len()].to_string() + ".steps"
                 } else if t.starts_with("@") {
                     targets.push(t[1..t.len()].to_string())
@@ -286,6 +306,12 @@ fn main() {
     }
     let mut expected = matching(listed, filters)
     let mut problems: Vec<string> = Vec::new()
+    for t in suite_bad {
+        problems.push("a suite shard takes only #steps names, not '" + t + "'")
+    }
+    for t in extra_steps {
+        problems.push("a shard takes one #steps name; '" + t + "' is a second one (the last would silently win)")
+    }
     let mut parsed = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     let mut passed_total = 0
     if kind == "tests" {

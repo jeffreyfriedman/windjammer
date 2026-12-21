@@ -200,11 +200,7 @@ impl Scratch {
         let dir = (0..32u32)
             .map(|i| std::env::temp_dir().join(format!("wj-scratch-{}-{:x}", std::process::id(), nanos.wrapping_add(i.wrapping_mul(7919)))))
             .find(|d| std::fs::create_dir(d).is_ok())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        }
+        crate::platform::restrict_dir_to_owner(&dir);
         // the canonical form: grants compare canonical paths (macOS /var is /private/var)
         Some(Scratch(std::fs::canonicalize(&dir).unwrap_or(dir)))
     }
