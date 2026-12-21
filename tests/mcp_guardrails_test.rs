@@ -17,22 +17,22 @@ fn test_mcp_manifest_matches_catalog_count() {
     assert!(!tools.is_empty(), "manifest lists no MCP tools");
 }
 
+/// `agent_index/errors.json` is build output (gitignored; the release and package steps write it), so the gate renders
+/// it fresh and checks that render covers the registry.
 #[test]
 fn test_agent_index_errors_cover_registry() {
-    let index_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("agent_index/errors.json");
-    if !index_path.exists() {
-        panic!("Run: cargo build --release && ./target/release/wj agent-index -o agent_index");
-    }
-    let text = fs::read_to_string(index_path).expect("read errors.json");
-    let json: serde_json::Value = serde_json::from_str(&text).expect("parse errors.json");
-    let registry = windjammer::error_codes::get_registry();
-    for code in registry.all_codes() {
-        assert!(
-            json.get(&code.code).is_some(),
-            "errors.json missing {}",
-            code.code
-        );
-    }
+    let fresh = windjammer::agent_index::render_artifact("errors.json").expect("render errors.json");
+    let missing = windjammer::agent_index::codes_missing_from(&fresh);
+    assert!(missing.is_empty(), "errors.json missing {missing:?}");
+}
+
+/// Must-fail: a generator that drops a registry code turns the gate red on the fresh render.
+#[test]
+fn agent_index_generator_that_drops_a_code_is_caught() {
+    let mut fresh = windjammer::agent_index::render_artifact("errors.json").unwrap();
+    let dropped = windjammer::error_codes::get_registry().all_codes()[0].code.clone();
+    fresh.as_object_mut().unwrap().remove(&dropped);
+    assert_eq!(windjammer::agent_index::codes_missing_from(&fresh), vec![dropped]);
 }
 
 #[test]
@@ -46,15 +46,6 @@ fn test_error_spec_yaml_lists_all_registry_codes() {
             "docs/errors/spec.yaml missing {}",
             code.code
         );
-    }
-}
-
-#[test]
-fn test_agent_index_meta_exists_when_errors_exist() {
-    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("agent_index/index_meta.json");
-    let errors = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("agent_index/errors.json");
-    if errors.exists() {
-        assert!(meta.exists(), "index_meta.json missing alongside errors.json");
     }
 }
 

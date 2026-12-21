@@ -13,10 +13,17 @@ pub fn load_embedded_index() -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// The built `errors.json` when `wj agent-index` has written one, else a fresh render from the registry. The index files
+/// are build output (gitignored), so a checkout that has not run `wj agent-index` still answers.
 pub fn load_errors_json() -> Result<Value, String> {
-    let path = agent_index_dir().join("errors.json");
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    artifact("errors.json")
+}
+
+fn artifact(name: &str) -> Result<Value, String> {
+    if let Ok(text) = std::fs::read_to_string(agent_index_dir().join(name)) {
+        return serde_json::from_str(&text).map_err(|e| e.to_string());
+    }
+    windjammer::agent_index::render_artifact(name).map_err(|e| e.to_string())
 }
 
 pub fn resource_uri_list() -> Vec<(String, String)> {
@@ -46,11 +53,14 @@ pub fn read_resource(uri: &str) -> Result<String, String> {
         }
         return Err(format!("Unknown error code: {}", code));
     }
-    let path = match uri {
-        "windjammer://errors/catalog" => base.join("errors.json"),
-        "windjammer://stdlib/overview" => base.join("stdlib.json"),
-        "windjammer://spec/tests" => base.join("spec.json"),
+    let name = match uri {
+        "windjammer://errors/catalog" => "errors.json",
+        "windjammer://stdlib/overview" => "stdlib.json",
+        "windjammer://spec/tests" => "spec.json",
         _ => return Err(format!("Unknown resource URI: {}", uri)),
     };
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    if let Ok(text) = std::fs::read_to_string(base.join(name)) {
+        return Ok(text);
+    }
+    serde_json::to_string_pretty(&artifact(name)?).map_err(|e| e.to_string())
 }
