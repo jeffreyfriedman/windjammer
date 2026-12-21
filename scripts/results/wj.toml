@@ -9,8 +9,8 @@ edition = "2025"
 # Scripts here start `sh` (which starts wj, git, find, ls, cat, uname, /usr/bin/time) and read and write inside the repository
 # and the scratch directories.
 [capabilities]
-fs.read = ["./**", "../../**", "/tmp/**", "$TMP/**"]
+fs.read = ["./**", "../../**", "$TMP/**"]
 # sources are named by suffix (`*.wj`): a bare `**` never reaches them (build-meter writes its synthetic programs)
-fs.write = ["./**", "../../**", "/tmp/**", "$TMP/**", "/tmp/**/*.wj", "$TMP/**/*.wj"]
+fs.write = ["../../results", "../../results/**", "../../target/**", "$TMP/**", "$TMP/**/*.wj"]
 process = ["sh", "git", "env"]
 env.read = ["*"]

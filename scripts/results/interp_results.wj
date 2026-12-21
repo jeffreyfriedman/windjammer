@@ -57,7 +57,7 @@ fn sh_in(dir: string, command: string) -> Result<Out, string> {
 
 /// Run `command` under `/usr/bin/time -p` (10 ms resolution) and return its stdout, status and user + system CPU seconds.
 fn timed_sh(command: string) -> Result<Timed, string> {
-    let tf = match sh("mktemp " + quote(env.get_or("TMPDIR", "/tmp") + "/wjres.XXXXXX")) {
+    let tf = match sh("mktemp " + quote(tmpdir() + "/wjres.XXXXXX")) {
         Ok(o) => strings.trim(o.stdout),
         Err(e) => return Err(e),
     }
@@ -115,10 +115,31 @@ fn host_os() -> string {
     match sh("uname -s") {
         Ok(o) => {
             let u = strings.trim(o.stdout)
-            if u == "Darwin" { "macos" } else if strings.starts_with(u, "MINGW") || strings.starts_with(u, "MSYS") || strings.starts_with(u, "CYGWIN") { "windows" } else { "linux" }
+            if u == "Darwin" {
+                "macos"
+            } else if strings.starts_with(u, "MINGW") || strings.starts_with(u, "MSYS") || strings.starts_with(u, "CYGWIN") {
+                "windows"
+            } else if u == "Linux" {
+                "linux"
+            } else {
+                die("unknown operating system `${u}`: pass --os linux|macos|windows")
+                ""
+            }
         },
-        Err(_) => "linux",
+        Err(_) => {
+            die("cannot tell the operating system (uname failed): pass --os linux|macos|windows")
+            ""
+        },
     }
+}
+
+/// The scratch directory: $TMPDIR, never a guessed /tmp.
+fn tmpdir() -> string {
+    let t = env.get_or("TMPDIR", "")
+    if t == "" {
+        die("TMPDIR is not set: set it to a writable scratch directory")
+    }
+    t
 }
 
 /// Write one results file through the shared atomic writer; any failure of the writer is fatal.
@@ -279,7 +300,8 @@ fn cmd_test(args: Vec<string>) {
     }
     match t {
         Ok(t) => {
-            let os = flag(args, "--os", host_os())
+            let os_flag = flag(args, "--os", "")
+            let os = if os_flag != "" { os_flag } else { host_os() }
             if os != "linux" && os != "macos" && os != "windows" {
                 die("--os must be linux, macos or windows, got ${os}")
             }
@@ -289,33 +311,30 @@ fn cmd_test(args: Vec<string>) {
     }
 }
 
-fn find_checkout(args: Vec<string>, flagname: string, envname: string, sibling: string) -> string {
-    let given = flag(args, flagname, env.get_or(envname, ""))
-    if given != "" {
-        return given
-    }
-    let root = match sh("pwd") {
-        Ok(o) => strings.trim(o.stdout),
-        Err(_) => ".",
-    }
-    let near = root + "/../" + sibling
-    match sh("test -d " + quote(near)) {
-        Ok(o) => if o.status == 0 { near } else { "" },
-        Err(_) => "",
-    }
+/// A suite checkout: the flag (`--ecosystem`, `--game`, `--tool`), else the variable (WJ_ECOSYSTEM, WJ_GAME, WJ_TOOL); "" when neither is set.
+/// No directory name or location is guessed.
+fn find_checkout(args: Vec<string>, flagname: string, envname: string) -> string {
+    flag(args, flagname, env.get_or(envname, ""))
+}
+
+fn checkout_env(name: string) -> string {
+    if name == "ecosystem" { "WJ_ECOSYSTEM" } else if name == "game" { "WJ_GAME" } else { "WJ_TOOL" }
 }
 
 fn cmd_dogfood(args: Vec<string>) {
     let wj = wj_bin(args)
     let mut vals: Vec<string> = Vec::new()
-    for (name, sibling) in [("ecosystem", "windjammer-ecosystem"), ("game", "game-host"), ("tool", "windjammer-[consumer]")] {
+    for name in ["ecosystem", "game", "tool"] {
         let from = flag(args, "--from-json-" + name, "")
         let t = if from != "" {
             parse_test_json(read_file(from))
         } else {
-            let dir = find_checkout(args, "--" + name, if name == "ecosystem" { "WJ_ECOSYSTEM" } else if name == "game" { "WJ_GAME" } else { "WJ_TOOL" }, sibling)
+            let dir = find_checkout(args, "--" + name, checkout_env(name))
             if dir == "" {
-                Err("no checkout of the ${name} suite: set WJ_${strings.replace(name, "ecosystem", "ECOSYSTEM")} (or --${name} DIR)")
+                Err("no checkout of the ${name} suite: set ${checkout_env(name)} (or pass --${name} DIR)")
+            } else if has_flag(args, "--resolve-only") {
+                println("${name}=${dir}")
+                Ok(Tally { total: 0, failing: 0, skipped: 0 })
             } else {
                 measure_tests(wj, dir)
             }
@@ -324,6 +343,9 @@ fn cmd_dogfood(args: Vec<string>) {
             Ok(t) => vals.push("${name}_failing=${t.failing}"),
             Err(why) => die("dogfood ${name}: ${why}"),
         }
+    }
+    if has_flag(args, "--resolve-only") {
+        return
     }
     write_results(args, "interp-dogfood", "dogfood", vals)
 }
@@ -411,10 +433,10 @@ fn parse_tsv(text: string) -> Result<Vec<Row>, string> {
     Ok(rows)
 }
 
-fn kernels_of(args: Vec<string>, set: string, sibling: string, envname: string) -> Vec<string> {
+fn kernels_of(args: Vec<string>, set: string, envname: string) -> Vec<string> {
     let mut dir = flag(args, "--kernels-" + set, "")
     if dir == "" {
-        let co = find_checkout(args, "--" + set, envname, sibling)
+        let co = find_checkout(args, "--" + set, envname)
         if co == "" {
             return Vec::new()
         }
@@ -460,10 +482,10 @@ fn measure_kernels(args: Vec<string>) -> Result<Vec<Row>, string> {
     let wj = wj_bin(args)
     let reps = (flag(args, "--reps", "3").parse::<int>() ?? 3)
     let mut rows: Vec<Row> = Vec::new()
-    for (set, sibling, envname) in [("ecosystem", "windjammer-ecosystem", "WJ_ECOSYSTEM"), ("game", "game-host", "WJ_GAME"), ("tool", "windjammer-[consumer]", "WJ_TOOL")] {
-        let ks = kernels_of(args, set, sibling, envname)
+    for set in ["ecosystem", "game", "tool"] {
+        let ks = kernels_of(args, set, checkout_env(set))
         if ks.len() == 0 {
-            return Err("no kernels for the ${set} set: put programs in <checkout>/bench/interp-kernels/*.wj (or pass --kernels-${set} DIR)")
+            return Err("no kernels for the ${set} set: set ${checkout_env(set)} to a checkout with bench/interp-kernels/*.wj (or pass --kernels-${set} DIR)")
         }
         for k in ks {
             let reference = cpu_min(wj, k, "walker", false, 1)?
