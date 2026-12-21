@@ -23,3 +23,4 @@ linux:wj-gpu-mutant-threads|sh scripts/verify-wj-gpu-mutations.sh threads
 linux:wj-gpu-mutant-generation|sh scripts/verify-wj-gpu-mutations.sh generation
 linux:wj-gpu-mutant-swap|sh scripts/verify-wj-gpu-mutations.sh swap
 linux:wj-gpu-mutant-substring|sh scripts/verify-wj-gpu-mutations.sh substring
+linux:wj-gpu-mutant-backends|sh scripts/verify-wj-gpu-mutations.sh backends

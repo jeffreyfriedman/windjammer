@@ -60,6 +60,13 @@ impl Device {
         Device::new(Box::new(crate::wgpu_backend::WgpuBackend::open()?))
     }
 
+    /// Test-only (feature `software-adapter-for-tests`): like `open`, but a software adapter is taken when there is
+    /// no hardware one. Reached only by an explicit call; `open` never takes it.
+    #[cfg(all(feature = "wgpu-backend", feature = "software-adapter-for-tests"))]
+    pub fn open_allowing_software() -> Result<Device, String> {
+        Device::new_allowing_software(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?))
+    }
+
     /// Test-only (feature `software-adapter-for-tests`): open a device on any adapter, software included.
     #[cfg(feature = "software-adapter-for-tests")]
     pub fn new_allowing_software(backend: Box<dyn Backend>) -> Result<Device, String> {
