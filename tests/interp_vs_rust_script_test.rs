@@ -30,8 +30,13 @@ fn ecosystem() -> Option<PathBuf> {
     if dir.join("packages").is_dir() {
         return Some(dir);
     }
-    let require = std::env::var("WJ_REQUIRE_TOOLCHAINS").map(|v| !v.is_empty() && v != "0").unwrap_or(false);
-    assert!(!require, "windjammer-ecosystem is not available (set WJ_ECOSYSTEM) and WJ_REQUIRE_TOOLCHAINS is set");
+    let require = std::env::var("WJ_REQUIRE_TOOLCHAINS")
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false);
+    assert!(
+        !require,
+        "windjammer-ecosystem is not available (set WJ_ECOSYSTEM) and WJ_REQUIRE_TOOLCHAINS is set"
+    );
     eprintln!("SKIPPED: windjammer-ecosystem is not available (set WJ_ECOSYSTEM)");
     None
 }
@@ -39,7 +44,10 @@ fn ecosystem() -> Option<PathBuf> {
 /// Runs the script with the grants its header lists; returns (exit code, stdout + stderr).
 fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
     let w = work.display().to_string();
-    let tmp = std::env::temp_dir().display().to_string();
+    // The script's workloads write under env::temp_dir(). Point the child's temp dir at a scratch directory, so its
+    // files are removed with the scratch and the fs grants name only that directory.
+    let tmp_dir = Scratch::new("interp-vs-rust-tmp");
+    let tmp = tmp_dir.path().display().to_string();
     let mut cmd = Command::new(WJ);
     cmd.args(["run", "--interpret"]);
     for g in [
@@ -63,12 +71,17 @@ fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
         .arg("--")
         .args(args)
         .env("WJ_ECOSYSTEM", eco)
+        .env("TMPDIR", tmp_dir.path())
         // the generated project builds in its own target under the work dir, not in this test's cargo target
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(root())
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     (out.status.code().unwrap_or(-1), text)
 }
 
@@ -77,10 +90,17 @@ fn selftest_and_replay_exit_codes() {
     let Some(eco) = ecosystem() else { return };
     let scratch = Scratch::new("interp-vs-rust-selftest");
     let work = scratch.path().display().to_string();
-    let (code, text) = run_script(&eco, scratch.path(), &["--selftest", "--wj", WJ, "--work", &work]);
+    let (code, text) = run_script(
+        &eco,
+        scratch.path(),
+        &["--selftest", "--wj", WJ, "--work", &work],
+    );
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("interp_vs_rust selftest: ok"), "{text}");
-    assert!(text.contains("through the real --replay process"), "the replay subprocess stage did not run:\n{text}");
+    assert!(
+        text.contains("through the real --replay process"),
+        "the replay subprocess stage did not run:\n{text}"
+    );
 }
 
 /// main() on the real sort_vec workload: a smoke run is far below the 80% library ladder (interpreted against a release
@@ -93,11 +113,24 @@ fn main_exits_3_when_the_ladder_is_missed() {
     let (code, text) = run_script(
         &eco,
         scratch.path(),
-        &["--wj", WJ, "--smoke", "--no-node", "--only", "sort_vec", "--check-ladder", "--work", &work],
+        &[
+            "--wj",
+            WJ,
+            "--smoke",
+            "--no-node",
+            "--only",
+            "sort_vec",
+            "--check-ladder",
+            "--work",
+            &work,
+        ],
     );
     assert_eq!(code, 3, "{text}");
     assert!(text.contains("LADDER NOT MET"), "{text}");
-    assert!(scratch.path().join("interp-vs-rust.smoke.json").is_file(), "the smoke file was not written:\n{text}");
+    assert!(
+        scratch.path().join("interp-vs-rust.smoke.json").is_file(),
+        "the smoke file was not written:\n{text}"
+    );
 }
 
 /// A partial (--only) measurement is not a result: exit 1, `<name>.invalid.json` written, the results path never.
@@ -110,13 +143,29 @@ fn main_invalid_run_writes_only_the_invalid_file_and_exits_1() {
     let (code, text) = run_script(
         &eco,
         scratch.path(),
-        &["--wj", WJ, "--no-node", "--only", "sort_vec", "--runs", "1", "--out", &out, "--work", &work],
+        &[
+            "--wj",
+            WJ,
+            "--no-node",
+            "--only",
+            "sort_vec",
+            "--runs",
+            "1",
+            "--out",
+            &out,
+            "--work",
+            &work,
+        ],
     );
     assert_eq!(code, 1, "{text}");
     let invalid = scratch.path().join("r.invalid.json");
     assert!(invalid.is_file(), "r.invalid.json was not written:\n{text}");
-    assert!(!scratch.path().join("r.json").exists(), "an invalid run wrote the results path:\n{text}");
-    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(invalid).unwrap()).unwrap();
+    assert!(
+        !scratch.path().join("r.json").exists(),
+        "an invalid run wrote the results path:\n{text}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(invalid).unwrap()).unwrap();
     assert_eq!(doc["valid"], serde_json::Value::Bool(false), "{doc}");
 }
 
@@ -130,7 +179,17 @@ fn main_figure_check_failure_exits_1() {
     let (code, text) = run_script(
         &eco,
         scratch.path(),
-        &["--wj", WJ, "--smoke", "--no-node", "--only", "sort_vec", "--plant-figure-error", "--work", &work],
+        &[
+            "--wj",
+            WJ,
+            "--smoke",
+            "--no-node",
+            "--only",
+            "sort_vec",
+            "--plant-figure-error",
+            "--work",
+            &work,
+        ],
     );
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("figure check FAILED"), "{text}");
