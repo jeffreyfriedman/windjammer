@@ -16,71 +16,6 @@ fn type_path_lhs_is_module_prefix(lhs: &str) -> bool {
 }
 
 impl Parser {
-    /// Convert a Type to a string representation (for error messages and debugging)
-    #[allow(clippy::only_used_in_recursion)]
-    pub fn type_to_string(&self, ty: &Type) -> String {
-        match ty {
-            Type::Int => "int".to_string(),
-            Type::Int32 => "i32".to_string(),
-            Type::Uint => "uint".to_string(),
-            Type::Float => "float".to_string(),
-            Type::Bool => "bool".to_string(),
-            Type::String => "string".to_string(),
-            Type::Custom(name) => name.clone(),
-            Type::Generic(name) => name.clone(),
-            Type::Reference(inner) => format!("&{}", self.type_to_string(inner)),
-            Type::MutableReference(inner) => format!("&mut {}", self.type_to_string(inner)),
-            Type::RawPointer { mutable, pointee } => {
-                if *mutable {
-                    format!("*mut {}", self.type_to_string(pointee))
-                } else {
-                    format!("*const {}", self.type_to_string(pointee))
-                }
-            }
-            Type::Option(inner) => format!("Option<{}>", self.type_to_string(inner)),
-            Type::Result(ok, err) => format!(
-                "Result<{}, {}>",
-                self.type_to_string(ok),
-                self.type_to_string(err)
-            ),
-            Type::Vec(inner) => format!("Vec<{}>", self.type_to_string(inner)),
-            Type::Array(inner, size) => format!("[{}; {}]", self.type_to_string(inner), size),
-            Type::Tuple(types) => {
-                let type_strs: Vec<String> = types.iter().map(|t| self.type_to_string(t)).collect();
-                format!("({})", type_strs.join(", "))
-            }
-            Type::Parameterized(base, args) => {
-                let arg_strs: Vec<String> = args.iter().map(|t| self.type_to_string(t)).collect();
-                format!("{}<{}>", base, arg_strs.join(", "))
-            }
-            Type::Associated(base, name) => format!("{}::{}", base, name),
-            Type::TraitObject(trait_name) => format!("dyn {}", trait_name),
-            Type::ImplTrait(trait_name) => format!("trait {}", trait_name),
-            Type::ClosureTrait { kind, params, return_type, dynamic } => {
-                let ps: Vec<String> = params.iter().map(|t| self.type_to_string(t)).collect();
-                let ret = return_type.as_ref().map(|r| format!(" -> {}", self.type_to_string(r))).unwrap_or_default();
-                format!("{} {}({}){}", if *dynamic { "dyn" } else { "impl" }, kind, ps.join(", "), ret)
-            }
-            Type::Infer => "_".to_string(),
-            Type::FunctionPointer {
-                params,
-                return_type,
-            } => {
-                let param_strs: Vec<String> =
-                    params.iter().map(|t| self.type_to_string(t)).collect();
-                if let Some(ret) = return_type {
-                    format!(
-                        "fn({}) -> {}",
-                        param_strs.join(", "),
-                        self.type_to_string(ret)
-                    )
-                } else {
-                    format!("fn({})", param_strs.join(", "))
-                }
-            }
-        }
-    }
-
     /// Parse generic type parameters: <T, U: Display, V: Clone + Send>
     /// One trait bound: a path with optional type arguments (`Display`, `std::fmt::Debug`,
     /// `Into<string>`, `Fn(int) -> int` is not a bound form here). Returned in Windjammer spelling;
@@ -116,7 +51,7 @@ impl Parser {
                     self.advance();
                     self.advance();
                     let ty = self.parse_type()?;
-                    args.push(format!("{} = {}", assoc, self.type_to_string(&ty)));
+                    args.push(format!("{} = {}", assoc, crate::parser::type_format::format_wj_type(&ty)));
                     if self.current_token() == &Token::Comma {
                         self.advance();
                         continue;
@@ -124,7 +59,7 @@ impl Parser {
                     break;
                 }
                 let ty = self.parse_type()?;
-                args.push(self.type_to_string(&ty));
+                args.push(crate::parser::type_format::format_wj_type(&ty));
                 if self.current_token() == &Token::Comma {
                     self.advance();
                 } else {
@@ -280,7 +215,7 @@ impl Parser {
     pub fn parse_type(&mut self) -> Result<Type, String> {
         let ty = self.parse_type_core()?;
         if self.current_token() == &Token::QuestionQuestion {
-            return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", self.type_to_string(&ty), self.type_to_string(&ty), self.pos_desc()));
+            return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", crate::parser::type_format::format_wj_type(&ty), crate::parser::type_format::format_wj_type(&ty), self.pos_desc()));
         }
         self.parse_option_suffix(ty)
     }
@@ -289,7 +224,7 @@ impl Parser {
         if self.current_token() == &Token::Question {
             self.advance();
             if self.current_token() == &Token::Question {
-                return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", self.type_to_string(&ty), self.type_to_string(&ty), self.pos_desc()));
+                return Err(format!("`{}??` is not a type: write `Option<{}?>` for a nested option (at {})", crate::parser::type_format::format_wj_type(&ty), crate::parser::type_format::format_wj_type(&ty), self.pos_desc()));
             }
             return Ok(Type::Option(Box::new(ty)));
         }
