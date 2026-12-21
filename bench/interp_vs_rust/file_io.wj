@@ -1,0 +1,24 @@
+// Library/IO-heavy: write 100k lines to a temp file, read them back, split and sum.
+use std::env
+use std::fs
+
+fn main() {
+    let path = env::args()[1] + "/wj_ivr_file_io.txt"
+    let mut body = String::new()
+    let mut i = 0
+    while i < 100000 {
+        body.push_str("${i},${i * 3 % 1000}\n")
+        i += 1
+    }
+    let _ = fs::write(path, body)
+    let text = fs::read_to_string(path).unwrap_or("")
+    let mut total = 0
+    let mut lines = 0
+    for line in text.lines() {
+        let parts = line.split(",").collect::<Vec<_>>()
+        total += parts[1].parse::<int>().unwrap_or(0)
+        lines += 1
+    }
+    let _ = fs::remove_file(path)
+    println("${lines} ${total}")
+}

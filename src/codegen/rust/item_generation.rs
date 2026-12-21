@@ -4,6 +4,7 @@
 //! This includes both type declarations and their implementations.
 
 use crate::analyzer::*;
+use crate::parser::ast::DerivableTrait;
 use crate::parser::OwnershipHint;
 use crate::parser::*;
 
@@ -14,18 +15,6 @@ use super::self_analysis;
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
-    fn collect_derive_trait_identifiers(expr: &Expression<'_>, out: &mut Vec<String>) {
-        match expr {
-            Expression::Identifier { name, .. } => out.push(name.clone()),
-            Expression::Tuple { elements, .. } => {
-                for e in elements {
-                    Self::collect_derive_trait_identifiers(e, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// E0053 / E0599: pick the `AnalyzedFunction` for this exact `impl` method AST node.
     ///
     /// `impl Trait for T` and `impl T` can both define `set_lighting` (etc.). Matching only
@@ -156,20 +145,18 @@ impl<'ast> CodeGenerator<'ast> {
             } else if decorator.is(DecoratorKind::Derive) {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
                 let mut traits = Vec::new();
-                for (_key, expr) in &decorator.arguments {
-                    Self::collect_derive_trait_identifiers(expr, &mut traits);
-                }
+                decorator.collect_trait_identifiers(&mut traits);
                 if !traits.is_empty() {
-                    let user_requested_copy = traits.iter().any(|t| t == "Copy");
+                    let user_requested_copy = DerivableTrait::Copy.listed_in(&traits);
                     let mut inferred = self.infer_derivable_traits(s);
                     if !user_requested_copy {
-                        inferred.retain(|t| t != "Copy");
+                        DerivableTrait::Copy.remove_from(&mut inferred);
                     }
                     let merged = CodeGenerator::merge_standard_derive_traits(traits, inferred);
                     output.push_str(&format!("#[derive({})]\n", merged.join(", ")));
                     derives_deserialize |= merged.iter().any(|t| t == "Deserialize");
 
-                    if merged.contains(&"Copy".to_string()) {
+                    if DerivableTrait::Copy.listed_in(&merged) {
                         self.copy_types_registry.insert(s.name.clone());
                         if user_requested_copy {
                             self.explicit_copy_types_registry.insert(s.name.clone());
@@ -211,7 +198,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                 // TDD FIX: Register this struct as Copy if it was inferred
                 // This allows other structs to know this type is Copy when checking their fields
-                if inferred_traits.contains(&"Copy".to_string()) {
+                if DerivableTrait::Copy.listed_in(&inferred_traits) {
                     self.copy_types_registry.insert(s.name.clone());
                 }
             }
@@ -493,14 +480,26 @@ impl<'ast> CodeGenerator<'ast> {
         // Enums with String, Vec, or other non-Copy fields should NOT get Copy.
         let all_variants_copy = self.all_enum_variants_are_copy(&e.variants);
         if all_variants_copy {
-            traits.push("Copy".to_string());
+            DerivableTrait::Copy.push_onto(&mut traits);
             self.copy_types_registry.insert(e.name.clone());
         }
         if self.enum_is_serde_derivable(e) {
             traits.push("Serialize".to_string());
             traits.push("Deserialize".to_string());
         }
+        // Traits the user listed in `@derive(..)` (`Eq`, `PartialOrd`, `Ord`, `Hash`, ..) are honored too;
+        // without them `a < b` on a `@derive(PartialOrd)` enum compiled to E0369 while the interpreter ran it.
+        if !e.derives.is_empty() {
+            traits = CodeGenerator::merge_standard_derive_traits(e.derives.clone(), traits);
+        }
         self.drop_hand_implemented_traits(&e.name, &mut traits);
+        // a `Copy` the user asked for is a Copy type to the rest of codegen, as for a struct
+        if DerivableTrait::Copy.listed_in(&traits) {
+            self.copy_types_registry.insert(e.name.clone());
+            if DerivableTrait::Copy.listed_in(&e.derives) {
+                self.explicit_copy_types_registry.insert(e.name.clone());
+            }
+        }
         if !traits.is_empty() {
             output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
         }
@@ -1582,3 +1581,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "enum_copy_registry_tests.rs"]
+mod enum_copy_registry_tests;

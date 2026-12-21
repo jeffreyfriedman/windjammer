@@ -20,7 +20,7 @@
 ## Task 1: IR total — delete collision → legacy bailout
 
 **Files:**
-- Modify: `src/codegen/rust/ir_call_site.rs`
+- Modify: `src/codegen/rust/ir_call_site/`
 - Modify: call sites of `apply_ir_call_site_coercion` (drop `skip_on_ownership_collision`)
 - Test: `tests/ir_call_site_total_coercion_test.rs`
 
@@ -34,7 +34,7 @@
 **Files:**
 - Modify: `src/codegen/rust/generator.rs` (error accumulator)
 - Modify: `src/codegen/rust/program_generation.rs` (flush errors)
-- Modify: `src/codegen/rust/ir_call_site.rs` (no-sig boundary path)
+- Modify: `src/codegen/rust/ir_call_site/` (no-sig boundary path)
 - Modify: `src/codegen/rust/string_utilities.rs` (stop conservative `true` guesses)
 - Test: a new `ir_boundary_missing_signature` test under `tests/`
 

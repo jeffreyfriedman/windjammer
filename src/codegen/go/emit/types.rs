@@ -75,6 +75,11 @@ impl<'m> Go<'m> {
         matches!(t, Ty::Map(..) | Ty::Set(_))
     }
 
+    /// An enum whose variants carry no fields: its values order by declaration.
+    pub fn is_fieldless_enum(&self, name: &str) -> bool {
+        self.m.enums.iter().any(|e| e.name == name && e.variants.iter().all(|v| v.fields.is_empty()))
+    }
+
     pub fn is_prim(&self, t: &Ty) -> bool {
         matches!(t, Ty::Int(_) | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Str | Ty::Char)
     }

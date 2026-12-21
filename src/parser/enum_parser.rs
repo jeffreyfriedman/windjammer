@@ -5,6 +5,27 @@ use crate::parser::ast::*;
 use crate::parser_impl::Parser;
 
 impl Parser {
+    /// Parse an enum item after its decorators and doc comment: consumes `enum`, records
+    /// visibility and docs, and collects `@derive` identifiers by declaration.
+    pub(crate) fn parse_enum_item(
+        &mut self,
+        decorators: &[Decorator],
+        is_pub: bool,
+        doc_comment: Option<String>,
+    ) -> Result<Item<'static>, String> {
+        self.advance();
+        let mut enum_decl = self.parse_enum()?;
+        enum_decl.is_pub = is_pub;
+        enum_decl.doc_comment = doc_comment;
+        for d in decorators.iter().filter(|d| d.is(DecoratorKind::Derive)) {
+            d.collect_trait_identifiers(&mut enum_decl.derives);
+        }
+        Ok(Item::Enum {
+            decl: enum_decl,
+            location: self.current_location(),
+        })
+    }
+
     pub(crate) fn parse_enum(&mut self) -> Result<EnumDecl, String> {
         // Token::Enum already consumed in parse_item
 
@@ -130,6 +151,7 @@ impl Parser {
             type_params,
             variants,
             doc_comment: None, // Set by parse_item if doc comments present
+            derives: Vec::new(), // Set by parse_item from `@derive(..)`
         })
     }
 }
