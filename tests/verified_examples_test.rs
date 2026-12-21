@@ -242,11 +242,14 @@ fn harness_rejects_wrong_output() {
 #[test]
 fn manifest_and_docs_index_are_fresh() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    // examples/verified/manifest.json is build output (gitignored; `wj agent-index` writes it), so the gate checks the
+    // The manifest is build output (`wj agent-index -o DIR` writes DIR/verified_manifest.json), so the gate checks the
     // generator: it renders identically twice and lists every example file once, in file-name order.
     let manifest = || windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
     assert_eq!(manifest(), manifest(), "the verified-example manifest must render identically twice");
     assert_eq!(manifest_problems(&manifest(), &example_files()), Vec::<String>::new());
+    // `wj agent-index` builds it from the examples compiled into the binary: the same manifest as the tree's.
+    let embedded = windjammer::agent_index::docs_search::IndexSources::embedded();
+    assert_eq!(windjammer::agent_index::verified::manifest_from_sources(&embedded.examples), manifest(), "embedded manifest");
     // docs_index.json is build output (gitignored; `wj docs` builds the same index from embedded sources): the gate is
     // that the render is deterministic.
     let render = || serde_json::to_value(windjammer::agent_index::docs_search::build_index(root).unwrap()).unwrap();
