@@ -1,0 +1,12 @@
+running 3 tests
+test a::ok ... ok
+test auto_borrow_vec_new_arg_test::test_auto_borrow_vec_new_at_call_site ... FAILED
+test b::new_bug ... FAILED
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 2 tests
+test c::ok ... ok
+test c::ok2 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
