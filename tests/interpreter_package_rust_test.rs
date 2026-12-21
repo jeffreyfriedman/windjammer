@@ -216,9 +216,10 @@ fn a_declared_extern_another_package_defines_does_not_block_the_host() {
     );
 }
 
-/// Must fail: a misspelled extern (no package's `ffi` defines it) stops the load, naming the symbol and the file.
+/// An extern nothing defines (a misspelling) is a W0021 warning naming the symbol and the file, never a refusal: the
+/// compiled build accepts the declaration too, so both loops pass while nothing calls it. Must fail: a call to it traps.
 #[test]
-fn an_extern_no_package_defines_stops_the_load_not_the_call() {
+fn an_extern_nothing_defines_warns_w0021_and_only_a_call_to_it_fails() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = tmp.path().join("pkgrs");
     ffi_package(&dir);
@@ -227,15 +228,72 @@ fn an_extern_no_package_defines_stops_the_load_not_the_call() {
         &dir.join("src/bits.wj"),
         &format!("extern fn pkgrs_sumo_ffi(v: Vec<i64>) -> i64\n{bits}"),
     );
-    let o = wj(&dir, &["test", "--interpret", "tests"]);
-    let out = text(&o);
-    assert!(!o.status.success(), "{out}");
+    let (i, c) = both_loops(&dir, true);
+    let (c, out) = (c.unwrap(), text(&i));
     assert!(
-        out.contains("pkgrs_sumo_ffi")
+        i.status.success(),
+        "a warning must not stop the load\n{out}"
+    );
+    assert!(c.status.success(), "compiled\n{}", text(&c));
+    assert!(
+        out.contains("warning: W0021: extern fn `pkgrs_sumo_ffi`")
             && out.contains("bits.wj")
             && out.contains("no package's `ffi` defines it"),
         "{out}"
     );
+    assert_eq!(
+        out.matches("W0021").count(),
+        1,
+        "the defined externs are not reported: {out}"
+    );
+    write(
+        &dir.join("src/bits.wj"),
+        &format!(
+            "extern fn pkgrs_sumo_ffi(v: Vec<i64>) -> i64\n{}",
+            bits.replace("    pkgrs_sum_ffi(v)", "    pkgrs_sumo_ffi(v)")
+        ),
+    );
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(
+        !o.status.success()
+            && out.contains("W0021")
+            && out.contains("call to `extern fn pkgrs_sumo_ffi` (no host bridge provides it"),
+        "{out}"
+    );
+}
+
+/// A C library extern in a package that has an `ffi` module: no `ffi` defines `abs`, the C library serves it, and the
+/// compiled build links it. Both loops run it (each fails on the mutated expectation) and nothing is reported.
+#[cfg(unix)]
+#[test]
+fn a_c_library_extern_in_an_ffi_package_runs_interpreted_as_compiled() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("pkgrs");
+    ffi_package(&dir);
+    let manifest = std::fs::read_to_string(dir.join("wj.toml")).unwrap();
+    write(
+        &dir.join("wj.toml"),
+        &manifest.replace("ffi = [", "ffi = [\"abs\", "),
+    );
+    write(&dir.join("src/mod.wj"), "pub mod bits\npub mod clib\n");
+    write(
+        &dir.join("src/clib.wj"),
+        "extern fn abs(x: i32) -> i32\n\npub fn magnitude(x: i32) -> i32 {\n    abs(x)\n}\n",
+    );
+    write(
+        &dir.join("tests/clib_test.wj"),
+        "use std::test\nuse crate::clib::magnitude\n\n@test\nfn abs_through_the_c_library() {\n    assert_eq(magnitude(-7), 7)\n}\n",
+    );
+    parity(
+        &dir,
+        "clib_test.wj",
+        "assert_eq(magnitude(-7), 7)",
+        "assert_eq(magnitude(-7), 8)",
+        true,
+    );
+    let out = text(&wj(&dir, &["test", "--interpret", "tests"]));
+    assert!(!out.contains("W0021"), "{out}");
 }
 
 /// Must fail: Rust in `ffi/` that does not parse stops the load and names the file (it would not compile either).
@@ -333,6 +391,7 @@ fn a_rust_half_naming_generated_sibling_items_warns_w0020_and_stays_unbridged() 
     assert!(
         out.contains("W0020")
             && out.contains("package `app`")
+            && out.contains("names items `sib`'s Windjammer code generates (Key)")
             && out.contains("call to `extern fn app_quad_ffi` (no host bridge provides it"),
         "{out}"
     );

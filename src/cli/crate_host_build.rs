@@ -102,9 +102,15 @@ fn stubs(project_root: &Path) -> Result<std::collections::HashMap<String, serde_
 }
 
 /// Ensure the host for the crates the program at `entry_files` calls; `None` when it names no surfaced crate.
-pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) -> Result<Option<Prepared>, String> {
+/// `bridged`: does the host bridge of this run provide the `extern fn` of this name (it is not reported as undefined).
+pub fn ensure(
+    project_root: &Path,
+    texts: &[String],
+    bridged: &dyn Fn(&str) -> bool,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<Prepared>, String> {
     // the Rust half of the program's own packages (`ffi/` externs, `crate::<rust module>` paths)
-    let pkgs = super::crate_host_pkg::collect(project_root);
+    let pkgs = super::crate_host_pkg::collect(project_root, bridged);
     if !pkgs.problems.is_empty() {
         return Err(pkgs.problems.join("\n"));
     }
@@ -235,7 +241,8 @@ fn host_near(path: &Path, every_crate: bool, log: &mut dyn FnMut(&str)) -> Resul
     } else {
         project_texts(&root)
     };
-    let p = ensure(&root, &texts, log)?;
+    // tests and the REPL attach no host bridge
+    let p = ensure(&root, &texts, &|_| false, log)?;
     Ok(p.map(Prepared::into_host))
 }
 

@@ -8,9 +8,10 @@
 //! functions. The host depends on it and calls the wrappers and module functions like any crate function.
 
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
+use crate::interpreter::host_bridge::ExternSig;
+use crate::package::own_rust::{names_module, rust_modules, wj_files};
 use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::BTreeSet;
-use crate::package::own_rust::{names_module, rust_modules, wj_files};
 use std::path::{Path, PathBuf};
 
 /// One generated package crate.
@@ -28,6 +29,15 @@ pub struct PkgCrate {
     pub needs: Vec<(String, PathBuf)>,
 }
 
+/// One `extern fn` declaration of a package's `.wj` code.
+pub struct DeclaredExtern {
+    pub name: String,
+    /// The file that declares it.
+    pub file: PathBuf,
+    /// Its signature, when every type can cross a C call; `None` means only a package's `ffi` can serve it.
+    pub sig: Option<ExternSig>,
+}
+
 /// The Rust halves of a program's packages.
 #[derive(Default)]
 pub struct PkgHalves {
@@ -37,10 +47,11 @@ pub struct PkgHalves {
     pub skipped: Vec<String>,
     /// Manifest errors (WJ0221): a package's `Cargo.toml` links a Windjammer package its `wj.toml` does not declare.
     pub problems: Vec<String>,
-    /// Rust halves the host cannot serve yet, each with its reason (W0020, a warning); the calls into them stay unbridged.
+    /// What the interpreter cannot serve, each a warning with its reason: a Rust half the host cannot build yet (W0020), an
+    /// `extern fn` nothing defines (W0021). The load goes on; a call into one traps if it runs.
     pub unserved: Vec<String>,
-    /// Every `extern fn` the packages' `.wj` code declares, with the file that declares it.
-    pub declared: Vec<(String, PathBuf)>,
+    /// Every `extern fn` the packages' `.wj` code declares.
+    pub declared: Vec<DeclaredExtern>,
     /// Every C symbol the packages' `ffi` code defines (`extern "C" fn` items).
     pub defined: std::collections::BTreeSet<String>,
     /// Some package has an `ffi` module (the program has a Rust half to check the declarations against).
@@ -286,7 +297,7 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     }
     // `extern fn`s whose bodies the package's `ffi` directory provides (the compiled test build mounts the same one)
     let ffi_dir = [dir.join("ffi"), dir.join("src").join("ffi")].into_iter().find(|d| d.join("mod.rs").is_file());
-    // every `extern fn` this package declares, with its file: some package's `ffi` must define each (checked in `collect`)
+    // every `extern fn` this package declares: `collect` warns about the ones nothing serves, once every `ffi` is read
     let parsed: Vec<(PathBuf, &'static crate::parser::Program<'static>)> = sources_wj
         .iter()
         .filter(|(_, t)| t.contains("extern"))
@@ -294,7 +305,11 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         .collect();
     for (file, program) in &parsed {
         for d in externs(&[*program]) {
-            out.declared.push((d.name.clone(), file.clone()));
+            out.declared.push(DeclaredExtern {
+                name: d.name.clone(),
+                file: file.clone(),
+                sig: ExternSig::of_decl(d),
+            });
         }
     }
     if let Some(ffi_dir) = ffi_dir {
@@ -402,8 +417,9 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     });
 }
 
-/// The Rust halves of the packages of the program rooted at `project_root`.
-pub fn collect(project_root: &Path) -> PkgHalves {
+/// The Rust halves of the packages of the program rooted at `project_root`. `bridged`: does the host bridge of this run
+/// (ADR-0023, `wj run` only) provide the `extern fn` of this name.
+pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves {
     let mut out = PkgHalves::default();
     // a graph that does not resolve is the error, never an empty graph (every Cargo link would then read as undeclared)
     let graph = match crate::package::graph::package_graph(project_root, false) {
@@ -421,19 +437,38 @@ pub fn collect(project_root: &Path) -> PkgHalves {
     for (krate, dir) in packages(project_root, &graph) {
         package_half(&krate, &dir, &mut out);
     }
-    if out.ffi_seen {
-        let mut seen = BTreeSet::new();
-        for (name, file) in &out.declared {
-            if !out.defined.contains(name) && seen.insert(name.clone()) {
-                out.problems.push(format!(
-                    "extern fn `{name}` is declared in {} but no package's `ffi` defines it as `extern \"C\" fn {name}`; check the spelling (a call to it could never be bridged)",
-                    file.display()
-                ));
-            }
-        }
-    }
+    let warnings = undefined_externs(&out, bridged);
+    out.unserved.extend(warnings);
     link_siblings(&mut out);
     out
+}
+
+/// W0021 for each declared `extern fn` that nothing serves: no package's `ffi` defines it, the host bridge does not provide
+/// it and the C library cannot run it (the same sources as `Interpreter::extern_served`, asked before the program loads).
+/// A warning, never an error: the compiled build may link a symbol the interpreter cannot see, and a declaration nothing
+/// calls is harmless. Silent for a program without an `ffi` module, where the load preflight reports the calls.
+fn undefined_externs(halves: &PkgHalves, bridged: &dyn Fn(&str) -> bool) -> Vec<String> {
+    if !halves.ffi_seen {
+        return Vec::new();
+    }
+    let mut seen = BTreeSet::new();
+    halves
+        .declared
+        .iter()
+        .filter(|d| {
+            let served = halves.defined.contains(&d.name)
+                || bridged(&d.name)
+                || d.sig.as_ref().is_some_and(ExternSig::in_c_library);
+            !served && seen.insert(d.name.as_str())
+        })
+        .map(|d| {
+            format!(
+                "W0021: extern fn `{0}` is declared in {1} but no package's `ffi` defines it as `extern \"C\" fn {0}`, and the C library cannot serve it; check the spelling (a call to it fails if it runs interpreted)",
+                d.name,
+                d.file.display()
+            )
+        })
+        .collect()
 }
 
 /// Give each crate the sibling crates its Rust half names (`sib::ffi::..` is the `wj_pkg_sib` crate under
@@ -710,6 +745,11 @@ mod tests {
         assert!(s.contains("path = \"/a\"") && s.contains("features = [\"web\"]") && s.contains("default-features = false"), "{s}");
     }
 
+    /// A run without a host bridge (`wj test`, the REPL).
+    fn unbridged(_: &str) -> bool {
+        false
+    }
+
     fn write(p: &Path, body: &str) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, body).unwrap();
@@ -745,7 +785,7 @@ mod tests {
     fn a_sibling_is_linked_by_directory_under_its_cargo_key() {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path(), "sib_a");
-        let halves = collect(&app);
+        let halves = collect(&app, &unbridged);
         assert!(
             halves.problems.is_empty() && halves.unserved.is_empty(),
             "{:?} {:?}",
@@ -779,7 +819,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path(), "sib");
         write(&tmp.path().join("sib/wj.toml"), "[package\nname = ");
-        let halves = collect(&app);
+        let halves = collect(&app, &unbridged);
         let all = halves.problems.join("\n");
         assert!(
             all.contains("does not resolve") && !all.contains("WJ0221"),
@@ -793,7 +833,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path(), "sib");
         write(&app.join("ffi/x.rs"), "pub fn broken( {\n");
-        let halves = collect(&app);
+        let halves = collect(&app, &unbridged);
         let all = halves.problems.join("\n");
         assert!(
             all.contains("x.rs") && all.contains("does not parse as Rust"),
@@ -801,22 +841,55 @@ mod tests {
         );
     }
 
-    /// Finding 5: an extern no package's `ffi` defines is reported at load, naming the symbol and the declaring file.
+    /// Finding 5: an extern nothing serves is a W0021 warning naming the symbol and the declaring file, never a load error.
     #[test]
-    fn an_extern_no_package_defines_is_reported_at_load() {
+    fn an_extern_nothing_defines_warns_w0021_and_the_load_goes_on() {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path(), "sib");
         write(&app.join("src/quad.wj"), "extern fn app_quad_fff(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
-        let halves = collect(&app);
-        let all = halves.problems.join("\n");
+        let halves = collect(&app, &unbridged);
+        assert!(halves.problems.is_empty(), "{:?}", halves.problems);
+        assert_eq!(halves.crates.len(), 2, "both Rust halves are still served");
+        let all = halves.unserved.join("\n");
         assert!(
-            all.contains("app_quad_fff")
+            all.contains("W0021")
+                && all.contains("app_quad_fff")
                 && all.contains("quad.wj")
                 && !all.contains("`app_quad_ffi`"),
             "{all}"
         );
         // the control: a symbol a sibling defines is not reported
         write(&app.join("src/quad.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
-        assert!(collect(&app).problems.is_empty());
+        assert!(collect(&app, &unbridged).unserved.is_empty());
+    }
+
+    /// The host bridge of a `wj run` provides externs no `ffi` defines: those it names are served, the others still warn.
+    #[test]
+    fn an_extern_the_host_bridge_provides_is_not_reported() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib");
+        write(&app.join("src/quad.wj"), "extern fn bridged_ffi(x: i64) -> i64\nextern fn nowhere_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n");
+        let all = collect(&app, &|name| name == "bridged_ffi")
+            .unserved
+            .join("\n");
+        assert!(
+            all.contains("nowhere_ffi") && !all.contains("bridged_ffi"),
+            "{all}"
+        );
+    }
+
+    /// The C library serves a symbol it has with a signature the interpreter can call; the name alone is not enough.
+    #[cfg(unix)]
+    #[test]
+    fn a_c_library_extern_is_reported_only_when_its_signature_cannot_be_called() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib");
+        write(&app.join("src/quad.wj"), "extern fn abs(x: i32) -> i32\nextern fn getpid() -> i32\nextern fn strlen(s: string) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n");
+        let halves = collect(&app, &unbridged);
+        let all = halves.unserved.join("\n");
+        assert!(
+            all.contains("`strlen`") && !all.contains("`abs`") && !all.contains("`getpid`"),
+            "{all}"
+        );
     }
 }
