@@ -1,0 +1,6 @@
+Diff in /r/src/a.rs:12:
+-x
++y
+Diff in /r/src/a.rs:40:
+Diff in /r/src/b.rs at line 3:
+exit status: 1
