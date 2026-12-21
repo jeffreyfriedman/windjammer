@@ -72,7 +72,7 @@ fn jv(v: serde_json::Value) -> Value {
     Value::Native(Rc::new(JsonObj(RefCell::new(v))))
 }
 
-/// Borrow the document behind a `json::Value` for the length of `f`. Every accessor goes through this: copying the whole
+/// Borrow the document behind a `json::Value` for the length of `f`. Every read accessor goes through this: copying the whole
 /// document per call made a walk over an n-element array cost O(n^2) (the `json_roundtrip` workload).
 fn json_ref<T>(v: &Value, f: impl FnOnce(&serde_json::Value) -> T) -> R<T> {
     downcast::<JsonObj>(v)
@@ -80,23 +80,26 @@ fn json_ref<T>(v: &Value, f: impl FnOnce(&serde_json::Value) -> T) -> R<T> {
         .ok_or_else(|| semantic(format!("expected a json::Value, found {}", v.type_name())))
 }
 
-/// Nodes copied out of a document by `json_owned` (test builds only): the op count the ratchet reads.
+/// Nodes copied out of a document by `json_owned` on this thread (test builds only): the op count the ratchet reads.
+/// Thread-local, so tests running in parallel do not add to each other's count.
 #[cfg(test)]
-static JSON_NODES_COPIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static JSON_NODES_COPIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
-/// An owned copy of a document or a part of one: only where a new `json::Value` must own its tree.
+#[cfg(test)]
+fn json_nodes(j: &serde_json::Value) -> u64 {
+    1 + match j {
+        serde_json::Value::Array(a) => a.iter().map(json_nodes).sum::<u64>(),
+        serde_json::Value::Object(o) => o.values().map(json_nodes).sum::<u64>(),
+        _ => 0,
+    }
+}
+
+/// An owned copy of a document or a part of one: the only place a document is copied.
 fn json_owned(j: &serde_json::Value) -> serde_json::Value {
     #[cfg(test)]
-    {
-        fn nodes(j: &serde_json::Value) -> u64 {
-            1 + match j {
-                serde_json::Value::Array(a) => a.iter().map(nodes).sum::<u64>(),
-                serde_json::Value::Object(o) => o.values().map(nodes).sum::<u64>(),
-                _ => 0,
-            }
-        }
-        JSON_NODES_COPIED.fetch_add(nodes(j), std::sync::atomic::Ordering::Relaxed);
-    }
+    JSON_NODES_COPIED.with(|c| c.set(c.get() + json_nodes(j)));
     j.clone()
 }
 
@@ -106,7 +109,7 @@ fn json_of(v: &Value) -> R<serde_json::Value> {
 
 /// Host `json::Value` objects encode as themselves inside typed values.
 fn native_json(v: &Value) -> Option<serde_json::Value> {
-    downcast::<JsonObj>(v).map(|j| j.0.borrow().clone())
+    json_ref(v, json_owned).ok()
 }
 
 fn encoded(it: &Interpreter, v: &Value, pretty: bool) -> Value {
@@ -145,16 +148,6 @@ fn register_json(r: &mut Registry) {
             Err(m) => Value::err(s(&m)),
         })
     });
-    for (n, f) in [
-        ("is_object", (|j: &serde_json::Value| j.is_object()) as fn(&serde_json::Value) -> bool),
-        ("is_array", |j| j.is_array()),
-        ("is_string", |j| j.is_string()),
-        ("is_number", |j| j.is_number()),
-        ("is_bool", |j| j.is_boolean()),
-        ("is_null", |j| j.is_null()),
-    ] {
-        let _ = (n, f);
-    }
     macro_rules! pred {
         ($path:literal, $m:ident) => {
             r.func($path, |_, a| Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?, |j| j.$m())?)));
@@ -167,13 +160,17 @@ fn register_json(r: &mut Registry) {
     pred!("json::is_bool", is_boolean);
     pred!("json::is_null", is_null);
     r.func("json::get", |_, a| {
+        let doc = arg(&a, 0, "get")?;
+        json_ref(&doc, |_| ())?;
         let key = arg_str(&a, 1, "get")?;
-        let hit = json_ref(&arg(&a, 0, "get")?, |j| j.get(key.as_str()).map(json_owned))?;
+        let hit = json_ref(&doc, |j| j.get(key.as_str()).map(json_owned))?;
         Ok(Value::option(hit.map(jv)))
     });
     r.func("json::get_index", |_, a| {
+        let doc = arg(&a, 0, "get_index")?;
+        json_ref(&doc, |_| ())?;
         let i = arg_usize(&a, 1, "get_index")?;
-        let hit = json_ref(&arg(&a, 0, "get_index")?, |j| j.get(i).map(json_owned))?;
+        let hit = json_ref(&doc, |j| j.get(i).map(json_owned))?;
         Ok(Value::option(hit.map(jv)))
     });
     r.func("json::as_str", |_, a| Ok(Value::option(json_ref(&arg(&a, 0, "as_str")?, |j| j.as_str().map(s))?)));
@@ -808,7 +805,6 @@ fn format_duration_ms(ms: i64) -> String {
 #[cfg(test)]
 mod json_ops_tests {
     use super::*;
-    use std::sync::atomic::Ordering::Relaxed;
 
     fn inner(e: &crate::interpreter::value::EnumVal) -> Value {
         match &e.payload {
@@ -817,54 +813,65 @@ mod json_ops_tests {
         }
     }
 
-    /// Walking an n-element array copies O(n) nodes in all, never O(n^2): `get_index`, `get`, `as_i64` and `len` borrow
-    /// the document and copy only the part they hand back. With `json_of` copying the whole document per call, this walk
-    /// of 400 items copied about 400 * 2000 nodes. The counter is process-wide, so the test takes the lock the others use.
+    fn copied() -> u64 {
+        JSON_NODES_COPIED.with(|c| c.get())
+    }
+
+    /// Every read accessor borrows the document and copies only the part it hands back. Each of the 15 is called on the
+    /// whole document and on every item of a 400-item array. The copies are then exactly: `get_index` copies the item
+    /// (6 nodes: object, id, name, tags and its two numbers), `get` copies `id` (1), `name` (1) and `tags` (3), so 11
+    /// per item and nothing for the other 12 accessors. An accessor that went through `json_of` would copy its whole
+    /// receiver (2401 nodes for the document, 6 for an item) and break the equality. The count is thread-local.
     #[test]
-    fn walking_an_array_copies_each_node_once_not_the_whole_document_per_call() {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    fn every_read_accessor_copies_only_what_it_returns() {
         let reg = Registry::standard();
-        let f = |p: &str| reg.function(p).unwrap_or_else(|| panic!("no {p}"));
         let mut it = Interpreter::new_capturing();
+        let mut call = |p: &str, args: Vec<Value>| reg.function(p).unwrap_or_else(|| panic!("no {p}"))(&mut it, args).unwrap();
         let n = 400usize;
         let text: String = format!(
             "[{}]",
             (0..n).map(|i| format!("{{\"id\":{i},\"name\":\"item{i}\",\"tags\":[{},{}]}}", i % 5, i % 7)).collect::<Vec<_>>().join(",")
         );
-        let doc = match f("json::parse")(&mut it, vec![Value::str(text)]).unwrap() {
+        let doc = match call("json::parse", vec![Value::str(text)]) {
             Value::Enum(e) => inner(&e),
             other => panic!("parse gave {}", other.type_name()),
         };
-        let total_nodes = json_ref(&doc, |j| {
-            fn nodes(j: &serde_json::Value) -> u64 {
-                1 + match j {
-                    serde_json::Value::Array(a) => a.iter().map(nodes).sum::<u64>(),
-                    serde_json::Value::Object(o) => o.values().map(nodes).sum::<u64>(),
-                    _ => 0,
-                }
-            }
-            nodes(j)
-        })
-        .unwrap();
-        let before = JSON_NODES_COPIED.load(Relaxed);
-        let len = f("json::len")(&mut it, vec![doc.clone()]).unwrap();
-        assert!(matches!(len, Value::Int(k, _) if k as usize == n));
-        for k in 0..n {
-            let item = f("json::get_index")(&mut it, vec![doc.clone(), Value::usize(k)]).unwrap();
-            let item = match item {
-                Value::Enum(e) => inner(&e),
-                other => panic!("get_index gave {}", other.type_name()),
-            };
-            let id = f("json::get")(&mut it, vec![item, Value::str("id".to_string())]).unwrap();
-            let id = match id {
-                Value::Enum(e) => inner(&e),
-                other => panic!("get gave {}", other.type_name()),
-            };
-            f("json::as_i64")(&mut it, vec![id]).unwrap();
+        assert_eq!(json_ref(&doc, json_nodes).unwrap(), 6 * n as u64 + 1);
+        let some = |v: Value| match v {
+            Value::Enum(e) => inner(&e),
+            other => panic!("expected Some, found {}", other.type_name()),
+        };
+        let key = |k: &str| Value::str(k.to_string());
+        let before = copied();
+        // the whole document: nothing is copied
+        for p in ["is_object", "is_array", "is_string", "is_number", "is_bool", "is_null"] {
+            call(&format!("json::{p}"), vec![doc.clone()]);
         }
-        let copied = JSON_NODES_COPIED.load(Relaxed) - before;
-        // each item is copied once by get_index and its `id` leaf once by get: about 2 * total at most
-        assert!(copied <= 2 * total_nodes, "copied {copied} nodes walking a {total_nodes}-node document");
+        call("json::len", vec![doc.clone()]);
+        call("json::is_empty", vec![doc.clone()]);
+        call("json::keys", vec![doc.clone()]);
+        call("json::as_str", vec![doc.clone()]);
+        call("json::as_i64", vec![doc.clone()]);
+        call("json::as_f64", vec![doc.clone()]);
+        call("json::as_bool", vec![doc.clone()]);
+        call("json::get", vec![doc.clone(), key("id")]);
+        assert_eq!(copied() - before, 0, "an accessor copied the whole document");
+        for k in 0..n {
+            let item = some(call("json::get_index", vec![doc.clone(), Value::usize(k)]));
+            for p in ["is_object", "is_array", "is_string", "is_number", "is_bool", "is_null"] {
+                call(&format!("json::{p}"), vec![item.clone()]);
+            }
+            call("json::len", vec![item.clone()]);
+            call("json::is_empty", vec![item.clone()]);
+            call("json::keys", vec![item.clone()]);
+            let id = some(call("json::get", vec![item.clone(), key("id")]));
+            let name = some(call("json::get", vec![item.clone(), key("name")]));
+            some(call("json::get", vec![item.clone(), key("tags")]));
+            call("json::as_i64", vec![id.clone()]);
+            call("json::as_f64", vec![id]);
+            call("json::as_str", vec![name]);
+            call("json::as_bool", vec![item]);
+        }
+        assert_eq!(copied() - before, 11 * n as u64);
     }
 }
