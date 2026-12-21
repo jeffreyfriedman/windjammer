@@ -531,8 +531,12 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
     let head = if is_sha40(resolved) { resolved } else { lane }
     let key = diff_scan_key(resolved, shas, re, binary)
     let cache = cfg.home + "/scan-cache/" + key
-    if key != "" && run("test -f " + quote(cache)).status == 0 {
-        return Out { status: 0, out: run("cat " + quote(cache)).out, err: "" }
+    // fail closed: a hit needs ONE successful read whose first line is the marker; an unreadable, empty or truncated entry is a miss (rescan), never a clean pass
+    if key != "" {
+        let hit = run("head -n 1 " + quote(cache) + " | grep -qx 'scan-v2 ok' && tail -n +2 " + quote(cache))
+        if hit.status == 0 {
+            return Out { status: 0, out: hit.out, err: "" }
+        }
     }
     let mut revs = head + "\n"
     for s in shas {
@@ -542,7 +546,7 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
         + "-p --format='@@C %h' | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
     let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
     if o.status == 0 && key != "" {
-        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf '%s' " + quote(o.out) + " > " + quote(cache + ".tmp") + " && mv " + quote(cache + ".tmp") + " " + quote(cache))
+        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
     }
     o
 }
@@ -2863,7 +2867,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         let n0 = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
         let files = run("ls " + quote(cdir) + " 2>/dev/null | grep -vc tmp").out.trim().parse::<int>().unwrap_or(0)
         let mut ok = show("d1", "a clean lane scans clean and stores exactly one cache entry", 1, if n0.status == 0 && strings.trim(n0.out) == "" && files == 1 { 1 } else { 0 }, "files " + files.to_string())
-        run("for f in " + quote(cdir) + "/*; do printf 'deadbeef\\n' > \"$f\"; done")
+        run("for f in " + quote(cdir) + "/*; do printf 'scan-v2 ok\\ndeadbeef\\n' > \"$f\"; done")
         let hit = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
         ok = show("d1", "a repeat at the same shas is answered from the cache (poisoned entry returned)", 1, if strings.trim(hit.out) == "deadbeef" { 1 } else { 0 }, hit.out) && ok
         mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
@@ -2883,7 +2887,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         let w2 = make_world(real, "d1b", "", "suite:linux:2", 0, Vec::new())
         mirror_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
         let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
-        let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", scratch: w2.cfg.scratch, mirror: w2.cfg.mirror, verify: w2.cfg.verify, map: w2.cfg.map, patterns: w2.cfg.patterns, rewrite: w2.cfg.rewrite, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", scratch: w2.cfg.scratch, mirror: w2.cfg.mirror, verify: w2.cfg.verify, map: w2.cfg.map, patterns: w2.cfg.patterns, rewrite: w2.cfg.rewrite, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true, canon: w2.cfg.canon, canon_err: w2.cfg.canon_err }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
         ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
         // the key covers the public shas: the same lane with every commit excluded is clean, not the cached hit
         let head2 = out_of("git -C " + quote(w2.cfg.mirror) + " rev-parse " + quote(w2.lane))
@@ -2897,6 +2901,19 @@ fn run_case(real: Cfg, name: string) -> bool {
         let bin_f = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", false)
         ok = show("d1", "the binary flag is part of the cache key (--text finds the NUL blob, the plain pass does not)", 1, if strings.trim(bin_t.out).len() > 0 && strings.trim(bin_f.out) == "" { 1 } else { 0 }, "text " + strings.trim(bin_t.out) + " plain " + strings.trim(bin_f.out)) && ok
         drop_world(w3)
+        // fail closed: an entry that cannot be read as a marked scan (emptied, as after a failed or short write) is a miss, so the forbidden commit is found by a real scan
+        let w4 = make_world(real, "d1d", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w4, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        let s4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        let cdir4 = w4.cfg.home + "/scan-cache"
+        run("for f in " + quote(cdir4) + "/*; do : > \"$f\"; done")
+        let e4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        ok = show("d1", "an emptied cache entry is a miss and rescans (a failed cache read must not read as a clean pass)", 1, if strings.trim(s4.out).len() > 0 && strings.trim(e4.out) == strings.trim(s4.out) { 1 } else { 0 }, "first " + strings.trim(s4.out) + " emptied " + strings.trim(e4.out)) && ok
+        run("for f in " + quote(cdir4) + "/*; do chmod 000 \"$f\"; done")
+        let u4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        run("chmod -R u+rw " + quote(cdir4))
+        ok = show("d1", "an unreadable cache entry is a miss and rescans", 1, if strings.trim(u4.out) == strings.trim(s4.out) { 1 } else { 0 }, "unreadable " + strings.trim(u4.out)) && ok
+        drop_world(w4)
         drop_world(w)
         return ok
     }
