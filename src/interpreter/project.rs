@@ -207,6 +207,20 @@ impl Interpreter {
         for (m, block) in impls {
             self.register_impl(m, block);
         }
+        // methods a package adds to another package's type: the rule `wj check` applies (WJ0223, WJ0015), at load
+        self.note_extension_imports(&resolved, &module_ids);
+        if let Some(x) = resolved.extension_calls.first() {
+            let code = if x.kind == crate::resolve::ExtensionCallKind::Ambiguous {
+                "WJ0223"
+            } else {
+                "WJ0015"
+            };
+            // no span here: `wj check`, which `wj run --interpret` runs first, reports the call's span
+            return Err(semantic_at(
+                format!("{} ({code}); {}", x.message(), x.help()),
+                None,
+            ));
+        }
         let project_crates: Vec<&str> = [self.own_crate.as_deref(), self.root_crate.as_deref()].into_iter().flatten().collect();
         packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
