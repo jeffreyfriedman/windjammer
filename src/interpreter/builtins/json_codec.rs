@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::interpreter::engine::VariantKind;
+use crate::interpreter::type_keys::TypeHome;
 use crate::parser::Type;
 use serde::de::{self, DeserializeSeed, Deserializer, EnumAccess, IgnoredAny, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::ser::{self, Serialize, SerializeMap, SerializeSeq, Serializer};
@@ -169,7 +170,9 @@ pub(super) fn encode(
 pub(super) fn decode(it: &mut Interpreter, text: &str, ty: &Type) -> Result<Value, String> {
     let mut de = serde_json::Deserializer::from_str(text);
     let mut track = serde_path_to_error::Track::new();
-    let out = Dec { it, ty }.deserialize(serde_path_to_error::Deserializer::new(&mut de, &mut track));
+    let module = it.scope.module;
+    let out = Dec { it, ty, module }
+        .deserialize(serde_path_to_error::Deserializer::new(&mut de, &mut track));
     match out {
         Ok(v) => de.end().map(|_| v).map_err(|e| format!("$: {e}")),
         Err(e) => Err(format!("{}: {e}", json_path(&track.path()))),
@@ -197,10 +200,13 @@ pub(crate) fn json_path(p: &serde_path_to_error::Path) -> String {
     out
 }
 
-/// Decode a value of declared type `ty`.
+/// Decode a value of declared type `ty`. `module` is where `ty` is written, so its names mean what they mean there: the
+/// calling module for the target type, the declaring module for a field or variant payload. The caller's scope never decides
+/// what another module's field is.
 struct Dec<'a> {
     it: &'a mut Interpreter,
     ty: &'a Type,
+    module: usize,
 }
 
 type DeResult<E> = Result<Value, E>;
@@ -249,6 +255,7 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
 
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> DeResult<D::Error> {
         use serde::Deserialize;
+        let module = self.module;
         if let Some(t) = IntTy::from_type(self.ty) {
             return Ok(match t {
                 IntTy::I8 => Value::Int(i8::deserialize(d)? as i128, t),
@@ -275,49 +282,114 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
             Type::Bool => Ok(Value::Bool(bool::deserialize(d)?)),
             Type::String => Ok(Value::str(String::deserialize(d)?)),
             Type::Custom(n) if matches!(leaf(n), "char") => Ok(Value::Char(char::deserialize(d)?)),
-            Type::Reference(i) | Type::MutableReference(i) => Dec { it: self.it, ty: i }.deserialize(d),
-            Type::Option(e) => d.deserialize_option(OptionV { it: self.it, ty: e }),
-            Type::Vec(e) => d.deserialize_seq(SeqV { it: self.it, ty: e }),
+            Type::Reference(i) | Type::MutableReference(i) => Dec {
+                it: self.it,
+                ty: i,
+                module,
+            }
+            .deserialize(d),
+            Type::Option(e) => d.deserialize_option(OptionV {
+                it: self.it,
+                ty: e,
+                module,
+            }),
+            Type::Vec(e) => d.deserialize_seq(SeqV {
+                it: self.it,
+                ty: e,
+                module,
+            }),
             Type::Tuple(ts) if ts.is_empty() => {
                 <()>::deserialize(d)?;
                 Ok(Value::Unit)
             }
-            Type::Tuple(ts) => d.deserialize_tuple(ts.len(), TupleV { it: self.it, tys: ts, what: format!("a tuple of size {}", ts.len()) }),
+            Type::Tuple(ts) => d.deserialize_tuple(
+                ts.len(),
+                TupleV {
+                    it: self.it,
+                    tys: ts,
+                    module,
+                    what: format!("a tuple of size {}", ts.len()),
+                },
+            ),
             Type::Parameterized(n, _) | Type::Custom(n) if matches!(leaf(n), "Vec" | "VecDeque") => {
                 let e = args_of(self.ty).first().cloned().unwrap_or(Type::Infer);
-                d.deserialize_seq(SeqV { it: self.it, ty: &e })
+                d.deserialize_seq(SeqV {
+                    it: self.it,
+                    ty: &e,
+                    module,
+                })
             }
             Type::Parameterized(n, args) if leaf(n).ends_with("Map") => {
                 let (k, v) = (args.first().cloned().unwrap_or(Type::String), args.get(1).cloned().unwrap_or(Type::Infer));
-                d.deserialize_map(MapV { it: self.it, k: &k, v: &v, hash: leaf(n) == "HashMap" })
+                d.deserialize_map(MapV {
+                    it: self.it,
+                    k: &k,
+                    v: &v,
+                    module,
+                    hash: leaf(n) == "HashMap",
+                })
             }
             Type::Custom(n) | Type::Parameterized(n, _) => {
-                // the type the name denotes where it is written (the calling module): two modules may each declare an `In`,
-                // registered under module-qualified keys (`type_keys.rs`); the bare name is only the fallback
-                // `state_model::State` with no module `state_model` in reach is no type at all: never the bare `State` this module
-                // happens to declare (the game host ran `skills.wj` without `state_model.wj` and decoded into its own `State`)
-                if !self.it.module_prefix_resolves(self.it.scope.module, n) {
-                    return Err(de::Error::custom(format!("cannot decode JSON into `{n}`: no module `{}` is in scope", n.rsplit_once("::").map_or(n.as_str(), |(p, _)| p))));
+                // the type the name denotes where it is written: two modules may each declare an `In`, registered under
+                // module-qualified keys (`type_keys.rs`); the bare name is only the fallback
+                match self.it.type_home(module, n) {
+                    TypeHome::Program => {}
+                    TypeHome::Std(path)
+                        if self.it.builtins.std_type(&path)
+                            == Some(super::std_data::JSON_VALUE) =>
+                    {
+                        return serde_json::Value::deserialize(d).map(super::std_data::jv)
+                    }
+                    TypeHome::Std(_) => {
+                        return Err(de::Error::custom(format!("cannot decode JSON into `{n}`")))
+                    }
+                    // `state_model::State` with no module `state_model` in reach is no type at all: never the bare `State` this
+                    // module happens to declare (the game host ran `skills.wj` without `state_model.wj` and decoded into its own
+                    // `State`)
+                    TypeHome::Unknown => {
+                        return Err(de::Error::custom(format!(
+                            "cannot decode JSON into `{n}`: no module `{}` is in scope",
+                            n.rsplit_once("::").map_or(n.as_str(), |(p, _)| p)
+                        )));
+                    }
                 }
-                let key = self.it.type_key(self.it.scope.module, n);
+                let key = self.it.type_key(module, n);
                 let base = if self.it.structs.contains_key(&*key) || self.it.enums.contains_key(&*key) { key.to_string() } else { leaf(n).to_string() };
                 if let Some(def) = self.it.structs.get(&base) {
                     let fields: Vec<(&'static str, Type)> = def.fields.iter().map(|(n, t)| (*n, t.clone())).collect();
                     // compiled: `#[serde(deny_unknown_fields)]` is emitted for a struct with named fields only (a struct
                     // with no fields ignores what it is given), so the interpreter denies in exactly those cases
-                    let (tuple, copy) = (def.tuple, def.copy);
+                    let (tuple, copy, module) = (def.tuple, def.copy, def.module);
                     let allow_unknown = def.allow_unknown || (!def.tuple && def.fields.is_empty());
                     let names = def.wire.clone();
-                    let v = StructV { it: self.it, name: &base, fields: &fields, names: &names, copy, allow_unknown };
+                    let v = StructV {
+                        it: self.it,
+                        name: &base,
+                        fields: &fields,
+                        names: &names,
+                        module,
+                        copy,
+                        allow_unknown,
+                    };
                     return match (tuple, fields.len()) {
                         (true, 1) => d.deserialize_newtype_struct("", v),
                         (true, n) => d.deserialize_tuple_struct("", n, v),
                         _ => d.deserialize_struct("", NO_NAMES, v),
                     };
                 }
-                if self.it.enums.contains_key(&base) {
-                    let names: Vec<&'static str> = self.it.enums[&base].variants.iter().map(|v| v.name).collect();
-                    return d.deserialize_enum("", NO_NAMES, EnumV { it: self.it, name: &base, names: &names });
+                if let Some(def) = self.it.enums.get(&base) {
+                    let module = def.module;
+                    let names: Vec<&'static str> = def.variants.iter().map(|v| v.name).collect();
+                    return d.deserialize_enum(
+                        "",
+                        NO_NAMES,
+                        EnumV {
+                            it: self.it,
+                            name: &base,
+                            names: &names,
+                            module,
+                        },
+                    );
                 }
                 Err(de::Error::custom(format!("cannot decode JSON into `{base}`")))
             }
@@ -329,6 +401,7 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
 struct OptionV<'a> {
     it: &'a mut Interpreter,
     ty: &'a Type,
+    module: usize,
 }
 
 impl<'de> Visitor<'de> for OptionV<'_> {
@@ -343,13 +416,21 @@ impl<'de> Visitor<'de> for OptionV<'_> {
         Ok(Value::none())
     }
     fn visit_some<D: Deserializer<'de>>(self, d: D) -> DeResult<D::Error> {
-        Ok(Value::some(Dec { it: self.it, ty: self.ty }.deserialize(d)?))
+        Ok(Value::some(
+            Dec {
+                it: self.it,
+                ty: self.ty,
+                module: self.module,
+            }
+            .deserialize(d)?,
+        ))
     }
 }
 
 struct SeqV<'a> {
     it: &'a mut Interpreter,
     ty: &'a Type,
+    module: usize,
 }
 
 impl<'de> Visitor<'de> for SeqV<'_> {
@@ -359,7 +440,11 @@ impl<'de> Visitor<'de> for SeqV<'_> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> DeResult<A::Error> {
         let mut out = Vec::new();
-        while let Some(x) = a.next_element_seed(Dec { it: &mut *self.it, ty: self.ty })? {
+        while let Some(x) = a.next_element_seed(Dec {
+            it: &mut *self.it,
+            ty: self.ty,
+            module: self.module,
+        })? {
             out.push(x);
         }
         Ok(Value::vec(out))
@@ -369,6 +454,7 @@ impl<'de> Visitor<'de> for SeqV<'_> {
 struct TupleV<'a> {
     it: &'a mut Interpreter,
     tys: &'a [Type],
+    module: usize,
     what: String,
 }
 
@@ -380,7 +466,11 @@ impl<'de> Visitor<'de> for TupleV<'_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> DeResult<A::Error> {
         let mut out = Vec::new();
         for (i, t) in self.tys.iter().enumerate() {
-            match a.next_element_seed(Dec { it: &mut *self.it, ty: t })? {
+            match a.next_element_seed(Dec {
+                it: &mut *self.it,
+                ty: t,
+                module: self.module,
+            })? {
                 Some(x) => out.push(x),
                 None => return Err(de::Error::invalid_length(i, &self)),
             }
@@ -393,6 +483,7 @@ struct MapV<'a> {
     it: &'a mut Interpreter,
     k: &'a Type,
     v: &'a Type,
+    module: usize,
     hash: bool,
 }
 
@@ -403,8 +494,16 @@ impl<'de> Visitor<'de> for MapV<'_> {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> DeResult<A::Error> {
         let mut m = BTreeMap::new();
-        while let Some(k) = a.next_key_seed(Dec { it: &mut *self.it, ty: self.k })? {
-            let v = a.next_value_seed(Dec { it: &mut *self.it, ty: self.v })?;
+        while let Some(k) = a.next_key_seed(Dec {
+            it: &mut *self.it,
+            ty: self.k,
+            module: self.module,
+        })? {
+            let v = a.next_value_seed(Dec {
+                it: &mut *self.it,
+                ty: self.v,
+                module: self.module,
+            })?;
             m.insert(Key(k), v);
         }
         Ok(if self.hash { Value::hash_map(m) } else { Value::btree_map(m) })
@@ -417,6 +516,8 @@ struct StructV<'a> {
     name: &'a str,
     fields: &'a [(&'static str, Type)],
     names: &'a [&'static str],
+    /// The module that declares the struct (its field types are names written there).
+    module: usize,
     copy: bool,
     allow_unknown: bool,
 }
@@ -440,13 +541,22 @@ impl<'de> Visitor<'de> for StructV<'_> {
     }
     fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> DeResult<D::Error> {
         let ty = self.fields[0].1.clone();
-        let v = Dec { it: &mut *self.it, ty: &ty }.deserialize(d)?;
+        let v = Dec {
+            it: &mut *self.it,
+            ty: &ty,
+            module: self.module,
+        }
+        .deserialize(d)?;
         Ok(self.build(vec![v]))
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> DeResult<A::Error> {
         let mut vals = Vec::new();
         for (i, (_, t)) in self.fields.iter().enumerate() {
-            match a.next_element_seed(Dec { it: &mut *self.it, ty: t })? {
+            match a.next_element_seed(Dec {
+                it: &mut *self.it,
+                ty: t,
+                module: self.module,
+            })? {
                 Some(x) => vals.push(x),
                 None => {
                     let what = format!("{} with {} elements", self.expecting_text(), self.fields.len());
@@ -466,7 +576,11 @@ impl<'de> Visitor<'de> for StructV<'_> {
             if slots[i].is_some() {
                 return Err(de::Error::duplicate_field(self.names[i]));
             }
-            slots[i] = Some(a.next_value_seed(Dec { it: &mut *self.it, ty: &self.fields[i].1 })?);
+            slots[i] = Some(a.next_value_seed(Dec {
+                it: &mut *self.it,
+                ty: &self.fields[i].1,
+                module: self.module,
+            })?);
         }
         let mut vals = Vec::new();
         for ((slot, (_, t)), wire) in slots.into_iter().zip(self.fields).zip(self.names) {
@@ -519,6 +633,8 @@ struct EnumV<'a> {
     it: &'a mut Interpreter,
     name: &'a str,
     names: &'a [&'static str],
+    /// The module that declares the enum (its payload types are names written there).
+    module: usize,
 }
 
 struct VariantSeed<'a> {
@@ -561,19 +677,40 @@ impl<'de> Visitor<'de> for EnumV<'_> {
                 mk(self.it, vec![])
             }
             Some((ts, names)) if names.is_empty() && ts.len() == 1 => {
-                let v = va.newtype_variant_seed(Dec { it: &mut *self.it, ty: &ts[0] })?;
+                let v = va.newtype_variant_seed(Dec {
+                    it: &mut *self.it,
+                    ty: &ts[0],
+                    module: self.module,
+                })?;
                 mk(self.it, vec![v])
             }
             Some((ts, names)) if names.is_empty() => {
                 let what = format!("tuple variant {}::{}", self.name, self.names[idx]);
-                let v = va.tuple_variant(ts.len(), TupleV { it: &mut *self.it, tys: &ts, what })?;
+                let v = va.tuple_variant(
+                    ts.len(),
+                    TupleV {
+                        it: &mut *self.it,
+                        tys: &ts,
+                        module: self.module,
+                        what,
+                    },
+                )?;
                 mk(self.it, v.items().to_vec())
             }
             Some((ts, names)) => {
                 let fields: Vec<(&'static str, Type)> = names.into_iter().zip(ts).collect();
                 let fnames: Vec<&'static str> = fields.iter().map(|(n, _)| *n).collect();
                 let label = format!("struct variant {}::{}", self.name, self.names[idx]);
-                let v = va.struct_variant(NO_NAMES, VariantFieldsV { it: &mut *self.it, label, fields: &fields, names: &fnames })?;
+                let v = va.struct_variant(
+                    NO_NAMES,
+                    VariantFieldsV {
+                        it: &mut *self.it,
+                        label,
+                        fields: &fields,
+                        names: &fnames,
+                        module: self.module,
+                    },
+                )?;
                 let Value::Tuple(vals) = v else { return mk(self.it, vec![v]) };
                 let payload = fields.iter().map(|(n, _)| Rc::from(*n)).zip(vals.iter().cloned()).collect();
                 let vname = self.it.enums[self.name].variants[idx].name;
@@ -593,6 +730,7 @@ struct VariantFieldsV<'a> {
     label: String,
     fields: &'a [(&'static str, Type)],
     names: &'a [&'static str],
+    module: usize,
 }
 
 impl<'de> Visitor<'de> for VariantFieldsV<'_> {
@@ -611,7 +749,11 @@ impl<'de> Visitor<'de> for VariantFieldsV<'_> {
             if slots[i].is_some() {
                 return Err(de::Error::duplicate_field(self.names[i]));
             }
-            slots[i] = Some(a.next_value_seed(Dec { it: &mut *self.it, ty: &self.fields[i].1 })?);
+            slots[i] = Some(a.next_value_seed(Dec {
+                it: &mut *self.it,
+                ty: &self.fields[i].1,
+                module: self.module,
+            })?);
         }
         let mut vals = Vec::new();
         for (slot, (n, t)) in slots.into_iter().zip(self.fields) {
