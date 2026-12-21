@@ -593,16 +593,6 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
-        self.register(WjErrorCode {
-            code: "WJ0222".to_string(),
-            title: "Rust half not served: it names a sibling's generated items".to_string(),
-            explanation: "A package's hand-written Rust half (`ffi/`) names items that the Windjammer code of a sibling package generates (types, functions), not the sibling's own `ffi` module. The interpreter's crate host serves a sibling's `ffi` module only, since the generated items exist only in a compiled build of that sibling. The package's `extern fn`s therefore stay unbridged and a call to one stops with the unbridged-extern report. Run the package compiled (`wj test --compiled`) until the host serves generated sibling items.".to_string(),
-            causes: vec!["`ffi/memory_engine.rs` uses `db_types::Key`, where `db_types` is a Windjammer package whose `Key` the compiler generates.".to_string()],
-            solutions: vec!["Run the package compiled, or move the shared type behind the sibling's `ffi` module.".to_string()],
-            example: None,
-            rust_codes: vec![],
-            maturity: GuaranteeMaturity::HighConfidence,
-        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

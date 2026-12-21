@@ -42,7 +42,6 @@ Generated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/code
 | `WJ0211` | Parameter changed and also moved out | HighConfidence |  | A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it |
 | `WJ0212` | Function that changes its parameter used as a value | HighConfidence |  | A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it |
 | `WJ0221` | Windjammer package linked by Cargo.toml but not declared in wj.toml | HighConfidence |  | A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]` |
-| `WJ0222` | Rust half not served: it names a sibling's generated items | HighConfidence |  | A package's hand-written Rust half (`ffi/`) names items that the Windjammer code of a sibling package generates (types, functions), not the sibling's own `ffi` module |
 
 ## Error catalog (translated rustc and intrinsic codes)
 

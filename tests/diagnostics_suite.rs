@@ -57,6 +57,16 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.
+/// One table per severity: a `WJxxxx` code is an error; a warning is a `Wxxxx` code of the lints table.
+#[test]
+fn a_warning_lives_in_the_warnings_table_not_the_error_table() {
+    use windjammer::diagnostics::model::Severity;
+    let misplaced: Vec<&str> = codes::all().filter(|c| c.code.starts_with("WJ") && matches!(c.severity, Severity::Warning)).map(|c| c.code).collect();
+    assert!(misplaced.is_empty(), "warnings with a WJ code (give them a W code in codes_lints.rs): {misplaced:?}");
+    assert!(matches!(codes::lookup("W0019").map(|c| c.severity), Some(Severity::Warning)));
+    assert!(codes::lookup("WJ0222").is_none(), "WJ0222 moved to W0019; a code is never reused");
+}
+
 #[test]
 fn no_unregistered_code_literals_in_source() {
     let mut files = Vec::new();

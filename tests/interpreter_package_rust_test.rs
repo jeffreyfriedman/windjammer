@@ -196,7 +196,7 @@ fn a_rust_module_of_a_dependency_runs_interpreted() {
 }
 
 /// An `extern fn` links by symbol: a package that declares one its own `ffi` does not define (another package's
-/// `ffi` does, as `db-embedded` declares what `db-wal` defines) must not stop its own externs from being served.
+/// `ffi` does, as an app declares what its sibling defines) must not stop its own externs from being served.
 #[test]
 fn a_declared_extern_another_package_defines_does_not_block_the_host() {
     let tmp = tempfile::TempDir::new().unwrap();
