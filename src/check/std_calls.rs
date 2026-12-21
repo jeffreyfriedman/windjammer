@@ -22,7 +22,14 @@ pub fn run(parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
     for p in parsed {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
-        let mut v = Calls { aliases, shadowed: HashSet::new(), loc: Locator::new(&six), macro_locs: Vec::new(), out: &mut *out };
+        let mut v = Calls {
+            aliases,
+            shadowed: HashSet::new(),
+            loc: Locator::new(&six),
+            macro_locs: Vec::new(),
+            import_edit_emitted: false,
+            out: &mut *out,
+        };
         v.imports(&p.program.items);
         v.items(&p.program.items);
     }
@@ -66,6 +73,8 @@ struct Calls<'a, 'o> {
     shadowed: HashSet<String>,
     loc: Locator<'a>,
     macro_locs: Vec<Option<Location>>,
+    /// The `use std::encoding` edit rides on the first removed-decode fix of a file.
+    import_edit_emitted: bool,
     out: &'o mut Vec<Diagnostic>,
 }
 
@@ -141,6 +150,71 @@ impl Calls<'_, '_> {
         }
     }
 
+    /// `String::from_utf8(b)` / `String.from_utf8(b)` / `String::from_utf8_lossy(b)`: removed with the interpreter builtins
+    /// (ADR-0039, one way). The error names `encoding::utf8_decode`; the strict form also carries the machine-applicable
+    /// rewrite (and the `use std::encoding` it needs, once per file).
+    fn removed_decode(&mut self, method: &str, loc: &Option<Location>) {
+        let Some(auto) = crate::stdlib_surface::removed_names::string_decode(method) else {
+            return;
+        };
+        if self.shadowed.contains("String") {
+            return;
+        }
+        let mut d = Diagnostic::error(
+            "WJ0002",
+            format!("cannot find function `{method}` in `String`: `String::{method}` was removed"),
+        );
+        if let Some(sp) = self
+            .loc
+            .word(loc, "String")
+            .or_else(|| self.loc.first_use("String"))
+        {
+            let text = self.loc.ix.text();
+            let after = &text[sp.byte_end..];
+            let sep = ["::", "."].into_iter().find(|s| {
+                after
+                    .strip_prefix(*s)
+                    .is_some_and(|r| r.starts_with(method))
+            });
+            if let Some(sep) = sep {
+                let end = sp.byte_end + sep.len() + method.len();
+                let whole = self.loc.ix.span(sp.byte_start, end);
+                d = d.at(Span {
+                    label: Some("removed: use `encoding::utf8_decode`".to_string()),
+                    ..whole.clone()
+                });
+                if auto {
+                    let mut edits = vec![Edit {
+                        span: Span {
+                            label: None,
+                            ..whole
+                        },
+                        replacement: crate::stdlib_surface::removed_names::UTF8_DECODE.to_string(),
+                    }];
+                    if !self.import_edit_emitted && !text.contains("std::encoding") {
+                        let at = crate::stdlib_surface::removed_names::import_offset(text);
+                        edits.push(Edit {
+                            span: self.loc.ix.span(at, at),
+                            replacement: "use std::encoding\n".to_string(),
+                        });
+                        self.import_edit_emitted = true;
+                    }
+                    d = d.with_fix(Fix {
+                        description: "decode with `encoding.utf8_decode`".to_string(),
+                        applicability: Applicability::MachineApplicable,
+                        edits,
+                    });
+                }
+            }
+        }
+        let help = if auto {
+            "the one bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`); `wj fix` rewrites this call".to_string()
+        } else {
+            "use `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`): invalid UTF-8 is an `Err` naming the first bad byte, never replaced, so there is no lossy form".to_string()
+        };
+        self.out.push(d.with_help(help));
+    }
+
     fn check(&mut self, module: &str, func: &str, loc: &Option<Location>) {
         if std_functions::exists(module, func) != Some(false) {
             return;
@@ -183,6 +257,9 @@ impl Visitor for Calls<'_, '_> {
     fn expr(&mut self, e: &Expression<'_>) {
         match e {
             Expression::Call { function: Expression::Identifier { name, location }, .. } => {
+                if let Some(method) = name.strip_prefix("String::") {
+                    self.removed_decode(method, location);
+                }
                 if let Some((head, func)) = name.rsplit_once("::") {
                     if let Some(m) = self.module_of(head) {
                         self.check(&m, func, location);
@@ -190,6 +267,9 @@ impl Visitor for Calls<'_, '_> {
                 }
             }
             Expression::MethodCall { object: Expression::Identifier { name, .. }, method, location, .. } => {
+                if name == "String" {
+                    self.removed_decode(method, location);
+                }
                 if let Some(m) = self.module_of(name) {
                     self.check(&m, method, location);
                 }

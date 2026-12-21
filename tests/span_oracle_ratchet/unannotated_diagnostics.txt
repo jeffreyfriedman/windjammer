@@ -77,7 +77,6 @@ std/crypto.wj W0007
 std/csv.wj W0001
 std/db.wj W0001
 std/net/mod.wj parse
-std/process.wj W0004
 std/random.wj parse
 std/regex.wj W0007
 std/storage/mod.wj W0007

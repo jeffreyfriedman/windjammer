@@ -7470,6 +7470,17 @@
   },
   {
     "kind": "stdlib",
+    "module": "std::encoding::mod",
+    "name": "utf8_decode",
+    "signature": "fn utf8_decode(data: Vec<u8>) -> Result<string, string>",
+    "source": "std/encoding/mod.wj",
+    "summary": "UTF-8 DECODING / Decode UTF-8 bytes to a string; invalid UTF-8 is an error naming the first bad byte, nothing is replaced. / The other direction is `s.bytes()`.",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
     "module": "std::enumerable",
     "name": "Enumerable",
     "signature": "trait Enumerable<T>",
