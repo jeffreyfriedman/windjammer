@@ -1,0 +1,69 @@
+// `encoding.utf8_decode(bytes)`: valid UTF-8 is the string, invalid UTF-8 is an Err naming the first bad byte.
+// expect: ok héllo
+// expect: err invalid utf-8 sequence of 1 bytes from index 2
+// expect: empty 0
+// expect: kept 6
+// expect: words 2
+// expect: round trip grey
+// expect: truncated err incomplete utf-8 byte sequence from index 0
+// expect: truncated after valid err incomplete utf-8 byte sequence from index 1
+// expect: surrogate err invalid utf-8 sequence of 1 bytes from index 0
+// expect: overlong err invalid utf-8 sequence of 1 bytes from index 0
+// expect: propagated error invalid utf-8 sequence of 1 bytes from index 2
+// expect: propagated truncated incomplete utf-8 byte sequence from index 0
+use std::encoding
+
+fn first_word_count(bytes: Vec<u8>) -> Result<int, string> {
+    let text = encoding.utf8_decode(bytes)?
+    Ok(text.split_whitespace().count())
+}
+
+fn show(label: string, bytes: Vec<u8>) {
+    match encoding.utf8_decode(bytes) {
+        Ok(s) => println("${label} ok ${s}"),
+        Err(e) => println("${label} err ${e}"),
+    }
+}
+
+fn main() {
+    let good: Vec<u8> = [104, 195, 169, 108, 108, 111]
+    match encoding.utf8_decode(good) {
+        Ok(s) => println("ok ${s}"),
+        Err(e) => println("err ${e}"),
+    }
+    let bad: Vec<u8> = [104, 105, 255, 33]
+    match encoding.utf8_decode(bad) {
+        Ok(s) => println("ok ${s}"),
+        Err(e) => println("err ${e}"),
+    }
+    let none: Vec<u8> = []
+    let empty = encoding.utf8_decode(none) ?? "missing"
+    println("empty ${empty.len()}")
+    let reused: Vec<u8> = [104, 195, 169, 108, 108, 111]
+    let decoded = encoding.utf8_decode(reused) ?? ""
+    println("kept ${reused.len()}")
+    let pair: Vec<u8> = [111, 110, 101, 32, 116, 119, 111]
+    match first_word_count(pair) {
+        Ok(n) => println("words ${n}"),
+        Err(e) => println("error ${e}"),
+    }
+    let text = "grey"
+    let bytes: Vec<u8> = text.bytes().collect()
+    let back = encoding.utf8_decode(bytes) ?? ""
+    println("round trip ${back}")
+    show("truncated", [195])
+    show("truncated after valid", [104, 226, 130])
+    show("surrogate", [237, 160, 128])
+    show("overlong", [192, 128])
+    let broken: Vec<u8> = [104, 105, 255, 33]
+    match first_word_count(broken) {
+        Ok(n) => println("propagated words ${n}"),
+        Err(e) => println("propagated error ${e}"),
+    }
+    let cut: Vec<u8> = [195]
+    match first_word_count(cut) {
+        Ok(n) => println("propagated words ${n}"),
+        Err(e) => println("propagated truncated ${e}"),
+    }
+    assert_eq(decoded, "héllo")
+}
