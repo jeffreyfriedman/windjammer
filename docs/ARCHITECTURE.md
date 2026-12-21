@@ -11,7 +11,7 @@ WGSL). For the Rust target the output is then built by `cargo`. Windjammer has n
 rustc is the type checker of last resort (see [ADR-0005](adr/0005-error-strategy.md)).
 
 Workspace crates (`Cargo.toml`): `windjammer` (compiler library plus the `wj`, `windjammer` and `wj-lint` binaries),
-`windjammer-runtime`, `windjammer-lsp`, `windjammer-mcp`. Rust 1.90+.
+`windjammer-runtime`, `windjammer-lsp`, `windjammer-mcp`. Rust 1.100.1 (pinned by `rust-toolchain.toml`).
 
 ## 2. Target layering (what the plan enforces)
 
