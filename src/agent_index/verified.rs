@@ -27,7 +27,7 @@ pub struct ExampleHeader {
     /// `// tests-passed: N` for `*_test.wj` files.
     pub tests_passed: Option<usize>,
     pub tests_failed: Option<usize>,
-    /// `// allow: fs.read=/tmp/**` (repeatable): capabilities the program needs under `wj run` (ADR-0021).
+    /// `// allow: fs.read=$TMP/**` (repeatable): capabilities the program needs under `wj run` (ADR-0021).
     pub allow: Vec<String>,
 }
 

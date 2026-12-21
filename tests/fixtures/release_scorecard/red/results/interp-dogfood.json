@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"ecosystem_failing": 4, "game_failing": 10, "tool_failing": 20}}
+{"schema": 1, "producer": "scripts/results/interp_results.wj dogfood", "generated_epoch": "@NOW@", "commit": "@FIRST@", "values": {"ecosystem_failing": 4, "game_failing": 10, "tool_failing": 20}}

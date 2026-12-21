@@ -1,0 +1,192 @@
+// Runs the --compare fixtures of fixtures/manifest.tsv (one row per fixture: name, wanted exit code, text that must
+// appear, OLD file, NEW file, title) with the given wj, from the repository root:
+//   wj run --allow process --allow 'fs.read=**' bench/interp/probes/fixtures.wj -- <wj>
+// Prints a transcript in the format of red-runs.txt and exits 1 when a fixture does not give its code and text.
+// The fixture files are the committed base with one cell changed; the title says which, and how.
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+/// wj-taint: sanitizer
+/// A manifest path: letters, digits, dot, dash, underscore, slash and colon (a drive letter) only; anything else ends the run.
+fn path_of(s: string) -> string {
+    for ch in s.chars() {
+        let ok = ch.is_alphanumeric() || ch == '.' || ch == '-' || ch == '_' || ch == '/' || ch == ':'
+        if !ok {
+            eprintln("manifest: bad path ${s}")
+            process::exit(2)
+        }
+    }
+    s
+}
+
+/// wj-taint: sanitizer
+/// A reason for the shell, inside single quotes: it must not hold a single quote.
+fn quoted(s: string) -> string {
+    for ch in s.chars() {
+        if ch == '\'' {
+            eprintln("a reason must not hold a single quote")
+            process::exit(2)
+        }
+    }
+    s
+}
+
+/// wj-taint: sanitizer
+/// The line a header prints as its reproduce command: no backtick, dollar, backslash, double quote, pipe, ampersand,
+/// redirection or newline, no `;` outside single quotes, and its single quotes balanced.
+fn checked_command(s: string) -> string {
+    let mut inq = false
+    for ch in s.chars() {
+        let bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || (ch == ';' && !inq)
+        if bad {
+            eprintln("the header's reproduce command holds ${ch}")
+            process::exit(2)
+        }
+        if ch == '\'' {
+            inq = !inq
+        }
+    }
+    if inq {
+        eprintln("the header's reproduce command has an unbalanced single quote")
+        process::exit(2)
+    }
+    s
+}
+
+// The command line after "# Reproduce it" in the header of `path`, without its leading "# ".
+fn header_command(path: string) -> string {
+    let text = match fs::read_to_string(path_of(path)) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("cannot read ${path}: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    let lines = strings.split_lines(text)
+    for k in 0..lines.len() {
+        if lines[k].starts_with("# Reproduce it") && k + 1 < lines.len() {
+            // only the leading "# ": the command itself may hold "# "
+            let line = lines[k + 1]
+            return checked_command(if line.starts_with("# ") { strings.substring(
+                line,
+                2,
+                line.len(),
+            ) } else { line })
+        }
+    }
+    eprintln("${path}: no `# Reproduce it` line in the header")
+    process::exit(2)
+    ""
+}
+
+// The words of a NEW column: a word with a slash is a path under `dir` (a drive-letter path is kept as written); `@path` is the text of that file (a reason), in single quotes.
+fn words_of(column: string, dir: string) -> string {
+    let mut words = ""
+    for w in strings.split(column, " ") {
+        if w.starts_with("@") {
+            let file = path_of("${dir}/${strings.replace(w, "@", "")}")
+            let reason = match fs::read_to_string(file) {
+                Ok(t) => strings.trim(t),
+                Err(e) => {
+                    eprintln("cannot read ${file}: ${e}")
+                    process::exit(2)
+                    ""
+                },
+            }
+            words = "${words} '${quoted(reason)}'"
+        } else {
+            let w2 = path_of(w)
+            // a relative path is under `dir`; a drive-letter path ("C:/x") is absolute and goes through as written
+            let drive = w2.len() >= 2 && strings.substring(w2, 1, 2) == ":"
+            words = if w2.contains("/") && !drive { "${words} ${dir}/${w2}" } else { "${words} ${w2}" }
+        }
+    }
+    words
+}
+
+fn main() {
+    let args = env::args()
+    if args.len() < 2 {
+        eprintln("usage: fixtures.wj -- <wj>")
+        process::exit(2)
+    }
+    let wj = args[args.len() - 1]
+    let dir = "bench/interp/probes"
+    let text = match fs::read_to_string("${dir}/fixtures/manifest.tsv") {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("cannot read the manifest: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    let mut bad = 0
+    let mut ran = 0
+    for line in strings.split_lines(text) {
+        if line == "" || line.starts_with("#") {
+            continue
+        }
+        let c = strings.split(line, "\t")
+        ran += 1
+        let mut shown = "--compare ${c[3]} ${c[4]}"
+        let mut cmd = ""
+        if c[3] == "merge" || c[3] == "reproduce" {
+            // --merge-spreads with the words of the NEW column; `reproduce` also needs the output to equal kernels-base.tsv byte for byte
+            if c[3] == "merge" {
+                let words = words_of(c[4], dir)
+                shown = "--merge-spreads${words}"
+                cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --merge-spreads${words} 2>&1; echo \"rc=$?\""
+            } else {
+                // the command the header of kernels-base.tsv prints, run as printed from the repository root
+                let header = header_command("${dir}/kernels-base.tsv")
+                shown = header
+                cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${header} 2>/dev/null | cmp - ${dir}/kernels-base.tsv; echo \"rc=$?\""
+            }
+        } else if c[3] == "gate" {
+            // a real gate run of the given wj against itself, with the words of the NEW column (the `--base` file is under fixtures/)
+            let words = words_of(c[4], dir)
+            shown = "'${wj}' '${wj}'${words}"
+            cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- '${wj}' '${wj}'${words} 2>&1; echo \"rc=$?\""
+        } else {
+            let old = path_of("${dir}/${c[3]}")
+            let new = path_of("${dir}/${c[4]}")
+            cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --compare ${old} ${new} 2>&1; echo \"rc=$?\""
+        }
+        let out = match process::run(cmd) {
+            Ok(o) => o,
+            Err(e) => "cannot run: ${e}",
+        }
+        let lines = strings.split_lines(strings.trim(out))
+        let got = lines[lines.len() - 1]
+        let need = strings.replace(c[2], "\\t", "\t")
+        let want = "rc=${c[1]}"
+        println("")
+        println("== ${c[5]}")
+        println("$ wj run ... bench/interp/probes/kernels.wj -- ${shown}")
+        for l in lines {
+            if l.contains("FAIL ") || l.contains("A/A FAILED") || l.contains("OVER CAP") || l.contains("\t") && l.starts_with(strings.split(
+                c[2],
+                "\t",
+            )[0]) {
+                println(l)
+            }
+        }
+        println("${got} (expected ${c[1]})")
+        if got != want || !out.contains(need) {
+            eprintln("BAD  ${c[0]}: ${got}, wanted ${want} with text ${need}")
+            bad += 1
+        } else {
+            eprintln("ok   ${c[0]}")
+        }
+    }
+    if ran == 0 {
+        eprintln("BAD  the manifest has no fixture rows")
+        process::exit(1)
+    }
+    if bad > 0 {
+        process::exit(1)
+    }
+}
