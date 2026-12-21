@@ -15,6 +15,7 @@ use crate::backend::*;
 use crate::formats::{Address, Cull, Filter, Format, Topology, VertexFormat};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::ManuallyDrop;
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 fn convert_kind(t: wgpu::DeviceType) -> DeviceKind {
@@ -59,7 +60,7 @@ pub struct WgpuBackend {
     limits: Limits,
     caps: AdapterCaps,
     // ManuallyDrop: `Drop for WgpuBackend` destroys these explicitly, under the device-lifecycle lock.
-    device: ManuallyDrop<wgpu::Device>,
+    device: ManuallyDrop<OwnedDevice>,
     queue: ManuallyDrop<wgpu::Queue>,
     _instance: wgpu::Instance, // a clone of the process-wide instance (see `shared_instance`)
     /// Set by the device-lost callback.
@@ -89,7 +90,13 @@ pub struct WgpuBackend {
 /// process-wide: the first `open` fixes them for the life of the process.
 fn shared_instance() -> wgpu::Instance {
     static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
-    INSTANCE.get_or_init(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())).clone()
+    INSTANCE.get_or_init(new_instance).clone()
+}
+
+/// The one place an instance is created (counted in debug builds, so a test sees a second one).
+fn new_instance() -> wgpu::Instance {
+    lifecycle::instance_created();
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
 }
 
 /// Process-wide device-lifecycle lock: serializes creating and destroying devices, and nothing else (submission,
@@ -104,9 +111,131 @@ fn shared_instance() -> wgpu::Instance {
 /// returned), so no user-held handle can outlive the backend and trigger `vkDestroyDevice` elsewhere. Every
 /// wgpu resource is owned by the tables, and `Drop for WgpuBackend` empties them first, then drops the queue and
 /// the device, all under this lock.
-fn lifecycle_lock() -> MutexGuard<'static, ()> {
+fn lifecycle_lock() -> LifecycleGuard {
     static LIFECYCLE: Mutex<()> = Mutex::new(());
-    lock(&LIFECYCLE)
+    let guard = lock(&LIFECYCLE);
+    lifecycle::entered();
+    LifecycleGuard { _guard: guard }
+}
+
+/// The lifecycle lock, held. In debug builds this thread is also marked as holding it while the guard lives, so
+/// device creation and destruction can check that they run inside it (`lifecycle::check_held`).
+struct LifecycleGuard {
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl Drop for LifecycleGuard {
+    fn drop(&mut self) {
+        // Runs before `_guard` is dropped, so the mark is cleared while the lock is still held.
+        lifecycle::left();
+    }
+}
+
+/// The backend's `wgpu::Device`. Creating one and dropping it are the two points where the driver's device lifecycle
+/// is entered, so both check (debug builds) that this thread holds the lifecycle lock, and both are counted: a device
+/// that is created and never destroyed (a missing `ManuallyDrop::drop`) shows as created > destroyed.
+struct OwnedDevice(wgpu::Device);
+
+impl OwnedDevice {
+    fn new(device: wgpu::Device) -> OwnedDevice {
+        lifecycle::check_held();
+        lifecycle::device_created();
+        OwnedDevice(device)
+    }
+}
+
+impl Deref for OwnedDevice {
+    type Target = wgpu::Device;
+    fn deref(&self) -> &wgpu::Device {
+        &self.0
+    }
+}
+
+impl Drop for OwnedDevice {
+    fn drop(&mut self) {
+        // The wrapped device (and with it the last `vkDestroyDevice` reference this backend holds) is dropped right
+        // after this body, still inside the caller's lock.
+        lifecycle::check_held();
+        lifecycle::device_destroyed();
+    }
+}
+
+/// Debug-only bookkeeping of the device lifecycle. The NVIDIA races the shared instance and the lifecycle lock fix
+/// reproduce only on that driver, so without this nothing fails when either fix is removed. With it, a test on any
+/// adapter (lavapipe in CI) sees a second instance, a device created or destroyed outside the lock, or a device that
+/// is never destroyed. Release builds compile every function here to nothing. Read through
+/// `Device::lifecycle_counters`, which returns plain integers (gate G6).
+mod lifecycle {
+    #[cfg(debug_assertions)]
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+
+    #[cfg(debug_assertions)]
+    static INSTANCES_CREATED: AtomicU64 = AtomicU64::new(0);
+    #[cfg(debug_assertions)]
+    static DEVICES_CREATED: AtomicU64 = AtomicU64::new(0);
+    #[cfg(debug_assertions)]
+    static DEVICES_DESTROYED: AtomicU64 = AtomicU64::new(0);
+    #[cfg(debug_assertions)]
+    static OUTSIDE_LOCK: AtomicU64 = AtomicU64::new(0);
+
+    #[cfg(debug_assertions)]
+    thread_local! {
+        static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(debug_assertions)]
+    fn mark(held: bool) {
+        let _ = HELD.try_with(|h| h.set(held));
+    }
+
+    pub fn entered() {
+        #[cfg(debug_assertions)]
+        mark(true);
+    }
+
+    pub fn left() {
+        #[cfg(debug_assertions)]
+        mark(false);
+    }
+
+    /// The driver's device lifecycle is about to be entered: count it when this thread does not hold the lock.
+    pub fn check_held() {
+        #[cfg(debug_assertions)]
+        if !HELD.try_with(|h| h.get()).unwrap_or(false) {
+            OUTSIDE_LOCK.fetch_add(1, SeqCst);
+        }
+    }
+
+    pub fn instance_created() {
+        #[cfg(debug_assertions)]
+        INSTANCES_CREATED.fetch_add(1, SeqCst);
+    }
+
+    pub fn device_created() {
+        #[cfg(debug_assertions)]
+        DEVICES_CREATED.fetch_add(1, SeqCst);
+    }
+
+    pub fn device_destroyed() {
+        #[cfg(debug_assertions)]
+        DEVICES_DESTROYED.fetch_add(1, SeqCst);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn counters() -> crate::device::LifecycleCounters {
+        crate::device::LifecycleCounters {
+            instances_created: INSTANCES_CREATED.load(SeqCst),
+            devices_created: DEVICES_CREATED.load(SeqCst),
+            devices_destroyed: DEVICES_DESTROYED.load(SeqCst),
+            outside_lock: OUTSIDE_LOCK.load(SeqCst),
+        }
+    }
+}
+
+/// Debug builds only: the lifecycle counters, for `Device::lifecycle_counters`.
+#[cfg(debug_assertions)]
+pub fn lifecycle_counters() -> crate::device::LifecycleCounters {
+    lifecycle::counters()
 }
 
 impl Drop for WgpuBackend {
@@ -131,8 +260,21 @@ impl WgpuBackend {
     /// one (gate G2). `new_without_display_handle_from_env` lets the `WGPU_BACKEND` environment variable
     /// narrow the backend set, which is how a machine with several graphics stacks is steered.
     pub fn open() -> Result<WgpuBackend, String> {
+        WgpuBackend::open_with(pick_adapter)
+    }
+
+    /// Test switch (feature `software-adapter-for-tests`, debug builds only): like `open`, but when the machine has no
+    /// hardware adapter a software one (lavapipe, WARP) is taken, so a GPU-less CI lane runs this whole file.
+    #[cfg(feature = "software-adapter-for-tests")]
+    pub fn open_allowing_software() -> Result<WgpuBackend, String> {
+        WgpuBackend::open_with(crate::adapter::pick_adapter_allowing_software)
+    }
+
+    /// The one open path: `pick` chooses among the enumerated adapters, everything else is shared.
+    fn open_with(pick: fn(&[AdapterInfo]) -> Result<usize, String>) -> Result<WgpuBackend, String> {
         // Held for the whole open: adapter enumeration, `request_adapter` and `request_device` all enter the driver.
         let _lifecycle = lifecycle_lock();
+        lifecycle::check_held();
         let instance = shared_instance();
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
         if adapters.is_empty() {
@@ -143,7 +285,7 @@ impl WgpuBackend {
             }
         }
         let infos: Vec<AdapterInfo> = adapters.iter().map(|a| convert_info(&a.get_info())).collect();
-        let best = pick_adapter(&infos)?;
+        let best = pick(&infos)?;
         let adapter = adapters.into_iter().nth(best).ok_or("adapter list changed during selection")?;
         let l = adapter.limits();
         let f = adapter.features();
@@ -171,8 +313,10 @@ impl WgpuBackend {
             required_limits: l,
             ..Default::default()
         };
+        lifecycle::check_held();
         let (device, queue) = pollster::block_on(adapter.request_device(&desc))
             .map_err(|e| format!("adapter \"{}\" refused to create a device: {}", infos[best].name, e))?;
+        let device = OwnedDevice::new(device);
         let lost: Shared<Option<String>> = Arc::new(Mutex::new(None));
         let stray: Shared<Vec<String>> = Arc::new(Mutex::new(Vec::new()));
         {

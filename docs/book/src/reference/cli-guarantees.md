@@ -9,6 +9,9 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj add` | Add a dependency to wj.toml | tested |
 | `wj add --features` | Comma-separated list of features | tested |
 | `wj add --path` | Local path dependency | tested |
+| `wj add --git` | Git dependency URL | tested |
+| `wj add --rev` | Pin a git dependency to this commit (needs --git; not with --branch) | tested |
+| `wj add --branch` | Follow this branch of a git dependency (needs --git; not with --rev) | tested |
 | `wj agent-index` | Generate agent index artifacts for MCP (errors, stdlib, spec JSON) | tested |
 | `wj agent-index --output` | Output directory | tested |
 | `wj build` | Build a Windjammer project | tested |

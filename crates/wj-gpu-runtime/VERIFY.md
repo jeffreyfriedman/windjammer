@@ -11,7 +11,7 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 
 | Design gate | Status | What closes it |
 |---|---|---|
-| G2 adapter refusal | OPEN (policy unit-tested in `fake_g2_adapter_policy`) | Linux CI with lavapipe only: `Device::open` is `Err` naming llvmpipe/lavapipe |
+| G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
 | G3 compute golden | OPEN (validation and no-panic checks run in `fake_g3_validation`) | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
 | G4 render golden | OPEN (padding strip runs in `fake_g4_readback_padding`) | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
@@ -38,7 +38,14 @@ Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests re
 5. `sh scripts/verify-wj-gpu-mutations.sh` plants every mutant below and requires each named test to go red by its own
    assertion (a compile error does not count), after first requiring the unmutated test green with at least one test run.
    CI runs one step per mutant (`wj-gpu-mutant-<id>`, `sh scripts/verify-wj-gpu-mutations.sh <id>`). `--list` prints the ids.
-6. `WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --test conformance` : real-adapter conformance (needs a GPU outside a sandbox that hides Metal).
+6. `WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --test conformance --test real_lifecycle` : real-adapter conformance and the
+   device lifecycle (needs a GPU outside a sandbox that hides Metal).
+7. GPU-less machines: `WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --features software-adapter-for-tests --test conformance --test real_lifecycle`
+   (debug only; `--release` with the feature is a compile error). The test switch `Device::open_allowing_software` takes the
+   software adapter (lavapipe, `apt install mesa-vulkan-drivers`) when there is no hardware one, so the whole wgpu path runs.
+   Linux CI lane steps `lavapipe` and `wj-gpu-real-lavapipe` (`scripts/ci/jobs/gpu.steps`).
+8. `sh scripts/verify-wj-gpu-mutations.sh --real` : the real-path mutants below, built as in command 7. One lane step each
+   (`wj-gpu-mutant-<id>`).
 Commands 2 and 3 are required because the fake-backend tests never compile the wgpu path. `Cargo.lock` is committed and `--locked` enforces it.
 
 ## Mutants (each must turn its named test red; the script restores the file)
@@ -61,13 +68,25 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
 
+Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). They are read through debug-only
+counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
+lifecycle entries made without the lock), so they fail on any driver, not only the NVIDIA one whose races motivated the fixes.
+
+| id | planted bug | test that goes red |
+|---|---|---|
+| lifecycle-drop | `Drop for WgpuBackend` does not take the lifecycle lock (Colab job 43) | `real_lifecycle::devices_are_created_and_destroyed_under_the_lifecycle_lock` |
+| lifecycle-open | `open` does not take the lifecycle lock (job 43) | same |
+| instance-per-open | each open creates its own instance (job 42) | `real_lifecycle::every_open_shares_one_instance` |
+| device-leak | Drop never runs `ManuallyDrop::drop` on the queue and device | `real_lifecycle::eight_devices_dropped_at_once_are_all_destroyed` |
+| open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
+
 ## Not done (tracked)
 - `wgpu_backend.rs` implements adapter selection, limits and the native-f64 flag; the rest returns "not wired yet".
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
-- `Device::open(precise_math)` of the design, the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`), and
-  the test-adapter switch (lavapipe/WARP behind a cargo feature that release builds cannot contain, owner 2026-12-07).
+- `Device::open(precise_math)` of the design and the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`).
+  The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug builds.
 - Software adapters are still recognized partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
 - wgpu validation errors must become `Err` through error scopes when the backend is wired, and each pass must be validated
   against its pipeline (color target count and formats, the depth target's render-target flag).
-- An automated test that opens the real adapter and asserts hardware (needs a GPU lane).
+- An automated test that opens a real hardware adapter (needs a hardware GPU lane; the Linux lane is lavapipe).
 - `wj_gpu.wji` is a draft: the `&Handle` versus by-value question is unreconciled.
