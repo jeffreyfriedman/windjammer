@@ -51,6 +51,8 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("std_method_edit", "", "v.push(edit a)", "`push` does not change this argument: drop `edit`"),
     ("constructor_edit", "", "let o = Some(edit a)\n    println(\"${o ?? 0}\")", "`Some` does not change this argument"),
     ("tuple_struct_edit", "struct T(int)", "let t = T(edit a)\n    println(\"${t.0}\")", "`T` does not change this argument"),
+    // a method of a value whose type is not known here follows the core types' declarations of its name
+    ("core_method_edit_unknown_receiver", "", "println(\"${vec![1, 2].contains(edit a)}\")", "`contains` does not change this argument: drop `edit`"),
     ("impl_plain_trait_edit", "trait Op { fn go(self, edit p: P) }\nstruct O {}\nimpl Op for O { fn go(self, p: P) { println(\"${p.n}\") } }", "O {}.go(p)", "trait `Op` declares `edit p`, but `O::go` declares `p` without `edit`"),
 ];
 
@@ -72,6 +74,9 @@ const ACCEPTED: &[(&str, &str, &str)] = &[
     ("closure_value_marked", "", "let g = |edit w: Vec<int>| w.push(9)\n    g(edit v)"),
     ("fn_type_param_marked", "fn apply(f: fn(edit Vec<int>), edit w: Vec<int>) { f(edit w) }", "apply(put, edit v)"),
     ("std_method_plain", "", "v.push(a)"),
+    // a callee no declaration describes (`std::mem::swap`, another crate's function): its markers are not checked
+    ("undeclared_function_edit", "", "std::mem::swap(edit a, edit p.n)"),
+    ("core_method_plain_unknown_receiver", "", "println(\"${vec![1, 2].contains(a)}\")"),
     ("a_parameter_named_edit", "fn twice(edit: int) -> int { edit * 2 }", "println(\"${twice(a)}\")"),
 ];
 
@@ -121,6 +126,9 @@ const REFUSED_OTHER: &[(&str, &str, &str, &str, &str)] = &[
     ("receiver_field_is_the_edit_argument", "struct B { n: int }\nimpl B { fn bump_by(self, edit k: int) { self.n += k\n    k = 0 } }", "let mut b = B { n: 1 }\n    b.bump_by(edit b.n)\n    println(\"${b.n}\")", "WJ0219", "the receiver and an `edit` argument reach the same place"),
     ("self_field_is_the_edit_argument", "struct C { n: int }\nimpl C {\n    fn grow(self, edit k: int) { self.n += 1\n    k += 1 }\n    fn run(self) { self.grow(edit self.n) }\n}", "let mut c = C { n: 0 }\n    c.run()\n    println(\"${c.n}\")", "WJ0219", "reach the same place"),
     ("path_call_receiver_is_the_edit_argument", "struct B { n: int }\nimpl B { fn take_from(self, edit o: B) { self.n += o.n\n    o.n = 0 } }", "let mut b = B { n: 1 }\n    B::take_from(edit b, edit b)\n    println(\"${b.n}\")", "WJ0219", "reach the same place"),
+    // a callee no declaration describes may not see one place twice either
+    ("undeclared_function_same_place_twice", "", "std::mem::swap(edit a, edit a)", "WJ0219", "two `edit` arguments reach the same place"),
+    ("undeclared_function_field_of_a_marked_place", "", "std::mem::swap(edit p, edit p.n)", "WJ0219", "reach the same place"),
     // a struct literal's field holds a value: no call is there to take `edit`
     ("struct_field_mut_ref", "struct H { r: int }", "let h = H { r: &mut a }\n    println(\"${h.r}\")", "WJ0220", "a field holds a value"),
     ("local_mut_ref_repointed", "", "let mut r = &mut p\n    r.n += 1\n    r = &mut q\n    r.n += 1", "WJ0220", "use `p` itself"),
@@ -146,6 +154,36 @@ fn overlap_and_local_references_are_refused() {
         let (ok, out) = check(name, items, body);
         if !ok || out.contains("WJ0219") || out.contains("WJ0218") {
             bad.push(format!("--- {name}\n{out}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// WJ0219 reads only the call's own arguments, so it holds whatever decides the callee's markers. One place passed twice
+/// is refused on every route the check takes to a call (class gate, docs/testing/INVARIANTS.md): a route that skips the
+/// overlap check (as the undeclared-function route once did, returning before it) fails here.
+const ONE_PLACE_TWICE: &[(&str, &str, &str)] = &[
+    ("declared_function", "", "two(edit p, edit p)"),
+    ("declared_method_known_receiver", "impl P { fn both(self, edit a: P, edit b: P) { a.n += b.n } }", "q.both(edit p, edit p)"),
+    ("receiver_and_argument", "impl P { fn take(self, edit o: P) { self.n += o.n } }", "p.take(edit p)"),
+    ("path_call_with_receiver", "impl P { fn take(self, edit o: P) { self.n += o.n } }", "P::take(edit p, edit p)"),
+    ("path_call_undeclared", "", "P::frob(edit a, edit a)"),
+    ("closure_value", "", "let g = |edit x: int, edit y: int| x += y\n    g(edit a, edit a)"),
+    ("fn_value_of_unknown_type", "fn add2(edit x: int, edit y: int) { x += y }", "let fs = vec![add2]\n    fs[0](edit a, edit a)"),
+    ("fn_type_parameter", "fn apply(f: fn(edit int, edit int), edit x: int) { f(edit x, edit x) }", "apply(|edit x: int, edit y: int| x += y, edit a)"),
+    ("undeclared_std_function", "", "std::mem::swap(edit a, edit a)"),
+    ("undeclared_method_known_receiver", "", "v.frob(edit a, edit a)"),
+    ("undeclared_method_unknown_receiver", "", "vec![1].frob(edit a, edit a)"),
+    ("core_method_name_unknown_receiver", "", "vec![1].contains(edit a, edit a)"),
+];
+
+#[test]
+fn one_place_twice_is_refused_whatever_the_callee() {
+    let mut bad = Vec::new();
+    for (name, items, body) in ONE_PLACE_TWICE {
+        let (ok, out) = check(&format!("twice_{name}"), items, body);
+        if ok || !out.contains("WJ0219") {
+            bad.push(format!("--- {name}: expected WJ0219\n{out}"));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));

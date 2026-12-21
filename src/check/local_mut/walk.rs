@@ -608,8 +608,11 @@ impl<'f> Walker<'f> {
     /// A call through a function value (`g(edit a)` with `g` a closure or a parameter of type `fn(edit T)`): the value's
     /// type decides the markers, as a declaration does for a direct call (SPEC-OWN-004, WJ0218).
     fn call_through_value(&mut self, function: &Expression<'_>, callee: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
-        if let Some(marks) = self.value_marks(function) {
-            self.check_marks(&marks, callee, arguments, None);
+        match self.value_marks(function) {
+            Some(marks) => self.check_marks(&marks, callee, arguments, None),
+            // a value whose type is not known here: its markers are not checked, but its `edit` places may still not
+            // overlap (WJ0219)
+            None => self.check_overlaps(callee, arguments, None),
         }
     }
 

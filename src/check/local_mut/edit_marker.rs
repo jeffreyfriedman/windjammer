@@ -126,17 +126,27 @@ impl Walker<'_> {
 
     /// A call whose callee no single declaration decides (a std function or method, a constructor, a name two
     /// declarations disagree on, a receiver of unknown type): an `edit` argument is refused unless some declaration of
-    /// that name marks its position. Nothing is required of an unmarked argument.
+    /// that name (the program's, or for a method the core types') marks its position. Nothing is required of an
+    /// unmarked argument. Two `edit` places of the call may never overlap, whatever the callee (WJ0219).
     pub(super) fn check_undecided(&mut self, has_self: bool, callee: &str, arguments: &[(Option<String>, &Expression<'_>)], receiver: Option<&Expression<'_>>) {
         if !self.check_edit {
             return;
         }
+        let leaf = type_name_leaf(callee);
         let mut known = self.facts.marks_by_name(has_self, callee).to_vec();
-        if known.is_empty() && !self.facts.declares_name(callee) && type_name_leaf(callee).starts_with(|c: char| c.is_lowercase()) {
-            // a function or method no file of the program declares (another crate's, a std function such as
-            // `Rc::make_mut`, a method of a std value of unknown type such as `io::stdin().read_line(edit line)`):
-            // its declaration is outside what this check reads, and the build checks the call against it
-            return;
+        if known.is_empty() && !self.facts.declares_name(callee) && leaf.starts_with(|c: char| c.is_lowercase()) {
+            // a function or method no file of the program declares. A method called on a value of unknown type
+            // (`[1, 2].contains(edit a)`) follows the core types' declarations of that name: it changes only what one
+            // of them declares `&mut`.
+            let core = if has_self { self.facts.core.and_then(|core| core.method_marks_by_name(leaf)) } else { None };
+            let Some(core) = core else {
+                // declared nowhere this check reads (`std::mem::swap`, `Rc::make_mut`, another crate's function,
+                // `io::stdin().read_line(edit line)`): which arguments it changes is not known here, so its markers are
+                // not checked. Its `edit` places may still not overlap, whatever it declares (WJ0219).
+                self.check_overlaps(leaf, arguments, receiver);
+                return;
+            };
+            known = core;
         }
         if !has_self {
             // `Q::up(q, ..)` may be a method called with its receiver first, which is marked when `up` changes it
@@ -156,8 +166,12 @@ impl Walker<'_> {
     }
 
     /// Two marked places of one call may not overlap, and neither may the receiver and a marked place: the callee
-    /// would see one place under two names.
-    fn check_overlaps(&mut self, callee: &str, arguments: &[(Option<String>, &Expression<'_>)], receiver: Option<&Expression<'_>>) {
+    /// would see one place under two names. This reads only the call's own arguments, so it holds for every callee,
+    /// declared or not.
+    pub(super) fn check_overlaps(&mut self, callee: &str, arguments: &[(Option<String>, &Expression<'_>)], receiver: Option<&Expression<'_>>) {
+        if !self.check_edit {
+            return;
+        }
         let marked_paths: Vec<(&Expression<'_>, Vec<Seg>)> = arguments
             .iter()
             .filter(|(_, a)| self.is_marked(a))

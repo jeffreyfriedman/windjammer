@@ -114,7 +114,7 @@ impl Lo<'_, '_> {
         for (i, (p, (_, a))) in f.params.iter().zip(arguments.iter()).enumerate() {
             let m = mutated.get(i).copied().unwrap_or(false);
             // `edit place` lends the place, as the registered call binds it (`expr.rs::call`)
-            let a: &'static Expression<'static> = Interpreter::edit_arg(*a);
+            let a: &'static Expression<'static> = Interpreter::edit_arg(a);
             let arg = match a {
                 Expression::Identifier { name, .. } => match self.lookup(name) {
                     Some(Bind::Handle(slot, c @ (Class::Vec(_) | Class::Map(_) | Class::Struct(_)))) if m || vec_retag(&p.type_).is_none() => Arg::Handle(*slot, c.clone()),
