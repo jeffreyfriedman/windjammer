@@ -8,7 +8,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 pub struct Parsed {
     pub file: String,
     pub text: String,
-    /// Keeps the arenas that `program` points into alive.
+    /// The finished parser, for its warnings and node spans; its tokens are freed.
     pub parser: Parser,
     pub program: Program<'static>,
 }
@@ -87,12 +87,15 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
     let mut parser = Parser::new_with_source(tokens, file.to_string(), text.to_string());
     parser.enable_span_log(); // true spans for W0016 (the `self` of a bodyless trait method)
     match quiet(|| parser.parse()) {
-        Ok(Ok(program)) => Some(Parsed {
-            file: file.to_string(),
-            text: text.to_string(),
-            parser,
-            program,
-        }),
+        Ok(Ok(program)) => {
+            parser.discard_tokens();
+            Some(Parsed {
+                file: file.to_string(),
+                text: text.to_string(),
+                parser,
+                program,
+            })
+        }
         Ok(Err(msg)) => {
             // WJ0191 (removed `thread { }` / `<-`) with their fixes; any other syntax error is still reported below
             let removed = super::tasks::removed_forms(&parser, &ix, out);

@@ -2,7 +2,7 @@
 //!
 //! `wj run` checks the program exactly as `wj check` does before interpreting it, and that check is nearly all
 //! of a small program's start-up. Its outcome is a function of: the compiler build (by content, [`compiler_identity`]),
-//! the stdlib and runtime trees baked into it, every input of the check (`inputs`: the reachable `.wj` sources with
+//! the stdlib and runtime trees baked into it, every input of the check (`keyed_inputs`: the reachable `.wj` sources with
 //! their paths, the manifest, lock file, dependency sources and Rust crate surfaces), the flags that change what is
 //! reported (`--no-lint`, the error format), where it runs from (diagnostic paths are printed relative to the working
 //! directory, and `.wj.meta` sidecars are found from it), how the entry is spelled, and the `WJ_*` / `WINDJAMMER_*`
@@ -38,7 +38,7 @@ struct Entry {
 
 /// The key of the check of `path` with these flags, or `None` when this run must not be cached.
 pub fn key(path: &Path, show_lints: bool, format: &str) -> Option<String> {
-    let (_, keyed, _) = super::inputs(path, false).ok()?;
+    let keyed = super::keyed_inputs(&super::Program::at(path).ok()?);
     let mut h = context("wj-run-check")?;
     part(&mut h, &[show_lints as u8]);
     part(&mut h, format.as_bytes());

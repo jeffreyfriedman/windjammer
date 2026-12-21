@@ -103,27 +103,6 @@ fn crate_effects(manifest_dir: &Path) -> crate::ir::effect_facts::CrateEffects {
     out
 }
 
-/// Parse the application's `.wj` files under `path` (a file or a project directory) for the effect pass.
-/// Module paths are the program's (`module_paths`).
-pub fn parse_app_inputs(path: &Path) -> anyhow::Result<Vec<ParsedFile<'static>>> {
-    let files = super::files::collect(path)?;
-    if files.is_empty() {
-        anyhow::bail!("no .wj files under {}", path.display());
-    }
-    let mut programs: Vec<(PathBuf, &'static crate::parser::ast::core::Program<'static>)> = Vec::new();
-    for f in &files {
-        let src = std::fs::read_to_string(f).map_err(|e| anyhow::anyhow!("reading {}: {e}", f.display()))?;
-        let mut lexer = crate::lexer::Lexer::new(&src);
-        let tokens = lexer.tokenize_with_locations();
-        let mut parser = crate::parser::Parser::new_with_source(tokens, f.display().to_string(), src.clone());
-        let program = parser.parse().map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
-        programs.push((f.clone(), Box::leak(Box::new(program))));
-    }
-    let placed: Vec<(&Path, &crate::parser::Program<'static>)> = programs.iter().map(|(f, p)| (f.as_path(), *p)).collect();
-    let paths = module_paths(path, &placed);
-    Ok(programs.into_iter().zip(paths).map(|((f, p), m)| ParsedFile::new(m, f, p)).collect())
-}
-
 /// The module path of every file of the program at `root`: as `placement` has it for a file, else relative to [`module_base`].
 pub(super) fn module_paths(root: &Path, files: &[(&Path, &crate::parser::Program<'static>)]) -> Vec<Vec<String>> {
     super::placement::module_paths(root, files).unwrap_or_else(|| {
