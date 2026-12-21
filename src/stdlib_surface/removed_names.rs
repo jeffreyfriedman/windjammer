@@ -37,7 +37,8 @@ pub const REMOVED_RANGE_METHODS: &[(&str, &str)] = &[("reversed", "rev")];
 /// bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>`. (name, machine-applicable):
 /// `from_utf8` is the same strict decode, so `wj fix` rewrites it; `from_utf8_lossy` returns a plain string and
 /// replaces bad bytes, which no rewrite can preserve, so it is reported with the replacement and left for the author.
-pub const REMOVED_STRING_DECODES: &[(&str, bool)] = &[("from_utf8", true), ("from_utf8_lossy", false)];
+pub const REMOVED_STRING_DECODES: &[(&str, bool)] =
+    &[("from_utf8", true), ("from_utf8_lossy", false)];
 
 /// The one canonical decode, as `wj fix` writes it.
 pub const UTF8_DECODE: &str = "encoding.utf8_decode";
@@ -53,12 +54,18 @@ pub fn removed_string_decode_call(path: &str, method: Option<&str>) -> Option<&'
         Some(_) => return None,
         None => path.strip_prefix(STRING_DECODE_OWNER)?.strip_prefix("::")?,
     };
-    REMOVED_STRING_DECODES.iter().find(|(name, _)| *name == m).map(|(name, _)| *name)
+    REMOVED_STRING_DECODES
+        .iter()
+        .find(|(name, _)| *name == m)
+        .map(|(name, _)| *name)
 }
 
 /// Whether `method` (as in `String::method`) is a removed decode, and if so whether `wj fix` can rewrite it.
 pub fn string_decode(method: &str) -> Option<bool> {
-    REMOVED_STRING_DECODES.iter().find(|(m, _)| *m == method).map(|(_, auto)| *auto)
+    REMOVED_STRING_DECODES
+        .iter()
+        .find(|(m, _)| *m == method)
+        .map(|(_, auto)| *auto)
 }
 
 /// Byte offset where a new `use std::encoding` line goes: before the first `use`, else after the leading comments.
@@ -219,7 +226,11 @@ pub fn fix(src: &str) -> (String, usize) {
                 for sep in ["::", "."] {
                     if let Some(rest) = src[j..hi].strip_prefix(sep) {
                         if rest.starts_with("from_utf8(") {
-                            edits.push((i, j + sep.len() + "from_utf8".len(), UTF8_DECODE.to_string()));
+                            edits.push((
+                                i,
+                                j + sep.len() + "from_utf8".len(),
+                                UTF8_DECODE.to_string(),
+                            ));
                             needs_import = true;
                         }
                     }

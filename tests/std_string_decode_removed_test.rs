@@ -15,7 +15,11 @@ const DOTTED: &str = "fn main() {\n    let bytes: Vec<u8> = [104, 105]\n    let 
 const LOSSY: &str = "fn main() {\n    let bytes: Vec<u8> = [104, 255, 105]\n    println(String::from_utf8_lossy(bytes))\n}\n";
 
 fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 fn write(dir: &TempDir, name: &str, src: &str) -> std::path::PathBuf {
@@ -29,16 +33,42 @@ fn write(dir: &TempDir, name: &str, src: &str) -> std::path::PathBuf {
 #[test]
 fn removed_decodes_are_refused_by_wj_build_and_compiled_runs() {
     let dir = TempDir::new().unwrap();
-    for (name, src, call) in [("strict.wj", STRICT, "from_utf8"), ("dotted.wj", DOTTED, "from_utf8")] {
+    for (name, src, call) in [
+        ("strict.wj", STRICT, "from_utf8"),
+        ("dotted.wj", DOTTED, "from_utf8"),
+    ] {
         let f = write(&dir, name, src);
         let out = dir.path().join(format!("{name}.out"));
-        let build = vec!["build".to_string(), f.display().to_string(), "-o".to_string(), out.display().to_string(), "--check".to_string()];
-        let run = vec!["run".to_string(), "--compiled".to_string(), f.display().to_string()];
+        let build = vec![
+            "build".to_string(),
+            f.display().to_string(),
+            "-o".to_string(),
+            out.display().to_string(),
+            "--check".to_string(),
+        ];
+        let run = vec![
+            "run".to_string(),
+            "--compiled".to_string(),
+            f.display().to_string(),
+        ];
         for args in [build, run] {
-            let o = Command::new(WJ).args(&args).env("CARGO_TARGET_DIR", dir.path().join("target")).env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1").output().unwrap();
+            let o = Command::new(WJ)
+                .args(&args)
+                .env("CARGO_TARGET_DIR", dir.path().join("target"))
+                .env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1")
+                .output()
+                .unwrap();
             let t = text(&o);
-            assert!(!o.status.success() && !t.contains("ok hi") && !t.contains("true"), "{name} {:?} must be refused:\n{t}", &args[..2]);
-            assert!(t.contains("WJ0002") && t.contains(call) && t.contains("encoding::utf8_decode"), "{name} {:?} names the fix:\n{t}", &args[..2]);
+            assert!(
+                !o.status.success() && !t.contains("ok hi") && !t.contains("true"),
+                "{name} {:?} must be refused:\n{t}",
+                &args[..2]
+            );
+            assert!(
+                t.contains("WJ0002") && t.contains(call) && t.contains("encoding::utf8_decode"),
+                "{name} {:?} names the fix:\n{t}",
+                &args[..2]
+            );
         }
     }
 }
@@ -46,13 +76,28 @@ fn removed_decodes_are_refused_by_wj_build_and_compiled_runs() {
 #[test]
 fn removed_decodes_are_errors_that_name_utf8_decode_in_check_and_interpreter() {
     let dir = TempDir::new().unwrap();
-    for (name, src, call) in [("strict.wj", STRICT, "from_utf8"), ("dotted.wj", DOTTED, "from_utf8"), ("lossy.wj", LOSSY, "from_utf8_lossy")] {
+    for (name, src, call) in [
+        ("strict.wj", STRICT, "from_utf8"),
+        ("dotted.wj", DOTTED, "from_utf8"),
+        ("lossy.wj", LOSSY, "from_utf8_lossy"),
+    ] {
         let f = write(&dir, name, src);
         for args in [vec!["check"], vec!["run", "--interpret"]] {
-            let o = Command::new(WJ).args(&args).arg(&f).env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1").output().unwrap();
+            let o = Command::new(WJ)
+                .args(&args)
+                .arg(&f)
+                .env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1")
+                .output()
+                .unwrap();
             let t = text(&o);
-            assert!(!o.status.success(), "{name} {args:?} must be rejected:\n{t}");
-            assert!(t.contains("WJ0002") && t.contains(call) && t.contains("encoding::utf8_decode"), "{name} {args:?} names the fix:\n{t}");
+            assert!(
+                !o.status.success(),
+                "{name} {args:?} must be rejected:\n{t}"
+            );
+            assert!(
+                t.contains("WJ0002") && t.contains(call) && t.contains("encoding::utf8_decode"),
+                "{name} {args:?} names the fix:\n{t}"
+            );
         }
     }
 }
@@ -64,34 +109,88 @@ fn wj_fix_and_check_fix_rewrite_the_strict_decode_the_same_way_and_the_result_ru
     let b = write(&dir, "b.wj", STRICT);
     let fixed = Command::new(WJ).args(["fix"]).arg(&a).output().unwrap();
     assert!(fixed.status.success(), "{}", text(&fixed));
-    Command::new(WJ).args(["check", "--fix"]).arg(&b).output().unwrap();
-    let (ta, tb) = (fs::read_to_string(&a).unwrap(), fs::read_to_string(&b).unwrap());
-    assert!(ta.contains("match encoding.utf8_decode(bytes)") && ta.contains("use std::encoding\n"), "wj fix: {ta}");
+    Command::new(WJ)
+        .args(["check", "--fix"])
+        .arg(&b)
+        .output()
+        .unwrap();
+    let (ta, tb) = (
+        fs::read_to_string(&a).unwrap(),
+        fs::read_to_string(&b).unwrap(),
+    );
+    assert!(
+        ta.contains("match encoding.utf8_decode(bytes)") && ta.contains("use std::encoding\n"),
+        "wj fix: {ta}"
+    );
     assert!(!ta.contains("from_utf8"), "wj fix: {ta}");
     assert_eq!(ta, tb, "wj check --fix and wj fix agree");
-    let again = Command::new(WJ).args(["fix", "--check"]).arg(&a).output().unwrap();
-    assert!(again.status.success(), "a second run changes nothing: {}", text(&again));
-    let run = Command::new(WJ).args(["run", "--interpret"]).arg(&a).env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1").output().unwrap();
-    assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).trim() == "ok hi", "{}", text(&run));
+    let again = Command::new(WJ)
+        .args(["fix", "--check"])
+        .arg(&a)
+        .output()
+        .unwrap();
+    assert!(
+        again.status.success(),
+        "a second run changes nothing: {}",
+        text(&again)
+    );
+    let run = Command::new(WJ)
+        .args(["run", "--interpret"])
+        .arg(&a)
+        .env("WJ_ALLOW_TOOLCHAIN_MISMATCH", "1")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success() && String::from_utf8_lossy(&run.stdout).trim() == "ok hi",
+        "{}",
+        text(&run)
+    );
 }
 
 #[test]
 fn the_lossy_decode_is_reported_and_never_rewritten() {
     let dir = TempDir::new().unwrap();
     let f = write(&dir, "lossy.wj", LOSSY);
-    let o = Command::new(WJ).args(["check", "--error-format", "agent"]).arg(&f).output().unwrap();
-    assert!(text(&o).contains("no lossy form"), "the hint says why there is no rewrite:\n{}", text(&o));
+    let o = Command::new(WJ)
+        .args(["check", "--error-format", "agent"])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert!(
+        text(&o).contains("no lossy form"),
+        "the hint says why there is no rewrite:\n{}",
+        text(&o)
+    );
     Command::new(WJ).args(["fix"]).arg(&f).output().unwrap();
-    Command::new(WJ).args(["check", "--fix"]).arg(&f).output().unwrap();
-    assert_eq!(fs::read_to_string(&f).unwrap(), LOSSY, "no rewrite can keep the replacement characters");
+    Command::new(WJ)
+        .args(["check", "--fix"])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&f).unwrap(),
+        LOSSY,
+        "no rewrite can keep the replacement characters"
+    );
 }
 
 /// The interpreter has no builtin behind either spelling: the diagnostic is not the only thing keeping them out.
 #[test]
 fn the_interpreter_registry_has_no_string_decode_builtins() {
     let registry = windjammer::interpreter::builtins::Registry::standard();
-    for name in ["String::from_utf8", "String::from_utf8_lossy", "string::from_utf8", "string::from_utf8_lossy"] {
-        assert!(!registry.has_function(name), "`{name}` is registered in the interpreter: encoding::utf8_decode is the one decode");
+    for name in [
+        "String::from_utf8",
+        "String::from_utf8_lossy",
+        "string::from_utf8",
+        "string::from_utf8_lossy",
+    ] {
+        assert!(
+            !registry.has_function(name),
+            "`{name}` is registered in the interpreter: encoding::utf8_decode is the one decode"
+        );
     }
-    assert!(registry.has_function("encoding::utf8_decode"), "the one decode is registered");
+    assert!(
+        registry.has_function("encoding::utf8_decode"),
+        "the one decode is registered"
+    );
 }

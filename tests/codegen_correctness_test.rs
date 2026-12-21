@@ -119,9 +119,15 @@ fn corpus_case(name: &str) {
     // `windjammer_runtime` through `wj build`, and must agree with the interpreter and the expectation.
     if src.lines().any(|l| l.starts_with("// needs-runtime:")) {
         let interp = interpret(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(interp.stdout, expect, "{name}: interpreter output differs from the expectation");
+        assert_eq!(
+            interp.stdout, expect,
+            "{name}: interpreter output differs from the expectation"
+        );
         let rust = compiled_with_runtime(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(rust, interp, "{name}: compiled output differs from the interpreter");
+        assert_eq!(
+            rust, interp,
+            "{name}: compiled output differs from the interpreter"
+        );
         return;
     }
     if let Err(e) = check(&src, Some(&expect)) {

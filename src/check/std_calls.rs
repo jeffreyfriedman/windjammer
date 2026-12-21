@@ -22,7 +22,14 @@ pub fn run(parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
     for p in parsed {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
-        let mut v = Calls { aliases, shadowed: HashSet::new(), loc: Locator::new(&six), macro_locs: Vec::new(), import_edit_emitted: false, out: &mut *out };
+        let mut v = Calls {
+            aliases,
+            shadowed: HashSet::new(),
+            loc: Locator::new(&six),
+            macro_locs: Vec::new(),
+            import_edit_emitted: false,
+            out: &mut *out,
+        };
         v.imports(&p.program.items);
         v.items(&p.program.items);
     }
@@ -147,24 +154,49 @@ impl Calls<'_, '_> {
     /// (ADR-0039, one way). The error names `encoding::utf8_decode`; the strict form also carries the machine-applicable
     /// rewrite (and the `use std::encoding` it needs, once per file).
     fn removed_decode(&mut self, method: &str, loc: &Option<Location>) {
-        let Some(auto) = crate::stdlib_surface::removed_names::string_decode(method) else { return };
+        let Some(auto) = crate::stdlib_surface::removed_names::string_decode(method) else {
+            return;
+        };
         if self.shadowed.contains("String") {
             return;
         }
-        let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{method}` in `String`: `String::{method}` was removed"));
-        if let Some(sp) = self.loc.word(loc, "String").or_else(|| self.loc.first_use("String")) {
+        let mut d = Diagnostic::error(
+            "WJ0002",
+            format!("cannot find function `{method}` in `String`: `String::{method}` was removed"),
+        );
+        if let Some(sp) = self
+            .loc
+            .word(loc, "String")
+            .or_else(|| self.loc.first_use("String"))
+        {
             let text = self.loc.ix.text();
             let after = &text[sp.byte_end..];
-            let sep = ["::", "."].into_iter().find(|s| after.strip_prefix(*s).is_some_and(|r| r.starts_with(method)));
+            let sep = ["::", "."].into_iter().find(|s| {
+                after
+                    .strip_prefix(*s)
+                    .is_some_and(|r| r.starts_with(method))
+            });
             if let Some(sep) = sep {
                 let end = sp.byte_end + sep.len() + method.len();
                 let whole = self.loc.ix.span(sp.byte_start, end);
-                d = d.at(Span { label: Some("removed: use `encoding::utf8_decode`".to_string()), ..whole.clone() });
+                d = d.at(Span {
+                    label: Some("removed: use `encoding::utf8_decode`".to_string()),
+                    ..whole.clone()
+                });
                 if auto {
-                    let mut edits = vec![Edit { span: Span { label: None, ..whole }, replacement: crate::stdlib_surface::removed_names::UTF8_DECODE.to_string() }];
+                    let mut edits = vec![Edit {
+                        span: Span {
+                            label: None,
+                            ..whole
+                        },
+                        replacement: crate::stdlib_surface::removed_names::UTF8_DECODE.to_string(),
+                    }];
                     if !self.import_edit_emitted && !text.contains("std::encoding") {
                         let at = crate::stdlib_surface::removed_names::import_offset(text);
-                        edits.push(Edit { span: self.loc.ix.span(at, at), replacement: "use std::encoding\n".to_string() });
+                        edits.push(Edit {
+                            span: self.loc.ix.span(at, at),
+                            replacement: "use std::encoding\n".to_string(),
+                        });
                         self.import_edit_emitted = true;
                     }
                     d = d.with_fix(Fix {

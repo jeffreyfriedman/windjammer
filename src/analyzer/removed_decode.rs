@@ -33,7 +33,11 @@ pub fn gate(program: &Program<'_>) -> Result<(), String> {
 }
 
 fn render(method: &str, line: usize, column: usize) -> String {
-    let fix = if removed_names::string_decode(method) == Some(true) { "; `wj fix` rewrites this call" } else { "; invalid UTF-8 is an `Err` naming the first bad byte, so there is no lossy form" };
+    let fix = if removed_names::string_decode(method) == Some(true) {
+        "; `wj fix` rewrites this call"
+    } else {
+        "; invalid UTF-8 is an `Err` naming the first bad byte, so there is no lossy form"
+    };
     format!("error[{CODE}]: cannot find function `{method}` in `String`: `String::{method}` was removed\n  --> line {line}:{column}\n  = help: the one bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`){fix}")
 }
 
@@ -53,7 +57,11 @@ fn walk_items(items: &[Item<'_>], found: &mut Found) {
         match item {
             Item::Function { decl, .. } => block(&decl.body, found),
             Item::Impl { block: b, .. } => b.functions.iter().for_each(|f| block(&f.body, found)),
-            Item::Trait { decl, .. } => decl.methods.iter().filter_map(|m| m.body.as_ref()).for_each(|b| block(b, found)),
+            Item::Trait { decl, .. } => decl
+                .methods
+                .iter()
+                .filter_map(|m| m.body.as_ref())
+                .for_each(|b| block(b, found)),
             Item::Mod { items: inner, .. } => walk_items(inner, found),
             _ => {}
         }
@@ -75,11 +83,22 @@ fn block(b: &[&Statement<'_>], found: &mut Found) {
 /// The removed decode `e` calls, if any (`String::from_utf8(b)` or `String.from_utf8(b)`), with its line and column.
 fn removed_call(e: &Expression<'_>) -> Option<(&'static str, usize, usize)> {
     let known = match e {
-        Expression::Call { function: Expression::Identifier { name, .. }, .. } => removed_names::removed_string_decode_call(name, None)?,
-        Expression::MethodCall { object: Expression::Identifier { name, .. }, method, .. } => removed_names::removed_string_decode_call(name, Some(method))?,
+        Expression::Call {
+            function: Expression::Identifier { name, .. },
+            ..
+        } => removed_names::removed_string_decode_call(name, None)?,
+        Expression::MethodCall {
+            object: Expression::Identifier { name, .. },
+            method,
+            ..
+        } => removed_names::removed_string_decode_call(name, Some(method))?,
         _ => return None,
     };
-    let (line, column) = e.location().as_ref().map(|l| (l.line, l.column)).unwrap_or((0, 0));
+    let (line, column) = e
+        .location()
+        .as_ref()
+        .map(|l| (l.line, l.column))
+        .unwrap_or((0, 0));
     Some((known, line, column))
 }
 
@@ -99,13 +118,17 @@ fn expr(e: &Expression<'_>, found: &mut Found) {
 
 fn stmt(s: &Statement<'_>, found: &mut Found) {
     match s {
-        Statement::Let { value, else_block, .. } => {
+        Statement::Let {
+            value, else_block, ..
+        } => {
             expr(value, found);
             if let Some(b) = else_block.as_deref() {
                 block(b, found);
             }
         }
-        Statement::Const { value, .. } | Statement::Static { value, .. } | Statement::Expression { expr: value, .. } => expr(value, found),
+        Statement::Const { value, .. }
+        | Statement::Static { value, .. }
+        | Statement::Expression { expr: value, .. } => expr(value, found),
         Statement::Assignment { target, value, .. } => {
             expr(target, found);
             expr(value, found);
@@ -115,7 +138,12 @@ fn stmt(s: &Statement<'_>, found: &mut Found) {
                 expr(v, found);
             }
         }
-        Statement::If { condition, then_block, else_block, .. } => {
+        Statement::If {
+            condition,
+            then_block,
+            else_block,
+            ..
+        } => {
             expr(condition, found);
             block(then_block, found);
             if let Some(b) = else_block.as_deref() {
@@ -135,7 +163,9 @@ fn stmt(s: &Statement<'_>, found: &mut Found) {
             expr(iterable, found);
             block(body, found);
         }
-        Statement::While { condition, body, .. } => {
+        Statement::While {
+            condition, body, ..
+        } => {
             expr(condition, found);
             block(body, found);
         }
