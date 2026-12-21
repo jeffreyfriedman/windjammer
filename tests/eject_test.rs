@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
-use windjammer::agent_index::verified::{load_examples, RustStatus};
+use windjammer::agent_index::verified::{parse_examples, ExampleHeader, RustStatus};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 const TEMPLATES: [&str; 4] = ["cli", "web", "lib", "wasm"];
@@ -38,6 +38,24 @@ fn scratch_dir() -> TempDir {
 
 fn verified_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/verified")
+}
+
+/// The verified corpus in the checkout, sorted by file name, with parsed headers.
+fn load_examples(dir: &Path) -> std::io::Result<Vec<(ExampleHeader, String)>> {
+    let mut files = Vec::new();
+    for p in fs::read_dir(dir)?.map(|e| e.map(|e| e.path())) {
+        let p = p?;
+        if p.extension().and_then(|x| x.to_str()) == Some("wj") {
+            files.push((
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                fs::read_to_string(&p)?,
+            ));
+        }
+    }
+    Ok(parse_examples(&files))
 }
 
 fn wj(cwd: &Path, args: &[&str]) -> std::process::Output {

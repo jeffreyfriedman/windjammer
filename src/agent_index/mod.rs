@@ -11,7 +11,14 @@ use std::path::{Path, PathBuf};
 /// Artifacts that `wj agent-index` renders from the compiler itself, with no repository input beyond `std/`.
 /// None of them is committed: the release and package steps run `wj agent-index -o agent_index` (they are gitignored),
 /// and tests and the MCP server render them in memory with [`render_artifact`].
-pub const ARTIFACTS: [&str; 6] = ["errors.json", "effects_taint.json", "stdlib.json", "spec.json", "changelog.json", "lint_policy.json"];
+pub const ARTIFACTS: [&str; 6] = [
+    "errors.json",
+    "effects_taint.json",
+    "stdlib.json",
+    "spec.json",
+    "changelog.json",
+    "lint_policy.json",
+];
 
 /// Fresh render of one artifact in [`ARTIFACTS`].
 pub fn render_artifact(name: &str) -> Result<serde_json::Value> {
@@ -99,12 +106,6 @@ pub fn errors_json() -> serde_json::Value {
     json!(errors)
 }
 
-/// Registry codes that `errors` (an `errors.json` render) does not list. The gate behind
-/// `mcp_guardrails_test::test_agent_index_errors_cover_registry`; empty means the index covers the registry.
-pub fn codes_missing_from(errors: &serde_json::Value) -> Vec<String> {
-    crate::error_codes::get_registry().all_codes().into_iter().filter(|c| errors.get(&c.code).is_none()).map(|c| c.code.clone()).collect()
-}
-
 pub fn generate_agent_index(output: &Path) -> Result<()> {
     fs::create_dir_all(output).context("create agent_index output dir")?;
 
@@ -125,7 +126,7 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
     )?;
     write_json(
         output.join("docs_index.json"),
-        &serde_json::to_value(docs_search::embedded_index())?,
+        &serde_json::to_value(docs_search::index_of(sources))?,
     )?;
 
     write_json(output.join("index_meta.json"), &index_meta())?;
@@ -292,7 +293,11 @@ mod tests {
         let fresh = render_artifact("stdlib.json").unwrap();
         let listed: Vec<PathBuf> = fs::read_dir(root.join("std")).unwrap().map(|e| e.unwrap().path()).collect();
         assert_eq!(fresh["modules"], json!(stdlib_modules(listed)));
-        assert_eq!(fresh, render_artifact("stdlib.json").unwrap(), "stdlib.json must render identically twice");
+        assert_eq!(
+            fresh,
+            render_artifact("stdlib.json").unwrap(),
+            "stdlib.json must render identically twice"
+        );
     }
 
     #[test]

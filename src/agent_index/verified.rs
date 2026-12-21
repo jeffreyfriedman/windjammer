@@ -1,10 +1,7 @@
 //! Header parsing and manifest generation for the verified example corpus
 //! (`examples/verified/*.wj`). Headers are `// key: value` comment lines at the top of each file.
 
-use anyhow::Result;
 use serde_json::{json, Value};
-use std::fs;
-use std::path::Path;
 
 /// Whether the compiled-Rust path is expected to reproduce the example's output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,36 +72,18 @@ pub fn parse_header(name: &str, src: &str) -> ExampleHeader {
     h
 }
 
-/// All `.wj` examples in `dir`, sorted by file name.
-pub fn load_examples(dir: &Path) -> Result<Vec<(ExampleHeader, String)>> {
-    let mut out = Vec::new();
-    if !dir.exists() {
-        return Ok(out);
-    }
-    let mut paths: Vec<_> = fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wj"))
-        .collect();
-    paths.sort();
-    for p in paths {
-        let src = fs::read_to_string(&p)?;
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        out.push((parse_header(&stem, &src), src));
-    }
-    Ok(out)
-}
-
-pub fn build_manifest(dir: &Path) -> Result<Value> {
-    Ok(manifest_of(&load_examples(dir)?))
-}
-
 /// The manifest of `files` (`(file name, text)`, for example [`super::docs_search::IndexSources::examples`]): the
 /// `.wj` files, ordered by file name.
 pub fn manifest_from_sources(files: &[(String, String)]) -> Value {
+    manifest_of(&parse_examples(files))
+}
+
+/// The examples among `files` (`(file name, text)`): the `.wj` files, ordered by file name, each with its parsed header.
+pub fn parse_examples(files: &[(String, String)]) -> Vec<(ExampleHeader, String)> {
     let mut named: Vec<&(String, String)> =
         files.iter().filter(|(n, _)| n.ends_with(".wj")).collect();
     named.sort_by(|a, b| a.0.cmp(&b.0));
-    let examples: Vec<(ExampleHeader, String)> = named
+    named
         .into_iter()
         .map(|(n, src)| {
             (
@@ -112,8 +91,7 @@ pub fn manifest_from_sources(files: &[(String, String)]) -> Value {
                 src.clone(),
             )
         })
-        .collect();
-    manifest_of(&examples)
+        .collect()
 }
 
 fn manifest_of(examples: &[(ExampleHeader, String)]) -> Value {

@@ -60,7 +60,6 @@ pub fn read_resource(uri: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use windjammer::agent_index::load_artifact;
 
     /// The index files are gitignored build output: with none built, every artifact MCP reads, `index_meta.json`
