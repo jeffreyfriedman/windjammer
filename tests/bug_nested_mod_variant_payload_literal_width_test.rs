@@ -170,7 +170,10 @@ fn same_named_variants_in_two_nested_mods_take_their_own_widths() {
     );
     let generated = fs::read_to_string(out.join("main.rs")).expect("main.rs");
     assert!(generated.contains("wide::Token::Num(1_i64)"), "{generated}");
-    assert!(generated.contains("narrow::Token::Num(2_u8)"), "{generated}");
+    assert!(
+        generated.contains("narrow::Token::Num(2_u8)"),
+        "{generated}"
+    );
 }
 
 fn emitted(src_text: &str) -> String {
@@ -179,10 +182,20 @@ fn emitted(src_text: &str) -> String {
     fs::write(&src, src_text).unwrap();
     let out = tmp.path().join("build");
     let build = Command::new(env!("CARGO_BIN_EXE_wj"))
-        .args(["build", src.to_str().unwrap(), "--output", out.to_str().unwrap(), "--no-cargo"])
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--output",
+            out.to_str().unwrap(),
+            "--no-cargo",
+        ])
         .output()
         .expect("wj build");
-    assert!(build.status.success(), "wj build failed:\n{}", String::from_utf8_lossy(&build.stderr));
+    assert!(
+        build.status.success(),
+        "wj build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
     fs::read_to_string(out.join("main.rs")).expect("main.rs")
 }
 

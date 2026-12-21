@@ -572,16 +572,22 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let stripped = name.strip_prefix("crate::").unwrap_or(name);
         let mut segs = stripped.rsplitn(3, "::");
         let variant = segs.next()?;
-        let Some(enum_name) = segs.next() else { return fields.get(stripped).cloned() };
+        let Some(enum_name) = segs.next() else {
+            return fields.get(stripped).cloned();
+        };
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {
-            return fields.get(stripped).or_else(|| fields.get(&enum_variant)).cloned();
+            return fields
+                .get(stripped)
+                .or_else(|| fields.get(&enum_variant))
+                .cloned();
         }
         // By the enum's identity: the function's own module first (a `Token` declared inside `mod narrow` is the
         // `Token` there, whatever the file's top-level `use wide::Token` brings in, since that import is not in scope
         // inside the module), else the path the file imports it from (`use shapes::Token`), else the top-level enum.
         // Two modules declaring a `Token::Num` are two variants; the bare name never picks between them.
-        let own = (!self.analyzed.module_path.is_empty()).then(|| format!("{}::{enum_name}", self.analyzed.module_path.join("::")));
+        let own = (!self.analyzed.module_path.is_empty())
+            .then(|| format!("{}::{enum_name}", self.analyzed.module_path.join("::")));
         let imported = self.analyzed.imported_paths.get(enum_name).cloned();
         own.into_iter()
             .chain(imported)
