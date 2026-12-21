@@ -1,0 +1,150 @@
+// Opt-in check (a C-step gate of docs/design/interp-soundness/inline-resume-stage3.md): two wj binaries, the parent and
+// the step under review, must behave alike on the interpreter corpus. Each program of tests/engine_parity,
+// tests/f32_parity, tests/drift_corpus, tests/conformance and bench/interp (not scaling) runs with `--engine resolved`
+// at default and at eager loop hotness (WJ_JIT_LOOP_HOT=0), with WJ_JIT_INLINE_STEP off and on, under each binary; the
+// exit code, stdout and stderr must be equal byte for byte (compared by hash). Run from the repository root:
+//   wj run --allow process --allow 'fs.read=**' bench/interp/probes/corpus.wj -- <parent wj> <new wj>
+// Programs are run by absolute path, in a scratch directory. Prints one line per difference and a summary with the number
+// of runs that exited 0 with output on stdout; exits 1 on any difference, and also when fewer than half of the runs did
+// (a corpus that does not run compares nothing). It times nothing; about 3000 short runs. The binaries are arguments:
+// build the parent from its commit, keep both outside the repo.
+//   wj run ... corpus.wj -- --self-test <wj>   runs the first programs with <wj> against itself plus WJ_JIT_DEBUG=1, which
+// adds a `[fast]` line to stderr of every real run: it must find differences (a check that cannot see one fails).
+use std::env
+use std::process
+use std::strings
+
+/// wj-taint: sanitizer
+/// A path from the arguments or from `find`: letters, digits, dot, dash, underscore, slash and tilde only.
+fn path_of(s: string) -> string {
+    for ch in s.chars() {
+        let ok = ch.is_alphanumeric() || ch == '.' || ch == '-' || ch == '_' || ch == '/' || ch == '~'
+        if !ok {
+            eprintln("bad path ${s}")
+            process::exit(2)
+        }
+    }
+    s
+}
+
+// exit code and the hashes of stdout and stderr of one run, in a scratch directory (`file` is an absolute path)
+fn triple(scratch: string, wj: string, hot: string, sw: string, extra: string, file: string) -> string {
+    let cmd = "d='${scratch}'; rm -rf $d; mkdir -p $d; (cd $d && timeout 60 env -u WJ_JIT_INLINE_STEP ${sw} ${hot} ${extra} '${wj}' run --interpret --no-lint --deterministic-time --engine resolved '${file}' </dev/null >$d/o 2>$d/e; echo \"rc=$? out=$(md5sum <$d/o | cut -c1-12) err=$(md5sum <$d/e | cut -c1-12)\"); rm -rf $d"
+    match process::run(cmd) {
+        Ok(o) => strings.trim(o),
+        Err(e) => "cannot run: ${e}",
+    }
+}
+
+// a run that exited 0 with something on stdout (the hash of empty output is d41d8cd98f00)
+fn real_run(t: string) -> bool {
+    t.starts_with("rc=0 ") && !t.contains("out=d41d8cd98f00")
+}
+
+fn main() {
+    let args = env::args()
+    let mut words: Vec<string> = Vec::new()
+    let mut self_test = false
+    for a in args {
+        if a == "--self-test" {
+            self_test = true
+        } else if a != "--" {
+            words.push(a)
+        }
+    }
+    // the first word is the script's own name when the runner passes it: the binaries are the last words
+    if (!self_test && words.len() < 2) || (self_test && words.len() < 1) {
+        eprintln("usage: corpus.wj -- <parent wj> <new wj>   or   corpus.wj -- --self-test <wj>")
+        process::exit(2)
+    }
+    // the runs' scratch directory: under std's temp directory (rooted in TMPDIR on every OS), one per process
+    let scratch = path_of("${env::temp_dir()}/wj-corpus-${process::pid()}")
+    // the tools the runs use must exist: say so, loudly
+    match process::run("for t in timeout md5sum mkdir find sort realpath; do command -v $t >/dev/null || echo missing $t; done; mkdir -p '${scratch}' && rmdir '${scratch}' || echo cannot make ${scratch}") {
+        Ok(o) => {
+            if strings.trim(o) != "" {
+                eprintln("BAD  a tool the check needs is missing: ${strings.trim(o)} (GNU coreutils: timeout, md5sum, realpath)")
+                process::exit(2)
+            }
+        },
+        Err(e) => {
+            eprintln("BAD  cannot run a shell: ${e}")
+            process::exit(2)
+        },
+    }
+    let parent = path_of(words[words.len() - if self_test { 1 } else { 2 }])
+    let new = path_of(words[words.len() - 1])
+    let root = match process::run("pwd") {
+        Ok(o) => path_of(strings.trim(o)),
+        Err(e) => {
+            eprintln("cannot find the working directory: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    for b in [parent, new] {
+        match process::run("test -x '${b}' && echo ok || echo no") {
+            Ok(o) => {
+                if strings.trim(o) != "ok" {
+                    eprintln("BAD  not an executable: ${b}")
+                    process::exit(2)
+                }
+            },
+            Err(e) => {
+                eprintln("BAD  cannot run a shell: ${e}")
+                process::exit(2)
+            },
+        }
+    }
+    let found = match process::run("find tests/engine_parity tests/f32_parity tests/drift_corpus tests/conformance bench/interp -maxdepth 3 -name '*.wj' -not -path '*/scaling/*' | sort") {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln("cannot list the corpus: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    let extra_new = if self_test { "WJ_JIT_DEBUG=1" } else { "" }
+    let limit = if self_test { 40 } else { 1000000 }
+    let mut programs = 0
+    let mut runs = 0
+    let mut real = 0
+    let mut diffs = 0
+    for line in strings.split_lines(found) {
+        if line == "" || programs >= limit {
+            continue
+        }
+        let file = "${root}/${path_of(line)}"
+        programs += 1
+        for hot in ["", "WJ_JIT_LOOP_HOT=0"] {
+            for sw in ["", "WJ_JIT_INLINE_STEP=1"] {
+                let a = triple(scratch, parent, hot, sw, "", file)
+                let b = triple(scratch, new, hot, sw, extra_new, file)
+                runs += 1
+                if real_run(a) && real_run(b) {
+                    real += 1
+                }
+                if a != b {
+                    diffs += 1
+                    println("DIFF ${line} hot=${hot} switch=${sw}: parent[${a}] new[${b}]")
+                }
+            }
+        }
+    }
+    println("programs=${programs} runs=${runs} real_runs=${real} differences=${diffs}")
+    if programs == 0 || real * 2 < runs {
+        eprintln("BAD  fewer than half of the runs exited 0 with output (${real} of ${runs}): the programs are not running")
+        process::exit(1)
+    }
+    if self_test {
+        if diffs == 0 {
+            eprintln("BAD  self-test: WJ_JIT_DEBUG=1 changed no run's output: this check cannot see a difference")
+            process::exit(1)
+        }
+        println("self-test ok: ${diffs} of ${runs} runs differ")
+        return
+    }
+    if diffs > 0 {
+        process::exit(1)
+    }
+}
