@@ -108,10 +108,7 @@ impl check::shared_cache::SharedStore for AnalysisDir {
 fn check_quietly(root: &Path, no_ignore: bool) -> Result<Checked> {
     share_registry_layer();
     share_analysis();
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let result = check::check_path_with(root, &CheckOptions::default(), no_ignore);
-    std::panic::set_hook(previous);
+    let result = crate::quiet_panics::quietly(|| check::check_path_with(root, &CheckOptions::default(), no_ignore));
     result.map(|c| super::widths_gate::add_to(c, root)).map(with_stale_output_warnings)
 }
 
@@ -235,11 +232,8 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
     if use_cache {
         share_analysis();
     }
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
     crate::debug_env::phase("check-start");
-    let checked = check::check_path(path, &CheckOptions::new(use_cache));
-    std::panic::set_hook(previous);
+    let checked = crate::quiet_panics::quietly(|| check::check_path(path, &CheckOptions::new(use_cache)));
     crate::debug_env::phase("check-path");
     let checked = checked?;
     // Rust-leakage lints (W####) do not stop the run; every other error does.

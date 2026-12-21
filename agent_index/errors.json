@@ -549,6 +549,22 @@
     ],
     "title": "Function that changes its caller's variable used where the change would be lost"
   },
+  "WJ0214": {
+    "causes": [
+      "`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported"
+    ],
+    "code": "WJ0214",
+    "example": null,
+    "explanation": "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.",
+    "maturity": "HighConfidence",
+    "rust_codes": [
+      "E0034"
+    ],
+    "solutions": [
+      "Write `a::Port::id(t)` (or `Port::id(t)` under the import you mean), or leave the trait you do not need out of scope."
+    ],
+    "title": "Method call two traits in scope both answer"
+  },
   "WJ0218": {
     "causes": [
       "`fn bump(n: int) { n += 1 }`: `n` is not declared `edit`, so the caller could not tell that `bump(a)` changes `a`."
