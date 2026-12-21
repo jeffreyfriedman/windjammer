@@ -633,7 +633,7 @@ fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option
 pub(super) fn param_write(f: &Found, p: &Parsed, ix: &SourceIndex<'_>, loc: &crate::check::locate::Locator<'_>) -> Option<Diagnostic> {
     debug_assert_eq!(f.binding.kind, Kind::Unmarked);
     let n = &f.binding.name;
-    let ty = f.binding.ty.as_ref().map(|t| crate::parser::type_format::format_wj_type(t)).unwrap_or_else(|| "T".to_string());
+    let ty = f.binding.ty.as_ref().map(crate::parser::type_format::format_wj_type).unwrap_or_else(|| "T".to_string());
     let at = loc.word(&f.at, n)?.with_label(super::label(f));
     let mut d = Diagnostic::error(CODE, format!("parameter `{n}` is changed but is not declared `edit`"))
         .at(at)
