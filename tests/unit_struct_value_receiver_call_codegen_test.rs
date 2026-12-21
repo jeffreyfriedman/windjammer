@@ -80,3 +80,23 @@ fn unit_struct_value_call_output_compiles_with_rustc() {
         .expect("run rustc");
     assert!(out.status.success(), "rustc failed:\n{}\n{rust}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A type with fields is not a value: `Point.get(p)` and `Point::get(p)` both keep the path call
+/// `Point::get(p)` (valid UFCS). Trunk emits exactly this today (checked with the installed wj).
+#[test]
+fn non_unit_struct_self_method_keeps_path_call() {
+    let src = r#"
+struct Point { x: f64 }
+impl Point {
+    fn get(self) -> f64 { self.x }
+}
+fn main() {
+    let p = Point { x: 1.0 }
+    println("${Point.get(p)}")
+    println("${Point::get(p)}")
+}
+"#;
+    let (_dir, rust) = transpile(src);
+    assert_eq!(rust.matches("Point::get(p)").count(), 2, "both forms must emit the path call:\n{rust}");
+    assert!(!rust.contains("Point.get("), "must not emit `Point.get(..)` for a type with fields:\n{rust}");
+}

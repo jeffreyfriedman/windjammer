@@ -425,11 +425,12 @@ impl<'ast> CodeGenerator<'ast> {
             || self.ffi_module_aliases.contains(name)
     }
 
-    /// `Name.method(..)` where `Name` is not a local and `Name::method` is declared with a `self`
-    /// receiver: the call is a method call on the unit-struct value. Decided by the declaration (the same
-    /// rule as the WJ0213 check), never by the name's case.
+    /// `Name.method(..)` where `Name` is declared as a unit struct (`struct Name;`, not a local) and
+    /// `Name::method` is declared with a `self` receiver: the call is a method call on the unit-struct
+    /// value. Any other type keeps the path call `Name::method(x)` (valid UFCS). Decided by the
+    /// declarations (`unit_struct_names`, the signature registry), never by the name's case.
     pub(in crate::codegen::rust) fn names_value_receiver_call(&self, name: &str, method: &str) -> bool {
-        if name.contains("::") || self.identifier_is_local_binding(name) || self.identifier_names_constant(name) {
+        if !self.unit_struct_names.contains(name) || self.identifier_is_local_binding(name) || self.identifier_names_constant(name) {
             return false;
         }
         self.get_signature_with_global(&format!("{name}::{method}"))
