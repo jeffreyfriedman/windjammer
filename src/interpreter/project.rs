@@ -188,16 +188,13 @@ impl Interpreter {
         }
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
-        let mut deferred = self.unbridged_externs.take();
+        let mut deferred = std::mem::take(&mut self.unbridged_externs);
         let c_sigs = super::host_bridge::extern_signatures(&progs).unwrap_or_default();
-        let bridged = |name: &str| {
-            self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || c_sigs.iter().find(|s| s.name == name).is_some_and(super::c_library::callable)
-        };
+        let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
-        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, deferred.as_mut());
-        // the call raises it with its own call site and backtrace (`annotate`), not the first site the preflight saw
-        self.unbridged_externs = deferred.map(|m| m.into_iter().map(|(k, e)| (k, RuntimeError { span: None, ..e })).collect());
+        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
+        self.unbridged_externs = deferred;
         checked?;
         self.finish_registration()
     }
