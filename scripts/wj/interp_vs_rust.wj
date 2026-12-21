@@ -9,12 +9,16 @@
 //
 // The command line grants each program and the work dir (see the PC command in the PR / MODULE.md): --allow process=WJ
 // --allow process=node --allow process=cargo --allow process=git --allow process=uname --allow process=hostname
-// --allow process=WORK/bin/ivr_exe --allow process=WORK/bin/ivr_exe.exe --allow fs.write=TMP/** --allow fs.read=TMP/**
+// --allow process=WORK/bin/ivr_exe --allow process=WORK/bin/ivr_exe.exe --allow fs.write=WORK/** --allow fs.read=WORK/**
 // (+ fs.read of the cargo target dir when --cargo-prefix gates it elsewhere).
-//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ [--runs 7] [--out FILE] [--work DIR] [--only NAME]
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ --work WORK [--runs 7] [--out FILE] [--only NAME]
 //                                                      [--smoke] [--no-node] [--cargo-prefix "CMD ARGS --"]
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --selftest
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --replay FILE
+//
+// --work is required: the workloads' files, the generated projects and the staged executable all go under it. There is no
+// default, because the process grant names one exact path (WORK/bin/ivr_exe), so a per-run name could not be granted, and a
+// fixed one would be shared by every run on the machine. Give each concurrent run its own directory.
 //
 // --check-ladder: after a run with no problems (a valid measurement, or a --smoke run whose workloads all ran: smoke
 // is judged too, though its file stays labeled "smoke"), exit 3 when a class misses the owner ladder (the threshold check;
@@ -25,7 +29,7 @@
 // misses it; 1 the file is not judged: unreadable, not a valid measurement ("valid" true and "mode" "measurement", as
 // release_scorecard.wj requires), missing a workload's runs, or a recorded figure its own runs do not give.
 // `--selftest` also runs generated --replay files (met, slow, wrong figure, invalid) and asserts exit 0, 3 and 1; with
-// `--wj WJ [--script PATH] [--work DIR]` and grants `--allow process=WJ --allow fs.write=DIR/** --allow fs.read=DIR/**`
+// `--wj WJ --work DIR [--script PATH]` and grants `--allow process=WJ --allow fs.write=DIR/** --allow fs.read=DIR/**`
 // it does so through the real `wj run --interpret` process (tests/interp_vs_rust_script_test.rs runs it that way).
 //
 // --smoke: 2 runs, no warm-up, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file).
@@ -68,7 +72,7 @@ const LOAD_QUIET: f64 = 1.5
 
 // ---------------------------------------------------------------- the workload set
 
-// class, name, wj source, node twin ("" = none), needs a writable temp dir
+// class, name, wj source, node twin ("" = none), needs a writable dir (gets the work dir)
 fn workloads() -> Vec<(string, string, string, string, bool)> {
     [
         (LIBRARY, "hashmap", "bench/interp/hashmap.wj", "bench/interp/twins/hashmap.mjs", false),
@@ -654,6 +658,10 @@ fn replay_cases() -> Vec<(string, Json, int)> {
 // given, the real `wj run --interpret <script> -- --replay FILE` process on the same files, checking the process exit
 // status (so a LADDER_EXIT or die() that stops reaching the shell is caught).
 fn replay_contract(wj: string, script: string, work: string) -> bool {
+    if wj.len() > 0 && work.len() == 0 {
+        println("FAIL --selftest with --wj needs --work DIR (a directory of this run's own)")
+        return false
+    }
     let mut ok = true
     let mut n = 0
     for c in replay_cases() {
@@ -1004,7 +1012,7 @@ fn selftest(args: Vec<string>) -> bool {
     if !replay_contract(
         flag(args, "--wj", ""),
         flag(args, "--script", "scripts/wj/interp_vs_rust.wj"),
-        flag(args, "--work", env.temp_dir() + "/wj-interp-vs-rust"),
+        flag(args, "--work", ""),
     ) {
         ok = false
     }
@@ -1276,8 +1284,10 @@ fn main() {
     let only = flag(args, "--only", "")
     let prefix = flag(args, "--cargo-prefix", "")
     let use_node = !has(args, "--no-node")
-    let tmp = env.temp_dir()
-    let work = flag(args, "--work", tmp + "/wj-interp-vs-rust")
+    let work = flag(args, "--work", "")
+    if work.len() == 0 {
+        die("--work DIR is required (a directory of this run's own; the grants name it)")
+    }
     let out_path = flag(
         args,
         "--out",
@@ -1303,18 +1313,18 @@ fn main() {
         }
         if w.4 {
             ia.push("--allow")
-            ia.push("fs.write=${tmp}/**")
+            ia.push("fs.write=${work}/**")
             ia.push("--allow")
-            ia.push("fs.read=${tmp}/**")
+            ia.push("fs.read=${work}/**")
         }
         ia.push(w.2)
-        // a workload that needs a writable directory takes it as its first program argument, the same in all three engines
-        // (the compiled runtime has no env::temp_dir)
+        // a workload that needs a writable directory takes it as its first program argument, the same in all three engines:
+        // the work dir, never the shared OS temp dir (the workload's file names are fixed)
         let mut pargs: Vec<string> = Vec::new()
         if w.4 {
             ia.push("--")
-            ia.push(tmp)
-            pargs.push(tmp)
+            ia.push(work)
+            pargs.push(work)
         }
         let interp = match measure(wj, ia, warm, runs) {
             Ok(r) => r,
@@ -1357,7 +1367,7 @@ fn main() {
         if use_node && w.3.len() > 0 {
             let mut nargs: Vec<string> = [w.3]
             if w.4 {
-                nargs.push(tmp)
+                nargs.push(work)
             }
             match measure("node", nargs, warm, runs) {
                 Ok(n) => {
