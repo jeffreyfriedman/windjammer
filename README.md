@@ -37,7 +37,7 @@ Windjammer is young, so start from its own docs rather than Rust or Python habit
 
 ## Quickstart
 
-Requires Rust 1.90 or newer.
+Builds with Rust 1.100.1 (pinned by `rust-toolchain.toml`; rustup installs it on first build).
 
 <!-- ignore: builds the compiler itself; CI builds wj before running the verified fences below -->
 ```bash,ignore

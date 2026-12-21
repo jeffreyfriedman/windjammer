@@ -5678,7 +5678,10 @@ dependencies = [
 name = "wj-gpu-worker"
 version = "0.50.0"
 dependencies = [
+ "env_logger",
  "libc",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
