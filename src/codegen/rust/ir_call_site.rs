@@ -1652,13 +1652,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         if collecting_ref_vec {
             if let Some(rt) = self.current_function_return_type.as_ref() {
-                let elem_ref: Option<&Type> = match rt {
-                    Type::Vec(inner) => Some(inner.as_ref()),
-                    Type::Parameterized(name, args) if name == "Vec" && args.len() == 1 => {
-                        args.first().map(|t| t as &Type)
-                    }
-                    _ => None,
-                };
+                let elem_ref: Option<&Type> = rt.vec_element_type();
                 if let Some(Type::Reference(inner) | Type::MutableReference(inner)) = elem_ref {
                     expected = safety_type_from_parser_type(
                         &Type::Reference(inner.clone()),
@@ -3196,8 +3190,7 @@ impl<'ast> CodeGenerator<'ast> {
                 p.name == *name && crate::codegen::rust::types::is_windjammer_text_type(&p.type_)
             });
             let binding_is_vec_local = self.local_var_types.get(name).is_some_and(|t| {
-                matches!(t, Type::Vec(_))
-                    || matches!(t, Type::Parameterized(name, _) if name == "Vec")
+                t.is_vec_type()
             });
             let binding_used_as_read_local =
                 self.param_used_as_read_operand(body_refs.as_slice(), name);
@@ -5800,8 +5793,7 @@ impl<'ast> CodeGenerator<'ast> {
                         Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
                         other => other,
                     };
-                    matches!(bare, Type::Vec(_))
-                        || matches!(bare, Type::Parameterized(n, _) if n == "Vec")
+                    bare.is_vec_type()
                 });
             let analyzer_borrows_vec = matches!(
                 text_sig.param_ownership.get(owned_pidx),
@@ -5836,8 +5828,7 @@ impl<'ast> CodeGenerator<'ast> {
                     text_sig.param_ownership.get(owned_pidx),
                     Some(crate::analyzer::OwnershipMode::Owned)
                 ) || text_sig.formal_param_type(owned_pidx).is_some_and(|t| {
-                    matches!(t, Type::Vec(_))
-                        || matches!(t, Type::Parameterized(n, _) if n == "Vec")
+                    t.is_vec_type()
                 }))));
             if coerced.starts_with('&')
                 && !coerced.starts_with("&mut ")
@@ -5913,8 +5904,7 @@ impl<'ast> CodeGenerator<'ast> {
                     match arg_expr {
                         Expression::Identifier { name, .. }
                             if self.local_var_types.get(name).is_some_and(|t| {
-                                matches!(t, Type::Vec(_))
-                                    || matches!(t, Type::Parameterized(n, _) if n == "Vec")
+                                t.is_vec_type()
                             }) =>
                         {
                             format!("{base}.clone()")
