@@ -74,6 +74,7 @@ impl Interpreter {
             type_params: impl_params.iter().chain(decl.type_params.iter()).map(|p| p.name.clone()).collect(),
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
+            bound_trait: None,
         })
     }
 
@@ -82,6 +83,7 @@ impl Interpreter {
         m: &'static TraitMethod<'static>,
         module: usize,
         self_ty: &str,
+        trait_key: &str,
     ) -> Option<Rc<FuncDef>> {
         let body = m.body.as_ref()?;
         Some(Rc::new(FuncDef {
@@ -98,6 +100,7 @@ impl Interpreter {
             type_params: Vec::new(),
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
+            bound_trait: Some(Rc::from(trait_key)),
         }))
     }
 
@@ -318,7 +321,7 @@ impl Interpreter {
                 if self.methods.contains_key(&qualified) {
                     continue;
                 }
-                if let Some(f) = self.func_from_trait_default(m, trait_module, &ty) {
+                if let Some(f) = self.func_from_trait_default(m, trait_module, &ty, &tr) {
                     self.methods.insert(qualified, f.clone());
                     self.methods.entry((ty.clone(), m.name.clone())).or_insert(f);
                 }

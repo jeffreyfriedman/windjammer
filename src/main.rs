@@ -3,6 +3,7 @@
 #![allow(clippy::only_used_in_recursion)]
 
 pub mod analyzer;
+pub mod platform; // The one module that branches on the OS (docs/design/platform-boundary.md)
 pub mod auto_clone; // Automatic clone insertion for ergonomics
 pub mod auto_fix; // Automatic error fixing
 pub mod build_utils;
@@ -51,6 +52,7 @@ pub mod intrinsics; // ADR-0014 language intrinsics registry and surface-syntax 
 pub mod ir;
 pub mod lexer;
 pub mod linter; // Windjammer-specific lints (performance, style, correctness)
+pub mod quiet_panics; // panic-probing callers: silence this thread's panic message, never the process-wide hook
 pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
 pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata; // Cross-module type inference metadata

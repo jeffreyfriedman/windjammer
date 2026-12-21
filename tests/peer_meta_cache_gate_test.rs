@@ -17,6 +17,9 @@ use std::process::Command;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
+#[path = "common/exec_copy.rs"]
+mod exec_copy;
+
 const MANIFEST: &str = "[package]\nname = \"peer_meta_cache\"\nversion = \"0.1.0\"\n";
 
 const LAYOUT: &str = r#"// Probe: `cur` is declared with the wrong type, so `.len()` has no known receiver and its result width comes from
@@ -259,7 +262,7 @@ fn a_copied_compiler_accepts_the_entries_the_original_wrote() {
     let d = tempfile::tempdir().unwrap();
     let copy = d.path().join("bin/wj");
     std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::copy(WJ, &copy).unwrap();
+    exec_copy::copy_executable(Path::new(WJ), &copy);
     let p = project(&d.path().join("p"));
     let cache = d.path().join("cache");
     std::fs::write(p.join("src/layout.wj"), format!("use chain\n{}", std::fs::read_to_string(p.join("src/layout.wj")).unwrap())).unwrap();
