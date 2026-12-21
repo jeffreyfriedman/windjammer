@@ -96,7 +96,10 @@ fn compiled_request_times_out_with_an_error() {
     let (denied_out, denied_err, _) = run(&[], &program(port));
     assert!(denied_out.is_empty() && denied_err.contains("capability denied: net.connect(127.0.0.1)"), "{denied_out}{denied_err}");
     let (out, err, took) = run(&["--allow", "net.connect=127.0.0.1"], &program(port));
-    assert!(out.ends_with("error timed out\n"), "stdout: {out}\nstderr: {err}");
+    assert!(
+        out.ends_with("error timed out\n"),
+        "stdout: {out}\nstderr: {err}"
+    );
     // the build is part of `took`; the request itself must not wait for the server's 4 s silence
     let seen = server.join().unwrap();
     assert!(seen.starts_with("GET /slow HTTP/1.1"), "{seen}");

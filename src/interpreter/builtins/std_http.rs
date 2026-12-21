@@ -485,7 +485,11 @@ pub fn register(r: &mut Registry) {
     }
     r.native("Response", "error_for_status", |_, v, _| {
         let status = resp(v)?.status;
-        Ok(if (200..300).contains(&status) { Value::ok(v.clone()) } else { Value::err(HttpErr::Status(status).to_value()) })
+        Ok(if (200..300).contains(&status) {
+            Value::ok(v.clone())
+        } else {
+            Value::err(HttpErr::Status(status).to_value())
+        })
     });
     r.native("Response", "is_success", |_, v, _| Ok(Value::Bool((200..300).contains(&resp(v)?.status))));
     r.native("Response", "headers", |_, v, _| Ok(Value::Native(Rc::new(HeadersObj(resp(v)?.headers.clone())))));

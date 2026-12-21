@@ -8,14 +8,19 @@
 use std::path::Path;
 
 fn read(rel: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 /// The return type text of `fn <name>(` in `src`, from the first `->` to the opening `{`.
 fn return_type(src: &str, name: &str, after: &str) -> String {
-    let start = src.find(after).unwrap_or_else(|| panic!("`{after}` not found"));
+    let start = src
+        .find(after)
+        .unwrap_or_else(|| panic!("`{after}` not found"));
     let body = &src[start..];
-    let at = body.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name} not found after `{after}`"));
+    let at = body
+        .find(&format!("fn {name}("))
+        .unwrap_or_else(|| panic!("fn {name} not found after `{after}`"));
     let sig = &body[at..];
     let arrow = sig.find("->").expect("a return type");
     let brace = sig[arrow..].find('{').expect("a body");
@@ -29,6 +34,9 @@ fn cap_net_methods_declare_the_error_type_of_std_http() {
     for name in ["get", "post", "put", "delete", "head"] {
         let want = return_type(&http, name, "// Simple HTTP Methods");
         let got = return_type(&cap, name, "impl Net {");
-        assert_eq!(got, want, "std/cap.wj `Net::{name}` must return what std/http.wj `http::{name}` returns");
+        assert_eq!(
+            got, want,
+            "std/cap.wj `Net::{name}` must return what std/http.wj `http::{name}` returns"
+        );
     }
 }
