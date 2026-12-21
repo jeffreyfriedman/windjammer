@@ -128,12 +128,24 @@ fn saturating(op: BinaryOp, v: &Value, args: &[Value]) -> R {
     Ok(Value::Int(r, ty))
 }
 
+/// `Err` when rustc's std defines `method` on no receiver of type `t` (`u32.checked_abs`): the compiled build rejects it
+/// (E0599, WJ0015), so the interpreter refuses it too, from the one table `wj check` reads. `wj check` types only an
+/// annotated name; this covers every other receiver (a suffixed literal binding, a field, an element, an arithmetic
+/// result). A bare literal has no type of its own yet, so it is left to the check.
+fn int_receiver_has(t: IntTy, method: &str) -> R<()> {
+    if t == IntTy::Lit || crate::stdlib_surface::int_receivers::missing_on_int(t.name(), method).is_none() {
+        return Ok(());
+    }
+    Err(semantic(format!("no method named `{method}` found for value of type `{}`", t.name())))
+}
+
 /// The integer `checked_*` methods beyond add/sub/mul/neg, split out of `register_int` to keep it under its length limit.
 fn register_int_checked_more(r: &mut Registry) {
     // The remaining integer `checked_*` methods of rustc's std, with its results: `None` for overflow, a zero divisor,
     // and the inputs a method does not define (a log of zero or less, a negative square root).
     int_pure!(r, "checked_abs", |_, v, _| {
         let (n, t) = int_of(v);
+        int_receiver_has(t, "checked_abs")?;
         // `checked_abs`, not `abs`: `i128::MIN.abs()` itself overflows the host integer
         Ok(n.checked_abs().map_or_else(Value::none, |a| checked_in(t, a)))
     });
@@ -169,6 +181,7 @@ fn register_int_checked_more(r: &mut Registry) {
     });
     int_pure!(r, "checked_isqrt", |_, v, _| {
         let (x, t) = int_of(v);
+        int_receiver_has(t, "checked_isqrt")?;
         if x < 0 {
             return Ok(Value::none());
         }
@@ -183,11 +196,13 @@ fn register_int_checked_more(r: &mut Registry) {
     });
     int_pure!(r, "checked_next_power_of_two", |_, v, _| {
         let (x, t) = int_of(v);
+        int_receiver_has(t, "checked_next_power_of_two")?;
         let p = if x <= 1 { 1 } else { 1i128.checked_shl((x - 1).ilog2() + 1).unwrap_or(i128::MAX) };
         Ok(checked_in(t, p))
     });
     int_pure!(r, "checked_next_multiple_of", |_, v, a| {
         let (x, t) = int_of(v);
+        int_receiver_has(t, "checked_next_multiple_of")?;
         let (m, _) = int_of(&arg(&a, 0, "checked_next_multiple_of")?);
         if m == 0 {
             return Ok(Value::none());
