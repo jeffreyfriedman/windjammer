@@ -109,6 +109,14 @@ pub(crate) fn file_extension_traits(
     names
 }
 
+/// Whether `program` has an inherent impl, the only item an extension trait comes from.
+pub(crate) fn has_inherent_impl(program: &Program<'_>) -> bool {
+    program
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::Impl { block, .. } if block.trait_name.is_none()))
+}
+
 /// A file's module path below the package's source root; the crate root (`mod.wj`, `main.wj`, `lib.wj` at the root) is
 /// the empty path.
 fn package_module_path(root: &Path, file: &Path) -> Option<Vec<String>> {
@@ -280,10 +288,9 @@ pub(crate) fn lower_inherent_impl(
 }
 
 impl<'ast> CodeGenerator<'ast> {
-    /// `use .. as _;` for every extension trait whose methods answer in this file: those of the dependencies this file
-    /// imports from (`use dep::..`; a dependency it does not import adds no method here) and those the other modules of
-    /// its own package declare (`super::`-relative, so subdirectory modules see them too).
-    pub(super) fn extension_trait_imports(&self, program: &Program<'_>) -> String {
+    /// The extension traits of the dependencies this file imports from (`use dep::..`): a dependency it does not import
+    /// adds no method here.
+    fn imported_dependency_traits(&self, program: &Program<'_>) -> Vec<String> {
         let imported: HashSet<&str> = program
             .items
             .iter()
@@ -301,11 +308,40 @@ impl<'ast> CodeGenerator<'ast> {
                 .next()
                 .is_some_and(|dep| imported.contains(dep))
         });
-        let here = self
-            .library_source_root
-            .as_deref()
-            .and_then(|root| package_module_path(root, &self.current_wj_file));
-        if let Some(here) = &here {
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// Whether other modules sit below this file's (the crate root, a `mod.wj`, a file declaring `mod x`). Their
+    /// generated `use super::*` sees every import of this file, private and anonymous ones too.
+    fn may_have_child_modules(&self, program: &Program<'_>) -> bool {
+        self.idiom
+            .package_module
+            .as_ref()
+            .is_some_and(Vec::is_empty)
+            || self.current_wj_file.file_stem().is_some_and(|s| s == "mod")
+            || program.items.iter().any(|i| matches!(i, Item::Mod { .. }))
+    }
+
+    /// The dependency trait imports of a file with child modules, one line per trait, for the start of every function
+    /// body: which packages add methods is decided per calling module, so a child must not inherit its parent's.
+    pub(super) fn function_scope_trait_imports(&self, program: &Program<'_>) -> String {
+        if !self.may_have_child_modules(program) {
+            return String::new();
+        }
+        self.imported_dependency_traits(program)
+            .iter()
+            .map(|path| format!("    #[allow(unused_imports)]\n    use {path} as _;\n"))
+            .collect()
+    }
+
+    /// The file-level imports of the extension traits whose methods answer in this file: those of the dependencies this
+    /// file imports from (unless its functions import them, [`Self::function_scope_trait_imports`]) and those the other
+    /// modules of its own package declare (`super::`-relative, so subdirectory modules see them too).
+    pub(super) fn extension_trait_imports(&self, program: &Program<'_>) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(here) = &self.idiom.package_module {
             // the crate root is a bin's `main.rs`, whose `crate::` paths are rewritten to name the package library
             // (`bin_main_against_lib`): the trait its glob import already brings, never a second copy
             let up = if here.is_empty() {
@@ -313,19 +349,36 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 "super::".repeat(here.len())
             };
-            for (module, name) in self
-                .idiom
-                .package_extension_traits
-                .iter()
-                .filter(|(m, _)| m != here)
-            {
+            let traits = &self.idiom.package_extension_traits;
+            for (module, name) in traits.iter().filter(|(m, _)| m != here) {
                 let module: String = module.iter().map(|m| format!("{m}::")).collect();
-                paths.push(format!("{up}{module}{name}"));
+                // By name, so it shadows the same-named trait of the package library that a bin's own copy of this
+                // module sees through `use super::*` (`main.rs` globs the library): one trait answers, not two.
+                // Module paths `a_b` and `a::b` give one trait name; those stay anonymous.
+                let unique = traits.iter().filter(|(_, n)| n == name).count() == 1;
+                let binding = if unique { "" } else { " as _" };
+                lines.push(format!("use {up}{module}{name}{binding};"));
             }
         }
-        paths.sort();
-        paths.dedup();
-        paths.iter().map(|path| format!("#[allow(unused_imports)]\nuse {path} as _;\n")).collect()
+        if self.idiom.function_scope_imports.is_empty() {
+            let dependencies = self.imported_dependency_traits(program);
+            lines.extend(dependencies.iter().map(|path| format!("use {path} as _;")));
+        }
+        lines.sort();
+        lines
+            .iter()
+            .map(|line| format!("#[allow(unused_imports)]\n{line}\n"))
+            .collect()
+    }
+
+    /// The module this file is in the package being built, and the extension traits every file of the package declares.
+    pub fn set_package_extension_traits(
+        &mut self,
+        module: Option<Vec<String>>,
+        traits: Vec<(Vec<String>, String)>,
+    ) {
+        self.idiom.package_module = module;
+        self.idiom.package_extension_traits = traits;
     }
 
     /// Multipass: the modules whose type names resolve where (`type_defining_modules`), and the extension traits every
@@ -340,34 +393,39 @@ impl<'ast> CodeGenerator<'ast> {
         let Some(root) = self.library_source_root.clone() else {
             return;
         };
+        let here = package_module_path(&root, &self.current_wj_file);
         let deps = crate::module_system::project::find_manifest_dir(&root)
             .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
             .unwrap_or_default();
         let mut traits = Vec::new();
         if deps.is_empty() {
-            self.idiom.package_extension_traits = traits; // no dependency type to extend
+            self.set_package_extension_traits(here, traits); // no dependency type to extend
             return;
         }
         for ((file, _), program) in sources.iter().zip(programs) {
             // only a file with an inherent impl can declare one (most files: no path or set work at all)
-            let inherent =
-                |i: &Item<'_>| matches!(i, Item::Impl { block, .. } if block.trait_name.is_none());
-            if !program.items.iter().any(inherent) {
+            if !has_inherent_impl(program) {
                 continue;
             }
             let Some(module) = package_module_path(&root, file) else {
                 continue;
             };
-            let stem = crate::analyzer::type_collector::wj_file_to_module_path(&root, file)
-                .unwrap_or_default()
-                .join("_");
+            let module_path = crate::analyzer::type_collector::wj_file_to_module_path(&root, file);
+            // a bin's entry is a crate of its own: the package library its modules are built into cannot name it
+            if module.is_empty()
+                && module_path.is_some()
+                && file.file_name().is_none_or(|n| n != "lib.wj")
+            {
+                continue;
+            }
+            let stem = module_path.unwrap_or_default().join("_");
             traits.extend(
                 file_extension_traits(program, &deps, &stem)
                     .into_iter()
                     .map(|t| (module.clone(), t)),
             );
         }
-        self.idiom.package_extension_traits = traits;
+        self.set_package_extension_traits(here, traits);
     }
 
     /// Emit every method of `impl_block` (callee first) into `output`; returns each method's text.

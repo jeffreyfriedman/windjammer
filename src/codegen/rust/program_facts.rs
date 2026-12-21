@@ -52,6 +52,11 @@ pub(crate) struct IdiomScratch {
     /// Every extension trait the package being built declares, `(module path, trait name)`: each of its modules imports
     /// the ones the other modules declare, so the methods answer in every module of the package (subdirectories too).
     pub(crate) package_extension_traits: Vec<(Vec<String>, String)>,
+    /// This file's module path in the package being built (empty for the crate root); `None` when no package is known.
+    pub(crate) package_module: Option<Vec<String>>,
+    /// Imports of other packages' extension traits every function body of this file opens with, instead of the file
+    /// itself: a file with child modules would leak them there (the children's generated `use super::*`).
+    pub(crate) function_scope_imports: String,
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
@@ -160,6 +165,7 @@ impl<'ast> CodeGenerator<'ast> {
         ) {
             *idiom.extension_impl_counts.entry(base).or_insert(0) += 1;
         }
+        self.idiom.function_scope_imports = self.function_scope_trait_imports(program);
     }
 
     /// `opt.copied().unwrap_or(d)` / `.cloned().unwrap_or(d)`: the receiver already yields owned values.
