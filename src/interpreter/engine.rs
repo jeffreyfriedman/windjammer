@@ -36,6 +36,9 @@ pub struct FuncDef {
     /// Per-parameter (self excluded): does the body mutate it? Computed lazily.
     pub mutated: OnceCell<Rc<Vec<bool>>>,
     pub self_mutated: OnceCell<bool>,
+    /// A trait's default method instantiated for an implementor: the trait's key. Inside it, `self.m()` for a method `m`
+    /// the trait declares is that trait's `m` (Rust's `Self: Trait`), not another trait's `m` of the same name.
+    pub bound_trait: Option<Rc<str>>,
 }
 
 pub struct StructDef {
@@ -111,6 +114,8 @@ pub struct Scope {
     pub defers: Vec<&'static Statement<'static>>,
     /// Generic parameters of the running function and what they were bound to (`None` = not inferable).
     pub tparams: Vec<(Rc<str>, Option<Type>)>,
+    /// `FuncDef::bound_trait` of the running function.
+    pub bound_trait: Option<Rc<str>>,
 }
 
 impl Scope {
@@ -123,6 +128,7 @@ impl Scope {
             ret_ty: None,
             defers: Vec::new(),
             tparams: Vec::new(),
+            bound_trait: None,
         }
     }
 }
@@ -158,6 +164,10 @@ pub struct Interpreter {
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
+    /// `x.m()` calls whose receiver's type the resolver could not know while two or more traits in scope declare `m`
+    /// (`resolve::OpenTraitCall`), by the call expression's address: those traits' keys and paths. The call is E0034 when
+    /// the receiver's type implements two of them and has no inherent `m` (the rule `wj check` applies as WJ0214).
+    pub(crate) open_trait_calls: HashMap<usize, Vec<(String, String)>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
@@ -367,6 +377,7 @@ impl Interpreter {
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
             methods: HashMap::new(),
+            open_trait_calls: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
             dup_types: Default::default(),
