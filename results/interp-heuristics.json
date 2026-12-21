@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "producer": "scripts/results/interp_results.wj heuristics",
+  "generated_epoch": 1797870280,
+  "commit": "d6068d757bed",
+  "values": { "sites": 559 }
+}
