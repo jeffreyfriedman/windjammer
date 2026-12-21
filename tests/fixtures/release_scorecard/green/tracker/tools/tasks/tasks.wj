@@ -1,0 +1,24 @@
+// fixture tracker: answers only `list --label interp-correctness --json` (the scorecard's read path)
+use std::env
+use std::process
+
+fn main() {
+    let args: Vec<string> = env::args().collect()
+    let mut label = ""
+    let mut json = false
+    let mut i = 0
+    while i < args.len() {
+        if args[i] == "--label" && i + 1 < args.len() {
+            label = args[i + 1]
+        }
+        if args[i] == "--json" {
+            json = true
+        }
+        i = i + 1
+    }
+    if label != "interp-correctness" || !json {
+        println("usage: list --label interp-correctness --json")
+        process.exit(2)
+    }
+    println("[]")
+}
