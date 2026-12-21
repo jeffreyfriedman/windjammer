@@ -133,10 +133,15 @@ fn saturating(op: BinaryOp, v: &Value, args: &[Value]) -> R {
 /// annotated name; this covers every other receiver (a suffixed literal binding, a field, an element, an arithmetic
 /// result). A bare literal has no type of its own yet, so it is left to the check.
 fn int_receiver_has(t: IntTy, method: &str) -> R<()> {
-    if t == IntTy::Lit || crate::stdlib_surface::int_receivers::missing_on_int(t.name(), method).is_none() {
+    if t == IntTy::Lit
+        || crate::stdlib_surface::int_receivers::missing_on_int(t.name(), method).is_none()
+    {
         return Ok(());
     }
-    Err(semantic(format!("no method named `{method}` found for value of type `{}`", t.name())))
+    Err(semantic(format!(
+        "no method named `{method}` found for value of type `{}`",
+        t.name()
+    )))
 }
 
 /// The integer `checked_*` methods beyond add/sub/mul/neg, split out of `register_int` to keep it under its length limit.
@@ -147,13 +152,15 @@ fn register_int_checked_more(r: &mut Registry) {
         let (n, t) = int_of(v);
         int_receiver_has(t, "checked_abs")?;
         // `checked_abs`, not `abs`: `i128::MIN.abs()` itself overflows the host integer
-        Ok(n.checked_abs().map_or_else(Value::none, |a| checked_in(t, a)))
+        Ok(n.checked_abs()
+            .map_or_else(Value::none, |a| checked_in(t, a)))
     });
     int_pure!(r, "checked_div_euclid", |_, v, a| {
         let (x, t) = int_of(v);
         let (y, _) = int_of(&arg(&a, 0, "checked_div_euclid")?);
         let t = ty_with(t, &a);
-        Ok(x.checked_div_euclid(y).map_or_else(Value::none, |q| checked_in(t, q)))
+        Ok(x.checked_div_euclid(y)
+            .map_or_else(Value::none, |q| checked_in(t, q)))
     });
     int_pure!(r, "checked_rem_euclid", |_, v, a| {
         let (x, t) = int_of(v);
@@ -169,15 +176,27 @@ fn register_int_checked_more(r: &mut Registry) {
     int_pure!(r, "checked_ilog", |_, v, a| {
         let (x, _) = int_of(v);
         let (b, _) = int_of(&arg(&a, 0, "checked_ilog")?);
-        Ok(if x <= 0 || b < 2 { Value::none() } else { Value::some(Value::Int(ilog_of(x, b), IntTy::U32)) })
+        Ok(if x <= 0 || b < 2 {
+            Value::none()
+        } else {
+            Value::some(Value::Int(ilog_of(x, b), IntTy::U32))
+        })
     });
     int_pure!(r, "checked_ilog2", |_, v, _| {
         let (x, _) = int_of(v);
-        Ok(if x <= 0 { Value::none() } else { Value::some(Value::Int(ilog_of(x, 2), IntTy::U32)) })
+        Ok(if x <= 0 {
+            Value::none()
+        } else {
+            Value::some(Value::Int(ilog_of(x, 2), IntTy::U32))
+        })
     });
     int_pure!(r, "checked_ilog10", |_, v, _| {
         let (x, _) = int_of(v);
-        Ok(if x <= 0 { Value::none() } else { Value::some(Value::Int(ilog_of(x, 10), IntTy::U32)) })
+        Ok(if x <= 0 {
+            Value::none()
+        } else {
+            Value::some(Value::Int(ilog_of(x, 10), IntTy::U32))
+        })
     });
     int_pure!(r, "checked_isqrt", |_, v, _| {
         let (x, t) = int_of(v);
@@ -197,7 +216,11 @@ fn register_int_checked_more(r: &mut Registry) {
     int_pure!(r, "checked_next_power_of_two", |_, v, _| {
         let (x, t) = int_of(v);
         int_receiver_has(t, "checked_next_power_of_two")?;
-        let p = if x <= 1 { 1 } else { 1i128.checked_shl((x - 1).ilog2() + 1).unwrap_or(i128::MAX) };
+        let p = if x <= 1 {
+            1
+        } else {
+            1i128.checked_shl((x - 1).ilog2() + 1).unwrap_or(i128::MAX)
+        };
         Ok(checked_in(t, p))
     });
     int_pure!(r, "checked_next_multiple_of", |_, v, a| {
