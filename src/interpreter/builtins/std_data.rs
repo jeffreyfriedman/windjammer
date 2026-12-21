@@ -84,7 +84,8 @@ fn json_ref<T>(v: &Value, f: impl FnOnce(&serde_json::Value) -> T) -> R<T> {
 /// thread so tests running in parallel do not add to each other's count (a `thread_local!` would, but the architecture gate
 /// holds the number of those down).
 #[cfg(test)]
-static JSON_NODES_COPIED: std::sync::Mutex<Vec<(std::thread::ThreadId, u64)>> = std::sync::Mutex::new(Vec::new());
+static JSON_NODES_COPIED: std::sync::Mutex<Vec<(std::thread::ThreadId, u64)>> =
+    std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
 fn json_nodes_add(n: u64) {
@@ -100,7 +101,12 @@ fn json_nodes_add(n: u64) {
 #[cfg(test)]
 fn json_nodes_copied() -> u64 {
     let me = std::thread::current().id();
-    JSON_NODES_COPIED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| *t == me).map_or(0, |(_, c)| *c)
+    JSON_NODES_COPIED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(t, _)| *t == me)
+        .map_or(0, |(_, c)| *c)
 }
 
 #[cfg(test)]
@@ -166,7 +172,9 @@ fn register_json(r: &mut Registry) {
     });
     macro_rules! pred {
         ($path:literal, $m:ident) => {
-            r.func($path, |_, a| Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?, |j| j.$m())?)));
+            r.func($path, |_, a| {
+                Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?, |j| j.$m())?))
+            });
         };
     }
     pred!("json::is_object", is_object);
@@ -189,12 +197,26 @@ fn register_json(r: &mut Registry) {
         let hit = json_ref(&doc, |j| j.get(i).map(json_owned))?;
         Ok(Value::option(hit.map(jv)))
     });
-    r.func("json::as_str", |_, a| Ok(Value::option(json_ref(&arg(&a, 0, "as_str")?, |j| j.as_str().map(s))?)));
-    r.func("json::as_i64", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_i64")?, |j| j.as_i64().map(|n| Value::Int(n as i128, IntTy::I64)))?))
+    r.func("json::as_str", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_str")?, |j| {
+            j.as_str().map(s)
+        })?))
     });
-    r.func("json::as_f64", |_, a| Ok(Value::option(json_ref(&arg(&a, 0, "as_f64")?, |j| j.as_f64().map(Value::float))?)));
-    r.func("json::as_bool", |_, a| Ok(Value::option(json_ref(&arg(&a, 0, "as_bool")?, |j| j.as_bool().map(Value::Bool))?)));
+    r.func("json::as_i64", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_i64")?, |j| {
+            j.as_i64().map(|n| Value::Int(n as i128, IntTy::I64))
+        })?))
+    });
+    r.func("json::as_f64", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_f64")?, |j| {
+            j.as_f64().map(Value::float)
+        })?))
+    });
+    r.func("json::as_bool", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_bool")?, |j| {
+            j.as_bool().map(Value::Bool)
+        })?))
+    });
     r.func("json::len", |_, a| {
         Ok(Value::usize(json_ref(&arg(&a, 0, "len")?, |j| match j {
             serde_json::Value::Array(x) => x.len(),
@@ -204,15 +226,22 @@ fn register_json(r: &mut Registry) {
         })?))
     });
     r.func("json::is_empty", |_, a| {
-        Ok(Value::Bool(json_ref(&arg(&a, 0, "is_empty")?, |j| match j {
-            serde_json::Value::Array(x) => x.is_empty(),
-            serde_json::Value::Object(o) => o.is_empty(),
-            serde_json::Value::String(t) => t.is_empty(),
-            _ => true,
-        })?))
+        Ok(Value::Bool(json_ref(
+            &arg(&a, 0, "is_empty")?,
+            |j| match j {
+                serde_json::Value::Array(x) => x.is_empty(),
+                serde_json::Value::Object(o) => o.is_empty(),
+                serde_json::Value::String(t) => t.is_empty(),
+                _ => true,
+            },
+        )?))
     });
     r.func("json::keys", |_, a| {
-        let keys = json_ref(&arg(&a, 0, "keys")?, |j| j.as_object().map(|o| o.keys().map(|k| s(k)).collect()).unwrap_or_default())?;
+        let keys = json_ref(&arg(&a, 0, "keys")?, |j| {
+            j.as_object()
+                .map(|o| o.keys().map(|k| s(k)).collect())
+                .unwrap_or_default()
+        })?;
         Ok(Value::vec(keys))
     });
     r.func("json::set", |_, a| {
@@ -842,11 +871,20 @@ mod json_ops_tests {
     fn every_read_accessor_copies_only_what_it_returns() {
         let reg = Registry::standard();
         let mut it = Interpreter::new_capturing();
-        let mut call = |p: &str, args: Vec<Value>| reg.function(p).unwrap_or_else(|| panic!("no {p}"))(&mut it, args).unwrap();
+        let mut call = |p: &str, args: Vec<Value>| {
+            reg.function(p).unwrap_or_else(|| panic!("no {p}"))(&mut it, args).unwrap()
+        };
         let n = 400usize;
         let text: String = format!(
             "[{}]",
-            (0..n).map(|i| format!("{{\"id\":{i},\"name\":\"item{i}\",\"tags\":[{},{}]}}", i % 5, i % 7)).collect::<Vec<_>>().join(",")
+            (0..n)
+                .map(|i| format!(
+                    "{{\"id\":{i},\"name\":\"item{i}\",\"tags\":[{},{}]}}",
+                    i % 5,
+                    i % 7
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
         );
         let doc = match call("json::parse", vec![Value::str(text)]) {
             Value::Enum(e) => inner(&e),
@@ -860,7 +898,14 @@ mod json_ops_tests {
         let key = |k: &str| Value::str(k.to_string());
         let before = copied();
         // the whole document: nothing is copied
-        for p in ["is_object", "is_array", "is_string", "is_number", "is_bool", "is_null"] {
+        for p in [
+            "is_object",
+            "is_array",
+            "is_string",
+            "is_number",
+            "is_bool",
+            "is_null",
+        ] {
             call(&format!("json::{p}"), vec![doc.clone()]);
         }
         call("json::len", vec![doc.clone()]);
@@ -871,10 +916,21 @@ mod json_ops_tests {
         call("json::as_f64", vec![doc.clone()]);
         call("json::as_bool", vec![doc.clone()]);
         call("json::get", vec![doc.clone(), key("id")]);
-        assert_eq!(copied() - before, 0, "an accessor copied the whole document");
+        assert_eq!(
+            copied() - before,
+            0,
+            "an accessor copied the whole document"
+        );
         for k in 0..n {
             let item = some(call("json::get_index", vec![doc.clone(), Value::usize(k)]));
-            for p in ["is_object", "is_array", "is_string", "is_number", "is_bool", "is_null"] {
+            for p in [
+                "is_object",
+                "is_array",
+                "is_string",
+                "is_number",
+                "is_bool",
+                "is_null",
+            ] {
                 call(&format!("json::{p}"), vec![item.clone()]);
             }
             call("json::len", vec![item.clone()]);
