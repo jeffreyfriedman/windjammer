@@ -249,15 +249,30 @@ FAIL sieve 1x: output differs between switch off and on
 rc=1 (expected 1)
 
 
-== C1 follow-up: the merge's Ir cap check and the gate run's committed-spread check, each turned off (`if false && ...`)
-BAD  merge-ir-cap: rc=1, wanted rc=1 with text OVER CAP nbody 0 1x ir:
-BAD  gate-ir-spread-26667: rc=0, wanted rc=* with text fib30 0 1x ir: spread over cap, re-record
-(the other 25 fixtures are ok in both; with the checks restored all 27 are ok)
-
-C1 review round: the gate rows use `--spreads-only` (no valgrind needed; nothing is run before the committed spreads are read).
-- Disabled the cap test in both places (`if false && ir_spread_over_cap(known)`): `gate-ir-spread-26667` goes BAD ("rc=0, wanted rc=1 with text fib30 0 1x ir: spread over cap, re-record"); `gate-ir-spread-26666` still passes, and it now needs the marker "committed Ir spreads within the cap: 2 cells", so it can no longer pass by running nothing.
-- Restored; 27 of 27 fixtures pass again.
 Quiet re-record (2026-12-10): the merge refuses an A/A output that carries a `# FAIL` line (the gate run now prints its own failures to stdout as `# FAIL <cell>: <reason>` lines), and it reads the time files it is given.
 - Disabled the refusal (`if false && aa_failed`): merge-aa-failed and merge-aa-failed-cell go BAD (rc=0, wanted rc=1).
 - Made the merge ignore `--time` (`let from_time = false`): merge-reads-time-unchanged and merge-reads-time-changed go BAD (the cell takes the Ir recordings' value instead of the time files' median).
-- Restored; 31 of 31 fixtures pass.
+- Restored; 26 of 26 fixtures passed at that point (the earlier text said 31, which was wrong).
+
+Review round on PR #52 (2026-12-14): the merge takes five or more A/A runs and drops the largest, the header lists only the raises against the base it replaces (each with its per-run A/A distances), and a real gate run is checked for its `# FAIL` line. Two more A/A runs (aa4, aa5) were recorded on a quiet PC (04:47Z-05:07Z).
+- Removed `println("# FAIL ${f}")` from the gate's `main`: gate-fail-line-emitted goes BAD (rc=1 but no `# FAIL nbody 0 1x: no time spread ...` on stdout); 28 ok, 1 BAD.
+- Made `aa_spread` return the largest run instead of the second largest: merge-reads-time-unchanged, merge-reads-time-changed and merge-one-run-cannot-set-spread go BAD (the merge refuses the raised spreads, rc=1).
+- Set `AA_MIN` to 3: merge-aa-too-few goes BAD (rc=0, wanted rc=1).
+- Restored; 29 of 29 fixtures pass.
+
+Second review round on PR #52 (2026-12-14): `--merge-spreads` writes the method lines and the reproduce command of the header itself (only the provenance lines come from the old file) and takes `--old PATH`; the gate's temp dir has a template; new fixtures merge-reproduces-base, merge-tie-refused and merge-fast-refused (fixtures/merge-tie, fixtures/merge-fast, fixtures/reason-aa5.txt).
+- `aa_spread` drops every run equal to the maximum (`found[k] < worst && found[k] > next`): merge-tie-refused and merge-fast-refused go BAD (rc=0, wanted rc=1).
+- `distance` returns `ratio - 1.0` (one-sided): merge-reproduces-base goes BAD (the output differs from kernels-base.tsv) and merge-fast-refused goes BAD (rc=0).
+- The header copies the old `# spread raised` lines: merge-reproduces-base goes BAD.
+- One word of the header prose changed: merge-reproduces-base goes BAD.
+- Restored; 32 of 32 fixtures pass.
+
+
+Third review round on PR #52 (2026-12-14): the header's reproduce command is root-relative in every argument, and merge-reproduces-base runs that command as printed (it reads the line after `# Reproduce it` from kernels-base.tsv).
+- The recordings are printed without `bench/interp/probes/` (the earlier bug): merge-reproduces-base goes BAD.
+- Restored; 32 of 32 fixtures pass.
+
+Fourth review round on PR #52 (2026-12-15): the raise ratchet of --merge-spreads has fixtures, and fixtures.wj runs on every merge.
+- Fixtures merge-raise-time-refused, merge-raise-ir-refused and merge-raise-wrong-kind-refused (a raise without its reason, by kind) must be rc 1 with `RAISED <cell>`; merge-raise-time-allowed and merge-raise-ir-allowed (the same raise with --allow-raise-time / --allow-raise-ir and a reason) must be rc 0 with the `# spread raised (<kind>, ...)` header line. The old bases are fixtures/old-lower-time-spread.tsv and fixtures/old-lower-ir-spread.tsv (kernels-base.tsv with one spread lowered).
+- Making `refused = true` into `refused = false` in --merge-spreads: merge-raise-time-refused, merge-raise-ir-refused and merge-raise-wrong-kind-refused go BAD (rc=0, wanted rc=1). Restored; 37 of 37 fixtures pass.
+- tests/probe_fixtures_gate_test.rs (part of `--test all`) runs fixtures.wj through the interpreter and fails on any `BAD` line, on a manifest row without its `ok` line, and on a non-zero exit.

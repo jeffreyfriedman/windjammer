@@ -1,7 +1,6 @@
 // Runs the --compare fixtures of fixtures/manifest.tsv (one row per fixture: name, wanted exit code, text that must
 // appear, OLD file, NEW file, title) with the given wj, from the repository root:
 //   wj run --allow process --allow 'fs.read=**' bench/interp/probes/fixtures.wj -- <wj>
-// The opt-in corpus comparison of two binaries is corpus.wj in this directory (it needs two builds, so it is not a fixture).
 // Prints a transcript in the format of red-runs.txt and exits 1 when a fixture does not give its code and text.
 // The fixture files are the committed base with one cell changed; the title says which, and how.
 use std::env
@@ -20,6 +19,84 @@ fn path_of(s: string) -> string {
         }
     }
     s
+}
+
+/// wj-taint: sanitizer
+/// A reason for the shell, inside single quotes: it must not hold a single quote.
+fn quoted(s: string) -> string {
+    for ch in s.chars() {
+        if ch == '\'' {
+            eprintln("a reason must not hold a single quote")
+            process::exit(2)
+        }
+    }
+    s
+}
+
+/// wj-taint: sanitizer
+/// The line a header prints as its reproduce command: no backtick, dollar, backslash, double quote, pipe, ampersand,
+/// redirection or newline, no `;` outside single quotes, and its single quotes balanced.
+fn checked_command(s: string) -> string {
+    let mut inq = false
+    for ch in s.chars() {
+        let bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || (ch == ';' && !inq)
+        if bad {
+            eprintln("the header's reproduce command holds ${ch}")
+            process::exit(2)
+        }
+        if ch == '\'' {
+            inq = !inq
+        }
+    }
+    if inq {
+        eprintln("the header's reproduce command has an unbalanced single quote")
+        process::exit(2)
+    }
+    s
+}
+
+// The command line after "# Reproduce it" in the header of `path`, without its leading "# ".
+fn header_command(path: string) -> string {
+    let text = match fs::read_to_string(path_of(path)) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("cannot read ${path}: ${e}")
+            process::exit(2)
+            ""
+        },
+    }
+    let lines = strings.split_lines(text)
+    for k in 0..lines.len() {
+        if lines[k].starts_with("# Reproduce it") && k + 1 < lines.len() {
+            return checked_command(strings.replace(lines[k + 1], "# ", ""))
+        }
+    }
+    eprintln("${path}: no `# Reproduce it` line in the header")
+    process::exit(2)
+    ""
+}
+
+// The words of a NEW column: a word with a slash is a path under `dir`; `@path` is the text of that file (a reason), in single quotes.
+fn words_of(column: string, dir: string) -> string {
+    let mut words = ""
+    for w in strings.split(column, " ") {
+        if w.starts_with("@") {
+            let file = path_of("${dir}/${strings.replace(w, "@", "")}")
+            let reason = match fs::read_to_string(file) {
+                Ok(t) => strings.trim(t),
+                Err(e) => {
+                    eprintln("cannot read ${file}: ${e}")
+                    process::exit(2)
+                    ""
+                },
+            }
+            words = "${words} '${quoted(reason)}'"
+        } else {
+            let w2 = path_of(w)
+            words = if w2.contains("/") { "${words} ${dir}/${w2}" } else { "${words} ${w2}" }
+        }
+    }
+    words
 }
 
 fn main() {
@@ -48,23 +125,23 @@ fn main() {
         ran += 1
         let mut shown = "--compare ${c[3]} ${c[4]}"
         let mut cmd = ""
-        if c[3] == "merge" {
-            // --merge-spreads with the recordings listed in the NEW column (space separated paths and flag words)
-            let mut words = ""
-            for w in strings.split(c[4], " ") {
-                let w2 = path_of(w)
-                words = if w2.contains("/") { "${words} ${dir}/${w2}" } else { "${words} ${w2}" }
+        if c[3] == "merge" || c[3] == "reproduce" {
+            // --merge-spreads with the words of the NEW column; `reproduce` also needs the output to equal kernels-base.tsv byte for byte
+            if c[3] == "merge" {
+                let words = words_of(c[4], dir)
+                shown = "--merge-spreads${words}"
+                cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --merge-spreads${words} 2>&1; echo \"rc=$?\""
+            } else {
+                // the command the header of kernels-base.tsv prints, run as printed from the repository root
+                let header = header_command("${dir}/kernels-base.tsv")
+                shown = header
+                cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${header} 2>/dev/null | cmp - ${dir}/kernels-base.tsv; echo \"rc=$?\""
             }
-            shown = "--merge-spreads${words}"
-            cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --merge-spreads${words} 2>&1; echo \"rc=$?\""
         } else if c[3] == "gate" {
-            // the gate's check of the committed spreads of one kernel (fib30, 1x, the same release binary as base and new)
-            // in a scratch root whose kernels-base.tsv is the NEW column's file; `--spreads-only` stops before any kernel
-            // runs, so no valgrind is needed
-            let base = path_of("${dir}/${c[4]}")
-            let scratch = "${env::temp_dir()}/wj-fixtures-${process::pid()}"
-            shown = "BASE NEW --kernels fib30 --sizes 1x --spreads-only (kernels-base.tsv = ${c[4]})"
-            cmd = "W=$(realpath '${wj}'); K=$(realpath ${dir}/kernels.wj); R='${scratch}'; rm -rf $R; mkdir -p $R/bench/interp/probes; ln -s $(realpath bench/interp/scaling) $R/bench/interp/scaling; ln -s $(realpath bench/interp/startup) $R/bench/interp/startup; cp ${base} $R/bench/interp/probes/kernels-base.tsv; (cd $R && env WJ_NO_STALE_WARN=1 $W run --allow process --allow 'fs.read=**' $K -- $W $W --kernels fib30 --sizes 1x --spreads-only 2>&1); echo \"rc=$?\"; rm -rf $R"
+            // a real gate run of the given wj against itself, with the words of the NEW column (the `--base` file is under fixtures/)
+            let words = words_of(c[4], dir)
+            shown = "'${wj}' '${wj}'${words}"
+            cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- '${wj}' '${wj}'${words} 2>&1; echo \"rc=$?\""
         } else {
             let old = path_of("${dir}/${c[3]}")
             let new = path_of("${dir}/${c[4]}")
@@ -82,7 +159,7 @@ fn main() {
         println("== ${c[5]}")
         println("$ wj run ... bench/interp/probes/kernels.wj -- ${shown}")
         for l in lines {
-            if l.contains("FAIL ") || l.contains("A/A FAILED") || l.contains("OVER CAP") || l.contains("RAISED") || l.contains("spread raised") || l.contains("spread over") || l.contains("committed Ir spreads within") || l.contains("\t") && l.starts_with(strings.split(
+            if l.contains("FAIL ") || l.contains("A/A FAILED") || l.contains("OVER CAP") || l.contains("\t") && l.starts_with(strings.split(
                 c[2],
                 "\t",
             )[0]) {
