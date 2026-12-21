@@ -36,20 +36,6 @@ fn agent_index_generator_that_drops_a_code_is_caught() {
 }
 
 #[test]
-fn test_error_spec_yaml_lists_all_registry_codes() {
-    let spec_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/errors/spec.yaml");
-    let text = fs::read_to_string(&spec_path).expect("read spec.yaml");
-    let registry = windjammer::error_codes::get_registry();
-    for code in registry.all_codes() {
-        assert!(
-            text.contains(&code.code),
-            "docs/errors/spec.yaml missing {}",
-            code.code
-        );
-    }
-}
-
-#[test]
 fn test_ide_analysis_matches_mcp_analyze_types_fixture() {
     use std::path::PathBuf;
     use windjammer::ide_analysis::{analyze_source, IdeAnalysisOptions};

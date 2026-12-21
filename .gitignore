@@ -120,3 +120,5 @@ crates/windjammer-playground/target/
 /agent_index/lint_policy.json
 /agent_index/docs_index.json
 /agent_index/index_meta.json
+# The verified-example manifest: built by `wj agent-index` from examples/verified/*.wj headers.
+/examples/verified/manifest.json

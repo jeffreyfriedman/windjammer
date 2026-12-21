@@ -2,8 +2,9 @@
 
 The answer to "is it ready?" is a table of numbers, each against a fixed threshold, produced by
 `scripts/wj/release_scorecard.wj`. Nothing on this page is typed by hand: the definition and the latest run are
-generated regions (`wj run scripts/wj/release_scorecard.wj -- --write`), and CI runs `-- --check` to prove the page
-matches the script and `docs/generated/release_scorecard.json`.
+generated regions (`wj run scripts/wj/release_scorecard.wj -- --write`, run by the weekly routine and the merge train,
+which then run `-- --check-committed` to prove the page matches the script and `docs/generated/release_scorecard.json`).
+PRs never regenerate it: their gate, `-- --check`, checks a fresh render.
 
 GREEN means the target is met, AMBER means within reach, RED means not yet. Criteria that need a build or a quiet machine
 read `results/*.json` files written by the verification flow (see `results/README.md`); an absent file shows MISSING and
