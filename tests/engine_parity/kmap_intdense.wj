@@ -25,15 +25,15 @@ fn digest(m: &HashMap<int, int>) -> int {
 }
 
 fn get_or(m: &HashMap<int, int>, k: int, d: int) -> int {
+//~@14+1 ERROR W0001 explicit ownership annotation
     match m.get(&k) {
-//~@17+1 ERROR W0001 explicit ownership annotation
         Some(v) => *v,
         None => d,
     }
 }
 
 fn fill(m: &mut HashMap<int, int>, from: int, to: int) {
-//~@12+1 ERROR W0001 explicit ownership annotation
+//~@12+5 ERROR W0001 explicit ownership annotation
     let mut i = from
     while i < to {
         m.insert(i, i * i - 7)
@@ -42,6 +42,7 @@ fn fill(m: &mut HashMap<int, int>, from: int, to: int) {
 }
 
 fn bump_all(m: &mut HashMap<int, int>, n: int) {
+//~@16+5 ERROR W0001 explicit ownership annotation
     let mut i = 0
     while i < n {
         let k = (i * 5) % 40

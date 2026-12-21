@@ -138,19 +138,8 @@ Two oracles, neither of them a hand-typed number:
 
 - **Feature registry.** `src/interpreter/features.rs` lists every feature the interpreter is claimed to support or to reject, each with a
   probe program. `tests/interpreter_features_test.rs` runs every probe through the real interpreter. The lists below are generated from it:
-  Currently:
-
-  <!-- wj:gen name=metric key=interpreter.features_supported -->
-44
-  <!-- wj:end -->
-
-  supported entries, and
-
-  <!-- wj:gen name=metric key=interpreter.features_unsupported -->
-0
-  <!-- wj:end -->
-
-  entries that must fail with "unsupported".
+  Currently there are <!-- wj:claim key=interpreter.features_supported op=>= value=40 -->at least 40<!-- /wj:claim --> supported entries, and
+  <!-- wj:claim key=interpreter.features_unsupported op=<= value=0 -->no<!-- /wj:claim --> entries that must fail with "unsupported".
 - **Output equality with compiled Rust and independent reference models.** `scripts/interpreter_coverage.py` runs every `.wj` file with a
   `fn main` under `tests/` and `examples/` through the interpreter and, where it compiles, through the Rust pipeline, and compares output
   and exit code; the conformance corpus is compared with its `// expect:` lines and Python reference vectors (see "Differential testing").
@@ -180,7 +169,7 @@ Generated from the registry (do not edit; change `src/interpreter/features.rs`):
 - **Memory**: `impl Drop`: destructors at scope exit, in reverse declaration order; `Rc`/`Arc`, `RefCell`/`Cell`, `strong_count` by reachability; `RefCell` borrow tracking with Rust's `BorrowMutError` panic; moves decide where destructors run: into collections, aggregates, `let`, partial moves, callee parameters
 - **Concurrency**: `async fn` and `.await` (lazy futures run on `.await`); `thread::spawn`/`join`, `thread::scope`, `sleep` on a virtual clock (deterministic cooperative scheduler; `--sched-seed N` explores other interleavings); `mpsc::channel`/`sync_channel`: send, recv, try_recv, recv_timeout, iteration; closes when every sender is gone; `Arc<Mutex>`/`RwLock` guards (released at scope end), `Condvar`, `Barrier`, atomics; deadlocks are reported; the ADR-0004 surface: `spawn f()`/`spawn { }`/`async f()`/`async { }` tasks with `t.wait()`/`t.await`; `scope { }` waits for every task started inside it (each task keeps its own open scopes, inherited by the tasks it starts); `std::sync::channel()` with `send`/`recv` methods
 - **Intrinsics**: `assert`, `assert_eq`, `panic`, `todo`, `debug`
-- **Modules**: multi-file programs and inline `mod`: `use` aliases, groups, globs, `self`/`super`/`crate` paths, `pub use` re-exports (bound by the compiler's resolver; `pub` enforced, E0603); two structs or enums with the same name in different modules (each is keyed by its module path; `use`, `as` and qualified paths pick one)
+- **Modules**: multi-file programs and inline `mod`: `use` aliases, groups, globs, `self`/`super`/`crate` paths, `pub use` re-exports (bound by the compiler's resolver; `pub` enforced, E0603); two structs, enums or traits with the same name in different modules (each is keyed by its module path; `use`, `as` and qualified paths pick one)
 - **Std modules**: `Duration`, `Instant`, `SystemTime`, `std::time::DateTime` (chrono formats); `std::json` dynamic values and typed `to_string`/`parse_string::<T>`; `std::regex` (same engine as compiled programs); `std::fs` files, directories (`read_dir`, `metadata`), path helpers; `csv`, `url`, `mime`, `crypto` (sha/base64/bcrypt), `yaml`, `compress`, `jwt`, `uuid`, seeded `random`; `std::http` client and servers (`serve`, `serve_fn`, `Server::serve`) behind a capability port: refused by default, `--mock-http FILE` replays responses/requests, `--allow-network` uses real sockets; `std::config` (toml/yaml, same code as the runtime), `std::db` on SQLite, `std::subprocess` pipes, `std::cli` (clap)
 - **FFI**: `extern fn`: host-bridge functions (a cached bridge library links the project's Rust, ADR-0023) and scalar C-library symbols (`abs`, `sqrt`, ...) called through the dynamic loader, as the compiled path links them; a symbol neither provides warns at load and fails with `[ffi.extern_fn]` where the call runs, on every route to it (a `static`/`const` initializer runs lazily on first read) (the default `wj run` picks the compiled path, which links it); under `wj test --interpret` only the tests that call it fail
 <!-- wj:end -->
