@@ -2751,6 +2751,11 @@ fn run_case(real: Cfg, name: string) -> bool {
         let i1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2i1.json", "abc", "FAKE_NESTED_FAILLIST=1")
         ok = show("l2i", "a nested failures list inside a failure replay is not this binary's: green", 0, i1, "") && ok
         ok = show("l2i", "MUST FAIL: only a_test::x failed, nested::bad is not in the record, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2i1.json") + " >/dev/null").status, "") && ok
+        // (j) l2h on the per-target path: an @target run (`--test TARGET` / `--lib`) whose failure line was lost is caught by the
+        // same failures-list cross-check, not only the `all` binary's
+        let j1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names @b_test", "b_test::z", "0", w.dir + "/l2j1.json", "abc", "FAKE_ONLY_TARGET=1 FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1 FAKE_PHANTOM_FAIL=1")
+        ok = show("l2j", "an @target run: a listed failure with no surviving failure line fails the shard", 1, j1, "") && ok
+        ok = show("l2j", "MUST FAIL: the record names the target's COUNT MISMATCH and counts b_test::z failed (it did not 'not run')", 0, run("jq -e '(.failed_names | any(. == \"b_test::z\")) and any(.problems[]; contains(\"COUNT MISMATCH target b_test: failures list names b_test::z\")) and all(.problems[]; contains(\"did not run\") | not)' " + quote(w.dir + "/l2j1.json") + " >/dev/null").status, "") && ok
         let d1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2d1.json", "abc", "FAKE_EXIT101=1")
         ok = show("l2d", "MUST FAIL: cargo exits 101 with no failed test anywhere fails the shard", 1, d1, "") && ok
         drop_world(w)
