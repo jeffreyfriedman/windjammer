@@ -19,6 +19,7 @@
 #![allow(clippy::manual_range_contains)]
 
 pub mod cache;
+pub mod platform;
 pub mod database;
 pub mod formatting;
 pub mod ide_queries;

@@ -1,5 +1,6 @@
 use tower_lsp::lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
-use windjammer::parser::{FunctionDecl, Item, Program, Type};
+use windjammer::ide_analysis::format_wj_type;
+use windjammer::parser::{FunctionDecl, Item, Program};
 
 /// Hover provider for Windjammer code
 pub struct HoverProvider {
@@ -124,7 +125,7 @@ impl HoverProvider {
             }
             sig.push_str(&param.name);
             sig.push_str(": ");
-            sig.push_str(&self.format_type(&param.type_));
+            sig.push_str(&format_wj_type(&param.type_));
 
             // Show inferred ownership if available
             // TODO: Get from analyzer
@@ -135,7 +136,7 @@ impl HoverProvider {
         // Return type
         if let Some(ret_type) = &func.return_type {
             sig.push_str(" -> ");
-            sig.push_str(&self.format_type(ret_type));
+            sig.push_str(&format_wj_type(ret_type));
         }
 
         sig.push_str("\n```\n");
@@ -154,92 +155,6 @@ impl HoverProvider {
         sig
     }
 
-    #[allow(clippy::only_used_in_recursion)]
-    fn format_type(&self, ty: &Type) -> String {
-        match ty {
-            Type::Int => "int".to_string(),
-            Type::Int32 => "int32".to_string(),
-            Type::Uint => "uint".to_string(),
-            Type::Float => "float".to_string(),
-            Type::Bool => "bool".to_string(),
-            Type::String => "string".to_string(),
-            Type::Custom(name) => name.clone(),
-            Type::Generic(name) => name.clone(),
-            Type::Parameterized(name, params) => {
-                let mut s = name.clone();
-                s.push('<');
-                for (i, param) in params.iter().enumerate() {
-                    if i > 0 {
-                        s.push_str(", ");
-                    }
-                    s.push_str(&self.format_type(param));
-                }
-                s.push('>');
-                s
-            }
-            Type::Associated(base, assoc) => {
-                format!("{}::{}", base, assoc)
-            }
-            Type::TraitObject(trait_name) => {
-                format!("dyn {}", trait_name)
-            }
-            Type::ImplTrait(trait_name) => {
-                format!("trait {}", trait_name)
-            }
-            Type::Option(inner) => {
-                format!("Option<{}>", self.format_type(inner))
-            }
-            Type::Result(ok, err) => {
-                format!(
-                    "Result<{}, {}>",
-                    self.format_type(ok),
-                    self.format_type(err)
-                )
-            }
-            Type::Vec(inner) => {
-                format!("Vec<{}>", self.format_type(inner))
-            }
-            Type::Array(inner, size) => {
-                format!("[{}; {}]", self.format_type(inner), size)
-            }
-            Type::Reference(inner) => {
-                format!("&{}", self.format_type(inner))
-            }
-            Type::MutableReference(inner) => {
-                format!("&mut {}", self.format_type(inner))
-            }
-            Type::Tuple(types) => {
-                let mut s = "(".to_string();
-                for (i, ty) in types.iter().enumerate() {
-                    if i > 0 {
-                        s.push_str(", ");
-                    }
-                    s.push_str(&self.format_type(ty));
-                }
-                s.push(')');
-                s
-            }
-            Type::Infer => "_".to_string(),
-            Type::FunctionPointer {
-                params,
-                return_type,
-            } => {
-                let param_strs: Vec<String> = params.iter().map(|t| self.format_type(t)).collect();
-                if let Some(ret) = return_type {
-                    format!("fn({}) -> {}", param_strs.join(", "), self.format_type(ret))
-                } else {
-                    format!("fn({})", param_strs.join(", "))
-                }
-            }
-            Type::RawPointer { mutable, pointee } => {
-                if *mutable {
-                    format!("*mut {}", self.format_type(pointee))
-                } else {
-                    format!("*const {}", self.format_type(pointee))
-                }
-            }
-        }
-    }
 }
 
 impl Default for HoverProvider {
