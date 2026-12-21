@@ -453,12 +453,17 @@ fn join_ints(v: Vec<int>) -> string {
 // the directory is this machine's layout, and recorded corpora must stay location-free (recorded_corpus_location_free_gate).
 fn binary_provenance(wj: string) -> string {
     let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
-    if words.len() < 1 {
-        die("sha256sum printed nothing for ${wj}")
+    // sha256sum marks a name that holds a backslash (any C:\\... path) by putting "\\" before the digest: drop it
+    let mut digest = if words.len() > 0 { words[0] } else { "" }
+    if digest.starts_with("\\") {
+        digest = strings.substring(digest, 1, digest.len())
+    }
+    if digest.len() != 64 {
+        die("sha256sum gave no digest for ${wj}")
     }
     // either separator, so a Windows path ("C:\\b\\wj.exe") is recorded by its file name too
     let parts = strings.split(portable_path(wj), "/")
-    "${words[0]}  ${parts[parts.len() - 1]}"
+    "${digest}  ${parts[parts.len() - 1]}"
 }
 
 // The sha256 of each binary in an A/A output ("# <sha>  <path>" lines): the two must be the same file.
