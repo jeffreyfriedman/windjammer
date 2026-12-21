@@ -1,12 +1,14 @@
 // tags: std, fs, io, file, result
 // rust: gap error[E0433]: cannot find module or crate 'windjammer_runtime' in this scope
-// allow: fs.read=/tmp/**
-// allow: fs.write=/tmp/**
+// allow: fs.read=$TMP/**
+// allow: fs.write=$TMP/**
 // expect: wrote 2 lines
 // expect: line1
 // expect: line2
 // expect: exists: false
+use std::env
 use std::fs
+use std::path
 
 fn roundtrip(path: string) -> Result<string, string> {
     fs::write(path, "line1\nline2\n")?
@@ -16,7 +18,8 @@ fn roundtrip(path: string) -> Result<string, string> {
 }
 
 fn main() {
-    let path = "/tmp/wj_verified_fs_roundtrip.txt"
+    // the system temp directory, wherever this OS keeps it (`/tmp` is not it on macOS or Windows)
+    let path = path::join(env::temp_dir(), "wj_verified_fs_roundtrip.txt")
     match roundtrip(path) {
         Ok(text) => {
             println("wrote ${text.lines().count()} lines")
