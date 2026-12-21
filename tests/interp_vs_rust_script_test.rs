@@ -2,7 +2,8 @@
 //! percents re-derived from the recorded runs) and the `--replay` exit-code contract (0 met, 3 ladder missed, 1 not
 //! judged), the last through the real `wj run --interpret ... -- --replay FILE` process on generated files. Three more
 //! tests run main() itself on `sort_vec` (the real interpreted run, release build and figure check): the threshold exit,
-//! the invalid-run exit and files, and the figure check.
+//! the invalid-run exit and files, and the figure check. Two more pin where main() writes: `--work` is required, and the
+//! `file_io` workload writes under it.
 //!
 //! Interpreted from the repository checkout; it uses packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or checked out at the
 //! repository root). Without it the tests skip and say so,
@@ -44,10 +45,6 @@ fn ecosystem() -> Option<PathBuf> {
 /// Runs the script with the grants its header lists; returns (exit code, stdout + stderr).
 fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
     let w = work.display().to_string();
-    // The script's workloads write under env::temp_dir(). Point the child's temp dir at a scratch directory, so its
-    // files are removed with the scratch and the fs grants name only that directory.
-    let tmp_dir = Scratch::new("interp-vs-rust-tmp");
-    let tmp = tmp_dir.path().display().to_string();
     let mut cmd = Command::new(WJ);
     cmd.args(["run", "--interpret"]);
     for g in [
@@ -61,8 +58,6 @@ fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
         format!("process={w}/bin/ivr_exe.exe"),
         format!("fs.write={w}/**"),
         format!("fs.read={w}/**"),
-        format!("fs.write={tmp}/**"),
-        format!("fs.read={tmp}/**"),
     ] {
         cmd.args(["--allow", &g]);
     }
@@ -71,7 +66,6 @@ fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
         .arg("--")
         .args(args)
         .env("WJ_ECOSYSTEM", eco)
-        .env("TMPDIR", tmp_dir.path())
         // the generated project builds in its own target under the work dir, not in this test's cargo target
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(root())
@@ -193,4 +187,48 @@ fn main_figure_check_failure_exits_1() {
     );
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("figure check FAILED"), "{text}");
+}
+
+/// Without --work main() stops before it runs anything: there is no shared default directory.
+#[test]
+fn main_without_work_exits_1() {
+    let Some(eco) = ecosystem() else { return };
+    let scratch = Scratch::new("interp-vs-rust-main-no-work");
+    let (code, text) = run_script(
+        &eco,
+        scratch.path(),
+        &["--wj", WJ, "--smoke", "--no-node", "--only", "sort_vec"],
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("--work DIR is required"), "{text}");
+}
+
+/// The file_io workload writes under --work, not in the shared OS temp dir. The workload removes its file at the end, so a
+/// file planted under that name in the work dir is gone after the run only if the workload used the work dir.
+#[test]
+fn file_io_workload_writes_under_the_work_dir() {
+    let Some(eco) = ecosystem() else { return };
+    let scratch = Scratch::new("interp-vs-rust-main-file-io");
+    let work = scratch.path().display().to_string();
+    let planted = scratch.path().join("wj_ivr_file_io.txt");
+    std::fs::write(&planted, "planted\n").unwrap();
+    let (code, text) = run_script(
+        &eco,
+        scratch.path(),
+        &[
+            "--wj",
+            WJ,
+            "--smoke",
+            "--no-node",
+            "--only",
+            "file_io",
+            "--work",
+            &work,
+        ],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        !planted.exists(),
+        "file_io did not write under the work dir:\n{text}"
+    );
 }
