@@ -25,6 +25,7 @@ Add `tests/<name>_test.rs`; `build.rs` picks it up automatically (see `tests/REA
 ```bash,ignore
 cargo test --release --test all <filter>    # targeted
 wj run scripts/wj/check_orphan_tests.wj      # every test file must be reached by a runner
+scripts/ratchet-tighten.sh                  # lower ceilings after an improvement (never raises; docs/ARCHITECTURE_CI.md)
 scripts/update-architecture-baselines.sh    # after adding modules/files (also declare new top-level modules in src/lib.rs and src/main.rs)
 ```
 
