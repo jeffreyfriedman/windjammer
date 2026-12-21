@@ -5674,8 +5674,11 @@ dependencies = [
 name = "wj-gpu-worker"
 version = "0.50.0"
 dependencies = [
+ "env_logger",
  "libc",
  "naga 29.0.4",
+ "pollster",
+ "wgpu",
  "wj-gpu-worker",
  "wj_gpu",
 ]

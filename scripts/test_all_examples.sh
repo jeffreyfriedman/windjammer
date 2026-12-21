@@ -3,6 +3,8 @@
 # Tests compilation and integration tests
 
 set -e
+tmpd=$(mktemp -d "${TMPDIR:-/tmp}/test-all-examples.XXXXXX")
+trap 'rm -rf "$tmpd"' EXIT
 
 # Colors for output
 GREEN='\033[0;32m'
@@ -31,7 +33,7 @@ test_command() {
     echo -e "${YELLOW}Testing:${NC} $name"
     
     local log rc
-    log=$(mktemp "${TMPDIR:-/tmp}/test-all-examples.XXXXXX") || return 2
+    log=$(mktemp "$tmpd/test-all-examples.XXXXXX") || return 2
     # under `set -e` a failing command must count toward FAILED, not abort the script
     if eval "$cmd" > "$log" 2>&1; then rc=0; else rc=$?; fi
     [ "$show_output" = "true" ] && cat "$log"

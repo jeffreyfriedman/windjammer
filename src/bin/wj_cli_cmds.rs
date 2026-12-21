@@ -440,12 +440,18 @@ pub fn run(cli: Cli) -> Result<()> {
             version,
             features,
             path,
+            git,
+            rev,
+            branch,
         } => {
             windjammer::cli::add::execute(
                 &package,
                 version.as_deref(),
                 features.as_deref(),
                 path.as_deref(),
+                git.as_deref(),
+                rev.as_deref(),
+                branch.as_deref(),
             )?;
         }
         Commands::Lock { command: LockCommand::Update { dir } } => windjammer::cli::lock::update(dir.as_deref())?,
