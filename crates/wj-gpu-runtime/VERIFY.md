@@ -61,7 +61,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
 - `Device::open(precise_math)` of the design, the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`), and
   the test-adapter switch (lavapipe/WARP behind a cargo feature that release builds cannot contain, owner 2026-12-07).
-- Software adapters are still recognised partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
+- Software adapters are still recognized partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
 - wgpu validation errors must become `Err` through error scopes when the backend is wired, and each pass must be validated
   against its pipeline (color target count and formats, the depth target's render-target flag).
 - An automated test that opens the real adapter and asserts hardware (needs a GPU lane).
