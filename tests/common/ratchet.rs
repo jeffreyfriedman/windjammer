@@ -9,8 +9,9 @@
 //! * Lowering is done only by `scripts/ratchet-tighten.sh` (the `regenerate*` tests). It never raises a row.
 //! * Rows are separated by a blank line so two PRs that edit neighboring rows merge without a conflict.
 //!
-//! Without git or without `WJ_RATCHET_BASE` (Colab tarballs, crate packages) only the ceiling check runs and the
-//! output says so in one line.
+//! `WJ_RATCHET_BASE` is optional: when unset, the base is the merge-base with the trunk refs in `BASE_REFS`, so a
+//! plain `cargo test` runs the guard too. In a git checkout with no resolvable base it fails closed. Without git
+//! (Colab tarballs, crate packages) only the ceiling check runs and the output says so in one line.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -91,6 +92,9 @@ pub fn parse_rows(text: &str, format: Format) -> BTreeMap<(String, String), Row>
                 }
             }
             Format::Toml => {
+                if t.starts_with('[') {
+                    pending = None;
+                }
                 if t.starts_with("[[") {
                     section = t.trim_matches(|c| c == '[' || c == ']').to_string();
                     file = None;
@@ -163,22 +167,51 @@ pub fn slack_reuse(label: &str, head: &Counts, base: &Counts, allowed: &BTreeMap
     out
 }
 
-/// The base commit named by `WJ_RATCHET_BASE`, once verified to exist in this checkout.
+/// Trunk refs tried, in order, for the merge-base; the same list as `scripts/lib/ratchet-base.sh`.
+pub const BASE_REFS: &[&str] = &["origin/next/v0.50.0", "backup/next/v0.50.0", "origin/main", "backup/main"];
+
+fn git_ok(repo: &Path, args: &[&str]) -> Option<String> {
+    let o = Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// The base commit for the base guard. `env` is the value of `WJ_RATCHET_BASE`. `Ok(None)` only when `repo` is
+/// not a git checkout (Colab tarballs, crate packages), where only the ceiling check can run. In a git checkout
+/// the guard always runs: a set variable must name a commit that exists, and an unset one is replaced by the
+/// merge-base of HEAD with the first of `BASE_REFS` that resolves. `Err` (fail closed) when none can be found.
+pub fn resolve_base(repo: &Path, env: Option<&str>) -> Result<Option<String>, String> {
+    if git_ok(repo, &["rev-parse", "--git-dir"]).is_none() {
+        return Ok(None);
+    }
+    if let Some(base) = env.map(str::trim).filter(|s| !s.is_empty()) {
+        return match git_ok(repo, &["cat-file", "-e", &format!("{base}^{{commit}}")]) {
+            Some(_) => Ok(Some(base.to_string())),
+            None => Err(format!("WJ_RATCHET_BASE={base} is not a commit in this checkout")),
+        };
+    }
+    BASE_REFS
+        .iter()
+        .find_map(|r| git_ok(repo, &["merge-base", "HEAD", r]).filter(|b| !b.is_empty()))
+        .map(Some)
+        .ok_or_else(|| format!("no merge-base with any of {BASE_REFS:?}"))
+}
+
+/// The base commit the ratchet guards compare against (`WJ_RATCHET_BASE`, else computed by `resolve_base`).
+/// `None` only without git. Panics (fails closed) in a git checkout where no base can be found: fetch the trunk
+/// or set `WJ_RATCHET_BASE` (see `scripts/lib/ratchet-base.sh`).
 pub fn base_commit(repo: &Path) -> Option<String> {
-    let base = std::env::var("WJ_RATCHET_BASE").ok().filter(|s| !s.trim().is_empty())?;
-    let ok = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["cat-file", "-e", &format!("{}^{{commit}}", base.trim())])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    ok.then(|| base.trim().to_string())
+    match resolve_base(repo, std::env::var("WJ_RATCHET_BASE").ok().as_deref()) {
+        Ok(base) => base,
+        Err(e) => panic!(
+            "ratchet base guard cannot run: {e}. Fetch the trunk (`git fetch origin next/v0.50.0`) or set \
+             WJ_RATCHET_BASE=<merge-base sha> (scripts/lib/ratchet-base.sh)."
+        ),
+    }
 }
 
 /// One line saying the base guard did not run.
 pub fn note_no_base(label: &str) {
-    eprintln!("ratchet note: {label}: only the ceiling check ran (no WJ_RATCHET_BASE or no git history; see scripts/lib/ratchet-base.sh)");
+    eprintln!("ratchet note: {label}: only the ceiling check ran (no git checkout; see scripts/lib/ratchet-base.sh)");
 }
 
 /// `git show <base>:<path>`; `None` when the file did not exist at the base.

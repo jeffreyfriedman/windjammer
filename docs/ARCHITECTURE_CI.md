@@ -30,7 +30,6 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 | `[allow_dead_code]`, `[crate_level_allow_dead_code]`, `[get_signature_calls]` regression | count went up | delete the dead code / resolve identities once |
 | `ratchet note: can tighten: ...` | an improvement landed; the ceiling is above reality. A NOTE, never a failure | optional: run `scripts/ratchet-tighten.sh` and commit |
 | `ceiling ... above the merge-base` / `... rose above the merge-base` | a PR raised a ceiling, or used slack an earlier improvement left | fix the code; to raise on purpose add `# ratchet-raise <value>: <reason>` above the row |
-| `docs/generated/deps.* is stale` | import edges changed | run `scripts/update-architecture-baselines.sh` and commit |
 | `MODULE.md problems` / `missing from docs/MODULE_MAP.toml` | new module without docs or map entry | add `MODULE.md` (<= 60 lines, required headings) and a map entry |
 | `[name_matches]`, `[match_arm_names]`, `[fallback_legacy]` heuristic surface grew (`tests/heuristic_surface_test.rs`) | a decider in `codegen`/`analyzer`/`ir`/`typing`/`type_inference` matches a name literal, matches names in a `match` arm, or adds a `*fallback*`/`*legacy*` path | decide from a declaration, a parsed type or a solver fact (`docs/spec/convergence-burndown.md`, "Heuristic surface") |
 
