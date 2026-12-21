@@ -343,7 +343,8 @@ fn git_blob_id(bytes: &[u8]) -> String {
 /// in a checkout holds in an export of the same commit (`wj lock check`, `wj build --locked` in Docker or from a
 /// tarball): the export's files are the committed blobs. Known limits of that equality: a repository in git's SHA-256
 /// object format (its ids are not SHA-1), a file the export converts on the way out (`eol=crlf`, `export-subst`,
-/// `export-ignore`), a submodule (an export has no pin) and, off Unix, the executable bit (an export has no mode).
+/// `export-ignore`, and every text file when `git archive` runs with `core.autocrlf=true`, the Git for Windows default: export with
+/// `git -c core.autocrlf=false archive`), a submodule (an export has no pin) and, off Unix, the executable bit (an export has no mode).
 pub fn dir_hash(dir: &Path) -> Result<String, String> {
     dir_hash_with_git(dir, "git")
 }
