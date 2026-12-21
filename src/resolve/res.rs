@@ -75,6 +75,28 @@ pub struct CallResolution {
     pub ident_args: Vec<Option<String>>,
 }
 
+/// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).
+#[derive(Debug, Clone)]
+pub struct AmbiguousMethod {
+    pub method: String,
+    pub ty: String,
+    /// The providing traits' paths.
+    pub traits: Vec<String>,
+    /// The call node; its true span comes from the parser's span log, not from a legacy AST location.
+    pub key: ExprKey,
+}
+
+/// `x.m()` whose receiver's type the declarations do not fix (a generic function's result, a closure's, a tuple
+/// binding), while two or more traits in scope declare `m`. Whether it is E0034 depends on the receiver's type, so the
+/// interpreter decides it when the call runs, from these traits and the value's type.
+#[derive(Debug, Clone)]
+pub struct OpenTraitCall {
+    pub method: String,
+    /// The traits in scope that declare `method`.
+    pub traits: Vec<DefId>,
+    pub key: ExprKey,
+}
+
 /// A function named as a value (`apply(load, 1)`, `let f = load`): a potential call through a
 /// function-typed value. Kept apart from [`CallResolution`] so call statistics are unchanged.
 #[derive(Debug, Clone)]

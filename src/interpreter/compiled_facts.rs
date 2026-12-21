@@ -197,10 +197,7 @@ pub(crate) type MutRefParams = HashMap<String, HashSet<String>>;
 /// Generate `program` to Rust and read each function's `&mut` parameters; `None` when generation fails
 /// (the interpreter then keeps its own answer).
 fn compute(program: &'static crate::parser::Program<'static>) -> Option<MutRefParams> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let rust = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::codegen::generate_rust_source(program).ok()));
-    std::panic::set_hook(previous);
+    let rust = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::codegen::generate_rust_source(program).ok())));
     let file = parse_emitted(&rust.ok()??)?;
     Some(
         file.fns
@@ -260,17 +257,14 @@ fn int_width(b: &crate::ir::safety_type::BaseType) -> Option<IntTy> {
 /// The solver's literal widths for `program` (`None`: the analysis failed). The analyzer and the IR pipeline the
 /// code generator runs (`ir::context::analyze_and_lower`), with the session's stdlib tables from the shared store.
 fn solve_literal_widths(program: &'static crate::parser::Program<'static>) -> Option<LiteralWidths> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let module = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let module = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut analyzer = crate::analyzer::Analyzer::new();
         analyzer.check_forbidden_rust_patterns(program).ok()?;
         let (analyzed, registry, _) = analyzer.analyze_program(program).ok()?;
         let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
         let fields = crate::type_inference::struct_field_registry::local_struct_field_table(program);
         Some(crate::ir::IrPipeline::new().with_stdlib_tables(tables).lower_to_ir(&analyzed, &registry, Some(&fields)))
-    }));
-    std::panic::set_hook(previous);
+    })));
     let module = module.ok()??;
     let mut out = LiteralWidths::new();
     for f in &module.functions {
