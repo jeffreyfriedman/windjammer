@@ -6,9 +6,9 @@ Generated from `tests/conformance_programs/SUPPORT.toml` and the program corpus 
 
 | Backend | Corpus programs | Passing | Known unsupported |
 |---|---|---|---|
-| `rust` | 157 | 133 | 24 |
-| `go` | 157 | 156 | 1 |
-| `js` | 157 | 157 | 0 |
+| `rust` | 158 | 134 | 24 |
+| `go` | 158 | 157 | 1 |
+| `js` | 158 | 158 | 0 |
 
 ## Known-unsupported pairs by cause
 
