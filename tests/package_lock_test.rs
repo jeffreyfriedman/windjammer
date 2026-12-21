@@ -323,10 +323,13 @@ fn a_non_utf8_tracked_path_is_hashed_exactly() {
     let d = tempfile::tempdir().unwrap();
     let (repo, dep) = repo_with_dep(d.path());
     let odd = dep.join(std::ffi::OsStr::from_bytes(b"src/bad\xffname.wj"));
-    if std::fs::write(&odd, "a\n").is_err() {
-        // only macOS (APFS) rejects such names; anywhere else a write error is a real failure
-        assert!(cfg!(target_os = "macos"), "non-UTF-8 names must be writable on this OS");
-        eprintln!("this file system rejects non-UTF-8 names (macOS APFS); the case runs on Linux");
+    if let Err(e) = std::fs::write(&odd, "a\n") {
+        // Only macOS (APFS) rejects such names, and there this case proves nothing (it runs on Linux). On every other
+        // OS a write error is a real failure, so the test fails loudly instead of skipping.
+        if !cfg!(target_os = "macos") {
+            panic!("non-UTF-8 names must be writable on this OS, but the write failed: {e}");
+        }
+        eprintln!("this file system rejects non-UTF-8 names (macOS APFS); the case is proved on Linux only");
         return;
     }
     git(&repo, &["add", "."]);
