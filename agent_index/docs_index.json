@@ -3047,6 +3047,24 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0214",
+    "signature": "Method call two traits in scope both answer",
+    "source": "",
+    "summary": "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the c",
+    "tags": []
+  },
+  {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0221",
+    "signature": "Windjammer package linked by Cargo.toml but not declared in wj.toml",
+    "source": "",
+    "summary": "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",
