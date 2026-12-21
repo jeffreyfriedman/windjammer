@@ -38,7 +38,7 @@ fn quote(s: string) -> string {
 }
 
 fn sh(command: string) -> Result<Out, string> {
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout }),
         Err(e) => Err(e),
     }
@@ -564,7 +564,7 @@ fn synthetic(n: int) -> string {
         out = out + "\nfn f${i}(x: string, d: int) -> Result<Val, string> {\n    let mut acc = Val { a: x, k: d }\n    let mut i = 0\n    while i < d {\n        for c in acc.a.chars() {\n            for e in acc.a.chars() {\n                match f${j}(acc.a, d - 1) {\n                    Ok(v) => { acc = Val { a: v.a, k: v.k + 1 } },\n                    Err(m) => { acc = Val { a: m, k: 0 } },\n                }\n                match f${k}(acc.a, d - 1) {\n                    Ok(v) => { acc = Val { a: v.a, k: v.k } },\n                    Err(m) => { return Err(m) },\n                }\n            }\n        }\n        i += 1\n    }\n    Ok(acc)\n}\n"
         i += 1
     }
-    out + "\nfn main() {\n    let _ = f0(\"a\", 3)\n    let _ = fs::read_to_string(\"x\")\n    let _ = process::run(\"true\")\n}\n"
+    out + "\nfn main() {\n    let _ = f0(\"a\", 3)\n    let _ = fs::read_to_string(\"x\")\n    let _ = process::run_with_args(\"true\", [])\n}\n"
 }
 
 /// `<timer> <command>` with the program's own output discarded: only the timer's report (stderr) is returned, followed by
