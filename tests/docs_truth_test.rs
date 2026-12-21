@@ -294,6 +294,36 @@ fn published_files_are_not_tracked_and_must_be_ignored() {
     assert!(has(&genfiles::check_published(&s.ctx(), &genfiles::render_file), "gen", "not listed in .gitignore"));
 }
 
+/// The llms pages are built, not committed, so a generator that drops a link or a section renders the same wrong page
+/// every time and passes freshness; the content contract catches it on a fresh render.
+#[test]
+fn llms_pages_link_and_inline_every_source() {
+    use docs_truth::gen_llms;
+    let ctx = real();
+    let txt = gen_llms::llms_txt(&ctx).unwrap();
+    let full = gen_llms::llms_full(&ctx).unwrap();
+    assert_eq!(gen_llms::missing_content(&txt, &full), Vec::<String>::new());
+    // red: a generator that drops the first inlined source, then one that drops the first index link
+    let first = gen_llms::inlined_sources().next().unwrap();
+    let dropped = full.replace(&format!("\n# Source: {first}\n"), "\n");
+    assert_eq!(
+        gen_llms::missing_content(&txt, &dropped).len(),
+        1,
+        "a dropped section must be reported"
+    );
+    let link = gen_llms::link_targets().next().unwrap();
+    let unlinked: String = txt
+        .lines()
+        .filter(|l| !l.contains(&format!("/{link})")))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(
+        gen_llms::missing_content(&unlinked, &full).len(),
+        1,
+        "a dropped link must be reported"
+    );
+}
+
 /// The docs pipeline's pages (reference, book reference, llms*.txt, error catalog) are published, not committed:
 /// must be built, current, ignored and untracked; a hand-written page next to them fails, the README does not.
 #[test]
