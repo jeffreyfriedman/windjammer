@@ -69,7 +69,7 @@ impl Parser {
             // For the full name with args (used if this is the type_name)
             let args_str = type_args
                 .iter()
-                .map(|t| self.type_to_string(t))
+                .map(crate::parser::type_format::format_wj_type)
                 .collect::<Vec<_>>()
                 .join(", ");
             (format!("{}<{}>", first_name, args_str), Some(type_args))
@@ -128,7 +128,7 @@ impl Parser {
                     loop {
                         // Parse full type to handle both generic params and concrete types
                         let type_arg = self.parse_type()?;
-                        type_name.push_str(&self.type_to_string(&type_arg));
+                        type_name.push_str(&crate::parser::type_format::format_wj_type(&type_arg));
 
                         if self.current_token() == &Token::Comma {
                             type_name.push_str(", ");

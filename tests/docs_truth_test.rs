@@ -10,7 +10,7 @@ mod docs_truth;
 mod wj_cli_args;
 
 use clap::CommandFactory;
-use docs_truth::{claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
+use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
 use std::path::{Path, PathBuf};
 
 fn real() -> Ctx {
@@ -32,6 +32,13 @@ fn generated_files_and_regions_are_fresh() {
     let mut fs = genfiles::check(&ctx);
     fs.extend(regions::check_all(&ctx, &cfg));
     assert_eq!(failures(&fs), 0, "run scripts/docs_gen.sh\n{}", show(&fs));
+}
+
+#[test]
+fn claim_bounds_hold() {
+    let ctx = real();
+    let fs = bounds::check_all(&ctx, &config::load(&ctx));
+    assert_eq!(failures(&fs), 0, "\n{}", show(&fs));
 }
 
 #[test]
@@ -60,6 +67,66 @@ fn freshness_metadata_is_well_formed() {
     let ctx = real();
     let fs = freshness::check_all(&ctx, &config::load(&ctx));
     assert_eq!(failures(&fs), 0, "\n{}", show(&fs));
+}
+
+/// A generator that probes the lexer with rejected characters must not swallow the panic output of tests running beside
+/// it (public run 48549864240: six failed tests had no `---- name stdout ----` block because `operators()` swapped the
+/// process-wide hook). Runs the child below in a fresh process with `--nocapture`, where every message reaches stderr.
+#[test]
+fn panic_hook_operators_generation_keeps_other_threads_panic_messages() {
+    let exe = std::env::current_exe().unwrap();
+    let o = std::process::Command::new(exe)
+        .args(["panic_hook_probe_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let err = String::from_utf8_lossy(&o.stderr).to_string();
+    // libtest prints `test NAME ... ` before the test's own stdout, so the marker is mid-line
+    let sent: usize = out.split("PROBES=").nth(1).and_then(|r| r.lines().next()).and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+    assert!(sent > 0, "the child never ran its probe loop:\n{out}\n{err}");
+    let seen = err.matches("ops-probe-panic").count();
+    assert_eq!(seen, sent, "{sent} probe panics happened while operators() ran on another thread but only {seen} messages reached stderr");
+}
+
+/// Child of the test above (ignored: it only makes sense in its own process). Panics on this thread while another thread
+/// runs the operator generator, and reports how many panics it caused.
+#[test]
+#[ignore]
+fn panic_hook_probe_child() {
+    let worker = std::thread::spawn(docs_truth::gen_lang::operators);
+    let mut sent = 0usize;
+    loop {
+        let _ = std::panic::catch_unwind(|| panic!("ops-probe-panic"));
+        sent += 1;
+        if worker.is_finished() {
+            break;
+        }
+    }
+    worker.join().unwrap();
+    println!("PROBES={sent}");
+}
+
+/// Only `src/quiet_panics.rs` (a delegating hook installed once) and the binaries under `src/bin/` (their own process) may
+/// touch the process-wide panic hook: library code runs inside test binaries, where a swap hides other tests' failures.
+#[test]
+fn panic_hook_is_only_touched_by_the_delegating_helper() {
+    let ctx = real();
+    let mut bad = Vec::new();
+    // `tests/` is scanned too: a test binary runs every test as a thread of one process. This file is the one allowed
+    // mention (the needles below are its own source).
+    for dir in ["src", "tools", "tests"] {
+        for f in docs_truth::util::walk(&ctx.root.join(dir)) {
+            let rel = format!("{dir}/{f}");
+            if !f.ends_with(".rs") || rel == "src/quiet_panics.rs" || rel == "tests/docs_truth_test.rs" || rel.starts_with("src/bin/") {
+                continue;
+            }
+            let text = ctx.read(&rel);
+            if text.lines().any(|l| !l.trim_start().starts_with("//") && (l.contains("set_hook(") || l.contains("take_hook("))) {
+                bad.push(rel);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "these files swap the process-wide panic hook (use windjammer::quiet_panics::quietly): {bad:?}");
 }
 
 /// Every `W####` code emitted anywhere in `src/` (linter, parser, CLI diagnostics) is registered in
@@ -141,6 +208,9 @@ impl Scratch {
         s.write("tests/common/conformance/backends.rs", "pub const ALL_BACKENDS: [Backend; 2] = [Backend::Rust, Backend::Go];\n");
         s.write("std/a.wj", "/// Adds.\nfn add(a: int, b: int) -> int {\n    a + b\n}\n");
         s.write("src/real.rs", "");
+        // published artifacts must be ignored by git and the dependency graph needs the (here empty) module map
+        s.write(".gitignore", &genfiles::PUBLISHED.iter().map(|(p, _)| format!("/{p}\n")).collect::<String>());
+        s.write("docs/MODULE_MAP.toml", "[modules]\n");
         // paths cited by the generated headers must exist, as in the real repo
         for f in ["src/bin/wj_cli_args.rs", "src/error_codes.rs", "src/error_catalog.rs", "src/linter/codes.rs", "src/intrinsics/mod.rs", "src/lexer/keywords.rs", "docs/adr/0014-surface.md"] {
             s.write(f, "");
@@ -190,6 +260,95 @@ fn detects_drifted_generated_file() {
     let p = "docs/reference/keywords.md";
     s.write(p, &format!("{}\nhand edit\n", s.read(p)));
     assert!(has(&s.all(), "gen", "stale or hand-edited"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Published (built, never committed) artifacts and claim bounds: each gate has its must-fail
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn published_files_are_not_tracked_and_must_be_ignored() {
+    let s = Scratch::new();
+    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0);
+    // red: `git add -f` of a published file in a scratch repo
+    git(s.dir.path(), &["init", "-q"]);
+    let p = "docs/generated/metrics.json";
+    s.write(p, &genfiles::render_file(&s.ctx(), "metrics").unwrap());
+    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0, "untracked output is fine");
+    git(s.dir.path(), &["add", "-f", p]);
+    let fs = genfiles::check_published(&s.ctx(), &genfiles::render_file);
+    assert!(has(&fs, "gen", "tracked in git"), "{}", show(&fs));
+    // restored: untracked again
+    git(s.dir.path(), &["rm", "-q", "--cached", p]);
+    assert_eq!(failures(&genfiles::check_published(&s.ctx(), &genfiles::render_file)), 0);
+    // red: a published path missing from .gitignore
+    s.write(".gitignore", "");
+    assert!(has(&genfiles::check_published(&s.ctx(), &genfiles::render_file), "gen", "not listed in .gitignore"));
+}
+
+#[test]
+fn a_stray_generated_header_outside_the_registry_fails() {
+    let s = Scratch::new();
+    s.write("docs/stray.md", "<!-- GENERATED FILE - DO NOT EDIT. -->\n# Stray\n");
+    assert!(has(&s.all(), "gen", "built by the docs pipeline"));
+    std::fs::remove_file(s.dir.path().join("docs/stray.md")).unwrap();
+    assert_eq!(failures(&s.all()), 0);
+}
+
+#[test]
+fn a_nondeterministic_generator_is_detected() {
+    let s = Scratch::new();
+    let calls = std::cell::Cell::new(0u64);
+    let clock = |ctx: &Ctx, name: &str| {
+        calls.set(calls.get() + 1);
+        genfiles::render_file(ctx, name).map(|t| format!("{t}\ngenerated_at {}\n", calls.get()))
+    };
+    assert!(has(&genfiles::check_published(&s.ctx(), &clock), "gen", "nondeterministic"));
+}
+
+#[test]
+fn published_artifacts_are_written_under_the_out_directory() {
+    let s = Scratch::new();
+    let out = tempfile::tempdir().unwrap();
+    let written = genfiles::write_published(&s.ctx(), out.path()).unwrap();
+    assert_eq!(written.len(), genfiles::PUBLISHED.len());
+    for f in ["metrics.json", "deps.md", "deps.dot"] {
+        assert!(out.path().join(f).is_file(), "{f} missing from the out directory");
+    }
+    assert!(!s.dir.path().join("docs/generated/metrics.json").exists(), "gen --out must not write into the checkout's docs/generated");
+    assert!(std::fs::read_to_string(out.path().join("deps.dot")).unwrap().starts_with("// GENERATED FILE"));
+}
+
+fn claim_findings(op: &str, value: i64, text: &str) -> Vec<Finding> {
+    let s = Scratch::new();
+    s.write("docs/claim.md", &format!("# C\n\nThere are <!-- wj:claim key=adr.count op={op} value={value} -->{text}<!-- /wj:claim --> ADRs.\n"));
+    let ctx = s.ctx();
+    bounds::check_all(&ctx, &config::load(&ctx))
+}
+
+#[test]
+fn floor_and_ceiling_claims_are_checked_as_inequalities() {
+    let measured = docs_truth::gen_meta::computed(&Scratch::new().ctx())["adr.count"] as i64;
+    assert!(measured >= 1);
+    // floor: above the measured count is red, at or below is green
+    assert!(has(&claim_findings(">=", measured + 1, &format!("at least {}", measured + 1)), "bounds", "is false"));
+    assert_eq!(failures(&claim_findings(">=", measured, &format!("at least {measured}"))), 0);
+    assert_eq!(failures(&claim_findings(">=", measured - 1, &format!("more than {}", measured - 1))), 0);
+    // ceiling: below the measured count is red, at or above is green
+    assert!(has(&claim_findings("<=", measured - 1, &format!("at most {}", measured - 1)), "bounds", "is false"));
+    assert_eq!(failures(&claim_findings("<=", measured, &format!("at most {measured}"))), 0);
+    // the text must state the bound; unknown keys and bad operators fail
+    assert!(has(&claim_findings(">=", measured, "plenty"), "bounds", "must state its bound"));
+    assert!(has(&claim_findings("==", measured, "exactly"), "bounds", "op must be"));
+    let s = Scratch::new();
+    s.write("docs/claim.md", "# C\n\n<!-- wj:claim key=no.such op=>= value=1 -->at least 1<!-- /wj:claim -->\n");
+    assert!(has(&bounds::check_all(&s.ctx(), &config::load(&s.ctx())), "bounds", "not a computed or measured metric"));
+    // a claim's bound text is not a hand-typed statistic, but a typed number beside it still is
+    let s = Scratch::new();
+    s.write("docs/claim.md", &format!("# C\n\nWe have <!-- wj:claim key=adr.count op=>= value=1 -->at least 1<!-- /wj:claim --> adrs and 40 adrs.\n"));
+    assert!(has(&claims::check_doc("docs/claim.md", &s.read("docs/claim.md")), "claims", "hand-typed"));
+    let ok = "We have <!-- wj:claim key=adr.count op=>= value=100 -->more than 100<!-- /wj:claim --> adrs.\n";
+    assert!(claims::check_doc("a.md", ok).is_empty());
 }
 
 #[test]

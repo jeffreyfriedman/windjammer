@@ -186,8 +186,10 @@ impl RustServer {
         let exited = client_exited.clone();
         let h = std::thread::spawn(move || {
             let s = accept_until(&l, &exited, "first")?;
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            let mut w = s;
+            // One socket, read and written through `&TcpStream`: never `try_clone`, whose duplicate is inheritable on Windows, so
+            // a process another test spawns meanwhile would keep this connection open and later reset it (t-02d4d7).
+            let mut r = BufReader::new(&s);
+            let mut w = &s;
             let mut line = String::new();
             r.read_line(&mut line).map_err(|e| format!("reading the greeting: {e}"))?;
             if line != "HELLO wj\n" {
@@ -202,8 +204,8 @@ impl RustServer {
             let mut rest = Vec::new();
             r.read_to_end(&mut rest).map_err(|e| format!("reading the payload: {e}"))?;
             w.write_all(format!("bytes {}\n", rest.len()).as_bytes()).unwrap();
-            drop(w);
             drop(r);
+            drop(s);
             let quiet = accept_until(&l, &exited, "second (quiet)")?;
             std::thread::sleep(Duration::from_millis(1500));
             drop(quiet);

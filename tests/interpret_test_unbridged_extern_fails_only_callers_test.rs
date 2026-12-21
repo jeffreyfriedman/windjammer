@@ -12,8 +12,8 @@
 
 //! `wj test --interpret` runs each test as its own program. An `extern fn` that no host bridge, crate host or C library
 //! serves fails the tests that call it, with the `[ffi.extern_fn]` refusal naming the extern, and no other test: a
-//! module that declares one extern must not take down every test of the package. `wj run` still refuses the program
-//! before `main` (covered by `interpreter_features_test.rs`).
+//! module that declares one extern must not take down every test of the package. The same holds for `wj run --interpret`
+//! (covered by `interpret_lazy_extern_trap_test.rs`).
 
 use std::fs;
 use std::process::Command;
