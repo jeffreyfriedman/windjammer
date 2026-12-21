@@ -66,6 +66,15 @@ fn replace_word(text: &str, word: &str, with: &str) -> String {
 
 /// Parse a file; syntax problems become diagnostics and `None` is returned.
 pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed> {
+    parse_or_message(file, text, out).ok()
+}
+
+/// As [`parse`]; the error is the parser's own message, unedited, for commands that report it as text.
+pub(super) fn parse_or_message(
+    file: &str,
+    text: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Result<Parsed, String> {
     let ix = SourceIndex::new(file, text);
     let mut lexer = Lexer::new(text);
     let tokens = match quiet(|| lexer.tokenize_with_locations()) {
@@ -80,7 +89,7 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
                     .at(span.with_label("not valid here"))
                     .with_help("delete it, or put it inside a string literal"),
             );
-            return None;
+            return Err(msg);
         }
     };
     crate::debug_env::phase("check-lex");
@@ -89,20 +98,20 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
     match quiet(|| parser.parse()) {
         Ok(Ok(program)) => {
             parser.discard_tokens();
-            Some(Parsed {
+            Ok(Parsed {
                 file: file.to_string(),
                 text: text.to_string(),
                 parser,
                 program,
             })
         }
-        Ok(Err(msg)) => {
+        Ok(Err(message)) => {
             // WJ0191 (removed `thread { }` / `<-`) with their fixes; any other syntax error is still reported below
             let removed = super::tasks::removed_forms(&parser, &ix, out);
             let code = format!("{}:", crate::parser::task_prefix::REMOVED_FORM_CODE);
-            let rest: Vec<&str> = msg.lines().filter(|l| !l.starts_with(&code)).collect();
+            let rest: Vec<&str> = message.lines().filter(|l| !l.starts_with(&code)).collect();
             if removed && rest.is_empty() {
-                return None;
+                return Err(message);
             }
             let msg = rest.join("\n");
             let (msg, at) = split_position(&msg);
@@ -112,7 +121,7 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
                 None => ("WJ0011", tidy_parse_message(&msg), "unexpected here"),
             };
             out.push(Diagnostic::error(code, text).at(error_span(&ix, l, c).with_label(label)));
-            None
+            Err(message)
         }
         Err(p) => {
             let (l, c) = parser.error_position().unwrap_or((1, 1));
@@ -120,7 +129,7 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
                 Diagnostic::error("WJ0011", format!("could not parse this file ({})", panic_text(&p)))
                     .at(error_span(&ix, l, c)),
             );
-            None
+            Err(panic_text(&p))
         }
     }
 }

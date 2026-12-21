@@ -5,7 +5,7 @@ use super::front::{self, Parsed};
 use super::{effects, files, project, Checked};
 use crate::diagnostics::{Diagnostic, Report};
 use crate::resolve::ParsedFile;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,8 @@ struct Front {
     parsed: Vec<Parsed>,
     /// Why each of the others does not.
     syntax: Vec<Diagnostic>,
+    /// The first of those files and the parser's own message for it.
+    first_unparsed: Option<(String, String)>,
 }
 
 impl Program {
@@ -50,13 +52,21 @@ impl Program {
 
     fn front(&self) -> &Front {
         self.front.get_or_init(|| {
-            let mut syntax = Vec::new();
-            let parsed = self
-                .sources
-                .iter()
-                .filter_map(|(f, t)| front::parse(f, t, &mut syntax))
-                .collect();
-            Front { parsed, syntax }
+            let mut front = Front {
+                parsed: Vec::with_capacity(self.sources.len()),
+                syntax: Vec::new(),
+                first_unparsed: None,
+            };
+            for (file, text) in &self.sources {
+                match front::parse_or_message(file, text, &mut front.syntax) {
+                    Ok(p) => front.parsed.push(p),
+                    Err(message) => {
+                        let failed = || (file.clone(), message);
+                        front.first_unparsed.get_or_insert_with(failed);
+                    }
+                }
+            }
+            front
         })
     }
 
@@ -93,11 +103,8 @@ impl Program {
         if self.sources.is_empty() {
             bail!("no .wj files under {}", self.root.display());
         }
-        if let Some(d) = self.syntax_errors().first() {
-            return Err(match &d.primary_span {
-                Some(s) => anyhow!("{}:{}:{}: {}", s.file, s.line_start, s.col_start, d.message),
-                None => anyhow!("{}", d.message),
-            });
+        if let Some((file, message)) = &self.front().first_unparsed {
+            bail!("{file}: {message}");
         }
         Ok(effects::resolver_inputs(
             &self.root,
@@ -151,15 +158,16 @@ mod tests {
         );
     }
 
-    /// A program with a file that does not parse has no effect inputs, and the error says where.
+    /// A program with a file that does not parse has no effect inputs; the error is the file and the parser's message.
     #[test]
-    fn a_syntax_error_is_named_by_file_and_position() {
+    fn a_syntax_error_names_the_file_and_what_the_parser_said() {
         let p = program(&[
             ("p/ok.wj", "fn ok() {\n}\n"),
             ("p/bad.wj", "fn bad( {\n}\n"),
         ]);
         let e = p.app_inputs().err().unwrap().to_string();
-        assert!(e.starts_with("p/bad.wj:1:"), "{e}");
+        assert!(e.starts_with("p/bad.wj: Expected parameter name"), "{e}");
+        assert_eq!(p.syntax_errors().len(), 1);
         assert_eq!(p.parsed().len(), 1);
         assert_eq!(
             program(&[]).app_inputs().err().unwrap().to_string(),
