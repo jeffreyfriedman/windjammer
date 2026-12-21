@@ -1007,9 +1007,9 @@ fn beta_conformance(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 fn beta_tracker(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let id = "ib_correctness_bugs"
     if c.tasks == "" {
-        return unavailable(ms, id, "missing", "WJ_TASKS is not set (the task-tracker checkout to read)")
+        return unavailable(ms, id, "missing", "WJ_TASKS is not set and no [consumer] checkout with tools/tasks/tasks.wj was found (looked in $WJ_SRC/[consumer], ../[consumer], ./[consumer])")
     }
-    if !fs.is_file(c.tasks + "/tools/tasks/tasks.wj") {
+    if !file_exists(c.root, c.tasks + "/tools/tasks/tasks.wj") {
         return unavailable(ms, id, "missing", "WJ_TASKS has no tools/tasks/tasks.wj")
     }
     let wj = env.get_or("WJ_BIN", "wj")
@@ -1858,12 +1858,71 @@ fn discover_siblings(root: string) -> Vec<string> {
     out
 }
 
+// A file test through the shell: unlike fs.is_file it also works outside the project directory (a WJ_DOCS or WJ_TASKS
+// path), which the interpreter's file capability would refuse.
+fn file_exists(root: string, path: string) -> bool {
+    match sh_in(root, "test -f " + quote(path)) {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+}
+
+// The docs generator: WJ_DOCS when set, else the checkout's own build (target/release/wj-docs, then the directory
+// CARGO_TARGET_DIR names), else a `wj-docs` on PATH, else one built here with `${WJ_CARGO:-cargo} build --release --bin wj-docs`
+// (WJ_CARGO is the whole command prefix, e.g. a build-slot gate; it builds into the checkout's own target/ unless the
+// gate redirects it, in which case set WJ_DOCS to the binary it prints). Err names the reason for the MISSING rows.
+fn find_docs_bin(root: string) -> Result<string, string> {
+    let want = env.get_or("WJ_DOCS", "")
+    if want != "" {
+        if file_exists(root, want) {
+            return Ok(want)
+        }
+        return Err("WJ_DOCS names ${want}, which is not a file")
+    }
+    let tdir = env.get_or("CARGO_TARGET_DIR", "")
+    let mut cands: Vec<string> = vec![root + "/target/release/wj-docs"]
+    if tdir != "" {
+        cands.push(tdir + "/release/wj-docs")
+    }
+    for cand in cands {
+        if file_exists(root, cand) {
+            return Ok(cand)
+        }
+    }
+    match sh_in(root, "command -v wj-docs") {
+        Ok(o) => {
+            if o.status == 0 && strings.trim(o.stdout) != "" {
+                return Ok(strings.trim(o.stdout))
+            }
+        },
+        Err(_) => {},
+    }
+    let cargo = env.get_or("WJ_CARGO", "cargo")
+    match sh_in(root, cargo + " build --release --bin wj-docs") {
+        Ok(o) => {
+            if o.status != 0 {
+                let lines = strings.split_lines(strings.trim(o.stderr))
+                let why = if lines.len() > 0 { strings.replace(lines[lines.len() - 1], "|", "/") } else { "no output" }
+                return Err("wj-docs was not found and `${cargo} build --release --bin wj-docs` failed (exit ${o.status}): ${why}")
+            }
+        },
+        Err(e) => return Err("wj-docs was not found and its build could not start: ${e}"),
+    }
+    let built = root + "/target/release/wj-docs"
+    if file_exists(root, built) {
+        return Ok(built)
+    }
+    Err("wj-docs was built by `${cargo}` outside ${root}/target: set WJ_DOCS to the binary")
+}
+
 // Run `wj-docs gen --out` into a directory emptied first, so this run reads only what it generated; Ok is the path
 // of the fresh metrics.json, Err a one-line reason for the MISSING rows.
 fn gen_docs_metrics(root: string) -> Result<string, string> {
     let rel = "target/wj-scorecard/docs-gen"
-    let built = root + "/target/release/wj-docs"
-    let bin = env.get_or("WJ_DOCS", if fs.is_file(built) { built } else { "wj-docs" })
+    let bin = match find_docs_bin(root) {
+        Ok(b) => b,
+        Err(e) => return Err(e),
+    }
     match sh_in(root, "rm -rf ${quote(rel)} && ${quote(bin)} gen --out ${quote(rel)}") {
         Ok(o) => {
             let path = root + "/" + rel + "/metrics.json"
@@ -1876,6 +1935,89 @@ fn gen_docs_metrics(root: string) -> Result<string, string> {
         }
         Err(e) => Err("wj-docs gen --out could not start: ${e}"),
     }
+}
+
+// The task-tracker checkout: WJ_TASKS, else WJ_SRC/[consumer], else a [consumer]/ beside or inside the checkout;
+// the first that holds tools/tasks/tasks.wj. "" when none does (the row is then MISSING with its reason).
+fn resolve_tasks(root: string) -> string {
+    let want = env.get_or("WJ_TASKS", "")
+    if want != "" {
+        return want
+    }
+    let src = env.get_or("WJ_SRC", "")
+    let mut cands: Vec<string> = Vec::new()
+    if src != "" {
+        cands.push(src + "/[consumer]")
+    }
+    cands.push(root + "/../[consumer]")
+    cands.push(root + "/[consumer]")
+    for cand in cands {
+        if file_exists(root, cand + "/tools/tasks/tasks.wj") {
+            return cand
+        }
+    }
+    ""
+}
+
+// The compiler repository (owner/name) for the bug count: WJ_BUG_REPO, else the `repository` URL of the root Cargo.toml
+// (the repository's own identity, the same in every clone), else the first GitHub remote of the checkout.
+fn resolve_bug_repo(root: string) -> string {
+    let want = env.get_or("WJ_BUG_REPO", "")
+    if want != "" {
+        return want
+    }
+    match read(root + "/Cargo.toml") {
+        Some(t) => {
+            for line in strings.split_lines(t) {
+                let l = strings.trim(line)
+                if strings.starts_with(l, "repository") {
+                    let r = github_slug(l)
+                    if r != "" {
+                        return r
+                    }
+                }
+            }
+        },
+        None => {},
+    }
+    match sh_in(root, "git remote -v") {
+        Ok(o) => {
+            for line in strings.split_lines(o.stdout) {
+                let r = github_slug(line)
+                if r != "" {
+                    return r
+                }
+            }
+        },
+        Err(_) => {},
+    }
+    ""
+}
+
+// "owner/name" from the first github.com URL in `text` (https or ssh form), "" when there is none.
+fn github_slug(text: string) -> string {
+    let parts = strings.split(text, "github.com")
+    if parts.len() < 2 {
+        return ""
+    }
+    let cs: Vec<char> = parts[1].chars().collect()
+    let mut slug = ""
+    let mut i = 0
+    if cs.len() > 0 && (cs[0] == '/' || cs[0] == ':') {
+        i = 1
+    }
+    while i < cs.len() {
+        let ch = cs[i]
+        if ch == '"' || ch == ' ' || ch == '\t' || ch == '\'' || ch == '(' {
+            break
+        }
+        slug = slug + ch.to_string()
+        i = i + 1
+    }
+    if strings.ends_with(slug, ".git") {
+        slug = strings.replace(slug, ".git", "")
+    }
+    if strings.contains(slug, "/") { slug } else { "" }
 }
 
 fn main() {
@@ -1904,7 +2046,7 @@ fn main() {
         Ok(p) => docs_metrics = p,
         Err(e) => docs_error = e,
     }
-    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", ""), gh: env.get_or("WJ_GH", "gh"), bug_repo: env.get_or("WJ_BUG_REPO", ""), docs_metrics: docs_metrics, docs_error: docs_error }
+    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: resolve_tasks(root), gh: env.get_or("WJ_GH", "gh"), bug_repo: resolve_bug_repo(root), docs_metrics: docs_metrics, docs_error: docs_error }
     let ms = collect(c)
     let head = head_of(c)
     if has(args, "--check") {
