@@ -1862,7 +1862,7 @@ apps/wj-webhook::tests/webhook_test.wj::test_cors_preflight_rejects_unknown_orig
 apps/wj-webhook::tests/webhook_test.wj::test_post_webhook_rejects_empty_event	pass	
 apps/wj-webhook::tests/webhook_test.wj::test_post_webhook_rejects_oversized_event	pass	
 tests/drift_corpus/repros/env_temp_dir_call.wj#mainerr	none	
-tests/drift_corpus/repros/env_temp_dir_call.wj	exit1:0:17	
+tests/drift_corpus/repros/env_temp_dir_call.wj	exit0:5:597335755	
 tests/drift_corpus/repros/fn_typed_param_call.wj#mainerr	none	
 tests/drift_corpus/repros/fn_typed_param_call.wj	exit0:7:39658097	
 tests/drift_corpus/repros/mut_receiver_transitive_in_expr.wj#mainerr	none	

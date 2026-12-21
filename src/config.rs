@@ -23,6 +23,9 @@ pub enum DependencySpec {
         package: Option<String>,
         /// Windjammer registry host (defaults to wj-registry.io).
         registry: Option<String>,
+        /// Pinned git commit (`git` dependencies).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<String>,
     },
 }
 
@@ -375,6 +378,7 @@ impl WjConfig {
                         branch,
                         package,
                         registry: _,
+                        rev,
                     } => {
                         output.push_str(&format!("{} = {{ ", name));
                         let mut parts = Vec::new();
@@ -393,6 +397,9 @@ impl WjConfig {
                         }
                         if let Some(b) = branch {
                             parts.push(format!("branch = \"{}\"", b));
+                        }
+                        if let Some(r) = rev {
+                            parts.push(format!("rev = \"{}\"", r));
                         }
                         if let Some(pkg) = package {
                             parts.push(format!("package = \"{}\"", pkg));
@@ -422,6 +429,7 @@ impl WjConfig {
                         branch,
                         package,
                         registry: _,
+                        rev,
                     } => {
                         output.push_str(&format!("{} = {{ ", name));
                         let mut parts = Vec::new();
@@ -440,6 +448,9 @@ impl WjConfig {
                         }
                         if let Some(b) = branch {
                             parts.push(format!("branch = \"{}\"", b));
+                        }
+                        if let Some(r) = rev {
+                            parts.push(format!("rev = \"{}\"", r));
                         }
                         if let Some(pkg) = package {
                             parts.push(format!("package = \"{}\"", pkg));
