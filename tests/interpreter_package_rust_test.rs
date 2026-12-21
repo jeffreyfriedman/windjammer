@@ -321,7 +321,7 @@ fn an_undeclared_sibling_edge_is_refused_with_the_line_to_add() {
 }
 
 /// W0020, the Rust half names an item the sibling's Windjammer code generates (`use sib::Key;`): the host serves a
-/// sibling's `ffi` only, so the warning names the package and the call stays unbridged.
+/// sibling's `ffi` only, so the warning names the package and the call stays unbridged (it traps with `ffi.extern_fn`).
 #[test]
 fn a_rust_half_naming_generated_sibling_items_warns_w0020_and_stays_unbridged() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -333,7 +333,7 @@ fn a_rust_half_naming_generated_sibling_items_warns_w0020_and_stays_unbridged() 
     assert!(
         out.contains("W0020")
             && out.contains("package `app`")
-            && out.contains("`extern fn app_quad_ffi` is not served"),
+            && out.contains("call to `extern fn app_quad_ffi` (no host bridge provides it"),
         "{out}"
     );
 }
