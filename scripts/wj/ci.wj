@@ -18,7 +18,7 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; the cases that run the
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; d1 (diff_scan cache keyed by the full shas, one-pass matcher, invalid-byte fixture); the cases that run the
 //        real history-rewrite scripts (m12, m12b, m14, lane scrub cases p1-p9) need WJ_CI_REWRITE and SKIP, saying so, when it is unset
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
@@ -501,14 +501,54 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
     run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin " + opts)
 }
 
-// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (jq regex, case-insensitive)
+// The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
+// alternation ONCE and keep every commit header plus every +/- line that matches (anywhere in the line, the +/- included, lookbehinds
+// seeing the real context). --no-unicode = byte semantics: in PCRE2's invalid-UTF mode `.` cannot step over an invalid byte, so a match
+// after one (Latin-1 text, binary blobs under --text) would be skipped and G1c would fail open. The old jq program recompiled the regex for every line and took minutes on 150 commits (exit 1 = no match is fine).
+const SCAN_FILTER: string = "scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --no-unicode --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
+
+// the cache key of one scan: the FULL sha of the lane head, every excluded public sha (sorted), the regex and the binary flag.
+// The scan is a pure function of these (a commit's diff never changes under its sha), so a repeated submit at the same shas skips it.
+// Empty when the lane does not resolve (then nothing is cached).
+fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> string {
+    if !is_sha40(head) {
+        return ""
+    }
+    let pub_list = strings.join(shas, "\n")
+    out_of("{ printf '%s\\n' scan-v2 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+}
+
+// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
+// Cached by diff_scan_key under <home>/scan-cache; only a scan that exited 0 is stored, so a failed scan is never replayed.
 fn diff_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool) -> Out {
-    let mut revs = lane + "\n"
+    diff_scan_with(cfg, lane, shas, re, binary, false)
+}
+
+// force_perl: the selftest's way to run the perl matcher on a machine that has rg
+fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool, force_perl: bool) -> Out {
+    // resolve the lane ONCE: the key and the scanned range use the same sha, so a lane ref that moves meanwhile cannot store one head's result under another's key
+    let resolved = out_of("git -C " + quote(cfg.mirror) + " rev-parse --verify " + quote(lane + "^{commit}") + " 2>/dev/null")
+    let head = if is_sha40(resolved) { resolved } else { lane }
+    let key = diff_scan_key(resolved, shas, re, binary)
+    let cache = cfg.home + "/scan-cache/" + key
+    // fail closed: a hit needs ONE successful read whose first line is the marker; an unreadable, empty or truncated entry is a miss (rescan), never a clean pass
+    if key != "" {
+        let hit = run("head -n 1 " + quote(cache) + " | grep -qx 'scan-v2 ok' && tail -n +2 " + quote(cache))
+        if hit.status == 0 {
+            return Out { status: 0, out: hit.out, err: "" }
+        }
+    }
+    let mut revs = head + "\n"
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
-    run("bash -c " + quote("set -o pipefail; " + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" }) + "-p --format='@@C %h' | jq -R -n -r --arg re " + quote(re) + " " + quote(prog)))
+    let script = "set -o pipefail; " + SCAN_FILTER + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" })
+        + "-p --format='@@C %h' | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
+    let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
+    if o.status == 0 && key != "" {
+        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
+    }
+    o
 }
 
 // G1c: in lane minus the public refs, no commit has a trailer line or a forbidden pattern in its message or idents, no
@@ -1918,6 +1958,17 @@ fn mirror_amend(w: World, path: string, content: string, msg: string) {
     run(cmd)
 }
 
+// mirror_amend with printf %b content (octal escapes like \\0377 put raw bytes in the blob)
+fn mirror_amend_raw(w: World, path: string, content: string, msg: string) {
+    let m = w.cfg.mirror
+    let cmd = "set -e; export GIT_INDEX_FILE=" + quote(w.dir + "/amend.idx") + " GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(m)
+        + "; git read-tree refs/heads/" + w.lane + "; printf '%b\\n' " + quote(content) + " > " + quote(w.dir + "/amend.f")
+        + "; b=$(git hash-object -w " + quote(w.dir + "/amend.f") + "); git update-index --add --cacheinfo 100644,$b," + path
+        + "; t=$(git write-tree); p=$(git rev-parse refs/heads/" + w.lane + "^); j=$(git commit-tree $t -p $p -m " + quote(msg)
+        + "); git update-ref refs/heads/" + w.lane + " $j; git pack-refs --all"
+    run(cmd)
+}
+
 fn touch_verify(w: World, stamp: string) {
     run("touch " + (if stamp == "" { "" } else { "-t " + stamp + " " }) + quote(w.cfg.verify))
 }
@@ -2808,6 +2859,64 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
         return lane_case(real, name)
     }
+    if name == "d1" {
+        // d1: diff_scan is cached by the FULL sha set and scans in one pass. A poisoned cache entry proves a repeat at the same sha reads
+        // the cache; a new lane head must NOT reuse it (a key that ignores the sha is red); rg, perl and the old jq program agree.
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let cdir = w.cfg.home + "/scan-cache"
+        let n0 = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        let files = run("ls " + quote(cdir) + " 2>/dev/null | grep -vc tmp").out.trim().parse::<int>().unwrap_or(0)
+        let mut ok = show("d1", "a clean lane scans clean and stores exactly one cache entry", 1, if n0.status == 0 && strings.trim(n0.out) == "" && files == 1 { 1 } else { 0 }, "files " + files.to_string())
+        run("for f in " + quote(cdir) + "/*; do printf 'scan-v2 ok\\ndeadbeef\\n' > \"$f\"; done")
+        let hit = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        ok = show("d1", "a repeat at the same shas is answered from the cache (poisoned entry returned)", 1, if strings.trim(hit.out) == "deadbeef" { 1 } else { 0 }, hit.out) && ok
+        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        let fresh = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        let fh = strings.trim(fresh.out)
+        ok = show("d1", "a new lane head with a forbidden blob is scanned, not served from the old entry", 1, if fh.len() > 0 && fh != "deadbeef" { 1 } else { 0 }, fh) && ok
+        let mut c2 = w.cfg
+        c2.home = w.dir + "/home-perl"
+        let pl = diff_scan_with(c2, w.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        ok = show("d1", "the perl matcher finds the same commits as rg", 1, if strings.trim(pl.out) == fh && fh.len() > 0 { 1 } else { 0 }, strings.trim(pl.out)) && ok
+        let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
+        let old = run("bash -c " + quote("set -o pipefail; printf '%b' " + quote(w.lane + "\\n") + " | git -C " + quote(w.cfg.mirror) + " log --stdin -m --text -p --format='@@C %h' | jq -R -n -r --arg re zz-forbidden-zz " + quote(prog)))
+        ok = show("d1", "rg agrees with the old jq program on the same range", 1, if strings.trim(old.out) == fh { 1 } else { 0 }, strings.trim(old.out)) && ok
+        let tx = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", false)
+        ok = show("d1", "the text pass (no --text) also finds a forbidden line in a text blob", 1, if strings.trim(tx.out) == fh { 1 } else { 0 }, strings.trim(tx.out)) && ok
+        // an invalid UTF-8 byte before the forbidden string (Latin-1 text, binary blobs): rg without --no-unicode skips the match
+        let w2 = make_world(real, "d1b", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
+        let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
+        let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", scratch: w2.cfg.scratch, mirror: w2.cfg.mirror, verify: w2.cfg.verify, map: w2.cfg.map, patterns: w2.cfg.patterns, rewrite: w2.cfg.rewrite, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true, canon: w2.cfg.canon, canon_err: w2.cfg.canon_err }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        // the key covers the public shas: the same lane with every commit excluded is clean, not the cached hit
+        let head2 = out_of("git -C " + quote(w2.cfg.mirror) + " rev-parse " + quote(w2.lane))
+        let excl = diff_scan(w2.cfg, w2.lane, [head2], "zz-forbidden-zz", true)
+        ok = show("d1", "the public shas are part of the cache key (excluding the lane head gives a clean scan)", 1, if excl.status == 0 && strings.trim(excl.out) == "" { 1 } else { 0 }, strings.trim(excl.out)) && ok
+        drop_world(w2)
+        // the key covers the binary flag: a forbidden string in a NUL blob shows under --text only
+        let w3 = make_world(real, "d1c", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend_raw(w3, ".ci/blob.bin", "zz-forbidden-zz\\0000x", "job")
+        let bin_t = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", true)
+        let bin_f = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", false)
+        ok = show("d1", "the binary flag is part of the cache key (--text finds the NUL blob, the plain pass does not)", 1, if strings.trim(bin_t.out).len() > 0 && strings.trim(bin_f.out) == "" { 1 } else { 0 }, "text " + strings.trim(bin_t.out) + " plain " + strings.trim(bin_f.out)) && ok
+        drop_world(w3)
+        // fail closed: an entry that cannot be read as a marked scan (emptied, as after a failed or short write) is a miss, so the forbidden commit is found by a real scan
+        let w4 = make_world(real, "d1d", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w4, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        let s4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        let cdir4 = w4.cfg.home + "/scan-cache"
+        run("for f in " + quote(cdir4) + "/*; do : > \"$f\"; done")
+        let e4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        ok = show("d1", "an emptied cache entry is a miss and rescans (a failed cache read must not read as a clean pass)", 1, if strings.trim(s4.out).len() > 0 && strings.trim(e4.out) == strings.trim(s4.out) { 1 } else { 0 }, "first " + strings.trim(s4.out) + " emptied " + strings.trim(e4.out)) && ok
+        run("for f in " + quote(cdir4) + "/*; do chmod 000 \"$f\"; done")
+        let u4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        run("chmod -R u+rw " + quote(cdir4))
+        ok = show("d1", "an unreadable cache entry is a miss and rescans", 1, if strings.trim(u4.out) == strings.trim(s4.out) { 1 } else { 0 }, "unreadable " + strings.trim(u4.out)) && ok
+        drop_world(w4)
+        drop_world(w)
+        return ok
+    }
     if name == "b0" {
         // baseline: a clean lane passes every gate, and an end-to-end submit prints the exact allow-rule line and writes the ticket
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
@@ -3397,7 +3506,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
