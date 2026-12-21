@@ -1,0 +1,22 @@
+running 8 tests
+test a::t1 ... ok
+test a::t2 ... ok
+test a::t3 ... ok
+test a::t4 ... ok
+test a::t5 ... ok
+test a::t6 ... ok
+test runtime_public_functions_and_interpreter_builtins_agree ... FAILED
+test b::t7 ... FAILED
+
+failures:
+
+---- runtime_public_functions_and_interpreter_builtins_agree stdout ----
+boom
+---- b::t7 stdout ----
+boom
+
+failures:
+    b::t7
+    runtime_public_functions_and_interpreter_builtins_agree
+
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.0s
