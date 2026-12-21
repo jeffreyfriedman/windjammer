@@ -24,7 +24,7 @@
 // set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
 // history-rewrite directory; default: [consumer] next to the main checkout) and WJ_CI_SCRATCH (the scrub mirror directory;
 // the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
-// printed push / delete line must equal the canonical allow-rule line (HOME's histscrub mirror) or ci.sh exits 10.
+// printed push / delete line must equal the canonical allow-rule line (the per-OS cache root's windjammer/histscrub mirror) or ci.sh exits 10.
 // execute.sh owns the mirror locks and ci.sh never takes them. submit runs `LANE=ci/lane-N execute.sh phase1-build`: the build is private to
 // the lane ($SCRATCH/windjammer.ci-lock.ci-lane-N, windjammer.git.build.ci-lane-N), so all four public lanes scrub in parallel; only the swap
 // into the approved path takes the global $SCRATCH/windjammer.ci-lock (seconds). ci.sh refuses (14) while a publish or a whole-run
@@ -173,12 +173,59 @@ fn is_sha40(s: string) -> bool {
     s.len() == 40 && is_hex(s)
 }
 
+// ---- the per-OS cache root (std has no cache-dir function; this is the one resolver) -----------------------------------------
+
+// the OS family from its two probes: the OS variable (Windows sets OS=Windows_NT) and `uname -s` (Darwin, Linux, MINGW*/MSYS*/CYGWIN* under Git for Windows)
+fn os_family(os_var: string, uname: string) -> string {
+    let u = strings.trim(uname)
+    if os_var == "Windows_NT" || u.starts_with("MINGW") || u.starts_with("MSYS") || u.starts_with("CYGWIN") {
+        return "windows"
+    }
+    if u == "Darwin" {
+        return "macos"
+    }
+    "linux"
+}
+
+fn host_os() -> string {
+    os_family(env.get_or("OS", ""), out_of("uname -s 2>/dev/null"))
+}
+
+// the per-user cache root: macOS ~/Library/Caches, Linux $XDG_CACHE_HOME (absolute only, per the XDG spec) else ~/.cache,
+// Windows %LOCALAPPDATA% (forward slashes, so the line is the same for every sh that runs it)
+fn cache_root_for(os: string, home: string, xdg: string, localappdata: string) -> string {
+    if os == "windows" {
+        return strings.replace(localappdata, "\\", "/")
+    }
+    if os == "macos" {
+        return home + "/Library/Caches"
+    }
+    if xdg.starts_with("/") {
+        return xdg
+    }
+    home + "/.cache"
+}
+
+// HOME, or USERPROFILE where a native Windows shell sets no HOME
+fn home_dir() -> string {
+    getenv_or("HOME", env.get_or("USERPROFILE", ""))
+}
+
+fn histscrub_dir_for(os: string, home: string, xdg: string, localappdata: string) -> string {
+    cache_root_for(os, home, xdg, localappdata) + "/windjammer/histscrub"
+}
+
+// the canonical scrub scratch directory of this machine: the only value WJ_CI_SCRATCH may take
+fn histscrub_dir() -> string {
+    histscrub_dir_for(host_os(), home_dir(), env.get_or("XDG_CACHE_HOME", ""), env.get_or("LOCALAPPDATA", ""))
+}
+
 // ---- configuration -------------------------------------------------------------------------------------------------
 
 fn cfg_from_env() -> Cfg {
-    let home = env.get_or("HOME", "")
+    let home = home_dir()
     let root = getenv_or("WJ_CI_ROOT", out_of("git rev-parse --show-toplevel 2>/dev/null"))
-    let scratch = getenv_or("WJ_CI_SCRATCH", home + "/Library/Caches/windjammer/histscrub")
+    let scratch = getenv_or("WJ_CI_SCRATCH", histscrub_dir())
     let mut rewrite = env.get_or("WJ_CI_REWRITE", "")
     if rewrite == "" {
         // [consumer] sits next to the main checkout: <main>/../[consumer] (the main checkout is the parent of the git common dir)
@@ -228,7 +275,11 @@ fn lane_name(n: int) -> string {
 
 // the canonical allow-rule line: HOME's histscrub mirror, the public URL, exactly one lane ref (design section 9)
 fn canonical(lane: string, del: bool) -> string {
-    let m = env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git"
+    canonical_for(histscrub_dir(), lane, del)
+}
+
+fn canonical_for(scratch: string, lane: string, del: bool) -> string {
+    let m = scratch + "/windjammer.git"
     if del {
         "git -C " + m + " push " + PUBLIC_URL + " --delete refs/heads/" + lane
     } else {
@@ -237,6 +288,11 @@ fn canonical(lane: string, del: bool) -> string {
 }
 
 fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
+    line_for_canon(cfg, histscrub_dir(), lane, del)
+}
+
+// `canon_scratch` is the machine's canonical scrub scratch (histscrub_dir()); a parameter so the selftest can stand in for each OS
+fn line_for_canon(cfg: Cfg, canon_scratch: string, lane: string, del: bool) -> Result<string, string> {
     if !lane_ok(lane) {
         return Err("G1d: lane name '" + lane + "' is not exactly one of ci/lane-1, ci/lane-2, ci/lane-3, ci/lane-4")
     }
@@ -245,8 +301,8 @@ fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
     } else {
         "git -C " + cfg.mirror + " push " + cfg.push_url + " refs/heads/" + lane + ":refs/heads/" + lane
     }
-    if !cfg.selftest && line != canonical(lane, del) {
-        return Err("G1d: the line to print differs from the allow-rule line (" + canonical(lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path")
+    if !cfg.selftest && line != canonical_for(canon_scratch, lane, del) {
+        return Err("G1d: the line to print differs from the allow-rule line (" + canonical_for(canon_scratch, lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path (" + canon_scratch + ")")
     }
     Ok(line)
 }
@@ -1847,7 +1903,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
     if name == "g6" {
         // the printed command must be the owner's allow-rule line byte for byte (canonical HOME path; the shell's SCRATCH is not read)
         let c = cfg_from_env()
-        let want = "git -C " + env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let want = "git -C " + histscrub_dir() + "/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
         let got = push_cmd(c, "ci/lane-1") ?? ""
         let a = show("g6", "cfg_from_env prints the allow-rule line", 0, if got == want { 0 } else { 1 }, got)
         // outside the selftest a different mirror path or URL must exit 10 instead of printing a line the allow rule does not cover
@@ -1859,6 +1915,44 @@ fn gap_case(real: Cfg, name: string) -> bool {
         url.push_url = "https://example.invalid/windjammer"
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
+    }
+    if name == "c1" {
+        // the per-OS cache root: resolved from injected OS and env inputs, so one machine proves all three
+        let a = show("c1", "macOS root is ~/Library/Caches", 0, if histscrub_dir_for("macos", "/Users/u", "/x/xdg", "C:\\L") == "/Users/u/Library/Caches/windjammer/histscrub" { 0 } else { 1 }, histscrub_dir_for("macos", "/Users/u", "/x/xdg", "C:\\L"))
+        let b = show("c1", "Linux root is $XDG_CACHE_HOME", 0, if histscrub_dir_for("linux", "/home/u", "/x/xdg", "") == "/x/xdg/windjammer/histscrub" { 0 } else { 1 }, histscrub_dir_for("linux", "/home/u", "/x/xdg", ""))
+        let c = show("c1", "Linux root without XDG_CACHE_HOME (or a relative one) is ~/.cache", 0, if histscrub_dir_for("linux", "/home/u", "", "") == "/home/u/.cache/windjammer/histscrub" && histscrub_dir_for("linux", "/home/u", "rel/x", "") == "/home/u/.cache/windjammer/histscrub" { 0 } else { 1 }, "")
+        let d = show("c1", "Windows root is %LOCALAPPDATA% with forward slashes", 0, if histscrub_dir_for("windows", "", "", "C:\\Users\\u\\AppData\\Local") == "C:/Users/u/AppData/Local/windjammer/histscrub" { 0 } else { 1 }, histscrub_dir_for("windows", "", "", "C:\\Users\\u\\AppData\\Local"))
+        let e = show("c1", "OS family from OS and uname probes", 0, if os_family("", "Darwin\n") == "macos" && os_family("", "Linux") == "linux" && os_family("Windows_NT", "") == "windows" && os_family("", "MINGW64_NT-10.0") == "windows" { 0 } else { 1 }, "")
+        return a && b && c && d && e
+    }
+    if name == "c2" {
+        // on every OS, a WJ_CI_SCRATCH that is not the canonical path is refused outside the selftest; the canonical one is accepted
+        let mut ok = true
+        let mut i = 0
+        let oses = ["macos", "linux", "windows"]
+        while i < 3 {
+            let os = oses[i]
+            let canon = histscrub_dir_for(os, "/h/u", "/h/xdg", "C:\\L")
+            let mut c = cfg_from_env()
+            c.selftest = false
+            c.scratch = "/tmp/elsewhere"
+            c.mirror = "/tmp/elsewhere/windjammer.git"
+            let bad = match line_for_canon(c, canon, "ci/lane-1", false) { Ok(_) => 0, Err(_) => 10 }
+            ok = show("c2", os + ": a non-canonical WJ_CI_SCRATCH is refused", 10, bad, "") && ok
+            let mut good = c
+            good.scratch = canon
+            good.mirror = canon + "/windjammer.git"
+            let line = line_for_canon(good, canon, "ci/lane-1", false) ?? ""
+            let want = "git -C " + canon + "/windjammer.git push " + PUBLIC_URL + " refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+            ok = show("c2", os + ": the canonical allow-rule line is built from that OS's root", 0, if line == want { 0 } else { 1 }, line) && ok
+            i = i + 1
+        }
+        let mut here = cfg_from_env()
+        here.selftest = false
+        here.scratch = histscrub_dir()
+        here.mirror = histscrub_dir() + "/windjammer.git"
+        ok = show("c2", "this machine's canonical scratch is accepted", 0, match push_cmd(here, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        return ok
     }
     if name == "z1" {
         // a selftest run in which every case SKIPs (0 PASS) must exit nonzero, not print OK
@@ -2399,7 +2493,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
@@ -2819,7 +2913,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
