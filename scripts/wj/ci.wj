@@ -1,7 +1,10 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF]
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME][,OPT]|tests3os:NAME[,NAME][,OPT]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF]
 //        (--macos picks the runner label of the macOS shards; a shard GitHub gave no runner is retried with macos-15-intel; at most 5 macOS shards across open tickets, exit 15)
+//        OPT (tests: and tests3os: only, any order, after the names): repeat=N (1..100) runs the named tests N times (built once; each iteration's
+//        full output is its own artifact file target/shard-logs/iter-NN.log and shard.json "iterations" lists the failed names per iteration);
+//        nocapture=1 passes --nocapture. Unknown options and bad values are refused (exit 4): A tested commit whose own scripts/ci/shard.wj or offload.yml predates the options is refused too (they would be silently ignored). e.g. tests:test_crate_mut_receiver_test,test_framework_lib_name_test,repeat=10,nocapture=1
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
 //        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
 //        The job-spec commit records the PR's merge base (trailers Platform-cfg-base / Platform-cfg-allow-introduce, read by
@@ -681,6 +684,77 @@ fn mac_count(matrix: string) -> int {
     strings.split(matrix, "\"os\":\"macos").len() - 1
 }
 
+// A tests:/tests3os: job body is NAME[,NAME][,repeat=N][,nocapture=1] (testsmac: takes names only). The names go through the one name
+// validator below (names_of / name_ok), so every kind shares one rule for a name. An option is `repeat=N` (a whole number 1..100, no leading
+// zero) or `nocapture=0|1`, each at most once. Err on an unknown option, a bad value, a repeated option or no name (fail closed: a typo must
+// not run the default once). `extra` is the matrix fields to add (empty without options).
+struct TestsSpec {
+    names: string,
+    extra: string,
+}
+
+fn spec_of(job: string, kind: string, opts_ok: bool) -> Result<TestsSpec, string> {
+    let rest = job[kind.len() + 1..job.len()].to_string()
+    let mut names: Vec<string> = Vec::new()
+    let mut repeat = ""
+    let mut nocapture = ""
+    if rest.len() == 0 {
+        return Err(kind + ": needs at least one name")
+    }
+    for t in strings.split(rest, ",") {
+        if opts_ok && strings.contains(t, "=") {
+            let kv = strings.split(t, "=")
+            let key = kv[0]
+            let val = if kv.len() == 2 { kv[1] } else { "" }
+            if key == "repeat" {
+                let v = val.parse::<int>().unwrap_or(-1)
+                if kv.len() != 2 || v < 1 || v > 100 || v.to_string() != val {
+                    return Err(kind + ": repeat=N needs a whole number 1..100 (got '" + t + "')")
+                }
+                if repeat != "" {
+                    return Err(kind + ": repeat given twice")
+                }
+                repeat = val
+            } else if key == "nocapture" {
+                if kv.len() != 2 || (val != "0" && val != "1") {
+                    return Err(kind + ": nocapture=1 (or 0) (got '" + t + "')")
+                }
+                if nocapture != "" {
+                    return Err(kind + ": nocapture given twice")
+                }
+                nocapture = val
+            } else {
+                return Err(kind + ": unknown option '" + key + "' (takes repeat=N and nocapture=1)")
+            }
+        } else if name_ok(t) {
+            names.push(t)
+        } else {
+            let tail = if opts_ok { "; options are repeat=N and nocapture=1" } else { "; this job takes no options" }
+            return Err(kind + ": each name is [#@%~]word(::word)* with word = letters, digits, underscore (no empty entry, space, quote, backslash or newline)" + tail)
+        }
+    }
+    if names.len() == 0 {
+        return Err(kind + ": needs at least one name")
+    }
+    let mut extra = ""
+    if repeat != "" {
+        extra = extra + ",\"repeat\":" + repeat
+    }
+    if nocapture != "" {
+        extra = extra + ",\"nocapture\":" + nocapture
+    }
+    Ok(TestsSpec { names: strings.join(names, ","), extra: extra })
+}
+
+// the same entries with the option fields appended (an empty `extra` leaves them byte-identical)
+fn with_extra(e: Vec<string>, extra: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for x in e {
+        out.push(x[0..x.len() - 1].to_string() + extra + "}")
+    }
+    out
+}
+
 fn entries(os: string, kind: string, count: int, timeout: int, names: string) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
     let mut k = 0
@@ -691,7 +765,39 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 4 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
+// one test-name list for tests:, tests3os: and testsmac:. Each entry is an optional leading marker (# job steps, @ target, % lib, ~ filter) and
+// then `::`-joined segments of [A-Za-z0-9_]; no empty entry, no space, quote, backslash, newline, shell or JSON metacharacter ever reaches the matrix
+fn name_char_ok(c: int) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn name_ok(entry: string) -> bool {
+    let mut body = entry
+    if entry.starts_with("#") || entry.starts_with("@") || entry.starts_with("%") || entry.starts_with("~") {
+        body = entry[1..entry.len()].to_string()
+    }
+    if body.len() == 0 {
+        return false
+    }
+    for seg in strings.split(body, "::") {
+        if seg.len() == 0 {
+            return false
+        }
+        for c in strings.chars(seg) {
+            if !name_char_ok(c as int) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn names_of(job: string, kind: string) -> Result<string, string> {
+    let spec = spec_of(job, kind, false)?
+    Ok(spec.names)
+}
+
+// the matrix of a job preset (a lane caps at 10 shards and 4 macOS); testsmac:NAMES one macOS shard (the half of a macOS suite shard that outgrew the 120-minute cap): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -709,23 +815,21 @@ fn matrix_for(job: string) -> Result<string, string> {
     } else if job == "mutants" {
         e = entries("linux", "mutants", 10, 350, "")
     } else if job.starts_with("tests3os:") {
-        let names = job[9..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("tests3os: needs names without spaces or quotes")
-        }
-        e = entries("linux", "tests", 1, 120, names)
-        for x in entries("windows", "tests", 1, 120, names) {
+        let spec = spec_of(job, "tests3os", true)?
+        let names = spec.names
+        e = with_extra(entries("linux", "tests", 1, 120, names), spec.extra)
+        for x in with_extra(entries("windows", "tests", 1, 120, names), spec.extra) {
             e.push(x)
         }
-        for x in entries("macos", "tests", 1, 120, names) {
+        for x in with_extra(entries("macos", "tests", 1, 120, names), spec.extra) {
             e.push(x)
         }
+    } else if job.starts_with("testsmac:") {
+        let names = names_of(job, "testsmac")?
+        e = entries("macos", "tests", 1, 120, names)
     } else if job.starts_with("tests:") {
-        let names = job[6..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("tests: needs names without spaces or quotes")
-        }
-        e = entries("linux", "tests", 1, 120, names)
+        let spec = spec_of(job, "tests", true)?
+        e = with_extra(entries("linux", "tests", 1, 120, spec.names), spec.extra)
     } else if job.starts_with("suite:") {
         let p = strings.split(job, ":")
         if p.len() != 3 || (p[1] != "linux" && p[1] != "windows" && p[1] != "macos") {
@@ -737,7 +841,7 @@ fn matrix_for(job: string) -> Result<string, string> {
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
-        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], tests3os:NAME[,NAME], suite:OS:N)")
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME][,repeat=N][,nocapture=1], tests3os:NAME[,NAME][,OPT], testsmac:NAME[,NAME], suite:OS:N)")
     }
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
@@ -924,10 +1028,15 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string, mirror_j: string, mirror_s
 
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
-    if first == "tests" || first == "tests3os" {
+    if first == "tests" || first == "tests3os" || first == "testsmac" {
         let rest = job[first.len() + 1..job.len()].to_string()
-        let names = strings.split(rest, ",")[0]
-        "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
+        let mut first_name = ""
+        for t in strings.split(rest, ",") {
+            if first_name == "" && !strings.contains(t, "=") {
+                first_name = t
+            }
+        }
+        first + "-" + strings.replace(strings.replace(strings.replace(strings.replace(first_name, "@", ""), "~", ""), "%", ""), "::", "-")
     } else {
         strings.replace(job, ":", "-")
     }
@@ -962,6 +1071,36 @@ fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
         return ""
     }
     "submit: --ecosystem-ref would be ignored: " + sha[0..7].to_string() + " carries its own " + wf + " without the eco_ref plumbing and the run uses that copy. Rebase the tested commit onto a base that has the ecosystem-ref change (PR #32), or drop --ecosystem-ref"
+}
+
+// "" when the tested tree can honor the job's repeat=/nocapture= options, else the refusal message. make_job_commit overlays a tool file only
+// into a base that lacks it, so a tested commit that carries its own pre-#54 scripts/ci/shard.wj or offload.yml runs that copy, which ignores
+// SHARD_REPEAT / SHARD_NOCAPTURE: the run would report green without repeating or uncapturing anything. A file the tree lacks is overlaid, so it is fine.
+fn option_plumbing_refusal(repo: string, sha: string, matrix: string) -> string {
+    if env.get_or("WJ_CI_FORCE_TOOLS", "") != "" {
+        return ""
+    }
+    let mut opts = Vec::new()
+    if strings.contains(matrix, "\"repeat\":") {
+        opts.push("repeat")
+    }
+    if strings.contains(matrix, "\"nocapture\":") {
+        opts.push("nocapture")
+    }
+    for opt in opts {
+        let upper = if opt == "repeat" { "SHARD_REPEAT" } else { "SHARD_NOCAPTURE" }
+        let probes = [[".github/workflows/offload.yml", upper], ["scripts/ci/shard.wj", "--" + opt]]
+        for pr in probes {
+            let f = pr[0]
+            if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + f + " 2>/dev/null").status != 0 {
+                continue
+            }
+            if run("git -C " + quote(repo) + " show " + sha + ":" + f + " | grep -q -e " + quote(pr[1])).status != 0 {
+                return "submit: " + opt + "= would be silently ignored: " + sha[0..7].to_string() + " carries its own " + f + " without " + pr[1] + " (the harness overlays a tool file only into a base that lacks it, so the run uses that older copy and would report green without honoring " + opt + "=). Merge a base that has the repeat/nocapture change (PR #54) into the tested commit, or drop " + opt + "="
+            }
+        }
+    }
+    ""
 }
 
 // `trailers` ("" or job_trailers) end the commit message.
@@ -1116,7 +1255,7 @@ fn lane_order(job: string, want: int) -> Vec<int> {
     if want > 0 {
         return [want]
     }
-    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("suite:") {
+    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("testsmac:") || job.starts_with("suite:") {
         return [3, 4, 1, 2]
     }
     [1, 2, 3, 4]
@@ -1285,7 +1424,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let base_arg = flag(args, "--base", "")
     let eco = flag(args, "--ecosystem-ref", "")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF] [--ecosystem-ref FULL_SHA]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF] [--ecosystem-ref FULL_SHA]")
         return 4
     }
     let eco_bad = eco_arg_refusal(eco)
@@ -1314,6 +1453,11 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
             say("submit: " + e)
             return 4
         },
+    }
+    let opt_old = option_plumbing_refusal(repo, sha, matrix)
+    if opt_old != "" {
+        say(opt_old)
+        return 4
     }
     // the PR's real merge base, recorded in the job-spec commit: the lane never reads a base branch of the public repo
     match refresh_base(repo, cfg.base_ref) {
@@ -2563,6 +2707,44 @@ fn mac_case(real: Cfg, name: string) -> bool {
         ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "") && ok
         let t3 = matrix_for("tests3os:a_test") ?? ""
         ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
+        let tm = matrix_for("testsmac:a_test,b_test") ?? ""
+        ok = show("k1", "testsmac holds one macOS shard and nothing else (one half of a macOS suite shard that outgrew the 120-minute cap)", 0, if strings.split(tm, "\"kind\"").len() == 2 && mac_count(tm) == 1 && strings.contains(tm, "a_test,b_test") { 0 } else { 1 }, tm) && ok
+        let kinds = ["tests", "tests3os", "testsmac"]
+        for kd in kinds {
+            let bad = ["a,,b", ",", "a;b", "$(x)", "a|b", "a&b", "a`b`", "a\\b", "a\nb", "a b", "a\"b", "a:b", "a::", "::a", "#", "a,"]
+            let mut accepted = ""
+            for b in bad {
+                let r = match matrix_for(kd + ":" + b) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    accepted = accepted + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses an empty entry and every shell, JSON or path metacharacter in a name", 0, if accepted == "" { 0 } else { 1 }, accepted) && ok
+            let good = matrix_for(kd + ":a_test,#clippy,@t,%lib,~f,m::t_1") ?? ""
+            ok = show("k1", kd + ": accepts words, ::, and the # @ % ~ markers", 0, if strings.contains(good, "a_test,#clippy,@t,%lib,~f,m::t_1") { 0 } else { 1 }, good) && ok
+        }
+        // the options of tests: and tests3os: share the name validator with testsmac: (spec_of / names_of); only testsmac: refuses them
+        for kd in ["tests", "tests3os"] {
+            let badopt = ["repeat=0", "repeat=101", "repeat=x", "repeat=05", "repeat=", "repeat=1=2", "repeat=-1", "repeat=1.5", "nocapture=2", "nocapture=yes", "nocapture=", "frob=1", "repeat=2,repeat=3", "nocapture=1,nocapture=0", "a_test,repeat=2,b;c", "a_test,,repeat=2", "repeat=3"]
+            let mut taken = ""
+            for b in badopt {
+                let jb = if strings.starts_with(b, "a_test") { b } else { "a_test," + b }
+                let r = match matrix_for(kd + ":" + (if b == "repeat=3" { b } else { jb })) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    taken = taken + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses a bad repeat/nocapture value, an unknown or repeated option, a metacharacter name next to an option, and options with no name", 0, if taken == "" { 0 } else { 1 }, taken) && ok
+            let withopt = matrix_for(kd + ":a_test,#clippy,m::t_1,repeat=7,nocapture=1") ?? ""
+            ok = show("k1", kd + ": accepts repeat=7,nocapture=1 beside every name marker, once per shard", 0, if strings.contains(withopt, "\"names\":\"a_test,#clippy,m::t_1\",\"repeat\":7,\"nocapture\":1}") { 0 } else { 1 }, withopt) && ok
+        }
+        let mo = match matrix_for("testsmac:a_test,repeat=2") { Ok(_) => "accepted", Err(_) => "" }
+        ok = show("k1", "testsmac: takes no options (repeat=2 is not a name)", 0, if mo == "" { 0 } else { 1 }, mo) && ok
+        let sl_a = job_slug("tests:x_test")
+        let sl_b = job_slug("tests3os:x_test")
+        let sl_c = job_slug("testsmac:x_test")
+        ok = show("k1", "tests:X, tests3os:X and testsmac:X get three distinct ticket ids", 0, if sl_a != sl_b && sl_a != sl_c && sl_b != sl_c && sl_a == "tests-x_test" && sl_c == "testsmac-x_test" { 0 } else { 1 }, sl_a + " " + sl_b + " " + sl_c) && ok
+        ok = show("k1", "testsmac: takes the tests lane order 3 4 1 2, a full job 1 2 3 4", 0, if lane_order("testsmac:x", 0) == [3, 4, 1, 2] && lane_order("full", 0) == [1, 2, 3, 4] { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-13 (gone) and a typo are not", 0, if mac_label_ok("macos-13") || mac_label_ok("macos-15") { 1 } else { 0 }, "") && ok
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-13"])
@@ -2864,6 +3046,78 @@ fn run_case(real: Cfg, name: string) -> bool {
         let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
         return a
     }
+    if name == "e4" {
+        // job-spec options: repeat=N and nocapture=1 reach the matrix; anything else is refused (fail closed)
+        let mut ok = true
+        let m = matrix_for("tests:a_test,b_test,repeat=10,nocapture=1") ?? ""
+        ok = show("e4", "tests:a_test,b_test,repeat=10,nocapture=1 is one Linux shard with names a_test,b_test, repeat 10, nocapture 1", 0, if strings.contains(m, "\"names\":\"a_test,b_test\",\"repeat\":10,\"nocapture\":1}") && strings.split(m, "\"kind\"").len() == 2 { 0 } else { 1 }, m)
+        let plain = matrix_for("tests:a_test") ?? ""
+        ok = show("e4", "without options the matrix has no repeat or nocapture field", 0, if strings.contains(plain, "repeat") || strings.contains(plain, "nocapture") { 1 } else { 0 }, plain) && ok
+        let t3 = matrix_for("tests3os:a_test,repeat=2") ?? ""
+        ok = show("e4", "tests3os takes the options on every OS shard", 0, if strings.split(t3, "\"repeat\":2").len() == 4 { 0 } else { 1 }, t3) && ok
+        let order = matrix_for("tests:repeat=3,a_test") ?? ""
+        ok = show("e4", "an option may come before the names", 0, if strings.contains(order, "\"names\":\"a_test\",\"repeat\":3}") { 0 } else { 1 }, order) && ok
+        for bad in ["tests:a_test,repeat=0", "tests:a_test,repeat=101", "tests:a_test,repeat=x", "tests:a_test,repeat=05", "tests:a_test,repeat=", "tests:a_test,repeat=1=2", "tests:a_test,nocapture=2", "tests:a_test,nocapture=yes", "tests:a_test,frob=1", "tests:a_test,repeat=2,repeat=3", "tests:a_test,nocapture=1,nocapture=1", "tests:repeat=3", "tests3os:a_test,frob=1", "suite:linux:2,repeat=2", "full,repeat=2"] {
+            let r = match matrix_for(bad) { Ok(x) => "accepted " + x, Err(e) => "" }
+            ok = show("e4", "refused: " + bad, 0, if r == "" { 0 } else { 1 }, r) && ok
+        }
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "tests:a_test,repeat=999", "--repo", w.src, "--lane", "1"])
+        ok = show("e4", "submit with a bad option is a usage error (exit 4) and takes no lane", 4, c, "") && ok
+        let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "tests:a_test,repeat=3,nocapture=1", "--repo", w.src, "--lane", "1"])
+        let blob = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-1:.ci/matrix.json").out
+        ok = show("e4", "submit with options writes them into the lane's .ci/matrix.json", 0, if c2 == 0 && strings.contains(blob, "\"repeat\":3,\"nocapture\":1") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
+        // a tested commit that carries its own pre-#54 shard.wj or offload.yml would silently drop the options: submit refuses and names the cause
+        let old_sha = out_of("set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; git checkout -q -b old-shard " + w.sha + "; mkdir -p scripts/ci; printf 'old shard without the options\\n' > scripts/ci/shard.wj; git add scripts/ci/shard.wj; git commit -q -m 'pre-54 shard.wj'; git rev-parse HEAD")
+        let m_rep = matrix_for("tests:a_test,repeat=3") ?? ""
+        let m_nc = matrix_for("tests:a_test,nocapture=1") ?? ""
+        let m_none = matrix_for("tests:a_test") ?? ""
+        let r_rep = option_plumbing_refusal(w.src, old_sha, m_rep)
+        let r_nc = option_plumbing_refusal(w.src, old_sha, m_nc)
+        ok = show("e4", "repeat=3 against a tree whose own shard.wj lacks --repeat is refused, naming repeat= and shard.wj", 0, if strings.contains(r_rep, "repeat=") && strings.contains(r_rep, "scripts/ci/shard.wj") && strings.contains(r_rep, "silently ignored") { 0 } else { 1 }, r_rep) && ok
+        ok = show("e4", "nocapture=1 against that tree is refused, naming nocapture=", 0, if strings.contains(r_nc, "nocapture=") && strings.contains(r_nc, "scripts/ci/shard.wj") { 0 } else { 1 }, r_nc) && ok
+        ok = show("e4", "no refusal for a job without options on that old tree, nor for options on a tree that lacks the files or carries the harness copies", 0, if option_plumbing_refusal(w.src, old_sha, m_none) == "" && option_plumbing_refusal(w.src, w.sha, m_rep) == "" && option_plumbing_refusal(w.src, w.sha, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, w.sha, m_rep)) && ok
+        let c3 = cmd_submit(w.cfg, ["--sha", old_sha, "--job", "tests:a_test,repeat=3", "--repo", w.src, "--lane", "2"])
+        ok = show("e4", "submit of repeat=3 on the old-shard tree exits 4 and takes no lane", 4, c3, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "e2" || name == "e3" {
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        let envf = "FAKE_ARGS_LOG=" + quote(w.dir + "/args.log") + " FAKE_COUNTER=" + quote(w.dir + "/count") + " FAKE_FAIL_RUN=2"
+        if name == "e2" {
+            // repeat=3 with a flake on run 2: three iteration logs, the failing iteration named, the flake counted failed
+            let code = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test --repeat 3 --nocapture 1", "a_test::x", "0", w.dir + "/e2.json", "abc", envf)
+            ok = show("e2", "repeat=3 nocapture=1 with a flake on run 2 is a clean record (exit 0)", 0, code, "")
+            ok = show("e2", "three iterations are recorded, only iteration 2 names a_test::x", 0, run("jq -e '(.iterations | length) == 3 and .iterations[0].failed == 0 and .iterations[1].failed_names == [\"a_test::x\"] and .iterations[2].failed == 0 and .options.repeat == 3 and .options.nocapture == 1' " + quote(w.dir + "/e2.json") + " >/dev/null").status, run("jq -c .iterations " + quote(w.dir + "/e2.json")).out) && ok
+            ok = show("e2", "a test that failed in any iteration is in failed_names, not in ok (ok == 1, passed_lines == 1) and listed once in executed; the rest counted once", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.failed == 1 and .ran.ok == 1 and .ran.passed_lines == 1 and (.executed | sort) == [\"a_test::x\", \"a_test::y\"] and ([.executed[] | select(. == \"a_test::x\")] | length) == 1 and ([.executed[] | select(. == \"a_test::y\")] | length) == 1' " + quote(w.dir + "/e2.json") + " >/dev/null").status, run("jq -c .ran " + quote(w.dir + "/e2.json")).out) && ok
+            ok = show("e2", "each iteration's full output is its own file (and differs: only iteration 2 has FAILED)", 0, run("cd " + quote(w.dir) + " && test -s target/shard-logs/iter-01.log && test -s target/shard-logs/iter-02.log && test -s target/shard-logs/iter-03.log && grep -q FAILED target/shard-logs/iter-02.log && ! grep -q FAILED target/shard-logs/iter-01.log && ! grep -q FAILED target/shard-logs/iter-03.log").status, "") && ok
+            ok = show("e2", "nocapture reaches cargo on every run (3 test runs, each with --nocapture)", 3, run("grep -c -- '--nocapture' " + quote(w.dir + "/args.log")).out.trim().parse::<int>().unwrap_or(-1) , "") && ok
+            // defaults: no options = one run, no --nocapture
+            run("rm -f " + quote(w.dir + "/args.log") + " " + quote(w.dir + "/count"))
+            let c0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test", "", "0", w.dir + "/e2d.json", "abc", envf)
+            ok = show("e2", "control: no options runs once without --nocapture, one iteration", 0, if c0 == 0 && run("grep -c -- '--nocapture' " + quote(w.dir + "/args.log")).out.trim() == "0" && run("jq -e '(.iterations | length) == 1 and .options.repeat == 1' " + quote(w.dir + "/e2d.json") + " >/dev/null").status == 0 { 0 } else { 1 }, "") && ok
+            // fail closed: bad values, an unknown flag, options on a non-tests kind or with @target selectors
+            for extra in ["--repeat 0", "--repeat 101", "--repeat x", "--repeat 05", "--repeat ''", "--nocapture 2", "--nocapture yes", "--frobnicate 1", "--names a_test --repeat 2 --bogus"] {
+                let e = run_shard(real, w.dir, "tests", 0, 1, "--names a_test " + extra, "", "0", w.dir + "/e2b.json", "abc")
+                ok = show("e2", "refused with exit 2: " + extra, 2, e, "") && ok
+            }
+            ok = show("e2", "--repeat on a suite shard is refused", 2, run_shard(real, w.dir, "suite", 0, 2, "--repeat 2", "", "0", w.dir + "/e2c.json", "abc"), "") && ok
+            ok = show("e2", "--repeat with an @target selector is refused", 2, run_shard(real, w.dir, "tests", 0, 1, "--names @a_test --repeat 2", "", "0", w.dir + "/e2e.json", "abc"), "") && ok
+        } else {
+            // e3: a failed test whose log has no output block is named in the record and the log says why (public run 48549864240)
+            let noblock = "FAKE_NOBLOCK=1"
+            let code = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test", "a_test::x", "0", w.dir + "/e3.json", "abc", noblock)
+            ok = show("e3", "a failure without an output block: record names it in failed_output_missing", 0, if code == 0 { run("jq -e '.failed_output_missing == [\"iter1:a_test::x\"]' " + quote(w.dir + "/e3.json") + " >/dev/null").status } else { 1 }, run("jq -c .failed_output_missing " + quote(w.dir + "/e3.json")).out)
+            let say_out = run("cd " + quote(w.dir) + " && FAKE_TESTS=" + quote(w.dir + "/fake/tests.txt") + " FAKE_FAIL=a_test::x FAKE_NOBLOCK=1 FAKE_MUTANTS=0 " + quote(getenv_or("WJ", "wj")) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj")) + " --kind tests --shard 0 --of 1 --os ubuntu-latest --out " + quote(w.dir + "/e3b.json") + " --names a_test --cargo " + quote("sh " + w.dir + "/fake/cargo.sh") + " --tested-sha abc 2>&1").out
+            ok = show("e3", "and the Actions log says why in one NOTE line", 0, if strings.contains(say_out, "NOTE: iteration 1: 1 of 1 failed tests have no `---- NAME stdout ----` block") { 0 } else { 1 }, say_out) && ok
+            let withblock = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test", "a_test::x", "0", w.dir + "/e3c.json", "abc", "")
+            ok = show("e3", "control: a failure that has its block is not listed", 0, if withblock == 0 { run("jq -e '.failed_output_missing == []' " + quote(w.dir + "/e3c.json") + " >/dev/null").status } else { 1 }, "") && ok
+        }
+        drop_world(w)
+        return ok
+    }
     if name == "v1" {
         // a selector that cannot be satisfied must fail the shard even when another selector in it ran tests
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -3038,7 +3292,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
