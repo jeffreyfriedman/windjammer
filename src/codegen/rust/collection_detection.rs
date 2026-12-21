@@ -433,9 +433,13 @@ impl CodeGenerator<'_> {
                 }
 
                 // `v.filter(..)` on a collection is `v.iter().filter(..)`: its items are `&T`.
-                // (an iterator-valued receiver is typed as a synthetic `Vec` of its items: only a collection place counts)
+                // (an iterator-valued receiver is typed as a synthetic `Vec` of its items: only a collection place, or a
+                // function call that returns a collection (`args().skip(1)` is `args().iter().skip(1)`), counts)
                 if matches!(method.as_str(), "filter" | "skip" | "take" | "rev" | "skip_while" | "take_while")
-                    && matches!(object, Expression::Identifier { .. } | Expression::FieldAccess { .. } | Expression::Array { .. })
+                    && matches!(
+                        object,
+                        Expression::Identifier { .. } | Expression::FieldAccess { .. } | Expression::Array { .. } | Expression::Call { .. }
+                    )
                 {
                     let elem = self
                         .infer_expression_type(object)
