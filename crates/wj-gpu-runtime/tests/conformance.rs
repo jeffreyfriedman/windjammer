@@ -14,7 +14,10 @@ fn unaligned_buffer_ranges(d: &mut Device) {
     let b = d.create_buffer("storage", 10).unwrap();
     d.write_buffer(b, 0, &[0u8; 10]).unwrap();
     d.write_buffer(b, 3, &[1, 2, 3, 4, 5]).unwrap();
-    assert_eq!(d.read_buffer(b, 0, 10).unwrap(), vec![0, 0, 0, 1, 2, 3, 4, 5, 0, 0]);
+    assert_eq!(
+        d.read_buffer(b, 0, 10).unwrap(),
+        vec![0, 0, 0, 1, 2, 3, 4, 5, 0, 0]
+    );
     assert_eq!(d.read_buffer(b, 5, 3).unwrap(), vec![3, 4, 5]);
     assert_eq!(d.read_buffer(b, 10, 0).unwrap(), Vec::<u8>::new());
     d.write_buffer(b, 8, &[9, 9]).unwrap();
@@ -26,7 +29,10 @@ fn compute_iota(d: &mut Device) {
     let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
     let b = d.create_buffer("storage", 256).unwrap();
     d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap();
-    assert_eq!(u32s(&d.read_buffer(b, 0, 256).unwrap()), (0..64).collect::<Vec<u32>>());
+    assert_eq!(
+        u32s(&d.read_buffer(b, 0, 256).unwrap()),
+        (0..64).collect::<Vec<u32>>()
+    );
 }
 
 fn double_four_elements(d: &mut Device) {
@@ -41,7 +47,9 @@ fn double_four_elements(d: &mut Device) {
 /// G3 shape: many elements, many workgroups, bit-equal to a CPU reference.
 fn compute_golden_434k(d: &mut Device) {
     let n: u32 = 434_000;
-    let input: Vec<u32> = (0..n).map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(1)).collect();
+    let input: Vec<u32> = (0..n)
+        .map(|i| i.wrapping_mul(2_654_435_761).wrapping_add(1))
+        .collect();
     let s = d.create_shader(GUARDED_WGSL).unwrap();
     let p = d.create_compute_pipeline(s, "double_guarded").unwrap();
     let b = d.create_buffer("storage", u64::from(n) * 4).unwrap();
@@ -49,11 +57,20 @@ fn compute_golden_434k(d: &mut Device) {
     d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
     let got = u32s(&d.read_buffer(b, 0, u64::from(n) * 4).unwrap());
     let want: Vec<u32> = input.iter().map(|v| v.wrapping_mul(2)).collect();
-    assert!(got == want, "the first differing element is {:?}", got.iter().zip(&want).position(|(a, b)| a != b));
+    assert!(
+        got == want,
+        "the first differing element is {:?}",
+        got.iter().zip(&want).position(|(a, b)| a != b)
+    );
 }
 
 fn texture_padding_round_trips(d: &mut Device) {
-    for (fmt, bpt, w, h) in [("rgba8unorm", 4u32, 65u32, 7u32), ("r32uint", 4, 3, 5), ("rgba32float", 16, 17, 3), ("r32float", 4, 64, 2)] {
+    for (fmt, bpt, w, h) in [
+        ("rgba8unorm", 4u32, 65u32, 7u32),
+        ("r32uint", 4, 3, 5),
+        ("rgba32float", 16, 17, 3),
+        ("r32float", 4, 64, 2),
+    ] {
         let t = d.create_texture(w, h, 1, fmt, false).unwrap();
         let want: Vec<u8> = (0..w * h * bpt).map(|i| (i * 7 % 251) as u8).collect();
         d.write_texture(t, 0, &want).unwrap();
@@ -74,20 +91,48 @@ fn render_clear_with_depth(d: &mut Device) {
     const CLEAR: [f64; 4] = [1.0, 128.0 / 255.0, 0.0, 1.0];
     const WANT: [u8; 4] = [255, 128, 0, 255];
     let s = d.create_shader(RENDER_WGSL).unwrap();
-    let p = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "depth32float", "triangle-list", "back").unwrap();
+    let p = d
+        .create_render_pipeline(
+            s,
+            "vs_main",
+            "fs_main",
+            "float32x3",
+            "rgba8unorm",
+            "depth32float",
+            "triangle-list",
+            "back",
+        )
+        .unwrap();
     let color = d.create_texture(65, 3, 1, "rgba8unorm", true).unwrap();
     let depth = d.create_texture(65, 3, 1, "depth32float", true).unwrap();
     let vb = d.create_buffer("vertex", 36).unwrap();
     let ib = d.create_buffer("index", 12).unwrap();
-    let spec = RenderPassSpec { pipeline: p, binds: &[], colors: &[(color, CLEAR)], depth: Some((depth, 1.0)), draws: &[(vb, ib, 3, 1)] };
+    let spec = RenderPassSpec {
+        pipeline: p,
+        binds: &[],
+        colors: &[(color, CLEAR)],
+        depth: Some((depth, 1.0)),
+        draws: &[(vb, ib, 3, 1)],
+    };
     d.render(&spec).unwrap();
     let px = d.read_texture(color, 0).unwrap();
     assert_eq!(px.len(), 65 * 3 * 4);
     if let Some(i) = px.chunks(4).position(|c| c != WANT) {
-        panic!("clear color: first mismatching pixel index {} (x={}, y={}) is {:?}, want {:?}", i, i % 65, i / 65, &px[i * 4..i * 4 + 4], WANT);
+        panic!(
+            "clear color: first mismatching pixel index {} (x={}, y={}) is {:?}, want {:?}",
+            i,
+            i % 65,
+            i / 65,
+            &px[i * 4..i * 4 + 4],
+            WANT
+        );
     }
     let z = d.read_texture(depth, 0).unwrap();
-    assert!(z.chunks(4).all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 1.0), "clear depth");
+    assert!(
+        z.chunks(4)
+            .all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 1.0),
+        "clear depth"
+    );
 }
 
 fn bad_input_is_an_error_not_a_panic(d: &mut Device) {
@@ -141,13 +186,25 @@ fn concurrent_open(n: usize, open: fn() -> Option<Device>) {
                 let Some(mut d) = open() else { return false };
                 let b = d.create_buffer("storage", 16).unwrap();
                 d.write_buffer(b, 0, &[i as u8; 16]).unwrap();
-                assert_eq!(d.read_buffer(b, 0, 16).unwrap(), vec![i as u8; 16], "thread {}", i);
+                assert_eq!(
+                    d.read_buffer(b, 0, 16).unwrap(),
+                    vec![i as u8; 16],
+                    "thread {}",
+                    i
+                );
                 true
             })
         })
         .collect();
-    let opened: Vec<bool> = threads.into_iter().map(|t| t.join().expect("a thread panicked while opening")).collect();
-    assert!(opened.iter().all(|o| *o == opened[0]), "devices opened on some threads only: {:?}", opened);
+    let opened: Vec<bool> = threads
+        .into_iter()
+        .map(|t| t.join().expect("a thread panicked while opening"))
+        .collect();
+    assert!(
+        opened.iter().all(|o| *o == opened[0]),
+        "devices opened on some threads only: {:?}",
+        opened
+    );
 }
 
 /// `n` threads open and use a device, wait for each other, then drop their devices at the same instant. A hang
@@ -172,9 +229,16 @@ fn concurrent_drop(n: usize, open: fn() -> Option<Device>) {
     drop(tx);
     let mut done = Vec::new();
     for _ in 0..n {
-        done.push(rx.recv_timeout(std::time::Duration::from_secs(120)).expect("concurrent drops did not finish within 120 s: deadlock"));
+        done.push(
+            rx.recv_timeout(std::time::Duration::from_secs(120))
+                .expect("concurrent drops did not finish within 120 s: deadlock"),
+        );
     }
-    assert!(done.iter().all(|o| *o == done[0]), "devices opened on some threads only: {:?}", done);
+    assert!(
+        done.iter().all(|o| *o == done[0]),
+        "devices opened on some threads only: {:?}",
+        done
+    );
 }
 
 #[test]
@@ -221,7 +285,10 @@ conformance!(
 fn require_gpu_is_not_satisfied_by_a_featureless_build() {
     if gpu_required() {
         let built_with_gpu = cfg!(feature = "wgpu-backend");
-        assert!(built_with_gpu, "WJ_REQUIRE_GPU=1 needs the wgpu-backend feature");
+        assert!(
+            built_with_gpu,
+            "WJ_REQUIRE_GPU=1 needs the wgpu-backend feature"
+        );
     }
 }
 
@@ -233,7 +300,15 @@ mod real_only {
     fn the_adapter_is_hardware_and_reports_itself() {
         let Some(d) = real_device() else { return };
         let info = d.adapter_info();
-        eprintln!("adapter: {} / {} / {} / {} f16={} f64={}", info.name, info.backend, info.driver, info.kind.name(), d.supports_shader_f16(), d.supports_native_f64());
+        eprintln!(
+            "adapter: {} / {} / {} / {} f16={} f64={}",
+            info.name,
+            info.backend,
+            info.driver,
+            info.kind.name(),
+            d.supports_shader_f16(),
+            d.supports_native_f64()
+        );
         assert!(!info.name.is_empty() && info.backend != "fake");
         // With the test switch on a GPU-less lane the adapter is software; `open_refuses_what_only_the_test_switch_admits`
         // holds the policy there.
@@ -247,18 +322,30 @@ mod real_only {
     #[cfg(feature = "software-adapter-for-tests")]
     #[test]
     fn open_refuses_what_only_the_test_switch_admits() {
-        let Some(switched) = real_device() else { return };
+        let Some(switched) = real_device() else {
+            return;
+        };
         let info = switched.adapter_info();
         match wj_gpu::check_adapter(&info) {
             Ok(()) => {
-                let d = Device::open().expect("the test switch found hardware, so Device::open must open it");
-                wj_gpu::check_adapter(&d.adapter_info()).expect("Device::open picked a software adapter");
+                let d = Device::open()
+                    .expect("the test switch found hardware, so Device::open must open it");
+                wj_gpu::check_adapter(&d.adapter_info())
+                    .expect("Device::open picked a software adapter");
             }
             Err(_) => {
                 let e = Device::open().err().unwrap_or_else(|| {
-                    panic!("Device::open admitted software adapter \"{}\": only the test switch may", info.name)
+                    panic!(
+                        "Device::open admitted software adapter \"{}\": only the test switch may",
+                        info.name
+                    )
                 });
-                assert!(e.contains("refusing software adapter") && e.contains(&info.name), "refusal does not name {}: {}", info.name, e);
+                assert!(
+                    e.contains("refusing software adapter") && e.contains(&info.name),
+                    "refusal does not name {}: {}",
+                    info.name,
+                    e
+                );
             }
         }
     }
@@ -272,33 +359,60 @@ mod real_only {
     fn draw_indexed_37x23_into_three_targets() {
         let Some(mut d) = real_device() else { return };
         let s = d.create_shader(DRAW_WGSL).unwrap();
-        let p = d.create_render_pipeline(s, "vs", "fs", "float32x3", "rgba32float,r32uint", "depth32float", "triangle-list", "none").unwrap();
+        let p = d
+            .create_render_pipeline(
+                s,
+                "vs",
+                "fs",
+                "float32x3",
+                "rgba32float,r32uint",
+                "depth32float",
+                "triangle-list",
+                "none",
+            )
+            .unwrap();
         let (w, h) = (37u32, 23u32);
         let a = d.create_texture(w, h, 1, "rgba32float", true).unwrap();
         let b = d.create_texture(w, h, 1, "r32uint", true).unwrap();
         let z = d.create_texture(w, h, 1, "depth32float", true).unwrap();
-        let verts: Vec<u8> = [-1.0f32, -1.0, 0.0, 3.0, -1.0, 0.0, -1.0, 3.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let verts: Vec<u8> = [-1.0f32, -1.0, 0.0, 3.0, -1.0, 0.0, -1.0, 3.0, 0.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
         let vb = d.create_buffer("vertex", 36).unwrap();
         d.write_buffer(vb, 0, &verts).unwrap();
         let ib = d.create_buffer("index", 12).unwrap();
         d.write_buffer(ib, 0, &le(&[0, 1, 2])).unwrap();
-        let spec = RenderPassSpec { pipeline: p, binds: &[], colors: &[(a, [0.0; 4]), (b, [0.0; 4])], depth: Some((z, 1.0)), draws: &[(vb, ib, 3, 1)] };
+        let spec = RenderPassSpec {
+            pipeline: p,
+            binds: &[],
+            colors: &[(a, [0.0; 4]), (b, [0.0; 4])],
+            depth: Some((z, 1.0)),
+            draws: &[(vb, ib, 3, 1)],
+        };
         d.render(&spec).unwrap();
         let pa = d.read_texture(a, 0).unwrap();
         assert_eq!(pa.len(), (w * h * 16) as usize);
         for px in pa.chunks(16) {
-            let f: Vec<f32> = px.chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let f: Vec<f32> = px
+                .chunks(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
             assert_eq!(f, vec![0.25, 0.5, 0.75, 1.0]);
         }
         assert!(u32s(&d.read_texture(b, 0).unwrap()).iter().all(|v| *v == 7));
         let depth = d.read_texture(z, 0).unwrap();
-        assert!(depth.chunks(4).all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0.5));
+        assert!(depth
+            .chunks(4)
+            .all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0.5));
     }
 
     #[test]
     fn a_shader_error_carries_the_driver_message() {
         let Some(mut d) = real_device() else { return };
-        let e = d.create_shader("@compute @workgroup_size(1) fn f() { let x: u32 = 1.5; }").unwrap_err();
+        let e = d
+            .create_shader("@compute @workgroup_size(1) fn f() { let x: u32 = 1.5; }")
+            .unwrap_err();
         assert!(e.starts_with("create_shader failed:"), "{}", e);
     }
 }

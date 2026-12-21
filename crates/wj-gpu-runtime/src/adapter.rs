@@ -47,7 +47,9 @@ fn rank(kind: DeviceKind) -> u32 {
 #[cfg(feature = "software-adapter-for-tests")]
 pub(crate) fn pick_adapter_allowing_software(infos: &[AdapterInfo]) -> Result<usize, String> {
     pick_adapter(infos).or_else(|refused| {
-        (0..infos.len()).min_by_key(|i| rank(infos[*i].kind)).ok_or(refused)
+        (0..infos.len())
+            .min_by_key(|i| rank(infos[*i].kind))
+            .ok_or(refused)
     })
 }
 

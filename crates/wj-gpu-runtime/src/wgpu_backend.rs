@@ -37,7 +37,6 @@ fn convert_info(i: &wgpu::AdapterInfo) -> AdapterInfo {
     }
 }
 
-
 type Shared<T> = Arc<Mutex<T>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -279,7 +278,10 @@ impl WgpuBackend {
         let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
         if adapters.is_empty() {
             // Some environments (sandboxes, remote sessions) hide the device list but still serve the default adapter.
-            let opts = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
+            let opts = wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                ..Default::default()
+            };
             if let Ok(a) = pollster::block_on(instance.request_adapter(&opts)) {
                 adapters.push(a);
             }
@@ -295,7 +297,9 @@ impl WgpuBackend {
             max_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
         };
         // Request every optional feature the adapter has among the ones we report, so what `caps()` says is on is on.
-        let wanted = wgpu::Features::SHADER_F16 | wgpu::Features::SHADER_F64 | wgpu::Features::TIMESTAMP_QUERY;
+        let wanted = wgpu::Features::SHADER_F16
+            | wgpu::Features::SHADER_F64
+            | wgpu::Features::TIMESTAMP_QUERY;
         let enabled = f & wanted;
         let caps = AdapterCaps {
             shader_f16: enabled.contains(wgpu::Features::SHADER_F16),
@@ -303,7 +307,11 @@ impl WgpuBackend {
             timestamp_query: enabled.contains(wgpu::Features::TIMESTAMP_QUERY),
             max_storage_buffer_binding_size: l.max_storage_buffer_binding_size,
             max_compute_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
-            max_compute_workgroup_size: [l.max_compute_workgroup_size_x, l.max_compute_workgroup_size_y, l.max_compute_workgroup_size_z],
+            max_compute_workgroup_size: [
+                l.max_compute_workgroup_size_x,
+                l.max_compute_workgroup_size_y,
+                l.max_compute_workgroup_size_z,
+            ],
             max_bind_groups: l.max_bind_groups,
             max_storage_buffers_per_shader_stage: l.max_storage_buffers_per_shader_stage,
         };
@@ -314,8 +322,12 @@ impl WgpuBackend {
             ..Default::default()
         };
         lifecycle::check_held();
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc))
-            .map_err(|e| format!("adapter \"{}\" refused to create a device: {}", infos[best].name, e))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&desc)).map_err(|e| {
+            format!(
+                "adapter \"{}\" refused to create a device: {}",
+                infos[best].name, e
+            )
+        })?;
         let device = OwnedDevice::new(device);
         let lost: Shared<Option<String>> = Arc::new(Mutex::new(None));
         let stray: Shared<Vec<String>> = Arc::new(Mutex::new(Vec::new()));
@@ -328,7 +340,9 @@ impl WgpuBackend {
                 }
             });
             let stray = stray.clone();
-            device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| lock(&stray).push(e.to_string())));
+            device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+                lock(&stray).push(e.to_string())
+            }));
         }
         Ok(WgpuBackend {
             info: infos[best].clone(),
@@ -363,7 +377,11 @@ impl WgpuBackend {
 
     /// Run `f` with validation, out-of-memory and internal error scopes open; any captured error, any stray
     /// asynchronous error and a lost device become an `Err` naming `what`.
-    fn scoped<T>(&self, what: &str, f: impl FnOnce(&Self) -> Result<T, String>) -> Result<T, String> {
+    fn scoped<T>(
+        &self,
+        what: &str,
+        f: impl FnOnce(&Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         self.check_alive()?;
         let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -402,21 +420,35 @@ impl WgpuBackend {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(src, offset, &staging, 0, len);
         self.queue.submit([enc.finish()]);
         self.map_and_copy(&staging, len, "readback")
     }
 
-    fn map_and_copy(&self, staging: &wgpu::Buffer, len: u64, what: &str) -> Result<Vec<u8>, String> {
+    fn map_and_copy(
+        &self,
+        staging: &wgpu::Buffer,
+        len: u64,
+        what: &str,
+    ) -> Result<Vec<u8>, String> {
         let (tx, rx) = std::sync::mpsc::channel();
-        staging.slice(..len).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
+        staging
+            .slice(..len)
+            .map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
         self.wait_idle(what)?;
         match rx.recv() {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(format!("{}: mapping the staging buffer failed: {}", what, e)),
+            Ok(Err(e)) => {
+                return Err(format!(
+                    "{}: mapping the staging buffer failed: {}",
+                    what, e
+                ))
+            }
             Err(_) => return Err(format!("{}: the gpu never completed the mapping", what)),
         }
         let data = staging.slice(..len).get_mapped_range().to_vec();
@@ -425,11 +457,15 @@ impl WgpuBackend {
     }
 
     fn buffer(&self, id: u64) -> Result<&BufferEntry, String> {
-        self.buffers.get(&id).ok_or_else(|| "buffer is not live".to_string())
+        self.buffers
+            .get(&id)
+            .ok_or_else(|| "buffer is not live".to_string())
     }
 
     fn texture(&self, id: u64) -> Result<&TextureEntry, String> {
-        self.textures.get(&id).ok_or_else(|| "texture is not live".to_string())
+        self.textures
+            .get(&id)
+            .ok_or_else(|| "texture is not live".to_string())
     }
 
     /// Bind groups for a pass, built against the pipeline's own layouts (`layout_of` by group index).
@@ -443,8 +479,14 @@ impl WgpuBackend {
         // First pass creates owned views and samplers; second pass borrows them into entries.
         for b in binds {
             match &b.target {
-                BindTarget::Texture(id) => views.push(self.texture(*id)?.texture.create_view(&wgpu::TextureViewDescriptor::default())),
-                BindTarget::Sampler { filter, address } => samplers.push(self.make_sampler(*filter, *address)),
+                BindTarget::Texture(id) => views.push(
+                    self.texture(*id)?
+                        .texture
+                        .create_view(&wgpu::TextureViewDescriptor::default()),
+                ),
+                BindTarget::Sampler { filter, address } => {
+                    samplers.push(self.make_sampler(*filter, *address))
+                }
                 BindTarget::Buffer(id) => {
                     self.buffer(*id)?;
                 }
@@ -454,7 +496,9 @@ impl WgpuBackend {
         let mut groups: BTreeMap<u32, Vec<wgpu::BindGroupEntry>> = BTreeMap::new();
         for b in binds {
             let resource = match &b.target {
-                BindTarget::Buffer(id) => wgpu::BindingResource::Buffer(self.buffer(*id)?.buffer.as_entire_buffer_binding()),
+                BindTarget::Buffer(id) => wgpu::BindingResource::Buffer(
+                    self.buffer(*id)?.buffer.as_entire_buffer_binding(),
+                ),
                 BindTarget::Texture(_) => {
                     vi += 1;
                     wgpu::BindingResource::TextureView(&views[vi - 1])
@@ -464,12 +508,25 @@ impl WgpuBackend {
                     wgpu::BindingResource::Sampler(&samplers[si - 1])
                 }
             };
-            groups.entry(b.group).or_default().push(wgpu::BindGroupEntry { binding: b.binding, resource });
+            groups
+                .entry(b.group)
+                .or_default()
+                .push(wgpu::BindGroupEntry {
+                    binding: b.binding,
+                    resource,
+                });
         }
         let mut out = Vec::new();
         for (group, entries) in groups {
             let layout = layout_of(group);
-            out.push((group, self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &layout, entries: &entries })));
+            out.push((
+                group,
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &layout,
+                    entries: &entries,
+                }),
+            ));
         }
         Ok(out)
     }
@@ -521,12 +578,23 @@ fn convert_vertex(f: VertexFormat) -> wgpu::VertexFormat {
 }
 
 fn align4(v: u64) -> Result<u64, String> {
-    v.checked_next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT).ok_or_else(|| format!("{} bytes cannot be rounded up to 4 without overflowing u64", v))
+    v.checked_next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+        .ok_or_else(|| {
+            format!(
+                "{} bytes cannot be rounded up to 4 without overflowing u64",
+                v
+            )
+        })
 }
 
 fn clear_color(clear: &[f64]) -> wgpu::Color {
     let c = |i: usize| clear.get(i).copied().unwrap_or(0.0);
-    wgpu::Color { r: c(0), g: c(1), b: c(2), a: if clear.len() < 4 { 1.0 } else { c(3) } }
+    wgpu::Color {
+        r: c(0),
+        g: c(1),
+        b: c(2),
+        a: if clear.len() < 4 { 1.0 } else { c(3) },
+    }
 }
 
 impl Backend for WgpuBackend {
@@ -559,7 +627,12 @@ impl Backend for WgpuBackend {
         } | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
         let buffer = self.scoped("create_buffer", |s| {
-            Ok(s.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: alloc, usage, mapped_at_creation: false }))
+            Ok(s.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: alloc,
+                usage,
+                mapped_at_creation: false,
+            }))
         })?;
         let id = self.fresh();
         self.buffers.insert(id, BufferEntry { buffer, alloc });
@@ -569,12 +642,22 @@ impl Backend for WgpuBackend {
     fn write_buffer(&mut self, id: u64, offset: u64, data: &[u8]) -> Result<(), String> {
         let (alloc, aligned) = {
             let e = self.buffer(id)?;
-            (e.alloc, offset.is_multiple_of(4) && data.len().is_multiple_of(4))
+            (
+                e.alloc,
+                offset.is_multiple_of(4) && data.len().is_multiple_of(4),
+            )
         };
         let end = offset
             .checked_add(data.len() as u64)
             .filter(|e| *e <= alloc)
-            .ok_or_else(|| format!("write of {} bytes at offset {} overruns a {} byte buffer", data.len(), offset, alloc))?;
+            .ok_or_else(|| {
+                format!(
+                    "write of {} bytes at offset {} overruns a {} byte buffer",
+                    data.len(),
+                    offset,
+                    alloc
+                )
+            })?;
         if data.is_empty() {
             return Ok(());
         }
@@ -587,7 +670,9 @@ impl Backend for WgpuBackend {
         // Unaligned: read the covering 4-aligned span, patch it, write it back.
         let start = offset / 4 * 4;
         let span_end = align4(end)?;
-        let mut span = self.scoped("write_buffer", |s| s.read_aligned(&s.buffer(id)?.buffer, start, span_end - start))?;
+        let mut span = self.scoped("write_buffer", |s| {
+            s.read_aligned(&s.buffer(id)?.buffer, start, span_end - start)
+        })?;
         let at = (offset - start) as usize;
         span[at..at + data.len()].copy_from_slice(data);
         self.scoped("write_buffer", |s| {
@@ -601,26 +686,44 @@ impl Backend for WgpuBackend {
         let end = offset
             .checked_add(len)
             .filter(|e| *e <= alloc)
-            .ok_or_else(|| format!("read of {} bytes at offset {} overruns a {} byte buffer", len, offset, alloc))?;
+            .ok_or_else(|| {
+                format!(
+                    "read of {} bytes at offset {} overruns a {} byte buffer",
+                    len, offset, alloc
+                )
+            })?;
         if len == 0 {
             return Ok(Vec::new());
         }
         let start = offset / 4 * 4;
-        let span = self.scoped("read_buffer", |s| s.read_aligned(&s.buffer(id)?.buffer, start, align4(end)? - start))?;
+        let span = self.scoped("read_buffer", |s| {
+            s.read_aligned(&s.buffer(id)?.buffer, start, align4(end)? - start)
+        })?;
         let at = (offset - start) as usize;
-        let n = usize::try_from(len).map_err(|_| format!("read of {} bytes does not fit this platform's address space", len))?;
+        let n = usize::try_from(len).map_err(|_| {
+            format!(
+                "read of {} bytes does not fit this platform's address space",
+                len
+            )
+        })?;
         Ok(span[at..at + n].to_vec())
     }
 
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<u64, String> {
-        let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
+        let mut usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
         if desc.render_target {
             usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
         }
         let texture = self.scoped("create_texture", |s| {
             Ok(s.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
-                size: wgpu::Extent3d { width: desc.width, height: desc.height, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: desc.width,
+                    height: desc.height,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: desc.mips,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -630,21 +733,37 @@ impl Backend for WgpuBackend {
             }))
         })?;
         let id = self.fresh();
-        self.textures.insert(id, TextureEntry { texture, desc: desc.clone() });
+        self.textures.insert(
+            id,
+            TextureEntry {
+                texture,
+                desc: desc.clone(),
+            },
+        );
         Ok(id)
     }
 
     fn write_texture(&mut self, id: u64, mip: u32, data: &[u8]) -> Result<(), String> {
         let desc = self.texture(id)?.desc.clone();
         if mip >= desc.mips {
-            return Err(format!("mip {} is out of range (texture has {})", mip, desc.mips));
+            return Err(format!(
+                "mip {} is out of range (texture has {})",
+                mip, desc.mips
+            ));
         }
         let want = mip_bytes(&desc, mip)?;
         if data.len() as u64 != want {
-            return Err(format!("texture write of {} bytes does not match the {} bytes of mip {}", data.len(), want, mip));
+            return Err(format!(
+                "texture write of {} bytes does not match the {} bytes of mip {}",
+                data.len(),
+                want,
+                mip
+            ));
         }
         let (w, h) = mip_size(&desc, mip);
-        let row = w.checked_mul(desc.format.bytes_per_texel()).ok_or("a texture row overflows u32")?;
+        let row = w
+            .checked_mul(desc.format.bytes_per_texel())
+            .ok_or("a texture row overflows u32")?;
         self.scoped("write_texture", |s| {
             s.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -654,8 +773,16 @@ impl Backend for WgpuBackend {
                     aspect: wgpu::TextureAspect::All,
                 },
                 data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
             );
             Ok(())
         })
@@ -664,14 +791,21 @@ impl Backend for WgpuBackend {
     fn read_texture_padded(&mut self, id: u64, mip: u32) -> Result<PaddedImage, String> {
         let desc = self.texture(id)?.desc.clone();
         if mip >= desc.mips {
-            return Err(format!("mip {} is out of range (texture has {})", mip, desc.mips));
+            return Err(format!(
+                "mip {} is out of range (texture has {})",
+                mip, desc.mips
+            ));
         }
         let (w, h) = mip_size(&desc, mip);
         let stride = padded_bytes_per_row(w, desc.format.bytes_per_texel())?;
         let total = u64::from(stride)
             .checked_mul(u64::from(h))
             .ok_or_else(|| format!("{} rows of {} bytes overflow u64", h, stride))?;
-        let aspect = if desc.format.is_depth() { wgpu::TextureAspect::DepthOnly } else { wgpu::TextureAspect::All };
+        let aspect = if desc.format.is_depth() {
+            wgpu::TextureAspect::DepthOnly
+        } else {
+            wgpu::TextureAspect::All
+        };
         let data = self.scoped("read_texture", |s| {
             let staging = s.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("wj_gpu texture readback"),
@@ -679,19 +813,39 @@ impl Backend for WgpuBackend {
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let mut enc = s.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let mut enc = s
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
             enc.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo { texture: &s.texture(id)?.texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &s.texture(id)?.texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect,
+                },
                 wgpu::TexelCopyBufferInfo {
                     buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(h) },
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(stride),
+                        rows_per_image: Some(h),
+                    },
                 },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
             );
             s.queue.submit([enc.finish()]);
             s.map_and_copy(&staging, total, "read_texture")
         })?;
-        Ok(PaddedImage { data, bytes_per_row: stride, width: w, height: h })
+        Ok(PaddedImage {
+            data,
+            bytes_per_row: stride,
+            width: w,
+            height: h,
+        })
     }
 
     fn create_shader(&mut self, wgsl: &str) -> Result<u64, String> {
@@ -713,14 +867,15 @@ impl Backend for WgpuBackend {
         let pipeline = self
             .scoped("create_compute_pipeline", |s| {
                 let module = s.shaders.get(&shader).ok_or("shader is not live")?;
-                Ok(s.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: None,
-                    layout: None,
-                    module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: None,
-                }))
+                Ok(s.device
+                    .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: None,
+                        layout: None,
+                        module,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        cache: None,
+                    }))
             })
             .map_err(|e| format!("compute entry point `{}`: {}", entry, e))?;
         let id = self.fresh();
@@ -732,13 +887,23 @@ impl Backend for WgpuBackend {
         let mut attrs = Vec::new();
         let mut offset: u64 = 0;
         for (i, v) in d.vertex_layout.iter().enumerate() {
-            attrs.push(wgpu::VertexAttribute { format: convert_vertex(*v), offset, shader_location: i as u32 });
+            attrs.push(wgpu::VertexAttribute {
+                format: convert_vertex(*v),
+                offset,
+                shader_location: i as u32,
+            });
             offset += v.size();
         }
         let targets: Vec<Option<wgpu::ColorTargetState>> = d
             .colors
             .iter()
-            .map(|f| Some(wgpu::ColorTargetState { format: convert_format(*f), blend: None, write_mask: wgpu::ColorWrites::ALL }))
+            .map(|f| {
+                Some(wgpu::ColorTargetState {
+                    format: convert_format(*f),
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            })
             .collect();
         let topology = match d.topology {
             Topology::TriangleList => wgpu::PrimitiveTopology::TriangleList,
@@ -746,7 +911,8 @@ impl Backend for WgpuBackend {
             Topology::LineList => wgpu::PrimitiveTopology::LineList,
             Topology::PointList => wgpu::PrimitiveTopology::PointList,
         };
-        let strip_index_format = matches!(d.topology, Topology::TriangleStrip).then_some(wgpu::IndexFormat::Uint32);
+        let strip_index_format =
+            matches!(d.topology, Topology::TriangleStrip).then_some(wgpu::IndexFormat::Uint32);
         let cull_mode = match d.cull {
             Cull::None => None,
             Cull::Front => Some(wgpu::Face::Front),
@@ -762,27 +928,37 @@ impl Backend for WgpuBackend {
         let pipeline = self
             .scoped("create_render_pipeline", |s| {
                 let module = s.shaders.get(&d.shader).ok_or("shader is not live")?;
-                Ok(s.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: None,
-                    layout: None,
-                    vertex: wgpu::VertexState {
-                        module,
-                        entry_point: Some(&d.vs),
-                        compilation_options: Default::default(),
-                        buffers: &[wgpu::VertexBufferLayout { array_stride: offset, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs }],
-                    },
-                    primitive: wgpu::PrimitiveState { topology, strip_index_format, cull_mode, ..Default::default() },
-                    depth_stencil,
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module,
-                        entry_point: Some(&d.fs),
-                        compilation_options: Default::default(),
-                        targets: &targets,
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                }))
+                Ok(s.device
+                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: None,
+                        layout: None,
+                        vertex: wgpu::VertexState {
+                            module,
+                            entry_point: Some(&d.vs),
+                            compilation_options: Default::default(),
+                            buffers: &[wgpu::VertexBufferLayout {
+                                array_stride: offset,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &attrs,
+                            }],
+                        },
+                        primitive: wgpu::PrimitiveState {
+                            topology,
+                            strip_index_format,
+                            cull_mode,
+                            ..Default::default()
+                        },
+                        depth_stencil,
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module,
+                            entry_point: Some(&d.fs),
+                            compilation_options: Default::default(),
+                            targets: &targets,
+                        }),
+                        multiview_mask: None,
+                        cache: None,
+                    }))
             })
             .map_err(|e| format!("render entry points `{}`/`{}`: {}", d.vs, d.fs, e))?;
         let id = self.fresh();
@@ -796,12 +972,20 @@ impl Backend for WgpuBackend {
             PassKind::Render { .. } => "render pass",
         };
         self.scoped(what, |s| {
-            let mut enc = s.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            let mut enc = s
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
             match &pass.kind {
                 PassKind::Compute { pipeline } => {
-                    let p = s.compute.get(pipeline).ok_or("compute pipeline is not live")?;
+                    let p = s
+                        .compute
+                        .get(pipeline)
+                        .ok_or("compute pipeline is not live")?;
                     let groups = s.bind_groups(&pass.binds, &|g| p.get_bind_group_layout(g))?;
-                    let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+                    let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: None,
+                        timestamp_writes: None,
+                    });
                     cp.set_pipeline(p);
                     for (g, bg) in &groups {
                         cp.set_bind_group(*g, bg, &[]);
@@ -812,12 +996,19 @@ impl Backend for WgpuBackend {
                     drop(cp);
                 }
                 PassKind::Render { pipeline } => {
-                    let p = s.render.get(pipeline).ok_or("render pipeline is not live")?;
+                    let p = s
+                        .render
+                        .get(pipeline)
+                        .ok_or("render pipeline is not live")?;
                     let groups = s.bind_groups(&pass.binds, &|g| p.get_bind_group_layout(g))?;
                     let color_views: Vec<wgpu::TextureView> = pass
                         .colors
                         .iter()
-                        .map(|c| Ok(s.texture(c.texture)?.texture.create_view(&wgpu::TextureViewDescriptor::default())))
+                        .map(|c| {
+                            Ok(s.texture(c.texture)?
+                                .texture
+                                .create_view(&wgpu::TextureViewDescriptor::default()))
+                        })
                         .collect::<Result<_, String>>()?;
                     let attachments: Vec<Option<wgpu::RenderPassColorAttachment>> = pass
                         .colors
@@ -828,20 +1019,32 @@ impl Backend for WgpuBackend {
                                 view,
                                 depth_slice: None,
                                 resolve_target: None,
-                                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear_color(&c.clear)), store: wgpu::StoreOp::Store },
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(clear_color(&c.clear)),
+                                    store: wgpu::StoreOp::Store,
+                                },
                             })
                         })
                         .collect();
                     let depth_view = match pass.depth {
-                        Some((id, _)) => Some(s.texture(id)?.texture.create_view(&wgpu::TextureViewDescriptor::default())),
+                        Some((id, _)) => Some(
+                            s.texture(id)?
+                                .texture
+                                .create_view(&wgpu::TextureViewDescriptor::default()),
+                        ),
                         None => None,
                     };
                     let depth_attachment = match (&depth_view, pass.depth) {
-                        (Some(view), Some((_, value))) => Some(wgpu::RenderPassDepthStencilAttachment {
-                            view,
-                            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(value), store: wgpu::StoreOp::Store }),
-                            stencil_ops: None,
-                        }),
+                        (Some(view), Some((_, value))) => {
+                            Some(wgpu::RenderPassDepthStencilAttachment {
+                                view,
+                                depth_ops: Some(wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(value),
+                                    store: wgpu::StoreOp::Store,
+                                }),
+                                stencil_ops: None,
+                            })
+                        }
                         _ => None,
                     };
                     let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -858,7 +1061,10 @@ impl Backend for WgpuBackend {
                     }
                     for d in &pass.draws {
                         rp.set_vertex_buffer(0, s.buffer(d.vertex_buffer)?.buffer.slice(..));
-                        rp.set_index_buffer(s.buffer(d.index_buffer)?.buffer.slice(..), wgpu::IndexFormat::Uint32);
+                        rp.set_index_buffer(
+                            s.buffer(d.index_buffer)?.buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
                         rp.draw_indexed(0..d.index_count, 0, 0..d.instances);
                     }
                     drop(rp);
@@ -906,6 +1112,10 @@ impl Backend for WgpuBackend {
     }
 
     fn live_resources(&self) -> u64 {
-        (self.buffers.len() + self.textures.len() + self.shaders.len() + self.compute.len() + self.render.len()) as u64
+        (self.buffers.len()
+            + self.textures.len()
+            + self.shaders.len()
+            + self.compute.len()
+            + self.render.len()) as u64
     }
 }

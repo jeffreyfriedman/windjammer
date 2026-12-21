@@ -70,7 +70,13 @@ impl Device {
     /// A device on `backend` with no adapter check: only `new` (after the check) and the test switch call it.
     fn with_backend(backend: Box<dyn Backend>) -> Device {
         let limits = backend.limits();
-        Device { backend, limits, slots: Vec::new(), free: Vec::new(), slot_limit: u32::MAX as usize }
+        Device {
+            backend,
+            limits,
+            slots: Vec::new(),
+            free: Vec::new(),
+            slot_limit: u32::MAX as usize,
+        }
     }
 
     /// Open the best hardware GPU on this machine (gate G2: a software adapter is an `Err`).
@@ -85,7 +91,9 @@ impl Device {
     #[cfg(feature = "software-adapter-for-tests")]
     #[doc(hidden)]
     pub fn open_allowing_software() -> Result<Device, String> {
-        Ok(Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?)))
+        Ok(Device::with_backend(Box::new(
+            crate::wgpu_backend::WgpuBackend::open_allowing_software()?,
+        )))
     }
 
     /// Debug builds only: process-wide counts kept by the real backend's device lifecycle (see `LifecycleCounters`).
@@ -116,7 +124,10 @@ impl Device {
         if self.supports_shader_f16() {
             Ok(())
         } else {
-            Err(format!("adapter \"{}\" does not support the required shader-f16 feature", self.backend.info().name))
+            Err(format!(
+                "adapter \"{}\" does not support the required shader-f16 feature",
+                self.backend.info().name
+            ))
         }
     }
 
