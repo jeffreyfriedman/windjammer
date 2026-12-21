@@ -1,5 +1,6 @@
 //! Claims registry: numbers in prose must come from machine-written files via
-//! `<!-- wj:gen name=metric key=... -->`, never be typed by hand.
+//! `<!-- wj:gen name=metric key=... -->`, never be typed by hand. Aggregate counts are bounds instead:
+//! `<!-- wj:claim key=... op=>= value=N -->more than N<!-- /wj:claim -->` (see `bounds.rs`).
 //!
 //! The lint flags `<number> <noun>` where a metric exists for the noun (tests, programs, keywords,
 //! intrinsics, subcommands, error codes, lint rules) and `N / M` / `N of M` ratios on lines about
@@ -112,7 +113,8 @@ pub fn check_doc(file: &str, text: &str) -> Vec<Finding> {
         return out;
     }
     for (ln, line) in prose_outside_regions(text) {
-        for (m, key) in stats_in_line(line) {
+        let line = super::bounds::strip(line);
+        for (m, key) in stats_in_line(&line) {
             out.push(Finding::fail("claims", file, ln, format!("hand-typed statistic `{m}`; use <!-- wj:gen name=metric key={key} --> (see docs/CONTRIBUTING-docs.md)")));
         }
     }

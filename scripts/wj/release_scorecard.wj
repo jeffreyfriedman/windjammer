@@ -17,6 +17,9 @@
 // The script never builds or times anything. Cheap facts come from repository files; everything that needs a build or a
 // quiet machine is read from `results/*.json` (contract: results/README.md). A results file that is absent shows
 // MISSING, one older than --max-age days shows STALE; neither counts as green.
+// The book rows (criterion 7) come from `wj-docs gen --out`, which the script runs itself into a directory it empties
+// first (target/wj-scorecard/docs-gen), so a stale or absent target/docs-gen never decides them. WJ_DOCS picks the
+// binary (default: target/release/wj-docs when it is built, else wj-docs on PATH). --check does not run it.
 use std::env
 use std::fs
 use std::process
@@ -87,6 +90,9 @@ struct Ctx {
     tasks: string,
     gh: string,
     bug_repo: string,
+    // metrics.json written by `wj-docs gen --out` for this run ("" when it was not generated; docs_error says why)
+    docs_metrics: string,
+    docs_error: string,
 }
 
 fn crit_title(c: int) -> string {
@@ -157,8 +163,8 @@ fn specs() -> Vec<Metric> {
     s.push(m("eco_sweep_failing", 6, "Ecosystem sweep failures", "tests", "max", 0.0, 3.0, "results ecosystem.json"))
     s.push(m("orphan_tests", 6, "Orphan tests (no runner reaches them)", "tests", "max", 0.0, 3.0, "results docs.json"))
     // 7 docs
-    s.push(m("book_pages", 7, "Book pages", "pages", "min", 60.0, 40.0, "file docs/generated/metrics.json"))
-    s.push(m("features_uncovered", 7, "Registry features without a book page", "features", "max", 0.0, 3.0, "file docs/generated/metrics.json"))
+    s.push(m("book_pages", 7, "Book pages", "pages", "min", 60.0, 40.0, "wj-docs gen --out (metrics.json)"))
+    s.push(m("features_uncovered", 7, "Registry features without a book page", "features", "max", 0.0, 3.0, "wj-docs gen --out (metrics.json)"))
     s.push(m("docs_stale_numbers", 7, "Stale or hand-typed numbers (docs-truth claims)", "claims", "max", 0.0, 5.0, "results docs.json"))
     s.push(m("roadmap_open_gaps", 7, "Open or partial gaps in the ranked known-gaps table", "gaps", "max", 0.0, 10.0, "file docs/known-gaps.md"))
     // 8 public readiness
@@ -673,15 +679,21 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         None => r = unavailable(r, "interp_f32_vs_python3", "missing", "bench/interp/scaling-node.json absent"),
     }
 
-    match json_file(c, "docs/generated/metrics.json") {
+    let docs = if c.docs_metrics == "" { None } else {
+        match read(c.docs_metrics) {
+            Some(t) => parse(t).ok(),
+            None => None,
+        }
+    }
+    match docs {
         Some(d) => {
             let mm = get(d, "metrics").unwrap_or(object())
             r = set(r, "book_pages", num(get(mm, "book.pages").unwrap_or(from_int(0))).unwrap_or(0.0), "metrics.json book.pages")
             r = set(r, "features_uncovered", num(get(mm, "book.features_uncovered").unwrap_or(from_int(0))).unwrap_or(0.0), "metrics.json book.features_uncovered")
         }
         None => {
-            r = unavailable(r, "book_pages", "missing", "docs/generated/metrics.json absent")
-            r = unavailable(r, "features_uncovered", "missing", "docs/generated/metrics.json absent")
+            r = unavailable(r, "book_pages", "missing", c.docs_error)
+            r = unavailable(r, "features_uncovered", "missing", c.docs_error)
         }
     }
 
@@ -1385,7 +1397,7 @@ fn expect(cond: bool, what: string, fails: Vec<string>) -> Vec<string> {
 }
 
 fn fixture_ctx(dir: string, now: int, eco: string) -> Ctx {
-    Ctx { root: dir, results: dir + "/results", now: now, max_age: 8.0, eco: eco, siblings: Vec::new(), tasks: dir + "/tracker", gh: dir + "/gh-stub.sh", bug_repo: "example/compiler" }
+    Ctx { root: dir, results: dir + "/results", now: now, max_age: 8.0, eco: eco, siblings: Vec::new(), tasks: dir + "/tracker", gh: dir + "/gh-stub.sh", bug_repo: "example/compiler", docs_metrics: dir + "/docs/generated/metrics.json", docs_error: "no metrics.json in the fixture" }
 }
 
 // Copies a fixture to scratch space, makes it a git repository (the RED one gets a trailer commit and a 2 MB file).
@@ -1776,7 +1788,7 @@ fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<
         i = i + 1
     }
     let run = region(page, BEGIN_RUN, END_RUN)
-    let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
+    let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "", docs_metrics: "", docs_error: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
     problems = expect(run.is_some() && run.unwrap_or("") == want_run, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
     problems
 }
@@ -1846,6 +1858,26 @@ fn discover_siblings(root: string) -> Vec<string> {
     out
 }
 
+// Run `wj-docs gen --out` into a directory emptied first, so this run reads only what it generated; Ok is the path
+// of the fresh metrics.json, Err a one-line reason for the MISSING rows.
+fn gen_docs_metrics(root: string) -> Result<string, string> {
+    let rel = "target/wj-scorecard/docs-gen"
+    let built = root + "/target/release/wj-docs"
+    let bin = env.get_or("WJ_DOCS", if fs.is_file(built) { built } else { "wj-docs" })
+    match sh_in(root, "rm -rf ${quote(rel)} && ${quote(bin)} gen --out ${quote(rel)}") {
+        Ok(o) => {
+            let path = root + "/" + rel + "/metrics.json"
+            if o.status == 0 && fs.is_file(path) {
+                return Ok(path)
+            }
+            let lines = strings.split_lines(strings.trim(o.stderr))
+            let why = if lines.len() > 0 { strings.replace(lines[0], "|", "/") } else { "no metrics.json written" }
+            Err("wj-docs gen --out failed (exit ${o.status}): ${why}")
+        }
+        Err(e) => Err("wj-docs gen --out could not start: ${e}"),
+    }
+}
+
 fn main() {
     let args = env.args()
     let root = flag(args, "--root", ".")
@@ -1864,7 +1896,15 @@ fn main() {
     }
     let siblings = discover_siblings(root)
     let eco = resolve_ecosystem(root, env.get_or("WJ_ECOSYSTEM", ""))
-    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", ""), gh: env.get_or("WJ_GH", "gh"), bug_repo: env.get_or("WJ_BUG_REPO", "") }
+    // --check verifies structure and evidence, never live values, so it does not generate the book metrics
+    let docs = if has(args, "--check") { Err("not generated by --check") } else { gen_docs_metrics(root) }
+    let mut docs_metrics = ""
+    let mut docs_error = ""
+    match docs {
+        Ok(p) => docs_metrics = p,
+        Err(e) => docs_error = e,
+    }
+    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", ""), gh: env.get_or("WJ_GH", "gh"), bug_repo: env.get_or("WJ_BUG_REPO", ""), docs_metrics: docs_metrics, docs_error: docs_error }
     let ms = collect(c)
     let head = head_of(c)
     if has(args, "--check") {
