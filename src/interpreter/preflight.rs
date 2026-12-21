@@ -22,11 +22,23 @@ pub(crate) fn err(id: &str, what: String, file: &std::path::Path, line: usize, c
     e
 }
 
+/// The one refusal for an `extern fn` nothing serves. The load preflight records it (with the first call site's span) for the
+/// up-front warning; the call raises it (`call.rs`, the call's own span is added by `annotate`). One id, one message.
+pub(crate) fn unserved_extern(name: &str, span: Option<Span>) -> RuntimeError {
+    let mut e = RuntimeError::new(
+        ErrorKind::Unsupported,
+        format!("{}: call to `extern fn {}` (no host bridge provides it and the C library cannot serve its signature) [ffi.extern_fn]", TAG, name),
+    );
+    e.span = span;
+    e
+}
+
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
-/// `deferred`: when given (`wj test --interpret`), an unserved `extern fn` is recorded there (its first call site) instead of
-/// refusing the program: the call raises the same error when a test reaches it (`call.rs`).
+/// `deferred`: an unserved `extern fn` is recorded there (once per extern, at its first call site) instead of refusing the
+/// program. It feeds only the up-front warning (`runner::warn_unbridged_externs`): the trap is decided at the call itself
+/// (`call.rs`), by the same predicate (`Interpreter::extern_served`), so every route to the call reaches it.
 pub fn check(
     _files: &[LoadedFile],
     resolved: &ResolvedProgram<'static>,
@@ -34,7 +46,7 @@ pub fn check(
     crate_fn: &dyn Fn(&str) -> bool,
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
-    mut deferred: Option<&mut std::collections::HashMap<String, RuntimeError>>,
+    deferred: &mut Vec<(String, RuntimeError)>,
 ) -> Result<(), RuntimeError> {
     for call in &resolved.calls {
         let loc = call.location.as_ref();
@@ -46,12 +58,10 @@ pub fn check(
             Res::Def(d) if resolved.collected.defs.get(*d).kind == DefKind::ExternFn => {
                 let name = &resolved.collected.defs.get(*d).name;
                 if !bridged(name) {
-                    let e = at("ffi.extern_fn", format!("call to `extern fn {}` (no host bridge provides it and the C library cannot serve its signature)", name));
-                    match deferred.as_deref_mut() {
-                        Some(d) => {
-                            d.entry(name.clone()).or_insert(e);
-                        }
-                        None => return Err(e),
+                    if !deferred.iter().any(|(n, _)| n == name) {
+                        let (file, line, col) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
+                        let span = Span { file: file.to_string_lossy().to_string(), line, column: col };
+                        deferred.push((name.clone(), unserved_extern(name, Some(span))));
                     }
                 }
             }
