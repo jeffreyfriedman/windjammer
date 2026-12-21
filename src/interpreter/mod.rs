@@ -20,6 +20,7 @@ pub mod effect_port;
 mod c_library;
 mod call;
 mod coerce;
+mod contracts;
 pub mod crate_host;
 pub mod compiled_facts;
 pub mod parse_share;

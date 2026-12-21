@@ -138,19 +138,8 @@ Two oracles, neither of them a hand-typed number:
 
 - **Feature registry.** `src/interpreter/features.rs` lists every feature the interpreter is claimed to support or to reject, each with a
   probe program. `tests/interpreter_features_test.rs` runs every probe through the real interpreter. The lists below are generated from it:
-  Currently:
-
-  <!-- wj:gen name=metric key=interpreter.features_supported -->
-44
-  <!-- wj:end -->
-
-  supported entries, and
-
-  <!-- wj:gen name=metric key=interpreter.features_unsupported -->
-0
-  <!-- wj:end -->
-
-  entries that must fail with "unsupported".
+  Currently there are <!-- wj:claim key=interpreter.features_supported op=>= value=40 -->at least 40<!-- /wj:claim --> supported entries, and
+  <!-- wj:claim key=interpreter.features_unsupported op=<= value=0 -->no<!-- /wj:claim --> entries that must fail with "unsupported".
 - **Output equality with compiled Rust and independent reference models.** `scripts/interpreter_coverage.py` runs every `.wj` file with a
   `fn main` under `tests/` and `examples/` through the interpreter and, where it compiles, through the Rust pipeline, and compares output
   and exit code; the conformance corpus is compared with its `// expect:` lines and Python reference vectors (see "Differential testing").
