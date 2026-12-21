@@ -5,7 +5,7 @@ use super::front::{self, Parsed};
 use super::{effects, files, project, Checked};
 use crate::diagnostics::{Diagnostic, Report};
 use crate::resolve::ParsedFile;
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,12 @@ impl Program {
     pub fn of(root: &Path, paths: &[PathBuf]) -> Result<Self> {
         let sources = paths
             .iter()
-            .map(|p| Ok((p.display().to_string(), std::fs::read_to_string(p)?)))
+            .map(|p| {
+                let file = p.display().to_string();
+                let text =
+                    std::fs::read_to_string(p).map_err(|e| anyhow!("reading {file}: {e}"))?;
+                Ok((file, text))
+            })
             .collect::<Result<_>>()?;
         Ok(Self::from_sources(root, sources))
     }
@@ -156,6 +161,19 @@ mod tests {
             ledgers.iter().map(|l| l.freed()).collect::<Vec<_>>(),
             [1, 1]
         );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_named() {
+        let d = tempfile::tempdir().unwrap();
+        let bad = d.path().join("latin1.wj");
+        std::fs::write(&bad, b"fn f() { println(\"\xe9\") }\n").unwrap();
+        let e = Program::at(d.path()).err().unwrap().to_string();
+        let want = format!(
+            "reading {}: stream did not contain valid UTF-8",
+            bad.display()
+        );
+        assert_eq!(e, want);
     }
 
     /// A program with a file that does not parse has no effect inputs; the error is the file and the parser's message.

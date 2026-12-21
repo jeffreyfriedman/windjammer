@@ -14,7 +14,7 @@ mod file_cache;
 mod fix;
 pub(crate) mod front;
 mod test_api;
-pub use test_api::{compiler_identity_of, uninstall_shared_cache};
+pub use test_api::{compiler_identity_of, taint_findings_sources, uninstall_shared_cache};
 mod borrow_moves;
 pub mod moves;
 mod placement;
@@ -279,13 +279,6 @@ fn taint_findings(program: &Program) -> Checked {
         found
     });
     program.checked(finish(found))
-}
-
-/// `taint_findings` over in-memory sources; files that do not parse are left out.
-pub fn taint_findings_sources(root: &Path, sources: &[(String, String)]) -> Vec<Diagnostic> {
-    taint_findings(&Program::from_sources(root, sources.to_vec()))
-        .report
-        .diagnostics
 }
 
 /// ADR-0004 migration (`wj fix`): the WJ0191 (removed `thread { }` / `<-`) and WJ0190 (un-waited task) diagnostics

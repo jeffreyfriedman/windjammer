@@ -23,22 +23,27 @@ pub fn discover_split(
     if !mentions_durable_fn(program) {
         return Ok((Vec::new(), Vec::new()));
     }
-    let target = match super::effects::manifest_path(entry) {
-        // a relative `wj.toml` has the empty path as its parent: that is the working directory, not a missing path
-        Some(m) => match m.parent() {
-            Some(p) if p.as_os_str().is_empty() => PathBuf::from("."),
-            Some(p) => p.to_path_buf(),
-            None => entry.to_path_buf(),
-        },
-        None => entry.to_path_buf(),
+    let manifest = super::effects::manifest_path(entry);
+    let whole;
+    // with a manifest the scan is of the whole project, a parse of its own; without one it is of `program`
+    let (target, project) = match manifest.as_deref().and_then(Path::parent) {
+        None => (entry, program),
+        Some(dir) => {
+            // a relative `wj.toml` has the empty path as its parent: that is the working directory, not a missing path
+            let dir = if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            };
+            whole = super::Program::at(dir).map_err(|e| e.to_string())?;
+            (dir, &whole)
+        }
     };
-    // the whole project, not the program of `entry`: a parse of its own, made only for a program with a `durable fn`
-    let project = super::Program::at(&target).map_err(|e| e.to_string())?;
-    if !mentions_durable_fn(&project) {
+    if !mentions_durable_fn(project) {
         return Ok((Vec::new(), Vec::new()));
     }
     let inputs = project.app_inputs().map_err(|e| e.to_string())?;
-    let a = analyze_project(&target, inputs, false);
+    let a = analyze_project(target, inputs, false);
     let d = crate::ir::effect_facts::durable::analyze(&a.resolved, &a.facts);
     Ok((d.step_sites.into_iter().collect(), d.read_sites.into_iter().collect()))
 }

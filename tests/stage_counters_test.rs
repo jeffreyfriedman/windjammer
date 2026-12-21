@@ -130,3 +130,22 @@ fn the_checks_before_a_build_parse_each_file_once() {
     let (few, many) = (parses(2), parses(6));
     assert_eq!(many - few, 4, "2 modules: {few} parses, 6 modules: {many}");
 }
+
+/// Without a `wj.toml` the scan for journaled steps reads the build's own parse: a `durable fn` costs no parse.
+#[test]
+fn a_durable_fn_without_a_manifest_costs_no_parse_before_a_build() {
+    let parses = |word: &str| {
+        let d = tempfile::tempdir().unwrap();
+        let text = format!("{word}fn job() {{\n}}\n\nfn main() {{\n    job()\n}}\n");
+        std::fs::write(d.path().join("p.wj"), text).unwrap();
+        let args = ["build", "p.wj", "--no-cargo", "--target", "none"];
+        let r = wj(d.path(), &args, &[]);
+        assert!(
+            r.stderr().contains("Unknown target: none"),
+            "{}",
+            r.stderr()
+        );
+        r.n("parse")
+    };
+    assert_eq!(parses("durable "), parses(""));
+}
