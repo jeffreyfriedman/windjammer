@@ -392,14 +392,47 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
     run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin " + opts)
 }
 
-// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (jq regex, case-insensitive)
+// The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
+// alternation ONCE and keep every commit header plus every +/- line that matches (anywhere in the line, the +/- included, lookbehinds
+// seeing the real context). The old jq program recompiled the regex for every line and took minutes on 150 commits (exit 1 = no match is fine).
+const SCAN_FILTER: string = "scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
+
+// the cache key of one scan: the FULL sha of the lane head, every excluded public sha (sorted), the regex and the binary flag.
+// The scan is a pure function of these (a commit's diff never changes under its sha), so a repeated submit at the same shas skips it.
+// Empty when the lane does not resolve (then nothing is cached).
+fn diff_scan_key(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool) -> string {
+    let head = out_of("git -C " + quote(cfg.mirror) + " rev-parse --verify " + quote(lane + "^{commit}") + " 2>/dev/null")
+    if !is_sha40(head) {
+        return ""
+    }
+    let pub_list = strings.join(shas, "\n")
+    out_of("{ printf '%s\\n' scan-v2 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+}
+
+// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
+// Cached by diff_scan_key under <home>/scan-cache; only a scan that exited 0 is stored, so a failed scan is never replayed.
 fn diff_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool) -> Out {
+    diff_scan_with(cfg, lane, shas, re, binary, false)
+}
+
+// force_perl: the selftest's way to run the perl matcher on a machine that has rg
+fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool, force_perl: bool) -> Out {
+    let key = diff_scan_key(cfg, lane, shas, re, binary)
+    let cache = cfg.home + "/scan-cache/" + key
+    if key != "" && run("test -f " + quote(cache)).status == 0 {
+        return Out { status: 0, out: run("cat " + quote(cache)).out, err: "" }
+    }
     let mut revs = lane + "\n"
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
-    run("bash -c " + quote("set -o pipefail; " + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" }) + "-p --format='@@C %h' | jq -R -n -r --arg re " + quote(re) + " " + quote(prog)))
+    let script = "set -o pipefail; " + SCAN_FILTER + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" })
+        + "-p --format='@@C %h' | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
+    let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
+    if o.status == 0 && key != "" {
+        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf '%s' " + quote(o.out) + " > " + quote(cache + ".tmp") + " && mv " + quote(cache + ".tmp") + " " + quote(cache))
+    }
+    o
 }
 
 // G1c: in lane minus the public refs, no commit has a trailer line or a forbidden pattern in its message or idents, no
@@ -2587,6 +2620,33 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
         return lane_case(real, name)
     }
+    if name == "d1" {
+        // d1: diff_scan is cached by the FULL sha set and scans in one pass. A poisoned cache entry proves a repeat at the same sha reads
+        // the cache; a new lane head must NOT reuse it (a key that ignores the sha is red); rg, perl and the old jq program agree.
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let cdir = w.cfg.home + "/scan-cache"
+        let n0 = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        let files = run("ls " + quote(cdir) + " 2>/dev/null | grep -vc tmp").out.trim().parse::<int>().unwrap_or(0)
+        let mut ok = show("d1", "a clean lane scans clean and stores exactly one cache entry", 1, if n0.status == 0 && strings.trim(n0.out) == "" && files == 1 { 1 } else { 0 }, "files " + files.to_string())
+        run("for f in " + quote(cdir) + "/*; do printf 'deadbeef\\n' > \"$f\"; done")
+        let hit = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        ok = show("d1", "a repeat at the same shas is answered from the cache (poisoned entry returned)", 1, if strings.trim(hit.out) == "deadbeef" { 1 } else { 0 }, hit.out) && ok
+        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        let fresh = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        let fh = strings.trim(fresh.out)
+        ok = show("d1", "a new lane head with a forbidden blob is scanned, not served from the old entry", 1, if fh.len() > 0 && fh != "deadbeef" { 1 } else { 0 }, fh) && ok
+        let mut c2 = w.cfg
+        c2.home = w.dir + "/home-perl"
+        let pl = diff_scan_with(c2, w.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        ok = show("d1", "the perl matcher finds the same commits as rg", 1, if strings.trim(pl.out) == fh && fh.len() > 0 { 1 } else { 0 }, strings.trim(pl.out)) && ok
+        let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
+        let old = run("bash -c " + quote("set -o pipefail; printf '%b' " + quote(w.lane + "\\n") + " | git -C " + quote(w.cfg.mirror) + " log --stdin -m --text -p --format='@@C %h' | jq -R -n -r --arg re zz-forbidden-zz " + quote(prog)))
+        ok = show("d1", "rg agrees with the old jq program on the same range", 1, if strings.trim(old.out) == fh { 1 } else { 0 }, strings.trim(old.out)) && ok
+        let tx = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", false)
+        ok = show("d1", "the text pass (no --text) also finds a forbidden line in a text blob", 1, if strings.trim(tx.out) == fh { 1 } else { 0 }, strings.trim(tx.out)) && ok
+        drop_world(w)
+        return ok
+    }
     if name == "b0" {
         // baseline: a clean lane passes every gate, and an end-to-end submit prints the exact allow-rule line and writes the ticket
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
@@ -3073,7 +3133,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
