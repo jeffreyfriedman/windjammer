@@ -111,7 +111,9 @@ pub fn execute(
             }
         }
         // the error checks of every file of the program, the list `wj test` stops on too
-        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| crate::neprintln!("{text}"))?;
+        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| {
+            crate::neprintln!("{text}")
+        })?;
         follow_lock(path, options.locked)?;
         let config = with_project_facts(config, path, library)?;
 
@@ -269,7 +271,9 @@ pub fn execute(
                 Err(e) => {
                     crate::nprintln!("{} Failed to run cargo: {}", "❌".red().bold(), e);
                     crate::nprintln!("\nMake sure cargo is installed:");
-                    crate::nprintln!("  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh");
+                    crate::nprintln!(
+                        "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+                    );
                     return Err(anyhow::anyhow!("Failed to execute cargo: {}", e));
                 }
             }
@@ -329,7 +333,11 @@ fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, 
         fs::write(&file_path, content)?;
         crate::nprintln!("  {} {:?}", "Generated".green(), file_path);
     }
-    crate::nprintln!("\n{} {} project is ready!", "Success!".green().bold(), config.target.as_str());
+    crate::nprintln!(
+        "\n{} {} project is ready!",
+        "Success!".green().bold(),
+        config.target.as_str()
+    );
     let dir = &config.output_dir;
     match config.target {
         Target::Go => crate::nprintln!("Run with:\n  cd {:?} && go run .", dir),

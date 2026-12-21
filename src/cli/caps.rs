@@ -35,7 +35,14 @@ pub fn show(path: &Path, json: bool) -> Result<()> {
         crate::nprintln!("no Windjammer dependencies");
     } else {
         for (p, e, s) in rows {
-            crate::nprintln!("{p}: {}  [{s}]", if e.is_empty() { "pure".to_string() } else { e.join(", ") });
+            crate::nprintln!(
+                "{p}: {}  [{s}]",
+                if e.is_empty() {
+                    "pure".to_string()
+                } else {
+                    e.join(", ")
+                }
+            );
         }
     }
     Ok(())
@@ -49,7 +56,11 @@ pub fn approve(path: &Path) -> Result<()> {
         lock.packages.insert(pkg, PackageLock { rev, effects: refs });
     }
     lock.save(&dir).map_err(|e| anyhow::anyhow!(e))?;
-    crate::nprintln!("wrote {} ({} package(s))", dir.join(crate::ir::effect_facts::lock::LOCK_FILE).display(), lock.packages.len());
+    crate::nprintln!(
+        "wrote {} ({} package(s))",
+        dir.join(crate::ir::effect_facts::lock::LOCK_FILE).display(),
+        lock.packages.len()
+    );
     Ok(())
 }
 

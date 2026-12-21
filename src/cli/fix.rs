@@ -218,10 +218,23 @@ fn add_missing_reexports(path: &Path, check: bool) -> Result<(usize, usize, usiz
             match d.fixes.first().and_then(|f| f.edits.first()) {
                 Some(e) => {
                     if printed.insert(format!("{}\n{}", e.span.file, e.replacement)) {
-                        crate::nprintln!("{}:{}: `{}` ({verb}, {})", e.span.file, e.span.line_start, e.replacement.trim(), d.code)
+                        crate::nprintln!(
+                            "{}:{}: `{}` ({verb}, {})",
+                            e.span.file,
+                            e.span.line_start,
+                            e.replacement.trim(),
+                            d.code
+                        )
                     }
                 }
-                None => crate::nprintln!("{}: {} (needs a manual `pub use`)", d.primary_span.as_ref().map(|s| format!("{}:{}", s.file, s.line_start)).unwrap_or_default(), d.message),
+                None => crate::nprintln!(
+                    "{}: {} (needs a manual `pub use`)",
+                    d.primary_span
+                        .as_ref()
+                        .map(|s| format!("{}:{}", s.file, s.line_start))
+                        .unwrap_or_default(),
+                    d.message
+                ),
             }
         }
         edits += outcome.edits_applied;
@@ -331,7 +344,12 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         };
         summary.skipped += out.skipped_count() + option_declined.len();
         for d in &option_declined {
-            crate::nprintln!("{}:{}: `unwrap_or` needs manual migration to `??`: {}", file.display(), d.line, d.reason);
+            crate::nprintln!(
+                "{}:{}: `unwrap_or` needs manual migration to `??`: {}",
+                file.display(),
+                d.line,
+                d.reason
+            );
         }
         for f in out.findings.iter().filter(|f| f.replacement.is_none() && f.original.starts_with("vec!")) {
             crate::nprintln!("{}:{}:{}: {}", file.display(), f.line, f.col, f.message);
@@ -342,7 +360,9 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         let name = file.display().to_string();
         // a file the ADR-0004 migration changed did not parse before it; the result must parse
         if !is_md && !((conc_rewrites > 0 || parses(&name, &source)) && parses(&name, &out.text)) {
-            crate::neprintln!("warning: {name}: does not parse before/after rewrite; left unchanged");
+            crate::neprintln!(
+                "warning: {name}: does not parse before/after rewrite; left unchanged"
+            );
             summary.skipped += 1; // the file keeps its old spelling: counted, never silent
             continue;
         }
@@ -351,7 +371,11 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         if !check {
             fs::write(file, &out.text)?;
         }
-        crate::nprintln!("fixed {} ({} rewrite(s))", name, out.changed_count() + conc_rewrites);
+        crate::nprintln!(
+            "fixed {} ({} rewrite(s))",
+            name,
+            out.changed_count() + conc_rewrites
+        );
     }
     // ADR-0040: every name a module is used for without re-exporting it gets its `pub use` line
     let (re_files, re_edits, re_manual) = add_missing_reexports(path, check)?;

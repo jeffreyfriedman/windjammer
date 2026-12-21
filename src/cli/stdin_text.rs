@@ -145,7 +145,9 @@ pub fn intercept(args: &[String]) -> Option<i32> {
         return None;
     }
     if take(args, "--stdin-file").is_some() {
-        crate::neprintln!("error: --stdin-text and --stdin-file both give standard input: use one of them");
+        crate::neprintln!(
+            "error: --stdin-text and --stdin-file both give standard input: use one of them"
+        );
         return Some(2);
     }
     let mut inputs = Vec::with_capacity(texts.len());

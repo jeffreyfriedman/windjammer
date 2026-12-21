@@ -107,13 +107,32 @@ fn build_input(path: &Path) -> PathBuf {
 /// never lost to this path.
 pub fn built_in_process(path: &Path, scratch: &Path) -> Option<Built> {
     built_in_process_by(path, scratch, |input, scratch| {
-        let config = super::build::with_project_facts(crate::compiler_config::CompilerConfig::from_env(), input, false).ok()?;
-        crate::compiler::build_project_with_config(input, scratch, crate::CompilationTarget::Rust, false, false, &[], &config).ok().map(drop)
+        let config = super::build::with_project_facts(
+            crate::compiler_config::CompilerConfig::from_env(),
+            input,
+            false,
+        )
+        .ok()?;
+        crate::compiler::build_project_with_config(
+            input,
+            scratch,
+            crate::CompilationTarget::Rust,
+            false,
+            false,
+            &[],
+            &config,
+        )
+        .ok()
+        .map(drop)
     })
 }
 
 /// As `built_in_process`, with the build step given (`Some(())` when it wrote the program to the scratch directory).
-pub fn built_in_process_by(path: &Path, scratch: &Path, build: impl FnOnce(&Path, &Path) -> Option<()>) -> Option<Built> {
+pub fn built_in_process_by(
+    path: &Path,
+    scratch: &Path,
+    build: impl FnOnce(&Path, &Path) -> Option<()>,
+) -> Option<Built> {
     let input = build_input(path);
     quiet_attempt(|| build(&input, scratch))?;
     let mut emitted = Vec::new();
@@ -139,7 +158,10 @@ pub fn built_via_child(path: &Path, out: &Path, exe: Option<&Path>) -> Option<Bu
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success()),
-        None => quiet_attempt(|| crate::build_project(&input, out, crate::CompilationTarget::Rust, false).ok()).is_some(),
+        None => quiet_attempt(|| {
+            crate::build_project(&input, out, crate::CompilationTarget::Rust, false).ok()
+        })
+        .is_some(),
     };
     if !ok {
         return None;
@@ -166,7 +188,10 @@ fn quiet_attempt<T>(f: impl FnOnce() -> Option<T>) -> Option<T> {
 /// `f()` run quietly, or the message of the panic that ended it (the panic is caught; the thread's narration state
 /// is restored either way).
 pub fn caught_quietly<T>(f: impl FnOnce() -> Option<T>) -> Result<Option<T>, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::narration::quietly(f))).map_err(|payload| {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::narration::quietly(f)
+    }))
+    .map_err(|payload| {
         payload
             .downcast_ref::<&str>()
             .map(|s| s.to_string())
