@@ -1,0 +1,149 @@
+# Section 5 kernel base, release build of 3acf96f1a with WJ_GIT_HASH=3acf96f1a (sha256 below, as in base.tsv),
+# Ir: the median of three recordings of kernels.wj per cell (1x and 10x). Time: the median of three time-only recordings, 9 samples for 10x, 100x and cells of 100 ms or more, on a quiet machine. command of each:
+# WJ_NO_STALE_WARN=1 <wj> run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- <wj> [--time-only]
+# spread_ppm of an ir row (1x and 10x): the larger of the spread (max - min) / median over the 3 runs inside a recording (worst of
+# the three recordings) and over the 3 recorded medians. Its bar is max(usual bar, 1 + 3 x spread), never over 1.08; a spread that would
+# need more is refused (spread over cap).
+# spread_ppm of a time_ns row: the second-largest distance from 1.0 of the cell's ratio in 5 runs of this same binary against itself
+# (kernels.wj -- <wj> <wj> --time-only, 5 runs, never fewer than 5; the largest run is dropped, so no one run sets it). Its bar is max(5%, 1 + 3 x spread),
+# never over 1.15; a cell of 100 ms or more whose spread would need more is refused (spread over cap). This file is not edited by hand.
+# Reproduce it, from the repository root with wj run --allow process --allow 'fs.read=**', by running
+# bench/interp/probes/kernels.wj -- --merge-spreads bench/interp/probes/record/rec1.tsv bench/interp/probes/record/rec2.tsv bench/interp/probes/record/rec3.tsv --time bench/interp/probes/record/time1.tsv bench/interp/probes/record/time2.tsv bench/interp/probes/record/time3.tsv --aa bench/interp/probes/record/aa1.tsv bench/interp/probes/record/aa2.tsv bench/interp/probes/record/aa3.tsv bench/interp/probes/record/aa4.tsv bench/interp/probes/record/aa5.tsv --old bench/interp/probes/fixtures/time-base.tsv --allow-raise-time 'the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)'
+# (its output is this file; a spread above the old file's needs --allow-raise-ir or --allow-raise-time with a reason; each raised
+# cell is listed below as `spread raised (kind, reason)`, with the distance of each A/A run).
+# The last four rows are 100x Ir of the kernels flagged as superlinear (hashmap, sieve), same binary, primed cache,
+# fresh copy in a temp directory, output equal to bench/interp/scaling/expected/100x/. They have no bar. command:
+# XDG_CACHE_HOME=<tmp> WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null <wj> run --no-lint {kernel}.wj
+# 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  wj-3acf96f1a-stamped
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): nbody 0 1x time_ns: 21000 -> 30000 (A/A distances ppm, one per run: 30000 10000 23000 42000 2000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): nbody 1 1x time_ns: 18000 -> 36000 (A/A distances ppm, one per run: 12000 16000 36000 125000 23000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): nbodyf32 0 10x time_ns: 11000 -> 12000 (A/A distances ppm, one per run: 1000 6000 12000 2000 18000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): nbodyf32 0 100x time_ns: 6000 -> 10000 (A/A distances ppm, one per run: 6000 14000 10000 2000 4000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): ecsf32 0 1x time_ns: 29000 -> 37000 (A/A distances ppm, one per run: 0 37000 40000 11000 0; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): vecpass 0 100x time_ns: 6000 -> 7000 (A/A distances ppm, one per run: 4000 16000 5000 7000 0; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): vecpass 1 100x time_ns: 17000 -> 19000 (A/A distances ppm, one per run: 11000 18000 19000 33000 4000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): closures 0 1x time_ns: 27000 -> 65000 (A/A distances ppm, one per run: 65000 49000 96000 10000 26000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): closures 0 10x time_ns: 10000 -> 19000 (A/A distances ppm, one per run: 7000 2000 13000 46000 19000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): closures 0 100x time_ns: 8000 -> 10000 (A/A distances ppm, one per run: 2000 4000 27000 5000 10000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): fib30 0 100x time_ns: 10000 -> 14000 (A/A distances ppm, one per run: 14000 12000 16000 6000 4000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): loop5m 1 1x time_ns: 10000 -> 49000 (A/A distances ppm, one per run: 6000 16000 49000 1000 147000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): sieve 0 100x time_ns: 15000 -> 17000 (A/A distances ppm, one per run: 2000 13000 3000 45000 17000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): strings 0 10x time_ns: 33000 -> 42000 (A/A distances ppm, one per run: 6000 5000 42000 50000 8000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): strings 0 100x time_ns: 7000 -> 10000 (A/A distances ppm, one per run: 5000 10000 36000 2000 2000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): structs 0 1x time_ns: 25000 -> 75000 (A/A distances ppm, one per run: 61000 37000 75000 76000 42000; the largest is dropped)
+# spread raised (time_ns, the spread is the second-largest of five quiet A/A runs, whose per-run distances are listed on each line; the previous spread came from three runs (A/A runs of 2026-12-10 04:43Z-05:30Z and 2026-12-14 04:47Z-05:07Z, nothing else on the PC)): structs 0 10x time_ns: 6000 -> 8000 (A/A distances ppm, one per run: 3000 2000 5000 9000 8000; the largest is dropped)
+kernel	switch	size	metric	base	spread_ppm
+nbody	0	1x	ir	357783454	1000
+nbody	0	1x	time_ns	18835400	30000
+nbody	0	10x	ir	1580928188	794
+nbody	0	10x	time_ns	130838000	6000
+nbody	0	100x	time_ns	752822210	27000
+nbody	1	1x	ir	227826170	1365
+nbody	1	1x	time_ns	7048402	36000
+nbody	1	10x	ir	447843167	1213
+nbody	1	10x	time_ns	26242506	2000
+nbody	1	100x	time_ns	132221527	9000
+nbodyf32	0	1x	ir	305369142	2734
+nbodyf32	0	1x	time_ns	15690000	23000
+nbodyf32	0	10x	ir	706427084	1107
+nbodyf32	0	10x	time_ns	61585400	12000
+nbodyf32	0	100x	time_ns	263477200	10000
+nbodyf32	1	1x	ir	234453249	1815
+nbodyf32	1	1x	time_ns	9191600	31000
+nbodyf32	1	10x	ir	363720543	1933
+nbodyf32	1	10x	time_ns	31722807	5000
+nbodyf32	1	100x	time_ns	130754901	6000
+ecsf32	0	1x	ir	234276502	863
+ecsf32	0	1x	time_ns	11030600	37000
+ecsf32	0	10x	ir	862213574	629
+ecsf32	0	10x	time_ns	62040000	18000
+ecsf32	0	100x	time_ns	167291601	18000
+ecsf32	1	1x	ir	245331891	2522
+ecsf32	1	1x	time_ns	12355600	20000
+ecsf32	1	10x	ir	840937303	1589
+ecsf32	1	10x	time_ns	59166900	17000
+ecsf32	1	100x	time_ns	164623117	14000
+vecpass	0	1x	ir	2722727808	240
+vecpass	0	1x	time_ns	218593001	13000
+vecpass	0	10x	ir	26550443590	25
+vecpass	0	10x	time_ns	2143266286	16000
+vecpass	0	100x	time_ns	21396659717	7000
+vecpass	1	1x	ir	119656693	7145
+vecpass	1	1x	time_ns	4159500	40000
+vecpass	1	10x	ir	497625598	1966
+vecpass	1	10x	time_ns	25754800	8000
+vecpass	1	100x	time_ns	240812797	19000
+closures	0	1x	ir	113578307	4691
+closures	0	1x	time_ns	3176900	65000
+closures	0	10x	ir	385387535	2684
+closures	0	10x	time_ns	22989400	19000
+closures	0	100x	time_ns	223692198	10000
+closures	1	1x	ir	113523441	3957
+closures	1	1x	time_ns	3239800	28000
+closures	1	10x	ir	385464459	2872
+closures	1	10x	time_ns	23245000	9000
+closures	1	100x	time_ns	221176398	10000
+fib30	0	1x	ir	146767454	7169
+fib30	0	1x	time_ns	5546000	20000
+fib30	0	10x	ir	706330182	74
+fib30	0	10x	time_ns	35151800	6000
+fib30	0	100x	time_ns	237187099	14000
+fib30	1	1x	ir	146745678	476
+fib30	1	1x	time_ns	5615200	18000
+fib30	1	10x	ir	706323796	1724
+fib30	1	10x	time_ns	35066400	6000
+fib30	1	100x	time_ns	235621300	19000
+hashmap	0	1x	ir	162615464	8086
+hashmap	0	1x	time_ns	6037900	58000
+hashmap	0	10x	ir	835518654	1763
+hashmap	0	10x	time_ns	61719100	16000
+hashmap	0	100x	time_ns	888565405	10000
+hashmap	1	1x	ir	162695406	8068
+hashmap	1	1x	time_ns	5941999	31000
+hashmap	1	10x	ir	835464541	1841
+hashmap	1	10x	time_ns	62292100	15000
+hashmap	1	100x	time_ns	896263048	11000
+loop5m	0	1x	ir	208948682	246
+loop5m	0	1x	time_ns	9217700	14000
+loop5m	0	10x	ir	527548177	2825
+loop5m	0	10x	time_ns	26605700	9000
+loop5m	0	100x	time_ns	86833199	5000
+loop5m	1	1x	ir	208951053	7239
+loop5m	1	1x	time_ns	9333100	49000
+loop5m	1	10x	ir	527519992	122
+loop5m	1	10x	time_ns	26616099	6000
+loop5m	1	100x	time_ns	86805947	8000
+sieve	0	1x	ir	171285805	10619
+sieve	0	1x	time_ns	8281695	16000
+sieve	0	10x	ir	462693247	3882
+sieve	0	10x	time_ns	29651999	8000
+sieve	0	100x	time_ns	134537517	17000
+sieve	1	1x	ir	172978444	11509
+sieve	1	1x	time_ns	8192000	33000
+sieve	1	10x	ir	462698288	3518
+sieve	1	10x	time_ns	29793882	5000
+sieve	1	100x	time_ns	135986998	11000
+strings	0	1x	ir	257966084	7684
+strings	0	1x	time_ns	15363500	28000
+strings	0	10x	ir	1971115512	2876
+strings	0	10x	time_ns	152441799	42000
+strings	0	100x	time_ns	1517401325	10000
+strings	1	1x	ir	257667994	6676
+strings	1	1x	time_ns	15205604	33000
+strings	1	10x	ir	1970840200	1786
+strings	1	10x	time_ns	156348000	22000
+strings	1	100x	time_ns	1520565308	4000
+structs	0	1x	ir	94476115	23922
+structs	0	1x	time_ns	2033800	75000
+structs	0	10x	ir	267283043	8062
+structs	0	10x	time_ns	12671158	8000
+structs	0	100x	time_ns	47587900	11000
+structs	1	1x	ir	94481028	1087
+structs	1	1x	time_ns	2070900	52000
+structs	1	10x	ir	267300586	8797
+structs	1	10x	time_ns	12698800	3000
+structs	1	100x	time_ns	47716000	4000
+hashmap	0	100x	ir	7475042808	0
+hashmap	1	100x	ir	7475349244	0
+sieve	0	100x	ir	1652816299	0
+sieve	1	100x	ir	1652692626	0
