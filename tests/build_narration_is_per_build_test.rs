@@ -211,3 +211,33 @@ fn the_parallel_scan_finds_a_section_without_the_carried_state() {
     assert!(uncarried_parallel(carried).is_empty());
     assert!(uncarried_parallel(mapped).is_empty());
 }
+
+/// A build that panics inside `quietly` neither unwinds nor vanishes: the prediction falls back to the child-process
+/// generator (in this test binary the "child" is the same pipeline run in-process, still quiet), the thread is loud
+/// again, and the panic's message is handed back to be reported rather than swallowed.
+#[test]
+fn a_panicking_in_process_build_falls_back_and_keeps_its_message() {
+    use windjammer::cli::widths_gate::{built_in_process_by, caught_quietly, predicted_widths_with, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("widths.wj");
+    // A u64 counter compared with `len()` (usize) and returned as `int`: the width trigger flags it.
+    std::fs::write(
+        &program,
+        "pub fn count_items(items: Vec<int>) -> int {\n    let mut pi = 0_u64\n    while pi < items.len() {\n        pi = pi + 1_u64\n    }\n    pi as int\n}\n",
+    )
+    .unwrap();
+    let panicked = std::sync::atomic::AtomicBool::new(false);
+    let (found, how) = predicted_widths_with(&program, false, |path, scratch| {
+        built_in_process_by(path, scratch, |_, _| {
+            panicked.store(true, Ordering::SeqCst);
+            panic!("injected build panic");
+        })
+    });
+    assert!(panicked.load(Ordering::SeqCst), "the injected build never ran: the program was not flagged");
+    assert_eq!(how, Some(Source::ChildProcess), "a panicking in-process build must fall back to the child process");
+    assert!(!found.is_empty(), "the fallback generator found no width clash in a flagged program");
+    assert!(!windjammer::narration::is_quiet(), "the panic left the thread quiet");
+    let caught: Result<Option<()>, String> = caught_quietly(|| panic!("injected build panic"));
+    assert_eq!(caught, Err("injected build panic".to_string()));
+    assert!(!windjammer::narration::is_quiet(), "the panic left the thread quiet");
+}
