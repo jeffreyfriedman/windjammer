@@ -223,8 +223,8 @@ impl Parser {
                         None
                     };
                     match (edit, ty) {
-                        (true, ty) => format!("{}: &mut {}", n, ty.map(|t| self.type_to_string(&t)).unwrap_or_else(|| "_".into())),
-                        (false, Some(ty)) => format!("{}: {}", n, self.type_to_string(&ty)),
+                        (true, ty) => format!("{}: &mut {}", n, ty.map(|t| crate::parser::type_format::format_wj_type(&t)).unwrap_or_else(|| "_".into())),
+                        (false, Some(ty)) => format!("{}: {}", n, crate::parser::type_format::format_wj_type(&ty)),
                         (false, None) => n,
                     }
                 }

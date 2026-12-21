@@ -633,7 +633,7 @@ fn inline_local_ref(text: &str, start: usize, end: usize, place: &str) -> Option
 pub(super) fn param_write(f: &Found, p: &Parsed, ix: &SourceIndex<'_>, loc: &crate::check::locate::Locator<'_>) -> Option<Diagnostic> {
     debug_assert_eq!(f.binding.kind, Kind::Unmarked);
     let n = &f.binding.name;
-    let ty = f.binding.ty.as_ref().map(|t| p.parser.type_to_string(t)).unwrap_or_else(|| "T".to_string());
+    let ty = f.binding.ty.as_ref().map(|t| crate::parser::type_format::format_wj_type(t)).unwrap_or_else(|| "T".to_string());
     let at = loc.word(&f.at, n)?.with_label(super::label(f));
     let mut d = Diagnostic::error(CODE, format!("parameter `{n}` is changed but is not declared `edit`"))
         .at(at)
@@ -696,7 +696,7 @@ pub(super) fn declarations(p: &Parsed, ix: &SourceIndex<'_>, out: &mut Vec<Diagn
             let written = text(ix, &s);
             let n = &param.name;
             if let Type::MutableReference(inner) = &param.type_ {
-                let ty = written.split_once("&mut").map(|(_, t)| t.trim().to_string()).unwrap_or_else(|| p.parser.type_to_string(inner));
+                let ty = written.split_once("&mut").map(|(_, t)| t.trim().to_string()).unwrap_or_else(|| crate::parser::type_format::format_wj_type(inner));
                 out.push(
                     Diagnostic::error(CODE, format!("`{n}: &mut ..` is the old spelling of a changed parameter: write `edit {n}: {ty}`"))
                         .at(at.with_label("written `&mut`"))
