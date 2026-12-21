@@ -18,3 +18,9 @@ path = "src/main.rs"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# gpu_real_adapter: a real wgpu device behind the worker's own `Device` trait (proves a hardware run, not a stand-in).
+wgpu = { version = "=29.0.4", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
+pollster = "0.3"
+env_logger = "0.11"

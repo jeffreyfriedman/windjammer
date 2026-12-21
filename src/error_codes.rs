@@ -583,6 +583,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0214".to_string(),
+            title: "Method call two traits in scope both answer".to_string(),
+            explanation: "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.".to_string(),
+            causes: vec!["`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported".to_string()],
+            solutions: vec!["Write `a::Port::id(t)` (or `Port::id(t)` under the import you mean), or leave the trait you do not need out of scope.".to_string()],
+            example: None,
+            rust_codes: vec!["E0034".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

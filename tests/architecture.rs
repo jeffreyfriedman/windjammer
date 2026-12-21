@@ -1,13 +1,21 @@
 //! Architecture fitness tests (docs/ARCHITECTURE_IMPROVEMENT_PLAN.md, WP Q1).
 //!
-//! Every check is a ratchet: measured numbers come from scanning `src/**/*.rs` and are compared
-//! with `docs/architecture-allowlist.toml`. A number may never go up (or appear for a new file),
-//! and the allow-list may never be higher than reality, so the baseline only moves down.
-//! To shrink the baseline after an improvement run `scripts/update-architecture-baselines.sh` (see its header).
+//! Every check is a ratchet with an INEQUALITY gate (docs/design/generated-files-out-of-git.md, step 3):
+//! measured numbers come from scanning `src/**/*.rs` and must stay `<=` the ceilings in
+//! `docs/architecture-allowlist.toml`. A ceiling above reality is a `can tighten` note, never a failure.
+//! With `WJ_RATCHET_BASE` set, each number must also stay `<=` the same number measured at the merge-base, so
+//! slack left by an earlier improvement cannot be reused; raising a row needs an explicit
+//! `# ratchet-raise <value>: <reason>` marker above it (tests/common/ratchet.rs).
+//! Ceilings are lowered only by `scripts/ratchet-tighten.sh`.
 //! The module contracts live in `docs/MODULE_MAP.toml`; module docs in `MODULE.md` files.
 
 #[path = "common/arch_scan.rs"]
 mod arch_scan;
+
+#[path = "common/ratchet.rs"]
+mod ratchet;
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use arch_scan::{compare, format_diff, per_file, Counts, SrcFile};
 use serde::Deserialize;
@@ -174,22 +182,48 @@ fn measured(section: &str) -> Counts {
 }
 
 fn assert_no_regression(section: &str, advice: &str) {
-    let diff = compare(&measured(section), &allowed(section));
+    let head = measured(section);
+    let diff = compare(&head, &allowed(section));
     assert!(
         diff.regressions.is_empty(),
         "[{section}] architecture ratchet violated. {advice}\n{}",
         format_diff("regression", &diff.regressions)
     );
+    assert_not_above_merge_base(section, &head);
 }
 
-fn assert_allowlist_tight(section: &str) {
-    let diff = compare(&measured(section), &allowed(section));
+/// `measured(HEAD) <= measured(merge-base)` per key, unless this PR raised the row with a new marker.
+fn assert_not_above_merge_base(section: &str, head: &Counts) {
+    let repo = root();
+    let Some(base) = ratchet::base_commit(&repo) else {
+        return ratchet::note_no_base(section);
+    };
+    let tree = scratch::Scratch::new("ratchet-arch-base");
+    if !ratchet::base_tree(&repo, &base, &["src"], tree.path()) {
+        return ratchet::note_no_base(section);
+    }
+    let base_map = ratchet::git_show(&repo, &base, "docs/MODULE_MAP.toml")
+        .and_then(|t| toml::from_str::<ModuleMap>(&t).ok())
+        .unwrap_or_else(load_map);
+    let base_files = arch_scan::load_src_files(tree.path());
+    let base_measured = measure_all(&base_files, &base_map).remove(section).expect("known section");
+    let base_text = ratchet::git_show(&repo, &base, ALLOWLIST_PATH).unwrap_or_default();
+    let head_text = std::fs::read_to_string(repo.join(ALLOWLIST_PATH)).unwrap_or_default();
+    let allowed = ratchet::raise_allowed(&base_text, &head_text, ratchet::Format::Toml, Some(section));
+    let v = ratchet::slack_reuse(section, head, &base_measured, &allowed);
     assert!(
-        diff.stale.is_empty(),
-        "[{section}] the allow-list in {ALLOWLIST_PATH} is higher than reality. Good news: shrink it \
-         (run scripts/update-architecture-baselines.sh, which lowers the baseline) so the improvement cannot regress.\n{}",
-        format_diff("stale", &diff.stale)
+        v.is_empty(),
+        "[{section}] architecture ratchet: a number rose above the merge-base ({}). Fix the code; to raise a row on \
+         purpose add `# ratchet-raise <value>: <reason>` above it in {ALLOWLIST_PATH}.\n{}",
+        &base[..base.len().min(12)],
+        v.join("\n")
     );
+}
+
+/// A ceiling above reality is good news, never a failure: print what `scripts/ratchet-tighten.sh` would lower.
+fn note_allowlist_can_tighten(section: &str) {
+    let diff = compare(&measured(section), &allowed(section));
+    ratchet::note_can_tighten(&format!("architecture [{section}]"), &diff.stale);
 }
 
 macro_rules! ratchet_tests {
@@ -200,7 +234,7 @@ macro_rules! ratchet_tests {
         }
         #[test]
         fn $tight() {
-            assert_allowlist_tight($section);
+            note_allowlist_can_tighten($section);
         }
     };
 }
@@ -208,75 +242,75 @@ macro_rules! ratchet_tests {
 ratchet_tests!(
     "forbidden_edges",
     forbidden_edges_do_not_grow,
-    forbidden_edges_allowlist_is_tight,
+    forbidden_edges_can_tighten,
     "A module imports a module its layer may not depend on (see docs/MODULE_MAP.toml allowed_imports). \
      Move the shared item to a lower layer instead of adding the import."
 );
 ratchet_tests!(
     "long_functions",
     function_length_does_not_grow,
-    function_length_allowlist_is_tight,
+    function_length_can_tighten,
     "Functions must stay <= 300 lines; allow-listed giants may not grow. Extract named steps."
 );
 ratchet_tests!(
     "long_files",
     file_length_does_not_grow,
-    file_length_allowlist_is_tight,
+    file_length_can_tighten,
     "Files must stay <= 2000 lines; allow-listed files may not grow. Split by responsibility."
 );
 ratchet_tests!(
     "env_var_reads",
     env_var_reads_do_not_grow,
-    env_var_reads_allowlist_is_tight,
+    env_var_reads_can_tighten,
     "Core code must not read env vars; take configuration from the driver."
 );
 ratchet_tests!(
     "thread_local",
     thread_local_does_not_grow,
-    thread_local_allowlist_is_tight,
+    thread_local_can_tighten,
     "No new thread_local!; put state on a compilation session."
 );
 ratchet_tests!(
     "static_state",
     static_state_does_not_grow,
-    static_state_allowlist_is_tight,
+    static_state_can_tighten,
     "No new static atomics/OnceLock/lazy_static; put state on a compilation session."
 );
 ratchet_tests!(
     "allow_dead_code",
     allow_dead_code_does_not_grow,
-    allow_dead_code_allowlist_is_tight,
+    allow_dead_code_can_tighten,
     "Delete dead code instead of adding #[allow(dead_code)]."
 );
 ratchet_tests!(
     "crate_level_allow_dead_code",
     crate_level_allow_dead_code_does_not_grow,
-    crate_level_allow_dead_code_allowlist_is_tight,
+    crate_level_allow_dead_code_can_tighten,
     "Do not add crate-level #![allow(dead_code)]."
 );
 ratchet_tests!(
     "main_lib_module_mismatch",
     main_lib_module_mismatch_does_not_grow,
-    main_lib_module_mismatch_allowlist_is_tight,
+    main_lib_module_mismatch_can_tighten,
     "src/main.rs and src/lib.rs must declare the same modules; add the new `mod` to both."
 );
 ratchet_tests!(
     "get_signature_calls",
     get_signature_calls_do_not_grow,
-    get_signature_calls_allowlist_is_tight,
+    get_signature_calls_can_tighten,
     "Do not add bare-name get_signature(&str) lookups; resolve identities once."
 );
 ratchet_tests!(
     "get_signature_calls_by_file",
     get_signature_calls_by_file_do_not_grow,
-    get_signature_calls_by_file_allowlist_is_tight,
+    get_signature_calls_by_file_can_tighten,
     "Per file: do not add bare-name get_signature(&str) lookups (C3, docs/spec/c3-inventory.md); \
      look the callee up by the resolver's identity instead."
 );
 ratchet_tests!(
     "signature_fallback_calls",
     signature_fallback_calls_do_not_grow,
-    signature_fallback_calls_allowlist_is_tight,
+    signature_fallback_calls_can_tighten,
     "Suffix / bare-name / arity signature searches guess an identity (C3). Use the resolver's \
      identity, or report Unresolved/Ambiguous as a diagnostic, instead of adding a search."
 );
@@ -332,8 +366,10 @@ fn module_map_forbids_the_core_edges() {
     }
 }
 
+/// Every allow-listed edge is a known violation in MODULE_MAP.toml. A known violation the allow-list no longer
+/// needs is a `can tighten` note (an improvement never fails a PR).
 #[test]
-fn module_map_known_violations_match_the_allowlist() {
+fn module_map_known_violations_cover_the_allowlist() {
     let map = load_map();
     let mut from_allowlist: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for key in allowed("forbidden_edges").keys() {
@@ -344,7 +380,10 @@ fn module_map_known_violations_match_the_allowlist() {
     for (name, m) in &map.modules {
         let listed: BTreeSet<String> = m.known_violations.iter().cloned().collect();
         let actual = from_allowlist.remove(name).unwrap_or_default();
-        assert_eq!(listed, actual, "{name}: known_violations in MODULE_MAP.toml must equal the targets in {ALLOWLIST_PATH}");
+        let missing: Vec<_> = actual.difference(&listed).collect();
+        assert!(missing.is_empty(), "{name}: edges {missing:?} are in {ALLOWLIST_PATH} but not in known_violations in MODULE_MAP.toml");
+        let extra: Vec<String> = listed.difference(&actual).map(|t| format!("{name}->{t} in known_violations")).collect();
+        ratchet::note_entries_can_go("MODULE_MAP.toml", &extra);
     }
 }
 
@@ -419,7 +458,7 @@ fn collect_module_md(dir: &Path, out: &mut Vec<PathBuf>) {
 // Baseline regeneration (`scripts/update-architecture-baselines.sh`). Ignored so it never runs in CI.
 // ---------------------------------------------------------------------------------------------
 
-/// New baseline = min(existing, measured) per key; refuses to raise any number. A missing
+/// New ceilings = measured, refusing to raise any number (the tighten path only lowers). A missing
 /// allow-list file is bootstrapped from the measurement.
 fn shrink(existing: &Allowlist, measured: BTreeMap<&str, Counts>, bootstrap: bool) -> Allowlist {
     let mut out = Allowlist::new();
@@ -438,8 +477,9 @@ fn shrink(existing: &Allowlist, measured: BTreeMap<&str, Counts>, bootstrap: boo
 
 fn render_allowlist(a: &Allowlist) -> String {
     let mut s = String::from(
-        "# Architecture ratchet baseline. Read by tests/architecture.rs.\n\
-         # Numbers may only go DOWN. Lower them with scripts/update-architecture-baselines.sh after an improvement.\n\
+        "# Architecture ratchet CEILINGS. Read by tests/architecture.rs: measured <= ceiling (a lower measurement is a note).\n\
+         # Lowered only by scripts/ratchet-tighten.sh. Raising a row needs `# ratchet-raise <value>: <reason>` above it.\n\
+         # One row per key with a blank line between rows, so neighboring edits merge without a conflict.\n\
          # Sections: forbidden_edges (\"from->to file\" = reference count), long_functions (\"file::fn\" = lines),\n\
          # long_files, env_var_reads, thread_local, static_state, allow_dead_code,\n\
          # crate_level_allow_dead_code, get_signature_calls.\n",
@@ -447,22 +487,16 @@ fn render_allowlist(a: &Allowlist) -> String {
     for (section, counts) in a {
         s.push_str(&format!("\n[{section}]\n"));
         for (k, v) in counts {
-            s.push_str(&format!("\"{k}\" = {v}\n"));
+            s.push_str(&format!("\n\"{k}\" = {v}\n"));
         }
     }
     s
 }
 
 #[test]
-#[ignore = "writes docs/architecture-allowlist.toml; run via scripts/update-architecture-baselines.sh"]
+#[ignore = "writes docs/architecture-allowlist.toml; run via scripts/ratchet-tighten.sh"]
 fn regenerate_architecture_baselines() {
     write_baselines(!root().join(ALLOWLIST_PATH).exists());
-}
-
-#[test]
-#[ignore = "integrator only: resets baselines to measured numbers (scripts/update-architecture-baselines.sh --rebase)"]
-fn rebaseline_architecture_baselines() {
-    write_baselines(true);
 }
 
 fn write_baselines(bootstrap: bool) {
