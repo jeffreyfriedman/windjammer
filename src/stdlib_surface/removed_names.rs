@@ -42,6 +42,20 @@ pub const REMOVED_STRING_DECODES: &[(&str, bool)] = &[("from_utf8", true), ("fro
 /// The one canonical decode, as `wj fix` writes it.
 pub const UTF8_DECODE: &str = "encoding.utf8_decode";
 
+/// The type whose decode constructors were removed. A program that declares its own type of this name keeps its methods.
+pub const STRING_DECODE_OWNER: &str = "String";
+
+/// The removed decode a call names, if any: `path` is a call's path (`String::from_utf8`) or, with `method`, the
+/// receiver of a dotted call (`String.from_utf8`). Returns the table's spelling of the method.
+pub fn removed_string_decode_call(path: &str, method: Option<&str>) -> Option<&'static str> {
+    let m = match method {
+        Some(m) if path == STRING_DECODE_OWNER => m,
+        Some(_) => return None,
+        None => path.strip_prefix(STRING_DECODE_OWNER)?.strip_prefix("::")?,
+    };
+    REMOVED_STRING_DECODES.iter().find(|(name, _)| *name == m).map(|(name, _)| *name)
+}
+
 /// Whether `method` (as in `String::method`) is a removed decode, and if so whether `wj fix` can rewrite it.
 pub fn string_decode(method: &str) -> Option<bool> {
     REMOVED_STRING_DECODES.iter().find(|(m, _)| *m == method).map(|(_, auto)| *auto)
