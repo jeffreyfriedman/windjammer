@@ -123,7 +123,9 @@ fn host_os() -> string {
 
 /// Write one results file through the shared atomic writer; any failure of the writer is fatal.
 fn write_results(args: Vec<string>, stem: string, sub: string, pairs: Vec<string>) {
-    let mut cmd = quote(wj_bin(args)) + " run --interpret scripts/results/results_write.wj -- " + quote(stem)
+    // a results directory outside the repository and the scratch directories needs its own write grant
+    let out = flag(args, "--out", "results")
+    let mut cmd = quote(wj_bin(args)) + " run --interpret --allow " + quote("fs.write=" + out + "/**") + " scripts/results/results_write.wj -- " + quote(stem)
     cmd = cmd + " --out " + quote(flag(args, "--out", "results")) + " --producer " + quote("scripts/results/interp_results.wj " + sub)
     let now = flag(args, "--now", "")
     if now != "" {
@@ -1106,7 +1108,11 @@ fn cmd_heuristics(args: Vec<string>) {
         return
     }
     let mut sites = 0
-    for (f, c) in scan_dir(root, "src/interpreter", words, verbose) {
+    let scanned = scan_dir(root, "src/interpreter", words, verbose)
+    if scanned.len() == 0 {
+        die("heuristics: no .rs source under ${root}/src/interpreter: nothing was scanned, so no count is written")
+    }
+    for (f, c) in scanned {
         sites = sites + c.name_matches + c.match_arm_names + c.fallback_legacy
     }
     write_results(args, "interp-heuristics", "heuristics", ["sites=${sites}"])

@@ -58,6 +58,16 @@ wj run --interpret scripts/results/results_write.wj -- <file stem> [--out DIR] [
 # e.g.  wj run --interpret scripts/results/results_write.wj -- suite new_failures=0 known_failures_seen=67 total=9000
 ```
 
+The default `--out results` (and any directory under the repository, `/tmp` or `$TMP`) is covered by the grants in
+`scripts/results/wj.toml`. A results directory anywhere else needs its own write grant, which `interp_results.wj` and
+`results_produce.wj` add themselves; by hand:
+
+```
+wj run --interpret --allow 'fs.write=/path/to/out/**' scripts/results/results_write.wj -- suite new_failures=0 --out /path/to/out
+```
+
+The scorecard `--selftest` runs the `# e.g.` line above, verbatim, so the documented command cannot rot.
+
 A non-number, an unknown flag or a missing name exits 2 and leaves the old file untouched. The measure step comes first;
 run the write step only when it finished. "Producer" says what exists today: a script that prints the numbers, or "none
 yet" (the measure column is then the command whose output the flow reads by hand, and the PR that adds a script for it
