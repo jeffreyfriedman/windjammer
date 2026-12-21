@@ -313,7 +313,7 @@ Then panics (message contains `overflow`), exit status 101.
 
 ## Wrapping, saturating and checked operations
 
-**SPEC-NUM-018** `wrapping_*`, `saturating_*`, `checked_*` and `overflowing_*` operate in the receiver's declared width: wrapping wraps modulo 2^N, saturating clamps to the type range, checked returns `None` on overflow.
+**SPEC-NUM-018** `wrapping_*`, `saturating_*`, `checked_*` and `overflowing_*` operate in the receiver's declared width: wrapping wraps modulo 2^N, saturating clamps to the type range, checked returns `None` on overflow (and for a zero divisor, a log of zero or less or with a base below 2, or the square root of a negative number).
 
 <!-- example: tests/spec/numeric/SPEC-NUM-018.wj -->
 ```windjammer
@@ -326,6 +326,15 @@ fn main() {
     println("${lo.wrapping_sub(1)} ${lo.saturating_sub(1)} ${lo.wrapping_neg()} ${lo.checked_neg().is_none()}")
     let z: u32 = 0
     println("${z.wrapping_sub(1)} ${z.saturating_sub(1)} ${z.checked_sub(1).is_none()}")
+    let n: i32 = -5
+    let lo32: i32 = -2147483648
+    println("${n.checked_abs():?} ${lo32.checked_abs():?} ${lo32.checked_div_euclid(-1):?} ${n.checked_div_euclid(2):?} ${n.checked_rem_euclid(3):?} ${n.checked_div_euclid(0):?}")
+    let u: u32 = 100
+    let p: i32 = 99
+    println("${u.checked_ilog10():?} ${u.checked_ilog2():?} ${u.checked_ilog(3):?} ${z.checked_ilog2():?} ${p.checked_isqrt():?} ${n.checked_isqrt():?}")
+    let big: u32 = 4294967295
+    let b: u8 = 250
+    println("${u.checked_next_power_of_two():?} ${big.checked_next_power_of_two():?} ${z.checked_next_power_of_two():?} ${u.checked_next_multiple_of(30):?} ${u.checked_next_multiple_of(0):?} ${b.checked_next_multiple_of(100):?}")
 }
 ```
 Output:
@@ -334,6 +343,9 @@ Output:
 -2147483648 2147483647 true
 9223372036854775807 -9223372036854775808 -9223372036854775808 true
 4294967295 0 true
+Some(5) None None Some(-3) Some(1) None
+Some(2) Some(6) Some(4) None Some(9) None
+Some(128) None Some(1) Some(120) None None
 ```
 
 ## Casts
