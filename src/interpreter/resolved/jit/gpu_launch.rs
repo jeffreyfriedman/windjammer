@@ -56,6 +56,14 @@ impl Site {
     }
 }
 
+/// The worker client where there is a worker transport (Unix and Windows).
+#[cfg(any(unix, windows))]
+pub(crate) type WorkerClient = wj_gpu_worker::client::Client;
+
+/// No worker transport on this OS: an uninhabited client, so `Conn::Up` can never be built here.
+#[cfg(not(any(unix, windows)))]
+pub(crate) type WorkerClient = std::convert::Infallible;
+
 /// The run's connection to the worker.
 #[derive(Default)]
 pub(crate) enum Conn {
@@ -63,8 +71,7 @@ pub(crate) enum Conn {
     Untried,
     /// No worker route for the rest of the run.
     Off,
-    #[cfg(any(unix, windows))]
-    Up(Box<wj_gpu_worker::client::Client>),
+    Up(Box<WorkerClient>),
 }
 
 /// The written vectors' lanes before a launch (`lo..lo + n` of each written vector, by slot).
@@ -350,7 +357,7 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
 
 /// The run's client, connecting on first use (one `[gpu]` line when there is no worker).
 #[cfg(any(unix, windows))]
-fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
+fn connect(it: &mut Interpreter) -> Option<&mut WorkerClient> {
     if matches!(it.gpu, Conn::Untried) {
         let root = match it.gpu_spool.clone() {
             Some(r) => Some(r),
