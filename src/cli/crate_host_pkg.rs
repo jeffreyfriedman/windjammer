@@ -34,7 +34,7 @@ pub struct PkgHalves {
     pub skipped: Vec<String>,
     /// Manifest errors (WJ0221): a package's `Cargo.toml` links a Windjammer package its `wj.toml` does not declare.
     pub problems: Vec<String>,
-    /// Rust halves the host cannot serve yet, each with its reason (W0019, a warning); the calls into them stay unbridged.
+    /// Rust halves the host cannot serve yet, each with its reason (W0020, a warning); the calls into them stay unbridged.
     pub unserved: Vec<String>,
 }
 
@@ -351,7 +351,7 @@ fn package_half(krate: &str, dir: &Path, declares: &[crate::package::graph::DepN
                 // the Rust half names items the sibling's Windjammer code generates; only a compiled build of that
                 // sibling provides them, so the host cannot serve this package yet (its calls stay unbridged)
                 let other: Vec<&str> = used.iter().filter(|s| *s != "ffi").map(|s| s.as_str()).collect();
-                out.unserved.push(format!("W0019: package `{krate}`: its Rust half names items `{sib}`'s Windjammer code generates ({}); the crate host serves a sibling's `ffi` module only, so this package's externs stay unbridged", other.join(", ")));
+                out.unserved.push(format!("W0020: package `{krate}`: its Rust half names items `{sib}`'s Windjammer code generates ({}); the crate host serves a sibling's `ffi` module only, so this package's externs stay unbridged", other.join(", ")));
                 return;
             }
         }
@@ -387,7 +387,7 @@ fn link_siblings(out: &mut PkgHalves) {
         let gone = out.crates.remove(i);
         let krate = gone.dir_name.trim_start_matches("wj_pkg_").to_string();
         out.sigs.retain(|s| s.krate != krate);
-        out.unserved.push(format!("W0019: package `{krate}`: its Rust half needs a sibling package whose Rust half the crate host does not serve; its externs stay unbridged"));
+        out.unserved.push(format!("W0020: package `{krate}`: its Rust half needs a sibling package whose Rust half the crate host does not serve; its externs stay unbridged"));
     }
     for c in &mut out.crates {
         for n in &c.needs {

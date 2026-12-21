@@ -275,7 +275,7 @@ pub static LINTS: &[CodeInfo] = &[
         front_end_checked: false,
     },
     CodeInfo {
-        code: "W0019",
+        code: "W0020",
         title: "Rust half not served: it names a sibling's generated items",
         severity: Severity::Warning,
         category: Lint,

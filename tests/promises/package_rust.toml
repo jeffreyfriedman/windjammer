@@ -16,7 +16,7 @@ args = ["explain", "WJ0221"]
 stdout_has = ["Cargo.toml", "wj.toml", "[dependencies]"]
 
 [[case]]
-name = "wj explain W0019 describes the warning for a Rust half that names a sibling's generated items"
+name = "wj explain W0020 describes the warning for a Rust half that names a sibling's generated items"
 polarity = "positive"
-args = ["explain", "W0019"]
+args = ["explain", "W0020"]
 stdout_has = ["ffi", "sibling"]
