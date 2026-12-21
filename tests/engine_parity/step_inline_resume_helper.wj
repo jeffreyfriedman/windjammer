@@ -8,7 +8,7 @@ fn helper(g: int, k: int) -> int {
     h + d
 }
 
-fn step(xs: Vec<int>, k: int) {
+fn step(edit xs: Vec<int>, k: int) {
     let base = k * 7
     let mut j = 0
     while j < 2 {
@@ -23,7 +23,7 @@ fn main() {
     let mut xs: Vec<int> = [0, 0]
     let mut i = 0
     while i < 30 {
-        step(xs, i)
+        step(edit xs, i)
         println("${xs[0]} ${xs[1]}")
         i += 1
     }

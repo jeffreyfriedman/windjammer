@@ -548,7 +548,8 @@ fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
         ("jit_fnunit_trap_loop2.wj", 0),
         ("jit_fnunit_trap_oob.wj", 0),
         ("jit_loop_defer_trap.wj", 0),
-        ("jit_fnunit_alias.wj", 0),
+        // (jit_fnunit_alias.wj is gone: one place passed as two `edit` arguments is refused at check time, WJ0219;
+        // it lives on as tests/diagnostics_oracle/check/edit_args_alias_vec.wj)
         ("jit_hoist_scalar_store.wj", 0),
     ] {
         let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
