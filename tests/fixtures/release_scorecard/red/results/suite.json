@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@OLD@", "commit": "@FIRST@", "values": {"new_failures":3}}
+{"schema": 1, "producer": "scripts/results/results_produce.wj suite", "generated_epoch": "@OLD@", "commit": "@FIRST@", "values": {"new_failures":3}}

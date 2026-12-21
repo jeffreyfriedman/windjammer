@@ -56,13 +56,25 @@ fn sh_in(dir: string, command: string) -> Result<Out, string> {
 }
 
 /// Run `command` under `/usr/bin/time -p` (10 ms resolution) and return its stdout, status and user + system CPU seconds.
+/// The timer's report goes to a file in a scratch directory that one shell creates and removes on exit (`trap ... EXIT`),
+/// so an interrupted run leaves nothing behind in TMPDIR. The shell prints the report, a marker line, then the command's
+/// own stdout byte for byte, and exits with the command's status.
 fn timed_sh(command: string) -> Result<Timed, string> {
-    let tf = match sh("mktemp " + quote(tmpdir() + "/wjres.XXXXXX")) {
-        Ok(o) => strings.trim(o.stdout),
-        Err(e) => return Err(e),
+    let marker = "@@wjres-command-output@@\n"
+    let script = "d=$(mktemp -d " + quote(tmpdir() + "/wjres.XXXXXX") + ") || exit 125; trap 'rm -rf \"$d\"' EXIT; /usr/bin/time -p -o \"$d/time\" " + command + " > \"$d/out\" 2>/dev/null; st=$?; cat \"$d/time\"; printf '%s\\n' '" + strings.trim(marker) + "'; cat \"$d/out\"; exit $st"
+    let both = sh(script)?
+    let cut = strings.split(both.stdout, marker)
+    if cut.len() < 2 {
+        return Err("cannot make a scratch directory under TMPDIR or run the timer (status ${both.status})")
     }
-    let r = sh("/usr/bin/time -p -o " + quote(tf) + " " + command + " 2>/dev/null")?
-    let t = sh("cat " + quote(tf) + "; rm -f " + quote(tf))?
+    let mut rest = cut[1]
+    let mut k = 2
+    while k < cut.len() {
+        rest = rest + marker + cut[k]
+        k = k + 1
+    }
+    let r = Out { status: both.status, stdout: rest }
+    let t = Out { status: 0, stdout: cut[0] }
     let mut user = 0.0
     let mut sys = 0.0
     for line in strings.split_lines(t.stdout) {

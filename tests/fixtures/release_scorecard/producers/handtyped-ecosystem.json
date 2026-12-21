@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "producer": "scripts/results/results_write.wj",
+  "generated_epoch": 1797868618,
+  "commit": "3a9260012444f7009875a58f46e8ff07df6b0f7",
+  "values": { "sweep_total": 89, "sweep_pass": 89 }
+}
