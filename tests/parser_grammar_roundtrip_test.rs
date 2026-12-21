@@ -369,8 +369,6 @@ fn big_stack<F: FnOnce() + Send + 'static>(f: F) {
         .unwrap_or_else(|e| std::panic::resume_unwind(e));
 }
 
-/// Ratchet: counts of known divergences on the fixed seed set below. These numbers may only go
-/// down. When a fix lands, lower the constant (the test prints the current value).
 #[path = "common/ratchet.rs"]
 mod ratchet;
 

@@ -217,3 +217,69 @@ fn assert_ratchet_names_the_ratchet_and_prints_offenders_but_only_notes_slack() 
     let msg = err.downcast_ref::<String>().cloned().unwrap_or_default();
     assert!(msg.contains("G2 round-trip divergences") && msg.contains("offender-xyz"), "{msg}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The base guard needs no environment variable (WJ_RATCHET_BASE unset)
+// ---------------------------------------------------------------------------------------------
+
+const GUARDED: &str = "docs/bare-name-lookup-baseline.toml";
+
+/// A scratch repo whose trunk ref `origin/next/v0.50.0` points at a commit with row `"a.rs" = 1`, then one more
+/// commit that writes `head_text` over the ceiling file. Returns the trunk commit.
+fn repo_with_trunk(dir: &scratch::Scratch, head_text: &str) -> String {
+    let file = dir.path().join(GUARDED);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    assert!(git(dir.path(), &["init", "-q", "-b", "main"]).0);
+    std::fs::write(&file, "[caps]\n\n\"a.rs\" = 1\n").unwrap();
+    assert!(git(dir.path(), &["add", "-A"]).0);
+    assert!(git(dir.path(), &["commit", "-qm", "base"]).0);
+    let base = git(dir.path(), &["rev-parse", "HEAD"]).1.trim().to_string();
+    assert!(git(dir.path(), &["update-ref", "refs/remotes/origin/next/v0.50.0", &base]).0);
+    std::fs::write(&file, head_text).unwrap();
+    assert!(git(dir.path(), &["commit", "-qam", "head"]).0);
+    base
+}
+
+/// Must-fail: with the variable unset the base is computed from the trunk ref and an unmarked raise is rejected.
+#[test]
+fn unmarked_raise_is_rejected_with_the_base_variable_unset() {
+    let dir = scratch::Scratch::new("ratchet-unset-base");
+    let base = repo_with_trunk(&dir, "[caps]\n\n\"a.rs\" = 2\n");
+    let resolved = ratchet::resolve_base(dir.path(), None).expect("base resolves from the trunk ref");
+    assert_eq!(resolved.as_deref(), Some(base.as_str()));
+    let v = ratchet::guard_files(dir.path(), &base);
+    assert!(v.iter().any(|l| l.contains("a.rs") && l.contains("ceiling 2 > base 1")), "raise not caught: {v:?}");
+}
+
+/// Control: the same raise with a marker is accepted, so the test above fails for the right reason.
+#[test]
+fn marked_raise_is_accepted_with_the_base_variable_unset() {
+    let dir = scratch::Scratch::new("ratchet-unset-base-ok");
+    let base = repo_with_trunk(&dir, "[caps]\n\n# ratchet-raise 2: needed\n\"a.rs\" = 2\n");
+    let resolved = ratchet::resolve_base(dir.path(), None).unwrap();
+    assert_eq!(resolved.as_deref(), Some(base.as_str()));
+    assert!(ratchet::guard_files(dir.path(), &base).is_empty());
+}
+
+/// Fail closed: a git checkout with no trunk ref, or a variable naming a missing commit, is an error, not a skip.
+/// Without git the guard is skipped (`Ok(None)`).
+#[test]
+fn base_guard_fails_closed_in_git_and_skips_without_git() {
+    let git_dir = scratch::Scratch::new("ratchet-no-trunk");
+    assert!(git(git_dir.path(), &["init", "-q", "-b", "main"]).0);
+    std::fs::write(git_dir.path().join("f"), "x").unwrap();
+    assert!(git(git_dir.path(), &["add", "-A"]).0);
+    assert!(git(git_dir.path(), &["commit", "-qm", "c"]).0);
+    assert!(ratchet::resolve_base(git_dir.path(), None).is_err(), "no trunk ref must fail closed");
+    assert!(ratchet::resolve_base(git_dir.path(), Some("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")).is_err());
+    let plain = scratch::Scratch::new("ratchet-no-git");
+    assert_eq!(ratchet::resolve_base(plain.path(), None), Ok(None));
+}
+
+#[test]
+fn a_pending_raise_marker_does_not_cross_a_section_header() {
+    let text = "[a]\n\n# ratchet-raise 5: why\n\n[b]\n\n\"k.rs\" = 5\n";
+    let rows = parse_rows(text, Format::Toml);
+    let row = rows.get(&("b".to_string(), "k.rs".to_string())).expect("row parsed");
+    assert!(row.marker.is_none() && row.raise.is_none(), "marker leaked across the header: {row:?}");
+}
