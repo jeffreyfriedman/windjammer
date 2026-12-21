@@ -21,6 +21,9 @@ pub(crate) struct Ctx {
     pub(crate) it: *mut Interpreter,
     pub(crate) base: usize,
     pub(crate) fail: i64,
+    /// Address of the interpreter's stop flag (`Interpreter::stop`, one byte): machine code reads it at every loop head
+    /// and leaves with the stop error once it is set (`Lo::poll_stop`). The interpreter outlives the run.
+    pub(crate) stop: i64,
     /// The running unit's plan and registry (for closure-run statements).
     pub(crate) plan: *const super::lower::Plan,
     pub(crate) reg: *const crate::interpreter::resolved::osr::Reg,
@@ -75,10 +78,16 @@ pub(crate) struct Ctx {
     pub(crate) push_flush: i64,
 }
 
+/// The address of `it`'s stop flag (see `Ctx::stop`).
+fn stop_addr(it: *mut Interpreter) -> i64 {
+    // SAFETY: `osr::enter` passes the live interpreter it holds `&mut` to; only the `Arc`'s pointer is read.
+    unsafe { std::sync::Arc::as_ptr(&(*it).stop) as i64 }
+}
+
 impl Ctx {
     pub(crate) fn new(it: *mut Interpreter, base: usize, plan: *const super::lower::Plan, reg: *const crate::interpreter::resolved::osr::Reg) -> Ctx {
         let (rows, row_tbls) = (Default::default(), Default::default());
-        Ctx { it, base, fail: 0, plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, row_hits: 0, hoisted: 0, hoistfail: 0, bounds_slow: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
+        Ctx { it, base, fail: 0, stop: stop_addr(it), plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, row_hits: 0, hoisted: 0, hoistfail: 0, bounds_slow: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
     }
 
     /// Write the pending length of an armed inline push into the vector (idempotent). Called before EVERY helper
@@ -125,6 +134,7 @@ pub(crate) const VIEWS: usize = 4;
 const CELL_HITS: usize = 8;
 const NO_CELL: u32 = u32::MAX;
 pub(crate) const FAIL: i32 = std::mem::offset_of!(Ctx, fail) as i32;
+pub(crate) const STOP: i32 = std::mem::offset_of!(Ctx, stop) as i32;
 pub(crate) const VIEW_AT: i32 = std::mem::offset_of!(Ctx, views) as i32;
 pub(crate) const VIEW_READS: i32 = std::mem::offset_of!(Ctx, view_reads) as i32;
 pub(crate) const VIEW_STORES: i32 = std::mem::offset_of!(Ctx, view_stores) as i32;
@@ -1114,6 +1124,13 @@ unsafe fn with_cell_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut Value) -> Op
         }
         None => unsafe { with_slot(c, slot, |v| poke(v, f)) },
     }
+}
+
+/// A loop head found the stop flag set (`Lo::poll_stop`): the unit leaves with the stop error, raised like a
+/// closure-run statement's.
+pub(crate) unsafe extern "C" fn stop_trap(c: *mut Ctx) -> i64 {
+    unsafe { (*c).raised = Some(Interpreter::stop_ctl()) };
+    0
 }
 
 /// The oracle of an elided bounds check found the index out of range (debug builds, `bounds_elide.rs`): the unit

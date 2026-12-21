@@ -39,4 +39,4 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 - Check: `cargo test --release --test all architecture`
 - After shrinking a number: `scripts/update-architecture-baselines.sh` (never raises a baseline; it refuses and prints the offender).
 - Heuristic surface: `cargo test --release --test all heuristic_surface_test` (baseline `docs/heuristic-allowlist.toml`).
-- Baselines: `docs/architecture-allowlist.toml`; contracts: `docs/MODULE_MAP.toml`; graph: `docs/generated/deps.md`, `deps.dot`.
+- Baselines: `docs/architecture-allowlist.toml`; contracts: `docs/MODULE_MAP.toml`; graph: `deps.md`, `deps.dot`, built on demand by `scripts/docs_gen.sh --out` into `target/docs-gen/` (not committed).

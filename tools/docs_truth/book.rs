@@ -396,24 +396,6 @@ pub fn report_uncovered(ctx: &Ctx) -> String {
 
 // ---- generated pages ----
 
-/// The numbers of the "How this book is tested" page (a `wj:gen` region).
-pub fn stats_table(ctx: &Ctx) -> String {
-    let c = counts(ctx);
-    util::table(
-        &["Measure", "Count"],
-        &[
-            vec!["Programs in the book".into(), c.examples.to_string()],
-            vec!["Blocks marked `ignore`".into(), c.ignored.to_string()],
-            vec!["Programs that run interpreted only".into(), c.interp_only.to_string()],
-            vec!["Chapters still to be written".into(), c.drafts.to_string()],
-            vec!["Pages".into(), c.pages.to_string()],
-            vec!["Promises no page mentions yet".into(), c.uncovered.to_string()],
-            vec!["Language features in the registry".into(), super::book_features::load(ctx).len().to_string()],
-            vec!["Registry features no page covers yet".into(), super::book_features::uncovered(ctx).len().to_string()],
-        ],
-    )
-}
-
 /// Grammar page: the parser-checked EBNF (docs/spec/grammar.ebnf, see `spec_grammar`) in a fence.
 pub fn grammar(ctx: &Ctx) -> String {
     format!("# Grammar\n\nThe grammar below is checked against the real lexer and parser: every alternative is derived into a sentence and parsed. Prose rules for each area live in the language specification chapters in the repository (`docs/spec/`).\n\n```ebnf\n{}\n```\n", ctx.read("docs/spec/grammar.ebnf").trim_end())

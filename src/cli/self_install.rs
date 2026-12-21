@@ -76,11 +76,7 @@ fn install_compiler_binary(bin: &Path, dry_run: bool) -> Result<usize> {
     std::fs::copy(source, &dest)
         .with_context(|| format!("Failed to copy {} -> {}", source.display(), dest.display()))?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-    }
+    crate::platform::make_executable(&dest)?;
 
     println!("  {} wj -> {}", "installed".green(), dest.display());
 
@@ -117,11 +113,7 @@ fn install_plugins(bin: &Path, dry_run: bool, plugin_dirs: &[PathBuf]) -> Result
                     format!("Failed to copy {} -> {}", source.display(), dest.display())
                 })?;
 
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-                }
+                crate::platform::make_executable(&dest)?;
 
                 println!("  {} {} -> {}", "installed".green(), name, dest.display());
                 count += 1;

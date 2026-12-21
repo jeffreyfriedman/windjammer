@@ -169,6 +169,7 @@ Generated from `docs/promises.toml`. *Tested* entries have acceptance cases that
 | `wj test --simulate` | Run each interpreted test in the deterministic simulated world (ADR-0021) | tested |
 | `wj test --seed` | With --simulate: the seed of the world | tested |
 | `wj test --seeds` | With --simulate: try every seed in A..B; a test fails with the first failing seed and the command that reproduces it | tested |
+| `wj test --timeout` | With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124) | tested |
 | `wj test --faults` | With --simulate: probability that a file or network call fails, drawn from the seed | tested |
 | `wj run --journal` | Interpreted runs keep the step journals of durable fn runs in a directory, so a crashed run resumes where it stopped (ADR-0021) | tested |
 | `wj run --crash-after` | With --journal: exit abruptly after the N-th journaled step, to test crash recovery | tested |

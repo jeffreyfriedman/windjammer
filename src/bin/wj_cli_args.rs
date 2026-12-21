@@ -439,6 +439,9 @@ pub enum Commands {
         /// With --simulate: probability (0 to 1) that a file or network call fails
         #[arg(long, value_name = "RATE", default_value = "0", requires = "simulate")]
         faults: f64,
+        /// With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)
+        #[arg(long, value_name = "SECS", requires = "interpret", value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: Option<u64>,
         /// Re-run the tests on every source change
         #[arg(long)]
         watch: bool,

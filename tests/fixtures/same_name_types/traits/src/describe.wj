@@ -1,0 +1,7 @@
+pub trait Describe {
+    fn describe(&self) -> string
+
+    fn shout(self) -> string {
+        "${self.describe()}!"
+    }
+}
