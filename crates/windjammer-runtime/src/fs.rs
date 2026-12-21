@@ -53,7 +53,9 @@ pub fn set_current_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
 
 /// The working directory (the interpreter's `fs::current_dir` has no capability check either)
 pub fn current_dir() -> Result<String, String> {
-    std::env::current_dir().map(|p| p.to_string_lossy().to_string()).map_err(|e| e.to_string())
+    std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())
 }
 
 /// Append one path component to a base path with the platform separator

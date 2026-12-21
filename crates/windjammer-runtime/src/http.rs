@@ -151,7 +151,10 @@ impl std::error::Error for HttpError {}
 fn is_canceled(e: &(dyn std::error::Error + 'static)) -> bool {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
     while let Some(err) = source {
-        if err.downcast_ref::<hyper::Error>().is_some_and(|h| h.is_canceled()) {
+        if err
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(|h| h.is_canceled())
+        {
             return true;
         }
         source = err.source();
@@ -394,7 +397,8 @@ impl ClientRequest {
     /// Send the request.
     pub fn send(self) -> Result<Response, HttpError> {
         crate::caps::net_connect(&self.url);
-        let method = reqwest::Method::from_bytes(self.method.as_bytes()).map_err(|e| HttpError::Other(e.to_string()))?;
+        let method = reqwest::Method::from_bytes(self.method.as_bytes())
+            .map_err(|e| HttpError::Other(e.to_string()))?;
         let rt = Runtime::new().map_err(HttpError::from)?;
         rt.block_on(async {
             let mut client = reqwest::Client::builder();
@@ -999,7 +1003,10 @@ mod tests {
     fn a_connect_error_whose_url_says_canceled_is_still_a_connect_error() {
         // Port 1 on loopback refuses at once; the URL path carries the word the old text search matched.
         let err = reqwest::blocking::get("http://127.0.0.1:1/orders/canceled").unwrap_err();
-        assert!(err.to_string().contains("canceled"), "the error text must carry the URL: {err}");
+        assert!(
+            err.to_string().contains("canceled"),
+            "the error text must carry the URL: {err}"
+        );
         assert!(!is_canceled(&err));
         assert!(matches!(HttpError::from(err), HttpError::Connect(_)));
     }
@@ -1026,18 +1033,31 @@ mod tests {
 
     #[test]
     fn error_for_status_passes_2xx_and_names_every_other_status() {
-        let reply = |status| Response { status, body: Vec::new(), headers: HashMap::new() };
+        let reply = |status| Response {
+            status,
+            body: Vec::new(),
+            headers: HashMap::new(),
+        };
         assert!(reply(200).error_for_status().is_ok());
         assert!(reply(204).error_for_status().is_ok());
-        assert!(matches!(reply(404).error_for_status(), Err(HttpError::Status(404))));
-        assert!(matches!(reply(503).error_for_status(), Err(HttpError::Status(503))));
+        assert!(matches!(
+            reply(404).error_for_status(),
+            Err(HttpError::Status(404))
+        ));
+        assert!(matches!(
+            reply(503).error_for_status(),
+            Err(HttpError::Status(503))
+        ));
     }
 
     #[test]
     fn http_error_text_is_the_contract_both_engines_share() {
         assert_eq!(HttpError::Timeout.to_string(), "timed out");
         assert_eq!(HttpError::Canceled.to_string(), "request canceled");
-        assert_eq!(HttpError::Connect("refused".into()).to_string(), "connection failed: refused");
+        assert_eq!(
+            HttpError::Connect("refused".into()).to_string(),
+            "connection failed: refused"
+        );
         assert_eq!(HttpError::Status(404).to_string(), "HTTP status 404");
         assert_eq!(HttpError::Other("boom".into()).to_string(), "boom");
     }

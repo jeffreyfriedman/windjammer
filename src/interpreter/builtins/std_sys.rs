@@ -353,17 +353,30 @@ fn register_process_and_random(r: &mut Registry) {
     r.type_name("ProcessCommand");
     r.func("process::run_with_args", |it, a| {
         let args = string_items(it, arg(&a, 1, "run_with_args")?)?;
-        Ok(run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, None))
+        Ok(run_command(
+            it,
+            arg_str(&a, 0, "run_with_args")?.as_str(),
+            &args,
+            None,
+        ))
     });
     r.func("process::command", |it, a| {
         let program = arg_str(&a, 0, "command")?.to_string();
         let args = string_items(it, arg(&a, 1, "command")?)?;
-        Ok(Value::Native(Rc::new(ProcessCommandObj { program, args, cwd: None })))
+        Ok(Value::Native(Rc::new(ProcessCommandObj {
+            program,
+            args,
+            cwd: None,
+        })))
     });
     r.native("ProcessCommand", "cwd", |_, v, a| {
         let c = pcmd(v)?;
         let dir = arg_str(&a, 0, "cwd")?.to_string();
-        Ok(Value::Native(Rc::new(ProcessCommandObj { program: c.program.clone(), args: c.args.clone(), cwd: Some(dir) })))
+        Ok(Value::Native(Rc::new(ProcessCommandObj {
+            program: c.program.clone(),
+            args: c.args.clone(),
+            cwd: Some(dir),
+        })))
     });
     r.native("ProcessCommand", "run", |it, v, _| {
         let c = pcmd(v)?;
@@ -648,13 +661,28 @@ fn pcmd(v: &Value) -> R<&ProcessCommandObj> {
 }
 
 fn string_items(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
-    Ok(it.to_items(v)?.iter().filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None }).collect())
+    Ok(it
+        .to_items(v)?
+        .iter()
+        .filter_map(|v| {
+            if let Value::Str(x) = v {
+                Some((**x).clone())
+            } else {
+                None
+            }
+        })
+        .collect())
 }
 
 /// Run a child to completion: (status, stdout, stderr). It starts in `cwd` when one is given, else in the program's
 /// working directory (the one `fs::set_current_dir` set: the interpreter keeps that per run, the process's own never
 /// moves). Only a program that cannot start is an `Err`.
-fn exec(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Result<(i32, String, String), String> {
+fn exec(
+    it: &mut Interpreter,
+    program: &str,
+    args: &[String],
+    cwd: Option<&str>,
+) -> Result<(i32, String, String), String> {
     let mut cmd = std::process::Command::new(program);
     cmd.args(args);
     it.start_in_cwd(&mut cmd);
@@ -666,7 +694,11 @@ fn exec(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>)
         };
     }
     let o = cmd.output().map_err(|e| e.to_string())?;
-    Ok((o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string()))
+    Ok((
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    ))
 }
 
 /// `ProcessOutput` for every finished child, whatever its exit status; `Err` only when the program cannot start.

@@ -133,7 +133,10 @@ impl HttpErr {
             HttpErr::Timeout => (0, Payload::Unit),
             HttpErr::Canceled => (1, Payload::Unit),
             HttpErr::Connect(why) => (2, Payload::Tuple(vec![Value::str(why.clone())])),
-            HttpErr::Status(code) => (3, Payload::Tuple(vec![Value::Int(*code as i128, IntTy::U16)])),
+            HttpErr::Status(code) => (
+                3,
+                Payload::Tuple(vec![Value::Int(*code as i128, IntTy::U16)]),
+            ),
             HttpErr::Other(why) => (4, Payload::Tuple(vec![Value::str(why.clone())])),
         };
         Value::std_enum("HttpError", HTTP_ERROR_VARIANTS[idx as usize], idx, payload)
@@ -146,15 +149,17 @@ pub(crate) fn http_error_display(e: &EnumVal) -> Option<String> {
     if !e.ty.is_builtin() || &*e.ty != "HttpError" {
         return None;
     }
-    let text = |p: &Payload| match p {
-        Payload::Tuple(v) => v.first().map(|x| match x {
-            Value::Str(s) => (**s).clone(),
-            Value::Int(n, _) => n.to_string(),
-            _ => String::new(),
-        }),
-        _ => None,
-    }
-    .unwrap_or_default();
+    let text = |p: &Payload| {
+        match p {
+            Payload::Tuple(v) => v.first().map(|x| match x {
+                Value::Str(s) => (**s).clone(),
+                Value::Int(n, _) => n.to_string(),
+                _ => String::new(),
+            }),
+            _ => None,
+        }
+        .unwrap_or_default()
+    };
     Some(match &*e.variant {
         "Timeout" => "timed out".to_string(),
         "Canceled" => "request canceled".to_string(),
@@ -164,11 +169,22 @@ pub(crate) fn http_error_display(e: &EnumVal) -> Option<String> {
     })
 }
 
-fn send(mode: &HttpMode, method: &str, url: &str, body: Option<&str>) -> Result<ResponseObj, HttpErr> {
+fn send(
+    mode: &HttpMode,
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+) -> Result<ResponseObj, HttpErr> {
     send_with(mode, method, url, body, &ReqOpts::default())
 }
 
-fn send_with(mode: &HttpMode, method: &str, url: &str, body: Option<&str>, opts: &ReqOpts) -> Result<ResponseObj, HttpErr> {
+fn send_with(
+    mode: &HttpMode,
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    opts: &ReqOpts,
+) -> Result<ResponseObj, HttpErr> {
     match mode {
         HttpMode::Deny => Err(HttpErr::Other(format!(
             "network access is disabled in the interpreter: {method} {url} (use --mock-http FILE for canned responses or --allow-network for plain http://)"
@@ -203,7 +219,12 @@ fn connect_error(e: std::io::Error) -> HttpErr {
     }
 }
 
-fn real_request(method: &str, url: &str, body: Option<&str>, opts: &ReqOpts) -> Result<ResponseObj, HttpErr> {
+fn real_request(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    opts: &ReqOpts,
+) -> Result<ResponseObj, HttpErr> {
     if !url.starts_with("http://") {
         return Err(format!("only http:// is available in the interpreter (no TLS): {url}; use --mock-http or `wj run`").into());
     }
@@ -215,7 +236,11 @@ fn real_request(method: &str, url: &str, body: Option<&str>, opts: &ReqOpts) -> 
     let mut stream = match timeout {
         Some(t) => {
             use std::net::ToSocketAddrs;
-            let addr = (host.as_str(), port).to_socket_addrs().map_err(connect_error)?.next().ok_or_else(|| HttpErr::Connect(format!("cannot resolve {host}")))?;
+            let addr = (host.as_str(), port)
+                .to_socket_addrs()
+                .map_err(connect_error)?
+                .next()
+                .ok_or_else(|| HttpErr::Connect(format!("cannot resolve {host}")))?;
             std::net::TcpStream::connect_timeout(&addr, t).map_err(connect_error)?
         }
         None => std::net::TcpStream::connect((host.as_str(), port)).map_err(connect_error)?,
@@ -350,15 +375,29 @@ pub fn register(r: &mut Registry) {
     r.type_name("Response");
     r.type_name("ClientRequest");
     r.type_name("HttpError");
-    r.add_const("HttpError::Timeout".to_string(), HttpErr::Timeout.to_value());
-    r.add_const("HttpError::Canceled".to_string(), HttpErr::Canceled.to_value());
-    r.func("HttpError::Connect", |_, a| Ok(HttpErr::Connect(arg_str(&a, 0, "Connect")?.to_string()).to_value()));
+    r.add_const(
+        "HttpError::Timeout".to_string(),
+        HttpErr::Timeout.to_value(),
+    );
+    r.add_const(
+        "HttpError::Canceled".to_string(),
+        HttpErr::Canceled.to_value(),
+    );
+    r.func("HttpError::Connect", |_, a| {
+        Ok(HttpErr::Connect(arg_str(&a, 0, "Connect")?.to_string()).to_value())
+    });
     r.func("HttpError::Status", |_, a| {
         let code = arg_int(&a, 0, "Status")?;
-        let code = u16::try_from(code).map_err(|_| semantic(format!("HttpError::Status({code}): a status code is 0 to 65535")))?;
+        let code = u16::try_from(code).map_err(|_| {
+            semantic(format!(
+                "HttpError::Status({code}): a status code is 0 to 65535"
+            ))
+        })?;
         Ok(HttpErr::Status(code).to_value())
     });
-    r.func("HttpError::Other", |_, a| Ok(HttpErr::Other(arg_str(&a, 0, "Other")?.to_string()).to_value()));
+    r.func("HttpError::Other", |_, a| {
+        Ok(HttpErr::Other(arg_str(&a, 0, "Other")?.to_string()).to_value())
+    });
     r.native("HttpError", "is_retryable", |_, v, _| match v {
         Value::Enum(e) => Ok(Value::Bool(match &*e.variant {
             "Timeout" | "Connect" => true,

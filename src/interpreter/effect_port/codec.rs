@@ -99,7 +99,12 @@ fn decode_object(m: &Map<String, Json>, bad: &dyn Fn(&str) -> String) -> Result<
     if let Some(n) = m.get("st") {
         let fields = named(m.get("f").ok_or_else(|| bad("struct"))?)?;
         let copy = m.get("copy").and_then(|c| c.as_bool()).unwrap_or(false);
-        return Ok(Value::Struct(Rc::new(StructVal { name: Rc::from(n.as_str().ok_or_else(|| bad("struct name"))?), fields, copy, uid: 0 })));
+        return Ok(Value::Struct(Rc::new(StructVal {
+            name: Rc::from(n.as_str().ok_or_else(|| bad("struct name"))?),
+            fields,
+            copy,
+            uid: 0,
+        })));
     }
     if let Some(t) = m.get("f") {
         let ty = match t.as_str() {

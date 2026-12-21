@@ -39,12 +39,17 @@ fn run_file(engine: &str, file: &Path) -> (Vec<String>, String) {
         .env("WJ_CAPS", "off")
         .output()
         .unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
+    let out = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
     (out, String::from_utf8_lossy(&o.stderr).to_string())
 }
 
 fn check_case(engine: &str, name: &str) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/stdlib").join(format!("{name}.wj"));
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/conformance/stdlib")
+        .join(format!("{name}.wj"));
     let want = expected(&std::fs::read_to_string(&file).unwrap());
     // The process case runs `pwd` and `sh`: without /bin/sh (Windows) it prints one SKIPPED line and stops.
     let want = if name == "std_process_cwd_and_status" && cfg!(windows) {
@@ -107,7 +112,11 @@ fn main() {
     std::fs::write(&file, methods).unwrap();
     for engine in ["--interpret", "--compiled"] {
         let (got, err) = run_file(engine, &file);
-        assert_eq!(got, vec!["mine: timeout false", "mine: status 503 false"], "{engine}\nstderr: {err}");
+        assert_eq!(
+            got,
+            vec!["mine: timeout false", "mine: status 503 false"],
+            "{engine}\nstderr: {err}"
+        );
     }
 
     let display = r#"

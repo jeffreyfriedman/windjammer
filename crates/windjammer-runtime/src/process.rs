@@ -24,7 +24,11 @@ pub struct ProcessCommand {
 
 /// Start describing a program to run. Nothing runs until `run`.
 pub fn command(program: &str, args: &[String]) -> ProcessCommand {
-    ProcessCommand { program: program.to_string(), args: args.to_vec(), cwd: None }
+    ProcessCommand {
+        program: program.to_string(),
+        args: args.to_vec(),
+        cwd: None,
+    }
 }
 
 impl ProcessCommand {
@@ -104,8 +108,22 @@ mod tests {
     fn test_nonzero_exit_keeps_status_stdout_and_stderr() {
         #[cfg(unix)]
         {
-            let out = run_with_args("sh", &["-c".to_string(), "echo out; echo err 1>&2; exit 1".to_string()]).unwrap();
-            assert_eq!(out, ProcessOutput { status: 1, stdout: "out\n".into(), stderr: "err\n".into() });
+            let out = run_with_args(
+                "sh",
+                &[
+                    "-c".to_string(),
+                    "echo out; echo err 1>&2; exit 1".to_string(),
+                ],
+            )
+            .unwrap();
+            assert_eq!(
+                out,
+                ProcessOutput {
+                    status: 1,
+                    stdout: "out\n".into(),
+                    stderr: "err\n".into()
+                }
+            );
             assert!(run_with_args("definitely-not-a-program-xyz", &[]).is_err());
         }
     }
@@ -115,7 +133,10 @@ mod tests {
         #[cfg(unix)]
         {
             let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-            let out = command("pwd", &[]).cwd(dir.to_str().unwrap()).run().unwrap();
+            let out = command("pwd", &[])
+                .cwd(dir.to_str().unwrap())
+                .run()
+                .unwrap();
             assert_eq!(out.stdout.trim(), dir.to_str().unwrap());
         }
     }
@@ -124,7 +145,10 @@ mod tests {
     fn test_run_inherit_reports_the_exit_status() {
         #[cfg(unix)]
         {
-            assert_eq!(run_inherit("sh", &["-c".to_string(), "exit 3".to_string()]), Ok(3));
+            assert_eq!(
+                run_inherit("sh", &["-c".to_string(), "exit 3".to_string()]),
+                Ok(3)
+            );
             assert!(run_inherit("definitely-not-a-program-xyz", &[]).is_err());
         }
     }

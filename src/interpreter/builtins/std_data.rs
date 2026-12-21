@@ -369,7 +369,10 @@ fn register_csv_url_mime(r: &mut Registry) {
                 vec![
                     ("scheme", s(u.scheme())),
                     ("host", s(u.host_str().unwrap_or(""))),
-                    ("port", Value::option(u.port().map(|p| Value::Int(p as i128, IntTy::U16)))),
+                    (
+                        "port",
+                        Value::option(u.port().map(|p| Value::Int(p as i128, IntTy::U16))),
+                    ),
                     ("path", s(u.path())),
                     ("query", Value::option(u.query().map(s))),
                     ("fragment", Value::option(u.fragment().map(s))),
