@@ -11,15 +11,6 @@ use std::path::{Path, PathBuf};
 pub(crate) mod platform_core;
 pub use platform_core::sync_path;
 
-/// Windows `canonicalize` returns a verbatim path (`\\?\C:\dir`); source locations are plain (`C:\dir\main.wj`), and a
-/// verbatim prefix never matches a plain one. A verbatim drive path becomes plain; every other path is returned as it is.
-pub fn without_verbatim_prefix(p: PathBuf) -> PathBuf {
-    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => p,
-    }
-}
-
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 
 /// Peak resident set size of this process in bytes (0 when unknown). `ru_maxrss` is bytes on macOS.
