@@ -1535,6 +1535,107 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
     fails
 }
 
+// ---------------------------------------------------------------- producers
+// Every results file has a producer script (results/README.md). Each case runs it on a good input (the file must read OK with the
+// exact values), on the same input with an old --now (STALE) and on a broken input (exit non-zero, no file: MISSING).
+
+struct ProducerCase {
+    file: string,
+    script: string,
+    stem: string,
+    good: string,
+    bad: string,
+    want: Vec<string>,
+}
+
+fn pc(file: string, script: string, stem: string, good: string, bad: string, want: Vec<string>) -> ProducerCase {
+    ProducerCase { file: file, script: script, stem: stem, good: good, bad: bad, want: want }
+}
+
+fn producer_cases() -> Vec<ProducerCase> {
+    let p = FIXTURES + "/producers"
+    let known = "--known " + p + "/suite.known.txt "
+    let mut v: Vec<ProducerCase> = Vec::new()
+    v.push(pc("suite.json", "results_produce", "suite", known + "--from-log " + p + "/suite.good.log", known + "--from-log " + p + "/suite.bad.log", ["new_failures=1", "known_failures_seen=1", "total=5"]))
+    v.push(pc("explain-counts.json", "results_produce", "explain-counts", "--from-log " + p + "/explain-counts.good.log", "--from-log " + p + "/explain-counts.bad.log", ["d_width_owners=19"]))
+    v.push(pc("build-meter.json", "results_produce", "build-meter", "--from-log " + p + "/build-meter.good.log", "--from-log " + p + "/build-meter.bad.log", ["n50_rss_mb=100", "n100_rss_mb=200", "n200_rss_mb=400", "n50_wall_s=1.5", "n100_wall_s=3", "n200_wall_s=6.25"]))
+    v.push(pc("engine-transpile.json", "results_produce", "engine-transpile", "--from-log " + p + "/engine-transpile.good.log", "--from-log " + p + "/engine-transpile.bad.log", ["peak_rss_mb=2048", "wall_s=62.5"]))
+    v.push(pc("pilot7.json", "results_produce", "pilot7", "--from-log " + p + "/pilot7.good.txt", "--from-log " + p + "/pilot7.bad.txt", ["wj_cost_per_task_usd=0.12", "rust_cost_per_task_usd=0.3", "wj_pass_rate=0.9", "reference_total=9", "reference_verified=9"]))
+    let tflags = " --web-stage 1 --playground-failures 2 --web-plan docs/web-plan.md"
+    v.push(pc("targets.json", "results_produce", "targets", "--from-log " + p + "/targets.good.log" + tflags, "--from-log " + p + "/targets.bad.log" + tflags, ["engine_native_build_errors=2", "web_stage=1", "playground_parity_failures=2"]))
+    v.push(pc("fmt.json", "results_produce", "fmt", "--from-log " + p + "/fmt.good.log", "--from-log " + p + "/fmt.bad.log", ["failing_files=2"]))
+    v.push(pc("ecosystem.json", "results_produce", "ecosystem", "--from-log " + p + "/ecosystem.good.log", "--from-log " + p + "/ecosystem.bad.log", ["sweep_total=3", "sweep_pass=2"]))
+    v.push(pc("docs.json", "results_produce", "docs", "--claims-log " + p + "/docs-claims.good.log --orphan-log " + p + "/docs-orphans.good.log", "--claims-log " + p + "/docs-claims.bad.log --orphan-log " + p + "/docs-orphans.bad.log", ["stale_or_hand_typed_numbers=3", "orphan_tests=2"]))
+    v.push(pc("interp-test-linux.json", "interp_results", "test", "--os linux --from-json " + p + "/test.good.json", "--os linux --from-json " + p + "/test.bad.json", ["total=11", "failing=3", "skipped_files=1"]))
+    v.push(pc("interp-dogfood.json", "interp_results", "dogfood", "--from-json-ecosystem " + p + "/dogfood-ecosystem.json --from-json-game " + p + "/dogfood-game.json --from-json-tool " + p + "/dogfood-tool.json", "--from-json-ecosystem " + p + "/test.bad.json --from-json-game " + p + "/dogfood-game.json --from-json-tool " + p + "/dogfood-tool.json", ["ecosystem_failing=1", "game_failing=0", "tool_failing=3"]))
+    v.push(pc("interp-switch-qual.json", "interp_results", "switch-qual", "--from-tsv " + p + "/switch.good.tsv", "--from-tsv " + p + "/switch.bad.tsv", ["parity_ecosystem=1", "parity_game=0", "parity_tool=0", "timing_regressions=1"]))
+    v.push(pc("interp-heuristics.json", "interp_results", "heuristics", "--root " + p + "/heuristics", "--root " + p + "/no-such-tree", ["sites=5"]))
+    v.push(pc("interp-vs-rust.json", "interp_results", "vs-rust", "--interp-s 12.5 --rust-s 1.5", "--interp-s 0 --rust-s 1.5", ["interp_total_s=12.5", "rust_total_s=1.5"]))
+    v
+}
+
+fn run_producer(k: ProducerCase, args: string, dir: string, now: int) -> int {
+    let wj = env.get_or("WJ_BIN", "wj")
+    let cmd = quote(wj) + " run --interpret scripts/results/" + k.script + ".wj -- " + k.stem + " " + args + " --out " + quote(dir + "/results") + " --now " + now.to_string() + " --commit selftest"
+    match sh(cmd + " 2>&1") {
+        Ok(o) => o.status,
+        Err(_) => 127,
+    }
+}
+
+/// The `# e.g.` line of results/README.md, run verbatim (with `wj` swapped for WJ_BIN and --out pointed at the scratch directory).
+fn check_readme_command(scratch: string, fails: Vec<string>) -> Vec<string> {
+    let mut f = fails
+    let line = match sh("grep '^# e.g.  wj run --interpret scripts/results/results_write.wj' results/README.md") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    f = expect(line != "", "results/README.md has no `# e.g.  wj run --interpret scripts/results/results_write.wj ...` line", f)
+    if line == "" {
+        return f
+    }
+    let out = scratch + "/readme-command"
+    let _ = sh("rm -rf " + quote(out))
+    let cmd = strings.replace(strings.replace(line, "# e.g.  wj ", quote(env.get_or("WJ_BIN", "wj")) + " "), "-- suite", "-- suite --out " + quote(out))
+    let st = match sh(cmd + " 2>&1") {
+        Ok(o) => o.status,
+        Err(_) => 127,
+    }
+    let wrote = file_exists(".", out + "/suite.json")
+    f = expect(st == 0 && wrote, "the README command `${line}` exited ${st}, wrote the file: ${wrote}", f)
+    let _ = sh("rm -rf " + quote(out))
+    f
+}
+
+fn check_producers(scratch: string, now: int, fails: Vec<string>) -> Vec<string> {
+    let mut f = check_readme_command(scratch, fails)
+    for k in producer_cases() {
+        let dir = scratch + "/producer-" + k.stem
+        let _ = sh("rm -rf " + quote(dir) + " && mkdir -p " + quote(dir + "/results"))
+        let c = fixture_ctx(dir, now, "")
+        let name = k.stem + " -> " + k.file
+        let st = run_producer(k, k.good, dir, now)
+        let good = load_rfile(c, k.file, true)
+        f = expect(st == 0 && good.state == "ok", "${name}: good input gave exit ${st}, file state ${good.state} (${good.note})", f)
+        for w in k.want {
+            let kv = strings.split(w, "=")
+            let got = rv(good, kv[0])
+            let want = kv[1].parse::<f64>().unwrap_or(-1.0)
+            f = expect(got.is_some() && got.unwrap_or(-2.0) == want, "${name}: ${kv[0]} is ${fmt(got.unwrap_or(-2.0))}, want ${kv[1]}", f)
+        }
+        let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
+        let st2 = run_producer(k, k.good, dir, now - 20 * 86400)
+        let old = load_rfile(c, k.file, true)
+        f = expect(st2 == 0 && old.state == "stale", "${name}: a 20 day old file is ${old.state}, want stale (exit ${st2})", f)
+        let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
+        let st3 = run_producer(k, k.bad, dir, now)
+        let none = load_rfile(c, k.file, true)
+        f = expect(st3 != 0 && none.state == "missing", "${name}: broken input gave exit ${st3}, file state ${none.state}, want non-zero and missing", f)
+        let _ = sh("rm -rf " + quote(dir))
+    }
+    f
+}
+
 fn selftest(base_now: int, scratch: string) -> bool {
     let mut fails: Vec<string> = Vec::new()
     let red_dir = stage(scratch, "red", true, base_now)
@@ -1722,6 +1823,7 @@ fn selftest(base_now: int, scratch: string) -> bool {
     let back = from_json(to_json(green, c, head))
     fails = expect(run_md(back, c, head) == run_md(green, c, head), "JSON round trip changes the rendered run", fails)
     fails = check_selftest(green_dir, t, fails)
+    fails = check_producers(scratch, t, fails)
     let _ = sh("rm -rf " + quote(red_dir) + " " + quote(green_dir) + " " + quote(none_dir))
     let _ = missing
     for f in fails {
@@ -1880,7 +1982,7 @@ fn find_docs_bin(root: string) -> Result<string, string> {
         return Err("WJ_DOCS names ${want}, which is not a file")
     }
     let tdir = env.get_or("CARGO_TARGET_DIR", "")
-    let mut cands: Vec<string> = vec![root + "/target/release/wj-docs"]
+    let mut cands: Vec<string> = [root + "/target/release/wj-docs"]
     if tdir != "" {
         cands.push(tdir + "/release/wj-docs")
     }
