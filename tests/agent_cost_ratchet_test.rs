@@ -19,9 +19,18 @@ fn read_json(rel: &str) -> Value {
 }
 
 /// Violations of `ratchet` by `measured` (`{"key": {"value": n}}`). `shrink` keys: measured <= limit; `grow`: >=;
-/// `zero`: == 0. A measured value strictly better than its limit is reported too (tighten the ratchet).
+/// `zero`: == 0. A value strictly better than its limit is NOT a violation (see `can_tighten`).
 fn violations(measured: &Value, ratchet: &Value) -> Vec<String> {
-    let mut out = Vec::new();
+    check(measured, ratchet).0
+}
+
+/// Keys whose measured value is strictly better than the limit: `can tighten` notes for `scripts/ratchet-tighten.sh`.
+fn can_tighten(measured: &Value, ratchet: &Value) -> Vec<String> {
+    check(measured, ratchet).1
+}
+
+fn check(measured: &Value, ratchet: &Value) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for (dir, sign) in [("shrink", 1.0), ("grow", -1.0), ("zero", 0.0)] {
         let Some(keys) = ratchet[dir].as_object() else { continue };
         for (k, limit) in keys {
@@ -35,16 +44,20 @@ fn violations(measured: &Value, ratchet: &Value) -> Vec<String> {
             if worse {
                 out.push(format!("{k}: {v} regressed past the ratchet {limit} ({dir}-only)"));
             } else if better {
-                out.push(format!("{k}: {v} is better than the ratchet {limit}: tighten bench/agent-dx/friction/ratchet.json"));
+                notes.push(format!("{k}: {limit} -> {v} in bench/agent-dx/friction/ratchet.json"));
             }
         }
     }
-    out
+    (out, notes)
 }
 
 #[test]
 fn cost_proxies_do_not_regress() {
-    let v = violations(&read_json("docs/generated/measured.json"), &read_json("bench/agent-dx/friction/ratchet.json"));
+    let (measured, ratchet) = (read_json("docs/generated/measured.json"), read_json("bench/agent-dx/friction/ratchet.json"));
+    for n in can_tighten(&measured, &ratchet) {
+        eprintln!("ratchet note: can tighten: agent cost: {n}");
+    }
+    let v = violations(&measured, &ratchet);
     assert!(v.is_empty(), "agent-cost ratchet:\n  {}", v.join("\n  "));
 }
 
@@ -129,14 +142,15 @@ fn staleness_check_notices_a_feeding_change_and_ignores_others() {
 }
 
 #[test]
-fn ratchet_check_fails_on_regression_and_on_slack() {
+fn ratchet_check_fails_on_regression_and_only_notes_slack() {
     let ratchet = serde_json::json!({"shrink": {"a": 3}, "grow": {"b": 0.5}, "zero": {"c": 0}});
     let ok = serde_json::json!({"a": {"value": 3}, "b": {"value": 0.5}, "c": {"value": 0}});
     assert!(violations(&ok, &ratchet).is_empty());
     let worse = serde_json::json!({"a": {"value": 4}, "b": {"value": 0.4}, "c": {"value": 1}});
     assert_eq!(violations(&worse, &ratchet).len(), 3);
     let slack = serde_json::json!({"a": {"value": 2}, "b": {"value": 0.6}, "c": {"value": 0}});
-    assert_eq!(violations(&slack, &ratchet).len(), 2);
+    assert!(violations(&slack, &ratchet).is_empty(), "slack is never a violation");
+    assert_eq!(can_tighten(&slack, &ratchet).len(), 2, "slack is a can-tighten note");
     assert_eq!(violations(&serde_json::json!({}), &ratchet).len(), 3);
 }
 
