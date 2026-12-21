@@ -83,18 +83,15 @@ pub fn check_path_with(path: &Path, opts: &CheckOptions, no_ignore: bool) -> Res
     let start = Instant::now();
     crate::debug_env::phase("check-inputs-start");
     let (paths, scope) = files::collect_scoped(path, no_ignore)?;
-    let mut checked = check_program_since(start, &Program::of(path, &paths)?, opts);
+    let mut checked = check_program(&Program::of(path, &paths)?, opts);
     checked.scope = scope;
+    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
     Ok(checked)
 }
 
 /// As `check_path`, over a program that is already read (and perhaps parsed): the same diagnostics and the same cache
-/// entries, without reading or parsing it again.
+/// entries, without reading or parsing it again. It is not timed.
 pub fn check_program(program: &Program, opts: &CheckOptions) -> Checked {
-    check_program_since(Instant::now(), program, opts)
-}
-
-fn check_program_since(start: Instant, program: &Program, opts: &CheckOptions) -> Checked {
     let path = program.root.as_path();
     let fp = cache::fingerprint(&cache::relative_inputs(path, &keyed_inputs(program)));
     crate::debug_env::phase("check-inputs");
@@ -114,7 +111,6 @@ fn check_program_since(start: Instant, program: &Program, opts: &CheckOptions) -
     let files = program.sources.len();
     checked.report.summary.files_checked = files;
     checked.report.summary.files_cached = if was_cached { files } else { 0 };
-    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
     checked
 }
 
