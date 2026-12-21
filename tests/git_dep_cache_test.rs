@@ -388,6 +388,7 @@ fn git_dep_exotic_transports_are_blocked_even_at_top_level() {
     assert!(!r.join("PWNED").exists());
 }
 
+#[cfg(unix)]
 fn symlink_lib(r: &Path, target: &str) -> Result<(), String> {
     setup(r);
     std::os::unix::fs::symlink(target, r.join("lib/link")).unwrap();
