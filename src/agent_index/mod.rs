@@ -34,6 +34,36 @@ pub fn render_artifact(name: &str) -> Result<serde_json::Value> {
     })
 }
 
+/// The artifact `name` as MCP serves it: rendered now from this compiler, and only when the render fails, the built
+/// copy in `dir` from an earlier `wj agent-index`. The built files are gitignored build output that nothing keeps
+/// current (an old one survives branch switches and pulls), so a stale copy must never shadow a fresh render. A built
+/// copy that does not parse is an error naming it. Gate: mcp_guardrails_test::a_stale_built_artifact_never_shadows_the_render.
+pub fn load_artifact(dir: &Path, name: &str) -> std::result::Result<serde_json::Value, String> {
+    load_artifact_with(dir, name, render_artifact)
+}
+
+/// [`load_artifact`] with the renderer passed in, so the fallback is testable.
+pub fn load_artifact_with(
+    dir: &Path,
+    name: &str,
+    render: impl Fn(&str) -> Result<serde_json::Value>,
+) -> std::result::Result<serde_json::Value, String> {
+    let render_err = match render(name) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    let built = dir.join(name);
+    match fs::read_to_string(&built) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "{}: {e} (and the render failed: {render_err})",
+                built.display()
+            )
+        }),
+        Err(_) => Err(render_err.to_string()),
+    }
+}
+
 /// The index's provenance (the `index_meta.json` artifact): this compiler's version and when it was rendered.
 pub fn index_meta() -> serde_json::Value {
     json!({
@@ -84,17 +114,19 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
         write_json(output.join(name), &render_artifact(name)?)?;
     }
 
-    // Offline docs index (`wj docs <query>`) and the verified-example manifest. Both are derived
-    // from files in the repository, so they are only (re)generated when run from a checkout.
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if root.join("examples/verified").exists() {
-        write_json(
-            root.join("examples/verified/manifest.json"),
-            &verified::build_manifest(&root.join("examples/verified"))?,
-        )?;
-    }
-    let docs = docs_search::build_index(&root)?;
-    write_json(output.join("docs_index.json"), &serde_json::to_value(&docs)?)?;
+    // The offline docs index (`wj docs <query>`) and the verified-example manifest, both from the sources compiled
+    // into this binary: the command reads nothing from a checkout and writes nothing outside `output` (a write under
+    // a path build.rs watches would recompile the library on the next build; gate:
+    // build_rerun_stability_test::agent_index_writes_only_under_its_output).
+    let sources = docs_search::IndexSources::embedded();
+    write_json(
+        output.join("verified_manifest.json"),
+        &verified::manifest_from_sources(&sources.examples),
+    )?;
+    write_json(
+        output.join("docs_index.json"),
+        &serde_json::to_value(docs_search::embedded_index())?,
+    )?;
 
     write_json(output.join("index_meta.json"), &index_meta())?;
 

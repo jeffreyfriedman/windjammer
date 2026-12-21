@@ -427,4 +427,4 @@ accepts the bare form, `wj build` does not. If `wj build` fails on other code th
 
 `wj docs <terms>` searches this guide, cheat sheets (`cheatsheet_from_*.md`),
 built-in methods, stdlib signatures and the verified examples (`examples/verified/*.wj`, indexed by tag in
-`manifest.json`). Design decisions: `docs/adr/0014`, `0015`, `docs/design/pipe-operator.md`, `docs/INTERPRETER.md`.
+the `verified_manifest.json` that `wj agent-index` writes). Design decisions: `docs/adr/0014`, `0015`, `docs/design/pipe-operator.md`, `docs/INTERPRETER.md`.

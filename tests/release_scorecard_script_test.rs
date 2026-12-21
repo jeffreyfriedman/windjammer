@@ -157,9 +157,17 @@ fn check_committed_fails_on_an_aged_or_mismatched_copy() {
         &["--check-committed", "--now", &now.to_string()],
         None,
     );
+    // The page-age message, not the row-level "last committed N days ago (limit 14)" staleness that rows share.
+    const AGED: &str = "docs/generated/release_scorecard.json was generated ";
     assert!(
-        !ok && text.contains("days ago (limit 14)"),
-        "--check-committed must fail on an aged copy:\n{text}"
+        !ok && text
+            .lines()
+            .any(|l| l.contains(AGED) && l.contains("(limit 14): its live values are stale")),
+        "--check-committed must fail on an aged copy with the page-age message:\n{text}"
+    );
+    eprintln!(
+        "RAN check_committed_fails_on_an_aged_or_mismatched_copy against {}",
+        eco.display()
     );
 }
 

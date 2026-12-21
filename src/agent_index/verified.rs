@@ -95,7 +95,28 @@ pub fn load_examples(dir: &Path) -> Result<Vec<(ExampleHeader, String)>> {
 }
 
 pub fn build_manifest(dir: &Path) -> Result<Value> {
-    let examples = load_examples(dir)?;
+    Ok(manifest_of(&load_examples(dir)?))
+}
+
+/// The manifest of `files` (`(file name, text)`, for example [`super::docs_search::IndexSources::examples`]): the
+/// `.wj` files, ordered by file name.
+pub fn manifest_from_sources(files: &[(String, String)]) -> Value {
+    let mut named: Vec<&(String, String)> =
+        files.iter().filter(|(n, _)| n.ends_with(".wj")).collect();
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    let examples: Vec<(ExampleHeader, String)> = named
+        .into_iter()
+        .map(|(n, src)| {
+            (
+                parse_header(n.strip_suffix(".wj").unwrap_or(n), src),
+                src.clone(),
+            )
+        })
+        .collect();
+    manifest_of(&examples)
+}
+
+fn manifest_of(examples: &[(ExampleHeader, String)]) -> Value {
     let entries: Vec<Value> = examples
         .iter()
         .map(|(h, _)| {
@@ -123,9 +144,9 @@ pub fn build_manifest(dir: &Path) -> Result<Value> {
             v
         })
         .collect();
-    Ok(json!({
+    json!({
         "format": "each program starts with `// tags:`, `// rust:` and `// expect:` lines; see README.md",
         "count": entries.len(),
         "examples": entries,
-    }))
+    })
 }

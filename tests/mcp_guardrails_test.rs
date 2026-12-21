@@ -35,6 +35,45 @@ fn agent_index_generator_that_drops_a_code_is_caught() {
     assert_eq!(windjammer::agent_index::codes_missing_from(&fresh), vec![dropped]);
 }
 
+/// MCP serves the index rendered now; a built `agent_index/*.json` (gitignored, kept current by nothing) is read only when
+/// the render fails. Must-fail: a planted stale built `errors.json` is not served while the render succeeds.
+#[test]
+fn a_stale_built_artifact_never_shadows_the_render() {
+    use windjammer::agent_index::{load_artifact, load_artifact_with, render_artifact};
+    let dir = tempfile::tempdir().unwrap();
+    let stale = serde_json::json!({ "WJ0000": { "title": "stale built copy" } });
+    fs::write(dir.path().join("errors.json"), stale.to_string()).unwrap();
+    let served = load_artifact(dir.path(), "errors.json").unwrap();
+    assert_ne!(
+        served, stale,
+        "a stale built errors.json was served while the render succeeds"
+    );
+    assert_eq!(
+        served,
+        render_artifact("errors.json").unwrap(),
+        "MCP serves the fresh render"
+    );
+    // The built copy is the fallback when the render fails, and a corrupt one is an error that names it.
+    let failing =
+        |_: &str| -> anyhow::Result<serde_json::Value> { Err(anyhow::anyhow!("render failed")) };
+    assert_eq!(
+        load_artifact_with(dir.path(), "errors.json", failing).unwrap(),
+        stale,
+        "render failed: the built copy is served"
+    );
+    fs::write(dir.path().join("errors.json"), "{not json").unwrap();
+    let err = load_artifact_with(dir.path(), "errors.json", failing).unwrap_err();
+    assert!(
+        err.contains("errors.json") && err.contains("render failed"),
+        "{err}"
+    );
+    let err = load_artifact_with(dir.path(), "missing.json", failing).unwrap_err();
+    assert!(
+        err.contains("render failed"),
+        "no built copy and no render: the render error, {err}"
+    );
+}
+
 #[test]
 fn test_ide_analysis_matches_mcp_analyze_types_fixture() {
     use std::path::PathBuf;

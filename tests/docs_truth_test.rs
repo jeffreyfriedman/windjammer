@@ -8,6 +8,11 @@
 mod docs_truth;
 #[path = "../src/bin/wj_cli_args.rs"]
 mod wj_cli_args;
+#[path = "../build_support/watched.rs"]
+mod watched;
+#[allow(dead_code)]
+#[path = "../build_support/content_key.rs"]
+mod content_key;
 
 use clap::CommandFactory;
 use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
@@ -292,6 +297,36 @@ fn published_files_are_not_tracked_and_must_be_ignored() {
     // red: a published path missing from .gitignore
     s.write(".gitignore", "");
     assert!(has(&genfiles::check_published(&s.ctx(), &genfiles::render_file), "gen", "not listed in .gitignore"));
+}
+
+/// Cargo checks a watched directory recursively by mtime, so a generated file written under a path build.rs watches
+/// reruns build.rs and can recompile the library on the next build. No generated file, published or committed, may be
+/// written under one (build_support/watched.rs, plus the content-key inputs).
+#[test]
+fn published_files_are_not_watched() {
+    let mut watched = watched::paths();
+    watched.extend(content_key::INPUTS.iter().copied());
+    let under = |files: &[&str]| -> Vec<String> {
+        files
+            .iter()
+            .filter_map(|p| watched::under_watched(p, &watched).map(|w| format!("{p} (under {w})")))
+            .collect()
+    };
+    let generated: Vec<&str> = genfiles::COMMITTED
+        .iter()
+        .chain(genfiles::PUBLISHED)
+        .map(|(p, _)| *p)
+        .collect();
+    assert_eq!(
+        under(&generated),
+        Vec::<String>::new(),
+        "a generator writes under a path build.rs watches"
+    );
+    // red: a page generated into docs/agent (a watched docs-index source) is reported
+    assert_eq!(
+        under(&["docs/agent/generated.md"]),
+        vec!["docs/agent/generated.md (under docs/agent)"]
+    );
 }
 
 /// The llms pages are built, not committed, so a generator that drops a link or a section renders the same wrong page
