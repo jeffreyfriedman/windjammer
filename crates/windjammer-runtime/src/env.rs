@@ -47,16 +47,16 @@ pub fn home_dir() -> Option<String> {
     get("HOME")
 }
 
-/// The temporary directory (`std::env::temp_dir`; `/tmp` on wasm32, where std panics)
+/// The temporary directory (`std::env::temp_dir`)
+#[cfg(not(target_arch = "wasm32"))]
 pub fn temp_dir() -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        "/tmp".to_string()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::env::temp_dir().to_string_lossy().to_string()
-    }
+    std::env::temp_dir().to_string_lossy().to_string()
+}
+
+/// The temporary directory: the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics
+#[cfg(target_arch = "wasm32")]
+pub fn temp_dir() -> String {
+    "/tmp".to_string()
 }
 
 /// Get all environment variables
