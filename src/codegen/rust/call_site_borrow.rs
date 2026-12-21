@@ -883,6 +883,8 @@ pub(crate) fn callee_formal_is_owned_vec_container(sig: &FunctionSignature, pidx
 
 // P3.353 balance: explicit `argv.clone()` into owned `Vec` callees is a move when
 /// the caller param is not reused; sequential multi-call reuse keeps `.clone()`.
+/// A move needs an owned value: a parameter emitted as `&Vec` (ownership inference
+/// borrowed it) keeps its `.clone()`, which is the conversion to the owned formal.
 pub(crate) fn reconcile_explicit_user_clone_into_owned_vec_formal<'ast>(
     gen: &crate::codegen::rust::generator::CodeGenerator<'ast>,
     arg_expr: &Expression<'ast>,
@@ -907,6 +909,9 @@ pub(crate) fn reconcile_explicit_user_clone_into_owned_vec_formal<'ast>(
         .iter()
         .any(|p| p.name == name && type_is_vec_container(&p.type_))
     {
+        return coerced;
+    }
+    if !gen.binding_emits_owned_value(name) {
         return coerced;
     }
     let preserve_clone = gen.caller_param_has_later_owned_formal_pass(name)
