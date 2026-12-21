@@ -1,17 +1,26 @@
 //! A file whose name is not valid UTF-8 must open: no lossy conversion may sit on an open path.
-#![cfg(unix)]
 
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
+
+/// A file name that is not valid Unicode: stray bytes on Unix, an unpaired surrogate in UTF-16 on Windows.
+#[cfg(unix)]
+fn odd_name() -> OsString {
+    std::os::unix::ffi::OsStringExt::from_vec(b"f\xff\xfe.txt".to_vec())
+}
+
+#[cfg(windows)]
+fn odd_name() -> OsString {
+    std::os::windows::ffi::OsStringExt::from_wide(&[b'f' as u16, 0xD800, b'.' as u16, b't' as u16, b'x' as u16, b't' as u16])
+}
 
 /// `None` where the file system itself refuses a non-UTF-8 name (macOS APFS and HFS+ fail with EILSEQ); Linux file systems accept any
-/// bytes, so there a creation failure is a real failure and the test runs for real.
+/// bytes and NTFS any UTF-16 units, so there a creation failure is a real failure and the test runs for real.
 fn scratch_file(test: &str) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     // one directory per test: tests run in parallel and each removes its own directory when done
     let dir = std::env::temp_dir().join(format!("wj-non-utf8-{}-{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join(OsStr::from_bytes(b"f\xff\xfe.txt"));
+    let file = dir.join(odd_name());
     if let Err(e) = std::fs::write(&file, "hello") {
         assert!(cfg!(target_os = "macos"), "creating a non-UTF-8 name failed: {e}");
         eprintln!("skipped: this file system refuses non-UTF-8 names ({e}); the Linux run is the gate");
