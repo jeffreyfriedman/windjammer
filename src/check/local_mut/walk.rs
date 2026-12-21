@@ -241,7 +241,7 @@ impl<'f> Walker<'f> {
         self.bounds = Default::default();
         let declared = decl.type_params.iter().map(|t| (&t.name, &t.bounds)).chain(decl.where_clause.iter().map(|(n, b)| (n, b)));
         for (name, traits) in declared {
-            let named = traits.iter().map(|t| crate::parser::use_imports::declared_trait_name(t, &self.imports));
+            let named = traits.iter().map(|t| crate::type_classification::declared_trait_name(t, &self.imports));
             self.bounds.entry(name.clone()).or_default().extend(named);
         }
         self.scopes.push(Vec::new());
@@ -786,7 +786,7 @@ impl<'f> Walker<'f> {
         let bound = match strip_refs(&recv) {
             Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| b.iter().find(|t| self.facts.method(t, method).is_some()).cloned()),
             // `impl Meter` / `impl Seen + Meter`: the bound that declares the method
-            Type::ImplTrait(n) => n.split('+').map(|t| crate::parser::use_imports::declared_trait_name(t, &self.imports)).find(|t| self.facts.method(t, method).is_some()),
+            Type::ImplTrait(n) => n.split('+').map(|t| crate::type_classification::declared_trait_name(t, &self.imports)).find(|t| self.facts.method(t, method).is_some()),
             _ => None,
         };
         if let Some(owner) = bound.as_deref().or_else(|| user_type(self.facts, &recv)) {

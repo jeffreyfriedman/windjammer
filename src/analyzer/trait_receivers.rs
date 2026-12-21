@@ -74,7 +74,7 @@ fn for_each_item<'p, 'ast>(items: &'p [Item<'ast>], f: &mut impl FnMut(&'p Item<
     }
 }
 
-use crate::parser::use_imports::declared_trait_name;
+use crate::type_classification::declared_trait_name;
 
 fn collect_bounds(
     bounds: &mut TypeBounds,
