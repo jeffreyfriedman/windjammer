@@ -2,3 +2,4 @@
 # A step with no OS prefix runs on every OS; `linux:` / `windows:` / `macos:` limit it to that runner (scripts/ci/shard.wj).
 # Commands run from the repo root; the compiler there is ./target/release/wj (`wj` is not on PATH).
 clippy|cargo clippy --all-targets -- -D warnings
+linux:workspace-check|cargo check --workspace --locked
