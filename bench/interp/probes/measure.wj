@@ -351,8 +351,7 @@ fn main() {
     }
     let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
     let sha256 = words[0]
-    let scratch = "${env::temp_dir()}/wj-measure-${process::pid()}"
-    let tmp = sh("rm -rf " + quote(scratch) + " && mkdir -p " + quote(scratch) + " && cd " + quote(scratch) + " && pwd -P")
+    let tmp = sh("cd \"$(mktemp -d)\" && pwd -P")
     if record {
         check_sources(tmp, wj, root, source_sha)
     }
