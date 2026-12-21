@@ -7,6 +7,7 @@
 use super::task_structure::children;
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
+use crate::stdlib_surface::removed_names;
 
 /// Diagnostic code of a removed std name (the code `wj check` gives the same call).
 pub const CODE: &str = "WJ0002";
@@ -32,14 +33,14 @@ pub fn gate(program: &Program<'_>) -> Result<(), String> {
 }
 
 fn render(method: &str, line: usize, column: usize) -> String {
-    let fix = if crate::stdlib_surface::removed_names::string_decode(method) == Some(true) { "; `wj fix` rewrites this call" } else { "; invalid UTF-8 is an `Err` naming the first bad byte, so there is no lossy form" };
+    let fix = if removed_names::string_decode(method) == Some(true) { "; `wj fix` rewrites this call" } else { "; invalid UTF-8 is an `Err` naming the first bad byte, so there is no lossy form" };
     format!("error[{CODE}]: cannot find function `{method}` in `String`: `String::{method}` was removed\n  --> line {line}:{column}\n  = help: the one bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`){fix}")
 }
 
 fn declares_string(items: &[Item<'_>]) -> bool {
     items.iter().any(|i| match i {
-        Item::Struct { decl, .. } => decl.name == "String",
-        Item::Enum { decl, .. } => decl.name == "String",
+        Item::Struct { decl, .. } => decl.name == removed_names::STRING_DECODE_OWNER,
+        Item::Enum { decl, .. } => decl.name == removed_names::STRING_DECODE_OWNER,
         Item::Mod { items, .. } => declares_string(items),
         _ => false,
     })
@@ -73,12 +74,11 @@ fn block(b: &[&Statement<'_>], found: &mut Found) {
 
 /// The removed decode `e` calls, if any (`String::from_utf8(b)` or `String.from_utf8(b)`), with its line and column.
 fn removed_call(e: &Expression<'_>) -> Option<(&'static str, usize, usize)> {
-    let method = match e {
-        Expression::Call { function: Expression::Identifier { name, .. }, .. } => name.strip_prefix("String::")?,
-        Expression::MethodCall { object: Expression::Identifier { name, .. }, method, .. } if name == "String" => method.as_str(),
+    let known = match e {
+        Expression::Call { function: Expression::Identifier { name, .. }, .. } => removed_names::removed_string_decode_call(name, None)?,
+        Expression::MethodCall { object: Expression::Identifier { name, .. }, method, .. } => removed_names::removed_string_decode_call(name, Some(method))?,
         _ => return None,
     };
-    let known: &'static str = crate::stdlib_surface::removed_names::REMOVED_STRING_DECODES.iter().find(|(m, _)| *m == method)?.0;
     let (line, column) = e.location().as_ref().map(|l| (l.line, l.column)).unwrap_or((0, 0));
     Some((known, line, column))
 }
