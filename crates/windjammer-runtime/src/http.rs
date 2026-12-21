@@ -1006,7 +1006,7 @@ mod tests {
 
     #[test]
     fn error_text_alone_never_means_canceled() {
-        let plain = std::io::Error::new(std::io::ErrorKind::Other, "operation was canceled");
+        let plain = std::io::Error::other("operation was canceled");
         assert!(!is_canceled(&plain));
     }
 
