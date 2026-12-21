@@ -222,10 +222,23 @@ fn link_wj_with_chained_fixups() {
     }
 }
 
+/// Embed `agent_index/docs_index.json` (written by `wj agent-index`; gitignored) for `wj docs`. A missing file embeds an
+/// empty index, and `docs_search` then indexes the checkout at run time. This reads one file and never scans `docs/`.
+fn embed_docs_index() {
+    use std::path::Path;
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
+    let src = Path::new(&manifest).join("agent_index/docs_index.json");
+    println!("cargo:rerun-if-changed={}", src.display());
+    let text = std::fs::read_to_string(&src).unwrap_or_else(|_| "[]".to_string());
+    let out = std::env::var("OUT_DIR").unwrap_or_else(|_| "target".to_string());
+    std::fs::write(Path::new(&out).join("docs_index.json"), text).expect("write embedded docs index");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     emit_toolchain_identity();
     generate_embedded_assets();
+    embed_docs_index();
     // Not `tests` as a whole: cargo scans a watched directory recursively, and the test suite writes files
     // into it (tests/generated, per-project .wj-cache dirs, fixture scratch files), so every test run made
     // the next build dirty and recompiled the library. Only the discovered test modules are watched (in

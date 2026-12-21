@@ -245,7 +245,7 @@ fn manifest_and_docs_index_are_fresh() {
     let manifest = windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
     let committed: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir().join("manifest.json")).expect("manifest.json: run `wj agent-index`")).unwrap();
     assert_eq!(manifest, committed, "examples/verified/manifest.json is stale: run `wj agent-index`");
-    let index = serde_json::to_value(windjammer::agent_index::docs_search::build_index(root).unwrap()).unwrap();
-    let committed: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("agent_index/docs_index.json")).unwrap()).unwrap();
-    assert_eq!(index, committed, "agent_index/docs_index.json is stale: run `wj agent-index`");
+    // docs_index.json is build output (gitignored, embedded through OUT_DIR): the gate is that the render is deterministic.
+    let render = || serde_json::to_value(windjammer::agent_index::docs_search::build_index(root).unwrap()).unwrap();
+    assert_eq!(render(), render(), "the docs index must render identically twice");
 }
