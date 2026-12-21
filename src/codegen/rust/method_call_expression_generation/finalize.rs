@@ -1627,6 +1627,10 @@ impl<'ast> CodeGenerator<'ast> {
                 // Enum variant paths parse as one identifier: `ShaderFile::HiZCull.to_path()`
                 if Self::is_enum_variant_qualified_path(name) {
                     "."
+                } else if self.names_value_receiver_call(name, method) {
+                    // A unit struct's name is also its value: `Logger.log(..)` where `log` takes
+                    // `self` is a method call on that value, not the path call `Logger::log(..)`.
+                    "."
                 } else if self.identifier_is_static_call_root(name) {
                     "::" // Vec::new(), std::fs::read(), tokio::spawn()
                 } else {
