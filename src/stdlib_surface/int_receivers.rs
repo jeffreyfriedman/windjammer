@@ -6,10 +6,14 @@ pub fn missing_on_int(ty: &str, method: &str) -> Option<&'static str> {
     let signed = matches!(ty, "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "int");
     let unsigned = matches!(ty, "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "uint");
     match method {
-        "checked_abs" | "checked_isqrt" if unsigned => Some("only signed integers have it (an unsigned value is never negative)"),
+        "checked_abs" | "checked_isqrt" if unsigned => {
+            Some("only signed integers have it (an unsigned value is never negative)")
+        }
         "checked_next_power_of_two" if signed => Some("only unsigned integers have it"),
         // `checked_next_multiple_of` on a signed integer is unstable in Rust (`int_roundings`): neither engine accepts it
-        "checked_next_multiple_of" if signed => Some("it is unstable in Rust for signed integers: only unsigned integers have it"),
+        "checked_next_multiple_of" if signed => {
+            Some("it is unstable in Rust for signed integers: only unsigned integers have it")
+        }
         _ => None,
     }
 }

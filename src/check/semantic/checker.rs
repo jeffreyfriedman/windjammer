@@ -887,9 +887,19 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
 
     /// `x.m()` where `x` is a primitive integer that rustc's std gives no `m` (`u32.checked_abs`): WJ0015, as in a compiled build.
     fn int_receiver_lacks(&mut self, ty: &str, method: &str, loc: &SourceLocation) -> bool {
-        let Some(why) = crate::stdlib_surface::int_receivers::missing_on_int(ty, method) else { return false };
-        let mut d = Diagnostic::error("WJ0015", format!("no method `{method}` found for `{ty}`: {why}"));
-        if let Some(sp) = self.cx.loc.word(loc, method).or_else(|| self.cx.loc.first_use(method)) {
+        let Some(why) = crate::stdlib_surface::int_receivers::missing_on_int(ty, method) else {
+            return false;
+        };
+        let mut d = Diagnostic::error(
+            "WJ0015",
+            format!("no method `{method}` found for `{ty}`: {why}"),
+        );
+        if let Some(sp) = self
+            .cx
+            .loc
+            .word(loc, method)
+            .or_else(|| self.cx.loc.first_use(method))
+        {
             d = d.at(sp.with_label("method not found"));
         }
         self.cx.out.push(d);
