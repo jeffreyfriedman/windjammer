@@ -1,2 +1,4 @@
 wj_cost_per_task_usd: 0.12
-wj_pass_rate: 0.9
+rust_cost_per_task_usd: 0.30
+reference_total: 9
+reference_verified: 9
