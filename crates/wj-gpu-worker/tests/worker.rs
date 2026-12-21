@@ -553,12 +553,12 @@ fn the_software_adapter_switch_is_not_reachable_from_serve() {
     // `GpuDevice::open` (the one `serve` uses) goes through the refusing entry point, never the software one
     let gpu = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu.rs")).unwrap();
     let open = &gpu[gpu.find("pub fn open() ").expect("GpuDevice::open")..gpu.find("fn with_runtime").expect("with_runtime")];
-    assert!(open.contains("wj_gpu::open_hardware()") && !open.contains("software"), "GpuDevice::open must refuse software:\n{open}");
-    // and `wj_gpu::open_hardware` is the refusing pair: `WgpuBackend::open` (hardware only) and `Device::new`
-    let rt = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wj-gpu-runtime/src/lib.rs")).unwrap();
-    let at = rt.find("pub fn open_hardware()").expect("wj_gpu::open_hardware");
-    let body = &rt[at..at + rt[at..].find("\n}").expect("end of open_hardware")];
-    assert!(body.contains("WgpuBackend::open()") && body.contains("Device::new(") && !body.contains("software"), "wj_gpu::open_hardware must refuse software:\n{body}");
+    assert!(open.contains("wj_gpu::Device::open()") && !open.contains("software"), "GpuDevice::open must refuse software:\n{open}");
+    // and `wj_gpu::Device::open` is the refusing pair: `WgpuBackend::open` (hardware only) and `Device::new`
+    let rt = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wj-gpu-runtime/src/device.rs")).unwrap();
+    let at = rt.find("pub fn open() ").expect("wj_gpu::Device::open");
+    let body = &rt[at..at + rt[at..].find("\n    }").expect("end of Device::open")];
+    assert!(body.contains("WgpuBackend::open()") && body.contains("Device::new(") && !body.contains("software"), "wj_gpu::Device::open must refuse software:\n{body}");
     // the worker names only our interface, never the backend module (a later backend swaps in behind it)
     assert!(!gpu.contains("wgpu_backend"), "the worker must not name wj_gpu::wgpu_backend");
 }

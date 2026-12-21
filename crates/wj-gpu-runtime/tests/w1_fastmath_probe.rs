@@ -9,9 +9,10 @@
 //!                                                 precise (separate round) 0x00000000, contracted fma 0x33800000
 //! Lanes 0 to 2 are the verdict. Lane 3 is reported only: contraction is allowed by IEEE-safe mode on some drivers.
 //!
-//! `WJ_PROBE_EXPECT` = `precise` (default) asserts lanes 0 to 2 are all 1. `fast` asserts that at least one is 0,
-//! which is how VERIFY-metal-precise.sh checks the unpatched build really is fast-math (a gate that must be able to
-//! fail). The test skips with a message when there is no hardware adapter.
+//! `WJ_PROBE_EXPECT` = `precise` (default) asserts lanes 0 to 2 are all 1. `fast` asserts that at least one is 0. The
+//! probe's must-fail is run by hand, not by VERIFY-metal-precise.sh (which runs `precise` only): with both
+//! `wj_precise_math(&options);` calls in the carried wgpu-hal commented out, `WJ_PROBE_EXPECT=precise` must fail and
+//! `WJ_PROBE_EXPECT=fast` must pass. The test skips with a message when there is no hardware adapter.
 #![cfg(feature = "wgpu-backend")]
 
 const WGSL: &str = r#"

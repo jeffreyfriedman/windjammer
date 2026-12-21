@@ -276,6 +276,20 @@ fn the_wgpu_backend_publishes_no_wgpu_type() {
     assert!(offenders.is_empty(), "public items in wgpu_backend.rs name GPU library types: {offenders:?}");
 }
 
+/// `list_adapters` and `open` enumerate one backend set, so the index `pick_adapter(&list_adapters())` gives (the
+/// worker's `adapters` evidence) is the adapter `open` takes: every `enumerate_adapters` call names `backends()`.
+#[test]
+fn adapter_listing_and_open_enumerate_the_same_backends() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/wgpu_backend.rs");
+    let code = code_only(&fs::read_to_string(&path).unwrap());
+    let calls: Vec<&str> = code.split("enumerate_adapters(").skip(1).collect();
+    assert!(calls.len() >= 2, "expected the listing and the open to enumerate adapters, found {} call(s)", calls.len());
+    for (n, rest) in calls.iter().enumerate() {
+        assert!(rest.starts_with("backends())"), "enumerate_adapters call {} does not use backends(): enumerate_adapters({}", n + 1, &rest[..rest.len().min(60)]);
+    }
+    assert!(code.contains("fn backends() -> wgpu::Backends {"), "the shared backend set must be one fn, backends()");
+}
+
 #[test]
 fn public_handles_are_plain_copy_data() {
     fn plain<T: Copy + Send + 'static>() {}

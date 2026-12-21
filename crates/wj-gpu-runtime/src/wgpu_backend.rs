@@ -53,9 +53,15 @@ fn instance() -> wgpu::Instance {
     wgpu::Instance::new(instance_descriptor())
 }
 
-/// Every adapter wgpu sees on this machine, software ones included (`pick_adapter` refuses those).
+/// The backend set both `list_adapters` and `open` enumerate (Metal, Vulkan, DX12: no GL compute path), so the index
+/// `pick_adapter(&list_adapters())` gives is the adapter `open` picks. Every `enumerate_adapters` call names this.
+fn backends() -> wgpu::Backends {
+    wgpu::Backends::PRIMARY
+}
+
+/// Every adapter `open` chooses from on this machine, software ones included (`pick_adapter` refuses those).
 pub fn list_adapters() -> Vec<AdapterInfo> {
-    pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all())).iter().map(convert_info).collect()
+    pollster::block_on(instance().enumerate_adapters(backends())).iter().map(convert_info).collect()
 }
 
 struct Buf {
@@ -98,7 +104,7 @@ impl WgpuBackend {
 
     fn open_with(software_ok: bool) -> Result<WgpuBackend, String> {
         let instance = instance();
-        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+        let adapters = pollster::block_on(instance.enumerate_adapters(backends()));
         let infos: Vec<AdapterInfo> = adapters.iter().map(convert_info).collect();
         #[cfg(feature = "software-adapter-for-tests")]
         let best = if software_ok { crate::adapter::pick_adapter_allowing_software(&infos)? } else { pick_adapter(&infos)? };

@@ -49,7 +49,7 @@ pub struct GpuDevice {
 impl GpuDevice {
     /// Open the best hardware adapter and probe it. `Err`: no hardware adapter (the reason).
     pub fn open() -> Result<GpuDevice, String> {
-        Ok(Self::with_runtime(wj_gpu::open_hardware()?))
+        Ok(Self::with_runtime(wj_gpu::Device::open()?))
     }
 
     fn with_runtime(rt: wj_gpu::Device) -> GpuDevice {
@@ -70,7 +70,7 @@ impl GpuDevice {
     /// no hardware one. `serve` never calls this.
     #[cfg(feature = "software-adapter-for-tests")]
     pub fn open_allowing_software() -> Result<GpuDevice, String> {
-        Ok(Self::with_runtime(wj_gpu::open_allowing_software()?))
+        Ok(Self::with_runtime(wj_gpu::Device::open_allowing_software()?))
     }
 
     /// Whether the adapter is a software rasterizer (only reachable through the test-only switch).

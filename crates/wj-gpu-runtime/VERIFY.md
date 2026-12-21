@@ -1,6 +1,6 @@
 # wj_gpu runtime verify
 
-Written without building. Run each build and test with a private cargo target (a shared target can be wiped by another job).
+Run each build and test with a private cargo target (a shared target can be wiped by another job).
 Moved here from the ecosystem package `packages/wj-gpu` (owner decision 2026-12-05); also add
 `crates/wj-gpu-runtime` to the allowed rust-interop crates list wherever it is gated.
 
@@ -14,12 +14,15 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 | G2 adapter refusal | OPEN (policy unit-tested in `fake_g2_adapter_policy`) | Linux CI with lavapipe only: `Device::open` is `Err` naming llvmpipe/lavapipe |
 | G3 compute golden | OPEN (validation and no-panic checks run in `fake_g3_validation`) | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
 | G4 render golden | OPEN (padding strip runs in `fake_g4_readback_padding`) | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU |
-| G5 precise math | OPEN, not started | the Metal probe and patch |
+| G5 precise math | OPEN: both patches carried (naga, wgpu-hal Metal), W1 hardware verdict pending | `VERIFY-metal-precise.sh` PASS on a Mac with a hardware Metal GPU (see W1/W5 below) |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
 
-The wgpu path (`src/wgpu_backend.rs`) implements adapter selection, limits and the native-f64 flag only; every other
-call returns "not wired yet". Resource creation, readback and pass submission are the work that closes G2-G4 and G11.
+The wgpu path (`src/wgpu_backend.rs`) wires adapter selection, limits, the native-f64 flag and compute (storage and
+uniform buffers, upload, readback, WGSL shaders, compute pipelines and passes, error scopes, bounded waits); textures and
+render passes still return "not wired yet". Closing G2-G4 and G11 still needs runs on a real adapter. `Device::open` and
+`list_adapters` enumerate the same backend set (`backends()` in `wgpu_backend.rs`), so the index `pick_adapter` gives
+for `list_adapters()` is the adapter `open` takes.
 Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests real `Device` code and is not fake-specific.
 
 ## Commands
@@ -55,10 +58,10 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | generation | a slot at the last generation wraps instead of retiring | `device::tests::a_slot_at_the_last_generation_is_retired_not_wrapped` |
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
+| backends | `list_adapters` enumerates `Backends::all()` instead of `backends()` | `g6_boundary::adapter_listing_and_open_enumerate_the_same_backends` |
 
 ## Not done (tracked)
-- `wgpu_backend.rs` wires adapter selection, limits, the native-f64 flag and compute (buffers, WGSL shaders, compute pipelines
-  and passes); textures and render passes return "not wired yet".
+- Textures and render passes in `wgpu_backend.rs` (they return "not wired yet").
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
 - `Device::open(precise_math)` of the design, and the test-adapter switch (lavapipe/WARP behind a cargo feature that release
   builds cannot contain, owner 2026-12-07). The naga FMA patch is carried in `third_party/naga-29.0.4-precise` through `[patch.crates-io]`.
@@ -69,6 +72,6 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 - `wj_gpu.wji` is a draft: the `&Handle` versus by-value question is unreconciled.
 
 ## W1/W5: Metal fast math probe and precise-math patch
-`./VERIFY-metal-precise.sh` at the repo root (one build, not yet run). Probe: `tests/w1_fastmath_probe.rs`.
+`./VERIFY-metal-precise.sh` at the repo root (built, not yet run on a hardware Metal GPU). Probe: `tests/w1_fastmath_probe.rs`.
 Patch: `third_party/wgpu-hal-29.0.4-metal-precise` (full crate copy; diff in `third_party/wgpu-hal-metal-precise.patch`),
 carried through the workspace `[patch.crates-io]`, so every build of the workspace uses it. The patch is carried locally, not filed upstream (owner decision).
