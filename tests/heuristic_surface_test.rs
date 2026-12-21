@@ -4,17 +4,20 @@
 //! `src/type_inference`), three kinds of heuristic surface (see `tests/common/heuristic_scan.rs`):
 //! name literals compared or searched (`name_matches`), name literals as match-arm patterns
 //! (`match_arm_names`) and `*fallback*` / `*legacy*` identifiers (`fallback_legacy`).
-//! Each per-file number is compared with `docs/heuristic-allowlist.toml`: it may only fall, a new
-//! file may not appear, and the allow-list may never be higher than reality. The totals are
-//! published in `docs/spec/convergence-burndown.md` and must match the allow-list.
+//! The per-file numbers in `docs/heuristic-allowlist.toml` are CEILINGS: measured must stay `<=` them (a lower
+//! measurement only prints `can tighten`), and with `WJ_RATCHET_BASE` set also `<=` the count at the merge-base.
+//! The totals are published in `docs/spec/convergence-burndown.md` and must match the allow-list.
 //!
-//! Lower the baseline after a deletion with
-//! `cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored`.
+//! Lower the ceilings after a deletion with `scripts/ratchet-tighten.sh`.
 
 #[path = "common/arch_scan.rs"]
 mod arch_scan;
 #[path = "common/heuristic_scan.rs"]
 mod heuristic_scan;
+#[path = "common/ratchet.rs"]
+mod ratchet;
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use arch_scan::{compare, format_diff, Counts, SrcFile};
 use heuristic_scan::{count_file, is_test_file, spells_name, string_literals, uncounted_forms, Exempt, FileCounts, UncountedForms};
@@ -268,19 +271,30 @@ fn assert_no_regression(section: &str) {
          instead of matching a name (see {BURNDOWN_PATH}, 'Heuristic surface').\n{}",
         format_diff("regression", &diff.regressions)
     );
+    let ex = exempt(&allow);
+    let tree = scratch::Scratch::new("ratchet-heur-base");
+    let v = ratchet::check_against_base(
+        &format!("heuristic [{section}]"),
+        &root(),
+        ratchet::Ceiling { rel: ALLOWLIST_PATH, format: ratchet::Format::Toml, section: Some(section) },
+        &["src"],
+        tree.path(),
+        &measured[section],
+        &|r| measure_files(&arch_scan::load_src_files(r), &ex).remove(section).unwrap_or_default(),
+    );
+    assert!(
+        v.is_empty(),
+        "[{section}] heuristic surface rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}",
+        v.join("\n")
+    );
 }
 
-fn assert_tight(section: &str) {
+/// A ceiling above reality is a note, never a failure; `scripts/ratchet-tighten.sh` lowers it.
+fn note_can_tighten(section: &str) {
     let allow = load_allowlist();
     let measured = measure();
     let diff = compare(&measured[section], allow.section(section));
-    assert!(
-        diff.stale.is_empty(),
-        "[{section}] heuristic surface shrank: lower the baseline so it cannot come back \
-         (cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored, then update the \
-         totals in {BURNDOWN_PATH}).\n{}",
-        format_diff("stale", &diff.stale)
-    );
+    ratchet::note_can_tighten(&format!("heuristic [{section}]"), &diff.stale);
 }
 
 #[test]
@@ -289,8 +303,8 @@ fn name_matches_do_not_grow() {
 }
 
 #[test]
-fn name_matches_allowlist_is_tight() {
-    assert_tight("name_matches");
+fn name_matches_can_tighten() {
+    note_can_tighten("name_matches");
 }
 
 #[test]
@@ -299,8 +313,8 @@ fn match_arm_names_do_not_grow() {
 }
 
 #[test]
-fn match_arm_names_allowlist_is_tight() {
-    assert_tight("match_arm_names");
+fn match_arm_names_can_tighten() {
+    note_can_tighten("match_arm_names");
 }
 
 #[test]
@@ -309,8 +323,8 @@ fn fallback_legacy_paths_do_not_grow() {
 }
 
 #[test]
-fn fallback_legacy_allowlist_is_tight() {
-    assert_tight("fallback_legacy");
+fn fallback_legacy_can_tighten() {
+    note_can_tighten("fallback_legacy");
 }
 
 /// Mutation check: adding one name match, one match-arm name and one fallback path to a real
@@ -320,6 +334,8 @@ fn gate_fails_when_a_name_guess_is_added() {
     let allow = load_allowlist();
     let ex = exempt(&allow);
     let mut files = arch_scan::load_src_files(&root());
+    // the unmutated measurement is the ceiling here: slack in the committed ceiling must not hide the mutant
+    let clean = measure_files(&files, &ex);
     let target = files.iter_mut().find(|f| counted(f)).expect("a counted file");
     let rel = target.rel.clone();
     target.raw.push_str(
@@ -329,7 +345,7 @@ fn gate_fails_when_a_name_guess_is_added() {
     target.code = arch_scan::strip_code(&target.raw);
     let mutated = measure_files(&files, &ex);
     for section in SECTIONS {
-        let diff = compare(&mutated[section], allow.section(section));
+        let diff = compare(&mutated[section], &clean[section]);
         assert!(
             diff.regressions.iter().any(|(k, _, _)| k == &rel),
             "[{section}] the gate did not notice a name guess added to {rel}"
@@ -380,8 +396,8 @@ fn regenerate_heuristic_baseline() {
         );
     }
     let mut s = String::from(
-        "# Heuristic-surface ratchet baseline. Read by tests/heuristic_surface_test.rs.\n\
-         # Per-file counts may only go DOWN. Lower them after a deletion with\n\
+        "# Heuristic-surface ratchet CEILINGS. Read by tests/heuristic_surface_test.rs: measured <= ceiling.\n\
+         # Raising a row needs `# ratchet-raise <value>: <reason>` above it. Lower them after a deletion with\n\
          #   cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored\n\
          # and update the published totals in docs/spec/convergence-burndown.md.\n\
          # [conventions]: names a literal may spell without counting; each must be documented\n\
@@ -390,10 +406,11 @@ fn regenerate_heuristic_baseline() {
     for (k, v) in &old.conventions {
         s.push_str(&format!("\"{k}\" = \"{v}\"\n"));
     }
+    // rows below are ceilings, one per key with a blank line between rows (neighboring edits merge cleanly)
     for section in SECTIONS {
         s.push_str(&format!("\n[{section}]\n"));
         for (k, v) in &now[section] {
-            s.push_str(&format!("\"{k}\" = {v}\n"));
+            s.push_str(&format!("\n\"{k}\" = {v}\n"));
         }
     }
     std::fs::write(&path, s).unwrap();

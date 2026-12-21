@@ -2,13 +2,15 @@
 //!
 //! * Static gate: `std::env::temp_dir()` uses under `tests/` (outside `tests/common/scratch.rs`) and
 //!   `mktemp` / `/tmp/wj-` uses under `scripts/` are counted per file and compared with
-//!   `docs/testing/tmp-allowlist.txt`. A new use fails; a removed use also fails until the
-//!   allowlist is shrunk (ratchet). New harness code uses `tests/common/scratch.rs`.
+//!   `docs/testing/tmp-allowlist.txt` (ceilings). A new or extra use fails; a removed use only prints
+//!   `can tighten` (and with `WJ_RATCHET_BASE` set a file may not exceed its count at the merge-base). New harness code uses `tests/common/scratch.rs`.
 //! * End-to-end gate: converted tests run in a child process with a private `TMPDIR`; afterwards the
 //!   directory must hold no `wj-*` entry (and with `WJ_KEEP_TMP=1` it must, so the check is not vacuous).
 //! * Guard behavior: removal on panic unwinding, `WJ_KEEP_TMP=1` opt-out.
 //! * Janitor: `wj clean --tmp` is a dry run by default, honors `--yes`, age and live pids.
 
+#[path = "common/ratchet.rs"]
+mod ratchet;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -89,7 +91,7 @@ fn allowlist() -> BTreeMap<String, usize> {
 }
 
 #[test]
-fn temp_dir_uses_outside_the_helper_match_the_shrink_only_allowlist() {
+fn temp_dir_uses_outside_the_helper_stay_within_the_ceiling_allowlist() {
     let found = scan(repo());
     let allowed = allowlist();
     let mut problems = Vec::new();
@@ -97,14 +99,20 @@ fn temp_dir_uses_outside_the_helper_match_the_shrink_only_allowlist() {
         match allowed.get(f) {
             None => problems.push(format!("NEW leak-prone temp use in {f} ({n}): use tests/common/scratch.rs (Scratch::new) or a trap in scripts")),
             Some(a) if n > a => problems.push(format!("{f}: {n} temp uses, allowlist permits {a}")),
-            Some(a) if n < a => problems.push(format!("{f}: now {n} (allowlist says {a}): shrink {ALLOWLIST}")),
+            Some(a) if n < a => eprintln!("ratchet note: can tighten: tmp allowlist: {f} {a} -> {n}"),
             _ => {}
         }
     }
     for f in allowed.keys().filter(|f| !found.contains_key(*f)) {
-        problems.push(format!("{f}: no longer has temp uses: remove it from {ALLOWLIST}"));
+        eprintln!("ratchet note: can tighten: tmp allowlist: remove {f}");
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+    let head: ratchet::Counts = found.iter().map(|(k, v)| (k.clone(), *v as u64)).collect();
+    let tree = Scratch::new("ratchet-tmp-base");
+    let v = ratchet::check_against_base("tmp allowlist", repo(), ratchet::Ceiling { rel: ALLOWLIST, format: ratchet::Format::Tsv, section: None }, &["tests", "scripts"], tree.path(), &head, &|r| {
+        scan(r).into_iter().map(|(k, v)| (k, v as u64)).collect()
+    });
+    assert!(v.is_empty(), "temp uses rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}", v.join("\n"));
 }
 
 #[test]
