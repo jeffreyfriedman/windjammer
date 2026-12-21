@@ -1525,8 +1525,8 @@
     },
     {
       "allow": [
-        "fs.read=/tmp/**",
-        "fs.write=/tmp/**"
+        "fs.read=$TMP/**",
+        "fs.write=$TMP/**"
       ],
       "expect_lines": 4,
       "file": "std_fs_roundtrip.wj",
