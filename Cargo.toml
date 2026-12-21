@@ -365,6 +365,11 @@ path = "tests/location_dependence_ratchet_test.rs"
 name = "bare_name_lookup_ratchet"
 path = "tests/bare_name_lookup_ratchet_test.rs"
 
+# One meaning, one implementation: std functions with both a runtime body and an interpreter native may only shrink: cargo test --release --test std_onebody_gate
+[[test]]
+name = "std_onebody_gate"
+path = "tests/std_onebody_gate_test.rs"
+
 # One Type formatter (parser::type_format::format_wj_type, re-exported as type_display::format_wj_type); copies elsewhere must stay at 0: cargo test --release --test type_formatter_single_source
 [[test]]
 name = "type_formatter_single_source"
@@ -733,6 +738,11 @@ path = "tests/lint_clone_need_test.rs"
 [[test]]
 name = "portability_checkout_layout_gate"
 path = "tests/portability_checkout_layout_gate.rs"
+
+# rust-toolchain.toml pins one exact stable release: cargo test --test toolchain_pin_gate
+[[test]]
+name = "toolchain_pin_gate"
+path = "tests/toolchain_pin_gate.rs"
 
 # Recorded corpora hold no absolute paths: cargo test --test recorded_corpus_location_free_gate
 [[test]]
