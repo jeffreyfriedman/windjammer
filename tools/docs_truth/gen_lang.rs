@@ -37,21 +37,21 @@ pub fn operators() -> Vec<Vec<String>> {
         }
     }
     let mut rows: Vec<(String, String)> = Vec::new();
-    // The lexer panics on characters it does not know (e.g. `~`); those are simply not operators.
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    for c in cands {
-        let Ok(toks) = std::panic::catch_unwind(|| Lexer::new(&c).tokenize()) else { continue };
-        if c.contains("//") || c.contains("/*") || toks.len() != 2 || toks[1] != Token::Eof {
-            continue;
+    // The lexer panics on characters it does not know (e.g. `~`); those are simply not operators. The panic message is
+    // silenced for this thread only: swapping the process-wide hook here once hid other tests' failure output.
+    windjammer::quiet_panics::quietly(|| {
+        for c in cands {
+            let Ok(toks) = std::panic::catch_unwind(|| Lexer::new(&c).tokenize()) else { continue };
+            if c.contains("//") || c.contains("/*") || toks.len() != 2 || toks[1] != Token::Eof {
+                continue;
+            }
+            let name = format!("{:?}", toks[0]);
+            if name.contains('(') || name.starts_with("Newline") {
+                continue;
+            }
+            rows.push((c, name));
         }
-        let name = format!("{:?}", toks[0]);
-        if name.contains('(') || name.starts_with("Newline") {
-            continue;
-        }
-        rows.push((c, name));
-    }
-    std::panic::set_hook(prev);
+    });
     rows.sort_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
     rows.into_iter().map(|(l, n)| vec![format!("`{l}`"), n]).collect()
 }
