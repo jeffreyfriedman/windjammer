@@ -1,4 +1,4 @@
-//! A slice-typed call argument at a `Vec` formal is copied into an owned `Vec` (split out of `ir_call_site.rs`).
+//! A slice-typed call argument at a `Vec` formal is copied into an owned `Vec` (split out of `ir_call_site/`).
 
 use super::generator::CodeGenerator;
 use crate::parser::{Expression, Type};

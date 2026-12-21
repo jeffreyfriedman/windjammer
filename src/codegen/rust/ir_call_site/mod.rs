@@ -22,7 +22,7 @@ mod stale_borrow_peels;
 
 #[cfg(test)]
 mod ir_total_tests {
-    use crate::parser::{Expression, Statement, Type};
+    use crate::parser::{Expression, Type};
     use crate::analyzer::{Analyzer, OwnershipMode};
     use crate::codegen::rust::{CodeGenerator, IrCutoverConfig};
     use crate::lexer::Lexer;
