@@ -80,7 +80,9 @@ fn indent(line: &str) -> usize {
 /// - `cargo +<toolchain>` (same);
 /// - `actions-rust-lang/setup-rust-toolchain` without `override: false` (the action's default, `override: true`,
 ///   runs `rustup override set`);
-/// - a hardcoded `toolchain: X.Y.Z` / `RUSTUP_TOOLCHAIN: X.Y.Z` that is not the pin;
+/// - a hardcoded `toolchain: X.Y.Z` that is not the pin;
+/// - `RUSTUP_TOOLCHAIN` set to anything but the pin or a matrix leg's own channel, in a step's or a job's `env:` or
+///   through `$GITHUB_ENV` (it beats rust-toolchain.toml, so `RUSTUP_TOOLCHAIN: nightly` would silently undo the pin);
 /// - `toolchain: ${{ matrix.* }}` without a `RUSTUP_TOOLCHAIN` in the file (the install alone would not change which
 ///   toolchain cargo runs: the pin file wins unless RUSTUP_TOOLCHAIN is set).
 fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
@@ -119,7 +121,12 @@ fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
                 out.push(format!("{at}: setup-rust-toolchain needs `override: false` (its default override runs `rustup override set`)"));
             }
         }
-        for key in ["toolchain:", "RUSTUP_TOOLCHAIN:"] {
+        if let Some(v) = rustup_toolchain_value(l) {
+            if v != pin && !v.contains("matrix.") {
+                out.push(format!("{at}: RUSTUP_TOOLCHAIN={v} overrides rust-toolchain.toml (only the pin {pin} or a matrix leg's channel may be set)"));
+            }
+        }
+        for key in ["toolchain:"] {
             if let Some(v) = l.trim_start().strip_prefix(key) {
                 let v = v.trim().trim_matches('"').trim_matches('\'');
                 let looks_versioned = v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
@@ -133,6 +140,20 @@ fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The value a line gives `RUSTUP_TOOLCHAIN` (`RUSTUP_TOOLCHAIN: v` in an `env:` map, or `RUSTUP_TOOLCHAIN=v`
+/// written to `$GITHUB_ENV`), or `None` when the line sets nothing. A `${{ .. }}` expression is kept whole.
+fn rustup_toolchain_value(line: &str) -> Option<String> {
+    let at = line.find("RUSTUP_TOOLCHAIN")?;
+    let rest = line[at + "RUSTUP_TOOLCHAIN".len()..].trim_start();
+    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('='))?.trim_start().trim_start_matches(['"', '\'']);
+    let v = if rest.starts_with("${{") {
+        rest.find("}}").map_or(rest, |e| &rest[..e + 2])
+    } else {
+        rest.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').next().unwrap_or("")
+    };
+    Some(v.to_string())
 }
 
 /// Every way a Dockerfile builds on something other than the pinned toolchain.
@@ -219,6 +240,9 @@ fn fixture_workflow_overrides_fail() {
         "      with:\n        toolchain: 1.90.0\n",
         "      env:\n        RUSTUP_TOOLCHAIN: 1.99.0\n",
         "      with:\n        toolchain: ${{ matrix.rust }}\n",
+        "    env:\n      RUSTUP_TOOLCHAIN: nightly\n",
+        "    env:\n      RUSTUP_TOOLCHAIN: \"stable\"\n",
+        "      run: echo \"RUSTUP_TOOLCHAIN=beta\" >> \"$GITHUB_ENV\"\n",
     ] {
         assert!(!workflow_problems("w.yml", bad, PIN).is_empty(), "must be refused:\n{bad}");
     }
@@ -231,7 +255,8 @@ fn fixture_workflow_good_shapes_pass() {
         "# rustup override set stable (a comment)\n    - run: cargo test\n",
         "    - uses: actions-rust-lang/setup-rust-toolchain@v1\n      with:\n        override: false\n",
         "      with:\n        toolchain: 1.100.1\n",
-        "      with:\n        toolchain: ${{ matrix.rust }}\n      run: echo RUSTUP_TOOLCHAIN=x >> $GITHUB_ENV\n",
+        "      with:\n        toolchain: ${{ matrix.rust }}\n      run: echo \"RUSTUP_TOOLCHAIN=${{ matrix.rust }}\" >> \"$GITHUB_ENV\"\n",
+        "    env:\n      RUSTUP_TOOLCHAIN: 1.100.1\n",
         "      uses: dtolnay/rust-toolchain@stable\n",
     ] {
         assert_eq!(workflow_problems("w.yml", good, PIN), Vec::<String>::new(), "must pass:\n{good}");
