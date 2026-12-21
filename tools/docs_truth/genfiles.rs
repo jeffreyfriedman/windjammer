@@ -56,7 +56,7 @@ pub fn body(ctx: &Ctx, name: &str) -> Result<String, String> {
         "cli" => gen_cli::cli(&ctx.cli),
         "keywords" => gen_lang::keywords(),
         "intrinsics" => gen_lang::intrinsics(),
-        "errors" => gen_errors::errors(),
+        "errors" => gen_errors::errors(ctx),
         "error_catalog" => windjammer::error_catalog::ErrorCatalog::new().generate_markdown(),
         "targets" => gen_targets::targets(ctx),
         "stdlib" => gen_stdlib::stdlib(ctx),

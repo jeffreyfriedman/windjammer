@@ -1,6 +1,8 @@
 //! `docs/reference/errors.md`: WJ codes, catalog (E) codes and lint (W) codes, all from code registries.
 
+use super::fragments;
 use super::util::table;
+use super::Ctx;
 use windjammer::error_catalog::ErrorCatalog;
 use windjammer::error_codes::get_registry;
 use windjammer::linter::codes::LINT_CODES;
@@ -32,17 +34,23 @@ fn camel(s: &str) -> String {
         .collect()
 }
 
-/// A new code is one `registry/diagnostics/` entry and needs no row in a legacy table: the page lists the legacy
-/// rows and adds every registry code they lack, sorted by code.
-pub fn errors() -> String {
+/// A new code is one `registry/diagnostics/` entry and needs no row in a legacy table. The page lists the legacy
+/// rows, plus each registry code they lack that has a `code <CODE>` promise (`registry/promises/code-<code>.toml`),
+/// sorted by code. `tests/promise_registry_test.rs` requires a promise for every code on this page, so the page and
+/// the promises agree by construction. Listing every registry code waits on promises for the rest.
+pub fn errors(ctx: &Ctx) -> String {
     let legacy = get_registry().all_codes();
+    let promised = |code: &str| {
+        let slug = fragments::slug(&format!("code {code}"));
+        ctx.root.join("registry/promises").join(format!("{slug}.toml")).is_file()
+    };
     let mut wj_rows: Vec<Vec<String>> = legacy
         .iter()
         .map(|c| vec![format!("`{}`", c.code), c.title.clone(), format!("{:?}", c.maturity), c.rust_codes.join(", "), first_sentence(&c.explanation)])
         .collect();
     wj_rows.extend(
         windjammer::diagnostics::codes::all()
-            .filter(|c| c.code.starts_with("WJ") && !legacy.iter().any(|l| l.code == c.code))
+            .filter(|c| c.code.starts_with("WJ") && !legacy.iter().any(|l| l.code == c.code) && promised(c.code))
             .map(|c| vec![format!("`{}`", c.code), c.title.to_string(), camel(c.maturity), c.rust_codes.join(", "), first_sentence(c.explanation)]),
     );
     wj_rows.sort();
@@ -58,7 +66,7 @@ pub fn errors() -> String {
         .map(|l| vec![format!("`{}`", l.code), l.name.to_string(), l.default_level.to_string(), l.summary.to_string()])
         .collect();
     let in_lint_table = |code: &str| LINT_CODES.iter().any(|l| l.code == code);
-    lint_rows.extend(windjammer::diagnostics::codes::all().filter(|c| !c.code.starts_with("WJ") && !in_lint_table(c.code)).map(|c| {
+    lint_rows.extend(windjammer::diagnostics::codes::all().filter(|c| !c.code.starts_with("WJ") && !in_lint_table(c.code) && promised(c.code)).map(|c| {
         let level = format!("{:?}", c.severity).to_lowercase();
         vec![format!("`{}`", c.code), c.title.to_string(), level, first_sentence(c.explanation)]
     }));
