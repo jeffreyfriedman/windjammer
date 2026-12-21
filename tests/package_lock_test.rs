@@ -213,6 +213,24 @@ fn a_deleted_tracked_file_is_an_error() {
     assert!(err.contains("lib.wj") && err.contains("missing"), "{err}");
 }
 
+/// A package hashes the same under its canonical spelling, inside git and outside it. On Windows `canonicalize` gives
+/// the verbatim `\\?\C:\..` form, where a `/`-separated path joined onto the directory names nothing; the hash works
+/// from the plain form. Elsewhere the canonical path differs only by resolved links, so this mainly guards Windows.
+#[test]
+fn a_canonical_package_path_hashes_like_the_plain_one() {
+    use windjammer::package::lock::dir_hash;
+    let d = tempfile::tempdir().unwrap();
+    let (_repo, dep) = repo_with_dep(d.path());
+    write(&dep, "src/extra/new.wj", "pub fn g() -> int { 2 }\n"); // untracked, one directory down
+    let canon = dep.canonicalize().unwrap();
+    assert_eq!(dir_hash(&canon).unwrap(), dir_hash(&dep).unwrap(), "in a work tree, as {}", canon.display());
+    write(d.path(), "loose/dep/wj.toml", "[package]\nname = \"dep\"\n");
+    write(d.path(), "loose/dep/src/a/b.wj", "pub fn f() -> int { 1 }\n");
+    let loose = d.path().join("loose/dep");
+    let canon = loose.canonicalize().unwrap();
+    assert_eq!(dir_hash(&canon).unwrap(), dir_hash(&loose).unwrap(), "outside git, as {}", canon.display());
+}
+
 /// Commit `.gitattributes` with `rules` plus the files in `files` into `dep/`, return the hash function inputs.
 fn repo_with_attrs(r: &Path, rules: &str, files: &[(&str, &str)]) -> (std::path::PathBuf, std::path::PathBuf) {
     write(r, "repo/dep/.gitattributes", rules);

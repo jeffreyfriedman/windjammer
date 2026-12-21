@@ -188,6 +188,20 @@ pub fn path_key_case(key: String) -> String {
     key
 }
 
+// ---- paths ------------------------------------------------------------------------------------------------------
+
+/// `canonicalize` on Windows returns the verbatim form `\\?\C:\dir`. In that form `/` is not a separator and `..` is
+/// not resolved, so a `/`-separated relative path joined onto it names nothing, and child processes get it as is. A
+/// drive-letter path drops the prefix; a UNC share (`\\?\UNC\host\share`) and every other path stay as they are. No
+/// absolute Unix path starts with the prefix, so the function is the same on every OS (and testable on each).
+pub fn plain_path(p: PathBuf) -> PathBuf {
+    let text = p.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.len() > 2 && rest.as_bytes()[0].is_ascii_alphabetic() && &rest[1..3] == r":\" => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 // ---- directories ------------------------------------------------------------------------------------------------
 
 /// The user's home directory from environment-style variables (`HOME`, else `USERPROFILE`); every OS arm of
@@ -263,4 +277,19 @@ pub fn instructions_retired() -> Option<u64> {
 #[cfg(not(target_os = "macos"))]
 pub fn instructions_retired() -> Option<u64> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_path_drops_the_verbatim_prefix_of_a_drive_path_only() {
+        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\work\proj")), PathBuf::from(r"C:\work\proj"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\d:\x")), PathBuf::from(r"d:\x"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\host\share\proj")), PathBuf::from(r"\\?\UNC\host\share\proj"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\C:")), PathBuf::from(r"\\?\C:"));
+        assert_eq!(plain_path(PathBuf::from("/usr/lib")), PathBuf::from("/usr/lib"));
+        assert_eq!(plain_path(PathBuf::from(r"C:\work")), PathBuf::from(r"C:\work"));
+    }
 }

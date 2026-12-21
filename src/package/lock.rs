@@ -349,6 +349,10 @@ pub fn dir_hash(dir: &Path) -> Result<String, String> {
 }
 
 fn dir_hash_with_git(dir: &Path, git: &str) -> Result<String, String> {
+    // Work from the ordinary form of a canonical Windows path: the items below join `/`-separated paths onto `dir`,
+    // which a verbatim `\\?\C:\..` path does not resolve, and git gets `dir` in `-C`.
+    let plain = crate::platform::plain_path(dir.to_path_buf());
+    let dir = plain.as_path();
     fn walk(dir: &Path, base: &Path, out: &mut Vec<Item>) -> Result<(), String> {
         let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
         for e in rd.flatten() {
