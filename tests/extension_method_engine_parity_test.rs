@@ -295,3 +295,36 @@ fn a_programs_own_extension_answers_in_main_and_in_a_subdirectory_in_every_engin
     );
     assert_eq!(same_output_everywhere(root), "1040 1040\n");
 }
+
+/// Extension traits are named after the module that declares them, so two dependencies and the program itself, each
+/// extending `Graph` from a module called `optim`, declare three traits of one name (`GraphExt_optim`). Every import of
+/// one is anonymous (`use .. as _;`) and none may be dropped as a duplicate: each package's method answers, in the
+/// program's root and in a subdirectory module.
+#[test]
+fn same_named_extension_traits_all_answer_in_every_engine() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    core(root, false);
+    let optim = |package: &str, method: &str, value: i64| {
+        write(
+            &root.join(format!("{package}/src/optim.wj")),
+            &format!("use xc_core::graph::Graph\n\nimpl Graph {{\n    pub fn {method}(self) -> int {{\n        self.total + {value}\n    }}\n}}\n"),
+        );
+    };
+    for (package, method, value) in [("xc_one", "from_one", 1), ("xc_two", "from_two", 2)] {
+        extension(root, package, value);
+        optim(package, method, value);
+    }
+    optim("app", "from_app", 3);
+    write(&root.join("app/src/sub/mod.wj"), "pub mod user\n");
+    write(
+        &root.join("app/src/sub/user.wj"),
+        "use xc_core::graph::Graph\nuse xc_one::optim as one\nuse xc_two::optim as two\n\npub fn run() -> int {\n    let g = Graph::new()\n    g.from_one() + g.from_two() + g.from_app()\n}\n",
+    );
+    app(
+        root,
+        &["xc_core", "xc_one", "xc_two"],
+        "mod optim\nmod sub\n\nuse xc_core::graph::Graph\nuse xc_one::optim as one\nuse xc_two::optim as two\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.from_one()} ${g.from_two()} ${g.from_app()} ${sub::user::run()}\")\n}\n",
+    );
+    assert_eq!(same_output_everywhere(root), "1001 1002 1003 3006\n");
+}
