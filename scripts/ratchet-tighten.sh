@@ -13,18 +13,20 @@
 # regenerator (test-isolation, tmp, public-hygiene, ledgers, agent-cost, rust gaps) are lowered by hand: the guard only
 # rejects rises, so editing a number down or deleting a row is always accepted.
 set -euo pipefail
+tmpd=$(mktemp -d "${TMPDIR:-/tmp}/ratchet-tighten.XXXXXX")
+trap 'rm -rf "$tmpd"' EXIT
 cd "$(dirname "$0")/.."
 . "$(pwd)/scripts/lib/ratchet-base.sh"
 . "$(pwd)/scripts/lib/test-count.sh"
 if [ "${1:-}" = "--check" ]; then
-  log=$(mktemp "${TMPDIR:-/tmp}/ratchet-check.XXXXXX")
+  log=$(mktemp "$tmpd/ratchet-check.XXXXXX")
   cargo test --release --test all ratchet_guard_test:: >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
   tc_require "$log" || { rm -f "$log"; exit 1; }
   rm -f "$log"; echo "ratchet guards pass against ${WJ_RATCHET_BASE:-<no base: ceiling files only>}"; exit 0
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [--check]" >&2; exit 2; }
 run() {
-  local log; log=$(mktemp "${TMPDIR:-/tmp}/ratchet-tighten.XXXXXX")
+  local log; log=$(mktemp "$tmpd/ratchet-tighten.XXXXXX")
   "$@" >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
   rm -f "$log"
 }
@@ -32,12 +34,12 @@ run scripts/update-architecture-baselines.sh
 for t in bare_name_lookup_ratchet_test::regenerate_bare_name_lookup_baseline \
          location_dependence_ratchet_test::regenerate \
          heuristic_surface_test::regenerate_heuristic_baseline; do
-  log=$(mktemp "${TMPDIR:-/tmp}/ratchet-tighten.XXXXXX")
+  log=$(mktemp "$tmpd/ratchet-tighten.XXXXXX")
   cargo test --release --test all "$t" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
   tc_require "$log" || { rm -f "$log"; exit 1; }
   rm -f "$log"
 done
-log=$(mktemp "${TMPDIR:-/tmp}/ratchet-tighten.XXXXXX")
+log=$(mktemp "$tmpd/ratchet-tighten.XXXXXX")
 REACH_BLESS=1 cargo test --release --test all capability_reachability_test:: >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
 rm -f "$log"
 git --no-pager diff --stat -- docs tests/ledgers || true

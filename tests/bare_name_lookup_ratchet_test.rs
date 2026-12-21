@@ -130,7 +130,7 @@ fn bare_name_lookups_do_not_grow() {
     let d = compare(&head, &load_baseline());
     assert!(d.regressions.is_empty(), "bare-name signature lookups grew (key the lookup by the resolved callee):\n{}", format_diff("grew", &d.regressions));
     let tree = scratch::Scratch::new("ratchet-bare-base");
-    let v = ratchet::check_against_base("bare-name lookups", &root(), BASELINE_PATH, ratchet::Format::Toml, None, &["src"], tree.path(), &head, &measure_at);
+    let v = ratchet::check_against_base("bare-name lookups", &root(), ratchet::Ceiling { rel: BASELINE_PATH, format: ratchet::Format::Toml, section: None }, &["src"], tree.path(), &head, &measure_at);
     assert!(v.is_empty(), "bare-name lookups rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}", v.join("\n"));
 }
 

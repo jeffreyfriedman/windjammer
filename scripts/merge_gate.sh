@@ -9,6 +9,8 @@
 # codegen determinism, fmt/fix semantics, spec conformance, eject), installed-binary smoke, orphan tests.
 # Targeted tests only: a merge that passes "the tests I touched" is how promises broke unnoticed.
 set -uo pipefail
+tmpd=$(mktemp -d "${TMPDIR:-/tmp}/merge-gate.XXXXXX")
+trap 'rm -rf "$tmpd"' EXIT
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 full=0
@@ -29,7 +31,7 @@ step() {
 # a filter that matches 0 tests is a failure, not a pass (lib/test-count.sh)
 t() {
   local log rc
-  log=$(mktemp "${TMPDIR:-/tmp}/merge-gate.XXXXXX") || return 2
+  log=$(mktemp "$tmpd/merge-gate.XXXXXX") || return 2
   cargo test --release --test all -q -- "$@" >"$log" 2>&1; rc=$?
   cat "$log"
   [ $rc -eq 0 ] && { tc_require "$log"; rc=$?; }

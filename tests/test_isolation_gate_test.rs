@@ -135,7 +135,7 @@ fn no_test_changes_process_global_state_outside_the_shrinking_allowlist() {
     ratchet::note_entries_can_go("test isolation (lower max or remove)", &audit_notes(&found, &allow));
     let head: ratchet::Counts = found.iter().map(|(k, v)| (k.clone(), *v as u64)).collect();
     let tree = scratch::Scratch::new("ratchet-iso-base");
-    let v = ratchet::check_against_base("test isolation", root, "docs/test-isolation-allowlist.toml", ratchet::Format::Toml, Some("allow"), &["tests", "src"], tree.path(), &head, &|r| {
+    let v = ratchet::check_against_base("test isolation", root, ratchet::Ceiling { rel: "docs/test-isolation-allowlist.toml", format: ratchet::Format::Toml, section: Some("allow") }, &["tests", "src"], tree.path(), &head, &|r| {
         scan(r, "tests/test_isolation_gate_test.rs").into_iter().map(|(k, v)| (k, v as u64)).collect()
     });
     assert!(v.is_empty(), "test isolation: calls rose above the merge-base (add `# ratchet-raise <value>: <reason>` above `max` to raise on purpose):\n{}", v.join("\n"));
