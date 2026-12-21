@@ -1,14 +1,19 @@
 //! Dead-capability gate: code in `src/` that no user can reach from `wj`, the LSP or the MCP server
 //! is a capability that exists but was never wired (historically: `ejector.rs` without `wj eject`).
 //!
-//! Ratchet: `docs/reachability-allowlist.toml`. `[dead_files]` must equal the measured set (a new
-//! dead file fails; a listed file that became reachable fails until its entry is removed);
-//! `[dead_pub_fns]` counts per file may only go down. `REACH_BLESS=1` rewrites the counts only
-//! when every count shrinks. Library API that is intentionally not reachable from a driver is
+//! Ratchet: `docs/reachability-allowlist.toml` holds CEILINGS. `[dead_files]` must contain the measured set (a
+//! new dead file fails; a listed file that became reachable is a `can tighten` note);
+//! `[dead_pub_fns]` counts per file may not exceed their ceiling (lower counts are notes), and with
+//! `WJ_RATCHET_BASE` set neither may exceed the merge-base measurement. `REACH_BLESS=1` (via
+//! `scripts/ratchet-tighten.sh`) rewrites the file only when nothing rose. Library API that is intentionally not reachable from a driver is
 //! declared in `docs/MODULE_MAP.toml` under `[library_api]` (file prefix = reason).
 
+#[path = "common/ratchet.rs"]
+mod ratchet;
 #[path = "common/reach/mod.rs"]
 mod reach;
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use reach::scan::scan_source;
 use std::collections::BTreeMap;
@@ -44,7 +49,11 @@ fn exempt(api: &BTreeMap<String, String>, file: &str) -> bool {
 }
 
 fn measured() -> reach::Report {
-    let (items, errors) = reach::scan_repo(&root());
+    measured_at(&root())
+}
+
+fn measured_at(root: &Path) -> reach::Report {
+    let (items, errors) = reach::scan_repo(root);
     assert!(errors.is_empty(), "files syn cannot parse (the gate never skips silently):\n{}", errors.join("\n"));
     assert!(items.len() > 5000, "scan found only {} items: scanner broken?", items.len());
     let api = library_api();
@@ -56,17 +65,19 @@ fn measured() -> reach::Report {
 
 fn render_allowlist(r: &reach::Report, reasons: &BTreeMap<String, String>) -> String {
     let mut s = String::from(
-        "# Dead-capability ratchet. Read by tests/capability_reachability_test.rs (docs/testing/INVARIANTS.md).\n\
-         # [dead_files]: src files with no item reachable from wj/LSP/MCP, with the reason. Must match exactly.\n\
-         # [dead_pub_fns]: per-file count of unreachable pub fns/methods. May only go down (REACH_BLESS=1).\n\n[dead_files]\n",
+        "# Dead-capability ratchet CEILINGS. Read by tests/capability_reachability_test.rs (docs/testing/INVARIANTS.md).\n\
+         # [dead_files]: src files with no item reachable from wj/LSP/MCP, with the reason. Measured must be a subset.\n\
+         # [dead_pub_fns]: per-file count of unreachable pub fns/methods: measured <= ceiling. Lowered only by\n\
+         # scripts/ratchet-tighten.sh (REACH_BLESS=1); a raise needs `# ratchet-raise <value>: <reason>` above the row.\n\
+         # One row per key with a blank line between rows.\n\n[dead_files]\n",
     );
     for f in &r.dead_files {
         let why = reasons.get(f).cloned().unwrap_or_else(|| "TODO: wire into wj, move to library_api, or delete".into());
-        s.push_str(&format!("{f:?} = {why:?}\n"));
+        s.push_str(&format!("\n{f:?} = {why:?}\n"));
     }
     s.push_str("\n[dead_pub_fns]\n");
     for (f, v) in &r.dead_pub_fns {
-        s.push_str(&format!("{f:?} = {}\n", v.len()));
+        s.push_str(&format!("\n{f:?} = {}\n", v.len()));
     }
     s
 }
@@ -83,11 +94,7 @@ fn every_capability_is_reachable_from_a_driver_or_allowlisted() {
             problems.push(format!("NEW dead capability: {f} is unreachable from wj/LSP/MCP{legacy}. Wire it into `wj`, declare it in MODULE_MAP [library_api], or delete it."));
         }
     }
-    for f in allow.dead_files.keys() {
-        if !r.dead_files.contains(f) {
-            problems.push(format!("{f} is now reachable (or gone): remove it from [dead_files] in {ALLOWLIST}"));
-        }
-    }
+    let reachable_now: Vec<String> = allow.dead_files.keys().filter(|f| !r.dead_files.contains(*f)).map(|f| format!("{f} is now reachable (or gone): remove it from [dead_files] in {ALLOWLIST}")).collect();
     let mut shrunk = true;
     for (f, v) in &r.dead_pub_fns {
         let allowed = allow.dead_pub_fns.get(f).copied().unwrap_or(0);
@@ -101,10 +108,36 @@ fn every_capability_is_reachable_from_a_driver_or_allowlisted() {
         std::fs::write(root().join(ALLOWLIST), render_allowlist(&r, &allow.dead_files)).unwrap();
         return;
     }
+    ratchet::note_entries_can_go("dead capabilities", &reachable_now);
     if !stale.is_empty() {
-        problems.push(format!("counts went down in {} files: tighten with REACH_BLESS=1 (e.g. {})", stale.len(), stale[0]));
+        eprintln!("ratchet note: can tighten: dead capabilities: counts went down in {} files (scripts/ratchet-tighten.sh, e.g. {})", stale.len(), stale[0]);
     }
     assert!(problems.is_empty(), "dead-capability gate:\n{}", problems.join("\n"));
+    assert_not_above_merge_base(&r);
+}
+
+/// `measured(HEAD) <= measured(merge-base)` for dead files (presence) and per-file counts, unless a new marker raised it.
+fn assert_not_above_merge_base(r: &reach::Report) {
+    let head: ratchet::Counts = r
+        .dead_files
+        .iter()
+        .map(|f| (f.clone(), 1))
+        .chain(r.dead_pub_fns.iter().map(|(f, v)| (f.clone(), v.len() as u64)))
+        .collect();
+    let tree = scratch::Scratch::new("ratchet-reach-base");
+    let v = ratchet::check_against_base(
+        "dead capabilities",
+        &root(),
+        ratchet::Ceiling { rel: ALLOWLIST, format: ratchet::Format::Toml, section: None },
+        &["src", "crates/windjammer-lsp/src", "crates/windjammer-mcp/src", "docs/MODULE_MAP.toml", "Cargo.toml"],
+        tree.path(),
+        &head,
+        &|base_root| {
+            let b = measured_at(base_root);
+            b.dead_files.iter().map(|f| (f.clone(), 1)).chain(b.dead_pub_fns.iter().map(|(f, v)| (f.clone(), v.len() as u64))).collect()
+        },
+    );
+    assert!(v.is_empty(), "dead capabilities rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}", v.join("\n"));
 }
 
 /// Inventory for WP13 (single driver): capabilities that only the legacy binary reaches.

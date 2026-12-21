@@ -9,7 +9,7 @@
 "clippy::missing_transmute_annotations" = 16
 "clippy::mutable_key_type" = 33
 "clippy::needless_range_loop" = 2
-"clippy::result_large_err" = 31
+"clippy::result_large_err" = 30
 "clippy::should_implement_trait" = 1
 "clippy::type_complexity" = 18
 "clippy::unnecessary_unwrap" = 1

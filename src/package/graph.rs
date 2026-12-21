@@ -383,10 +383,12 @@ pub fn cache_ignore_warning(root: &Path) -> Option<String> {
     }
 }
 
-/// `git archive <rev> | tar -x -C <out>`: plain files, no `.git`.
+/// `git archive <rev> | tar -x -C <out>`: plain files, no `.git`. `git archive` converts line ends by the user's
+/// `core.autocrlf` (true in Git for Windows) and `core.eol`; both are fixed here so the export has the locked bytes.
 fn export_tree(bare: &str, rev: &str, out: &Path) -> Result<(), String> {
     use std::process::Stdio;
     let mut a = Command::new("git")
+        .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
         .args(["--git-dir", bare, "archive", "--format=tar", "--end-of-options", rev])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
