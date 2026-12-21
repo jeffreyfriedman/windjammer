@@ -819,25 +819,40 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
     }
 
     /// `Vec.new()`, `String.from_utf8(b)`: a type name followed by `.` is not a path. WJ0213 names the `::` form.
-    /// A method with a `self` receiver (`Logger.log(..)` on a unit struct) is a valid value call and is left alone.
-    fn dot_assoc_call(&mut self, object: &Expression<'_>, method: &str, loc: &SourceLocation) -> bool {
-        let Expression::Identifier { name, .. } = object else { return false };
-        if self.locals.contains(name) {
+    /// The one exception is a call on a unit struct's value (`Logger.log(..)`), by the rule the Rust backend keeps
+    /// the dot with ([`crate::resolve::is_unit_value_call`]).
+    fn dot_assoc_call(
+        &mut self,
+        object: &Expression<'_>,
+        method: &str,
+        loc: &SourceLocation,
+    ) -> bool {
+        let Expression::Identifier { name, .. } = object else {
+            return false;
+        };
+        let cx = &self.cx;
+        let is_type = cx.idx.types.contains(name) || crate::resolve::is_prelude_type(name);
+        if self.locals.contains(name)
+            || !is_type
+            || crate::resolve::is_unit_value_call(
+                &cx.names.unit_values,
+                &cx.idx.unit_values,
+                name,
+                method,
+            )
+        {
             return false;
         }
-        if self.cx.idx.types.contains(name) {
-            let sigs = self.cx.idx.method_sigs.get(&(name.clone(), method.to_string()));
-            if !sigs.is_some_and(|s| !s.is_empty() && s.iter().all(|f| !f.has_self)) {
-                return false;
-            }
-        } else if !crate::resolve::is_prelude_type(name) {
-            return false;
-        }
-        let mut d = Diagnostic::error("WJ0213", format!("`{name}.{method}(..)`: `{name}` is a type, and a type's functions are called with `::`"));
+        let mut d = Diagnostic::error(
+            "WJ0213",
+            format!("`{name}.{method}(..)`: `{name}` is a type, and a type's functions are called with `::`"),
+        );
         if let Some(sp) = self.cx.loc.word(loc, name) {
             d = d.at(sp.with_label("type name used like a value"));
         }
-        self.cx.out.push(d.with_help(format!("write `{name}::{method}(..)`")));
+        self.cx
+            .out
+            .push(d.with_help(format!("write `{name}::{method}(..)`")));
         true
     }
 

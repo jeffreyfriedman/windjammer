@@ -8,8 +8,16 @@ use crate::parser::*;
 
 use super::CodeGenerator;
 
-/// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name)) of a crate.
-pub type CrateDeclFacts = (std::collections::HashSet<String>, (std::collections::HashSet<String>, std::collections::HashSet<String>));
+/// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name), unit structs
+/// and their `self` methods) of a crate.
+pub type CrateDeclFacts = (
+    std::collections::HashSet<String>,
+    (
+        std::collections::HashSet<String>,
+        std::collections::HashSet<String>,
+    ),
+    std::sync::Arc<crate::resolve::UnitValueFacts>,
+);
 
 /// Is a field of type `ty` Copy, given the crate's Copy and non-Copy type names? The one rule the enum derive
 /// (`#[derive(Copy)]` when every variant field is Copy) and the crate-wide enum facts ([`crate_copy_enums`]) share.
@@ -344,7 +352,9 @@ impl CodeGenerator<'_> {
     }
 
     /// Fixpoint pass: record every struct that transitively contains a type that blocks Debug/Clone derive.
+    /// Records the file's unit structs too, before any call is emitted.
     pub(super) fn collect_trait_object_types(&mut self, program: &Program) {
+        self.idiom.unit_values.file = crate::resolve::UnitValueFacts::of(&program.items);
         self.collect_trait_object_types_all(&[program]);
     }
 
@@ -400,17 +410,31 @@ impl CodeGenerator<'_> {
         self.idiom.crate_user_type_names.contains(base) || self.user_declared_struct_names.contains(base)
     }
 
-    /// (structs of the crate that cannot derive Debug/Clone, every type name the crate declares).
-    pub fn crate_derive_facts_snapshot(&self) -> (std::collections::HashSet<String>, std::collections::HashSet<String>) {
-        (self.trait_object_types.clone(), self.idiom.crate_user_type_names.clone())
+    /// The declaration facts of a whole crate, after `collect_trait_object_types_all` and
+    /// `collect_partial_eq_types_all` ran over the same `programs`.
+    pub fn crate_decl_facts(&self, programs: &[&Program]) -> CrateDeclFacts {
+        let mut units = crate::resolve::UnitValueFacts::default();
+        for program in programs {
+            units.add(&program.items);
+        }
+        let derives = (
+            self.trait_object_types.clone(),
+            self.idiom.crate_user_type_names.clone(),
+        );
+        (
+            self.partial_eq_types_snapshot(),
+            derives,
+            std::sync::Arc::new(units),
+        )
     }
 
     /// Seed the declaration facts of the other modules of this crate before generating a file: the types that support
-    /// `PartialEq`, and the derive facts (`crate_derive_facts_snapshot`).
+    /// `PartialEq`, the derive facts and the unit structs (`crate_decl_facts`).
     pub fn set_crate_decl_facts(&mut self, facts: CrateDeclFacts) {
         self.partial_eq_types.extend(facts.0);
         self.trait_object_types.extend((facts.1).0);
         self.idiom.crate_user_type_names.extend((facts.1).1);
+        self.idiom.unit_values.crate_wide = facts.2;
     }
 
     /// TDD FIX: Check if a type is Copy, including user-defined types with @derive(Copy)

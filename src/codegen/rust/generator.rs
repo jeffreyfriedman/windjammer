@@ -291,8 +291,6 @@ pub struct CodeGenerator<'ast> {
     pub(crate) generic_user_struct_names: std::collections::HashSet<String>,
     // TUPLE STRUCT NAMES (struct Point(i32, i32)): ownership conversion in constructor calls needs owned args
     pub(crate) tuple_struct_names: std::collections::HashSet<String>,
-    /// Structs declared without fields (`struct Logger;`): the bare name is also their value expression.
-    pub(crate) unit_struct_names: std::collections::HashSet<String>,
     // USER-DEFINED COPY TYPES (@derive(Copy)): lets is_copy_type recognize them, preventing unnecessary .clone()
     pub(crate) copy_types_registry: std::collections::HashSet<String>,
     /// Types explicitly annotated with `@derive(Copy)` by the user.
@@ -636,7 +634,6 @@ impl<'ast> CodeGenerator<'ast> {
             user_declared_struct_names: std::collections::HashSet::new(),
             generic_user_struct_names: std::collections::HashSet::new(),
             tuple_struct_names: std::collections::HashSet::new(),
-            unit_struct_names: std::collections::HashSet::new(),
             copy_types_registry: std::collections::HashSet::new(),
             explicit_copy_types_registry: std::collections::HashSet::new(),
             non_copy_types_registry: std::collections::HashSet::new(),

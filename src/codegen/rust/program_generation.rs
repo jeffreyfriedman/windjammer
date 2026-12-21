@@ -289,9 +289,6 @@ impl<'ast> CodeGenerator<'ast> {
             match item {
                 Item::Struct { decl: s, .. } => {
                     self.note_declared_struct(&s.name, !s.type_params.is_empty());
-                    if s.fields.is_empty() && s.tuple_fields.is_none() && !s.is_extern {
-                        self.unit_struct_names.insert(s.name.clone());
-                    }
                 }
                 Item::Enum { decl: e, .. } => {
                     self.user_declared_struct_names.insert(e.name.clone());

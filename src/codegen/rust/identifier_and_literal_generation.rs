@@ -425,16 +425,19 @@ impl<'ast> CodeGenerator<'ast> {
             || self.ffi_module_aliases.contains(name)
     }
 
-    /// `Name.method(..)` where `Name` is declared as a unit struct (`struct Name;`, not a local) and
-    /// `Name::method` is declared with a `self` receiver: the call is a method call on the unit-struct
-    /// value. Any other type keeps the path call `Name::method(x)` (valid UFCS). Decided by the
-    /// declarations (`unit_struct_names`, the signature registry), never by the name's case.
-    pub(in crate::codegen::rust) fn names_value_receiver_call(&self, name: &str, method: &str) -> bool {
-        if !self.unit_struct_names.contains(name) || self.identifier_is_local_binding(name) || self.identifier_names_constant(name) {
-            return false;
-        }
-        self.get_signature_with_global(&format!("{name}::{method}"))
-            .is_some_and(|sig| sig.has_self_receiver)
+    /// Does `name.method(..)` keep its dot although `name` looks like a path root? An enum variant path, which
+    /// parses as one identifier (`ShaderFile::HiZCull.to_path()`), or a unit struct's value (`Logger.log(..)`),
+    /// by the rule `wj check` uses for WJ0213 ([`crate::resolve::is_unit_value_call`]).
+    pub(in crate::codegen::rust) fn dot_call_names_a_value(
+        &self,
+        name: &str,
+        method: &str,
+    ) -> bool {
+        let facts = &self.idiom.unit_values;
+        Self::is_enum_variant_qualified_path(name)
+            || !self.identifier_is_local_binding(name)
+                && !self.identifier_names_constant(name)
+                && crate::resolve::is_unit_value_call(&facts.file, &facts.crate_wide, name, method)
     }
 
     /// Single-file inline `mod gpu { … }` callees (`gpu::load_shader`) — registry cannot

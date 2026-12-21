@@ -8,6 +8,7 @@ mod prelude;
 pub use prelude::is_prelude_type;
 mod reexports;
 mod res;
+mod unit_value;
 mod uses;
 mod visibility;
 mod walk;
@@ -21,6 +22,7 @@ pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUse
 pub use res::{
     AmbiguousMethod, CallKind, CallResolution, Diagnostic, DiagnosticKind, ExprKey, FnRef, OpenTraitCall, Reason, Res, ResolveReport,
 };
+pub use unit_value::{is_unit_value_call, UnitValueFacts};
 
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};
