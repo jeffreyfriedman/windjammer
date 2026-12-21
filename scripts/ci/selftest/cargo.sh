@@ -13,6 +13,8 @@
 #   FAKE_ONLY_TARGET=1  FAKE_FAIL* / FAKE_IGNORE apply to `--test TARGET` / `--lib` runs only, not to the `all` binary
 #   FAKE_EXIT101=1      cargo exits 101 with no failed test at all
 # fake cargo: `... -- --list` prints $FAKE_TESTS as `name: test`; a run prints one line per test containing any filter argument
+# FAKE_ARGS_LOG=FILE: every test run appends its arguments; FAKE_FAIL_RUN=N with FAKE_COUNTER=FILE: FAKE_FAIL fails on the Nth run only (a flake);
+# FAKE_NOBLOCK=1: the failure prints no `---- NAME stdout ----` block, as libtest does for empty captured output
 # (a failing test: FAKE_FAIL=NAME); `mutants` prints "$FAKE_MUTANTS mutants tested".
 case "$*" in
 *mutants*) echo "${FAKE_MUTANTS:-0} mutants tested in 1m: 0 missed"; exit 0 ;;
@@ -26,6 +28,10 @@ if echo "$*" | grep -q -- "--list"; then
     for a in "$@"; do if [ "$seen" = 1 ]; then case "$a" in -*) ;; *) flt=$a ;; esac; fi; [ "$a" = "--list" ] && seen=1; done
     if echo "$*" | grep -q -- "--lib"; then grep -F -- "$flt" "$FAKE_TESTS" | sed "s/\$/: test/"; elif [ -n "$tgt" ] && [ "$tgt" != all ]; then grep "^$tgt::" "$FAKE_TESTS" | sed "s/\$/: test/"; else sed "s/\$/: test/" "$FAKE_TESTS"; fi; echo; echo "$(wc -l < "$FAKE_TESTS" | tr -d " ") tests, 0 benchmarks"; exit 0
 fi
+echo "$*" >> "${FAKE_ARGS_LOG:-/dev/null}"
+runno=1
+if [ -n "${FAKE_COUNTER:-}" ]; then runno=$(( $(cat "$FAKE_COUNTER" 2>/dev/null || echo 0) + 1 )); echo "$runno" > "$FAKE_COUNTER"; fi
+if [ -n "${FAKE_FAIL_RUN:-}" ] && [ "$runno" != "$FAKE_FAIL_RUN" ]; then FAKE_FAIL=""; fi
 # libtest's --logfile PATH: `ok|failed NAME` per test, a second channel that survives fd 1 being swapped (FAKE_NO_LOGFILE=1: absent)
 lf=""; prev=""
 for a in "$@"; do [ "$prev" = "--logfile" ] && lf=$a; prev=$a; done
@@ -85,7 +91,8 @@ failures:
     nested::bad
 
 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out"
-    printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\n%s\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n" "${fails# }" "$nested"
+    if [ "${FAKE_NOBLOCK:-}" = 1 ]; then printf "\nfailures:\n"; else
+    printf "\nfailures:\n\n---- %s stdout ----\ntest nested::proj_case ... ok\n%s\ntest result: ok. 4 passed; 0 failed (interpreted, no cargo)\n\nfailures:\n" "${fails# }" "$nested"; fi
     for f in $fails; do printf "    %s\n" "$f"; done
     echo
 fi

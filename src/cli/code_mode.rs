@@ -98,11 +98,13 @@ fn run_checked(req: &Request, entry: &std::path::Path) -> Response {
     if let Err(e) = it.load_program_at(entry) {
         return Response { exit: exit_code_for(&e), stderr: e.render(), ..Response::default() };
     }
+    let warnings = it.unbridged_extern_warnings();
     let (exit, stderr) = match it.call_main() {
         Ok(_) => (0, String::new()),
         Err(e) => (exit_code_for(&e), if matches!(e.kind, crate::interpreter::error::ErrorKind::Exit(_)) { String::new() } else { e.render() }),
     };
     let (steps, effect_calls, _) = it.usage();
+    let stderr = format!("{warnings}{stderr}");
     Response { exit, stdout: it.get_output(), stderr, diagnostics: String::new(), effects_used: it.effects_used(), steps, effect_calls }
 }
 

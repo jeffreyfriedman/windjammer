@@ -69,6 +69,8 @@ pub struct Collected<'a> {
     pub trait_method_decorators: HashMap<DefId, &'a [Decorator<'a>]>,
     /// Trait def -> its declaration; data for fact passes.
     pub trait_decls: HashMap<DefId, &'a TraitDecl<'a>>,
+    /// Struct def -> its declaration (field types: the type of `x.f`, see `walk.rs`).
+    pub struct_decls: HashMap<DefId, &'a StructDecl<'a>>,
     pub diagnostics: Vec<Diagnostic>,
     /// Roots of dependency crates mounted under the program root: `crate::` inside one means that root.
     pub crate_roots: std::collections::HashSet<DefId>,
@@ -98,6 +100,7 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         decls: HashMap::new(),
         trait_method_decorators: HashMap::new(),
         trait_decls: HashMap::new(),
+        struct_decls: HashMap::new(),
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
         own_name: None,
@@ -384,10 +387,11 @@ impl<'a> Collected<'a> {
         &mut self,
         module: DefId,
         mp: &str,
-        decl: &StructDecl<'_>,
+        decl: &'a StructDecl<'a>,
         loc: &Option<Location>,
     ) {
         let id = self.alloc_in(module, DefKind::Struct, &decl.name, mp, loc);
+        self.struct_decls.insert(id, decl);
         let d = self.defs_mut(id);
         d.is_pub = decl.is_pub;
         d.is_ctor = decl.tuple_fields.is_some();

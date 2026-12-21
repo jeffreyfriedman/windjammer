@@ -196,6 +196,19 @@ impl SemanticTokensProvider {
                 self.collect_type_tokens(pointee, tokens);
                 return;
             }
+            WJType::ClosureTrait {
+                params,
+                return_type,
+                ..
+            } => {
+                for p in params {
+                    self.collect_type_tokens(p, tokens);
+                }
+                if let Some(ret) = return_type {
+                    self.collect_type_tokens(ret, tokens);
+                }
+                return;
+            }
             WJType::TraitObject(name) => name.as_str(),
             WJType::ImplTrait(name) => name.as_str(),
             WJType::Associated(base, _assoc) => base.as_str(),
