@@ -935,6 +935,20 @@ impl Interpreter {
         drop(it);
         self.bind_links(f, first_param_var);
 
+        // `@requires` / `@ensures`: preconditions now, entry snapshot for the postconditions
+        let contracts = Self::has_contracts(f);
+        let mut entry = Vec::new();
+        let bind_err = match bind_err {
+            None if contracts => match self.check_requires(f) {
+                Ok(()) => {
+                    entry = self.snapshot_for_ensures(f);
+                    None
+                }
+                Err(e) => Some(e),
+            },
+            other => other,
+        };
+
         let r = match bind_err {
             Some(e) => Err(e),
             None => {
@@ -946,6 +960,14 @@ impl Interpreter {
         let r = match r {
             Err(Ctl::Return(v)) => Ok(v),
             Err(Ctl::Break(_)) | Err(Ctl::Continue(_)) => Err(semantic("`break`/`continue` outside of a loop")),
+            other => other,
+        };
+        // every exit path (`return`, `?`, the tail value) arrives here as one outcome: check `@ensures` once
+        let r = match r {
+            Ok(v) if contracts => match self.check_ensures(f, entry, &v) {
+                Ok(()) => Ok(v),
+                Err(e) => Err(e),
+            },
             other => other,
         };
         if let Ok(v) = &r {

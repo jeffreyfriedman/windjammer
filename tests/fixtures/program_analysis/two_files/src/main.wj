@@ -1,3 +1,4 @@
+// oracle: check
 use crate::dep
 
 fn relay(edit items: Vec<int>) {
@@ -7,5 +8,6 @@ fn relay(edit items: Vec<int>) {
 fn main() {
     let v: Vec<int> = Vec::new()
     relay(edit v)
+//~@16+1 ERROR WJ0051 `v` is changed but
     println("${v.len()}")
 }

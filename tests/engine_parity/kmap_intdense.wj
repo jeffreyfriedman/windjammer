@@ -25,6 +25,7 @@ fn digest(m: &HashMap<int, int>) -> int {
 }
 
 fn get_or(m: &HashMap<int, int>, k: int, d: int) -> int {
+//~@14+1 ERROR W0001 explicit ownership annotation
     match m.get(&k) {
         Some(v) => *v,
         None => d,

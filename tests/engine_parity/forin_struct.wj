@@ -1,3 +1,4 @@
+// oracle: check
 // `for` loops over a Vec of structs in every form the compiler accepts: a loop variable the body only reads (a copy
 // of each element), one the body changes over a local, a field and a `&mut` parameter (it writes through to its
 // element), `&v`, `&mut v` and `iter_mut()`, with `continue`, `break` and an early `return`, nested loops over one
@@ -54,6 +55,7 @@ fn step(edit v: Vec<E>, dt: f32) {
 
 fn damp(edit v: Vec<E>) {
     for mut p in v.iter_mut() {
+//~@20+8 ERROR W0003 explicit .iter() call
         p.vel.y = p.vel.y * 0.5
         p.hp -= 0.25
     }

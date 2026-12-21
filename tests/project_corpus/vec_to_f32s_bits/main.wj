@@ -1,3 +1,4 @@
+// oracle: check
 // Vec<f64>.to_f32s() rounds to nearest-even like `as f32`; a NaN becomes a quiet NaN that keeps its sign and the top
 // 22 payload bits of its f64 mantissa (bits 50..29), computed with bit operations on both engines.
 // Each line is the f32 bit pattern (decimal) of one element, in order; the expected values come from Python's struct module.

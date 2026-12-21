@@ -1,3 +1,4 @@
+// oracle: check
 // Writing loops whose bodies read locals the scan cannot vouch for: one without a declared type (an integer), one
 // declared with the other float width, a reference parameter, and last an integer local whose square overflows after
 // the turn's first store. Under `--for-mut-lower` they keep the write-back loop (resolved/formut.rs), so the failing
@@ -28,6 +29,7 @@ fn wide(edit v: Vec<C>, k: f64) {
 }
 
 fn by_ref(edit v: Vec<C>, k: &f32) {
+//~@30+1 ERROR W0001 explicit ownership annotation
     for p in mut v {
         p.y += k
     }

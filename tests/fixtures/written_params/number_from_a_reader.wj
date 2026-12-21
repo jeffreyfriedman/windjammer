@@ -1,7 +1,9 @@
+// oracle: check
 fn look(x: int) -> int { x + 100 }
 fn ret(edit n: int) -> int {
     n = look(n) - 98
     return n + 1
+//~@5+6 WARN W0009 trailing `return` is redundant
 }
 fn bound(edit n: int) -> int {
     n = look(n) - 98
@@ -21,6 +23,7 @@ impl C {
     fn ret(self, edit n: int) -> int {
         n = look(n) - 98
         return n + 1
+//~@9+6 WARN W0009 trailing `return` is redundant
     }
 }
 fn main() {
@@ -30,6 +33,7 @@ fn main() {
     let b = bound(edit n)
     println("${b} ${n}")
     let c = some(edit n).unwrap()
+//~@26+6 ERROR W0002 explicit .unwrap() call
     println("${c} ${n}")
     let mut o: Vec<int> = Vec::new()
     pushed(edit n, edit o)
