@@ -1,7 +1,10 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF]
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME][,OPT]|tests3os:NAME[,NAME][,OPT]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF]
 //        (--macos picks the runner label of the macOS shards; a shard GitHub gave no runner is retried with macos-15-intel; at most 5 macOS shards across open tickets, exit 15)
+//        OPT (tests: and tests3os: only, any order, after the names): repeat=N (1..100) runs the named tests N times (built once; each iteration's
+//        full output is its own artifact file target/shard-logs/iter-NN.log and shard.json "iterations" lists the failed names per iteration);
+//        nocapture=1 passes --nocapture. Unknown options and bad values are refused (exit 4): A tested commit whose own scripts/ci/shard.wj or offload.yml predates the options is refused too (they would be silently ignored). e.g. tests:test_crate_mut_receiver_test,test_framework_lib_name_test,repeat=10,nocapture=1
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
 //        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
 //        The job-spec commit records the PR's merge base (trailers Platform-cfg-base / Platform-cfg-allow-introduce, read by
@@ -15,16 +18,17 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
-//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; lane scrub cases p1-p8 (real execute.sh, needs WJ_CI_REWRITE)
+//   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1-m11, w1-w4) shown refused; d1 (diff_scan cache keyed by the full shas, one-pass matcher, invalid-byte fixture); the cases that run the
+//        real history-rewrite scripts (m12, m12b, m14, lane scrub cases p1-p9) need WJ_CI_REWRITE and SKIP, saying so, when it is unset
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 scrub / workflow refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy, 15 macOS cap (5 in flight, GitHub Free).
 //
 // Locations come from the environment, never from the clone path: WJ_CI_ROOT (the checkout holding the workflow and scripts/ci,
 // set by ci.sh), WJ_CI_HOME (default ~/.wj-ci), SCRATCH (the scrub mirror directory of execute.sh), WJ_CI_REWRITE (the
-// history-rewrite directory; default: [consumer] next to the main checkout) and WJ_CI_SCRATCH (the scrub mirror directory;
+// history-rewrite directory; no default: a directory beside the clone is never read) and WJ_CI_SCRATCH (the scrub mirror directory;
 // the plain SCRATCH of the shell is never read). The public URL, the remote and gh are fixed outside the selftest, and the
-// printed push / delete line must equal the canonical allow-rule line (HOME's histscrub mirror) or ci.sh exits 10.
+// printed push / delete line must equal the canonical allow-rule line (the per-OS cache root's windjammer/histscrub mirror) or ci.sh exits 10.
 // execute.sh owns the mirror locks and ci.sh never takes them. submit runs `LANE=ci/lane-N execute.sh phase1-build`: the build is private to
 // the lane ($SCRATCH/windjammer.ci-lock.ci-lane-N, windjammer.git.build.ci-lane-N), so all four public lanes scrub in parallel; only the swap
 // into the approved path takes the global $SCRATCH/windjammer.ci-lock (seconds). ci.sh refuses (14) while a publish or a whole-run
@@ -71,6 +75,8 @@ struct Cfg {
     gh: string,
     base_ref: string,
     selftest: bool,
+    canon: string,
+    canon_err: string,
 }
 
 // a gate verdict: code 0 = pass
@@ -173,20 +179,116 @@ fn is_sha40(s: string) -> bool {
     s.len() == 40 && is_hex(s)
 }
 
+// ---- the per-OS cache root (std has no cache-dir function; this is the one resolver) -----------------------------------------
+
+// the OS family from its two probes: the OS variable (Windows sets OS=Windows_NT) and `uname -s` (Darwin, Linux, MINGW*/MSYS*/CYGWIN* under Git for Windows).
+// Fails closed: a failed or unrecognized probe is an Err, never a default to "linux".
+fn os_family(os_var: string, uname: string, uname_status: int) -> Result<string, string> {
+    if os_var == "Windows_NT" {
+        return Ok("windows")
+    }
+    let u = strings.trim(uname)
+    if uname_status != 0 || u == "" {
+        return Err("G1d: cannot tell the OS (`uname -s` failed or printed nothing); refusing to guess the histscrub root")
+    }
+    if u.starts_with("MINGW") || u.starts_with("MSYS") || u.starts_with("CYGWIN") {
+        return Ok("windows")
+    }
+    if u == "Darwin" {
+        return Ok("macos")
+    }
+    if u == "Linux" {
+        return Ok("linux")
+    }
+    Err("G1d: unrecognized OS '" + u + "' from `uname -s`; refusing to guess the histscrub root")
+}
+
+// absolute: /... (Unix, MSYS) or X:/... (Windows drive, already forward-slashed)
+fn is_abs_path(p: string) -> bool {
+    if p.starts_with("/") {
+        return true
+    }
+    if p.len() < 3 {
+        return false
+    }
+    let cs = strings.chars(p)
+    let drive = cs[0]
+    ((drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')) && cs[1] == ':' && cs[2] == '/'
+}
+
+// the allow-rule line is unquoted, so the root may hold only [A-Za-z0-9/._:-]: no space, ;, $, #, quote or backslash
+fn root_chars_ok(p: string) -> bool {
+    for c in strings.chars(p) {
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || c == ':' || c == '-'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+// the per-user cache root: macOS $HOME/Library/Caches, Linux $HOME/.cache, Windows %LOCALAPPDATA% (forward slashes, so the line is the
+// same for every sh that runs it). XDG_CACHE_HOME is deliberately NOT an input: our sessions export XDG_CACHE_HOME=$TMPDIR/ghcache
+// for gh, and that must never move the canonical root (the owner's allow rule is one fixed line per machine).
+// Every input is validated before a line is built: non-empty, absolute, and only [A-Za-z0-9/._:-].
+fn cache_root_for(os: string, home: string, localappdata: string) -> Result<string, string> {
+    let name = if os == "windows" { "LOCALAPPDATA" } else { "HOME" }
+    let base = if os == "windows" { strings.replace(localappdata, "\\", "/") } else { home }
+    if base == "" {
+        return Err("G1d: " + name + " is empty or unset; refusing to build the allow-rule line")
+    }
+    if !is_abs_path(base) {
+        return Err("G1d: " + name + " '" + base + "' is not an absolute path; refusing to build the allow-rule line")
+    }
+    let root = if os == "windows" { base } else if os == "macos" { base + "/Library/Caches" } else { base + "/.cache" }
+    if !root_chars_ok(root) {
+        return Err("G1d: " + name + " '" + base + "' has a character outside [A-Za-z0-9/._:-] (space, ;, $, #, quote ...); refusing to build the allow-rule line")
+    }
+    Ok(root)
+}
+
+// HOME, or USERPROFILE where a native Windows shell sets no HOME
+fn home_dir() -> string {
+    getenv_or("HOME", env.get_or("USERPROFILE", ""))
+}
+
+fn histscrub_dir_for(os: string, home: string, localappdata: string) -> Result<string, string> {
+    match cache_root_for(os, home, localappdata) {
+        Ok(root) => Ok(root + "/windjammer/histscrub"),
+        Err(e) => Err(e),
+    }
+}
+
+// the canonical scrub scratch of this machine from its raw probes (pure, so the selftest injects every hostile value)
+fn canon_scratch_for(os_var: string, uname: string, uname_status: int, home: string, localappdata: string) -> Result<string, string> {
+    match os_family(os_var, uname, uname_status) {
+        Ok(os) => histscrub_dir_for(os, home, localappdata),
+        Err(e) => Err(e),
+    }
+}
+
+// the real probes, `uname` called exactly once per run (cfg_from_env stores the verdict in Cfg)
+fn canon_scratch_probe() -> Result<string, string> {
+    let o = run("uname -s 2>/dev/null")
+    canon_scratch_for(env.get_or("OS", ""), o.out, o.status, home_dir(), env.get_or("LOCALAPPDATA", ""))
+}
+
 // ---- configuration -------------------------------------------------------------------------------------------------
 
 fn cfg_from_env() -> Cfg {
-    let home = env.get_or("HOME", "")
+    let home = home_dir()
     let root = getenv_or("WJ_CI_ROOT", out_of("git rev-parse --show-toplevel 2>/dev/null"))
-    let scratch = getenv_or("WJ_CI_SCRATCH", home + "/Library/Caches/windjammer/histscrub")
-    let mut rewrite = env.get_or("WJ_CI_REWRITE", "")
-    if rewrite == "" {
-        // [consumer] sits next to the main checkout: <main>/../[consumer] (the main checkout is the parent of the git common dir)
-        let common = out_of("git -C " + quote(root) + " rev-parse --path-format=absolute --git-common-dir 2>/dev/null")
-        if common != "" {
-            rewrite = out_of("dirname \"$(dirname " + quote(common) + ")\"") + "/[consumer]/history-rewrite"
-        }
+    let canon = canon_scratch_probe()
+    let mut canon_scratch = ""
+    let mut canon_err = ""
+    match canon {
+        Ok(d) => { canon_scratch = d },
+        Err(e) => { canon_err = e },
     }
+    // on a refused root the default scratch is a path that cannot exist; every printed line is refused by G1d anyway
+    let scratch = getenv_or("WJ_CI_SCRATCH", if canon_err == "" { canon_scratch } else { "/nonexistent-histscrub-refused" })
+    // the history-rewrite directory comes only from WJ_CI_REWRITE: never guessed from the clone's location (a fresh clone has no sibling repos)
+    let rewrite = env.get_or("WJ_CI_REWRITE", "")
     let map_dir = scratch + "/backup-pre-rewrite/windjammer.filter-repo-maps"
     Cfg {
         root: root,
@@ -195,7 +297,7 @@ fn cfg_from_env() -> Cfg {
         mirror: scratch + "/windjammer.git",
         verify: scratch + "/windjammer.verify",
         map: map_dir + "/commit-map",
-        patterns: rewrite + "/forbidden-patterns.txt",
+        patterns: if rewrite == "" { "" } else { rewrite + "/forbidden-patterns.txt" },
         rewrite: rewrite,
         slug: PUBLIC_SLUG,
         push_url: PUBLIC_URL,
@@ -203,6 +305,8 @@ fn cfg_from_env() -> Cfg {
         gh: "gh",
         base_ref: "refs/heads/next/v0.50.0",
         selftest: false,
+        canon: canon_scratch,
+        canon_err: canon_err,
     }
 }
 
@@ -226,9 +330,9 @@ fn lane_name(n: int) -> string {
     "ci/lane-" + n.to_string()
 }
 
-// the canonical allow-rule line: HOME's histscrub mirror, the public URL, exactly one lane ref (design section 9)
-fn canonical(lane: string, del: bool) -> string {
-    let m = env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git"
+// the canonical allow-rule line: the machine canonical histscrub mirror (per-OS root), the public URL, exactly one lane ref (design section 9)
+fn canonical_for(scratch: string, lane: string, del: bool) -> string {
+    let m = scratch + "/windjammer.git"
     if del {
         "git -C " + m + " push " + PUBLIC_URL + " --delete refs/heads/" + lane
     } else {
@@ -237,6 +341,14 @@ fn canonical(lane: string, del: bool) -> string {
 }
 
 fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
+    if cfg.canon_err != "" {
+        return Err(cfg.canon_err)
+    }
+    line_for_canon(cfg, cfg.canon, lane, del)
+}
+
+// `canon_scratch` is the machine canonical scrub scratch (Cfg.canon, resolved once by cfg_from_env); a parameter so the selftest can stand in for each OS
+fn line_for_canon(cfg: Cfg, canon_scratch: string, lane: string, del: bool) -> Result<string, string> {
     if !lane_ok(lane) {
         return Err("G1d: lane name '" + lane + "' is not exactly one of ci/lane-1, ci/lane-2, ci/lane-3, ci/lane-4")
     }
@@ -245,8 +357,8 @@ fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
     } else {
         "git -C " + cfg.mirror + " push " + cfg.push_url + " refs/heads/" + lane + ":refs/heads/" + lane
     }
-    if !cfg.selftest && line != canonical(lane, del) {
-        return Err("G1d: the line to print differs from the allow-rule line (" + canonical(lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path")
+    if !cfg.selftest && line != canonical_for(canon_scratch, lane, del) {
+        return Err("G1d: the line to print differs from the allow-rule line (" + canonical_for(canon_scratch, lane, del) + "); WJ_CI_SCRATCH must be unset or the canonical histscrub path (" + canon_scratch + ")")
     }
     Ok(line)
 }
@@ -389,14 +501,54 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
     run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin " + opts)
 }
 
-// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (jq regex, case-insensitive)
+// The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
+// alternation ONCE and keep every commit header plus every +/- line that matches (anywhere in the line, the +/- included, lookbehinds
+// seeing the real context). --no-unicode = byte semantics: in PCRE2's invalid-UTF mode `.` cannot step over an invalid byte, so a match
+// after one (Latin-1 text, binary blobs under --text) would be skipped and G1c would fail open. The old jq program recompiled the regex for every line and took minutes on 150 commits (exit 1 = no match is fine).
+const SCAN_FILTER: string = "scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --no-unicode --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
+
+// the cache key of one scan: the FULL sha of the lane head, every excluded public sha (sorted), the regex and the binary flag.
+// The scan is a pure function of these (a commit's diff never changes under its sha), so a repeated submit at the same shas skips it.
+// Empty when the lane does not resolve (then nothing is cached).
+fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> string {
+    if !is_sha40(head) {
+        return ""
+    }
+    let pub_list = strings.join(shas, "\n")
+    out_of("{ printf '%s\\n' scan-v2 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+}
+
+// short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
+// Cached by diff_scan_key under <home>/scan-cache; only a scan that exited 0 is stored, so a failed scan is never replayed.
 fn diff_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool) -> Out {
-    let mut revs = lane + "\n"
+    diff_scan_with(cfg, lane, shas, re, binary, false)
+}
+
+// force_perl: the selftest's way to run the perl matcher on a machine that has rg
+fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool, force_perl: bool) -> Out {
+    // resolve the lane ONCE: the key and the scanned range use the same sha, so a lane ref that moves meanwhile cannot store one head's result under another's key
+    let resolved = out_of("git -C " + quote(cfg.mirror) + " rev-parse --verify " + quote(lane + "^{commit}") + " 2>/dev/null")
+    let head = if is_sha40(resolved) { resolved } else { lane }
+    let key = diff_scan_key(resolved, shas, re, binary)
+    let cache = cfg.home + "/scan-cache/" + key
+    // fail closed: a hit needs ONE successful read whose first line is the marker; an unreadable, empty or truncated entry is a miss (rescan), never a clean pass
+    if key != "" {
+        let hit = run("head -n 1 " + quote(cache) + " | grep -qx 'scan-v2 ok' && tail -n +2 " + quote(cache))
+        if hit.status == 0 {
+            return Out { status: 0, out: hit.out, err: "" }
+        }
+    }
+    let mut revs = head + "\n"
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
-    run("bash -c " + quote("set -o pipefail; " + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" }) + "-p --format='@@C %h' | jq -R -n -r --arg re " + quote(re) + " " + quote(prog)))
+    let script = "set -o pipefail; " + SCAN_FILTER + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin -m " + (if binary { "--text " } else { "" })
+        + "-p --format='@@C %h' | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
+    let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
+    if o.status == 0 && key != "" {
+        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
+    }
+    o
 }
 
 // G1c: in lane minus the public refs, no commit has a trailer line or a forbidden pattern in its message or idents, no
@@ -567,6 +719,77 @@ fn mac_count(matrix: string) -> int {
     strings.split(matrix, "\"os\":\"macos").len() - 1
 }
 
+// A tests:/tests3os: job body is NAME[,NAME][,repeat=N][,nocapture=1] (testsmac: takes names only). The names go through the one name
+// validator below (names_of / name_ok), so every kind shares one rule for a name. An option is `repeat=N` (a whole number 1..100, no leading
+// zero) or `nocapture=0|1`, each at most once. Err on an unknown option, a bad value, a repeated option or no name (fail closed: a typo must
+// not run the default once). `extra` is the matrix fields to add (empty without options).
+struct TestsSpec {
+    names: string,
+    extra: string,
+}
+
+fn spec_of(job: string, kind: string, opts_ok: bool) -> Result<TestsSpec, string> {
+    let rest = job[kind.len() + 1..job.len()].to_string()
+    let mut names: Vec<string> = Vec::new()
+    let mut repeat = ""
+    let mut nocapture = ""
+    if rest.len() == 0 {
+        return Err(kind + ": needs at least one name")
+    }
+    for t in strings.split(rest, ",") {
+        if opts_ok && strings.contains(t, "=") {
+            let kv = strings.split(t, "=")
+            let key = kv[0]
+            let val = if kv.len() == 2 { kv[1] } else { "" }
+            if key == "repeat" {
+                let v = val.parse::<int>().unwrap_or(-1)
+                if kv.len() != 2 || v < 1 || v > 100 || v.to_string() != val {
+                    return Err(kind + ": repeat=N needs a whole number 1..100 (got '" + t + "')")
+                }
+                if repeat != "" {
+                    return Err(kind + ": repeat given twice")
+                }
+                repeat = val
+            } else if key == "nocapture" {
+                if kv.len() != 2 || (val != "0" && val != "1") {
+                    return Err(kind + ": nocapture=1 (or 0) (got '" + t + "')")
+                }
+                if nocapture != "" {
+                    return Err(kind + ": nocapture given twice")
+                }
+                nocapture = val
+            } else {
+                return Err(kind + ": unknown option '" + key + "' (takes repeat=N and nocapture=1)")
+            }
+        } else if name_ok(t) {
+            names.push(t)
+        } else {
+            let tail = if opts_ok { "; options are repeat=N and nocapture=1" } else { "; this job takes no options" }
+            return Err(kind + ": each name is [#@%~]word(::word)* with word = letters, digits, underscore (no empty entry, space, quote, backslash or newline)" + tail)
+        }
+    }
+    if names.len() == 0 {
+        return Err(kind + ": needs at least one name")
+    }
+    let mut extra = ""
+    if repeat != "" {
+        extra = extra + ",\"repeat\":" + repeat
+    }
+    if nocapture != "" {
+        extra = extra + ",\"nocapture\":" + nocapture
+    }
+    Ok(TestsSpec { names: strings.join(names, ","), extra: extra })
+}
+
+// the same entries with the option fields appended (an empty `extra` leaves them byte-identical)
+fn with_extra(e: Vec<string>, extra: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for x in e {
+        out.push(x[0..x.len() - 1].to_string() + extra + "}")
+    }
+    out
+}
+
 fn entries(os: string, kind: string, count: int, timeout: int, names: string) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
     let mut k = 0
@@ -577,7 +800,39 @@ fn entries(os: string, kind: string, count: int, timeout: int, names: string) ->
     out
 }
 
-// the matrix of a job preset (a lane caps at 10 shards and 4 macOS): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
+// one test-name list for tests:, tests3os: and testsmac:. Each entry is an optional leading marker (# job steps, @ target, % lib, ~ filter) and
+// then `::`-joined segments of [A-Za-z0-9_]; no empty entry, no space, quote, backslash, newline, shell or JSON metacharacter ever reaches the matrix
+fn name_char_ok(c: int) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn name_ok(entry: string) -> bool {
+    let mut body = entry
+    if entry.starts_with("#") || entry.starts_with("@") || entry.starts_with("%") || entry.starts_with("~") {
+        body = entry[1..entry.len()].to_string()
+    }
+    if body.len() == 0 {
+        return false
+    }
+    for seg in strings.split(body, "::") {
+        if seg.len() == 0 {
+            return false
+        }
+        for c in strings.chars(seg) {
+            if !name_char_ok(c as int) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn names_of(job: string, kind: string) -> Result<string, string> {
+    let spec = spec_of(job, kind, false)?
+    Ok(spec.names)
+}
+
+// the matrix of a job preset (a lane caps at 10 shards and 4 macOS); testsmac:NAMES one macOS shard (the half of a macOS suite shard that outgrew the 120-minute cap): full = Linux 5 + Windows 3 + macOS 2; linux 8; windows 6; mutants 10; tests:NAMES one Linux shard (a tests shard ignores --shard, so more would repeat the same run); tests3os:NAMES one shard per OS
 fn matrix_for(job: string) -> Result<string, string> {
     let mut e: Vec<string> = Vec::new()
     if job == "full" {
@@ -595,23 +850,21 @@ fn matrix_for(job: string) -> Result<string, string> {
     } else if job == "mutants" {
         e = entries("linux", "mutants", 10, 350, "")
     } else if job.starts_with("tests3os:") {
-        let names = job[9..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("tests3os: needs names without spaces or quotes")
-        }
-        e = entries("linux", "tests", 1, 120, names)
-        for x in entries("windows", "tests", 1, 120, names) {
+        let spec = spec_of(job, "tests3os", true)?
+        let names = spec.names
+        e = with_extra(entries("linux", "tests", 1, 120, names), spec.extra)
+        for x in with_extra(entries("windows", "tests", 1, 120, names), spec.extra) {
             e.push(x)
         }
-        for x in entries("macos", "tests", 1, 120, names) {
+        for x in with_extra(entries("macos", "tests", 1, 120, names), spec.extra) {
             e.push(x)
         }
+    } else if job.starts_with("testsmac:") {
+        let names = names_of(job, "testsmac")?
+        e = entries("macos", "tests", 1, 120, names)
     } else if job.starts_with("tests:") {
-        let names = job[6..job.len()].to_string()
-        if names.len() == 0 || strings.contains(names, "\"") || strings.contains(names, " ") {
-            return Err("tests: needs names without spaces or quotes")
-        }
-        e = entries("linux", "tests", 1, 120, names)
+        let spec = spec_of(job, "tests", true)?
+        e = with_extra(entries("linux", "tests", 1, 120, spec.names), spec.extra)
     } else if job.starts_with("suite:") {
         let p = strings.split(job, ":")
         if p.len() != 3 || (p[1] != "linux" && p[1] != "windows" && p[1] != "macos") {
@@ -623,7 +876,7 @@ fn matrix_for(job: string) -> Result<string, string> {
         }
         e = entries(p[1], "suite", n, 120, "")
     } else {
-        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME], tests3os:NAME[,NAME], suite:OS:N)")
+        return Err("unknown job '" + job + "' (full, linux, windows, mutants, tests:NAME[,NAME][,repeat=N][,nocapture=1], tests3os:NAME[,NAME][,OPT], testsmac:NAME[,NAME], suite:OS:N)")
     }
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
@@ -810,10 +1063,15 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string, mirror_j: string, mirror_s
 
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
-    if first == "tests" || first == "tests3os" {
+    if first == "tests" || first == "tests3os" || first == "testsmac" {
         let rest = job[first.len() + 1..job.len()].to_string()
-        let names = strings.split(rest, ",")[0]
-        "tests-" + strings.replace(strings.replace(strings.replace(strings.replace(names, "@", ""), "~", ""), "%", ""), "::", "-")
+        let mut first_name = ""
+        for t in strings.split(rest, ",") {
+            if first_name == "" && !strings.contains(t, "=") {
+                first_name = t
+            }
+        }
+        first + "-" + strings.replace(strings.replace(strings.replace(strings.replace(first_name, "@", ""), "~", ""), "%", ""), "::", "-")
     } else {
         strings.replace(job, ":", "-")
     }
@@ -848,6 +1106,36 @@ fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
         return ""
     }
     "submit: --ecosystem-ref would be ignored: " + sha[0..7].to_string() + " carries its own " + wf + " without the eco_ref plumbing and the run uses that copy. Rebase the tested commit onto a base that has the ecosystem-ref change (PR #32), or drop --ecosystem-ref"
+}
+
+// "" when the tested tree can honor the job's repeat=/nocapture= options, else the refusal message. make_job_commit overlays a tool file only
+// into a base that lacks it, so a tested commit that carries its own pre-#54 scripts/ci/shard.wj or offload.yml runs that copy, which ignores
+// SHARD_REPEAT / SHARD_NOCAPTURE: the run would report green without repeating or uncapturing anything. A file the tree lacks is overlaid, so it is fine.
+fn option_plumbing_refusal(repo: string, sha: string, matrix: string) -> string {
+    if env.get_or("WJ_CI_FORCE_TOOLS", "") != "" {
+        return ""
+    }
+    let mut opts = Vec::new()
+    if strings.contains(matrix, "\"repeat\":") {
+        opts.push("repeat")
+    }
+    if strings.contains(matrix, "\"nocapture\":") {
+        opts.push("nocapture")
+    }
+    for opt in opts {
+        let upper = if opt == "repeat" { "SHARD_REPEAT" } else { "SHARD_NOCAPTURE" }
+        let probes = [[".github/workflows/offload.yml", upper], ["scripts/ci/shard.wj", "--" + opt]]
+        for pr in probes {
+            let f = pr[0]
+            if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + f + " 2>/dev/null").status != 0 {
+                continue
+            }
+            if run("git -C " + quote(repo) + " show " + sha + ":" + f + " | grep -q -e " + quote(pr[1])).status != 0 {
+                return "submit: " + opt + "= would be silently ignored: " + sha[0..7].to_string() + " carries its own " + f + " without " + pr[1] + " (the harness overlays a tool file only into a base that lacks it, so the run uses that older copy and would report green without honoring " + opt + "=). Merge a base that has the repeat/nocapture change (PR #54) into the tested commit, or drop " + opt + "="
+            }
+        }
+    }
+    ""
 }
 
 // `trailers` ("" or job_trailers) end the commit message.
@@ -1002,7 +1290,7 @@ fn lane_order(job: string, want: int) -> Vec<int> {
     if want > 0 {
         return [want]
     }
-    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("suite:") {
+    if job.starts_with("tests:") || job.starts_with("tests3os:") || job.starts_with("testsmac:") || job.starts_with("suite:") {
         return [3, 4, 1, 2]
     }
     [1, 2, 3, 4]
@@ -1171,7 +1459,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let base_arg = flag(args, "--base", "")
     let eco = flag(args, "--ecosystem-ref", "")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF] [--ecosystem-ref FULL_SHA]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|testsmac:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF] [--ecosystem-ref FULL_SHA]")
         return 4
     }
     let eco_bad = eco_arg_refusal(eco)
@@ -1200,6 +1488,11 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
             say("submit: " + e)
             return 4
         },
+    }
+    let opt_old = option_plumbing_refusal(repo, sha, matrix)
+    if opt_old != "" {
+        say(opt_old)
+        return 4
     }
     // the PR's real merge base, recorded in the job-spec commit: the lane never reads a base branch of the public repo
     match refresh_base(repo, cfg.base_ref) {
@@ -1618,6 +1911,7 @@ fn world_cfg(real: Cfg, dir: string) -> Cfg {
         patterns: dir + "/rewrite/forbidden-patterns.txt", rewrite: dir + "/rewrite", slug: "selftest/windjammer",
         push_url: "https://example.invalid/windjammer", remote: dir + "/remote.git", gh: "sh " + dir + "/gh", base_ref: "refs/heads/next/v0.50.0",
         selftest: true,
+        canon: "", canon_err: "",
     }
 }
 
@@ -1664,8 +1958,27 @@ fn mirror_amend(w: World, path: string, content: string, msg: string) {
     run(cmd)
 }
 
+// mirror_amend with printf %b content (octal escapes like \\0377 put raw bytes in the blob)
+fn mirror_amend_raw(w: World, path: string, content: string, msg: string) {
+    let m = w.cfg.mirror
+    let cmd = "set -e; export GIT_INDEX_FILE=" + quote(w.dir + "/amend.idx") + " GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(m)
+        + "; git read-tree refs/heads/" + w.lane + "; printf '%b\\n' " + quote(content) + " > " + quote(w.dir + "/amend.f")
+        + "; b=$(git hash-object -w " + quote(w.dir + "/amend.f") + "); git update-index --add --cacheinfo 100644,$b," + path
+        + "; t=$(git write-tree); p=$(git rev-parse refs/heads/" + w.lane + "^); j=$(git commit-tree $t -p $p -m " + quote(msg)
+        + "); git update-ref refs/heads/" + w.lane + " $j; git pack-refs --all"
+    run(cmd)
+}
+
 fn touch_verify(w: World, stamp: string) {
     run("touch " + (if stamp == "" { "" } else { "-t " + stamp + " " }) + quote(w.cfg.verify))
+}
+
+// 10 when a resolver verdict is a refusal (Err), else 0
+fn refused(r: Result<string, string>) -> int {
+    match r {
+        Ok(_) => 0,
+        Err(_) => 10,
+    }
 }
 
 fn show(name: string, what: string, expect: int, got: int, detail: string) -> bool {
@@ -1768,7 +2081,7 @@ fn fetch_code(w: World) -> int {
 
 fn with_root(c: Cfg, root: string) -> Cfg {
     Cfg { root: root, home: c.home, scratch: c.scratch, mirror: c.mirror, verify: c.verify, map: c.map, patterns: c.patterns,
-        rewrite: c.rewrite, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest }
+        rewrite: c.rewrite, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest, canon: c.canon, canon_err: c.canon_err }
 }
 
 fn blank_ticket() -> Ticket {
@@ -1845,11 +2158,30 @@ fn gap_case(real: Cfg, name: string) -> bool {
         return ok
     }
     if name == "g6" {
-        // the printed command must be the owner's allow-rule line byte for byte (canonical HOME path; the shell's SCRATCH is not read)
+        // the printed command must be the owner's allow-rule line byte for byte (the shell's SCRATCH is not read). `want` is an independent
+        // literal per OS, never the resolver's own output: macOS is pinned to $HOME/Library/Caches, Linux to $HOME/.cache
         let c = cfg_from_env()
-        let want = "git -C " + env.get_or("HOME", "") + "/Library/Caches/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let uname = out_of("uname -s 2>/dev/null")
+        let home = home_dir()
+        let mut root = ""
+        let mut fam = ""
+        if uname == "Darwin" {
+            root = home + "/Library/Caches"
+            fam = "macos"
+        } else if uname == "Linux" {
+            root = home + "/.cache"
+            fam = "linux"
+        } else {
+            root = strings.replace(env.get_or("LOCALAPPDATA", ""), "\\", "/")
+            fam = "windows"
+        }
+        let want = "git -C " + root + "/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let want_del = "git -C " + root + "/windjammer/histscrub/windjammer.git push https://github.com/jeffreyfriedman/windjammer --delete refs/heads/ci/lane-1"
         let got = push_cmd(c, "ci/lane-1") ?? ""
-        let a = show("g6", "cfg_from_env prints the allow-rule line", 0, if got == want { 0 } else { 1 }, got)
+        let a = show("g6", "cfg_from_env prints the allow-rule line (literal " + fam + " root)", 0, if got == want { 0 } else { 1 }, got)
+        let gotd = delete_cmd(c, "ci/lane-1") ?? ""
+        let e = show("g6", "cfg_from_env prints the matching --delete line", 0, if gotd == want_del { 0 } else { 1 }, gotd)
+        let f = show("g6", "the OS family agrees with uname (Darwin is macos, Linux is linux)", 0, if canon_scratch_probe() == Ok(root + "/windjammer/histscrub") { 0 } else { 1 }, fam)
         // outside the selftest a different mirror path or URL must exit 10 instead of printing a line the allow rule does not cover
         let mut other = c
         other.scratch = "/tmp/elsewhere"
@@ -1858,7 +2190,84 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let mut url = c
         url.push_url = "https://example.invalid/windjammer"
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
-        return a && b && d
+        return a && b && d && e && f
+    }
+    if name == "c1" {
+        // the per-OS cache root: resolved from injected OS and env inputs, so one machine proves all three
+        let a = show("c1", "macOS root is $HOME/Library/Caches", 0, if histscrub_dir_for("macos", "/Users/u", "C:\\L") == Ok("/Users/u/Library/Caches/windjammer/histscrub") { 0 } else { 1 }, "")
+        let b = show("c1", "Linux root is $HOME/.cache", 0, if histscrub_dir_for("linux", "/home/u", "") == Ok("/home/u/.cache/windjammer/histscrub") { 0 } else { 1 }, "")
+        let d = show("c1", "Windows root is %LOCALAPPDATA% with forward slashes", 0, if histscrub_dir_for("windows", "", "C:\\Users\\u\\AppData\\Local") == Ok("C:/Users/u/AppData/Local/windjammer/histscrub") { 0 } else { 1 }, "")
+        let e = show("c1", "OS family from OS and uname probes", 0, if os_family("", "Darwin\n", 0) == Ok("macos") && os_family("", "Linux", 0) == Ok("linux") && os_family("Windows_NT", "", 1) == Ok("windows") && os_family("", "MINGW64_NT-10.0", 0) == Ok("windows") { 0 } else { 1 }, "")
+        let f = show("c1", "a failed or unknown uname refuses (no default to linux)", 10, if os_family("", "", 127).is_err() && os_family("", "Linux", 1).is_err() && os_family("", "FreeBSD", 0).is_err() && os_family("", "\n", 0).is_err() { 10 } else { 0 }, "")
+        return a && b && d && e && f
+    }
+    if name == "c3" {
+        // G1d fails closed: every hostile or empty input refuses (exit 10) before any line is built
+        let inj = "/x y;touch $TMPDIR/pwn #"
+        let mut ok = true
+        ok = show("c3", "OS=Windows_NT, LOCALAPPDATA with a space, ; $ and #", 10, refused(canon_scratch_for("Windows_NT", "", 127, "", inj)), "") && ok
+        ok = show("c3", "OS=Windows_NT, LOCALAPPDATA unset", 10, refused(canon_scratch_for("Windows_NT", "", 127, "/home/u", "")), "") && ok
+        ok = show("c3", "OS=Windows_NT, relative LOCALAPPDATA", 10, refused(canon_scratch_for("Windows_NT", "", 127, "", "AppData/Local")), "") && ok
+        ok = show("c3", "HOME containing ; (Linux)", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/u;id", "")), "") && ok
+        ok = show("c3", "HOME containing ; (macOS, the base path)", 10, refused(canon_scratch_for("", "Darwin\n", 0, "/Users/x;id", "")), "") && ok
+        ok = show("c3", "HOME containing a space", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/a b", "")), "") && ok
+        ok = show("c3", "HOME containing a dollar sign", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/$u", "")), "") && ok
+        ok = show("c3", "HOME containing a quote", 10, refused(canon_scratch_for("", "Linux\n", 0, "/home/'u", "")), "") && ok
+        ok = show("c3", "a relative HOME", 10, refused(canon_scratch_for("", "Linux\n", 0, "home/u", "")), "") && ok
+        ok = show("c3", "an empty HOME", 10, refused(canon_scratch_for("", "Darwin\n", 0, "", "")), "") && ok
+        ok = show("c3", "a failed uname (status 127, empty output)", 10, refused(canon_scratch_for("", "", 127, "/home/u", "")), "") && ok
+        ok = show("c3", "an unknown uname output", 10, refused(canon_scratch_for("", "Plan9\n", 0, "/home/u", "")), "") && ok
+        // end to end: a Cfg whose root was refused prints no line
+        let mut c = cfg_from_env()
+        c.selftest = false
+        c.canon = ""
+        c.canon_err = match canon_scratch_for("Windows_NT", "", 127, "", inj) { Ok(_) => "", Err(e) => e }
+        ok = show("c3", "a Cfg built from hostile env prints no push line", 10, match push_cmd(c, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        ok = show("c3", "and no delete line", 10, match delete_cmd(c, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        ok = show("c3", "valid roots are accepted", 0, if canon_scratch_for("", "Linux\n", 0, "/home/u", "") == Ok("/home/u/.cache/windjammer/histscrub") && canon_scratch_for("Windows_NT", "", 127, "", "C:\\Users\\u\\AppData\\Local").is_ok() { 0 } else { 1 }, "") && ok
+        // XDG_CACHE_HOME must not move the Linux root: a child process runs c3p with it exported
+        let sub = run("cd " + quote(env.get_or("WJ_CI_ROOT", "")) + " && XDG_CACHE_HOME=/x/xdg sh scripts/wj/ci.sh selftest c3p 2>&1")
+        ok = show("c3", "XDG_CACHE_HOME=/x/xdg does not change the Linux line", 0, if sub.status == 0 && strings.contains(sub.out, "PASS c3p") && !strings.contains(sub.out, "FAIL c3p") { 0 } else { 1 }, "exit " + sub.status.to_string()) && ok
+        return ok
+    }
+    if name == "c3p" {
+        // run by c3 under XDG_CACHE_HOME=/x/xdg: the Linux root is still $HOME/.cache
+        return show("c3p", "Linux root ignores XDG_CACHE_HOME", 0, if canon_scratch_for("", "Linux\n", 0, "/home/u", "") == Ok("/home/u/.cache/windjammer/histscrub") { 0 } else { 1 }, env.get_or("XDG_CACHE_HOME", ""))
+    }
+    if name == "c2" {
+        // on every OS, a WJ_CI_SCRATCH that is not the canonical path is refused outside the selftest; the canonical one is accepted
+        let mut ok = true
+        let mut i = 0
+        let oses = ["macos", "linux", "windows"]
+        let lits = ["/h/u/Library/Caches", "/h/u/.cache", "C:/L"]
+        while i < 3 {
+            let os = oses[i]
+            let canon = histscrub_dir_for(os, "/h/u", "C:\\L") ?? ""
+            let mut c = cfg_from_env()
+            c.selftest = false
+            c.scratch = "/tmp/elsewhere"
+            c.mirror = "/tmp/elsewhere/windjammer.git"
+            let bad = match line_for_canon(c, canon, "ci/lane-1", false) { Ok(_) => 0, Err(_) => 10 }
+            ok = show("c2", os + ": a non-canonical WJ_CI_SCRATCH is refused", 10, bad, "") && ok
+            let mut good = c
+            good.scratch = canon
+            good.mirror = canon + "/windjammer.git"
+            let line = line_for_canon(good, canon, "ci/lane-1", false) ?? ""
+            let want = "git -C " + lits[i] + "/windjammer/histscrub/windjammer.git push " + PUBLIC_URL + " refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+            ok = show("c2", os + ": the canonical allow-rule line is built from that OS's literal root", 0, if line == want { 0 } else { 1 }, line) && ok
+            i = i + 1
+        }
+        let home = home_dir()
+        let uname = out_of("uname -s 2>/dev/null")
+        let lit = if uname == "Darwin" { home + "/Library/Caches/windjammer/histscrub" } else if uname == "Linux" { home + "/.cache/windjammer/histscrub" } else { "" }
+        if lit != "" {
+            let mut here = cfg_from_env()
+            here.selftest = false
+            here.scratch = lit
+            here.mirror = lit + "/windjammer.git"
+            ok = show("c2", "this machine's literal canonical scratch is accepted", 0, match push_cmd(here, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "") && ok
+        }
+        return ok
     }
     if name == "z1" {
         // a selftest run in which every case SKIPs (0 PASS) must exit nonzero, not print OK
@@ -1999,17 +2408,20 @@ fn gap_case(real: Cfg, name: string) -> bool {
     false
 }
 
-// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
-// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
-// the real history-rewrite directory (WJ_CI_REWRITE, default [consumer] next to the main checkout); true = SKIP, named
-fn rewrite_missing(real: Cfg, name: string) -> bool {
-    if real.rewrite == "" || run("test -f " + quote(real.rewrite + "/execute.sh")).status != 0 {
-        say("SKIP " + name + "  needs the real history-rewrite directory: set WJ_CI_REWRITE (now '" + real.rewrite + "') to a checkout of [consumer]/history-rewrite")
-        return true
+// The cases that run the real history-rewrite scripts read them only from WJ_CI_REWRITE (never from a directory beside the clone):
+// "" when FILE is there, else the reason the case SKIPs.
+fn rewrite_skip_reason(real: Cfg, file: string) -> string {
+    if real.rewrite == "" {
+        return "WJ_CI_REWRITE is not set (the private history-rewrite directory; it is never looked for beside the clone)"
     }
-    false
+    if run("test -f " + quote(real.rewrite + "/" + file)).status != 0 {
+        return "no " + file + " in WJ_CI_REWRITE (" + real.rewrite + ")"
+    }
+    ""
 }
 
+// m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
+// m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
 fn mirror_case(real: Cfg, name: string) -> bool {
     if name == "m12c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2021,7 +2433,9 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b
     }
-    if rewrite_missing(real, name) {
+    let why = rewrite_skip_reason(real, "execute.sh")
+    if why != "" {
+        say("SKIP " + name + "  " + why)
         return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
@@ -2132,7 +2546,9 @@ fn no_leftovers(lw: LaneWorld) -> int {
 }
 
 fn lane_case(real: Cfg, name: string) -> bool {
-    if rewrite_missing(real, name) {
+    let why = rewrite_skip_reason(real, if name == "p5" { "selftest.sh" } else { "execute.sh" })
+    if why != "" {
+        say("SKIP " + name + "  " + why)
         return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
@@ -2242,7 +2658,7 @@ fn lane_case(real: Cfg, name: string) -> bool {
         let rc = run(lane_cmd(lw, "ci/lane-1", "", "l9.log")).status
         let c = w.cfg
         let lc = Cfg { root: c.root, home: c.home, scratch: lw.sc, mirror: lw.sc + "/windjammer.git", verify: c.verify, map: lw.sc + "/backup-pre-rewrite/windjammer.filter-repo-maps/commit-map", patterns: c.patterns,
-            rewrite: lw.hr, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest }
+            rewrite: lw.hr, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest, canon: c.canon, canon_err: c.canon_err }
         let image = map_lookup(lc, base)
         let mj = out_of("git -C " + quote(lc.mirror) + " rev-parse refs/heads/ci/lane-1")
         let msha = map_lookup(lc, pr)
@@ -2344,6 +2760,44 @@ fn mac_case(real: Cfg, name: string) -> bool {
         ok = show("k1", "full holds 2 macOS shards on macos-latest by default", 2, mac_count(full), "") && ok
         let t3 = matrix_for("tests3os:a_test") ?? ""
         ok = show("k1", "tests3os holds one shard per OS: 3 shards, 1 on macOS", 0, if strings.split(t3, "\"kind\"").len() == 4 && mac_count(t3) == 1 { 0 } else { 1 }, t3) && ok
+        let tm = matrix_for("testsmac:a_test,b_test") ?? ""
+        ok = show("k1", "testsmac holds one macOS shard and nothing else (one half of a macOS suite shard that outgrew the 120-minute cap)", 0, if strings.split(tm, "\"kind\"").len() == 2 && mac_count(tm) == 1 && strings.contains(tm, "a_test,b_test") { 0 } else { 1 }, tm) && ok
+        let kinds = ["tests", "tests3os", "testsmac"]
+        for kd in kinds {
+            let bad = ["a,,b", ",", "a;b", "$(x)", "a|b", "a&b", "a`b`", "a\\b", "a\nb", "a b", "a\"b", "a:b", "a::", "::a", "#", "a,"]
+            let mut accepted = ""
+            for b in bad {
+                let r = match matrix_for(kd + ":" + b) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    accepted = accepted + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses an empty entry and every shell, JSON or path metacharacter in a name", 0, if accepted == "" { 0 } else { 1 }, accepted) && ok
+            let good = matrix_for(kd + ":a_test,#clippy,@t,%lib,~f,m::t_1") ?? ""
+            ok = show("k1", kd + ": accepts words, ::, and the # @ % ~ markers", 0, if strings.contains(good, "a_test,#clippy,@t,%lib,~f,m::t_1") { 0 } else { 1 }, good) && ok
+        }
+        // the options of tests: and tests3os: share the name validator with testsmac: (spec_of / names_of); only testsmac: refuses them
+        for kd in ["tests", "tests3os"] {
+            let badopt = ["repeat=0", "repeat=101", "repeat=x", "repeat=05", "repeat=", "repeat=1=2", "repeat=-1", "repeat=1.5", "nocapture=2", "nocapture=yes", "nocapture=", "frob=1", "repeat=2,repeat=3", "nocapture=1,nocapture=0", "a_test,repeat=2,b;c", "a_test,,repeat=2", "repeat=3"]
+            let mut taken = ""
+            for b in badopt {
+                let jb = if strings.starts_with(b, "a_test") { b } else { "a_test," + b }
+                let r = match matrix_for(kd + ":" + (if b == "repeat=3" { b } else { jb })) { Ok(_) => "accepted", Err(_) => "" }
+                if r != "" {
+                    taken = taken + " [" + b + "]"
+                }
+            }
+            ok = show("k1", kd + ": refuses a bad repeat/nocapture value, an unknown or repeated option, a metacharacter name next to an option, and options with no name", 0, if taken == "" { 0 } else { 1 }, taken) && ok
+            let withopt = matrix_for(kd + ":a_test,#clippy,m::t_1,repeat=7,nocapture=1") ?? ""
+            ok = show("k1", kd + ": accepts repeat=7,nocapture=1 beside every name marker, once per shard", 0, if strings.contains(withopt, "\"names\":\"a_test,#clippy,m::t_1\",\"repeat\":7,\"nocapture\":1}") { 0 } else { 1 }, withopt) && ok
+        }
+        let mo = match matrix_for("testsmac:a_test,repeat=2") { Ok(_) => "accepted", Err(_) => "" }
+        ok = show("k1", "testsmac: takes no options (repeat=2 is not a name)", 0, if mo == "" { 0 } else { 1 }, mo) && ok
+        let sl_a = job_slug("tests:x_test")
+        let sl_b = job_slug("tests3os:x_test")
+        let sl_c = job_slug("testsmac:x_test")
+        ok = show("k1", "tests:X, tests3os:X and testsmac:X get three distinct ticket ids", 0, if sl_a != sl_b && sl_a != sl_c && sl_b != sl_c && sl_a == "tests-x_test" && sl_c == "testsmac-x_test" { 0 } else { 1 }, sl_a + " " + sl_b + " " + sl_c) && ok
+        ok = show("k1", "testsmac: takes the tests lane order 3 4 1 2, a full job 1 2 3 4", 0, if lane_order("testsmac:x", 0) == [3, 4, 1, 2] && lane_order("full", 0) == [1, 2, 3, 4] { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-15-intel and macos-26-intel are valid labels", 0, if mac_label_ok("macos-15-intel") && mac_label_ok("macos-26-intel") && mac_label_ok("macos-latest") { 0 } else { 1 }, "") && ok
         ok = show("k1", "macos-13 (gone) and a typo are not", 0, if mac_label_ok("macos-13") || mac_label_ok("macos-15") { 1 } else { 0 }, "") && ok
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-13"])
@@ -2399,11 +2853,69 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "c3" || name == "c3p" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
         return lane_case(real, name)
+    }
+    if name == "d1" {
+        // d1: diff_scan is cached by the FULL sha set and scans in one pass. A poisoned cache entry proves a repeat at the same sha reads
+        // the cache; a new lane head must NOT reuse it (a key that ignores the sha is red); rg, perl and the old jq program agree.
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let cdir = w.cfg.home + "/scan-cache"
+        let n0 = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        let files = run("ls " + quote(cdir) + " 2>/dev/null | grep -vc tmp").out.trim().parse::<int>().unwrap_or(0)
+        let mut ok = show("d1", "a clean lane scans clean and stores exactly one cache entry", 1, if n0.status == 0 && strings.trim(n0.out) == "" && files == 1 { 1 } else { 0 }, "files " + files.to_string())
+        run("for f in " + quote(cdir) + "/*; do printf 'scan-v2 ok\\ndeadbeef\\n' > \"$f\"; done")
+        let hit = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        ok = show("d1", "a repeat at the same shas is answered from the cache (poisoned entry returned)", 1, if strings.trim(hit.out) == "deadbeef" { 1 } else { 0 }, hit.out) && ok
+        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        let fresh = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
+        let fh = strings.trim(fresh.out)
+        ok = show("d1", "a new lane head with a forbidden blob is scanned, not served from the old entry", 1, if fh.len() > 0 && fh != "deadbeef" { 1 } else { 0 }, fh) && ok
+        let mut c2 = w.cfg
+        c2.home = w.dir + "/home-perl"
+        let pl = diff_scan_with(c2, w.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        ok = show("d1", "the perl matcher finds the same commits as rg", 1, if strings.trim(pl.out) == fh && fh.len() > 0 { 1 } else { 0 }, strings.trim(pl.out)) && ok
+        let prog = "reduce inputs as $l ({c: \"\", h: {}}; if ($l | startswith(\"@@C \")) then .c = $l[4:] elif (($l | startswith(\"+\") or startswith(\"-\")) and ($l | test($re; \"i\"))) then .h[.c] = 1 else . end) | .h | keys[]"
+        let old = run("bash -c " + quote("set -o pipefail; printf '%b' " + quote(w.lane + "\\n") + " | git -C " + quote(w.cfg.mirror) + " log --stdin -m --text -p --format='@@C %h' | jq -R -n -r --arg re zz-forbidden-zz " + quote(prog)))
+        ok = show("d1", "rg agrees with the old jq program on the same range", 1, if strings.trim(old.out) == fh { 1 } else { 0 }, strings.trim(old.out)) && ok
+        let tx = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", false)
+        ok = show("d1", "the text pass (no --text) also finds a forbidden line in a text blob", 1, if strings.trim(tx.out) == fh { 1 } else { 0 }, strings.trim(tx.out)) && ok
+        // an invalid UTF-8 byte before the forbidden string (Latin-1 text, binary blobs): rg without --no-unicode skips the match
+        let w2 = make_world(real, "d1b", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
+        let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
+        let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", scratch: w2.cfg.scratch, mirror: w2.cfg.mirror, verify: w2.cfg.verify, map: w2.cfg.map, patterns: w2.cfg.patterns, rewrite: w2.cfg.rewrite, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true, canon: w2.cfg.canon, canon_err: w2.cfg.canon_err }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        // the key covers the public shas: the same lane with every commit excluded is clean, not the cached hit
+        let head2 = out_of("git -C " + quote(w2.cfg.mirror) + " rev-parse " + quote(w2.lane))
+        let excl = diff_scan(w2.cfg, w2.lane, [head2], "zz-forbidden-zz", true)
+        ok = show("d1", "the public shas are part of the cache key (excluding the lane head gives a clean scan)", 1, if excl.status == 0 && strings.trim(excl.out) == "" { 1 } else { 0 }, strings.trim(excl.out)) && ok
+        drop_world(w2)
+        // the key covers the binary flag: a forbidden string in a NUL blob shows under --text only
+        let w3 = make_world(real, "d1c", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend_raw(w3, ".ci/blob.bin", "zz-forbidden-zz\\0000x", "job")
+        let bin_t = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", true)
+        let bin_f = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", false)
+        ok = show("d1", "the binary flag is part of the cache key (--text finds the NUL blob, the plain pass does not)", 1, if strings.trim(bin_t.out).len() > 0 && strings.trim(bin_f.out) == "" { 1 } else { 0 }, "text " + strings.trim(bin_t.out) + " plain " + strings.trim(bin_f.out)) && ok
+        drop_world(w3)
+        // fail closed: an entry that cannot be read as a marked scan (emptied, as after a failed or short write) is a miss, so the forbidden commit is found by a real scan
+        let w4 = make_world(real, "d1d", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w4, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        let s4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        let cdir4 = w4.cfg.home + "/scan-cache"
+        run("for f in " + quote(cdir4) + "/*; do : > \"$f\"; done")
+        let e4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        ok = show("d1", "an emptied cache entry is a miss and rescans (a failed cache read must not read as a clean pass)", 1, if strings.trim(s4.out).len() > 0 && strings.trim(e4.out) == strings.trim(s4.out) { 1 } else { 0 }, "first " + strings.trim(s4.out) + " emptied " + strings.trim(e4.out)) && ok
+        run("for f in " + quote(cdir4) + "/*; do chmod 000 \"$f\"; done")
+        let u4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
+        run("chmod -R u+rw " + quote(cdir4))
+        ok = show("d1", "an unreadable cache entry is a miss and rescans", 1, if strings.trim(u4.out) == strings.trim(s4.out) { 1 } else { 0 }, "unreadable " + strings.trim(u4.out)) && ok
+        drop_world(w4)
+        drop_world(w)
+        return ok
     }
     if name == "b0" {
         // baseline: a clean lane passes every gate, and an end-to-end submit prints the exact allow-rule line and writes the ticket
@@ -2645,6 +3157,98 @@ fn run_case(real: Cfg, name: string) -> bool {
         let a = show("h1", "ci_sh_stale_wj_test.sh: every case PASSes (stale wj refused for selftest, warned for the rest, missing or failing wj refused)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
         return a
     }
+    if name == "sc1" {
+        // shard.wj's count cross-check: a log where cargo's summary and the per-test tally disagree must fail the shard, an agreeing one must not
+        let o = run("cd " + quote(real.root) + " && WJ=" + quote(getenv_or("WJ", "wj")) + " sh scripts/ci/selftest/shard_count_selftest.sh 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL ") { ok = false }
+        }
+        return show("sc1", "shard_count_selftest.sh: disagree.log fails the shard, agree.log passes", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+    }
+    if name == "rw1" {
+        // the history-rewrite directory comes only from WJ_CI_REWRITE: one planted beside a scratch checkout is never run, and the cases
+        // that need it SKIP with the reason (a fresh clone has no sibling repos)
+        let o = run("WJ=" + quote(getenv_or("WJ", "wj")) + " sh " + quote(real.root + "/scripts/ci/ci_rewrite_dir_test.sh") + " 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        let a = show("rw1", "ci_rewrite_dir_test.sh: every case PASSes (no sibling history-rewrite read, SKIP with the reason, WJ_CI_REWRITE honored)", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+        return a
+    }
+    if name == "e4" {
+        // job-spec options: repeat=N and nocapture=1 reach the matrix; anything else is refused (fail closed)
+        let mut ok = true
+        let m = matrix_for("tests:a_test,b_test,repeat=10,nocapture=1") ?? ""
+        ok = show("e4", "tests:a_test,b_test,repeat=10,nocapture=1 is one Linux shard with names a_test,b_test, repeat 10, nocapture 1", 0, if strings.contains(m, "\"names\":\"a_test,b_test\",\"repeat\":10,\"nocapture\":1}") && strings.split(m, "\"kind\"").len() == 2 { 0 } else { 1 }, m)
+        let plain = matrix_for("tests:a_test") ?? ""
+        ok = show("e4", "without options the matrix has no repeat or nocapture field", 0, if strings.contains(plain, "repeat") || strings.contains(plain, "nocapture") { 1 } else { 0 }, plain) && ok
+        let t3 = matrix_for("tests3os:a_test,repeat=2") ?? ""
+        ok = show("e4", "tests3os takes the options on every OS shard", 0, if strings.split(t3, "\"repeat\":2").len() == 4 { 0 } else { 1 }, t3) && ok
+        let order = matrix_for("tests:repeat=3,a_test") ?? ""
+        ok = show("e4", "an option may come before the names", 0, if strings.contains(order, "\"names\":\"a_test\",\"repeat\":3}") { 0 } else { 1 }, order) && ok
+        for bad in ["tests:a_test,repeat=0", "tests:a_test,repeat=101", "tests:a_test,repeat=x", "tests:a_test,repeat=05", "tests:a_test,repeat=", "tests:a_test,repeat=1=2", "tests:a_test,nocapture=2", "tests:a_test,nocapture=yes", "tests:a_test,frob=1", "tests:a_test,repeat=2,repeat=3", "tests:a_test,nocapture=1,nocapture=1", "tests:repeat=3", "tests3os:a_test,frob=1", "suite:linux:2,repeat=2", "full,repeat=2"] {
+            let r = match matrix_for(bad) { Ok(x) => "accepted " + x, Err(e) => "" }
+            ok = show("e4", "refused: " + bad, 0, if r == "" { 0 } else { 1 }, r) && ok
+        }
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "tests:a_test,repeat=999", "--repo", w.src, "--lane", "1"])
+        ok = show("e4", "submit with a bad option is a usage error (exit 4) and takes no lane", 4, c, "") && ok
+        let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "tests:a_test,repeat=3,nocapture=1", "--repo", w.src, "--lane", "1"])
+        let blob = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-1:.ci/matrix.json").out
+        ok = show("e4", "submit with options writes them into the lane's .ci/matrix.json", 0, if c2 == 0 && strings.contains(blob, "\"repeat\":3,\"nocapture\":1") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
+        // a tested commit that carries its own pre-#54 shard.wj or offload.yml would silently drop the options: submit refuses and names the cause
+        let old_sha = out_of("set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; git checkout -q -b old-shard " + w.sha + "; mkdir -p scripts/ci; printf 'old shard without the options\\n' > scripts/ci/shard.wj; git add scripts/ci/shard.wj; git commit -q -m 'pre-54 shard.wj'; git rev-parse HEAD")
+        let m_rep = matrix_for("tests:a_test,repeat=3") ?? ""
+        let m_nc = matrix_for("tests:a_test,nocapture=1") ?? ""
+        let m_none = matrix_for("tests:a_test") ?? ""
+        let r_rep = option_plumbing_refusal(w.src, old_sha, m_rep)
+        let r_nc = option_plumbing_refusal(w.src, old_sha, m_nc)
+        ok = show("e4", "repeat=3 against a tree whose own shard.wj lacks --repeat is refused, naming repeat= and shard.wj", 0, if strings.contains(r_rep, "repeat=") && strings.contains(r_rep, "scripts/ci/shard.wj") && strings.contains(r_rep, "silently ignored") { 0 } else { 1 }, r_rep) && ok
+        ok = show("e4", "nocapture=1 against that tree is refused, naming nocapture=", 0, if strings.contains(r_nc, "nocapture=") && strings.contains(r_nc, "scripts/ci/shard.wj") { 0 } else { 1 }, r_nc) && ok
+        ok = show("e4", "no refusal for a job without options on that old tree, nor for options on a tree that lacks the files or carries the harness copies", 0, if option_plumbing_refusal(w.src, old_sha, m_none) == "" && option_plumbing_refusal(w.src, w.sha, m_rep) == "" && option_plumbing_refusal(w.src, w.sha, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, w.sha, m_rep)) && ok
+        let c3 = cmd_submit(w.cfg, ["--sha", old_sha, "--job", "tests:a_test,repeat=3", "--repo", w.src, "--lane", "2"])
+        ok = show("e4", "submit of repeat=3 on the old-shard tree exits 4 and takes no lane", 4, c3, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "e2" || name == "e3" {
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        let envf = "FAKE_ARGS_LOG=" + quote(w.dir + "/args.log") + " FAKE_COUNTER=" + quote(w.dir + "/count") + " FAKE_FAIL_RUN=2"
+        if name == "e2" {
+            // repeat=3 with a flake on run 2: three iteration logs, the failing iteration named, the flake counted failed
+            let code = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test --repeat 3 --nocapture 1", "a_test::x", "0", w.dir + "/e2.json", "abc", envf)
+            ok = show("e2", "repeat=3 nocapture=1 with a flake on run 2 is a clean record (exit 0)", 0, code, "")
+            ok = show("e2", "three iterations are recorded, only iteration 2 names a_test::x", 0, run("jq -e '(.iterations | length) == 3 and .iterations[0].failed == 0 and .iterations[1].failed_names == [\"a_test::x\"] and .iterations[2].failed == 0 and .options.repeat == 3 and .options.nocapture == 1' " + quote(w.dir + "/e2.json") + " >/dev/null").status, run("jq -c .iterations " + quote(w.dir + "/e2.json")).out) && ok
+            ok = show("e2", "a test that failed in any iteration is in failed_names, not in ok (ok == 1, passed_lines == 1) and listed once in executed; the rest counted once", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.failed == 1 and .ran.ok == 1 and .ran.passed_lines == 1 and (.executed | sort) == [\"a_test::x\", \"a_test::y\"] and ([.executed[] | select(. == \"a_test::x\")] | length) == 1 and ([.executed[] | select(. == \"a_test::y\")] | length) == 1' " + quote(w.dir + "/e2.json") + " >/dev/null").status, run("jq -c .ran " + quote(w.dir + "/e2.json")).out) && ok
+            ok = show("e2", "each iteration's full output is its own file (and differs: only iteration 2 has FAILED)", 0, run("cd " + quote(w.dir) + " && test -s target/shard-logs/iter-01.log && test -s target/shard-logs/iter-02.log && test -s target/shard-logs/iter-03.log && grep -q FAILED target/shard-logs/iter-02.log && ! grep -q FAILED target/shard-logs/iter-01.log && ! grep -q FAILED target/shard-logs/iter-03.log").status, "") && ok
+            ok = show("e2", "nocapture reaches cargo on every run (3 test runs, each with --nocapture)", 3, run("grep -c -- '--nocapture' " + quote(w.dir + "/args.log")).out.trim().parse::<int>().unwrap_or(-1) , "") && ok
+            // defaults: no options = one run, no --nocapture
+            run("rm -f " + quote(w.dir + "/args.log") + " " + quote(w.dir + "/count"))
+            let c0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test", "", "0", w.dir + "/e2d.json", "abc", envf)
+            ok = show("e2", "control: no options runs once without --nocapture, one iteration", 0, if c0 == 0 && run("grep -c -- '--nocapture' " + quote(w.dir + "/args.log")).out.trim() == "0" && run("jq -e '(.iterations | length) == 1 and .options.repeat == 1' " + quote(w.dir + "/e2d.json") + " >/dev/null").status == 0 { 0 } else { 1 }, "") && ok
+            // fail closed: bad values, an unknown flag, options on a non-tests kind or with @target selectors
+            for extra in ["--repeat 0", "--repeat 101", "--repeat x", "--repeat 05", "--repeat ''", "--nocapture 2", "--nocapture yes", "--frobnicate 1", "--names a_test --repeat 2 --bogus"] {
+                let e = run_shard(real, w.dir, "tests", 0, 1, "--names a_test " + extra, "", "0", w.dir + "/e2b.json", "abc")
+                ok = show("e2", "refused with exit 2: " + extra, 2, e, "") && ok
+            }
+            ok = show("e2", "--repeat on a suite shard is refused", 2, run_shard(real, w.dir, "suite", 0, 2, "--repeat 2", "", "0", w.dir + "/e2c.json", "abc"), "") && ok
+            ok = show("e2", "--repeat with an @target selector is refused", 2, run_shard(real, w.dir, "tests", 0, 1, "--names @a_test --repeat 2", "", "0", w.dir + "/e2e.json", "abc"), "") && ok
+        } else {
+            // e3: a failed test whose log has no output block is named in the record and the log says why (public run 48549864240)
+            let noblock = "FAKE_NOBLOCK=1"
+            let code = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test", "a_test::x", "0", w.dir + "/e3.json", "abc", noblock)
+            ok = show("e3", "a failure without an output block: record names it in failed_output_missing", 0, if code == 0 { run("jq -e '.failed_output_missing == [\"iter1:a_test::x\"]' " + quote(w.dir + "/e3.json") + " >/dev/null").status } else { 1 }, run("jq -c .failed_output_missing " + quote(w.dir + "/e3.json")).out)
+            let say_out = run("cd " + quote(w.dir) + " && FAKE_TESTS=" + quote(w.dir + "/fake/tests.txt") + " FAKE_FAIL=a_test::x FAKE_NOBLOCK=1 FAKE_MUTANTS=0 " + quote(getenv_or("WJ", "wj")) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj")) + " --kind tests --shard 0 --of 1 --os ubuntu-latest --out " + quote(w.dir + "/e3b.json") + " --names a_test --cargo " + quote("sh " + w.dir + "/fake/cargo.sh") + " --tested-sha abc 2>&1").out
+            ok = show("e3", "and the Actions log says why in one NOTE line", 0, if strings.contains(say_out, "NOTE: iteration 1: 1 of 1 failed tests have no `---- NAME stdout ----` block") { 0 } else { 1 }, say_out) && ok
+            let withblock = run_shard_env(real, w.dir, "tests", 0, 1, "--names a_test", "a_test::x", "0", w.dir + "/e3c.json", "abc", "")
+            ok = show("e3", "control: a failure that has its block is not listed", 0, if withblock == 0 { run("jq -e '.failed_output_missing == []' " + quote(w.dir + "/e3c.json") + " >/dev/null").status } else { 1 }, "") && ok
+        }
+        drop_world(w)
+        return ok
+    }
     if name == "v1" {
         // a selector that cannot be satisfied must fail the shard even when another selector in it ran tests
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -2666,6 +3270,89 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("v1", "and the record says the list was empty", 0, run("jq -e '.problems | map(test(\"found no tests\")) | any' " + quote(w.dir + "/v1f.json") + " >/dev/null").status, "") && ok
         let c5 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/v1e.json", "abc", "FAKE_BUILD_FAIL=broken")
         ok = show("v1", "control: satisfiable selectors stay green", 0, c5, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "l1" {
+        // result lines lost between libtest and the collector (a test that swaps fd 1 for /dev/null swallows the result
+        // lines of tests finishing meanwhile; the `test result: N passed` count still includes them)
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        let c0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1a.json", "abc", "")
+        ok = show("l1+", "control: nothing lost is green", 0, c0, "") && ok
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1b.json", "abc", "FAKE_DROP_STDOUT=1")
+        ok = show("l1", "the last result line missing from stdout is recovered from the results file: green", 0, c1, "") && ok
+        ok = show("l1", "and all 3 tests count, passed_lines equals ok", 0, run("jq -e '.ran.ok == 3 and .ran.passed_lines == 3 and (.problems | length) == 0' " + quote(w.dir + "/l1b.json") + " >/dev/null").status, "") && ok
+        let c2 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1c.json", "abc", "FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1")
+        ok = show("l1", "MUST FAIL: the last result line lost with no second source fails the shard", 1, c2, "") && ok
+        ok = show("l1", "and the record names the lost lines, not just 'not run'", 0, run("jq -e '.problems | map(test(\"result lines were lost\")) | any' " + quote(w.dir + "/l1c.json") + " >/dev/null").status, "") && ok
+        // the aggregate refuses that record too (a lost line is never a quiet 'not run')
+        let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+        let rec = run("cat " + quote(w.dir + "/l1c.json")).out
+        ok = show("l1", "MUST FAIL: aggregate does not turn a record with lost result lines green", 12, known_agg(real, w.dir, mx, rec, "abc"), "") && ok
+        // the same test name repeated on stdout (a nested program's inherited fd 1): cargo's count and the results file agree,
+        // so it is green; it must never collapse below stdout's line count and panic the problem message
+        let c3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1d.json", "abc", "FAKE_DUP_STDOUT=2")
+        ok = show("l1", "a test name repeated on stdout with the results file complete: green, no panic", 0, c3, "") && ok
+        ok = show("l1", "and all 3 tests count once each", 0, run("jq -e '.ran.ok == 3 and .ran.passed_lines == 3 and (.problems | length) == 0' " + quote(w.dir + "/l1d.json") + " >/dev/null").status, "") && ok
+        let c4 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l1e.json", "abc", "FAKE_DUP_STDOUT=2 FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1")
+        ok = show("l1", "MUST FAIL: repeated stdout lines plus a dropped one, no results file: fails with a record, not a crash", 1, c4, "") && ok
+        ok = show("l1", "and the record carries both counts as a problem line", 0, run("jq -e '.problems | map(test(\"cargo reports 3 passed but 2 result lines survived.*stdout held 4 ok lines, 2 distinct\")) | any' " + quote(w.dir + "/l1e.json") + " >/dev/null").status, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "l2" {
+        // libtest's real multi-line result forms (captured from a real test crate, see selftest/cargo.sh): `failed: MSG NAME`,
+        // `ignored: REASON NAME`, `failed (time limit exceeded) NAME`, and nested `test result:` lines and `failures:` lists
+        // inside failure output
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let mut ok = true
+        // (a) a should_panic test that stopped panicking, reached by a ~filter (passes there) and an @target (fails there)
+        let a0 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/l2a0.json", "abc", "")
+        ok = show("l2a", "control: ~a_test and @a_test, nothing failing, are green", 0, a0, "") && ok
+        let a1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,@a_test", "", "0", w.dir + "/l2a1.json", "abc", "FAKE_ONLY_TARGET=1 FAKE_FAIL_SP=a_test::x")
+        ok = show("l2a", "a should_panic test that did not panic (`failed: MSG NAME`) is a failed test, shard still records and exits 0", 0, a1, "") && ok
+        ok = show("l2a", "MUST FAIL: the failure is in the record, named once, and is not also counted ok", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 1 and .ran.failed == 1 and (.executed | length) == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2a1.json") + " >/dev/null").status, "") && ok
+        let a3 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2a3.json", "abc", "FAKE_FAIL_MSG=a_test::x FAKE_FAIL_TL=b_test::z")
+        ok = show("l2a", "a multi-line panic-message failure is named by its last token", 0, a3, "") && ok
+        ok = show("l2a", "MUST FAIL: both failures (multi-line message, time limit exceeded) are recorded", 0, run("jq -e '(.failed_names | sort) == [\"a_test::x\",\"b_test::z\"] and .ran.ok == 1 and (.problems | length) == 0' " + quote(w.dir + "/l2a3.json") + " >/dev/null").status, "") && ok
+        // (b) #[ignore = "reason"]
+        let b1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2b1.json", "abc", "FAKE_IGNORE=b_test::z")
+        ok = show("l2b", "an #[ignore = reason] test (`ignored: REASON NAME`) is ignored, not 'did not run': green", 0, b1, "") && ok
+        ok = show("l2b", "MUST FAIL: the record counts it ignored, 2 ok, no problems", 0, run("jq -e '.ran.ignored == 1 and .ran.ok == 2 and .ran.passed_lines == 2 and .ignored_names == [\"b_test::z\"] and (.problems | length) == 0' " + quote(w.dir + "/l2b1.json") + " >/dev/null").status, "") && ok
+        // (c) nested `test result: ok. 3 passed` inside the failure report
+        let c1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2c1.json", "abc", "FAKE_NESTED_RESULT=1")
+        ok = show("l2c", "a nested `test result: ok. 3 passed` in failing output is not 'result lines were lost': green", 0, c1, "") && ok
+        ok = show("l2c", "MUST FAIL: passed comes from the final result line (2), the failure is recorded, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and .ran.passed_lines == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2c1.json") + " >/dev/null").status, "") && ok
+        // (e) nested `Running` / `Doc-tests` headers after a nested summary: one binary per run, only the last result line counts
+        let e1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2e1.json", "abc", "FAKE_NESTED_RESULT=1 FAKE_NESTED_RUNNING=1")
+        ok = show("l2e", "a nested summary followed by nested Running/Doc-tests headers is not a second binary: green", 0, e1, "") && ok
+        ok = show("l2e", "MUST FAIL: passed comes from the run's last result line (2), the failure is recorded, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and .ran.passed_lines == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2e1.json") + " >/dev/null").status, "") && ok
+        // (f) the time-limit form carries a trailing `<N.NNNs>` token in the logfile and on stdout; only the stdout form is read when the logfile is absent
+        let f1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2f1.json", "abc", "FAKE_FAIL_TL=b_test::z FAKE_NO_LOGFILE=1")
+        ok = show("l2f", "a time-limit failure read from stdout only (`FAILED (time limit exceeded) <0.401s>`) is a failed test named without the time token", 0, f1, "") && ok
+        ok = show("l2f", "MUST FAIL: stdout-only record names b_test::z failed, no problems", 0, run("jq -e '.failed_names == [\"b_test::z\"] and .ran.ok == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2f1.json") + " >/dev/null").status, "") && ok
+        // (g) a child program's look-alike FAILED line on stdout is no failure when the results file already holds every failure
+        let g1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2g1.json", "abc", "FAKE_PHANTOM_FAIL=1")
+        ok = show("l2g", "a look-alike `test phantom::child ... FAILED` line on stdout, nothing failing, is green", 0, g1, "") && ok
+        ok = show("l2g", "MUST FAIL: no phantom failure in the record, no problems", 0, run("jq -e '(.failed_names | length) == 0 and .ran.ok == 3 and (.problems | length) == 0' " + quote(w.dir + "/l2g1.json") + " >/dev/null").status, "") && ok
+        // a failure the parser cannot read must never pass quietly
+        // (h) libtest's closing failures list names a failure whose line survived nowhere (stdout dropped it, no results file)
+        // while a look-alike stdout FAILED line keeps the failed count right: only the failures-list cross-check sees it
+        let h1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "b_test::z", "0", w.dir + "/l2h1.json", "abc", "FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1 FAKE_PHANTOM_FAIL=1")
+        ok = show("l2h", "a listed failure with no surviving failure line fails the shard", 1, h1, "") && ok
+        ok = show("l2h", "MUST FAIL: the record names the COUNT MISMATCH and counts b_test::z failed (it did not 'not run')", 0, run("jq -e '(.failed_names | any(. == \"b_test::z\")) and any(.problems[]; contains(\"failures list names b_test::z\")) and all(.problems[]; contains(\"did not run\") | not)' " + quote(w.dir + "/l2h1.json") + " >/dev/null").status, "") && ok
+        // (i) a failing test's replay holds a nested program's own `failures:` list: only the last list is this binary's
+        let i1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "a_test::x", "0", w.dir + "/l2i1.json", "abc", "FAKE_NESTED_FAILLIST=1")
+        ok = show("l2i", "a nested failures list inside a failure replay is not this binary's: green", 0, i1, "") && ok
+        ok = show("l2i", "MUST FAIL: only a_test::x failed, nested::bad is not in the record, no problems", 0, run("jq -e '.failed_names == [\"a_test::x\"] and .ran.ok == 2 and (.problems | length) == 0' " + quote(w.dir + "/l2i1.json") + " >/dev/null").status, "") && ok
+        // (j) l2h on the per-target path: an @target run (`--test TARGET` / `--lib`) whose failure line was lost is caught by the
+        // same failures-list cross-check, not only the `all` binary's
+        let j1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names @b_test", "b_test::z", "0", w.dir + "/l2j1.json", "abc", "FAKE_ONLY_TARGET=1 FAKE_DROP_STDOUT=1 FAKE_NO_LOGFILE=1 FAKE_PHANTOM_FAIL=1")
+        ok = show("l2j", "an @target run: a listed failure with no surviving failure line fails the shard", 1, j1, "") && ok
+        ok = show("l2j", "MUST FAIL: the record names the target's COUNT MISMATCH and counts b_test::z failed (it did not 'not run')", 0, run("jq -e '(.failed_names | any(. == \"b_test::z\")) and any(.problems[]; contains(\"COUNT MISMATCH target b_test: failures list names b_test::z\")) and all(.problems[]; contains(\"did not run\") | not)' " + quote(w.dir + "/l2j1.json") + " >/dev/null").status, "") && ok
+        let d1 = run_shard_env(real, w.dir, "tests", 0, 1, "--names ~a_test,~b_test", "", "0", w.dir + "/l2d1.json", "abc", "FAKE_EXIT101=1")
+        ok = show("l2d", "MUST FAIL: cargo exits 101 with no failed test anywhere fails the shard", 1, d1, "") && ok
         drop_world(w)
         return ok
     }
@@ -2819,7 +3506,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would

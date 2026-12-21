@@ -1,0 +1,4 @@
+   Compiling engine v0.1.0
+error[E0308]: mismatched types
+error: expected `;`
+error: could not compile `engine` (lib) due to 2 previous errors

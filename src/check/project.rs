@@ -393,6 +393,17 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         out.push(d.with_help(pu.help(&r)));
     }
     implicit_reexport_diagnostics(&r, &paths, parsed, by_file, out);
+    // WJ0214 (E0034): `x.m()` that two traits in scope both answer
+    for a in &r.ambiguous_methods {
+        let names: Vec<String> = a.traits.iter().map(|t| format!("`{t}`")).collect();
+        let mut d = Diagnostic::error("WJ0214", format!("multiple applicable items in scope (E0034): `{}::{}` is provided by the traits {}", a.ty, a.method, names.join(" and ")));
+        let found = parsed.iter().find_map(|p| p.parser.span_snapshot().expr_at(a.key.0).map(|ns| (p, ns)));
+        if let Some((p, ns)) = found {
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            d = d.at(ix.span(ns.byte_start, ns.byte_end).with_label("more than one trait provides this method"));
+        }
+        out.push(d.with_help(format!("call the trait you mean: `Trait::{}(x)`", a.method)));
+    }
     for rd in &r.report.diagnostics {
         if rd.kind == DiagnosticKind::BadImport {
             let word = rd.message.rsplit("::").next().unwrap_or("").trim_matches('`').to_string();
