@@ -1,9 +1,14 @@
 // ci.wj: offload long compiler suites to GitHub-hosted runners (docs/dev/offload-ci.md). Thin front door: scripts/wj/ci.sh.
 //
-//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]
+//   ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF]
 //        (--macos picks the runner label of the macOS shards; a shard GitHub gave no runner is retried with macos-15-intel; at most 5 macOS shards across open tickets, exit 15)
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit, rebuild the scrub mirror, run the gates G1a-G1d (+ workflow
 //        and scrub-change checks), write the ticket, and PRINT the push command. It never pushes and takes no build slot.
+//        The job-spec commit records the PR's merge base (trailers Platform-cfg-base / Platform-cfg-allow-introduce, read by
+//        scripts/ci/platform-cfg-merge-base.sh on the lane): merge-base(SHA, next/v0.50.0), refreshed from every remote that
+//        tracks it and taking the nearest (--base REF may only name a NEARER base, never an older one; allow-introduce always sees every ref). The scrub translates the id to its image; gate GB
+//        checks the mirror's trailer IS map(merge base). A tree that carries scripts/ci/jobs/platform-cfg.steps gets
+//        #platform-cfg on its first Linux suite shard (PER_PR_STEPS), so every per-PR suite run checks the baseline ratchet.
 //   ci.sh status ID           queued | in_progress | completed + conclusion + per-shard states
 //   ci.sh wait ID [--timeout 6h] [--poll 60]      exit 0 completed, 3 timeout   (run it in the background)
 //   ci.sh fetch ID            download the run by head sha, judge it (G2, G3), write ~/.wj-ci/results/ID/result.json
@@ -44,6 +49,12 @@ use wj_json_doc::dumps
 const PUBLIC_URL: string = "https://github.com/jeffreyfriedman/windjammer"
 const PUBLIC_SLUG: string = "jeffreyfriedman/windjammer"
 const ZERO_SHA: string = "0000000000000000000000000000000000000000"
+// the job-spec commit's record of the PR's merge base, for the platform-cfg baseline ratchet (scripts/ci/platform-cfg-merge-base.sh)
+const BASE_TRAILER: string = "Platform-cfg-base"
+const INTRODUCE_TRAILER: string = "Platform-cfg-allow-introduce"
+const PLATFORM_CFG_BASELINE: string = "scripts/ci/platform-cfg-baseline.txt"
+// the steps (scripts/ci/jobs/NAME.steps) every Linux suite run carries on its first shard, when the tested tree has the file
+const PER_PR_STEPS: string = "platform-cfg"
 
 struct Cfg {
     root: string,
@@ -112,8 +123,17 @@ fn getenv_or(key: string, default: string) -> string {
     }
 }
 
+fn tally_path() -> string {
+    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; echo \"$t/wj-ci-tally.$PPID\"")
+}
+
 fn say(msg: string) {
     println(msg)
+    // selftest tally: one word per PASS/FAIL/SKIP line, counted by cmd_selftest (the file is per interpreter process)
+    if msg.starts_with("PASS ") || msg.starts_with("FAIL ") || msg.starts_with("SKIP ") {
+        let word = msg[0..4].to_string().trim()
+        run("echo " + word + " >> " + quote(tally_path()))
+    }
 }
 
 fn flag(args: Vec<string>, name: string, default: string) -> string {
@@ -608,6 +628,186 @@ fn matrix_for(job: string) -> Result<string, string> {
     Ok("{\"include\":[" + strings.join(e, ",") + "]}")
 }
 
+// the matrix with `#PER_PR_STEPS` on its first Linux suite shard, when the tested tree carries scripts/ci/jobs/PER_PR_STEPS.steps
+// (an older tree has no gate to run); a matrix without a Linux suite shard is returned unchanged
+fn with_per_pr_steps(matrix: string, repo: string, sha: string) -> string {
+    if git_in(repo, "cat-file -e " + sha + ":scripts/ci/jobs/" + PER_PR_STEPS + ".steps").status != 0 {
+        return matrix
+    }
+    let first = "{\"os\":\"" + os_label("linux") + "\",\"kind\":\"suite\",\"shard\":0,"
+    let at = matrix.find(first)
+    match at {
+        Some(i) => {
+            let rest = matrix[i..matrix.len()].to_string()
+            let end = rest.find("}").unwrap_or(0)
+            let entry = rest[0..end].to_string()
+            let named = strings.replace(entry, "\"names\":\"\"", "\"names\":\"#" + PER_PR_STEPS + "\"")
+            matrix[0..i].to_string() + named + rest[end..rest.len()].to_string()
+        },
+        None => matrix,
+    }
+}
+
+// ---- the PR's merge base, recorded in the job-spec commit -----------------------------------------------------------------------
+
+struct JobBase {
+    mb: string,
+    allow_introduce: bool,
+    from: string,
+}
+
+// the value of trailer `name` in a commit message: exactly one `name: value` line, else ""
+fn trailer_of(msg: string, name: string) -> string {
+    let mut found: Vec<string> = Vec::new()
+    for l in strings.split_lines(msg) {
+        if l.starts_with(name + ": ") {
+            found.push(l[name.len() + 2..l.len()].to_string())
+        }
+    }
+    if found.len() == 1 { strings.trim(found[0]) } else { "" }
+}
+
+fn job_trailers(b: JobBase) -> string {
+    BASE_TRAILER + ": " + b.mb + "\n" + INTRODUCE_TRAILER + ": " + (if b.allow_introduce { "yes" } else { "no" })
+}
+
+// The PR's merge base with the base branch (cfg.base_ref). The AUTOMATIC base always comes from every ref that tracks the branch
+// (refs/heads/B, refs/remotes/*/B): the nearest of their merge bases (every other candidate's merge base is its ancestor);
+// unrelated histories (a scrubbed public remote) have none and drop out; divergent candidates are refused. `forced` (--base REF)
+// can only name a NEARER base: its merge base must equal or descend from the automatic one, so a caller can never pick an older
+// base than the integration head's. allow_introduce is true only while NO ref of the base branch (and not the forced ref) carries
+// the baseline file: once the gate has landed on the base, a merge base without the file is stale and the lane check is red.
+// A forced ref never replaces the automatic candidates in that decision, it is added to them.
+fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Result<JobBase, string> {
+    let branch = if base_ref.starts_with("refs/heads/") { base_ref[11..base_ref.len()].to_string() } else { base_ref }
+    let mut cands: Vec<string> = Vec::new()
+    let o = git_in(repo, "for-each-ref --format='%(refname)' " + quote("refs/heads/" + branch) + " " + quote("refs/remotes/*/" + branch))
+    if o.status != 0 {
+        return Err("git for-each-ref failed in " + repo + ": " + strings.trim(o.err))
+    }
+    for r in strings.split_lines(strings.trim(o.out)) {
+        if r.len() > 0 {
+            cands.push(r)
+        }
+    }
+    let mut mbs: Vec<string> = Vec::new()
+    let mut refs: Vec<string> = Vec::new()
+    for c in cands {
+        let m = git_in(repo, "merge-base " + sha + " " + quote(c))
+        let mb = strings.trim(m.out)
+        if m.status == 0 && is_sha40(mb) {
+            mbs.push(mb)
+            refs.push(c)
+        }
+    }
+    if mbs.len() == 0 {
+        return Err("no ref of the base branch " + branch + " (refs/heads/" + branch + ", refs/remotes/*/" + branch + ") shares history with " + sha + "; fetch it (--base REF alone cannot stand in for it)")
+    }
+    let mut pick = -1
+    let mut i = 0
+    while i < mbs.len() && pick < 0 {
+        let mut all = true
+        let mut j = 0
+        while j < mbs.len() {
+            if git_in(repo, "merge-base --is-ancestor " + mbs[j] + " " + mbs[i]).status != 0 {
+                all = false
+            }
+            j += 1
+        }
+        if all {
+            pick = i
+        }
+        i += 1
+    }
+    if pick < 0 {
+        return Err("the refs of " + branch + " diverge (" + strings.join(refs, ", ") + "): no single nearest merge base; remove or fetch the stale ref")
+    }
+    let mut landed = false
+    let mut k = 0
+    while k < refs.len() {
+        if git_in(repo, "cat-file -e " + quote(refs[k] + ":" + PLATFORM_CFG_BASELINE)).status == 0 {
+            landed = true
+        }
+        k += 1
+    }
+    if forced == "" {
+        return Ok(JobBase { mb: mbs[pick], allow_introduce: !landed, from: refs[pick] })
+    }
+    let m = git_in(repo, "merge-base " + sha + " " + quote(forced))
+    let fmb = strings.trim(m.out)
+    if m.status != 0 || !is_sha40(fmb) {
+        return Err("--base " + forced + " has no merge base with " + sha)
+    }
+    if git_in(repo, "merge-base --is-ancestor " + mbs[pick] + " " + fmb).status != 0 {
+        return Err("--base " + forced + " has merge base " + fmb + ", older than the base branch's own " + mbs[pick] + " (" + refs[pick] + "): --base may only name a nearer base")
+    }
+    if git_in(repo, "cat-file -e " + quote(forced + ":" + PLATFORM_CFG_BASELINE)).status == 0 {
+        landed = true
+    }
+    Ok(JobBase { mb: fmb, allow_introduce: !landed, from: forced })
+}
+
+// refresh every remote-tracking ref of the base branch before job_base reads it (a stale local ref is a stale merge base);
+// a remote that cannot be fetched is refused, never skipped
+fn refresh_base(repo: string, base_ref: string) -> Result<int, string> {
+    let branch = if base_ref.starts_with("refs/heads/") { base_ref[11..base_ref.len()].to_string() } else { base_ref }
+    let o = git_in(repo, "for-each-ref --format='%(refname)' " + quote("refs/remotes/*/" + branch))
+    let mut n = 0
+    for r in strings.split_lines(strings.trim(o.out)) {
+        if r.len() == 0 {
+            continue
+        }
+        let remote = strings.split(r, "/")[2]
+        let f = git_in(repo, "fetch -q --no-tags " + quote(remote) + " " + quote("+refs/heads/" + branch + ":" + r))
+        if f.status != 0 {
+            return Err("cannot refresh " + r + " (git fetch " + remote + " failed: " + strings.trim(f.err) + "); fix the remote")
+        }
+        n += 1
+    }
+    Ok(n)
+}
+
+// GB: the mirror's job commit records the scrubbed image of the local job commit's merge base (the scrub translated the id),
+// that image is an ancestor of the tested image, and the opt-in survived unchanged
+fn gate_base(cfg: Cfg, repo: string, local_j: string, mirror_j: string, mirror_sha: string) -> Gate {
+    let lmsg = git_in(repo, "log -1 --format=%B " + local_j).out
+    let xmsg = git_in(cfg.mirror, "log -1 --format=%B " + mirror_j).out
+    let lm = trailer_of(lmsg, BASE_TRAILER)
+    if !is_sha40(lm) {
+        return refuse(10, "GB: the local job commit " + local_j + " has no single " + BASE_TRAILER + " trailer")
+    }
+    let image = map_lookup(cfg, lm)
+    if image == "" {
+        return refuse(10, "GB: the merge base " + lm + " is not in the commit-map " + cfg.map)
+    }
+    let xm = trailer_of(xmsg, BASE_TRAILER)
+    if xm != image {
+        return refuse(10, "GB: the mirror job commit records " + BASE_TRAILER + " '" + xm + "', but the image of the merge base " + lm + " is " + image + " (the lane would check against another base)")
+    }
+    if git_in(cfg.mirror, "merge-base --is-ancestor " + image + " " + mirror_sha).status != 0 {
+        return refuse(10, "GB: the recorded base " + image + " is not an ancestor of the tested image " + mirror_sha)
+    }
+    // the recorded base may never be older than the integration head's own merge base, and the opt-in is only valid while no ref
+    // of the base branch carries the baseline: recomputed here, whatever --base said at submit
+    let tested = strings.trim(git_in(repo, "rev-parse " + local_j + "^").out)
+    let auto = match job_base(repo, tested, cfg.base_ref, "") {
+        Ok(b) => b,
+        Err(e) => { return refuse(10, "GB: cannot recompute the merge base of " + tested + ": " + e) },
+    }
+    if git_in(repo, "merge-base --is-ancestor " + auto.mb + " " + lm).status != 0 {
+        return refuse(10, "GB: the recorded base " + lm + " is older than the base branch's merge base " + auto.mb + " (a forced --base cannot go back)")
+    }
+    let li = trailer_of(lmsg, INTRODUCE_TRAILER)
+    let xi = trailer_of(xmsg, INTRODUCE_TRAILER)
+    if li == "yes" && !auto.allow_introduce {
+        return refuse(10, "GB: " + INTRODUCE_TRAILER + " is yes, but a ref of the base branch already carries " + PLATFORM_CFG_BASELINE)
+    }
+    if (li != "yes" && li != "no") || xi != li {
+        return refuse(10, "GB: " + INTRODUCE_TRAILER + " is '" + li + "' locally and '" + xi + "' in the mirror (want one yes|no, unchanged)")
+    }
+    pass()
+}
+
 fn job_slug(job: string) -> string {
     let first = strings.split(job, ":")[0]
     if first == "tests" || first == "tests3os" {
@@ -621,17 +821,51 @@ fn job_slug(job: string) -> string {
 
 // files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
 fn tool_files() -> Vec<string> {
-    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps"]
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/clippyratchet.steps", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
 }
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
 // `extra` is a "path=content" list: a hook for the selftest mutants (a source file smuggled into the job-spec commit).
-fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>) -> Gate {
+// "" when `eco` is acceptable as --ecosystem-ref, else the refusal message
+fn eco_arg_refusal(eco: string) -> string {
+    if eco != "" && !is_sha40(eco) {
+        return "submit: --ecosystem-ref '" + eco + "' must be a full 40-hex commit sha of jeffreyfriedman/windjammer-ecosystem"
+    }
+    ""
+}
+
+// "" when the workflow the run would use carries the eco_ref plumbing, else the refusal message. A base that has its own offload.yml keeps it
+// (make_job_commit overlays only into a base that lacks one), so an older copy would silently drop --ecosystem-ref.
+fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
+    if eco == "" {
+        return ""
+    }
+    let wf = ".github/workflows/offload.yml"
+    if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + wf + " 2>/dev/null").status != 0 {
+        return ""
+    }
+    if run("git -C " + quote(repo) + " show " + sha + ":" + wf + " | grep -q 'steps.m.outputs.eco_ref'").status == 0 {
+        return ""
+    }
+    "submit: --ecosystem-ref would be ignored: " + sha[0..7].to_string() + " carries its own " + wf + " without the eco_ref plumbing and the run uses that copy. Rebase the tested commit onto a base that has the ecosystem-ref change (PR #32), or drop --ecosystem-ref"
+}
+
+// `trailers` ("" or job_trailers) end the commit message.
+// `eco` is "" (the runners check out the ecosystem sibling at its default branch) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
+fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string) -> Gate {
+    make_job_commit_f(cfg, repo, sha, lane, id, job, matrix, extra, trailers, eco, env.get_or("WJ_CI_FORCE_TOOLS", "") != "")
+}
+
+// the body. force = true (WJ_CI_FORCE_TOOLS set): the harness's tool files replace the base's own, each logged "forced"; off by default
+fn make_job_commit_f(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string, force: bool) -> Gate {
     let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
     }
-    let spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    let mut spec = "id = \"" + id + "\"\njob = \"" + job + "\"\ntested_sha = \"" + sha + "\"\n"
+    if eco != "" {
+        spec = spec + "ecosystem_ref = \"" + eco + "\"\n"
+    }
     let mut cmd = "set -e; ident=''; git -C " + quote(repo) + " config user.email >/dev/null || ident='-c user.name=wj-ci -c user.email=wj-ci@users.noreply.github.com'; export GIT_INDEX_FILE=" + quote(tmp + "/index") + "; cd " + quote(repo) + "; git read-tree " + sha + "\n"
     cmd = cmd + "printf '%s\\n' " + quote(matrix) + " > " + quote(tmp + "/matrix.json") + "\n"
     cmd = cmd + "printf '%s' " + quote(spec) + " > " + quote(tmp + "/job.toml") + "\n"
@@ -640,7 +874,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
     for f in tool_files() {
         let mode = if f.ends_with(".sh") { "100755" } else { "100644" }
         // overlay a tool file only into a base that lacks it: a base that carries its own copy (its shard.wj matches its own wj) is never overwritten
-        cmd = cmd + "if git cat-file -e " + sha + ":" + f + " 2>/dev/null; then echo 'kept from base:  " + f + "' >> " + quote(tmp + "/notes") + "; else b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "; echo 'overlaid:        " + f + "' >> " + quote(tmp + "/notes") + "; fi\n"
+        cmd = cmd + "if " + (if force { "false" } else { "git cat-file -e " + sha + ":" + f + " 2>/dev/null" }) + "; then echo 'kept from base:  " + f + "' >> " + quote(tmp + "/notes") + "; else b=$(git hash-object -w " + quote(cfg.root + "/" + f) + "); git update-index --add --cacheinfo " + mode + ",$b," + f + "; if git cat-file -e " + sha + ":" + f + " 2>/dev/null; then echo 'forced:          " + f + "' >> " + quote(tmp + "/notes") + "; else echo 'overlaid:        " + f + "' >> " + quote(tmp + "/notes") + "; fi; fi\n"
     }
     let mut n = 0
     for x in extra {
@@ -649,10 +883,12 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
         cmd = cmd + "printf '%s\\n' " + quote(kv[1]) + " > " + quote(tf) + "; b=$(git hash-object -w " + quote(tf) + "); git update-index --add --cacheinfo 100644,$b," + kv[0] + "\n"
         n += 1
     }
-    cmd = cmd + "t=$(git write-tree); j=$(git $ident commit-tree $t -p " + sha + " -m " + quote("ci job " + id) + ")\n"
+    let msg_args = "-m " + quote("ci job " + id) + (if trailers != "" { " -m " + quote(trailers) } else { "" })
+    cmd = cmd + "t=$(git write-tree); j=$(git $ident commit-tree $t -p " + sha + " " + msg_args + ")\n"
     cmd = cmd + "git update-ref refs/heads/" + lane + " $j " + ZERO_SHA + "\n"
     cmd = cmd + "echo $j\n"
     let o = run(cmd)
+    run("mkdir -p " + quote(cfg.home) + " && cp " + quote(tmp + "/notes") + " " + quote(cfg.home + "/last-tool-notes") + " 2>/dev/null || true")
     if !cfg.selftest {
         for l in strings.split_lines(out_of("cat " + quote(tmp + "/notes") + " 2>/dev/null")) {
             if l.len() > 0 {
@@ -932,8 +1168,15 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     let sha_arg = flag(args, "--sha", "")
     let want = parse_lane_arg(flag(args, "--lane", ""))
     let mac = flag(args, "--macos", "macos-latest")
+    let base_arg = flag(args, "--base", "")
+    let eco = flag(args, "--ecosystem-ref", "")
     if job == "" || sha_arg == "" || repo == "" || want < 0 {
-        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel]")
+        say("usage: ci.sh submit --sha SHA --job full|linux|windows|mutants|tests:NAME[,NAME]|tests3os:NAME[,NAME]|suite:OS:N [--repo PATH] [--lane 1|2|3|4] [--macos macos-latest|macos-15-intel|macos-26-intel] [--base REF] [--ecosystem-ref FULL_SHA]")
+        return 4
+    }
+    let eco_bad = eco_arg_refusal(eco)
+    if eco_bad != "" {
+        say(eco_bad)
         return 4
     }
     if !mac_label_ok(mac) {
@@ -946,13 +1189,34 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         say("submit: '" + sha_arg + "' is not a commit of " + repo)
         return 4
     }
+    let eco_old = eco_plumbing_refusal(repo, sha, eco)
+    if eco_old != "" {
+        say(eco_old)
+        return 4
+    }
     let matrix = match matrix_for(job) {
-        Ok(m) => strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""),
+        Ok(m) => with_per_pr_steps(strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""), repo, sha),
         Err(e) => {
             say("submit: " + e)
             return 4
         },
     }
+    // the PR's real merge base, recorded in the job-spec commit: the lane never reads a base branch of the public repo
+    match refresh_base(repo, cfg.base_ref) {
+        Ok(_) => {},
+        Err(e) => {
+            say("submit: " + e)
+            return 4
+        },
+    }
+    let jb = match job_base(repo, sha, cfg.base_ref, base_arg) {
+        Ok(b) => b,
+        Err(e) => {
+            say("submit: " + e)
+            return 4
+        },
+    }
+    say("submit: merge base " + jb.mb + " (from " + jb.from + "), allow-introduce " + (if jb.allow_introduce { "yes" } else { "no" }))
     let id = job_slug(job) + "-" + sha[0..7].to_string()
     if run("test -e " + quote(ticket_path(cfg, id))).status == 0 {
         let old = read_ticket(cfg, id)
@@ -998,7 +1262,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 14
     }
     let lane = lane_name(n)
-    let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new())
+    let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new(), job_trailers(jb), eco)
     if made.code != 0 {
         say("submit: " + made.msg)
         free_lane(cfg, n)
@@ -1024,6 +1288,12 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         say("submit: REFUSED (" + g.gate.code.to_string() + "): " + g.gate.msg)
         cleanup_failed_submit(cfg, repo, lane, n)
         return g.gate.code
+    }
+    let gb = gate_base(cfg, repo, local_j, g.mirror_j, g.mirror_sha)
+    if gb.code != 0 {
+        say("submit: REFUSED (" + gb.code.to_string() + "): " + gb.msg)
+        cleanup_failed_submit(cfg, repo, lane, n)
+        return gb.code
     }
     let changed = scrub_changed(cfg, repo, sha, g.mirror_sha)
     let scrubbed = changed.len() > 0
@@ -1362,13 +1632,21 @@ fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, ext
     let lane = "ci/lane-1"
     let m = matrix_for(job) ?? "{}"
     if mode == 0 {
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra)
+        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
         rebuild_mirror(cfg)
     } else if mode == 1 {
         rebuild_mirror(cfg)
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra)
+        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
     }
     World { cfg: cfg, dir: dir, src: src, sha: sha, lane: lane }
+}
+
+// the trailers a submit would record for the world's work commit
+fn world_trailers(src: string, sha: string) -> string {
+    match job_base(src, sha, "refs/heads/next/v0.50.0", "") {
+        Ok(b) => job_trailers(b),
+        Err(_) => "",
+    }
 }
 
 fn drop_world(w: World) {
@@ -1500,7 +1778,7 @@ fn blank_ticket() -> Ticket {
 // a world whose lane head is a job commit with the given matrix (mirror built after it)
 fn world_with_matrix(real: Cfg, tag: string, matrix: string) -> World {
     let w = make_world(real, tag, "", "suite:linux:2", 2, Vec::new())
-    make_job_commit(w.cfg, w.src, w.sha, w.lane, "selftest", "suite:linux:2", matrix, Vec::new())
+    make_job_commit(w.cfg, w.src, w.sha, w.lane, "selftest", "suite:linux:2", matrix, Vec::new(), "", "")
     rebuild_mirror(w.cfg)
     w
 }
@@ -1532,7 +1810,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && printf 'zz-forbidden-zz\\n' > leak.txt && git add leak.txt && git commit -q -m add && git rm -q leak.txt && git commit -q -m drop")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
-        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new())
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "", "")
         rebuild_mirror(w.cfg)
         let ok = gate_case("g3", "a forbidden blob in an intermediate commit of the range", gates_code(w), 10, "G1c")
         drop_world(w)
@@ -1582,6 +1860,61 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let d = show("g6", "a non-canonical push URL outside the selftest is refused (push and delete)", 10, match delete_cmd(url, "ci/lane-1") { Ok(_) => 0, Err(_) => 10 }, "")
         return a && b && d
     }
+    if name == "z1" {
+        // a selftest run in which every case SKIPs (0 PASS) must exit nonzero, not print OK
+        let sub = run("cd " + quote(real.root) + " && WJ_CI_REWRITE=/nonexistent-selftest-rewrite sh scripts/wj/ci.sh selftest p1 2>&1")
+        let a = show("z1", "a run with 0 PASS (all SKIP) exits nonzero", 1, if sub.status != 0 { 1 } else { 0 }, "exit " + sub.status.to_string())
+        let b = show("z1", "and says why", 1, if strings.contains(sub.out, "0 PASS") { 1 } else { 0 }, "")
+        return a && b
+    }
+    if name == "o3" {
+        // force on: the harness's shard.wj replaces the base's own and is logged "forced"; force off (o1) keeps the base's
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w.src
+        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p scripts/ci && printf 'base-own-shard\\n' > scripts/ci/shard.wj && git add scripts/ci/shard.wj && git commit -q -m own-shard")
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let off = make_job_commit_f(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "", "", false)
+        let kept = out_of("git -C " + quote(s) + " show " + off.msg + ":scripts/ci/shard.wj")
+        let a = show("o3", "force off: the base's shard.wj is kept", 0, if kept == "base-own-shard" { 0 } else { 1 }, kept)
+        let on = make_job_commit_f(w.cfg, s, sha, "ci/lane-2", "selftest", "suite:linux:2", m, Vec::new(), "", "", true)
+        let forced = out_of("git -C " + quote(s) + " show " + on.msg + ":scripts/ci/shard.wj | head -1")
+        let b = show("o3", "force on: the harness shard.wj replaces the base's", 0, if forced != "base-own-shard" && forced != "" { 0 } else { 1 }, forced)
+        let notes = out_of("cat " + quote(w.cfg.home + "/last-tool-notes"))
+        let c = show("o3", "force on logs 'forced:' for scripts/ci/shard.wj", 0, if strings.contains(notes, "forced:          scripts/ci/shard.wj") { 0 } else { 1 }, notes)
+        drop_world(w)
+        return a && b && c
+    }
+    if name == "e1" {
+        // --ecosystem-ref: carried as ecosystem_ref in the job-spec commit's .ci/job.toml, read by the plan job, and passed as `ref:` to the ecosystem checkout in the shard job
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let eco = "f9e673802cb4ba431b6af60aa204e0a03e2efb2d"
+        let m = matrix_for("suite:linux:2") ?? "{}"
+        let j = make_job_commit(w.cfg, w.src, w.sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "", eco)
+        let spec = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.ci/job.toml")
+        let a = show("e1", "the job-spec commit carries ecosystem_ref", 0, if strings.contains(spec, "ecosystem_ref = \"" + eco + "\"") { 0 } else { 1 }, spec)
+        let j0 = make_job_commit(w.cfg, w.src, w.sha, "ci/lane-2", "selftest", "suite:linux:2", m, Vec::new(), "", "")
+        let spec0 = out_of("git -C " + quote(w.src) + " show " + j0.msg + ":.ci/job.toml")
+        let b = show("e1", "without --ecosystem-ref the spec has no ecosystem_ref (default branch)", 0, if strings.contains(spec0, "ecosystem_ref") { 1 } else { 0 }, spec0)
+        let wf = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.github/workflows/offload.yml")
+        let c = show("e1", "the workflow passes the plan job's eco_ref as the ref of the ecosystem checkout", 0, if strings.contains(wf, "repository: jeffreyfriedman/windjammer-ecosystem\n          ref: ") && strings.contains(wf, "needs.plan.outputs.eco_ref }}\n          path: windjammer-ecosystem") { 0 } else { 1 }, "")
+        let d = show("e1", "the plan job reads ecosystem_ref from .ci/job.toml and writes eco_ref to GITHUB_OUTPUT", 0, if strings.contains(wf, "echo \"eco_ref=$eco\" >> \"$GITHUB_OUTPUT\"") && strings.contains(wf, "ecosystem_ref") { 0 } else { 1 }, "")
+        let o = show("e1", "jobs.plan.outputs maps eco_ref from the step output (the chain: outputs mapping, GITHUB_OUTPUT line, shard ref)", 0, if strings.contains(wf, "steps.m.outputs.matrix }}\n      eco_ref: ") && strings.contains(wf, "steps.m.outputs.eco_ref }}\n    steps:") { 0 } else { 1 }, "")
+        let ff = show("e1", "the plan job fails closed on an ecosystem_ref line it cannot parse", 0, if strings.contains(wf, "grep -q '^ecosystem_ref' .ci/job.toml && [ -z \"$eco\" ]") && strings.contains(wf, "exit 1; fi\n          echo \"eco_ref=$eco\"") { 0 } else { 1 }, "")
+        let bad = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", "main"])
+        let e = show("e1", "a branch name or short sha is refused with exit 4 (full 40-hex sha only)", 4, bad, "")
+        let em = show("e1", "the refusal message names --ecosystem-ref", 0, if strings.contains(eco_arg_refusal("main"), "--ecosystem-ref") && eco_arg_refusal(eco) == "" { 0 } else { 1 }, eco_arg_refusal("main"))
+        // a tested commit that carries an older offload.yml (no eco_ref plumbing) would silently drop the pin: submit refuses
+        let old_wf = strings.replace(strings.replace(wf, "eco_ref", "xx_ref"), "ecosystem_ref", "xx_ref")
+        let stale = out_of("set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; git checkout -q -b stale-base " + w.sha + "; mkdir -p .github/workflows; printf '%s\\n' " + quote(old_wf) + " > .github/workflows/offload.yml; git add .github/workflows/offload.yml; git commit -q -m 'old offload.yml'; git rev-parse HEAD")
+        let msg_old = eco_plumbing_refusal(w.src, stale, eco)
+        let old_code = cmd_submit(w.cfg, ["--sha", stale, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", eco])
+        let g = show("e1", "submit refuses --ecosystem-ref (exit 4) when the tested commit's offload.yml lacks the eco_ref plumbing", 4, old_code, msg_old)
+        let gm = show("e1", "that refusal names --ecosystem-ref", 0, if strings.contains(msg_old, "--ecosystem-ref") { 0 } else { 1 }, "")
+        let gn = show("e1", "no refusal without --ecosystem-ref, nor when the base has no offload.yml (the harness copy is overlaid), nor when it has the plumbing", 0, if eco_plumbing_refusal(w.src, stale, "") == "" && eco_plumbing_refusal(w.src, w.sha, eco) == "" && eco_plumbing_refusal(w.src, w.sha, "") == "" { 0 } else { 1 }, "")
+        drop_world(w)
+        return a && b && c && d && o && ff && e && em && g && gm && gn
+    }
     if name == "o1" {
         // a base that already carries scripts/ci/shard.wj (and the other tool files) is never overlaid; a base that lacks one gets the harness copy
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -1589,7 +1922,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p scripts/ci && printf 'base-own-shard\\n' > scripts/ci/shard.wj && git add scripts/ci/shard.wj && git commit -q -m own-shard")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let m = matrix_for("suite:linux:2") ?? "{}"
-        let j = make_job_commit(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new())
+        let j = make_job_commit(w.cfg, s, sha, "ci/lane-1", "selftest", "suite:linux:2", m, Vec::new(), "", "")
         let kept = out_of("git -C " + quote(s) + " show " + j.msg + ":scripts/ci/shard.wj")
         let a = show("o1", "a base's own shard.wj is not overwritten by the job commit", 0, if kept == "base-own-shard" { 0 } else { 1 }, kept)
         let agg = out_of("git -C " + quote(s) + " cat-file -e " + j.msg + ":scripts/ci/aggregate.sh && echo yes")
@@ -1604,7 +1937,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         run("cd " + quote(s) + " && git push -q " + quote(w0.dir + "/remote.git") + " next/v0.50.0 && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q next/v0.50.0 && printf 'x\\n' > landed.txt && git add landed.txt && git commit -q -m 'landed' -m '[consumer]: Someone <someone@example.invalid>' && git checkout -q work && git rebase -q next/v0.50.0")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
-        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new())
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "", "")
         rebuild_mirror(w.cfg)
         let ok = gate_case("g7", "a trailer on a landed-but-unpublished ancestor", gates_code(w), 10, "trailer")
         // and a failing ls-remote refuses instead of scanning less
@@ -1668,6 +2001,15 @@ fn gap_case(real: Cfg, name: string) -> bool {
 
 // m12: the approved mirror path never holds unscrubbed refs while phase1 rebuilds (real execute.sh in a scratch world).
 // m12b: a rebuild that does not verify CLEAN leaves the old mirror alone and deletes the build. m12c: submit honors the lock and the exit status.
+// the real history-rewrite directory (WJ_CI_REWRITE, default [consumer] next to the main checkout); true = SKIP, named
+fn rewrite_missing(real: Cfg, name: string) -> bool {
+    if real.rewrite == "" || run("test -f " + quote(real.rewrite + "/execute.sh")).status != 0 {
+        say("SKIP " + name + "  needs the real history-rewrite directory: set WJ_CI_REWRITE (now '" + real.rewrite + "') to a checkout of [consumer]/history-rewrite")
+        return true
+    }
+    false
+}
+
 fn mirror_case(real: Cfg, name: string) -> bool {
     if name == "m12c" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -1678,6 +2020,9 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         let b = show("m12c", "submit refuses when execute.sh exits nonzero (no tail-pipe masking)", 10, submit_in(w), "")
         drop_world(w)
         return a && b
+    }
+    if rewrite_missing(real, name) {
+        return true
     }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
         say("SKIP " + name + "  git-filter-repo is not installed (the real rewrite cannot run here)")
@@ -1787,6 +2132,9 @@ fn no_leftovers(lw: LaneWorld) -> int {
 }
 
 fn lane_case(real: Cfg, name: string) -> bool {
+    if rewrite_missing(real, name) {
+        return true
+    }
     if run("command -v git-filter-repo >/dev/null 2>&1 || git filter-repo --version >/dev/null 2>&1").status != 0 {
         say("SKIP " + name + "  git-filter-repo is not installed (the real rewrite cannot run here)")
         return true
@@ -1881,6 +2229,30 @@ fn lane_case(real: Cfg, name: string) -> bool {
         let f = show("p3", "submit refuses (14) when a 'swap' owner file is older than 10 minutes (a swap that died), with the per-lane hint", 14, submit_in(w4), "")
         drop_world(w4)
         return g == 0 && a && a2 && b && b2 && b3 && c && d && e && f
+    }
+    if name == "p9" {
+        // the REAL scrub translates the recorded merge base: the base commit carries a private marker, so its image is a new id;
+        // the mirror job commit's Platform-cfg-base must be that image, and GB passes on the real commit-map
+        let env = "cd " + quote(w.src) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && "
+        run(env + "git checkout -q work && printf 'base %s\\n' " + quote(lw.m1) + " > base.md && git add -A && git commit -q -m 'base with a marker' && git branch -f next/v0.50.0 HEAD && printf 'pr\\n' > pr.md && git add -A && git commit -q -m 'the PR' && git branch -f work HEAD")
+        let pr = out_of("git -C " + quote(w.src) + " rev-parse work")
+        let base = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        let jb = job_base(w.src, pr, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        let made = make_job_commit(w.cfg, w.src, pr, "ci/lane-1", "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), job_trailers(jb), "")
+        let rc = run(lane_cmd(lw, "ci/lane-1", "", "l9.log")).status
+        let c = w.cfg
+        let lc = Cfg { root: c.root, home: c.home, scratch: lw.sc, mirror: lw.sc + "/windjammer.git", verify: c.verify, map: lw.sc + "/backup-pre-rewrite/windjammer.filter-repo-maps/commit-map", patterns: c.patterns,
+            rewrite: lw.hr, slug: c.slug, push_url: c.push_url, remote: c.remote, gh: c.gh, base_ref: c.base_ref, selftest: c.selftest }
+        let image = map_lookup(lc, base)
+        let mj = out_of("git -C " + quote(lc.mirror) + " rev-parse refs/heads/ci/lane-1")
+        let msha = map_lookup(lc, pr)
+        let xm = trailer_of(git_in(lc.mirror, "log -1 --format=%B " + mj).out, BASE_TRAILER)
+        let a = show("p9", "the lane build exits 0 and the merge base is the marked commit", 0, if rc == 0 && made.code == 0 && jb.mb == base { 0 } else { 1 }, strings.trim(run("tail -2 " + quote(w.dir + "/l9.log")).out))
+        let b = show("p9", "the scrub gave the base a new id, and the mirror trailer is that image (not the local id)", 0, if image != "" && image != base && xm == image { 0 } else { 1 }, "base " + base + " image " + image + " trailer " + xm)
+        let g = gate_base(lc, w.src, made.msg, mj, msha)
+        let d = show("p9", "GB passes on the real scrub", 0, g.code, g.msg)
+        drop_world(w)
+        return a && b && d
     }
     if name == "p8" {
         // four lanes: lane-3 parks after its verify holding STALE copies of lanes 1, 2 and 4; those three get new job commits and swap in
@@ -2027,10 +2399,10 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
         return gap_case(real, name)
     }
-    if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" {
+    if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
         return lane_case(real, name)
     }
     if name == "b0" {
@@ -2297,6 +2669,116 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "pb1" {
+        // the PR's merge base: recorded in the local job commit, nearest across the refs of the base branch, an unrelated
+        // (scrubbed public) ref drops out, and allow-introduce turns to no once the base branch carries the baseline file
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let c1 = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        let jb = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        let mut ok = show("pb1", "merge base = next/v0.50.0 (C1), allow-introduce yes while no base carries the baseline", 0, if jb.mb == c1 && jb.allow_introduce { 0 } else { 1 }, jb.mb + " " + jb.from)
+        let lmsg = git_in(w.src, "log -1 --format=%B refs/heads/" + w.lane).out
+        ok = show("pb1", "the local job commit records Platform-cfg-base: C1 and allow-introduce yes", 0, if trailer_of(lmsg, BASE_TRAILER) == c1 && trailer_of(lmsg, INTRODUCE_TRAILER) == "yes" { 0 } else { 1 }, lmsg) && ok
+        let env = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(w.src) + "; "
+        // the base branch moves on and lands the baseline file (diverging from work): same merge base, opt-in withdrawn
+        run(env + "git checkout -q next/v0.50.0 && mkdir -p scripts/ci && echo x > " + PLATFORM_CFG_BASELINE + " && git add -A && git commit -q -m land && git checkout -q work")
+        let jb2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: true, from: "" }
+        ok = show("pb1", "once the base branch carries the baseline: same merge base, allow-introduce no", 0, if jb2.mb == c1 && !jb2.allow_introduce { 0 } else { 1 }, jb2.mb) && ok
+        // the reviewer's round-3 attack: the PR has merged the landed base (so the nearest merge base IS the landed commit), and
+        // --base names the pre-landing commit. A forced base can only be NEARER; allow-introduce always sees every ref of the branch.
+        run(env + "git merge -q -m merge-landed next/v0.50.0")
+        let w2sha = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let landed_c = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        let a2 = job_base(w.src, w2sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: true, from: "" }
+        ok = show("pb1", "after merging the landed base: auto merge base is the landed commit, allow-introduce no", 0, if a2.mb == landed_c && !a2.allow_introduce { 0 } else { 1 }, a2.mb) && ok
+        ok = show("pb1", "--base <pre-landing sha> (C1) is refused: older than the base branch's merge base", 1, match job_base(w.src, w2sha, w.cfg.base_ref, c1) { Ok(_) => 0, Err(_) => 1 }, "") && ok
+        ok = show("pb1", "--base next~1 is refused the same way", 1, match job_base(w.src, w2sha, w.cfg.base_ref, "next/v0.50.0~1") { Ok(_) => 0, Err(_) => 1 }, "") && ok
+        let same = job_base(w.src, w2sha, w.cfg.base_ref, "refs/heads/next/v0.50.0") ?? JobBase { mb: "", allow_introduce: true, from: "" }
+        ok = show("pb1", "--base naming the base branch itself is accepted and records no", 0, if same.mb == landed_c && !same.allow_introduce { 0 } else { 1 }, same.mb) && ok
+        let near = job_base(w.src, w2sha, w.cfg.base_ref, w2sha) ?? JobBase { mb: "", allow_introduce: true, from: "" }
+        ok = show("pb1", "--base naming a NEARER commit (the PR head) never turns the opt-in on", 0, if near.mb == w2sha && !near.allow_introduce { 0 } else { 1 }, near.mb) && ok
+        run(env + "git reset -q --hard " + w.sha)
+        // an unrelated history under refs/remotes (a stale public snapshot) has no merge base and is skipped; a nearer one wins
+        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/pub/next/v0.50.0 $t && git update-ref refs/remotes/o/next/v0.50.0 " + w.sha)
+        let jb3 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: true, from: "" }
+        ok = show("pb1", "an unrelated ref drops out, the nearest merge base (refs/remotes/o) wins", 0, if jb3.mb == w.sha && jb3.from == "refs/remotes/o/next/v0.50.0" && !jb3.allow_introduce { 0 } else { 1 }, jb3.mb + " " + jb3.from) && ok
+        let forced = job_base(w.src, w.sha, w.cfg.base_ref, "refs/remotes/pub/next/v0.50.0")
+        ok = show("pb1", "--base naming an unrelated ref is refused", 1, match forced { Ok(_) => 0, Err(_) => 1 }, "") && ok
+        run(env + "git update-ref -d refs/heads/next/v0.50.0 && git update-ref -d refs/remotes/o/next/v0.50.0")
+        ok = show("pb1", "only unrelated refs of the base branch: refused (no merge base)", 1, match job_base(w.src, w.sha, w.cfg.base_ref, "") { Ok(_) => 0, Err(_) => 1 }, "") && ok
+        // per-PR steps: attached to the first Linux suite shard only, and only when the tested tree has the steps file
+        let lm = matrix_for("linux") ?? "{}"
+        ok = show("pb1", "a tree without platform-cfg.steps: matrix unchanged", 0, if with_per_pr_steps(lm, w.src, w.sha) == lm { 0 } else { 1 }, "") && ok
+        run(env + "mkdir -p scripts/ci/jobs && echo 'linux:x|true' > scripts/ci/jobs/" + PER_PR_STEPS + ".steps && git add -A && git commit -q -m steps")
+        let s2 = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let att = with_per_pr_steps(lm, w.src, s2)
+        let q = run("printf '%s' " + quote(att) + " | jq -e '[.include[] | select(.names == \"#" + PER_PR_STEPS + "\")] | length == 1 and .[0].shard == 0 and .[0].os == \"ubuntu-latest\" and .[0].kind == \"suite\"' >/dev/null")
+        ok = show("pb1", "a tree with platform-cfg.steps: #platform-cfg on Linux suite shard 0, only there", 0, q.status, att) && ok
+        let fm = with_per_pr_steps(matrix_for("full") ?? "{}", w.src, s2)
+        ok = show("pb1", "full: the steps ride Linux shard 0 (one entry)", 0, run("printf '%s' " + quote(fm) + " | jq -e '[.include[] | select(.names != \"\")] | length == 1' >/dev/null").status, "") && ok
+        let tm = matrix_for("tests:a_test") ?? "{}"
+        ok = show("pb1", "a tests: job is not given suite steps", 0, if with_per_pr_steps(tm, w.src, s2) == tm { 0 } else { 1 }, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "pb2" {
+        // GB: the mirror job commit must record the image of the local merge base, and the opt-in must survive the scrub
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let lj = out_of("git -C " + quote(w.src) + " rev-parse refs/heads/" + w.lane)
+        let mj = out_of("git -C " + quote(w.cfg.mirror) + " rev-parse refs/heads/" + w.lane)
+        let c1 = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        let mut ok = show("pb2", "clean world: GB passes", 0, gate_base(w.cfg, w.src, lj, mj, w.sha).code, gate_base(w.cfg, w.src, lj, mj, w.sha).msg)
+        mirror_amend(w, "zz.txt", "x", "ci job selftest\n\n" + BASE_TRAILER + ": " + w.sha + "\n" + INTRODUCE_TRAILER + ": yes")
+        let mj2 = out_of("git -C " + quote(w.cfg.mirror) + " rev-parse refs/heads/" + w.lane)
+        ok = show("pb2", "mirror records another base than the image of the merge base: refused", 10, gate_base(w.cfg, w.src, lj, mj2, w.sha).code, "") && ok
+        mirror_amend(w, "zz.txt", "y", "ci job selftest\n\n" + BASE_TRAILER + ": " + c1 + "\n" + INTRODUCE_TRAILER + ": no")
+        let mj3 = out_of("git -C " + quote(w.cfg.mirror) + " rev-parse refs/heads/" + w.lane)
+        ok = show("pb2", "allow-introduce flipped between local and mirror: refused", 10, gate_base(w.cfg, w.src, lj, mj3, w.sha).code, "") && ok
+        mirror_amend(w, "zz.txt", "z", "ci job selftest")
+        let mj4 = out_of("git -C " + quote(w.cfg.mirror) + " rev-parse refs/heads/" + w.lane)
+        ok = show("pb2", "mirror job commit without the trailer: refused", 10, gate_base(w.cfg, w.src, lj, mj4, w.sha).code, "") && ok
+        // GB's ancestor check: a mirror commit that does not descend from the recorded base's image is refused
+        let orphan = out_of("cd " + quote(w.cfg.mirror) + " && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid && git commit-tree $(git mktree </dev/null) -m orphan")
+        ok = show("pb2", "tested image that does not descend from the recorded base: refused", 10, gate_base(w.cfg, w.src, lj, mj, orphan).code, "") && ok
+        // GB recomputes the base: a recorded base older than the base branch's merge base is refused, even with trailers that agree
+        let env = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(w.src) + "; "
+        run(env + "git checkout -q next/v0.50.0 && echo d > d.txt && git add -A && git commit -q -m d && git checkout -q work && git merge -q -m merge-d next/v0.50.0")
+        let w2 = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let old_msg = "ci job selftest\n\n" + BASE_TRAILER + ": " + c1 + "\n" + INTRODUCE_TRAILER + ": yes"
+        run(env + "j=$(git commit-tree " + w2 + "^{tree} -p " + w2 + " -m " + quote(old_msg) + ") && git update-ref refs/heads/older $j")
+        let oj = out_of("git -C " + quote(w.src) + " rev-parse refs/heads/older")
+        ok = show("pb2", "recorded base older than the base branch's merge base (a forced --base): refused", 10, gate_base(w.cfg, w.src, oj, mj, w.sha).code, gate_base(w.cfg, w.src, oj, mj, w.sha).msg) && ok
+        // GB recomputes the opt-in: yes while a ref of the base branch carries the baseline is refused
+        run(env + "git reset -q --hard " + w.sha + " && git checkout -q next/v0.50.0 && mkdir -p scripts/ci && echo x > " + PLATFORM_CFG_BASELINE + " && git add -A && git commit -q -m land && git checkout -q work")
+        ok = show("pb2", "opt-in yes after the baseline has landed on the base branch: refused", 10, gate_base(w.cfg, w.src, lj, mj, w.sha).code, gate_base(w.cfg, w.src, lj, mj, w.sha).msg) && ok
+        let bare = make_world(real, "pb2b", "", "suite:linux:2", 0, Vec::new())
+        run("export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(bare.src) + " && j=$(git commit-tree " + bare.sha + "^{tree} -p " + bare.sha + " -m 'ci job selftest') && git update-ref refs/heads/x $j")
+        let bj = out_of("git -C " + quote(bare.src) + " rev-parse refs/heads/x")
+        let bm = out_of("git -C " + quote(bare.cfg.mirror) + " rev-parse refs/heads/" + bare.lane)
+        ok = show("pb2", "local job commit without the trailer: refused", 10, gate_base(bare.cfg, bare.src, bj, bm, bare.sha).code, "") && ok
+        drop_world(bare)
+        drop_world(w)
+        return ok
+    }
+    if name == "v2" {
+        // a suite shard runs a #steps file after its tests; the step's step:: name must run but is not a listed test
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        run("mkdir -p " + quote(w.dir + "/scripts/ci/jobs") + " && printf 'okstep|true\\n' > " + quote(w.dir + "/scripts/ci/jobs/ok.steps") + " && printf 'badstep|false\\n' > " + quote(w.dir + "/scripts/ci/jobs/bad.steps") + " && mkdir -p " + quote(w.dir + "/g/x") + " " + quote(w.dir + "/r/x"))
+        let m = "{\"include\":[" + strings.join(entries("linux", "suite", 1, 120, "#ok"), ",") + "]}"
+        let mut ok = show("v2", "suite shard with --names #ok exits 0", 0, run_shard_env(real, w.dir, "suite", 0, 1, "--names '#ok'", "", "0", w.dir + "/g/x/shard.json", "abc", ""), "")
+        ok = show("v2", "and the record executed step::okstep", 0, run("jq -e '.executed | index(\"step::okstep\") != null' " + quote(w.dir + "/g/x/shard.json") + " >/dev/null").status, "") && ok
+        run("printf '%s\\n' " + quote(m) + " > " + quote(w.dir + "/mg.json"))
+        ok = show("v2", "aggregate: the step does not count as a coverage hole (green)", 0, run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/mg.json") + " " + quote(w.dir + "/g") + " abc >/dev/null 2>&1").status, "") && ok
+        let mb = "{\"include\":[" + strings.join(entries("linux", "suite", 1, 120, "#bad"), ",") + "]}"
+        run_shard_env(real, w.dir, "suite", 0, 1, "--names '#bad'", "", "0", w.dir + "/r/x/shard.json", "abc", "")
+        run("printf '%s\\n' " + quote(mb) + " > " + quote(w.dir + "/mr.json"))
+        ok = show("v2", "a failing step: aggregate red with step::badstep a new failure", 0, run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/mr.json") + " " + quote(w.dir + "/r") + " abc > " + quote(w.dir + "/r.json") + " 2>/dev/null; test $? -ne 0 && jq -e '.new_failures | index(\"step::badstep\") != null' " + quote(w.dir + "/r.json") + " >/dev/null").status, "") && ok
+        ok = show("v2", "a suite shard refuses a non-# name", 1, run_shard_env(real, w.dir, "suite", 0, 1, "--names 'a_test'", "", "0", w.dir + "/n.json", "abc", ""), "") && ok
+        ok = show("v2", "and the record says so", 0, run("jq -e '.problems | map(test(\"only #steps\")) | any' " + quote(w.dir + "/n.json") + " >/dev/null").status, "") && ok
+        ok = show("v2", "a shard with two #steps names fails (the last would silently win)", 1, run_shard_env(real, w.dir, "suite", 0, 1, "--names '#ok,#bad'", "", "0", w.dir + "/n2.json", "abc", ""), "") && ok
+        ok = show("v2", "and the record says it is a second #steps name", 0, run("jq -e '.problems | map(test(\"one #steps name\")) | any' " + quote(w.dir + "/n2.json") + " >/dev/null").status, "") && ok
+        drop_world(w)
+        return ok
+    }
     if name == "k1" || name == "k2" || name == "k3" {
         return mac_case(real, name)
     }
@@ -2337,7 +2819,22 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "h1"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "h1"]
+}
+
+// Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
+// silently never run (a merge that drops one from the list stays green), so cmd_selftest refuses that.
+fn unlisted_cases(cfg: Cfg) -> Vec<string> {
+    let src = quote(cfg.root + "/scripts/wj/ci.wj")
+    let listed = all_cases()
+    let mut missing: Vec<string> = Vec::new()
+    for l in strings.split_lines(out_of("grep -o 'name == \"[a-z0-9]*\"' " + src + " | sed 's/name == \"//; s/\"//' | sort -u")) {
+        let n = strings.trim(l)
+        if n.len() > 0 && !listed.contains(n) {
+            missing.push(n)
+        }
+    }
+    missing
 }
 
 fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
@@ -2351,18 +2848,37 @@ fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
         say("selftest needs a git built with PCRE (git log -P)")
         return 4
     }
+    if args.len() == 0 {
+        let missing = unlisted_cases(cfg)
+        if missing.len() > 0 {
+            say("selftest FAILED: cases with a body but not in all_cases (they would never run): " + strings.join(missing, " "))
+            return 1
+        }
+    }
     let wanted = if args.len() > 0 { args } else { all_cases() }
     let mut failed: Vec<string> = Vec::new()
+    let tally = tally_path()
+    run("rm -f " + quote(tally))
+    let ncases = wanted.len()
     for c in wanted {
         if !run_case(cfg, c) {
             failed.push(c)
         }
     }
-    if failed.len() > 0 {
+    let np = out_of("grep -c '^PASS' " + quote(tally) + " 2>/dev/null || true")
+    let nf = out_of("grep -c '^FAIL' " + quote(tally) + " 2>/dev/null || true")
+    let ns = out_of("grep -c '^SKIP' " + quote(tally) + " 2>/dev/null || true")
+    run("rm -f " + quote(tally))
+    say("selftest total: " + ncases.to_string() + " cases, " + np + " PASS, " + nf + " FAIL, " + ns + " SKIP")
+    if failed.len() > 0 || nf != "0" {
         say("selftest FAILED: " + strings.join(failed, " "))
         return 1
     }
-    say("selftest OK: every gate passed its clean case and refused each mutant")
+    if np == "0" {
+        say("selftest FAILED: no case passed (" + ns + " skipped); a run with 0 PASS proves nothing")
+        return 1
+    }
+    say("selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant")
     0
 }
 

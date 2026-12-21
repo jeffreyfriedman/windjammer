@@ -1,12 +1,15 @@
 // spec: SPEC-STMT-013
 // mode: check-error
 // expect-error: WJ0208: `c` is a copy of an element of `cs`: changing it does not change `cs`
+// oracle: check
 struct Counter {
     n: int,
 }
 
 fn main() {
     let mut cs = vec![Counter { n: 10 }]
+//~@18 WARN W0007 `vec!` is deprecated: use the list literal `[..]`
     for mut c in cs { c.n += 1 }
+//~@23 ERROR WJ0208 `c` is a copy of an element of `cs`: changing it d
     print("${cs[0].n}")
 }
