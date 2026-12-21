@@ -14,7 +14,7 @@ fn main() {
                 for d in items {
                     for e in items {
                         let out = process::run_with_args(cmd, []) //~ WJ0173
-//~@44+3 ERROR WJ0173 data from file contents
+//~@44+13 ERROR WJ0173 data from file contents
                         println("${out} ${a}${b}${c}${d}${e}")
                         cmd = fs::read_to_string("next.txt").unwrap_or("")
                     }

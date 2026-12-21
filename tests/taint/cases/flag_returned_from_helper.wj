@@ -9,6 +9,6 @@ fn job_name() -> string {
 
 fn main() {
     let out = process::run_with_args(job_name(), []) //~ WJ0173
-//~@24+3 ERROR WJ0173 data from file contents
+//~@24+13 ERROR WJ0173 data from file contents
     println("${out}")
 }

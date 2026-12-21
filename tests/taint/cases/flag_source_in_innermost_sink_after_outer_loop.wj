@@ -18,6 +18,6 @@ fn main() {
         }
     }
     let out = process::run_with_args(last, []) //~ WJ0173
-//~@24+3 ERROR WJ0173 data from file contents
+//~@24+13 ERROR WJ0173 data from file contents
     println("${out}")
 }

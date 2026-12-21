@@ -7,7 +7,7 @@ fn main() {
     let text = fs::read_to_string("jobs.txt").unwrap_or("")
     for line in text.split("\n") {
         let out = process::run_with_args(line, []) //~ WJ0173
-//~@28+3 ERROR WJ0173 data from file contents
+//~@28+13 ERROR WJ0173 data from file contents
         println("${out}")
     }
 }
