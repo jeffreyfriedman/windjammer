@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::auto_clone::AutoCloneAnalysis;
+use crate::parser::edit_marker::is_edit_parameter;
 use crate::parser::*;
 
 use super::{written_params::writes_through,
@@ -332,9 +333,7 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
                 OwnershipHint::Mut => {
-                    if Self::is_generic_type_param(&param.type_)
-                        && !crate::parser::edit_marker::is_edit_parameter(param)
-                    {
+                    if Self::is_generic_type_param(&param.type_) && !is_edit_parameter(param) {
                         OwnershipMode::Owned
                     } else {
                         OwnershipMode::MutBorrowed
