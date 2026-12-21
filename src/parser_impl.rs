@@ -9,7 +9,7 @@
 // 2. PARSER CORE (lines ~344-400)
 //    - Parser struct
 //    - Basic utilities: new(), current_token(), advance(), expect(), peek()
-//    - Helper: type_to_string()
+//    - Helper: parser::type_format::format_wj_type()
 //
 // 3. TOP-LEVEL PARSING (lines ~400-700)
 //    - parse() - main entry point

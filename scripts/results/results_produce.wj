@@ -1,0 +1,783 @@
+// Producers for the results files of results/README.md that interp_results.wj does not cover.
+//
+//   wj run --interpret scripts/results/results_produce.wj -- <stem> [--from-log FILE] [flags]
+//
+//   suite             [--known FILE] cargo test --release --test all output          -> suite.json            new_failures, known_failures_seen, total
+//   explain-counts    the convergence gate-3 counts (stderr)          -> explain-counts.json   d_width_owners
+//   build-meter       synthetic library builds at N=50/100/200         -> build-meter.json      n{50,100,200}_{rss_mb,wall_s}
+//   engine-transpile  `wj build --no-cargo` of the engine library      -> engine-transpile.json peak_rss_mb, wall_s
+//   pilot7            the pilot-7 report lines `key: number`           -> pilot7.json           (five keys of results/README.md)
+//   targets           the engine native build log + --web-plan + --parity-log -> targets.json         engine_native_build_errors, web_stage, playground_parity_failures
+//   fmt               cargo fmt --check output                         -> fmt.json              failing_files
+//   ecosystem         the ecosystem health sweep rows                  -> ecosystem.json        sweep_total, sweep_pass
+//   docs              (WJ_DOCS = the wj-docs binary) wj-docs claims output + the orphan-test check    -> docs.json             stale_or_hand_typed_numbers, orphan_tests
+//
+// Every stem has a parse-only mode, `--from-log FILE` (docs: `--claims-log FILE --orphan-log FILE`), that reads the output of a
+// measurement somebody already ran; without it the stem runs the measurement itself with a default command (`--cmd` replaces it).
+// A log that is incomplete (no summary line, no rows) makes the run exit 1 and write nothing: the scorecard row then shows MISSING.
+// Common flags: --out DIR (default results), --now EPOCH, --commit SHA, --wj PATH (default $WJ_BIN, else wj).
+// Every file is written by scripts/results/results_write.wj (schema 1, atomic rename).
+// Run from the repository root. Standard library only: no WJ_ECOSYSTEM needed.
+use std::env
+use std::fs
+use std::process
+use std::strings
+use std::time
+
+// ---------------------------------------------------------------------------------------------
+// Shell access (standard library only: no ecosystem package)
+// ---------------------------------------------------------------------------------------------
+
+struct Out {
+    status: int,
+    stdout: string,
+}
+
+fn quote(s: string) -> string {
+    "'${strings.replace(s, "'", "'\\''")}'"
+}
+
+fn sh(command: string) -> Result<Out, string> {
+    match process.run_with_output("sh", ["-c", command]) {
+        Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout }),
+        Err(e) => Err(e),
+    }
+}
+
+fn sh_in(dir: string, command: string) -> Result<Out, string> {
+    sh("cd " + quote(dir) + " && " + command)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arguments and output
+// ---------------------------------------------------------------------------------------------
+
+fn flag(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 1
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i = i + 1
+    }
+    default
+}
+
+fn has_flag(args: Vec<string>, name: string) -> bool {
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == name {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+fn die(why: string) {
+    eprintln("results_produce: ${why}")
+    process.exit(1)
+}
+
+fn wj_bin(args: Vec<string>) -> string {
+    flag(args, "--wj", env.get_or("WJ_BIN", "wj"))
+}
+
+fn host_os() -> string {
+    match sh("uname -s") {
+        Ok(o) => {
+            let u = strings.trim(o.stdout)
+            if u == "Darwin" {
+                "macos"
+            } else if strings.starts_with(u, "MINGW") || strings.starts_with(u, "MSYS") || strings.starts_with(u, "CYGWIN") {
+                "windows"
+            } else if u == "Linux" {
+                "linux"
+            } else {
+                die("unknown operating system `${u}`: pass --os linux|macos|windows")
+                ""
+            }
+        },
+        Err(_) => {
+            die("cannot tell the operating system (uname failed): pass --os linux|macos|windows")
+            ""
+        },
+    }
+}
+
+/// The scratch directory: $TMPDIR, never a guessed /tmp.
+fn tmpdir() -> string {
+    let t = env.get_or("TMPDIR", "")
+    if t == "" {
+        die("TMPDIR is not set: set it to a writable scratch directory")
+    }
+    t
+}
+
+/// Write one results file through the shared atomic writer; any failure of the writer is fatal.
+fn write_results(args: Vec<string>, stem: string, sub: string, pairs: Vec<string>) {
+    // a results directory outside the repository and the scratch directories needs its own write grant
+    let out = flag(args, "--out", "results")
+    let mut cmd = quote(wj_bin(args)) + " run --interpret --allow " + quote("fs.write=" + out + "/**") + " scripts/results/results_write.wj -- " + quote(stem)
+    cmd = cmd + " --out " + quote(flag(args, "--out", "results")) + " --producer " + quote("scripts/results/results_produce.wj " + sub)
+    let now = flag(args, "--now", "")
+    if now != "" {
+        cmd = cmd + " --now " + quote(now)
+    }
+    let commit = flag(args, "--commit", "")
+    if commit != "" {
+        cmd = cmd + " --commit " + quote(commit)
+    }
+    for p in pairs {
+        cmd = cmd + " " + quote(p)
+    }
+    match sh(cmd + " 2>&1") {
+        Ok(o) => {
+            if o.status != 0 {
+                die("results_write.wj failed (${o.status}): ${strings.trim(o.stdout)}")
+            }
+            println(strings.trim(o.stdout))
+        },
+        Err(e) => die("cannot run results_write.wj: ${e}"),
+    }
+}
+
+fn read_file(path: string) -> string {
+    let r = sh("cat " + quote(path))
+    match r {
+        Ok(o) => {
+            if o.status != 0 {
+                die("cannot read ${path}")
+            }
+            o.stdout
+        },
+        Err(e) => {
+            die("cannot read ${path}: ${e}")
+            ""
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parsers (pure: text in, numbers out)
+// ---------------------------------------------------------------------------------------------
+
+/// The number that comes right before the word `label` (for example `5 passed;`), or -1.
+fn count_before(line: string, label: string) -> int {
+    let w = strings.split_whitespace(line)
+    let mut i = 1
+    while i < w.len() {
+        if w[i] == label {
+            return w[i - 1].parse::<int>() ?? -1
+        }
+        i = i + 1
+    }
+    -1
+}
+
+struct Suite {
+    new_failures: int,
+    known_seen: int,
+    total: int,
+}
+
+/// libtest output of `cargo test`: every `test result:` line adds its passed and failed counts; every `test NAME ... FAILED` line
+/// is a failure, known when NAME is listed in `known` (comments and blank lines of the list are skipped by the caller).
+fn parse_suite(text: string, known: Vec<string>) -> Result<Suite, string> {
+    let mut passed = 0
+    let mut failed = 0
+    let mut results = 0
+    let mut names: Vec<string> = Vec::new()
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, "test result:") {
+            results = results + 1
+            passed = passed + max0(count_before(line, "passed;"))
+            failed = failed + max0(count_before(line, "failed;"))
+        } else if strings.starts_with(line, "test ") && strings.ends_with(line, " ... FAILED") {
+            let name = line.substring(5, line.len() - 11)
+            if !names.contains(name) {
+                names.push(name)
+            }
+        }
+    }
+    if results == 0 {
+        return Err("no `test result:` line: the run stopped before it finished (last line: ${last_line(text)})")
+    }
+    let mut new_failures = 0
+    let mut seen = 0
+    for n in names {
+        if known.contains(n) {
+            seen = seen + 1
+        } else {
+            new_failures = new_failures + 1
+        }
+    }
+    if failed > names.len() {
+        return Err("${failed} test(s) failed but only ${names.len()} `... FAILED` line(s) name them: the log is cut or the names are missing")
+    }
+    Ok(Suite { new_failures: new_failures, known_seen: seen, total: passed + failed })
+}
+
+fn max0(n: int) -> int {
+    if n < 0 { 0 } else { n }
+}
+
+fn last_line(text: string) -> string {
+    let mut last = ""
+    for line in strings.split_lines(text) {
+        if strings.trim(line) != "" {
+            last = strings.trim(line)
+        }
+    }
+    last
+}
+
+/// `D-WIDTH-OWNERS 19` lines from the gate-3 run (stderr, `WJ_GATE_FILTER` set). The count of an id the run did not print is 0
+/// only when the test passed and the run printed other `D-...` counts (so the filter was on).
+fn parse_explain(text: string, id: string) -> Result<int, string> {
+    let mut ok = false
+    let mut found = -1
+    let mut counts = 0
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, "test result: ok.") {
+            ok = true
+        }
+        let w = strings.split_whitespace(line)
+        if w.len() == 2 && strings.starts_with(w[0], "D-") && (w[1].parse::<int>() ?? -1) >= 0 {
+            counts = counts + 1
+            if w[0] == id {
+                found = w[1].parse::<int>() ?? -1
+            }
+        }
+    }
+    if !ok {
+        return Err("the gate-3 test did not finish with `test result: ok.` (last line: ${last_line(text)})")
+    }
+    if counts == 0 {
+        return Err("the log has no `D-... N` count line at all: gate 3 prints counts only with WJ_GATE_FILTER set, so an absent id is not a zero here")
+    }
+    if found < 0 { Ok(0) } else { Ok(found) }
+}
+
+struct Meter {
+    rss_mb: f64,
+    wall_s: f64,
+}
+
+/// `/usr/bin/time -l` (macOS: bytes, `  1.23 real`) or GNU `time -v` (kilobytes, `Elapsed (wall clock) time ...: m:ss.ss`).
+fn parse_time(text: string) -> Result<Meter, string> {
+    let mut rss = -1.0
+    let mut wall = -1.0
+    for line in strings.split_lines(text) {
+        let t = strings.trim(line)
+        let w = strings.split_whitespace(t)
+        if strings.contains(t, "maximum resident set size") && w.len() >= 1 {
+            rss = (w[0].parse::<f64>() ?? -1.0) / 1048576.0
+        } else if strings.starts_with(t, "Maximum resident set size") {
+            let p = strings.split(t, ":")
+            rss = (strings.trim(p[p.len() - 1]).parse::<f64>() ?? -1.0) / 1024.0
+        } else if w.len() >= 2 && w[1] == "real" {
+            wall = w[0].parse::<f64>() ?? -1.0
+        } else if strings.starts_with(t, "Elapsed (wall clock)") {
+            let p = strings.split(t, ": ")
+            let clock = strings.trim(p[p.len() - 1])
+            let parts = strings.split(clock, ":")
+            let mut secs = 0.0
+            for q in parts {
+                secs = secs * 60.0 + (q.parse::<f64>() ?? 0.0)
+            }
+            wall = secs
+        }
+    }
+    if rss < 0.0 || wall < 0.0 {
+        return Err("no peak-memory or wall-clock line in the time output (last line: ${last_line(text)})")
+    }
+    let st = exit_status_of(text)
+    if st != 0 {
+        return Err(if st < 0 { "the time output has no `exit status: N` line, so it cannot show that the build succeeded" } else { "the timed build ended with status ${st}: a failed build is not a measurement" })
+    }
+    Ok(Meter { rss_mb: rss, wall_s: wall })
+}
+
+/// Sections introduced by a line `N=50` (then the time output of that build).
+fn parse_series(text: string) -> Result<Vec<string>, string> {
+    let mut pairs: Vec<string> = Vec::new()
+    let mut sizes: Vec<string> = Vec::new()
+    let mut bodies: Vec<string> = Vec::new()
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, "N=") {
+            sizes.push(strings.trim(line.substring(2, line.len())))
+            bodies.push("")
+        } else if bodies.len() > 0 {
+            let k = bodies.len() - 1
+            bodies[k] = bodies[k] + line + "\n"
+        }
+    }
+    for want in ["50", "100", "200"] {
+        let mut hit = false
+        let mut i = 0
+        while i < sizes.len() {
+            if sizes[i] == want {
+                let m = parse_time(bodies[i])?
+                pairs.push("n${want}_rss_mb=${m.rss_mb}")
+                pairs.push("n${want}_wall_s=${m.wall_s}")
+                hit = true
+            }
+            i = i + 1
+        }
+        if !hit {
+            return Err("no section `N=${want}` in the log")
+        }
+    }
+    Ok(pairs)
+}
+
+/// The status a measured command ended with, from the last `exit status: N` line the run (or the person capturing it) appended;
+/// -1 when there is none. A log without it cannot say whether the command ran to its end.
+fn exit_status_of(text: string) -> int {
+    let mut st = -1
+    for line in strings.split_lines(text) {
+        let t = strings.trim(line)
+        if strings.starts_with(t, "exit status: ") {
+            st = t.substring(13, t.len()).parse::<int>() ?? -1
+        }
+    }
+    st
+}
+
+/// Files named by `Diff in FILE` lines (rustfmt: `Diff in /p/f.rs:12:` or `Diff in /p/f.rs at line 12:`), each once.
+fn parse_fmt(text: string) -> Result<int, string> {
+    let mut files: Vec<string> = Vec::new()
+    let mut errors = 0
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, "Diff in ") {
+            let rest = line.substring(8, line.len())
+            let mut path = rest
+            if strings.contains(rest, " at line ") {
+                path = strings.split(rest, " at line ")[0]
+            } else {
+                let p = strings.split(rest, ".rs:")
+                path = p[0] + ".rs"
+            }
+            if !files.contains(path) {
+                files.push(path)
+            }
+        } else if strings.starts_with(line, "error") {
+            errors = errors + 1
+        }
+    }
+    let st = exit_status_of(text)
+    if st < 0 {
+        return Err("the log has no `exit status: N` line, so it cannot show that `cargo fmt --check` ran to its end (capture it with: cargo fmt --check 2>&1; echo \"exit status: $?\")")
+    }
+    if st == 0 && files.len() == 0 {
+        return Ok(0)
+    }
+    if st == 1 && files.len() > 0 {
+        return Ok(files.len())
+    }
+    Err("cargo fmt --check ended with status ${st} and the log names ${files.len()} file(s) with a diff (${errors} error line(s); last line: ${last_line(text)}): it did not check the files")
+}
+
+struct Sweep {
+    total: int,
+    pass: int,
+}
+
+/// Rows `dir<TAB>mode<TAB>PASS|FAIL|ERR<TAB>detail` of the ecosystem health sweep.
+fn parse_sweep(text: string) -> Result<Sweep, string> {
+    let mut total = 0
+    let mut pass = 0
+    for line in strings.split_lines(text) {
+        let f = strings.split(line, "\t")
+        if f.len() >= 3 && (f[2] == "PASS" || f[2] == "FAIL" || f[2] == "ERR") {
+            total = total + 1
+            if f[2] == "PASS" {
+                pass = pass + 1
+            }
+        }
+    }
+    if total == 0 {
+        return Err("no sweep rows (`dir<TAB>mode<TAB>PASS|FAIL|ERR<TAB>detail`) in the log")
+    }
+    Ok(Sweep { total: total, pass: pass })
+}
+
+/// `error` / `error[E....]` lines of a native build log, without the closing summary lines. The log must end in a summary or in
+/// `Finished`, so a build killed half way is refused.
+fn parse_native_errors(text: string) -> Result<int, string> {
+    let mut errors = 0
+    let mut finished = false
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, "error: could not compile") || strings.starts_with(line, "error: aborting") {
+            finished = true
+        } else if strings.starts_with(line, "error[") || strings.starts_with(line, "error:") {
+            errors = errors + 1
+        } else if strings.contains(line, "Finished ") {
+            finished = true
+        }
+    }
+    if !finished {
+        return Err("the build log has no `Finished` or `could not compile` line: the build did not end (last line: ${last_line(text)})")
+    }
+    Ok(errors)
+}
+
+/// The orphan check prints `OK: all N candidate ...` or `ERROR: N test file(s) are not reached ...`.
+fn parse_orphans(text: string) -> Result<int, string> {
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, "OK: all ") {
+            return Ok(0)
+        }
+        if strings.starts_with(line, "ERROR: ") && strings.contains(line, "test file(s) are not reached") {
+            let w = strings.split_whitespace(line)
+            let n = w[1].parse::<int>() ?? -1
+            if n < 0 {
+                return Err("the orphan check's error line has no count: ${line}")
+            }
+            return Ok(n)
+        }
+    }
+    Err("the orphan check printed neither `OK: all` nor `ERROR: N test file(s)` (last line: ${last_line(text)})")
+}
+
+/// wj-docs ends with `N failure(s), M warning(s)`.
+fn parse_claims(text: string) -> Result<int, string> {
+    for line in strings.split_lines(text) {
+        if strings.contains(line, " failure(s), ") && strings.contains(line, " warning(s)") {
+            let n = strings.split_whitespace(line)[0].parse::<int>() ?? -1
+            if n >= 0 {
+                return Ok(n)
+            }
+        }
+    }
+    Err("no `N failure(s), M warning(s)` summary in the wj-docs output (last line: ${last_line(text)})")
+}
+
+const PILOT_KEYS: [string] = ["wj_cost_per_task_usd", "rust_cost_per_task_usd", "wj_pass_rate", "reference_total", "reference_verified"]
+
+/// Report lines `key: number` or `key=number` for the five pilot-7 keys; all five must be present.
+fn parse_pilot(text: string) -> Result<Vec<string>, string> {
+    let mut pairs: Vec<string> = Vec::new()
+    for key in PILOT_KEYS {
+        let mut found = ""
+        for line in strings.split_lines(text) {
+            let t = strings.trim(line)
+            if strings.starts_with(t, key + ":") || strings.starts_with(t, key + "=") {
+                found = strings.trim(t.substring(key.len() + 1, t.len()))
+            }
+        }
+        if found == "" || (found.parse::<f64>() ?? -1.0e9) < -1.0e8 {
+            return Err("the pilot-7 report has no numeric `${key}` line")
+        }
+        pairs.push("${key}=${found}")
+    }
+    Ok(pairs)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measure steps (default commands; `--cmd` replaces them) and the subcommands
+// ---------------------------------------------------------------------------------------------
+
+/// The text of `--from-log FILE`, or the combined stdout and stderr of `--cmd` (else `default_cmd`).
+fn input(args: Vec<string>, default_cmd: string) -> string {
+    let log = flag(args, "--from-log", "")
+    if log != "" {
+        return read_file(log)
+    }
+    let cmd = flag(args, "--cmd", default_cmd)
+    if cmd == "" {
+        die("this stem has no default measurement: pass --from-log FILE or --cmd COMMAND")
+    }
+    // the status is appended as a last line: a parser that needs it can tell a finished command from one that never ran
+    match sh("{ " + cmd + "\n} 2>&1; echo \"exit status: $?\"") {
+        Ok(o) => o.stdout,
+        Err(e) => {
+            die("cannot run the measurement: ${e}")
+            ""
+        },
+    }
+}
+
+fn need<T>(r: Result<T, string>, stem: string) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => {
+            die("${stem}: refusing to write: ${e}")
+            panic("unreachable")
+        },
+    }
+}
+
+fn known_failures(args: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    match sh("cat " + quote(flag(args, "--known", ".config/known-test-failures.txt"))) {
+        Ok(o) => {
+            for line in strings.split_lines(o.stdout) {
+                let t = strings.trim(line)
+                if t != "" && !strings.starts_with(t, "#") {
+                    out.push(t)
+                }
+            }
+        },
+        Err(_) => {},
+    }
+    out
+}
+
+fn cmd_suite(args: Vec<string>) {
+    let text = input(args, "cargo test --release --test all --no-fail-fast")
+    let s = need(parse_suite(text, known_failures(args)), "suite")
+    write_results(args, "suite", "suite", ["new_failures=${s.new_failures}", "known_failures_seen=${s.known_seen}", "total=${s.total}"])
+}
+
+fn cmd_explain(args: Vec<string>) {
+    let text = input(args, "WJ_GATE_FILTER=tests/ cargo test --release --test all convergence_gates_test::gate3 -- --nocapture")
+    let n = need(parse_explain(text, "D-WIDTH-OWNERS"), "explain-counts")
+    write_results(args, "explain-counts", "explain-counts", ["d_width_owners=${n}"])
+}
+
+/// `/usr/bin/time -l` (macOS) or `-v` (GNU), whichever reports the peak resident size. A sandbox that denies the sysctl behind `-l`
+/// makes both fail, and then nothing can be measured here: the run stops instead of writing a number without memory.
+fn timer_prefix() -> string {
+    for t in ["/usr/bin/time -l", "/usr/bin/time -v"] {
+        match sh(t + " true 2>&1") {
+            Ok(o) => {
+                if o.status == 0 && (strings.contains(o.stdout, "maximum resident set size") || strings.contains(o.stdout, "Maximum resident set size")) {
+                    return t
+                }
+            },
+            Err(_) => {},
+        }
+    }
+    die("no `/usr/bin/time -l` or `-v` that reports the peak resident size works here (a sandbox may deny it): run this stem on a machine where it does, or pass --from-log FILE")
+    ""
+}
+
+/// N mutually recursive functions (the shape of scripts/wj/build_ceiling_gate.wj): the cost must not be super-linear in N.
+fn synthetic(n: int) -> string {
+    let mut out = "use std::fs\nuse std::process\n\nstruct Val {\n    a: string,\n    k: int,\n}\n"
+    let mut i = 0
+    while i < n {
+        let j = (i + 1) % n
+        let k = (i + 2) % n
+        out = out + "\nfn f${i}(x: string, d: int) -> Result<Val, string> {\n    let mut acc = Val { a: x, k: d }\n    let mut i = 0\n    while i < d {\n        for c in acc.a.chars() {\n            for e in acc.a.chars() {\n                match f${j}(acc.a, d - 1) {\n                    Ok(v) => { acc = Val { a: v.a, k: v.k + 1 } },\n                    Err(m) => { acc = Val { a: m, k: 0 } },\n                }\n                match f${k}(acc.a, d - 1) {\n                    Ok(v) => { acc = Val { a: v.a, k: v.k } },\n                    Err(m) => { return Err(m) },\n                }\n            }\n        }\n        i += 1\n    }\n    Ok(acc)\n}\n"
+        i += 1
+    }
+    out + "\nfn main() {\n    let _ = f0(\"a\", 3)\n    let _ = fs::read_to_string(\"x\")\n    let _ = process::run(\"true\")\n}\n"
+}
+
+/// `<timer> <command>` with the program's own output discarded: only the timer's report (stderr) is returned, followed by
+/// the command's exit status. Everything the run needs on disk lives in one scratch directory `$d` that a single shell
+/// creates and removes on exit (`trap ... EXIT`), so an interrupted or failed run leaves nothing behind in TMPDIR:
+/// `source`, when not empty, is written to `$d/source.wj` before the timer starts, and `command` refers to `"$d"` for its
+/// input and output paths.
+fn timed_report(source: string, command: string) -> string {
+    let mut script = "d=$(mktemp -d " + quote(tmpdir() + "/wjres.XXXXXX") + ") || exit 125; trap 'rm -rf \"$d\"' EXIT\n"
+    if source != "" {
+        script = script + "cat > \"$d/source.wj\" <<'WJRES_SOURCE_END'\n" + source + "\nWJRES_SOURCE_END\n"
+    }
+    script = script + timer_prefix() + " " + command + " > /dev/null 2> \"$d/report\"; st=$?; cat \"$d/report\"; echo \"exit status: $st\"\n"
+    match sh(script) {
+        // the build's own status travels with its report, and the parsers refuse a non-zero one
+        Ok(o) => {
+            if o.status != 0 {
+                die("cannot make a scratch directory under TMPDIR (status ${o.status})")
+            }
+            o.stdout
+        },
+        Err(e) => {
+            die("cannot run the timer: ${e}")
+            ""
+        },
+    }
+}
+
+fn cmd_build_meter(args: Vec<string>) {
+    let log = flag(args, "--from-log", "")
+    let mut text = ""
+    if log != "" {
+        text = read_file(log)
+    } else {
+        let wj = wj_bin(args)
+        for n in [50, 100, 200] {
+            let rep = timed_report(synthetic(n), quote(wj) + " build \"$d/source.wj\" --no-cargo --no-generate-cargo-toml -o \"$d/out\"")
+            text = text + "N=${n}\n" + rep
+        }
+    }
+    let pairs = need(parse_series(text), "build-meter")
+    write_results(args, "build-meter", "build-meter", pairs)
+}
+
+fn cmd_engine(args: Vec<string>) {
+    let log = flag(args, "--from-log", "")
+    let mut text = ""
+    if log != "" {
+        text = read_file(log)
+    } else {
+        let engine = flag(args, "--engine", env.get_or("WJ_GAME", ""))
+        if engine == "" {
+            die("engine-transpile: pass --engine DIR (the flagship engine checkout) or set WJ_GAME, or --from-log FILE")
+        }
+        text = timed_report("", quote(wj_bin(args)) + " build " + quote(engine + "/src") + " --no-cargo --no-generate-cargo-toml -o \"$d/out\"")
+    }
+    let m = need(parse_time(text), "engine-transpile")
+    write_results(args, "engine-transpile", "engine-transpile", ["peak_rss_mb=${m.rss_mb}", "wall_s=${m.wall_s}"])
+}
+
+fn cmd_pilot7(args: Vec<string>) {
+    let text = input(args, "")
+    let pairs = need(parse_pilot(text), "pilot7")
+    write_results(args, "pilot7", "pilot7", pairs)
+}
+
+/// The web stage a plan document has reached: its lines `- [x] stage <id>` / `- [ ] stage <id>` (any case of `stage`), in order.
+/// The stage is the number of leading ticked lines minus one (0a = 0, 1, 2, ...). A plan with no stage lines, or whose first
+/// stage is not ticked, gives no number.
+fn parse_plan_stage(text: string) -> Result<int, string> {
+    let mut stages = 0
+    let mut leading = 0
+    let mut broken = false
+    for line in strings.split_lines(text) {
+        let t = strings.trim(line)
+        let low = t.to_lowercase()
+        let ticked = strings.starts_with(low, "- [x] stage ")
+        if ticked || strings.starts_with(low, "- [ ] stage ") {
+            stages = stages + 1
+            if ticked && !broken {
+                leading = leading + 1
+            } else {
+                broken = true
+            }
+        }
+    }
+    if stages == 0 {
+        return Err("the plan has no `- [x] stage <id>` / `- [ ] stage <id>` lines to count")
+    }
+    if leading == 0 {
+        return Err("no stage of the plan is ticked yet, so there is no stage number to record (0a is the first)")
+    }
+    Ok(leading - 1)
+}
+
+/// The playground parity run prints `parity failures: N of M samples`; M must be above zero (a run that compared nothing proves nothing).
+fn parse_parity(text: string) -> Result<int, string> {
+    for line in strings.split_lines(text) {
+        let t = strings.trim(line)
+        if strings.starts_with(t, "parity failures: ") && strings.ends_with(t, " samples") {
+            let w = strings.split_whitespace(t)
+            if w.len() == 6 && w[3] == "of" {
+                let n = w[2].parse::<int>() ?? -1
+                let m = w[4].parse::<int>() ?? -1
+                if n >= 0 && m > 0 && n <= m {
+                    return Ok(n)
+                }
+            }
+        }
+    }
+    Err("no usable `parity failures: N of M samples` line (M above zero) in the parity log (last line: ${last_line(text)})")
+}
+
+fn cmd_targets(args: Vec<string>) {
+    let text = input(args, "")
+    let errors = need(parse_native_errors(text), "targets")
+    let plan = flag(args, "--web-plan", "")
+    let parity_log = flag(args, "--parity-log", "")
+    if plan == "" || parity_log == "" {
+        die("targets: pass --web-plan FILE (the plan document whose stage lines are counted) and --parity-log FILE (the playground parity run); the stage and the parity count are read from them, never typed")
+    }
+    let stage = need(parse_plan_stage(read_file(plan)), "targets")
+    let play = need(parse_parity(read_file(parity_log)), "targets")
+    write_results(args, "targets", "targets", ["engine_native_build_errors=${errors}", "web_stage=${stage}", "playground_parity_failures=${play}", "top:web_plan=${plan}"])
+}
+
+fn cmd_fmt(args: Vec<string>) {
+    let text = input(args, "cargo fmt --check")
+    let n = need(parse_fmt(text), "fmt")
+    write_results(args, "fmt", "fmt", ["failing_files=${n}"])
+}
+
+fn cmd_ecosystem(args: Vec<string>) {
+    let log = flag(args, "--from-log", "")
+    let mut text = ""
+    if log != "" {
+        text = read_file(log)
+    } else {
+        let eco = env.get_or("WJ_ECOSYSTEM", "")
+        if eco == "" {
+            die("ecosystem: set WJ_ECOSYSTEM to the ecosystem checkout, or pass --from-log FILE")
+        }
+        let wj = wj_bin(args)
+        let cmd = "dirs=$(ls -d " + quote(eco) + "/packages/*/); " + quote(wj) + " run --allow process --allow fs.read --allow fs.write --allow env.read " + quote(eco + "/scripts/health_sweep.wj") + " " + quote(wj) + " \"$TMPDIR\" interp $dirs"
+        text = match sh(cmd) {
+            Ok(o) => o.stdout,
+            Err(e) => {
+                die("cannot run the sweep: ${e}")
+                ""
+            },
+        }
+    }
+    let s = need(parse_sweep(text), "ecosystem")
+    write_results(args, "ecosystem", "ecosystem", ["sweep_total=${s.total}", "sweep_pass=${s.pass}"])
+}
+
+fn cmd_docs(args: Vec<string>) {
+    let cl = flag(args, "--claims-log", "")
+    let ol = flag(args, "--orphan-log", "")
+    let claims_text = if cl != "" { read_file(cl) } else {
+        match sh(quote(env.get_or("WJ_DOCS", "wj-docs")) + " check claims 2>&1") {
+            Ok(o) => o.stdout,
+            Err(e) => {
+                die("cannot run wj-docs (set WJ_DOCS to a built wj-docs): ${e}")
+                ""
+            },
+        }
+    }
+    let orphan_text = if ol != "" { read_file(ol) } else {
+        match sh(quote(wj_bin(args)) + " run --interpret scripts/wj/check_orphan_tests.wj 2>&1") {
+            Ok(o) => o.stdout,
+            Err(e) => {
+                die("cannot run the orphan check: ${e}")
+                ""
+            },
+        }
+    }
+    let claims = need(parse_claims(claims_text), "docs")
+    let orphans = need(parse_orphans(orphan_text), "docs")
+    write_results(args, "docs", "docs", ["stale_or_hand_typed_numbers=${claims}", "orphan_tests=${orphans}"])
+}
+
+fn main() {
+    let args = env.args()
+    if args.len() < 2 {
+        die("usage: results_produce.wj <suite|explain-counts|build-meter|engine-transpile|pilot7|targets|fmt|ecosystem|docs> [flags] (see the header of the script)")
+    }
+    let sub = args[1]
+    let mut rest: Vec<string> = ["wj-interpreted"]
+    let mut i = 2
+    while i < args.len() {
+        rest.push(args[i])
+        i = i + 1
+    }
+    if sub == "suite" {
+        cmd_suite(rest)
+    } else if sub == "explain-counts" {
+        cmd_explain(rest)
+    } else if sub == "build-meter" {
+        cmd_build_meter(rest)
+    } else if sub == "engine-transpile" {
+        cmd_engine(rest)
+    } else if sub == "pilot7" {
+        cmd_pilot7(rest)
+    } else if sub == "targets" {
+        cmd_targets(rest)
+    } else if sub == "fmt" {
+        cmd_fmt(rest)
+    } else if sub == "ecosystem" {
+        cmd_ecosystem(rest)
+    } else if sub == "docs" {
+        cmd_docs(rest)
+    } else {
+        die("unknown stem ${sub}")
+    }
+}
