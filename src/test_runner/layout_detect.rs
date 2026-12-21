@@ -295,7 +295,7 @@ path = "build/lib.rs"
     #[test]
     fn a_nested_project_owns_its_tests_even_when_found_from_the_outer_root() {
         let tmp = TempDir::new().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
+        let root = plain_path(tmp.path().canonicalize().unwrap());
         fs::create_dir_all(root.join("sub/tests")).unwrap();
         fs::write(root.join("wj.toml"), "[package]\nname = \"outer\"\n").unwrap();
         fs::write(root.join("sub/wj.toml"), "[package]\nname = \"sub\"\n").unwrap();
@@ -309,7 +309,7 @@ path = "build/lib.rs"
     #[test]
     fn project_root_comes_from_the_test_path_not_the_cwd() {
         let tmp = TempDir::new().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
+        let root = plain_path(tmp.path().canonicalize().unwrap());
         fs::create_dir_all(root.join("proj/src")).unwrap();
         fs::write(root.join("proj/wj.toml"), "[package]\nname = \"p\"\n").unwrap();
         assert_eq!(find_project_root(&root.join("proj/src")).unwrap(), root.join("proj"));
@@ -320,7 +320,7 @@ path = "build/lib.rs"
     #[test]
     fn tests_beside_a_windjammer_src_without_a_manifest_use_the_parent_as_root() {
         let tmp = TempDir::new().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
+        let root = plain_path(tmp.path().canonicalize().unwrap());
         fs::create_dir_all(root.join("lib/src")).unwrap();
         fs::create_dir_all(root.join("lib/tests")).unwrap();
         fs::write(root.join("lib/src/mod.wj"), "pub mod domain\n").unwrap();
