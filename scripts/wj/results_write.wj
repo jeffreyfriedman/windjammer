@@ -1,0 +1,122 @@
+// Write one results file in the contract of results/README.md (schema 1), atomically.
+//
+//   wj run --interpret scripts/wj/results_write.wj -- <name> [--out DIR] [--producer WHO] [--commit SHA] [--now EPOCH] key=number ... [top:key=text ...]
+//
+//   <name>      the file stem: suite, docs, interp-test-linux, ...  (writes DIR/<name>.json; DIR defaults to results)
+//   key=number  one entry of `values` (a finite number; anything else is refused and nothing is written)
+//   top:key=text  a top-level string such as `top:web_plan=docs/plans/web.md`
+//   --commit    the head measured (default: `git rev-parse --short=12 HEAD`); --now is the Unix time (default: now)
+//
+// The file is written to a temp name in DIR and renamed over the old one only when every argument checked out, so a
+// failed measurement leaves the previous file in place. Run from the repository root.
+use std::env
+use std::fs
+use std::process
+use std::strings
+use wj_proc::sh
+use wj_proc::sh_in
+use wj_proc::quote
+
+fn flag_value(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 0
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i = i + 1
+    }
+    default
+}
+
+fn escape(s: string) -> string {
+    strings.replace(strings.replace(s, "\\", "\\\\"), "\"", "\\\"")
+}
+
+fn main() {
+    let args = env.args()
+    let out_dir = flag_value(args, "--out", "results")
+    let producer = flag_value(args, "--producer", "scripts/wj/results_write.wj")
+    let mut name = ""
+    let mut values = ""
+    let mut tops = ""
+    let mut i = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--out" || a == "--producer" || a == "--commit" || a == "--now" {
+            i = i + 2
+            continue
+        }
+        if strings.starts_with(a, "--") {
+            eprintln("unknown flag ${a}")
+            process.exit(2)
+        }
+        if !strings.contains(a, "=") {
+            if name != "" {
+                eprintln("two names: ${name} and ${a}")
+                process.exit(2)
+            }
+            name = a
+            i = i + 1
+            continue
+        }
+        let parts = strings.split(a, "=")
+        let key = parts[0]
+        let mut val = ""
+        let mut k = 1
+        while k < parts.len() {
+            val = if k == 1 { parts[k] } else { val + "=" + parts[k] }
+            k = k + 1
+        }
+        if strings.starts_with(key, "top:") {
+            let tk = strings.replace(key, "top:", "")
+            tops = tops + ",\n  \"" + escape(tk) + "\": \"" + escape(val) + "\""
+        } else {
+            match val.parse::<f64>() {
+                Ok(x) => {
+                    if x != x || x > 1.0e300 || x < -1.0e300 {
+                        eprintln("${key}=${val} is not a finite number")
+                        process.exit(2)
+                    }
+                },
+                Err(_) => {
+                    eprintln("${key}=${val} is not a number")
+                    process.exit(2)
+                },
+            }
+            values = values + (if values == "" { "" } else { ", " }) + "\"" + escape(key) + "\": " + val
+        }
+        i = i + 1
+    }
+    if name == "" || values == "" {
+        eprintln("usage: results_write.wj <name> [--out DIR] [--producer WHO] [--commit SHA] [--now EPOCH] key=number ... [top:key=text ...]")
+        process.exit(2)
+    }
+    let now_default = match sh("date +%s") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "0",
+    }
+    let head_default = match sh("git rev-parse --short=12 HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "unknown",
+    }
+    let now = flag_value(args, "--now", now_default)
+    let head = flag_value(args, "--commit", head_default)
+    let _ = fs.create_dir_all(out_dir)
+    let body = "{\n  \"schema\": 1,\n  \"producer\": \"" + escape(producer) + "\",\n  \"generated_epoch\": " + now + ",\n  \"commit\": \"" + escape(head) + "\"" + tops + ",\n  \"values\": { " + values + " }\n}\n"
+    let tmp = out_dir + "/." + name + ".json.tmp"
+    let dest = out_dir + "/" + name + ".json"
+    match fs.write(tmp, body) {
+        Ok(_) => {},
+        Err(e) => {
+            eprintln("cannot write ${tmp}: ${e}")
+            process.exit(1)
+        },
+    }
+    match fs.rename(tmp, dest) {
+        Ok(_) => println("wrote ${dest}"),
+        Err(e) => {
+            eprintln("cannot rename ${tmp}: ${e}")
+            process.exit(1)
+        },
+    }
+}
