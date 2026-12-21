@@ -419,6 +419,16 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             return RunOutcome::Exited(exit_code_for(&e));
         }
         crate::debug_env::phase("load");
+        // `extern fn`s nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
+        // interpreted run proceeds, warns here, and traps at a call that executes
+        if fallback {
+            if let Some((_, e)) = it.unbridged_externs.first() {
+                return RunOutcome::NeedsCompiled(e.clone());
+            }
+        }
+        if !opts.json_errors {
+            eprint!("{}", it.unbridged_extern_warnings());
+        }
         if hot {
             it.enable_hot_reload();
         }
@@ -768,8 +778,6 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
-    // each test is its own program: an `extern fn` nothing serves fails the tests that call it, not every test
-    it.unbridged_externs = Some(Default::default());
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
