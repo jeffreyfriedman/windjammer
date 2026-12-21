@@ -5,6 +5,7 @@ mod def;
 mod lookup;
 mod paths;
 mod prelude;
+pub use prelude::is_prelude_type;
 mod reexports;
 mod res;
 mod uses;

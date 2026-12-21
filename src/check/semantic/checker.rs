@@ -49,12 +49,6 @@ struct Cx<'a, 'o> {
 }
 
 /// Methods every value has, whatever its type declares.
-/// Std type names that are never values: `Name.f()` on one of them is a mistyped `Name::f()`.
-const BUILTIN_TYPE_NAMES: &[&str] = &[
-    "String", "Vec", "HashMap", "HashSet", "BTreeMap", "BTreeSet", "VecDeque", "BinaryHeap", "Option", "Result", "Box", "Rc",
-    "Arc", "RefCell", "Cell", "Mutex", "RwLock", "Instant", "Duration",
-];
-
 const UNIVERSAL: &[&str] = &["clone", "to_string", "eq", "ne", "into", "try_into", "to_owned", "borrow", "borrow_mut", "as_ref", "hash", "fmt"];
 
 fn type_name(ty: &Type) -> Option<&str> {
@@ -824,11 +818,19 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         Some(fix)
     }
 
-    /// `x.m()` where `x` is known to be a user struct/enum: `m` must exist on it (WJ0015).
     /// `Vec.new()`, `String.from_utf8(b)`: a type name followed by `.` is not a path. WJ0213 names the `::` form.
+    /// A method with a `self` receiver (`Logger.log(..)` on a unit struct) is a valid value call and is left alone.
     fn dot_assoc_call(&mut self, object: &Expression<'_>, method: &str, loc: &SourceLocation) -> bool {
         let Expression::Identifier { name, .. } = object else { return false };
-        if self.locals.contains(name) || !(BUILTIN_TYPE_NAMES.contains(&name.as_str()) || self.cx.idx.types.iter().any(|t| t == name)) {
+        if self.locals.contains(name) {
+            return false;
+        }
+        if self.cx.idx.types.contains(name) {
+            let sigs = self.cx.idx.method_sigs.get(&(name.clone(), method.to_string()));
+            if !sigs.is_some_and(|s| !s.is_empty() && s.iter().all(|f| !f.has_self)) {
+                return false;
+            }
+        } else if !crate::resolve::is_prelude_type(name) {
             return false;
         }
         let mut d = Diagnostic::error("WJ0213", format!("`{name}.{method}(..)`: `{name}` is a type, and a type's functions are called with `::`"));
@@ -839,6 +841,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         true
     }
 
+    /// `x.m()` where `x` is known to be a user struct/enum: `m` must exist on it (WJ0015).
     fn method_call(&mut self, object: &Expression<'_>, method: &str, loc: &SourceLocation) {
         if self.dot_assoc_call(object, method, loc) {
             return;
