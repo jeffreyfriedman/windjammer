@@ -33,6 +33,61 @@ pub fn replacement(name: &str) -> Option<&'static str> {
 /// (`(0..n).reversed()` -> `(0..n).rev()`); on a list the right answer depends on the type.
 pub const REMOVED_RANGE_METHODS: &[(&str, &str)] = &[("reversed", "rev")];
 
+/// `String` constructors that decode bytes, removed with the interpreter builtins that backed them (ADR-0039): the one
+/// bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>`. (name, machine-applicable):
+/// `from_utf8` is the same strict decode, so `wj fix` rewrites it; `from_utf8_lossy` returns a plain string and
+/// replaces bad bytes, which no rewrite can preserve, so it is reported with the replacement and left for the author.
+pub const REMOVED_STRING_DECODES: &[(&str, bool)] =
+    &[("from_utf8", true), ("from_utf8_lossy", false)];
+
+/// The one canonical decode, as `wj fix` writes it.
+pub const UTF8_DECODE: &str = "encoding.utf8_decode";
+
+/// The type whose decode constructors were removed. A program that declares its own type of this name keeps its methods.
+pub const STRING_DECODE_OWNER: &str = "String";
+
+/// The removed decode a call names, if any: `path` is a call's path (`String::from_utf8`) or, with `method`, the
+/// receiver of a dotted call (`String.from_utf8`). Returns the table's spelling of the method.
+pub fn removed_string_decode_call(path: &str, method: Option<&str>) -> Option<&'static str> {
+    let m = match method {
+        Some(m) if path == STRING_DECODE_OWNER => m,
+        Some(_) => return None,
+        None => path.strip_prefix(STRING_DECODE_OWNER)?.strip_prefix("::")?,
+    };
+    REMOVED_STRING_DECODES
+        .iter()
+        .find(|(name, _)| *name == m)
+        .map(|(name, _)| *name)
+}
+
+/// Whether `method` (as in `String::method`) is a removed decode, and if so whether `wj fix` can rewrite it.
+pub fn string_decode(method: &str) -> Option<bool> {
+    REMOVED_STRING_DECODES
+        .iter()
+        .find(|(m, _)| *m == method)
+        .map(|(_, auto)| *auto)
+}
+
+/// Byte offset where a new `use std::encoding` line goes: before the first `use`, else after the leading comments.
+pub fn import_offset(src: &str) -> usize {
+    let mut at = 0;
+    for line in src.split_inclusive('\n') {
+        if line.starts_with("use ") {
+            return at;
+        }
+        at += line.len();
+    }
+    at = 0;
+    for line in src.split_inclusive('\n') {
+        let t = line.trim_start();
+        if !(t.starts_with("//") || t.trim().is_empty()) {
+            break;
+        }
+        at += line.len();
+    }
+    at
+}
+
 fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -150,6 +205,7 @@ pub fn fix(src: &str) -> (String, usize) {
     // `use std::testing` was the second assertion module: it is `std::test` now
     let uses_testing = src.contains("std::testing");
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut needs_import = false;
     for (lo, hi) in code_spans(src) {
         let mut i = lo;
         while i < hi {
@@ -166,6 +222,20 @@ pub fn fix(src: &str) -> (String, usize) {
             let after = src[j..hi].trim_start();
             let is_call = after.starts_with('(');
             let is_method = before.ends_with('.');
+            if word == "String" && !is_method {
+                for sep in ["::", "."] {
+                    if let Some(rest) = src[j..hi].strip_prefix(sep) {
+                        if rest.starts_with("from_utf8(") {
+                            edits.push((
+                                i,
+                                j + sep.len() + "from_utf8".len(),
+                                UTF8_DECODE.to_string(),
+                            ));
+                            needs_import = true;
+                        }
+                    }
+                }
+            }
             if let (true, false, false) = (is_call, is_method, own.contains(word) || before.ends_with("fn")) {
                 if let Some((_, new, strip)) = REMOVED_TEST_FNS.iter().find(|(old, _, _)| *old == word) {
                     edits.push((i, j, new.to_string()));
@@ -205,6 +275,9 @@ pub fn fix(src: &str) -> (String, usize) {
         last = *e;
     }
     out.push_str(&src[last..]);
+    if needs_import && !src.contains("std::encoding") {
+        out.insert_str(import_offset(&out), "use std::encoding\n");
+    }
     // a leading `&` removal is part of a rename: count renames only
     let n = edits.iter().filter(|(_, _, r)| !r.is_empty()).count();
     (out, n)
@@ -232,6 +305,20 @@ mod tests {
         let (out, n) = fix("use std::testing\nfn t() {\n    testing::assert_with_message(a, \"m\")\n    for i in (0..n).reversed() {}\n    v.reversed()\n}\n");
         assert_eq!(out, "use std::test\nfn t() {\n    test::assert(a, \"m\")\n    for i in (0..n).rev() {}\n    v.reversed()\n}\n");
         assert_eq!(n, 4);
+    }
+
+    #[test]
+    fn string_from_utf8_becomes_the_one_decode_and_gets_its_import() {
+        let (out, n) = fix("// head\nuse std::fs\n\nfn t(b: Vec<u8>) {\n    match String::from_utf8(b) { Ok(s) => s, Err(_) => \"\" }\n    let t = String.from_utf8(b)\n}\n");
+        assert_eq!(out, "// head\nuse std::encoding\nuse std::fs\n\nfn t(b: Vec<u8>) {\n    match encoding.utf8_decode(b) { Ok(s) => s, Err(_) => \"\" }\n    let t = encoding.utf8_decode(b)\n}\n");
+        assert_eq!(n, 2);
+        assert_eq!(fix(&out), (out.clone(), 0));
+    }
+
+    #[test]
+    fn string_from_utf8_lossy_strings_and_comments_are_left_alone() {
+        let src = "fn t() {\n    // String::from_utf8(b)\n    let m = \"String::from_utf8(b)\"\n    let l = String::from_utf8_lossy(b)\n}\n";
+        assert_eq!(fix(src), (src.to_string(), 0));
     }
 
     #[test]

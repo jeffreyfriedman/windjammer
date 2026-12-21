@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"failing_files":21}}
+{"schema": 1, "producer": "scripts/results/results_produce.wj fmt", "generated_epoch": "@NOW@", "commit": "@FIRST@", "values": {"failing_files":21}}

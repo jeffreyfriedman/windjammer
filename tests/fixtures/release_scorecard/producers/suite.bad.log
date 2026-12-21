@@ -1,0 +1,3 @@
+running 3 tests
+test a::ok ... ok
+test b::new_bug ... FAILED
