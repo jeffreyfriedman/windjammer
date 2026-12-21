@@ -384,7 +384,7 @@ pub fn run_cli(query: &str, limit: usize, json: bool) -> Result<()> {
         if terms.len() > 1 {
             println!("all terms must match; results per term:");
             for t in &terms {
-                println!("  `{t}`: {} entr(ies)", search(&entries, t, usize::MAX).len());
+                println!("  `{t}`: {} entr(ies)", search(embedded_index(), t, usize::MAX).len());
             }
             println!("drop the term with 0 entries, or search one term at a time.");
         } else {
