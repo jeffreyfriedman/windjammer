@@ -127,7 +127,9 @@ fn a_manifest_rev_that_disagrees_with_the_lock_fails_with_the_fix() {
     write(r, "lib/src/lib.wj", "pub fn v() -> int { 2 }\n");
     git(&r.join("lib"), &["commit", "-qam", "two"]);
     let two = git(&r.join("lib"), &["rev-parse", "HEAD"]);
-    let url = format!("file://{}", r.join("lib").display());
+    // a file URL has `/` on every OS (`file:///C:/dir`); a backslash would also be an escape in the manifest's TOML string
+    let lib = r.join("lib").to_string_lossy().replace('\\', "/");
+    let url = format!("file:///{}", lib.trim_start_matches('/'));
     let manifest = |rev: &str| format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\", rev = \"{rev}\" }}\n");
     write(r, "app/wj.toml", &manifest(&one));
     let app = r.join("app");
