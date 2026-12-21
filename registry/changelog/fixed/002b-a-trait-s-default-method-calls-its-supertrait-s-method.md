@@ -1,0 +1,1 @@
+- **A trait's default method calls its supertrait's method**: inside `trait B: A { fn g(&self) { self.m() } }`, `self.m()` is `A::m` even when the type also implements an unrelated trait `C` with an `m` (it used to be whichever impl came first). Two supertraits that both declare `m` make the call E0034.

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj add --branch"
+statement = "Follow this branch of a git dependency (needs --git; not with --rev)"

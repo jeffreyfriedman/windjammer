@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj add --rev"
+statement = "Pin a git dependency to this commit (needs --git; not with --branch)"
