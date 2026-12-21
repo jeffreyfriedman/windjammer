@@ -19,6 +19,7 @@ pub(crate) mod field_enum_borrow;
 mod field_moves;
 mod forbidden_patterns;
 pub mod for_in_mutation;
+pub mod removed_decode;
 mod function_analysis;
 mod generic_analysis;
 mod module_analysis;
@@ -461,7 +462,9 @@ pub fn forbidden_rust_patterns(program: &Program<'_>) -> Result<(), String> {
     // ADR-0004: every task is waited on (WJ0190); `wj check` reports it with a fix (check/tasks.rs)
     task_structure::gate(program)?;
     // WJ0202: a `for` loop must not change what it iterates; `wj check` reports it with spans (check/loop_mutation.rs)
-    for_in_mutation::gate(program)
+    for_in_mutation::gate(program)?;
+    // WJ0002: `String::from_utf8` was removed; `wj check` reports it with the rewrite (check/std_calls.rs)
+    removed_decode::gate(program)
 }
 
 #[cfg(test)]
