@@ -83,7 +83,7 @@ changes this table).
 | `targets.json` | flagship engine native build error count, the web-target plan stage, the playground sample parity run; `top:web_plan=<path>` | the engine checkout; native build on the PC | none yet |
 | `ecosystem.json` | `wj run --allow process --allow fs.read --allow fs.write --allow env.read "$WJ_ECOSYSTEM/scripts/health_sweep.wj" <wj-binary> <logdir> interp`; `sweep_total` = rows, `sweep_pass` = rows with status PASS | any OS; needs the ecosystem checkout | the sweep prints the rows; counting them is by hand |
 | `docs.json` | `scripts/docs_gen.sh --verify` (docs-truth claim violations) and `wj run --interpret scripts/wj/check_orphan_tests.wj` (files it lists) | any OS; builds `wj-docs` | the two checks exist; the JSON is written by hand |
-| `fmt.json` | `cargo fmt --check` (count the files it reports) | any OS | none yet |
+| `fmt.json` | `wj run --interpret scripts/results/results_produce.wj -- fmt` (runs `cargo fmt --check`, counts `Diff in FILE` files; parse-only with `--from-log FILE`) | any OS | producer: `scripts/results/results_produce.wj` |
 | `interp-test-linux.json`, `interp-test-macos.json`, `interp-test-windows.json` | `wj run --interpret scripts/results/interp_results.wj -- test` (runs `wj test --interpret` over the whole repository; add `--os linux\|macos\|windows` to name the file, default is the host OS); writes `interp-test-<os>.json` (`total`, `failing`) through `scripts/results/results_write.wj`. Env: `WJ_BIN` (the `wj` for the nested test run, default `wj` on PATH) | the OS of the lane: Linux and macOS lanes, the Windows PC for `windows`; not timed, a loaded machine is fine | producer: this PR |
 | `interp-heuristics.json` | `wj run --interpret scripts/results/interp_results.wj -- heuristics`; writes `sites` through `scripts/results/results_write.wj`. Env: none | any OS; not timed | producer: this PR |
 | `interp-dogfood.json` | `wj run --interpret scripts/results/interp_results.wj -- dogfood`; runs `wj test --interpret` in each of the three suites and writes `ecosystem_failing`, `game_failing`, `tool_failing` through `scripts/results/results_write.wj`. Env: `WJ_ECOSYSTEM`, `WJ_GAME`, `WJ_TOOL` (checkouts of the ecosystem, the flagship game and the editor tool; siblings of the repository are found when unset), `WJ_BIN`. A suite whose checkout is not found makes the run exit non-zero and write nothing | any OS; not timed | producer: this PR |
@@ -93,6 +93,12 @@ changes this table).
 Names that mention the flagship engine stay generic in this public repository; the flow knows which private project they
 map to. The scorecard row for the web stage ends with `plan: <web_plan>`, so a reader finds the plan document without this
 repository naming the project.
+
+Every stem above (suite, explain-counts, build-meter, engine-transpile, pilot7, targets, fmt, ecosystem, docs) has a
+subcommand of `scripts/results/results_produce.wj` with a parse-only `--from-log FILE`; a log with no recognizable
+summary is refused rather than written as zero. Discovery overrides: `WJ_DOCS` (a built `wj-docs`), `WJ_TASKS` (task
+tracker), `WJ_BUG_REPO` (owner/name of the compiler repository), `WJ_CARGO`, `WJ_SRC`. When one is not found the row
+reads MISSING and says which variable to set.
 
 ## Running the scorecard
 

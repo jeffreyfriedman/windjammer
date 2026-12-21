@@ -57,7 +57,7 @@ fn sh_in(dir: string, command: string) -> Result<Out, string> {
 
 /// Run `command` under `/usr/bin/time -p` (10 ms resolution) and return its stdout, status and user + system CPU seconds.
 fn timed_sh(command: string) -> Result<Timed, string> {
-    let tf = match sh("mktemp") {
+    let tf = match sh("mktemp " + quote(env.get_or("TMPDIR", "/tmp") + "/wjres.XXXXXX")) {
         Ok(o) => strings.trim(o.stdout),
         Err(e) => return Err(e),
     }
