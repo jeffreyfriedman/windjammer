@@ -10,7 +10,7 @@ use crate::caps_core::grant::{Denial, Grant};
 use crate::caps_core::kind::EffectKind;
 #[cfg(feature = "net")]
 use crate::http::Response;
-use crate::{env, fs, process, random};
+use crate::{env, fs, process, process_core, random};
 #[cfg(feature = "net")]
 use crate::http;
 #[cfg(feature = "datetime")]
@@ -179,7 +179,7 @@ impl Process {
     pub fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
         through(&self.0, EffectKind::Process, Some(program), || {
             let out = process::run_with_args(program, args)?;
-            if out.status == 0 { Ok(out.stdout) } else { Err(out.stderr) }
+            process_core::run_result(out.status, out.stdout, out.stderr)
         })
     }
 }

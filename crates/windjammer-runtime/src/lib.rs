@@ -24,6 +24,7 @@ pub mod durable;
 pub mod durable_core;
 pub mod net_core;
 pub(crate) mod platform_core;
+pub mod process_core;
 pub mod fs;
 #[cfg(feature = "net")]
 pub mod http;

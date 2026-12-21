@@ -168,7 +168,8 @@ pub fn register(r: &mut Registry) {
     r.native("CapProcess", "run", |it, v, a| {
         let prog = arg_str(&a, 0, "run")?;
         let g = &me::<ProcCap>(v, "Process")?.0;
-        through(it, g, EffectKind::Process, Some(prog.as_str()), "process::run_with_args", a)
+        let finished = through(it, g, EffectKind::Process, Some(prog.as_str()), "process::run_with_args", a)?;
+        Ok(run_result_value(finished))
     });
 
     // ---- Clock, Rng (no resource: the value only carries the right to read time / draw random numbers)
@@ -197,4 +198,22 @@ fn fs_call(it: &mut Interpreter, v: &Value, a: Vec<Value>, kind: EffectKind, pat
     let p = arg_str(&a, 0, "fs")?;
     let g = &me::<FsCap>(v, "Fs")?.0;
     through(it, g, kind, Some(p.as_str()), path, a)
+}
+
+/// `process::run_with_args`'s `Result<ProcessOutput, string>` as `cap::Process::run`'s `Result<string, string>`.
+/// The mapping itself is `process_core::run_result`, shared with the compiled runtime; this only unpacks and repacks values.
+fn run_result_value(finished: Value) -> Value {
+    let Value::Enum(e) = &finished else { return finished };
+    let (Payload::Tuple(items), true) = (&e.payload, &*e.variant == "Ok") else { return finished };
+    let Some(Value::Struct(out)) = items.first() else { return finished };
+    let field = |name: &str| out.fields.iter().find(|(k, _)| &**k == name).map(|(_, v)| v.clone());
+    let (Some(Value::Int(status, _)), Some(Value::Str(stdout)), Some(Value::Str(stderr))) =
+        (field("status"), field("stdout"), field("stderr"))
+    else {
+        return finished;
+    };
+    match crate::interpreter::process_core::run_result(status as i32, (*stdout).clone(), (*stderr).clone()) {
+        Ok(s) => Value::ok(Value::str(s)),
+        Err(s) => Value::err(Value::str(s)),
+    }
 }

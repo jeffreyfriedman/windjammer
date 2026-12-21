@@ -62,24 +62,24 @@ impl Net {
         Net {}
     }
 
-    fn get(self, url: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn get(self, url: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn post(self, url: string, body: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn post(self, url: string, body: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn put(self, url: string, body: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn put(self, url: string, body: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn delete(self, url: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn delete(self, url: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn head(self, url: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn head(self, url: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 }
 
