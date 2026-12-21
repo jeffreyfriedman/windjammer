@@ -128,6 +128,18 @@ impl Interpreter {
         externals: Vec<(String, Vec<LoadedFile>)>,
         rust_crates: Vec<String>,
     ) -> Result<(), RuntimeError> {
+        self.load_sources_in(files, externals, rust_crates, &super::deps::Packages::default())
+    }
+
+    /// [`Self::load_sources`] for a project whose dependency graph is `packages` (`deps::dependency_sources`): a call
+    /// into a module the calling package's own manifest does not declare is refused, naming the dependency chain.
+    pub(crate) fn load_sources_in(
+        &mut self,
+        files: Vec<LoadedFile>,
+        externals: Vec<(String, Vec<LoadedFile>)>,
+        rust_crates: Vec<String>,
+        packages: &super::deps::Packages,
+    ) -> Result<(), RuntimeError> {
         let mut all: Vec<LoadedFile> = files;
         let mut crate_paths: Vec<Vec<String>> = Vec::new();
         for (name, lib) in externals {
@@ -186,6 +198,8 @@ impl Interpreter {
         for (m, block) in impls {
             self.register_impl(m, block);
         }
+        let project_crates: Vec<&str> = [self.own_crate.as_deref(), self.root_crate.as_deref()].into_iter().flatten().collect();
+        packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let mut deferred = std::mem::take(&mut self.unbridged_externs);
