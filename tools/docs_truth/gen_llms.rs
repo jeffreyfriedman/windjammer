@@ -63,6 +63,24 @@ pub fn inlined_sources() -> impl Iterator<Item = &'static str> {
     FULL.iter().copied()
 }
 
+/// The pages' content contract, checked against a fresh render (the pages are built, not committed, so freshness alone
+/// cannot catch a generator that drops an entry: it drops it the same way every time). `llms.txt` links every index
+/// target, and `llms-full.txt` has a `# Source:` section for every inlined source.
+pub fn missing_content(llms_txt: &str, llms_full: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for path in link_targets() {
+        if !llms_txt.contains(&format!("]({RAW}{path})")) {
+            out.push(format!("llms.txt does not link `{path}`"));
+        }
+    }
+    for path in inlined_sources() {
+        if !llms_full.contains(&format!("\n# Source: {path}\n")) {
+            out.push(format!("llms-full.txt has no section for `{path}`"));
+        }
+    }
+    out
+}
+
 fn require(ctx: &Ctx, path: &str) -> Result<String, String> {
     let s = ctx.read(path);
     if s.is_empty() {
