@@ -594,4 +594,6 @@
 [thread_local]
 
 "src/metadata/mod.rs" = 1
+
+# ratchet-raise 1: build narration is quiet per thread, so an in-process build never touches the process output
 "src/narration.rs" = 1
