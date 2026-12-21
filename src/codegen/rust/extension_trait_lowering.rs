@@ -4,14 +4,18 @@
 //! add methods to a dependency's type (the interpreter always has). The block is emitted as
 //! `pub trait TExt_<module> { fn m(..); }` plus `impl TExt_<module> for T { .. }`: every method keeps the signature
 //! and body the inherent path generated (ownership, widths and clones are decided once, before this split).
-//! Callers in the same crate see the trait through the generated `mod.rs` glob re-exports; callers in other packages
-//! get a `use dep::module::Trait as _;` from the dependency's `metadata.json` (`extension_traits`).
+//! Every other module of the same package imports the trait (`use super::..::Trait as _;`, subdirectory modules too);
+//! a file of another package imports `use dep::module::Trait as _;` (from the dependency's `metadata.json`,
+//! `extension_traits`) only for the dependencies it imports from. That is the rule both engines share: the type's own
+//! inherent method wins, and only the calling module's own package and the packages it imports add methods
+//! (`resolve::ExtensionCall`; two of them answering one call is WJ0223).
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use crate::codegen::rust::generator::CodeGenerator;
 use crate::analyzer::AnalyzedFunction;
-use crate::parser::ImplBlock;
+use crate::parser::{ImplBlock, Item, Program};
 
 /// The doc line above every generated extension trait: `metadata.json` lists the traits found by it.
 pub(crate) const EXTENSION_TRAIT_MARKER: &str = "/// wj-extension-trait: methods a package adds to a dependency's type";
@@ -30,6 +34,94 @@ pub(crate) fn dependency_impl_base(
         return dependency_crates.contains(first).then(|| last.to_string());
     }
     imported.contains(head).then(|| head.to_string())
+}
+
+/// Type names `program` imports from a declared dependency crate (`use dep::m::T`, `use dep::m::T as U`) and does not
+/// declare itself (a type the file declares is its own, whatever it imports under the same name).
+pub(crate) fn dependency_imported_types(
+    program: &Program<'_>,
+    dependency_crates: &HashSet<String>,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for item in &program.items {
+        let Item::Use { path, alias, .. } = item else {
+            continue;
+        };
+        let Some(n) = alias.as_ref().or(path.last()).filter(|n| n.as_str() != "*") else {
+            continue;
+        };
+        // a declared dependency crate is never `std`, `crate`, `self` or `super`
+        if path.len() >= 2
+            && n.chars().next().is_some_and(char::is_uppercase)
+            && dependency_crates.contains(path[0].as_str())
+        {
+            out.insert(n.clone());
+        }
+    }
+    for item in &program.items {
+        match item {
+            Item::Struct { decl, .. } => out.remove(&decl.name),
+            Item::Enum { decl, .. } => out.remove(&decl.name),
+            Item::Trait { decl, .. } => out.remove(&decl.name),
+            Item::TypeAlias { name, .. } | Item::BoundAlias { name, .. } => out.remove(name),
+            _ => false,
+        };
+    }
+    out
+}
+
+/// The dependency type each inherent impl block of `program` extends, in item order (one entry per block).
+pub(crate) fn extended_dependency_types(
+    program: &Program<'_>,
+    imported: &HashSet<String>,
+    dependency_crates: &HashSet<String>,
+) -> Vec<String> {
+    let block_base = |item: &Item<'_>| match item {
+        Item::Impl { block, .. } if block.trait_name.is_none() && !block.is_extern => {
+            dependency_impl_base(imported, dependency_crates, &block.type_name)
+        }
+        _ => None,
+    };
+    program.items.iter().filter_map(block_base).collect()
+}
+
+/// The names of the extension traits `program` declares (as [`CodeGenerator::extension_trait_name`] gives them): `module` is
+/// the file's module path joined with `_`.
+pub(crate) fn file_extension_traits(
+    program: &Program<'_>,
+    dependency_crates: &HashSet<String>,
+    module: &str,
+) -> Vec<String> {
+    let imported = dependency_imported_types(program, dependency_crates);
+    let bases = extended_dependency_types(program, &imported, dependency_crates);
+    let mut names = Vec::new();
+    let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for base in &bases {
+        let total = bases.iter().filter(|b| *b == base).count();
+        let n = seen.entry(base.as_str()).or_insert(0);
+        *n += 1;
+        names.push(if total > 1 {
+            format!("{base}Ext_{module}_{n}")
+        } else {
+            format!("{base}Ext_{module}")
+        });
+    }
+    names
+}
+
+/// A file's module path below the package's source root; the crate root (`mod.wj`, `main.wj`, `lib.wj` at the root) is
+/// the empty path.
+fn package_module_path(root: &Path, file: &Path) -> Option<Vec<String>> {
+    if !file.starts_with(root) {
+        return None;
+    }
+    let segs =
+        crate::analyzer::type_collector::wj_file_to_module_path(root, file).unwrap_or_default();
+    // the package's entry file at the root (`mod.wj` has the empty path already; a bin entry is the crate root too)
+    let crate_root = file.parent() == Some(root)
+        && segs.len() <= 1
+        && (segs.is_empty() || crate::module_system::project::is_crate_root_entry(file));
+    Some(if crate_root { Vec::new() } else { segs })
 }
 
 /// A method split into the trait's declaration and the impl's definition.
@@ -188,16 +280,94 @@ pub(crate) fn lower_inherent_impl(
 }
 
 impl<'ast> CodeGenerator<'ast> {
-    /// `use dep::module::Trait as _;` for each extension trait a dependency declares, so the methods it adds to a
-    /// type of a further package resolve in this file.
-    pub(super) fn dependency_extension_trait_imports(&self) -> String {
+    /// `use .. as _;` for every extension trait whose methods answer in this file: those of the dependencies this file
+    /// imports from (`use dep::..`; a dependency it does not import adds no method here) and those the other modules of
+    /// its own package declare (`super::`-relative, so subdirectory modules see them too).
+    pub(super) fn extension_trait_imports(&self, program: &Program<'_>) -> String {
+        let imported: HashSet<&str> = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Use { path, .. } => path.first().map(String::as_str),
+                _ => None,
+            })
+            .collect();
         let mut paths = self.signature_registry.dependency_extension_traits();
         if let Some(global) = &self.global_signature_registry {
             paths.extend(global.dependency_extension_traits());
         }
+        paths.retain(|p| {
+            p.split("::")
+                .next()
+                .is_some_and(|dep| imported.contains(dep))
+        });
+        let here = self
+            .library_source_root
+            .as_deref()
+            .and_then(|root| package_module_path(root, &self.current_wj_file));
+        if let Some(here) = &here {
+            // the crate root is a bin's `main.rs`, whose `crate::` paths are rewritten to name the package library
+            // (`bin_main_against_lib`): the trait its glob import already brings, never a second copy
+            let up = if here.is_empty() {
+                "crate::".to_string()
+            } else {
+                "super::".repeat(here.len())
+            };
+            for (module, name) in self
+                .idiom
+                .package_extension_traits
+                .iter()
+                .filter(|(m, _)| m != here)
+            {
+                let module: String = module.iter().map(|m| format!("{m}::")).collect();
+                paths.push(format!("{up}{module}{name}"));
+            }
+        }
         paths.sort();
         paths.dedup();
         paths.iter().map(|path| format!("#[allow(unused_imports)]\nuse {path} as _;\n")).collect()
+    }
+
+    /// Multipass: the modules whose type names resolve where (`type_defining_modules`), and the extension traits every
+    /// file of the package declares (`sources` and `programs` are the package's files, index for index).
+    pub fn set_package_scope(
+        &mut self,
+        type_defining_modules: &std::collections::HashMap<String, Vec<Vec<String>>>,
+        sources: &[(PathBuf, String)],
+        programs: &[Program<'static>],
+    ) {
+        self.set_type_defining_modules(type_defining_modules.clone());
+        let Some(root) = self.library_source_root.clone() else {
+            return;
+        };
+        let deps = crate::module_system::project::find_manifest_dir(&root)
+            .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
+            .unwrap_or_default();
+        let mut traits = Vec::new();
+        if deps.is_empty() {
+            self.idiom.package_extension_traits = traits; // no dependency type to extend
+            return;
+        }
+        for ((file, _), program) in sources.iter().zip(programs) {
+            // only a file with an inherent impl can declare one (most files: no path or set work at all)
+            let inherent =
+                |i: &Item<'_>| matches!(i, Item::Impl { block, .. } if block.trait_name.is_none());
+            if !program.items.iter().any(inherent) {
+                continue;
+            }
+            let Some(module) = package_module_path(&root, file) else {
+                continue;
+            };
+            let stem = crate::analyzer::type_collector::wj_file_to_module_path(&root, file)
+                .unwrap_or_default()
+                .join("_");
+            traits.extend(
+                file_extension_traits(program, &deps, &stem)
+                    .into_iter()
+                    .map(|t| (module.clone(), t)),
+            );
+        }
+        self.idiom.package_extension_traits = traits;
     }
 
     /// Emit every method of `impl_block` (callee first) into `output`; returns each method's text.
