@@ -29,7 +29,18 @@ pub fn render_artifact(name: &str) -> Result<serde_json::Value> {
                 {"id": "no-rust-leakage", "forbidden": [".as_str()", ".unwrap()", "explicit &"]},
             ]
         }),
+        "index_meta.json" => index_meta(),
         other => anyhow::bail!("unknown agent-index artifact `{other}`"),
+    })
+}
+
+/// The index's provenance (the `index_meta.json` artifact): this compiler's version and when it was rendered.
+pub fn index_meta() -> serde_json::Value {
+    json!({
+        "generated_by": "wj agent-index",
+        "windjammer_version": env!("CARGO_PKG_VERSION"),
+        "generated_at": chrono::Utc::now().to_rfc3339(),
+        "artifact_count": 7
     })
 }
 
@@ -85,13 +96,7 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
     let docs = docs_search::build_index(&root)?;
     write_json(output.join("docs_index.json"), &serde_json::to_value(&docs)?)?;
 
-    let meta = json!({
-        "generated_by": "wj agent-index",
-        "windjammer_version": env!("CARGO_PKG_VERSION"),
-        "generated_at": chrono::Utc::now().to_rfc3339(),
-        "artifact_count": 7
-    });
-    write_json(output.join("index_meta.json"), &meta)?;
+    write_json(output.join("index_meta.json"), &index_meta())?;
 
     println!("Agent index written to {}", output.display());
     Ok(())

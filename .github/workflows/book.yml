@@ -68,11 +68,13 @@ jobs:
       - name: Build the book
         run: mdbook build docs/book
 
-      - name: Add the reference pages and llms.txt to the site root
+      - name: Add the reference pages, the error catalog and llms.txt to the site root (genfiles::site_url)
         run: |
           mkdir -p target/book/reference
           cp docs/reference/*.md target/book/reference/
           cp llms.txt llms-full.txt target/book/
+          mkdir -p target/book/errors
+          cp docs/errors/errors.md target/book/errors/
 
       # The playground (ADR-0034) is a static page next to the book: the interpreter compiled to WebAssembly, the Worker
       # and the TypeScript sandbox. The pages' "Run" links point at it; the browser tests stay out of the site.

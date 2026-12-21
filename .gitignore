@@ -110,6 +110,8 @@ crates/windjammer-playground/target/
 /llms.txt
 /llms-full.txt
 /docs/errors/errors.md
+# A writer's temp file (genfiles::temp_path), left behind only if the writer was killed mid-write.
+*.tmp-gen
 
 # Agent index: built by `wj agent-index -o agent_index` in the release and package steps (builtins.txt is hand-written and stays).
 /agent_index/errors.json

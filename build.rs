@@ -222,23 +222,58 @@ fn link_wj_with_chained_fixups() {
     }
 }
 
-/// Embed `agent_index/docs_index.json` (written by `wj agent-index`; gitignored) for `wj docs`. A missing file embeds an
-/// empty index, and `docs_search` then indexes the checkout at run time. This reads one file and never scans `docs/`.
-fn embed_docs_index() {
+/// Emit `$OUT_DIR/docs_sources_generated.rs`: the sources of the `wj docs` index (`docs/agent/*.md`,
+/// `examples/verified/*.wj`, `agent_index/builtins.txt`; std is already in `embedded_assets`), so every build searches the
+/// same index in every directory and never reads a checkout or a generated file (`src/agent_index/docs_search.rs`).
+/// Only tracked paths are watched: cargo treats a missing rerun-if-changed path as always stale (gate:
+/// tests/build_rerun_stability_test.rs). The table is written only when it changes, so a rerun alone never recompiles
+/// the library.
+fn embed_docs_sources() {
     use std::path::Path;
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-    let src = Path::new(&manifest).join("agent_index/docs_index.json");
-    println!("cargo:rerun-if-changed={}", src.display());
-    let text = std::fs::read_to_string(&src).unwrap_or_else(|_| "[]".to_string());
+    let root = Path::new(&manifest);
+    let lit = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let mut code = String::new();
+    for (name, dir, ext) in [
+        ("DOCS_AGENT", "docs/agent", "md"),
+        ("VERIFIED_EXAMPLES", "examples/verified", "wj"),
+    ] {
+        println!("cargo:rerun-if-changed={dir}");
+        let mut files: Vec<_> = std::fs::read_dir(root.join(dir))
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == ext))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        code.push_str(&format!("pub static {name}: &[(&str, &str)] = &[\n"));
+        for p in files {
+            let file = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            code.push_str(&format!("    ({file:?}, include_str!({:?})),\n", lit(&p)));
+        }
+        code.push_str("];\n");
+    }
+    println!("cargo:rerun-if-changed=agent_index/builtins.txt");
+    code.push_str(&format!(
+        "pub static BUILTINS: &str = include_str!({:?});\n",
+        lit(&root.join("agent_index/builtins.txt"))
+    ));
     let out = std::env::var("OUT_DIR").unwrap_or_else(|_| "target".to_string());
-    std::fs::write(Path::new(&out).join("docs_index.json"), text).expect("write embedded docs index");
+    stable_build::write_if_changed(&Path::new(&out).join("docs_sources_generated.rs"), &code)
+        .expect("write embedded docs sources");
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     emit_toolchain_identity();
     generate_embedded_assets();
-    embed_docs_index();
+    embed_docs_sources();
     // Not `tests` as a whole: cargo scans a watched directory recursively, and the test suite writes files
     // into it (tests/generated, per-project .wj-cache dirs, fixture scratch files), so every test run made
     // the next build dirty and recompiled the library. Only the discovered test modules are watched (in

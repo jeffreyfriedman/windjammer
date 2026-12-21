@@ -7,6 +7,12 @@ use super::Ctx;
 
 const RAW: &str = "https://raw.githubusercontent.com/jeffreyfriedman/windjammer/main/";
 
+/// The URL `llms.txt` gives for `path`: the published site for a built page (it is not in git, so the raw GitHub URL
+/// would be a 404), the raw file on `main` for a committed one.
+pub fn link(path: &str) -> String {
+    super::genfiles::site_url(path).unwrap_or_else(|| format!("{RAW}{path}"))
+}
+
 /// (path, link text, one-line description) for `llms.txt`. Every path must exist.
 const INDEX: &[(&str, &str, &str, &str)] = &[
     ("Start here", "docs/agent/WINDJAMMER_FOR_AGENTS.md", "Windjammer for agents", "The 2 KB sheet: types, idioms, input, the build loop; its code block is executed in CI"),
@@ -69,7 +75,7 @@ pub fn inlined_sources() -> impl Iterator<Item = &'static str> {
 pub fn missing_content(llms_txt: &str, llms_full: &str) -> Vec<String> {
     let mut out = Vec::new();
     for path in link_targets() {
-        if !llms_txt.contains(&format!("]({RAW}{path})")) {
+        if !llms_txt.contains(&format!("]({})", link(path))) {
             out.push(format!("llms.txt does not link `{path}`"));
         }
     }
@@ -105,7 +111,7 @@ pub fn llms_txt(ctx: &Ctx) -> Result<String, String> {
             out.push_str(&format!("\n## {sec}\n\n"));
             section = sec;
         }
-        out.push_str(&format!("- [{text}]({RAW}{path}): {desc}\n"));
+        out.push_str(&format!("- [{text}]({}): {desc}\n", link(path)));
     }
     Ok(out)
 }

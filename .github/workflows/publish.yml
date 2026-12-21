@@ -121,6 +121,10 @@ jobs:
           for f in errors.json stdlib.json spec.json docs_index.json index_meta.json builtins.txt; do
             grep -qx "agent_index/$f" "$RUNNER_TEMP/package-list.txt" || { echo "ERROR: agent_index/$f is not in the package"; exit 1; }
           done
+          # the `wj docs` index sources the build embeds
+          for d in docs/agent/ examples/verified/; do
+            grep -q "^$d" "$RUNNER_TEMP/package-list.txt" || { echo "ERROR: $d is not in the package (wj docs embeds it)"; exit 1; }
+          done
 
       - name: Dry run publish (windjammer core only)
         run: |
