@@ -329,9 +329,10 @@ pub struct Interpreter {
     pub(crate) project_loading: bool,
     /// `impl` blocks met while `project_loading`, registered once the program's `use` items are bound.
     pub(crate) deferred_impls: Vec<(usize, &'static crate::parser::ImplBlock<'static>)>,
-    /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
-    /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
-    pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
+    /// An `extern fn` that nothing serves (no host bridge, crate host or C-library symbol) does not refuse the program: the
+    /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
+    /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
+    pub(crate) unbridged_externs: Vec<(String, RuntimeError)>,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -458,7 +459,7 @@ impl Interpreter {
             body_use_modules: HashMap::new(),
             project_loading: false,
             deferred_impls: Vec::new(),
-            unbridged_externs: None,
+            unbridged_externs: Vec::new(),
             host: None,
             crate_host: None,
             hot: None,
