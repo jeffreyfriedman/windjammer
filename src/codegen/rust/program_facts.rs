@@ -49,6 +49,9 @@ pub(crate) struct IdiomScratch {
     /// Inherent impl blocks per dependency type in this file, and how many were emitted so far (trait names).
     pub(crate) extension_impl_counts: std::collections::HashMap<String, usize>,
     pub(crate) extension_impl_emitted: std::collections::HashMap<String, usize>,
+    /// Every extension trait the package being built declares, `(module path, trait name)`: each of its modules imports
+    /// the ones the other modules declare, so the methods answer in every module of the package (subdirectories too).
+    pub(crate) package_extension_traits: Vec<(Vec<String>, String)>,
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
@@ -137,9 +140,6 @@ impl<'ast> CodeGenerator<'ast> {
                             && n.chars().next().is_some_and(char::is_uppercase);
                         if foreign {
                             idiom.foreign_imported_types.insert(n.clone());
-                            if idiom.dependency_crates.contains(path[0].as_str()) {
-                                idiom.dependency_imported_types.insert(n.clone());
-                            }
                         }
                     }
                 }
@@ -150,27 +150,15 @@ impl<'ast> CodeGenerator<'ast> {
                 _ => {}
             }
         }
-        // A type this file declares is its own, whatever it imports under the same name.
-        for item in &program.items {
-            let declared = match item {
-                Item::Struct { decl, .. } => Some(&decl.name),
-                Item::Enum { decl, .. } => Some(&decl.name),
-                Item::Trait { decl, .. } => Some(&decl.name),
-                Item::TypeAlias { name, .. } | Item::BoundAlias { name, .. } => Some(name),
-                _ => None,
-            };
-            if let Some(n) = declared {
-                idiom.dependency_imported_types.remove(n);
-            }
-        }
-        for item in &program.items {
-            if let Item::Impl { block, .. } = item {
-                if block.trait_name.is_none() {
-                    if let Some(base) = super::extension_trait_lowering::dependency_impl_base(&idiom.dependency_imported_types, &idiom.dependency_crates, &block.type_name) {
-                        *idiom.extension_impl_counts.entry(base).or_insert(0) += 1;
-                    }
-                }
-            }
+        use super::extension_trait_lowering as ext;
+        idiom.dependency_imported_types =
+            ext::dependency_imported_types(program, &idiom.dependency_crates);
+        for base in ext::extended_dependency_types(
+            program,
+            &idiom.dependency_imported_types,
+            &idiom.dependency_crates,
+        ) {
+            *idiom.extension_impl_counts.entry(base).or_insert(0) += 1;
         }
     }
 

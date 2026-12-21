@@ -91,3 +91,47 @@ fn cross_package_inherent_impl_lowers_to_extension_trait() {
     let main_rs = fs::read_to_string(app_out.join("main.rs")).expect("main.rs");
     assert!(main_rs.contains("use xp_ext::optim::GraphExt_optim as _;"), "dependent imports the trait:\n{main_rs}");
 }
+
+/// Two dependencies extend the same type from a module of the same name (`optim` in each): their traits share the
+/// name `GraphExt_optim`, and the dependent needs both in scope. An anonymous import binds no name, so neither may be
+/// dropped as a duplicate.
+#[test]
+fn same_named_extension_traits_of_two_dependencies_are_both_imported() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+    write(&root.join("core/wj.toml"), "[package]\nname = \"xq_core\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n");
+    write(&root.join("core/src/mod.wj"), "pub mod graph\n");
+    write(
+        &root.join("core/src/graph.wj"),
+        "pub struct Graph {\n    pub total: int,\n}\n\nimpl Graph {\n    pub fn new() -> Graph {\n        Graph { total: 0 }\n    }\n}\n",
+    );
+    for (pkg, method, value) in [("xq_one", "from_one", 1), ("xq_two", "from_two", 2)] {
+        let dir = root.join(pkg);
+        write(
+            &dir.join("wj.toml"),
+            &format!("[package]\nname = \"{pkg}\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxq_core = {{ path = \"../core\" }}\n"),
+        );
+        write(&dir.join("src/mod.wj"), "pub mod optim\n");
+        write(
+            &dir.join("src/optim.wj"),
+            &format!("use xq_core::graph::Graph\n\nimpl Graph {{\n    pub fn {method}(self) -> int {{\n        self.total + {value}\n    }}\n}}\n"),
+        );
+        let built = build(&dir.join("src"), &root.join(format!("{pkg}_out")), true);
+        assert!(built.status.success(), "{pkg} must build:\n{}", text(&built));
+    }
+    write(
+        &root.join("app/wj.toml"),
+        "[package]\nname = \"xq_app\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[dependencies]\nxq_core = { path = \"../core\" }\nxq_one = { path = \"../xq_one\" }\nxq_two = { path = \"../xq_two\" }\n",
+    );
+    write(
+        &root.join("app/src/main.wj"),
+        "use xq_core::graph::Graph\nuse xq_one::optim\nuse xq_two::optim as other\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.from_one()} ${g.from_two()}\")\n}\n",
+    );
+    let app_out = root.join("app_out");
+    let app = build(&root.join("app/src"), &app_out, false);
+    let main_rs = fs::read_to_string(app_out.join("main.rs")).unwrap_or_default();
+    for import in ["use xq_one::optim::GraphExt_optim as _;", "use xq_two::optim::GraphExt_optim as _;"] {
+        assert!(main_rs.contains(import), "dependent must import `{import}`:\n{main_rs}");
+    }
+    assert!(app.status.success(), "dependent package must build and compile:\n{}", text(&app));
+}
