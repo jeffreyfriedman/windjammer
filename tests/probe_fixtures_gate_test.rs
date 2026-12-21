@@ -37,7 +37,7 @@ fn manifest_names() -> Vec<String> {
 #[test]
 fn every_probe_gate_fixture_keeps_its_verdict() {
     let names = manifest_names();
-    assert!(names.len() >= 37, "the manifest holds {} fixtures; it may only grow", names.len());
+    assert!(names.len() >= 38, "the manifest holds {} fixtures; it may only grow", names.len());
     let out = Command::new(WJ)
         .args(["run", "--allow", "process", "--allow", "fs.read=**", "bench/interp/probes/fixtures.wj", "--", WJ])
         .current_dir(root())
