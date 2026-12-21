@@ -100,8 +100,18 @@ fn text(o: &Output) -> String {
     )
 }
 
-/// stdout of the program under both interpreter engines and compiled; every run must succeed and all three agree.
+/// stdout of the program under both interpreter engines and compiled; every run must succeed and all three agree. The
+/// entry-file build (`wj build src/main.wj`, one crate with no package library) must compile too.
 fn same_output_everywhere(root: &Path) -> String {
+    let entry = wj(
+        root,
+        &["build", "src/main.wj", "-o", "../entry_out", "--check"],
+    );
+    assert!(
+        entry.status.success(),
+        "`wj build src/main.wj` failed:\n{}",
+        text(&entry)
+    );
     let mut outs = Vec::new();
     for args in [
         &[
@@ -327,4 +337,97 @@ fn same_named_extension_traits_all_answer_in_every_engine() {
         "mod optim\nmod sub\n\nuse xc_core::graph::Graph\nuse xc_one::optim as one\nuse xc_two::optim as two\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.from_one()} ${g.from_two()} ${g.from_app()} ${sub::user::run()}\")\n}\n",
     );
     assert_eq!(same_output_everywhere(root), "1001 1002 1003 3006\n");
+}
+
+/// `Graph::new().f()` in a module that imports `package` (whose module `optim` adds `f`).
+fn caller_importing(package: &str) -> String {
+    format!("use xc_core::graph::Graph\nuse {package}::optim\n\npub fn run() -> int {{\n    Graph::new().f()\n}}\n")
+}
+
+/// Rule 3 for modules at the program's root: the module that adds the method, a sibling, and `main.wj` all call it. A
+/// compiled program with `mod` lines holds these modules twice (in the package library and in the binary, whose
+/// `main.rs` globs the library), and only one copy's trait may answer in each.
+#[test]
+fn a_programs_own_extension_answers_in_its_root_modules_in_every_engine() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    core(root, false);
+    write(
+        &root.join("app/src/ext.wj"),
+        "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn g(self) -> int {\n        self.total + 40\n    }\n}\n\npub fn via(x: Graph) -> int {\n    x.g()\n}\n",
+    );
+    write(
+        &root.join("app/src/user.wj"),
+        "use xc_core::graph::Graph\n\npub fn run() -> int {\n    Graph::new().g() + 1\n}\n",
+    );
+    app(
+        root,
+        &["xc_core"],
+        "mod ext\nmod user\n\nuse xc_core::graph::Graph\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.g()} ${user::run()} ${ext::via(g)}\")\n}\n",
+    );
+    assert_eq!(same_output_everywhere(root), "1040 1041 1040\n");
+}
+
+/// Rule 1 is decided per calling module: `main.wj` imports `xc_one`, a module beside it and one in a subdirectory import
+/// `xc_two`, and each call runs the method of its own module's import (a child never inherits the crate root's).
+#[test]
+fn each_module_answers_by_its_own_imports_in_every_engine() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    core(root, false);
+    extension(root, "xc_one", 1);
+    extension(root, "xc_two", 2);
+    write(&root.join("app/src/user.wj"), &caller_importing("xc_two"));
+    write(&root.join("app/src/sub/mod.wj"), "pub mod deep\n");
+    write(
+        &root.join("app/src/sub/deep.wj"),
+        &caller_importing("xc_two"),
+    );
+    app(
+        root,
+        &["xc_core", "xc_one", "xc_two"],
+        "mod user\nmod sub\n\nuse xc_core::graph::Graph\nuse xc_one::optim\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.f()} ${user::run()} ${sub::deep::run()}\")\n}\n",
+    );
+    assert_eq!(same_output_everywhere(root), "1001 1002 1002\n");
+}
+
+/// `main.wj` itself adds the method: it answers there, and the package's other modules still build (their library cannot
+/// name a trait the binary declares).
+#[test]
+fn an_extension_in_main_answers_beside_other_modules_in_every_engine() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    core(root, false);
+    write(
+        &root.join("app/src/user.wj"),
+        "pub fn run() -> int {\n    5\n}\n",
+    );
+    app(
+        root,
+        &["xc_core"],
+        "mod user\n\nuse xc_core::graph::Graph\n\nimpl Graph {\n    pub fn g(self) -> int {\n        self.total + 40\n    }\n}\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.g()} ${user::run()}\")\n}\n",
+    );
+    assert_eq!(same_output_everywhere(root), "1040 5\n");
+}
+
+/// A directory module's `mod.wj` adds the method, and `main.wj` and a module below it call it.
+#[test]
+fn an_extension_in_a_mod_file_answers_above_and_below_it_in_every_engine() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    core(root, false);
+    write(
+        &root.join("app/src/sub/mod.wj"),
+        "pub mod user\n\nuse xc_core::graph::Graph\n\nimpl Graph {\n    pub fn g(self) -> int {\n        self.total + 40\n    }\n}\n",
+    );
+    write(
+        &root.join("app/src/sub/user.wj"),
+        "use xc_core::graph::Graph\n\npub fn run() -> int {\n    Graph::new().g() + 1\n}\n",
+    );
+    app(
+        root,
+        &["xc_core"],
+        "mod sub\n\nuse xc_core::graph::Graph\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.g()} ${sub::user::run()}\")\n}\n",
+    );
+    assert_eq!(same_output_everywhere(root), "1040 1041\n");
 }
