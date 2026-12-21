@@ -1,0 +1,9 @@
+[package]
+name = "dep-a"
+version = "0.1.0"
+edition = "2025"
+
+[lib]
+
+[dependencies]
+dep-b = { path = "../../vendor/dep_b" }
