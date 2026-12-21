@@ -380,7 +380,9 @@ fn a_lock_written_in_a_checkout_holds_in_a_git_archive_export() {
         return;
     }
     let tarball = d.path().join("head.tar");
-    git(&repo, &["archive", "--format=tar", "-o", &tarball.to_string_lossy(), "HEAD"]);
+    // `git archive` converts line endings when `core.autocrlf` is on (the Git for Windows default); the lock holds for the
+    // committed bytes, so the export is made without conversion.
+    git(&repo, &["-c", "core.autocrlf=false", "archive", "--format=tar", "-o", &tarball.to_string_lossy(), "HEAD"]);
     let x = Command::new("tar").arg("-xf").arg(&tarball).arg("-C").arg(&export).output().unwrap();
     assert!(x.status.success(), "tar: {}", String::from_utf8_lossy(&x.stderr));
     assert!(!export.join(".git").exists());
