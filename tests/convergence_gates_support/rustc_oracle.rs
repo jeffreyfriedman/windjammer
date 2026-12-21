@@ -80,7 +80,11 @@ pub fn parse_manifest(toml: &str) -> Manifest {
                 "[[test]]" => Some(Kind::Test),
                 _ => None,
             };
-            cur = kind.map(|kind| Target { kind, name: String::new(), path: String::new() });
+            cur = kind.map(|kind| Target {
+                kind,
+                name: String::new(),
+                path: String::new(),
+            });
             continue;
         }
         if section == "[dependencies]" {
@@ -116,23 +120,45 @@ pub struct Deps {
 pub fn parse_artifacts(stream: &str) -> Vec<(String, Vec<PathBuf>)> {
     let mut out = Vec::new();
     for line in stream.lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
         if v["reason"] != "compiler-artifact" {
             continue;
         }
-        let kinds: Vec<&str> = v["target"]["kind"].as_array().map(|a| a.iter().filter_map(|k| k.as_str()).collect()).unwrap_or_default();
-        if !kinds.iter().any(|k| ["lib", "rlib", "proc-macro", "dylib"].contains(k)) {
+        let kinds: Vec<&str> = v["target"]["kind"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|k| k.as_str()).collect())
+            .unwrap_or_default();
+        if !kinds
+            .iter()
+            .any(|k| ["lib", "rlib", "proc-macro", "dylib"].contains(k))
+        {
             continue; // build scripts, bins, tests
         }
-        let name = v["target"]["name"].as_str().unwrap_or_default().replace('-', "_");
-        let files = v["filenames"].as_array().map(|a| a.iter().filter_map(|f| f.as_str()).map(PathBuf::from).collect()).unwrap_or_default();
+        let name = v["target"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('-', "_");
+        let files = v["filenames"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|f| f.as_str())
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default();
         out.push((name, files));
     }
     out
 }
 
 /// Turn parsed artifacts into the externs for `crates` (the direct dependencies) and the `-L` dirs.
-pub fn deps_from_artifacts(artifacts: &[(String, Vec<PathBuf>)], crates: &[String]) -> Result<Deps, String> {
+pub fn deps_from_artifacts(
+    artifacts: &[(String, Vec<PathBuf>)],
+    crates: &[String],
+) -> Result<Deps, String> {
     let is_meta = |p: &PathBuf| p.extension().is_some_and(|e| e == "rmeta");
     let mut externs = Vec::new();
     for c in crates {
@@ -140,7 +166,10 @@ pub fn deps_from_artifacts(artifacts: &[(String, Vec<PathBuf>)], crates: &[Strin
             .iter()
             .filter(|(n, _)| n == c)
             .flat_map(|(_, fs)| fs.iter().cloned())
-            .filter(|p| ["rmeta", "rlib", "so", "dylib", "dll"].contains(&p.extension().and_then(|e| e.to_str()).unwrap_or("")))
+            .filter(|p| {
+                ["rmeta", "rlib", "so", "dylib", "dll"]
+                    .contains(&p.extension().and_then(|e| e.to_str()).unwrap_or(""))
+            })
             .collect();
         if cands.iter().any(is_meta) {
             cands.retain(is_meta);
@@ -150,11 +179,18 @@ pub fn deps_from_artifacts(artifacts: &[(String, Vec<PathBuf>)], crates: &[Strin
         match cands.len() {
             1 => externs.push((c.clone(), cands.remove(0))),
             0 => return Err(format!("cargo reported no artifact for dependency `{c}`")),
-            n => return Err(format!("cargo reported {n} candidate artifacts for dependency `{c}`: {cands:?}")),
+            n => {
+                return Err(format!(
+                    "cargo reported {n} candidate artifacts for dependency `{c}`: {cands:?}"
+                ))
+            }
         }
     }
-    let mut lib_dirs: Vec<PathBuf> =
-        artifacts.iter().flat_map(|(_, fs)| fs.iter()).filter_map(|f| f.parent().map(Path::to_path_buf)).collect();
+    let mut lib_dirs: Vec<PathBuf> = artifacts
+        .iter()
+        .flat_map(|(_, fs)| fs.iter())
+        .filter_map(|f| f.parent().map(Path::to_path_buf))
+        .collect();
     lib_dirs.sort();
     lib_dirs.dedup();
     Ok(Deps { externs, lib_dirs })
@@ -200,7 +236,8 @@ pub fn build_deps(
             ));
         }
         let artifacts = parse_artifacts(&String::from_utf8_lossy(&o.stdout));
-        let d = deps_from_artifacts(&artifacts, crates).map_err(|e| format!("{e} (dependency block: {})", block.replace('\n', "; ")))?;
+        let d = deps_from_artifacts(&artifacts, crates)
+            .map_err(|e| format!("{e} (dependency block: {})", block.replace('\n', "; ")))?;
         out.insert(block.clone(), d);
     }
     Ok(out)
@@ -209,13 +246,20 @@ pub fn build_deps(
 /// Check one emitted crate exactly as cargo would build its targets, with the real dependency graph.
 /// `crate_dir` holds the `wj build` output (`Cargo.toml` plus every emitted `.rs`).
 pub fn check_crate(crate_dir: &Path, deps: &BTreeMap<String, Deps>) -> Result<(), String> {
-    let manifest_text = std::fs::read_to_string(crate_dir.join("Cargo.toml")).map_err(|e| format!("no Cargo.toml: {e}"))?;
+    let manifest_text = std::fs::read_to_string(crate_dir.join("Cargo.toml"))
+        .map_err(|e| format!("no Cargo.toml: {e}"))?;
     let m = parse_manifest(&manifest_text);
     if m.targets.is_empty() {
         return Err("emitted crate has no build target".into());
     }
-    let d = deps.get(&m.dependencies).ok_or("dependency graph was not built for this crate")?;
-    let scratch = std::env::temp_dir().join(format!("wj-gate-oracle-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let d = deps
+        .get(&m.dependencies)
+        .ok_or("dependency graph was not built for this crate")?;
+    let scratch = std::env::temp_dir().join(format!(
+        "wj-gate-oracle-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
     let mut result = Ok(());
     for t in &m.targets {
@@ -233,13 +277,20 @@ pub fn check_crate(crate_dir: &Path, deps: &BTreeMap<String, Deps>) -> Result<()
             cmd.arg("-L").arg(format!("dependency={}", dir.display()));
         }
         for (name, path) in &d.externs {
-            cmd.arg("--extern").arg(format!("{name}={}", path.display()));
+            cmd.arg("--extern")
+                .arg(format!("{name}={}", path.display()));
         }
-        cmd.arg("-o").arg(scratch.join("out.rmeta")).arg(crate_dir.join(&t.path));
+        cmd.arg("-o")
+            .arg(scratch.join("out.rmeta"))
+            .arg(crate_dir.join(&t.path));
         let o = cmd.output().map_err(|e| format!("cannot run rustc: {e}"))?;
         if !o.status.success() {
             let err = String::from_utf8_lossy(&o.stderr);
-            result = Err(err.lines().find(|l| l.starts_with("error")).unwrap_or("error").to_string());
+            result = Err(err
+                .lines()
+                .find(|l| l.starts_with("error"))
+                .unwrap_or("error")
+                .to_string());
             break;
         }
     }

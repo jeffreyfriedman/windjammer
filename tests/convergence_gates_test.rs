@@ -129,7 +129,10 @@ fn emit_crate(rel: &str) -> Emitted {
 }
 
 fn emit_path(src: &Path) -> Emitted {
-    let failed = || Emitted { golden: BUILD_FAILED.to_string(), crate_dir: None };
+    let failed = || Emitted {
+        golden: BUILD_FAILED.to_string(),
+        crate_dir: None,
+    };
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join(src.file_name().unwrap());
     std::fs::copy(src, &file).unwrap();
@@ -169,7 +172,10 @@ fn emit_path(src: &Path) -> Emitted {
         }
         text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
     }
-    Emitted { golden: text, crate_dir: Some(tmp) }
+    Emitted {
+        golden: text,
+        crate_dir: Some(tmp),
+    }
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -201,9 +207,13 @@ fn oracle_deps(programs: &[&Emitted], scratch: &Path) -> BTreeMap<String, rustc_
     let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for e in programs {
         let Some(dir) = &e.crate_dir else { continue };
-        let Ok(text) = std::fs::read_to_string(dir.path().join("out/Cargo.toml")) else { continue };
+        let Ok(text) = std::fs::read_to_string(dir.path().join("out/Cargo.toml")) else {
+            continue;
+        };
         let m = rustc_oracle::parse_manifest(&text);
-        blocks.entry(m.dependencies.clone()).or_insert_with(|| m.dependency_crates());
+        blocks
+            .entry(m.dependencies.clone())
+            .or_insert_with(|| m.dependency_crates());
     }
     let blocks: Vec<(String, Vec<String>)> = blocks.into_iter().collect();
     let lock = root().join("Cargo.lock");
@@ -333,6 +343,7 @@ fn gate1_golden_emitted_rust_and_rustc_accepts() {
 ///     name resolution succeeded first (rustc reports unresolved imports before type errors);
 ///   * an emitted sibling module is part of the checked crate: a clean one is accepted, one with a type
 ///     error is rejected.
+///
 /// Reverting `rustc_accepts` to a bare `rustc` on the concatenated golden turns the first assertion red.
 #[test]
 fn gate2_oracle_accepts_runtime_crate_and_rejects_real_errors() {
@@ -344,31 +355,58 @@ fn gate2_oracle_accepts_runtime_crate_and_rejects_real_errors() {
     )
     .unwrap();
     let e = emit_path(&src);
-    let dir = e.crate_dir.as_ref().expect("fixture program must build").path().join("out");
+    let dir = e
+        .crate_dir
+        .as_ref()
+        .expect("fixture program must build")
+        .path()
+        .join("out");
     let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
     let emitted_rs = std::fs::read_to_string(dir.join("oracle_fixture.rs")).unwrap();
-    assert!(emitted_rs.contains("windjammer_runtime::"), "fixture must import the runtime:\n{emitted_rs}");
-    assert!(manifest.contains("windjammer-runtime"), "fixture must exercise the runtime dependency:\n{manifest}");
+    assert!(
+        emitted_rs.contains("windjammer_runtime::"),
+        "fixture must import the runtime:\n{emitted_rs}"
+    );
+    assert!(
+        manifest.contains("windjammer-runtime"),
+        "fixture must exercise the runtime dependency:\n{manifest}"
+    );
     let scratch = tempfile::tempdir().unwrap();
     let deps = oracle_deps(&[&e], scratch.path());
 
     // 1. Accepted: runtime resolves.
-    assert_eq!(rustc_accepts(&e, &deps), Ok(()), "a runtime-using program must be accepted");
+    assert_eq!(
+        rustc_accepts(&e, &deps),
+        Ok(()),
+        "a runtime-using program must be accepted"
+    );
 
     // 2. Rejected with the real error.
     let entry = dir.join("oracle_fixture.rs");
     let good = std::fs::read_to_string(&entry).unwrap();
-    std::fs::write(&entry, format!("{good}\nfn wj_gate_type_error() {{ let _x: i32 = \"text\"; }}\n")).unwrap();
+    std::fs::write(
+        &entry,
+        format!("{good}\nfn wj_gate_type_error() {{ let _x: i32 = \"text\"; }}\n"),
+    )
+    .unwrap();
     let err = rustc_accepts(&e, &deps).expect_err("a genuine type error must be rejected");
     assert!(err.contains("E0308"), "expected the type error, got: {err}");
 
     // 3. Sibling modules are part of the crate.
     std::fs::write(&entry, format!("mod helper;\n{good}")).unwrap();
     std::fs::write(dir.join("helper.rs"), "pub fn one() -> i32 { 1 }\n").unwrap();
-    assert_eq!(rustc_accepts(&e, &deps), Ok(()), "a clean sibling module must be accepted");
+    assert_eq!(
+        rustc_accepts(&e, &deps),
+        Ok(()),
+        "a clean sibling module must be accepted"
+    );
     std::fs::write(dir.join("helper.rs"), "pub fn one() -> i32 { \"one\" }\n").unwrap();
-    let err = rustc_accepts(&e, &deps).expect_err("a type error in a sibling module must be rejected");
-    assert!(err.contains("E0308"), "expected the sibling's type error, got: {err}");
+    let err =
+        rustc_accepts(&e, &deps).expect_err("a type error in a sibling module must be rejected");
+    assert!(
+        err.contains("E0308"),
+        "expected the sibling's type error, got: {err}"
+    );
 }
 
 /// The oracle must not depend on cargo's on-disk layout (it changed between toolchains: `target/debug/deps`
@@ -405,25 +443,44 @@ fn gate2_oracle_reads_artifact_paths_from_cargo_messages_for_any_layout() {
         ),
     ];
     for (layout, f) in layouts {
-        let mut stream = String::from("{\"reason\":\"compiler-message\",\"message\":{}}\nnot json\n");
+        let mut stream =
+            String::from("{\"reason\":\"compiler-message\",\"message\":{}}\nnot json\n");
         stream.push_str(&msg("windjammer_runtime", "lib", &[f[0]]));
         stream.push_str(&msg("serde", "lib", &[f[1], "/t/ignored/libserde-bb.rlib"]));
         stream.push_str(&msg("serde_derive", "proc-macro", &[f[2]]));
-        stream.push_str(&msg("build_script_build", "custom-build", &["/t/build/build-script-build"]));
+        stream.push_str(&msg(
+            "build_script_build",
+            "custom-build",
+            &["/t/build/build-script-build"],
+        ));
         let arts = rustc_oracle::parse_artifacts(&stream);
-        let d = rustc_oracle::deps_from_artifacts(&arts, &crates).unwrap_or_else(|e| panic!("{layout}: {e}"));
+        let d = rustc_oracle::deps_from_artifacts(&arts, &crates)
+            .unwrap_or_else(|e| panic!("{layout}: {e}"));
         assert_eq!(
             d.externs,
-            vec![("windjammer_runtime".to_string(), PathBuf::from(f[0])), ("serde".to_string(), PathBuf::from(f[1]))],
+            vec![
+                ("windjammer_runtime".to_string(), PathBuf::from(f[0])),
+                ("serde".to_string(), PathBuf::from(f[1]))
+            ],
             "{layout}"
         );
         for p in [f[0], f[1], f[2]] {
-            assert!(d.lib_dirs.contains(&Path::new(p).parent().unwrap().to_path_buf()), "{layout}: -L missing for {p}");
+            assert!(
+                d.lib_dirs
+                    .contains(&Path::new(p).parent().unwrap().to_path_buf()),
+                "{layout}: -L missing for {p}"
+            );
         }
-        assert!(!d.lib_dirs.iter().any(|p| p.starts_with("/t/build")), "{layout}: build-script output must not be a -L dir");
+        assert!(
+            !d.lib_dirs.iter().any(|p| p.starts_with("/t/build")),
+            "{layout}: build-script output must not be a -L dir"
+        );
     }
     let arts = rustc_oracle::parse_artifacts(&msg("serde", "lib", &["/t/a/libserde-1.rmeta"]));
-    assert!(rustc_oracle::deps_from_artifacts(&arts, &["missing".to_string()]).is_err(), "a missing dependency is an error, not a skip");
+    assert!(
+        rustc_oracle::deps_from_artifacts(&arts, &["missing".to_string()]).is_err(),
+        "a missing dependency is an error, not a skip"
+    );
 }
 
 /// C0 kill criterion: emission must be deterministic. Opt-in (`WJ_GATE_DETERMINISM=N` builds every
@@ -596,9 +653,17 @@ fn own_stages_emitted_vs_ir(files: &[String]) -> BTreeMap<String, String> {
 
 /// The `#` comment lines that follow the last entry of a list file (its provenance footer), each ending in a newline.
 fn trailing_comments(text: &str) -> String {
-    let mut tail: Vec<&str> = text.lines().rev().take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#')).collect();
+    let mut tail: Vec<&str> = text
+        .lines()
+        .rev()
+        .take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#'))
+        .collect();
     tail.reverse();
-    tail.into_iter().filter(|l| !l.trim().is_empty()).skip_while(|l| l.starts_with("# Formals") || l.starts_with("# <file>")).map(|l| format!("{l}\n")).collect()
+    tail.into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .skip_while(|l| l.starts_with("# Formals") || l.starts_with("# <file>"))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// Gate 5 (ownership decided once): the inventory of formals codegen re-decides after the solver may only shrink. A rule
@@ -622,7 +687,9 @@ fn gate5_formals_emitted_against_the_ir_only_shrink() {
             s.push_str(&format!("{k} | {v}\n"));
         }
         // Keep the provenance comment(s) recorded after the entries (where and how the list was recorded).
-        s.push_str(&trailing_comments(&std::fs::read_to_string(root().join(OWN_STAGES_INVENTORY)).unwrap_or_default()));
+        s.push_str(&trailing_comments(
+            &std::fs::read_to_string(root().join(OWN_STAGES_INVENTORY)).unwrap_or_default(),
+        ));
         std::fs::write(root().join(OWN_STAGES_INVENTORY), s).unwrap();
         return;
     }
