@@ -153,6 +153,9 @@ struct Entry {
 pub struct Registry {
     methods: HashMap<(Kind, &'static str), MethodImpl>,
     funcs: HashMap<&'static str, Entry>,
+    /// The module root of every module-qualified function path registered (`fs` for `fs::read`), recorded by
+    /// [`Self::func`]: the std modules this interpreter provides, decided by registration, never by a name search.
+    module_roots: HashSet<&'static str>,
     consts: HashMap<String, Value>,
     types: HashSet<&'static str>,
     /// Field names of host struct types a program may construct with a struct literal (test requests).
@@ -218,6 +221,9 @@ impl Registry {
         self.mutating.insert(name);
     }
     pub fn func(&mut self, path: &'static str, f: FnImpl) {
+        if let Some((root, _)) = path.split_once("::") {
+            self.module_roots.insert(root);
+        }
         self.funcs.insert(path, Entry { f, routed: std::sync::atomic::AtomicU8::new(0) });
     }
     pub fn add_const(&mut self, path: impl Into<String>, v: Value) {
@@ -317,6 +323,12 @@ impl Registry {
     }
     pub fn has_function(&self, path: &str) -> bool {
         self.function(path).is_some()
+    }
+
+    /// Is `root` a std module this interpreter registers functions under (`fs` for `fs::read`)? A path whose first
+    /// segment is `root` reaches the registry; any other first segment (a dependency, an undeclared module) does not.
+    pub fn provides_module(&self, root: &str) -> bool {
+        self.module_roots.contains(root)
     }
 
     pub fn constant(&self, path: &str) -> Option<Value> {

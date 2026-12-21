@@ -360,18 +360,7 @@ pub(crate) fn write_single_file_outputs<'ast>(
         file.write_all(combined_code.as_bytes())?;
         file.flush()?;
 
-        #[cfg(target_os = "linux")]
-        {
-            file.sync_all()?;
-            drop(file);
-            if let Some(parent) = output_file.parent() {
-                let dir = std::fs::File::open(parent)?;
-                dir.sync_all()?;
-            }
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        drop(file);
+        crate::platform::finish_write(file, &output_file)?;
     }
 
     if target == CompilationTarget::Rust {

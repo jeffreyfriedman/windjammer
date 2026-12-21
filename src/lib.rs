@@ -16,6 +16,7 @@ use clap::ValueEnum;
 
 pub mod agent_index;
 pub mod analyzer;
+pub mod platform; // The one module that branches on the OS (docs/design/platform-boundary.md)
 pub mod auto_clone;
 pub mod auto_fix;
 pub mod cargo_toml;
@@ -43,6 +44,7 @@ pub mod intrinsics;
 pub mod ir;
 pub mod lexer;
 pub mod linter;
+pub mod quiet_panics; // panic-probing callers: silence this thread's panic message, never the process-wide hook
 pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
 pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata;
