@@ -1203,7 +1203,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
 
         let body = self.with_enumerable_runtime(body, &mut implicit_imports);
         // Combine: implicit imports + explicit imports + tauri helper + body
-        let mut combined_imports = self.dependency_extension_trait_imports();
+        let mut combined_imports = self.extension_trait_imports(program);
         if !implicit_imports.is_empty() {
             combined_imports.push_str(&implicit_imports);
         }
