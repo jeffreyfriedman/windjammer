@@ -22,13 +22,30 @@ fn first_sentence(s: &str) -> String {
     t.split(". ").next().unwrap_or(t).trim_end_matches('.').to_string()
 }
 
+/// `high_confidence` -> `HighConfidence`, the spelling the legacy table prints.
+fn camel(s: &str) -> String {
+    s.split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+        })
+        .collect()
+}
+
+/// A new code is one `registry/diagnostics/` entry and needs no row in a legacy table: the page lists the legacy
+/// rows and adds every registry code they lack, sorted by code.
 pub fn errors() -> String {
-    let mut wj: Vec<_> = get_registry().all_codes();
-    wj.sort_by(|a, b| a.code.cmp(&b.code));
-    let wj_rows: Vec<Vec<String>> = wj
+    let legacy = get_registry().all_codes();
+    let mut wj_rows: Vec<Vec<String>> = legacy
         .iter()
         .map(|c| vec![format!("`{}`", c.code), c.title.clone(), format!("{:?}", c.maturity), c.rust_codes.join(", "), first_sentence(&c.explanation)])
         .collect();
+    wj_rows.extend(
+        windjammer::diagnostics::codes::all()
+            .filter(|c| c.code.starts_with("WJ") && !legacy.iter().any(|l| l.code == c.code))
+            .map(|c| vec![format!("`{}`", c.code), c.title.to_string(), camel(c.maturity), c.rust_codes.join(", "), first_sentence(c.explanation)]),
+    );
+    wj_rows.sort();
     let cat = ErrorCatalog::new();
     let mut entries: Vec<_> = cat.errors.values().collect();
     entries.sort_by(|a, b| a.code.cmp(&b.code));
@@ -36,12 +53,18 @@ pub fn errors() -> String {
         .iter()
         .map(|e| vec![format!("`{}`", e.code), e.title.clone(), e.category.clone(), e.severity.clone()])
         .collect();
-    let lint_rows: Vec<Vec<String>> = LINT_CODES
+    let mut lint_rows: Vec<Vec<String>> = LINT_CODES
         .iter()
         .map(|l| vec![format!("`{}`", l.code), l.name.to_string(), l.default_level.to_string(), l.summary.to_string()])
         .collect();
+    let in_lint_table = |code: &str| LINT_CODES.iter().any(|l| l.code == code);
+    lint_rows.extend(windjammer::diagnostics::codes::all().filter(|c| !c.code.starts_with("WJ") && !in_lint_table(c.code)).map(|c| {
+        let level = format!("{:?}", c.severity).to_lowercase();
+        vec![format!("`{}`", c.code), c.title.to_string(), level, first_sentence(c.explanation)]
+    }));
+    lint_rows.sort();
     format!(
-        "# Error and lint codes\n\nGenerated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/codes.rs`. Long-form text: `wj explain <CODE>`.\n\n## WJ codes\n\n{}\n## Error catalog (translated rustc and intrinsic codes)\n\n{}\n## Lint codes (W)\n\n{}",
+        "# Error and lint codes\n\nGenerated from `registry/diagnostics/`, with the legacy tables `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/codes.rs`. Long-form text: `wj explain <CODE>`.\n\n## WJ codes\n\n{}\n## Error catalog (translated rustc and intrinsic codes)\n\n{}\n## Lint codes (W)\n\n{}",
         table(&["Code", "Title", "Maturity", "Rust codes", "Summary"], &wj_rows),
         table(&["Code", "Title", "Category", "Severity"], &cat_rows),
         table(&["Code", "Name", "Default level", "Summary"], &lint_rows)

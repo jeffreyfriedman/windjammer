@@ -31,5 +31,7 @@ each old list in favor of the base.
 
 Not here, on purpose: the legacy code tables `src/error_codes.rs`, `src/error_catalog.rs` and
 `src/linter/codes.rs` take no new codes (every new code is a `registry/diagnostics/` entry) and only shrink, which
-`tests/registry_fragments_test.rs` enforces; shrink-only ratchet lists such as `tests/golden/rustc_rejects.txt` only
+`tests/registry_fragments_test.rs` enforces. The entry is all a new code needs: `wj explain` reads it (by code or
+by any of its `rust_codes`), and the generated code pages (`docs/reference/errors.md` and
+`docs/book/src/reference/diagnostic-codes.md`) list it next to the legacy rows. Shrink-only ratchet lists such as `tests/golden/rustc_rejects.txt` only
 lose lines, so they never conflict on additions.
