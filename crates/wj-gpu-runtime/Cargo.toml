@@ -2,6 +2,7 @@
 name = "wj_gpu"
 version.workspace = true
 edition = "2021"
+rust-version.workspace = true
 authors.workspace = true
 description = "Headless GPU runtime for Windjammer: device, buffers, textures, pipelines, passes, readback, and a fake backend"
 license.workspace = true

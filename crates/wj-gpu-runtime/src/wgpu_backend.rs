@@ -3,7 +3,8 @@
 //! device loss, timeouts and out-of-memory reported as a `Fault`. Textures and render passes still return a clear
 //! `Err` (the GPU worker needs compute only); the fake-backend gates cover everything above the `Backend` trait.
 //!
-//! This is the only file that may name `wgpu::` types (gate G6 greps for it).
+//! This is the only file that may name `wgpu::` types, and the module is private: `Device::open` is the
+//! only way in. Gate G6 scans every public declaration of every source file for GPU-library names.
 
 use crate::adapter::pick_adapter;
 use crate::backend::*;
@@ -38,11 +39,11 @@ fn convert_info(a: &wgpu::Adapter) -> AdapterInfo {
     }
 }
 
-/// The instance descriptor: wgpu's defaults, plus (feature `noncompliant-adapter-for-tests` only) the flag that lists
+/// The instance descriptor: wgpu's defaults narrowed by the `WGPU_BACKEND` environment variable, plus (feature `noncompliant-adapter-for-tests` only) the flag that lists
 /// non-conformant drivers such as Mesa dzn.
 pub(crate) fn instance_descriptor() -> wgpu::InstanceDescriptor {
     #[allow(unused_mut)]
-    let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+    let mut d = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
     #[cfg(feature = "noncompliant-adapter-for-tests")]
     d.flags.insert(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
     d
@@ -64,7 +65,8 @@ struct Buf {
 
 pub struct WgpuBackend {
     info: AdapterInfo,
-    limits: crate::backend::ComputeLimits,
+    compute_limits: ComputeLimits,
+    limits: Limits,
     _adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -80,8 +82,9 @@ pub struct WgpuBackend {
 }
 
 impl WgpuBackend {
-    /// Enumerate every adapter, refuse software ones, pick the best hardware one (gate G2), and open it with
-    /// native f64 when the adapter has it.
+    /// Enumerate the primary backends (Metal, Vulkan, DX12), refuse software adapters, pick the best hardware
+    /// one (gate G2), and open it with native f64 when the adapter has it. The `WGPU_BACKEND` environment variable
+    /// narrows the backend set, which is how a machine with several graphics stacks is steered.
     pub fn open() -> Result<WgpuBackend, String> {
         Self::open_with(false)
     }
@@ -95,7 +98,7 @@ impl WgpuBackend {
 
     fn open_with(software_ok: bool) -> Result<WgpuBackend, String> {
         let instance = instance();
-        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
         let infos: Vec<AdapterInfo> = adapters.iter().map(convert_info).collect();
         #[cfg(feature = "software-adapter-for-tests")]
         let best = if software_ok { crate::adapter::pick_adapter_allowing_software(&infos)? } else { pick_adapter(&infos)? };
@@ -128,12 +131,18 @@ impl WgpuBackend {
             }
         }));
         let al = adapter.limits();
-        let limits = crate::backend::ComputeLimits {
+        let compute_limits = ComputeLimits {
             max_storage_buffers_per_shader_stage: al.max_storage_buffers_per_shader_stage,
             max_uniform_buffer_binding_size: al.max_uniform_buffer_binding_size,
         };
+        let limits = Limits {
+            max_buffer_size: al.max_buffer_size,
+            max_texture_dimension: al.max_texture_dimension_2d,
+            max_workgroups_per_dimension: al.max_compute_workgroups_per_dimension,
+        };
         Ok(WgpuBackend {
             info,
+            compute_limits,
             limits,
             _adapter: adapter,
             device,
@@ -208,13 +217,19 @@ impl Backend for WgpuBackend {
     fn info(&self) -> AdapterInfo {
         self.info.clone()
     }
-    fn compute_limits(&self) -> crate::backend::ComputeLimits {
-        self.limits
+    fn compute_limits(&self) -> ComputeLimits {
+        self.compute_limits
     }
     /// The workspace carries the precise-math patches (naga: SPIR-V NoContraction, HLSL `precise`; wgpu-hal: Metal
     /// safe math). Whether a device honors them is the job of each caller's own contract probe.
     fn supports_precise_math(&self) -> bool {
         true
+    }
+    fn supports_native_f64(&self) -> bool {
+        self.info.native_f64
+    }
+    fn limits(&self) -> Limits {
+        self.limits
     }
     fn create_buffer(&mut self, kind: BufferKind, size: u64) -> Result<u64, String> {
         let usage = match kind {
@@ -237,7 +252,7 @@ impl Backend for WgpuBackend {
         if offset.checked_add(data.len() as u64).is_none_or(|end| end > b.size) {
             return Err("write_buffer past the end of the buffer".to_string());
         }
-        if offset % 4 != 0 {
+        if !offset.is_multiple_of(4) {
             return Err("write_buffer offset must be a multiple of 4".to_string());
         }
         let mut bytes = data.to_vec();
@@ -250,7 +265,7 @@ impl Backend for WgpuBackend {
         if offset.checked_add(len).is_none_or(|end| end > b.size) {
             return Err("read_buffer past the end of the buffer".to_string());
         }
-        if offset % 4 != 0 {
+        if !offset.is_multiple_of(4) {
             return Err("read_buffer offset must be a multiple of 4".to_string());
         }
         if len == 0 {

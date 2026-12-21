@@ -305,7 +305,7 @@ mod tests {
 
     /// A device over the fake runtime (no GPU needed): enough to exercise the binding-limit decision.
     fn fake_device() -> GpuDevice {
-        GpuDevice::with_runtime(wj_gpu::Device::new_fake().expect("fake runtime"))
+        GpuDevice::with_runtime(wj_gpu::Device::new(Box::new(wj_gpu::FakeBackend::hardware())).expect("fake runtime"))
     }
 
     fn cpu(k: &Kernel) -> Output {

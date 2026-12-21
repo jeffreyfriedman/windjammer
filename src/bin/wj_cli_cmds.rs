@@ -168,6 +168,45 @@ fn run_pair_list_and_exit(list: &std::path::Path, (hash_seed, sched_seed): (u64,
     std::process::exit(windjammer::interpreter::runner::run_pair_list(list, opts))
 }
 
+/// `wj stats [--clear] [--verbose]`: show or reset the recorded compile-error statistics.
+fn cmd_stats(clear: bool, verbose: bool) -> Result<()> {
+    let mut stats = windjammer::error_statistics::load_or_create_stats();
+    if clear {
+        stats.clear();
+        windjammer::error_statistics::save_stats(&stats)?;
+        println!("Statistics cleared!");
+    } else {
+        println!("{}", if verbose { stats.format_verbose() } else { stats.format() });
+    }
+    Ok(())
+}
+
+/// `wj test --watch`: re-run this same command (minus `--watch`) on every change under the project root; exits with the watcher's status.
+fn test_watch_and_exit(path: Option<&std::path::Path>) -> ! {
+    let child_args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--watch").collect();
+    let root = windjammer::cli::watch::watch_root(path);
+    std::process::exit(windjammer::cli::watch::watch(&root, child_args, None))
+}
+
+/// `wj docs [QUERY...]`: search the docs when a query is given, otherwise generate the API docs into `output`.
+fn cmd_docs(query: &[String], limit: usize, json: bool, (output, format): (&std::path::Path, &str)) -> Result<()> {
+    if query.is_empty() {
+        cmd_generate_docs(output, format)
+    } else {
+        windjammer::agent_index::docs_search::run_cli(&query.join(" "), limit, json);
+        Ok(())
+    }
+}
+
+/// `wj optimize`: list the optimization passes, or explain what they do to one file.
+fn cmd_optimize(file: Option<&std::path::Path>, pass: Option<&str>, list: bool, json: bool) -> Result<()> {
+    match (list, file) {
+        (true, _) => windjammer::cli::optimize::list(json),
+        (false, Some(file)) => windjammer::cli::optimize::explain(file, pass, json),
+        (false, None) => anyhow::bail!("wj optimize: give a file to explain, or --list"),
+    }
+}
+
 pub fn run(cli: Cli) -> Result<()> {
     if let Some(done) = toolchain_pre(&cli.command) { return done }
     match cli.command {
@@ -311,24 +350,29 @@ pub fn run(cli: Cli) -> Result<()> {
             seed,
             seeds,
             faults,
+            timeout,
             watch,
             doc,
             compiled,
             switches,
         } => {
             if watch {
-                let child_args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--watch").collect();
-                let root = windjammer::cli::watch::watch_root(path.as_deref());
-                std::process::exit(windjammer::cli::watch::watch(&root, child_args, None));
+                test_watch_and_exit(path.as_deref());
             }
             // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`.
-            let doc_count = if list || json { 0 } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
+            // A doctest failure is reported and remembered; the tests still run, and the run ends non-zero.
+            let (doc_count, doc_failed) = if list || json { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
             if doc {
+                if doc_failed > 0 {
+                    std::process::exit(1);
+                }
                 return Ok(());
             }
             let allow_empty = allow_empty || doc_count > 0;
             if interpret {
-                return run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), switches);
+                run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+                exit_if_doctests_failed(doc_failed);
+                return Ok(());
             }
             windjammer::run_tests_with_options(windjammer::TestRunOptions {
                 path,
@@ -349,6 +393,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 list,
                 allow_empty,
             })?;
+            exit_if_doctests_failed(doc_failed);
         }
         Commands::Replay { paths, script, json, simulate, seed, faults, allow, at_effect } => windjammer::cli::replay::execute(windjammer::cli::replay::Args { paths, script, json, simulate, seed, faults, allow, at_effect })?,
         Commands::Reduce {
@@ -409,32 +454,12 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Remove { package } => windjammer::cli::remove::execute(&package)?,
 
         Commands::Update { check, force } => windjammer::cli::update::execute(check, force)?,
-        Commands::Stats { clear, verbose } => {
-            if clear {
-                let mut stats = windjammer::error_statistics::load_or_create_stats();
-                stats.clear();
-                windjammer::error_statistics::save_stats(&stats)?;
-                println!("Statistics cleared!");
-            } else {
-                let stats = windjammer::error_statistics::load_or_create_stats();
-                println!("{}", if verbose { stats.format_verbose() } else { stats.format() });
-            }
-        }
-        Commands::Docs { query, limit, json, output, format } => {
-            if query.is_empty() {
-                cmd_generate_docs(&output, &format)?
-            } else {
-                windjammer::agent_index::docs_search::run_cli(&query.join(" "), limit, json)
-            }
-        }
+        Commands::Stats { clear, verbose } => cmd_stats(clear, verbose)?,
+        Commands::Docs { query, limit, json, output, format } => cmd_docs(&query, limit, json, (&output, &format))?,
         Commands::ExplainOwnership { file, function, json } => windjammer::cli::explain_ownership::execute(&file, function.as_deref(), json)?,
         Commands::ExplainEffects { path, function, json } => windjammer::cli::explain_effects::execute(&path, function.as_deref(), json)?,
         Commands::Economics { file, dims, twin, json } => windjammer::cli::economics::execute(&file, &dims, twin.as_deref(), json)?,
-        Commands::Optimize { file, explain: _, pass, list, json } => match (list, file) {
-            (true, _) => windjammer::cli::optimize::list(json)?,
-            (false, Some(file)) => windjammer::cli::optimize::explain(&file, pass.as_deref(), json)?,
-            (false, None) => anyhow::bail!("wj optimize: give a file to explain, or --list"),
-        },
+        Commands::Optimize { file, explain: _, pass, list, json } => cmd_optimize(file.as_deref(), pass.as_deref(), list, json)?,
         Commands::Caps { action, path, json } => windjammer::cli::caps::execute(&action, path.as_deref().unwrap_or_else(|| std::path::Path::new(".")), json)?,
         Commands::RustSurface { crate_name, functions, all_pub: _, write, path } => windjammer::cli::rust_surface::execute(
             path.as_deref().unwrap_or_else(|| std::path::Path::new(".")), &crate_name, &functions, write)?,
@@ -674,18 +699,25 @@ fn run_repl() -> Result<()> {
     Ok(())
 }
 
-/// Run the doctests under `path`; exits non-zero on a failure. Returns how many ran.
-fn run_doctests(path: Option<&std::path::Path>, filter: Option<&str>, compiled: bool) -> Result<usize> {
+/// Run the doctests under `path` and report them. Returns how many ran and how many failed; the caller decides when to
+/// exit (a failure must not stop the tests that follow, but it must still fail the run).
+fn run_doctests(path: Option<&std::path::Path>, filter: Option<&str>, compiled: bool) -> Result<(usize, usize)> {
     let root = path.unwrap_or_else(|| std::path::Path::new("."));
     let exe = std::env::current_exe()?;
     let results = windjammer::doctest::run::run_doctests(root, filter, compiled.then_some(exe.as_path()));
     if results.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
-    if windjammer::doctest::run::report(&results) > 0 {
+    let failed = windjammer::doctest::run::report(&results);
+    Ok((results.len(), failed))
+}
+
+/// Exit with status 1 after the tests ran when a doctest failed before them.
+fn exit_if_doctests_failed(failed: usize) {
+    if failed > 0 {
+        eprintln!("FAILED: {failed} doctest(s) failed");
         std::process::exit(1);
     }
-    Ok(results.len())
 }
 
 
@@ -716,7 +748,7 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
@@ -726,7 +758,7 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String
         // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
         windjammer::cli::check::share_run_facts();
     }
-    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches)
+    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
 }
 
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {

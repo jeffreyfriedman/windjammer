@@ -1,0 +1,3 @@
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# The platform-cfg gate's merge-base check: the baseline may never be longer than the merge base's. A shallow lane checkout cannot see the base, so the step fetches it and requires it.
+linux:platform-cfg-merge-base|bash scripts/ci/platform-cfg-merge-base.sh

@@ -1,7 +1,8 @@
-//! G2: software adapters are refused, hardware is preferred.
+//! Fake-level G2: the adapter policy over synthetic adapter descriptions. The design gate G2 (a lavapipe-only
+//! Linux CI host: `Device::open` is `Err`) is still OPEN until the wgpu backend is wired; see VERIFY.md.
 mod common;
 use common::info;
-use wj_gpu::{check_adapter, pick_adapter, Device, DeviceKind, FakeBackend};
+use wj_gpu::{check_adapter, pick_adapter, Device, DeviceKind};
 
 #[test]
 fn software_drivers_are_refused_by_name() {
@@ -75,9 +76,9 @@ fn the_test_switch_admits_software_only_by_explicit_call() {
     assert!(pick_adapter(&infos).is_err());
     assert_eq!(wj_gpu::pick_adapter_allowing_software(&infos), Ok(0));
     assert!(wj_gpu::pick_adapter_allowing_software(&[]).is_err());
-    let fake = FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu));
+    let fake = wj_gpu::FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu));
     assert!(Device::new(Box::new(fake)).is_err());
-    assert!(Device::new_allowing_software(Box::new(FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu)))).is_ok());
+    assert!(Device::new_allowing_software(Box::new(wj_gpu::FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu)))).is_ok());
 }
 
 #[test]
@@ -87,7 +88,7 @@ fn no_adapters_is_an_error() {
 
 #[test]
 fn device_new_refuses_a_software_backend() {
-    let fake = FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu));
-    let err = Device::new(Box::new(fake)).err().expect("software device is refused");
+    let software = wj_gpu::FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu));
+    let err = Device::new(Box::new(software)).err().expect("software device is refused");
     assert!(err.contains("refusing software adapter"), "{}", err);
 }

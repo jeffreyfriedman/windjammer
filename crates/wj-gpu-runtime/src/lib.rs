@@ -11,15 +11,17 @@ pub mod fake;
 pub mod formats;
 pub mod readback;
 
+// Private on purpose: the real backend is reachable only through `Device::open`, so nothing it exposes
+// is public API (gate G6).
 #[cfg(feature = "wgpu-backend")]
-pub mod wgpu_backend;
+mod wgpu_backend;
 
 pub use adapter::{check_adapter, pick_adapter};
 #[cfg(feature = "software-adapter-for-tests")]
 pub use adapter::pick_adapter_allowing_software;
-pub use backend::{AdapterInfo, Backend, ComputeLimits, DeviceKind, Fault, PaddedImage};
+pub use backend::{AdapterInfo, Backend, ComputeLimits, DeviceKind, Fault, Limits, PaddedImage};
 pub use device::{Device, Handle, RenderPassSpec};
-pub use fake::FakeBackend;
+pub use fake::{FakeBackend, FakeEntry, FakeProgram};
 
 /// The hardware device: the only way a caller opens one (a later backend swaps in behind this, callers unchanged).
 #[cfg(feature = "wgpu-backend")]
@@ -34,6 +36,9 @@ pub fn open_allowing_software() -> Result<Device, String> {
     Device::new_allowing_software(Box::new(wgpu_backend::WgpuBackend::open_allowing_software()?))
 }
 
-/// Every adapter the system reports, hardware and software, as plain data.
+/// Every adapter the system reports, hardware and software, as plain data. A wrapper, not a re-export: nothing of
+/// `wgpu_backend` is re-exported (gate G6).
 #[cfg(feature = "wgpu-backend")]
-pub use crate::wgpu_backend::list_adapters;
+pub fn list_adapters() -> Vec<AdapterInfo> {
+    wgpu_backend::list_adapters()
+}
