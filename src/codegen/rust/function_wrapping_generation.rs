@@ -169,6 +169,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         output.push_str(" {\n");
+        output.push_str(&self.idiom.function_scope_imports);
         self.indent_level += 1;
 
         // Generate wrapped body
