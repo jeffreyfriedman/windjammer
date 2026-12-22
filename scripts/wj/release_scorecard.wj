@@ -1303,10 +1303,39 @@ fn beta_f32(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     }
 }
 
+// A speed share is a measurement only from a quiet machine: the file must say it was a valid measurement run
+// (`valid` true, `mode` "measurement"), on a named `machine`, with `quiet` true. A missing key is MISSING and names the key,
+// the same status an invalid or smoke run gets in load_rfile; a loaded or anonymous run never reads GREEN.
+fn vs_rust_provenance(doc: Json) -> string {
+    match get(doc, "valid") {
+        Some(j) => if as_bool(j) != Some(true) { return "has valid not true (not a valid measurement)" },
+        None => return "lacks the key valid",
+    }
+    match get(doc, "mode") {
+        Some(j) => if as_str(j).unwrap_or("") != "measurement" { return "has mode other than measurement" },
+        None => return "lacks the key mode",
+    }
+    match get(doc, "quiet") {
+        Some(j) => if as_bool(j) != Some(true) { return "has quiet not true (the machine was loaded)" },
+        None => return "lacks the key quiet",
+    }
+    match get(doc, "machine") {
+        Some(j) => if as_str(j).unwrap_or("") == "" { return "has an empty machine" },
+        None => return "lacks the key machine",
+    }
+    ""
+}
+
 // Interpreted speed as a share of compiled Rust, one row per class (results/README.md, interp-vs-rust.json): the class
 // totals are summed seconds over the class's kernels, after the harness's warm-up runs. The thresholds are the specs' own.
 fn beta_vs_rust(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
-    let f = load_rfile(c, "interp-vs-rust.json", true)
+    let mut f = load_rfile(c, "interp-vs-rust.json", true)
+    if f.state == "ok" {
+        let why = vs_rust_provenance(f.doc)
+        if why != "" {
+            f = RFile { state: "missing", note: "results/interp-vs-rust.json ${why}", epoch: f.epoch, commit: f.commit, values: f.values, doc: f.doc }
+        }
+    }
     let r = ratio(ms, "ib_compute_vs_rust", f, "compute_rust_s", "compute_interp_s")
     ratio(r, "ib_io_vs_rust", f, "io_rust_s", "io_interp_s")
 }
@@ -1959,20 +1988,46 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }
-    let base_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"compute_interp_s\": 18, \"compute_rust_s\": 10, \"io_interp_s\": 11, \"io_rust_s\": 10}"
-    for (label, extra, want) in [("valid measurement", ", \"valid\": true, \"mode\": \"measurement\"}", "GREEN"), ("valid:false", ", \"valid\": false, \"mode\": \"measurement\"}", "MISSING"), ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\"}", "MISSING"), ("valid not a bool", ", \"valid\": \"yes\"}", "MISSING")] {
+    let good_vals = "\"values\": {\"compute_interp_s\": 18, \"compute_rust_s\": 10, \"io_interp_s\": 11, \"io_rust_s\": 10}"
+    let head_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", " + good_vals
+    let ok_tail = ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"fixture-host\"}"
+    for (label, tail, want) in [
+        ("all four keys", ok_tail, "GREEN"),
+        ("valid:false", ", \"valid\": false, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("valid not a bool", ", \"valid\": \"yes\", \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("quiet:false", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": false, \"machine\": \"h\"}", "MISSING"),
+        ("no valid", ", \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("no mode", ", \"valid\": true, \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("no quiet", ", \"valid\": true, \"mode\": \"measurement\", \"machine\": \"h\"}", "MISSING"),
+        ("no machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true}", "MISSING"),
+        ("empty machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"\"}", "MISSING"),
+    ] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
-        let _ = fs.write(rpath, base_text + extra)
+        let _ = fs.write(rpath, head_text + tail)
         let iv = collect(fixture_ctx(inv_dir, t, ""))
         for id in ["ib_compute_vs_rust", "ib_io_vs_rust"] {
-            let got = status(iv[find(iv, id) as usize])
+            let x = iv[find(iv, id) as usize]
+            let got = status(x)
             fails = expect(got == want, "${id} with a ${label} results file gave ${got}, want ${want}", fails)
+            if want == "MISSING" && strings.starts_with(label, "no ") {
+                fails = expect(strings.contains(x.note, "lacks the key " + strings.replace(label, "no ", "")), "${id} with a ${label} results file did not name the key: ${x.note}", fails)
+            }
         }
+    }
+    // the bar itself: exactly 0.50 (compute) and 0.80 (io) are GREEN, just below each is not (`>=`, not `>`)
+    for (label, ci, ii, cw, iw) in [("exactly on both bars", "20", "12.5", "GREEN", "GREEN"), ("just below both bars", "20.0001", "12.50001", "AMBER", "AMBER"), ("compute below, io on", "20.0001", "12.5", "AMBER", "GREEN"), ("compute on, io below", "20", "12.50001", "GREEN", "AMBER")] {
+        let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
+        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"compute_interp_s\": ${ci}, \"compute_rust_s\": 10, \"io_interp_s\": ${ii}, \"io_rust_s\": 10}" + ok_tail)
+        let bv = collect(fixture_ctx(inv_dir, t, ""))
+        let gc = status(bv[find(bv, "ib_compute_vs_rust") as usize])
+        let gi = status(bv[find(bv, "ib_io_vs_rust") as usize])
+        fails = expect(gc == cw && gi == iw, "bar fixture ${label}: compute ${gc} (want ${cw}), io ${gi} (want ${iw})", fails)
     }
     // a file with only one class's keys (or the old two-total keys) leaves the other row MISSING, never GREEN
     for (label, vals) in [("no compute keys", "\"io_interp_s\": 11, \"io_rust_s\": 10"), ("old totals only", "\"interp_total_s\": 9, \"rust_total_s\": 10"), ("zero interpreter time", "\"compute_interp_s\": 0, \"compute_rust_s\": 10, \"io_interp_s\": 0, \"io_rust_s\": 10")] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
-        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {" + vals + "}}")
+        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {" + vals + "}" + ok_tail)
         let pv = collect(fixture_ctx(inv_dir, t, ""))
         let a = status(pv[find(pv, "ib_compute_vs_rust") as usize])
         let b = status(pv[find(pv, "ib_io_vs_rust") as usize])
