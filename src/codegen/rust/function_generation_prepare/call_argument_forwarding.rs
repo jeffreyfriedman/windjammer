@@ -882,7 +882,8 @@ impl<'ast> CodeGenerator<'ast> {
             None
         };
         if let Some(ty) = receiver_ty {
-            let is_map = crate::codegen::rust::stdlib_method_traits::is_map_type(ty);
+            let is_map = crate::codegen::rust::stdlib_method_traits::is_map_type(ty)
+                && !Self::type_to_name(ty).is_some_and(|n| self.is_unit_declared_type(&n));
             let is_set =
                 include_set_lookup && crate::codegen::rust::stdlib_method_traits::is_set_type(ty);
             if !is_map && !is_set {
@@ -903,12 +904,7 @@ impl<'ast> CodeGenerator<'ast> {
                 rt_ref,
                 &self.signature_registry,
                 0,
-            ) || (is_map
-                && crate::codegen::rust::stdlib_method_traits::method_is_map_key_qualified(
-                    method,
-                    rt_ref,
-                    &self.signature_registry,
-                ));
+            ) || (is_map && self.is_std_map_key_method(method, rt_ref));
         }
         let Some(rt) = (if let Expression::Identifier { name, .. } = object {
             func.parameters
@@ -924,7 +920,7 @@ impl<'ast> CodeGenerator<'ast> {
             return false;
         };
         let base = rt.split('<').next().unwrap_or(rt.as_str());
-        let is_map = crate::codegen::rust::stdlib_method_traits::is_map_type_name(base);
+        let is_map = self.is_std_map_receiver(base);
         let is_set = include_set_lookup
             && crate::codegen::rust::stdlib_method_traits::is_set_type_name(base);
         if !is_map && !is_set {
@@ -940,12 +936,7 @@ impl<'ast> CodeGenerator<'ast> {
             Some(base),
             &self.signature_registry,
             0,
-        ) || (is_map
-            && crate::codegen::rust::stdlib_method_traits::method_is_map_key_qualified(
-                method,
-                Some(base),
-                &self.signature_registry,
-            ))
+        ) || (is_map && self.is_std_map_key_method(method, Some(base)))
     }
 
 

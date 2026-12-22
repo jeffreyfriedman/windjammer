@@ -1,6 +1,9 @@
 //! Git dependency cache layout: bare repo (no hooks, no `.git` path component) plus a plain-file source export.
 //! Runs through the real graph + lock path with a local file:// repository (no network).
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+use plain_paths::file_url;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windjammer::package::graph::{cache_ignore_warning, resolve};
@@ -29,11 +32,6 @@ fn all_paths(d: &Path, out: &mut Vec<PathBuf>) {
 /// `p` with `/` on every OS: a backslash in a manifest's TOML string would be an escape.
 fn slash(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
-}
-
-/// The `file://` URL of `p`: `file:///tmp/x`, `file:///C:/tmp/x`.
-fn file_url(p: &Path) -> String {
-    format!("file:///{}", slash(p).trim_start_matches('/'))
 }
 
 fn have_git() -> bool {

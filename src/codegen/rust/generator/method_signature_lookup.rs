@@ -108,7 +108,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
             // Stdlib map/set key methods borrow (`HashMap::get(&K)`). A project
             // skeleton from `std/collections.wj` (`key: K` owned) must not replace that contract — P3.647 would then clone the key into `&Q`.
-            if crate::type_classification::is_map_type_name(receiver_type)
+            if self.is_std_map_receiver(receiver_type)
                 || crate::type_classification::is_set_type_name(receiver_type)
             {
                 if let Some(std_sig) =
