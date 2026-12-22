@@ -13,6 +13,9 @@
 //! `WJ_RECORD_GOLDEN=1 cargo test --release --test all portable_emit_golden_test`. All 259 programs on three
 //! targets take a few seconds.
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -84,24 +87,15 @@ fn corpus() -> Vec<(String, PathBuf)> {
 }
 
 /// A private build directory, removed when dropped (a build keeps cache metadata next to its project root).
-struct Work(PathBuf);
+struct Work(Scratch);
 
 impl Work {
     fn new() -> Work {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("wj-emit-golden-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        std::fs::create_dir_all(&dir).unwrap();
-        Work(dir)
+        Work(Scratch::new("emit-golden"))
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 

@@ -2,7 +2,10 @@
 //! (`domain::shapes::clamp_u8(float)`) never supplies the formals, so `clamp_u8(3)` stays an int call.
 //! The compiled program must build and print what the interpreter prints, in either module order.
 
-use std::path::{Path, PathBuf};
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+use std::path::Path;
 use std::process::Command;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
@@ -20,10 +23,9 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-fn fixture(tag: &str, mod_order: Option<&str>) -> PathBuf {
+fn fixture(tag: &str, mod_order: Option<&str>) -> Scratch {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/homonym_sig_by_module");
-    let dir = std::env::temp_dir().join(format!("wj-homonym-sig-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Scratch::new(&format!("homonym-sig-{tag}"));
     copy_dir(&src, &dir);
     if let Some(order) = mod_order {
         std::fs::write(dir.join("src/domain/mod.wj"), order).unwrap();
@@ -43,7 +45,6 @@ fn check(dir: &Path) {
     let bin = if bin.exists() { bin } else { out.join("repro") };
     let run = Command::new(&bin).output().unwrap_or_else(|e| panic!("run {}: {e}", bin.display()));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), String::from_utf8_lossy(&interp.stdout).trim());
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

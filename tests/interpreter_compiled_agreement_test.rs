@@ -45,15 +45,13 @@ fn exact_size_iterators_keep_len_and_chars_keeps_count() {
 /// interpreted runner dropped the returned value and reported the failing test as ok.
 #[test]
 fn a_test_returning_err_fails_interpreted_like_the_compiled_harness() {
-    let dir = std::env::temp_dir().join(format!("wj-agree-{}-test-err", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Scratch::new("agree-test-err");
     std::fs::write(
         dir.join("result_test.wj"),
         "fn parse(s: string) -> Result<int, string> {\n    if s == \"1\" {\n        Ok(1)\n    } else {\n        Err(\"not one: ${s}\")\n    }\n}\n\n@test\nfn test_ok() -> Result<(), string> {\n    let n = parse(\"1\")?\n    assert_eq(n, 1)\n    Ok(())\n}\n\n@test\nfn test_err() -> Result<(), string> {\n    let n = parse(\"2\")?\n    assert_eq(n, 2)\n    Ok(())\n}\n",
     )
     .unwrap();
     let o = Command::new(WJ).args(["test", "--interpret"]).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     assert_ne!(o.status.code(), Some(0), "{out}{err}");
     assert!(out.contains("test_ok ... ok"), "{out}{err}");
@@ -61,9 +59,8 @@ fn a_test_returning_err_fails_interpreted_like_the_compiled_harness() {
     assert!(format!("{out}{err}").contains("not one: 2"), "the Err value is reported: {out}{err}");
 }
 
-fn project(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("wj-agree-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn project(name: &str, files: &[(&str, &str)]) -> Scratch {
+    let dir = Scratch::new(&format!("agree-{name}"));
     for (path, text) in files {
         let p = dir.join(path);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -98,7 +95,6 @@ fn a_file_in_a_subdirectory_imports_a_module_from_the_project_root() {
     let (code, out, err) = wj_in(&dir, &["test", "--interpret"]);
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("doubles ... ok"), "{out}{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two modules each declare `Item`; each decodes JSON into its own (S1 from the game project: the decoder looked the
@@ -110,7 +106,6 @@ fn json_decodes_into_the_struct_the_decoding_module_declares() {
     let (main, shop, stock) = (read("main.wj"), read("shop.wj"), read("stock.wj"));
     let dir = project("same-named-decode", &[("main.wj", &main), ("shop.wj", &shop), ("stock.wj", &stock)]);
     let (code, out, err) = wj_in(&dir, &["run", "--interpret", "--no-lint", "main.wj"]);
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!((code, out.as_str()), (0, "shop ok 1 a 3\nstock ok 2 c 1\n"), "{err}");
 }
 
