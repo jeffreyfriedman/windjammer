@@ -368,6 +368,11 @@ path = "tests/location_dependence_ratchet_test.rs"
 name = "bare_name_lookup_ratchet"
 path = "tests/bare_name_lookup_ratchet_test.rs"
 
+# One pinned windjammer-ecosystem commit (scripts/ci/ecosystem.ref), read by every workflow that checks it out: cargo test --release --test ecosystem_pin
+[[test]]
+name = "ecosystem_pin"
+path = "tests/ecosystem_pin_test.rs"
+
 # One meaning, one implementation: std functions with both a runtime body and an interpreter native may only shrink: cargo test --release --test std_onebody_gate
 [[test]]
 name = "std_onebody_gate"

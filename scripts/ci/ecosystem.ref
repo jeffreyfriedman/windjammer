@@ -1,0 +1,4 @@
+# The windjammer-ecosystem commit this tree is built and tested with. Every workflow reads it from here, and tests/ecosystem_pin_test.rs
+# fails when one does not. The scripts under scripts/wj import wj-proc, which has to match this tree's std: wj-proc here calls
+# std::process::run_with_args (run_with_output was removed), ecosystem PR #9's head. Move it in the PR whose compiler change needs it.
+8319912793912a7c5ea4eb1a7d5be8d25e1af701
