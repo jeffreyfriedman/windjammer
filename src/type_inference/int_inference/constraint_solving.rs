@@ -2,7 +2,7 @@ impl IntInference {
     fn solve_constraints(&mut self) {
         if crate::debug_env::enabled("WJ_DEBUG_INT_CONSTRAINTS") {
             for c in &self.constraints {
-                eprintln!("[int-constraint] {:?}", c);
+                crate::neprintln!("[int-constraint] {:?}", c);
             }
         }
         let mut changed = true;
@@ -117,7 +117,7 @@ impl IntInference {
             let mut v: Vec<_> = self.inferred_types.iter().collect();
             v.sort_by_key(|(k, _)| (k.line, k.col));
             for (k, t) in v {
-                eprintln!("[int-solved] {}:{} -> {:?}", k.line, k.col, t);
+                crate::neprintln!("[int-solved] {}:{} -> {:?}", k.line, k.col, t);
             }
         }
     }

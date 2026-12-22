@@ -192,7 +192,7 @@ impl FixApplicator {
                     let new_content = new_lines.join("\n");
                     fs::write(file, new_content)?;
 
-                    println!("✓ Applied fix: {}", fix.description());
+                    crate::nprintln!("✓ Applied fix: {}", fix.description());
                     Ok(())
                 } else {
                     anyhow::bail!("Could not find pattern '{}' in line {}", pattern, line);
@@ -224,7 +224,7 @@ impl FixApplicator {
                 };
 
                 fs::write(file, new_content)?;
-                println!("✓ Applied fix: {}", fix.description());
+                crate::nprintln!("✓ Applied fix: {}", fix.description());
                 Ok(())
             }
             FixType::FixTypo {
@@ -252,7 +252,7 @@ impl FixApplicator {
                     let new_content = new_lines.join("\n");
                     fs::write(file, new_content)?;
 
-                    println!("✓ Applied fix: {}", fix.description());
+                    crate::nprintln!("✓ Applied fix: {}", fix.description());
                     Ok(())
                 } else {
                     anyhow::bail!("Could not find '{}' in line {}", wrong_name, line);
@@ -281,7 +281,7 @@ impl FixApplicator {
                 let new_content = new_lines.join("\n");
                 fs::write(file, new_content)?;
 
-                println!("✓ Applied fix: {}", fix.description());
+                crate::nprintln!("✓ Applied fix: {}", fix.description());
                 Ok(())
             }
             FixType::AddToString {
@@ -308,7 +308,7 @@ impl FixApplicator {
                 let new_content = new_lines.join("\n");
                 fs::write(file, new_content)?;
 
-                println!("✓ Applied fix: {}", fix.description());
+                crate::nprintln!("✓ Applied fix: {}", fix.description());
                 Ok(())
             }
         }

@@ -349,9 +349,12 @@ fn blob_ids(dir: &Path, git: &str, rels: &[&[u8]]) -> Result<Vec<String>, String
             c_quote(&from_top).into_iter().chain(std::iter::once(b'\n'))
         })
         .collect();
+    let narration = crate::narration::current();
     let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        let _ = stdin.write_all(&input);
+        narration.within(|| {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        })
     });
     let o = child
         .wait_with_output()
