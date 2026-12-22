@@ -10,8 +10,8 @@
 //! `$CARGO_HOME/audit.toml`, so a developer's personal config cannot change a verdict here). That CARGO_HOME lives at
 //! `$CARGO_TARGET_TMPDIR/cargo-audit-home` and holds nothing but what cargo-audit puts there. Its advisory database is
 //! seeded once from the developer's own `$CARGO_HOME/advisory-db` when there is one, only to save the full clone:
-//! cargo-audit still fetches the database on every run with its default flags (no `--db`, no `--no-fetch`), exactly as
-//! in CI, so the advisories seen are upstream's latest either way and a failed fetch is still a failure.
+//! the database is then fetched fresh, once per test run, under a cross-process lock (`ensure_fresh_advisory_db`: nextest runs
+//! every test in its own process), and the gate audits with `--no-fetch` against it. A failed fetch is still a failure.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -64,8 +64,80 @@ fn cargo_home() -> &'static Path {
     })
 }
 
+/// A cross-process mutex: a lock file made with `create_new`, removed on drop. A lock older than ten minutes is a
+/// crashed holder's and is taken over.
+struct FileLock(PathBuf);
+
+impl FileLock {
+    fn acquire(path: PathBuf) -> FileLock {
+        let start = std::time::Instant::now();
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return FileLock(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > std::time::Duration::from_secs(600));
+                    if stale {
+                        let _ = std::fs::remove_file(&path);
+                    } else {
+                        assert!(start.elapsed() < std::time::Duration::from_secs(1200), "timed out waiting for {}", path.display());
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                }
+                Err(e) => panic!("cannot create {}: {e}", path.display()),
+            }
+        }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Fetch the advisory database fresh, exactly once per test run, however many test processes the run has.
+///
+/// cargo-audit fetches into the shared CARGO_HOME on every run, and under cargo-nextest every test is its own process, so
+/// unserialised runs clone or fetch into one `advisory-db` at once (cargo's "directory is locked, waiting" and runs that
+/// end without a scan). The first process of a run takes `advisory-db.lock`, runs `cargo audit update-db` (a failed fetch
+/// fails the test) and writes the run's key to `advisory-db.fetched` while still holding the lock; every other process
+/// waits for the lock, sees its own run's key, and fetches nothing. The gate then runs with `--no-fetch`.
+///
+/// The key is `NEXTEST_RUN_ID` (a fresh UUID per `cargo nextest run`), else `pid-<this process>` (`cargo test` runs all
+/// tests in one process, so it fetches once per invocation). A marker left by an earlier run never matches, so a stale
+/// database cannot be reused. If cargo-audit is not installed nothing is fetched and the gate reports it as missing.
+fn ensure_fresh_advisory_db() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let home = cargo_home();
+        let key = std::env::var("NEXTEST_RUN_ID").unwrap_or_else(|_| format!("pid-{}", std::process::id()));
+        let _lock = FileLock::acquire(home.join("advisory-db.lock"));
+        let marker = home.join("advisory-db.fetched");
+        if std::fs::read_to_string(&marker).map(|m| m == key).unwrap_or(false) {
+            return;
+        }
+        let _ = std::fs::remove_file(&marker);
+        let installed = Command::new("cargo-audit").arg("--version").env("CARGO_HOME", home).output().map(|o| o.status.success()).unwrap_or(false);
+        if !installed {
+            return;
+        }
+        let o = Command::new("cargo-audit").args(["audit", "update-db"]).env("CARGO_HOME", home).output().unwrap();
+        assert!(o.status.success(), "advisory database fetch failed: {}", text(&o));
+        std::fs::write(&marker, &key).unwrap();
+    });
+}
+
 /// `wj run scripts/wj/cargo_audit_gate.wj <args>` with `cwd` as the working directory, under the isolated CARGO_HOME.
 fn gate_in(cwd: &Path, args: &[&str]) -> Output {
+    let mut args = args.to_vec();
+    if args.last() != Some(&"--selftest") {
+        ensure_fresh_advisory_db();
+        args.push("--no-fetch");
+    }
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/wj/cargo_audit_gate.wj");
     Command::new(WJ)
         .arg("run")

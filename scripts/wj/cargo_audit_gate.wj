@@ -12,7 +12,7 @@
 // as `severity_threshold`, a dotted, quoted or inline-table spelling, a single-quoted id, two ids on one line, an entry
 // without a tracker id) fails the gate (exit 1) and the message names file:line and the line.
 //
-// Usage: wj run scripts/wj/cargo_audit_gate.wj [repo-dir]       (the grants are scripts/wj/wj.toml's)
+// Usage: wj run scripts/wj/cargo_audit_gate.wj [repo-dir [--no-fetch]]       (the grants are scripts/wj/wj.toml's)
 //        wj run scripts/wj/cargo_audit_gate.wj --selftest
 // Exit: 0 every lock has no vulnerability and the audit configs follow the grammar, 1 a vulnerability or a refused config line,
 //       2 the gate could not run (no cargo-audit, no tracked lock, an audit that did not scan): never a pass.
@@ -395,6 +395,9 @@ fn main() {
         process.exit(1)
     }
     let repo = if args.len() > 1 { args[1] } else { "." }
+    // `--no-fetch` (second argument, optional): audit against the advisory database already in CARGO_HOME. CI never passes
+    // it (every run fetches); tests/cargo_audit_gate.rs does, after fetching once per run under a cross-process lock.
+    let no_fetch = args.len() > 2 && args[2] == "--no-fetch"
     let version = match process.run_with_output("cargo-audit", ["--version"]) {
         Ok(o) => if o.status == 0 { strings.trim(o.stdout) } else { "" },
         Err(_) => "",
@@ -427,7 +430,8 @@ fn main() {
     }
     for lock in locks {
         let file = repo + "/" + lock
-        match process.run_with_output("cargo-audit", ["audit", "-f", file]) {
+        let audit_args: Vec<string> = if no_fetch { ["audit", "--no-fetch", "-f", file] } else { ["audit", "-f", file] }
+        match process.run_with_output("cargo-audit", audit_args) {
             Ok(o) => {
                 let text = o.stdout + o.stderr
                 let verdict = classify(o.status, text)
