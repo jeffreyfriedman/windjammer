@@ -645,11 +645,12 @@ fn run_specs_debugged(
     results
 }
 
-pub use super::test_api::{run_specs_shared, run_specs_shared_with};
+mod test_api;
+pub use test_api::{run_specs_shared, run_specs_shared_with};
 
 /// The one test loop: every test of `specs` in its own interpreter with `switches` applied; the results and the
 /// summed fast-path counters of the run.
-pub(super) fn run_specs_core(
+fn run_specs_core(
     specs: Vec<TestSpec>,
     sim: Option<SimRun>,
     crates: Option<super::crate_host::CrateHost>,
