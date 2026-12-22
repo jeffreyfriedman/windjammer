@@ -9,7 +9,7 @@
 //   (a) an irreducible leaf (syscall, capability check, host I/O, numeric primitive): allowed only when listed in
 //       tests/ledgers/std_onebody_primitives.txt as `key | one-line reason`;
 //   (b) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
-//       `key | lines` (interpreter body lines + runtime body lines). The ratchet only goes down, target 0:
+//       `key | size` (interpreter body tokens + runtime body tokens). The ratchet only goes down, target 0:
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
 //       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
 //
@@ -17,7 +17,10 @@
 //                                                      [--write] [--top N] [--list]
 //
 // Run from the repository root (or pass --root). --write stores the current counted pairs as the baseline.
-// Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count non-blank, non-comment lines.
+// Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count significant tokens of the body (identifiers and
+// numbers as one token each, every other character except whitespace, brackets `(){}[]`, `,` and `;` as one), never
+// physical lines: rustfmt (line breaks, trailing commas, braces around a closure body) cannot grow or shrink a body, a
+// comment or a string's text counts 0, and any added or removed identifier, literal, operator or call moves it.
 use std::env
 use std::fs
 use std::process
@@ -184,45 +187,54 @@ fn ident_after(s: string, prefix: string) -> string {
     out
 }
 
-fn is_blank_or_comment(raw: string) -> bool {
-    let t = raw.trim()
-    t == "" || t.starts_with("//")
+// Characters that carry no size: whitespace, brackets and the separators `,` `;`. rustfmt moves exactly these (line
+// breaks and indentation, a trailing comma, braces around a closure body, `;` after a tail), never an identifier, a
+// literal or an operator, so leaving them out makes the measure format-invariant.
+fn is_sep(c: char) -> bool {
+    c.is_whitespace() || c == '(' || c == ')' || c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ';'
 }
 
-// Index of the last line of the item that starts at (line, col): the first line where the bracket depth returns
-// to 0 after the first `open`. `lines` are comment- and literal-stripped.
-fn extent(lines: Vec<string>, line: usize, col: usize, open: char, close: char) -> usize {
+// Size of the item that starts at (line, col): its significant tokens up to the first point where the bracket depth
+// returns to 0 after the first `open` (for `{` also up to a `;` before any `{`: a declaration without a body).
+// A token is a run of identifier characters / digits (one token) or any other single non-separator character (an
+// operator, `.`, `?`, `&`, a literal quote), counted per character so spacing between operators cannot change it.
+// `lines` are comment- and literal-stripped (string contents are blanked), so a comment or a string's text counts 0.
+// Counts statements and expressions, not physical lines: rewrapping, trailing commas and brace insertion do not move it,
+// while any added or removed identifier, literal, operator or call does.
+fn measure(lines: Vec<string>, line: usize, col: usize, open: char, close: char) -> usize {
     let mut depth = 0
     let mut seen = false
+    let mut n = 0
     let mut l = line
     while l < lines.len() {
         let cs: Vec<char> = lines[l].chars().collect()
         let mut i = if l == line { col } else { 0 }
+        let mut in_ident = false
         while i < cs.len() {
-            if cs[i] == open {
+            let c = cs[i]
+            if c == open {
                 depth = depth + 1
                 seen = true
-            } else if cs[i] == close {
+            } else if c == close {
                 depth = depth - 1
                 if seen && depth <= 0 {
-                    return l
+                    return n
                 }
-            } else if cs[i] == ';' && !seen && open == '{' {
-                return l
+            } else if c == ';' && !seen && open == '{' {
+                return n
+            }
+            if ident_char(c) {
+                if !in_ident {
+                    n = n + 1
+                }
+                in_ident = true
+            } else {
+                in_ident = false
+                if !is_sep(c) {
+                    n = n + 1
+                }
             }
             i = i + 1
-        }
-        l = l + 1
-    }
-    lines.len() - 1
-}
-
-fn size_of(raw: Vec<string>, from: usize, to: usize) -> usize {
-    let mut n = 0
-    let mut l = from
-    while l <= to && l < raw.len() {
-        if !is_blank_or_comment(raw[l]) {
-            n = n + 1
         }
         l = l + 1
     }
@@ -286,7 +298,6 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             Ok(t) => t,
             Err(_) => "",
         }
-        let raw: Vec<string> = text.split("\n").collect()
         let code: Vec<string> = strip(text).split("\n").collect()
         let module = module_of(f, root, ext)
         let mut cur = ""
@@ -324,8 +335,7 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             }
             if key != "" {
                 let col = indent
-                let end = extent(code, l, col, '{', '}')
-                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1 })
+                out.push(Item { key: key, size: measure(code, l, col, '{', '}'), file: f, line: l + 1 })
             }
             l = l + 1
         }
@@ -346,16 +356,23 @@ fn scan_interp(root: string) -> Vec<Item> {
         let mut l = 0
         while l < raw.len() {
             let line = raw[l]
-            for form in ["r.func(\"", "r.native(\""] {
+            for form in ["r.func(", "r.native("] {
                 match line.find(form) {
                     Some(at) => {
-                        let after = line[at + form.len()..].to_string()
+                        // the first argument may sit on the next line (rustfmt splits a long registration that way)
+                        let mut ln = l
+                        let mut rest = line[at + form.len()..].trim_start().to_string()
+                        if rest == "" && l + 1 < raw.len() {
+                            ln = l + 1
+                            rest = raw[ln].trim_start().to_string()
+                        }
+                        let after = if rest.starts_with("\"") { rest[1..].to_string() } else { "".to_string() }
                         let first = match after.find("\"") {
                             Some(e) => after[..e].to_string(),
                             None => "",
                         }
                         let mut key = ""
-                        if form == "r.func(\"" {
+                        if first != "" && form == "r.func(" {
                             let segs: Vec<string> = first.split("::").collect()
                             let head = segs[0]
                             let last = segs[segs.len() - 1]
@@ -363,10 +380,13 @@ fn scan_interp(root: string) -> Vec<Item> {
                                 let up = head.chars().next().unwrap_or('a')
                                 key = if up.is_uppercase() { "${head}.${last}" } else { "${head}::${last}" }
                             }
-                        } else {
+                        } else if first != "" {
                             // second argument must be a string literal too (loops register through a variable)
                             let tail = after[first.len() + 1..].to_string()
-                            let t2 = tail.trim_start_matches(",").trim_start()
+                            let mut t2 = tail.trim_start_matches(",").trim_start().to_string()
+                            if t2 == "" && ln + 1 < raw.len() {
+                                t2 = raw[ln + 1].trim_start().to_string()
+                            }
                             if t2.starts_with("\"") {
                                 let nm = ident_after(t2, "\"")
                                 if nm != "" {
@@ -375,8 +395,7 @@ fn scan_interp(root: string) -> Vec<Item> {
                             }
                         }
                         if key != "" {
-                            let end = extent(code, l, at, '(', ')')
-                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1 })
+                            out.push(Item { key: key, size: measure(code, l, at, '(', ')'), file: f, line: l + 1 })
                         }
                     },
                     None => {},
@@ -633,7 +652,7 @@ fn main() {
     let mut shown = 0
     for c in ranked {
         if shown < top || list {
-            println("  ${c.size} lines  ${c.key}  (${c.file}:${c.line})")
+            println("  ${c.size} tokens  ${c.key}  (${c.file}:${c.line})")
             shown = shown + 1
         }
     }
@@ -641,7 +660,7 @@ fn main() {
     now.sort_by(|a, b| a.key.cmp(b.key))
     if write {
         let mut body = "# std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.\n"
-        body += "# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write\n"
+        body += "# `key | size` (interpreter + runtime body significant tokens; class7 rows count methods / names). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write\n"
         for c in now {
             body += "${c.key} | ${c.size}\n"
         }
@@ -661,13 +680,13 @@ fn main() {
     }
     for c in now {
         if !base_keys.contains(c.key) {
-            errors.push("NEW duplicate with logic: ${c.key} (${c.size} lines, ${c.file}:${c.line}); delete one body, or list it in ${prims} with a reason if it is an irreducible leaf")
+            errors.push("NEW duplicate with logic: ${c.key} (${c.size} tokens, ${c.file}:${c.line}); delete one body, or list it in ${prims} with a reason if it is an irreducible leaf")
         } else {
             for b in base {
                 if left(b) == c.key {
                     let was = right(b).parse::<int>().unwrap_or(0)
                     if (c.size as int) > was {
-                        errors.push("GREW: ${c.key} is ${c.size} lines, baseline ${was}")
+                        errors.push("GREW: ${c.key} is ${c.size} tokens, baseline ${was}")
                     }
                 }
             }
