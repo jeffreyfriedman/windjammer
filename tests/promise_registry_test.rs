@@ -189,7 +189,10 @@ fn run_all(sb: &Sandbox, cases: &[(String, Case)]) -> RunReport {
     let (here, elsewhere): (Vec<&(String, Case)>, Vec<&(String, Case)>) = cases.iter().partition(|(_, c)| c.runs_on_this_os());
     let skipped_on_this_os: Vec<String> = elsewhere.iter().map(|(file, c)| format!("{file}: {}", c.name)).collect();
     if !skipped_on_this_os.is_empty() {
-        eprintln!("{} cases skipped on this OS:\n  {}", skipped_on_this_os.len(), skipped_on_this_os.join("\n  "));
+        // Straight to the stderr handle, not `eprintln!`: the test harness captures the macro's output from a passing
+        // test, and a passing run is exactly the one that must not look like a full run.
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), "{} cases skipped on this OS:\n  {}", skipped_on_this_os.len(), skipped_on_this_os.join("\n  "));
     }
     let runnable: Vec<&(String, Case)> = here.into_iter().filter(|(_, c)| cargo || c.needs.as_deref() != Some("cargo")).collect();
     if runnable.iter().any(|(_, c)| c.needs.is_some()) {
