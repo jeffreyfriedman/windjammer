@@ -398,7 +398,7 @@ path = "tests/interpreter_rust_crates_test.rs"
 name = "rust_surface_generator"
 path = "tests/rust_surface_generator.rs"
 
-# cargo-audit gate over every tracked Cargo.lock (scripts/cargo_audit_gate.wj, SECURITY.md): cargo test --release --test cargo_audit_gate
+# cargo-audit gate over every tracked Cargo.lock (scripts/wj/cargo_audit_gate.wj, SECURITY.md): cargo test --release --test cargo_audit_gate
 [[test]]
 name = "cargo_audit_gate"
 path = "tests/cargo_audit_gate.rs"

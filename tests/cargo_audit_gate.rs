@@ -1,12 +1,21 @@
 //! cargo-audit gate (`scripts/wj/cargo_audit_gate.wj`, SECURITY.md, t-bd3b65): every tracked `Cargo.lock` is audited, a
-//! vulnerability fails, and an `audit.toml` ignore needs a tracker id. Run: `cargo test --release --test cargo_audit_gate`.
+//! vulnerability fails, and the audit config is an allowlist grammar. Run: `cargo test --release --test cargo_audit_gate`.
 //!
 //! Like every script under `scripts/wj`, the gate uses packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or checked out
 //! at the repository root as `windjammer-ecosystem/`). The planted-lock tests need `cargo audit` (cargo-audit 0.23.0) and
-//! the RustSec advisory database (network on the first run). There is no opt-out: a missing tool or ecosystem fails.
+//! the RustSec advisory database (network on every run, as in CI). There is no opt-out: a missing tool or ecosystem fails.
+//!
+//! The gate runs as CI runs it: with the repository under test as its working directory (cargo-audit reads
+//! `.cargo/audit.toml` from its working directory) and with a CARGO_HOME of its own (cargo-audit also reads
+//! `$CARGO_HOME/audit.toml`, so a developer's personal config cannot change a verdict here). That CARGO_HOME lives at
+//! `$CARGO_TARGET_TMPDIR/cargo-audit-home` and holds nothing but what cargo-audit puts there. Its advisory database is
+//! seeded once from the developer's own `$CARGO_HOME/advisory-db` when there is one, only to save the full clone:
+//! cargo-audit still fetches the database on every run with its default flags (no `--db`, no `--no-fetch`), exactly as
+//! in CI, so the advisories seen are upstream's latest either way and a failed fetch is still a failure.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
@@ -14,13 +23,72 @@ fn text(o: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-fn gate(args: &[&str]) -> Output {
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let ty = e.file_type().unwrap();
+        if ty.is_dir() {
+            copy_tree(&e.path(), &to.join(e.file_name()));
+        } else if ty.is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+/// The isolated CARGO_HOME the gate runs under (see the module comment).
+fn cargo_home() -> &'static Path {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cargo-audit-home");
+        std::fs::create_dir_all(&home).unwrap();
+        // never a config of its own: the only config cargo-audit may see is the repository's
+        let _ = std::fs::remove_file(home.join("audit.toml"));
+        let db = home.join("advisory-db");
+        let own = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+            .map(|h| h.join("advisory-db"));
+        if let Some(src) = own.filter(|s| s.join(".git").is_dir()) {
+            if !db.exists() {
+                // copy beside it and rename, so a concurrent test binary never sees half a database
+                let staging = home.join(format!("advisory-db.seed-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&staging);
+                copy_tree(&src, &staging);
+                if std::fs::rename(&staging, &db).is_err() {
+                    let _ = std::fs::remove_dir_all(&staging);
+                }
+            }
+        }
+        home
+    })
+}
+
+/// `wj run scripts/wj/cargo_audit_gate.wj <args>` with `cwd` as the working directory, under the isolated CARGO_HOME.
+fn gate_in(cwd: &Path, args: &[&str]) -> Output {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/wj/cargo_audit_gate.wj");
-    Command::new(WJ).arg("run").arg(script).args(args).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap()
+    Command::new(WJ)
+        .arg("run")
+        .arg(script)
+        .args(args)
+        .current_dir(cwd)
+        .env("CARGO_HOME", cargo_home())
+        .output()
+        .unwrap()
+}
+
+/// The gate over the repository `r`, run from inside it, as `.github/workflows/audit.yml` runs it.
+fn gate_repo(r: &Path) -> Output {
+    gate_in(r, &[r.to_str().unwrap()])
 }
 
 fn require_cargo_audit() {
-    let have = Command::new("cargo").args(["audit", "--version"]).output().map(|o| o.status.success()).unwrap_or(false);
+    let have = Command::new("cargo")
+        .args(["audit", "--version"])
+        .env("CARGO_HOME", cargo_home())
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
     assert!(have, "cargo-audit is not installed (cargo install cargo-audit --locked --version 0.23.0)");
 }
 
@@ -28,7 +96,7 @@ fn git(r: &Path, args: &[&str]) {
     assert!(Command::new("git").args(args).current_dir(r).output().unwrap().status.success(), "git {args:?}");
 }
 
-/// A git repository holding the clean-enough lock `lock` (a fixture, or the minimal lock) at `Cargo.lock`.
+/// A git repository holding the lock `lock` (a fixture, or the minimal lock) at `Cargo.lock`.
 fn repo_with_lock(lock: &str) -> tempfile::TempDir {
     let tmp = tempfile::TempDir::new().unwrap();
     git(tmp.path(), &["init", "-q"]);
@@ -39,11 +107,16 @@ fn repo_with_lock(lock: &str) -> tempfile::TempDir {
 
 const EMPTY_LOCK: &str = "# This file is automatically @generated by Cargo.\nversion = 4\n";
 
+fn vulnerable_lock() -> String {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cargo_audit/vulnerable-smallvec-1.6.0.lock.fixture");
+    std::fs::read_to_string(fixture).unwrap()
+}
+
 #[test]
-fn selftest_classifies_vulnerability_warning_no_scan_and_ignore_labels() {
-    let o = gate(&["--selftest"]);
+fn selftest_classifies_vulnerability_warning_no_scan_and_the_config_grammar() {
+    let o = gate_in(Path::new(env!("CARGO_MANIFEST_DIR")), &["--selftest"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("an unlabelled ignore fails"), "{}", text(&o));
+    assert!(text(&o).contains("the audit config is an allowlist"), "{}", text(&o));
 }
 
 /// A tracked lock pinning smallvec 1.6.0 (RUSTSEC-2021-0003) must turn the gate red, wherever it lives.
@@ -53,10 +126,9 @@ fn gate_fails_on_a_planted_vulnerable_lock_in_a_subdirectory() {
     let tmp = repo_with_lock(EMPTY_LOCK);
     let r = tmp.path();
     std::fs::create_dir_all(r.join("bench/new")).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cargo_audit/vulnerable-smallvec-1.6.0.lock.fixture");
-    std::fs::copy(fixture, r.join("bench/new/Cargo.lock")).unwrap();
+    std::fs::write(r.join("bench/new/Cargo.lock"), vulnerable_lock()).unwrap();
     git(r, &["add", "-A"]);
-    let o = gate(&[r.to_str().unwrap()]);
+    let o = gate_repo(r);
     let t = text(&o);
     assert_eq!(o.status.code(), Some(1), "{t}");
     assert!(t.contains("FAIL  bench/new/Cargo.lock"), "{t}");
@@ -71,48 +143,87 @@ fn gate_with_no_tracked_lock_is_an_error_not_a_pass() {
     let r = tmp.path();
     git(r, &["init", "-q"]);
     std::fs::write(r.join("Cargo.lock"), EMPTY_LOCK).unwrap();
-    let o = gate(&[r.to_str().unwrap()]);
+    let o = gate_repo(r);
     let t = text(&o);
     assert_eq!(o.status.code(), Some(2), "{t}");
     assert!(t.contains("git lists no tracked Cargo.lock"), "{t}");
 }
 
-fn audit_toml_case(rel: &str, body: &str) -> Output {
+fn audit_toml_case(lock: &str, rel: &str, body: &str) -> Output {
     require_cargo_audit();
-    let tmp = repo_with_lock(EMPTY_LOCK);
+    let tmp = repo_with_lock(lock);
     let r = tmp.path();
     let f = r.join(rel);
     std::fs::create_dir_all(f.parent().unwrap()).unwrap();
     std::fs::write(&f, body).unwrap();
-    gate(&[r.to_str().unwrap()])
+    gate_repo(r)
 }
 
-/// An ignore without a tracker id is red, and the message names the entry and the file.
+/// The tests see the config CI sees: a labeled ignore in the repository's `.cargo/audit.toml` silences the planted
+/// advisory, which only happens when cargo-audit runs in the repository. Hence every evasion below is a real one.
 #[test]
-fn gate_fails_on_an_unlabelled_audit_toml_ignore() {
-    for rel in ["audit.toml", ".cargo/audit.toml"] {
-        let o = audit_toml_case(rel, "[advisories]\nignore = [\n    \"RUSTSEC-2026-0001\",\n]\n");
-        let t = text(&o);
-        assert_eq!(o.status.code(), Some(1), "{rel}: {t}");
-        assert!(t.contains(&format!("FAIL  {rel}:3: ignored advisory `RUSTSEC-2026-0001` has no tracker id")), "{rel}: {t}");
-    }
-}
-
-/// A one-line list, and a label that is not `t-` plus six hex digits, are unlabelled too.
-#[test]
-fn gate_fails_on_a_one_line_or_malformed_label_ignore() {
-    let o = audit_toml_case("audit.toml", "[advisories]\nignore = [\"RUSTSEC-2026-0001\"] # some reason\n");
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-    let o = audit_toml_case("audit.toml", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", # t-12345\n]\n");
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-}
-
-/// A labelled ignore passes the config check (the lock is empty, so the audit itself is clean).
-#[test]
-fn gate_accepts_a_labelled_audit_toml_ignore() {
-    let o = audit_toml_case("audit.toml", "[advisories]\nignore = [\n    \"RUSTSEC-2026-0001\", # t-abc123 waiting on upstream\n]\n");
+fn a_labeled_ignore_in_the_repository_reaches_cargo_audit() {
+    let o = audit_toml_case(&vulnerable_lock(), ".cargo/audit.toml", "[advisories]\nignore = [\n    \"RUSTSEC-2021-0003\", # t-abc123 test of the config path\n]\n");
     let t = text(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
     assert!(t.contains("PASS  Cargo.lock"), "{t}");
-    assert!(!t.contains("tracker id"), "{t}");
+}
+
+/// The same ignore with single quotes silences cargo-audit just as well, so only the grammar keeps the gate red.
+#[test]
+fn a_single_quoted_ignore_silences_cargo_audit_but_not_the_gate() {
+    let o = audit_toml_case(&vulnerable_lock(), ".cargo/audit.toml", "[advisories]\nignore = [\n    'RUSTSEC-2021-0003', # t-abc123 evasion\n]\n");
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("PASS  Cargo.lock"), "the audit itself is silenced, the config check must catch it: {t}");
+    assert!(t.contains("FAIL  .cargo/audit.toml:3: `    'RUSTSEC-2021-0003', # t-abc123 evasion` is not allowed"), "{t}");
+}
+
+/// Every evasion of the round-2 review, plus an unlabeled entry and two ids sharing one label: each is refused at its
+/// file:line, in both config locations.
+#[test]
+fn gate_refuses_every_audit_config_evasion_at_its_line() {
+    let cases: &[(&str, &str, usize, &str)] = &[
+        (".cargo/audit.toml", "[advisories]\nignore = [\n  'RUSTSEC-2026-0001', # t-abc123 x\n]\n", 3, "'RUSTSEC-2026-0001'"),
+        ("audit.toml", "advisories.ignore = [\"RUSTSEC-2026-0001\"] # t-abc123 x\n", 1, "advisories.ignore"),
+        (".cargo/audit.toml", "advisories = { ignore = [\"RUSTSEC-2026-0001\"] }\n", 1, "advisories = {"),
+        ("audit.toml", "[advisories]\n\"ignore\" = [\n  \"RUSTSEC-2026-0001\", # t-abc123 x\n]\n", 2, "\"ignore\" = ["),
+        (".cargo/audit.toml", "[advisories]\nseverity_threshold = \"critical\"\n", 2, "severity_threshold"),
+        ("audit.toml", "advisories.severity_threshold = \"critical\"\n", 1, "advisories.severity_threshold"),
+        (".cargo/audit.toml", "advisories = { severity_threshold = \"critical\" }\n", 1, "severity_threshold"),
+        ("audit.toml", "[advisories]\n\"severity_threshold\" = \"critical\"\n", 2, "\"severity_threshold\""),
+        (".cargo/audit.toml", "[database]\nurl = \"https://example.invalid/empty-advisory-db.git\"\n", 1, "[database]"),
+        (".cargo/audit.toml", "[database]\npath = \"/tmp/empty-advisory-db\"\n", 1, "[database]"),
+        (".cargo/audit.toml", "[database]\nfetch = false\nstale = true\n", 1, "[database]"),
+        (".cargo/audit.toml", "[target]\narch = [\"wasm32\"]\nos = [\"none\"]\n", 1, "[target]"),
+        ("audit.toml", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", \"RUSTSEC-2026-0002\", # t-abc123 x\n]\n", 3, "\"RUSTSEC-2026-0002\""),
+        ("audit.toml", "[advisories]\nignore = [\n    \"RUSTSEC-2026-0001\",\n]\n", 3, "\"RUSTSEC-2026-0001\","),
+        (".cargo/audit.toml", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", # t-12345\n]\n", 3, "t-12345"),
+        ("audit.toml", "[advisories]\nignore = [\"RUSTSEC-2026-0001\"] # some reason\n", 2, "ignore = [\"RUSTSEC"),
+    ];
+    for (rel, body, line, needle) in cases {
+        let o = audit_toml_case(EMPTY_LOCK, rel, body);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(1), "{rel} {body:?}: {t}");
+        let at = format!("FAIL  {rel}:{line}: `");
+        let named = t.lines().any(|l| l.starts_with(&at) && l.contains(needle) && l.contains("is not allowed in an audit config"));
+        assert!(named, "{rel} {body:?}: no `{at}...{needle}...` line in: {t}");
+    }
+}
+
+/// A labeled list, with comments, blank lines and a comma-less last entry, passes (the lock is empty, so the audit is
+/// clean), as do an empty file and a comments-only file.
+#[test]
+fn gate_accepts_a_labeled_audit_config() {
+    for body in [
+        "# accepted advisories\n[advisories]\nignore = [\n    \"RUSTSEC-2026-0001\", # t-abc123 waiting on upstream\n\n    # tracked too\n    \"RUSTSEC-2025-0042\" # t-0a1b2c\n]\n",
+        "",
+        "# nothing ignored\n\n",
+    ] {
+        let o = audit_toml_case(EMPTY_LOCK, ".cargo/audit.toml", body);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{body:?}: {t}");
+        assert!(t.contains("PASS  Cargo.lock"), "{t}");
+        assert!(!t.contains("not allowed"), "{t}");
+    }
 }

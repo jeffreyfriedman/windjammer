@@ -43,7 +43,27 @@ Please include the following information:
 - **CodeQL**: Automated security scanning on every push and pull request
 - **Dependabot**: Daily checks for vulnerable dependencies
 - **cargo-audit**: `scripts/wj/cargo_audit_gate.wj` audits every tracked `Cargo.lock` (found with `git ls-files -z '*Cargo.lock'`, so a new lock cannot escape) and fails on any vulnerability. Warnings (unmaintained, unsound, yanked) are reported but do not fail it. It runs in `.github/workflows/audit.yml` (pull requests, pushes, and weekly on `main` and `next/v0.50.0`, since new advisories appear without a commit) with `cargo-audit` 0.23.0 pinned, and in `scripts/merge_gate.sh` (selftest and `tests/cargo_audit_gate.rs`). Run it locally: `wj run scripts/wj/cargo_audit_gate.wj .` (needs `windjammer-ecosystem/` at the repository root or `WJ_ECOSYSTEM`, like the other scripts under `scripts/wj`).
-  - **Ignores need a tracker id.** An `ignore` entry in `audit.toml` or `.cargo/audit.toml` at the repository root fails the gate unless its line carries a task id: `"RUSTSEC-2026-0001", # t-abc123 why it is accepted` (`t-` and six lowercase hex digits at the start of the comment). `severity_threshold` is refused. There is no other opt-out: a missing `cargo-audit` or advisory database fails the gate.
+  - **The audit config is an allowlist grammar.** cargo-audit reads `.cargo/audit.toml` from its working directory (the repository root in CI); the gate checks that file and `audit.toml` at the repository root. Each line must be one of:
+    - a blank line (spaces and tabs only);
+    - a comment line: optional spaces or tabs, then `#`;
+    - `[advisories]`;
+    - `ignore = [` (spaces or tabs may surround `=`; nothing may follow `[`);
+    - one entry: `"RUSTSEC-YYYY-NNNN", # t-xxxxxx why it is accepted`. The id is double-quoted, with four digits in each part. The comma may be left off the last entry only. The label is `t-` plus six lowercase hex digits; free text may follow after a space or tab. One entry per line, so two ids can never share one label;
+    - `]`.
+
+    Every line may have leading and trailing spaces or tabs. Nothing else is accepted, not even a trailing comment on a structural line or `[ advisories ]`. The structure is fixed:
+    - at most one `[advisories]`, before any other non-blank, non-comment line;
+    - at most one `ignore = [`, directly inside it;
+    - entries only inside that array;
+    - one `]` closes it, and an array left open is refused.
+
+    Any other line fails the gate (exit 1), and the message names `file:line` and the line. That includes:
+    - another table (`[database]` url/path/fetch/stale, `[target]` arch/os, `[output]`, `[yanked]`);
+    - another key (`severity_threshold`, `informational_warnings`);
+    - a dotted (`advisories.ignore`), inline-table (`advisories = { ... }`) or quoted (`"ignore"`) spelling;
+    - a single-quoted or escaped id, or a one-line `ignore = [...]`.
+
+    A config that exists but cannot be read also fails. There is no other opt-out: a missing `cargo-audit` or advisory database fails the gate.
 
 ### Dependency Management
 
