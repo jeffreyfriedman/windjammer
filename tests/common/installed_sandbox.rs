@@ -11,6 +11,16 @@ use tempfile::TempDir;
 #[path = "exec_copy.rs"]
 mod exec_copy;
 
+#[path = "plain_paths.rs"]
+mod plain_paths;
+
+/// `dir` canonicalized, in the spelling other programs accept: on Windows `canonicalize` returns the verbatim form
+/// `\\?\C:\dir`, in which `/` is not a separator, so a case that writes `{w}/proj/src/main.wj` would name a file that
+/// does not exist (t-77cc01). Every sandbox and scratch directory the installed-binary tests hand out comes from here.
+pub fn plain_dir(dir: &Path) -> PathBuf {
+    plain_paths::plain(dir.canonicalize().unwrap())
+}
+
 pub struct Sandbox {
     _root: TempDir,
     pub bin: PathBuf,
@@ -33,10 +43,14 @@ pub fn write(p: &Path, s: &str) {
 impl Sandbox {
     pub fn new(bin_src: &Path) -> Sandbox {
         let root = TempDir::new().unwrap();
-        let r = root.path().canonicalize().unwrap();
+        let r = plain_dir(root.path());
         let prefix = r.join("prefix/bin");
         fs::create_dir_all(&prefix).unwrap();
-        let bin = prefix.join("wj");
+        // keep the extension of the program copied: `wj.exe` on Windows, and a `.cmd` mutant must stay a `.cmd` to run
+        let bin = match bin_src.extension() {
+            Some(ext) => prefix.join("wj").with_extension(ext),
+            None => prefix.join("wj"),
+        };
         exec_copy::copy_executable(bin_src, &bin);
         let home = r.join("home");
         fs::create_dir_all(&home).unwrap();
