@@ -173,7 +173,7 @@ pub fn register(r: &mut Registry) {
     });
     r.func("env::home_dir", |_, _| Ok(Value::option(host_var("HOME").ok().map(Value::str))));
     // a sandboxed test/REPL session has a private scratch directory (ADR-0021); everyone else gets the system one
-    r.func("env::temp_dir", |it, _| Ok(Value::str(it.scratch_dir().unwrap_or_else(std::env::temp_dir).to_string_lossy().to_string())));
+    r.func("env::temp_dir", |it, _| Ok(Value::str(crate::ir::effect_facts::grant::temp_dir(it.cap_grant()).to_string_lossy().to_string())));
     r.func("fs::read_to_string", |it, a| {
         let p = arg_str(&a, 0, "fs::read_to_string")?;
         if crate::ir::effect_facts::grant::is_stdin(&p) {

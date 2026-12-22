@@ -79,6 +79,7 @@ crypto::sha512 | cryptographic primitive (digest, MAC, constant-time compare): o
 crypto::hmac_sha256 | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 crypto::hmac_sha256_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 crypto::constant_time_eq | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+encoding::utf8_decode | UTF-8 validation primitive: one call to the host library's String::from_utf8 (the runtime makes the same call; the error text is the library's)
 math::abs_i64 | numeric primitive on one machine value
 math::max_f64 | numeric primitive on one machine value
 math::max_i64 | numeric primitive on one machine value

@@ -53,8 +53,6 @@ pub struct CapGate {
     local_profile: bool,
     /// `wj test`: there are no `--allow` / `WJ_CAPS` knobs there, so messages offer only the `wj.toml` fix.
     for_tests: bool,
-    /// Private per-run scratch directory (tests and the REPL): granted for reading and writing, returned by `env::temp_dir()`.
-    scratch: Option<PathBuf>,
 }
 
 impl CapGate {
@@ -75,17 +73,14 @@ impl CapGate {
     /// has a `[capabilities]` table, and `env::temp_dir()` returns it. Tests and the REPL use this instead of the
     /// shared system temp directory.
     pub fn with_scratch(mut self, dir: &Path) -> CapGate {
-        let pattern = format!("{}/**", dir.display());
-        self.grant.allow(EffectKind::FsRead, &pattern);
-        self.grant.allow(EffectKind::FsWrite, &pattern);
-        self.scratch = Some(dir.to_path_buf());
+        self.grant.set_scratch(dir);
         self
     }
 
     pub fn new(grant: Grant, mode: CapMode) -> CapGate {
         let console_open = grant.check(&EffectKind::Console, None).is_ok()
             && grant.scope(&EffectKind::Console).is_none_or(|s| matches!(s, crate::ir::effect_facts::Scope::Any));
-        CapGate { grant, deps: BTreeMap::new(), default_dep: None, mode, warned: HashSet::new(), seen: BTreeSet::new(), console_open, console_seen: false, bypass: 0, local_profile: false, for_tests: false, scratch: None }
+        CapGate { grant, deps: BTreeMap::new(), default_dep: None, mode, warned: HashSet::new(), seen: BTreeSet::new(), console_open, console_seen: false, bypass: 0, local_profile: false, for_tests: false }
     }
 
     /// Per-package grants: each dependency's code is checked against its own grant (lexical attribution).
@@ -227,9 +222,9 @@ impl Interpreter {
         self.caps = gate;
     }
 
-    /// The private scratch directory of this run, if it has one (`env::temp_dir()`).
-    pub(crate) fn scratch_dir(&self) -> Option<PathBuf> {
-        self.caps.as_ref().and_then(|g| g.scratch.clone())
+    /// The grant in force for this run, if any (`env::temp_dir()` asks it for the scratch directory).
+    pub(crate) fn cap_grant(&self) -> Option<&Grant> {
+        self.caps.as_ref().map(|g| &g.grant)
     }
 
     /// Effect kinds exercised so far (empty without a gate).
