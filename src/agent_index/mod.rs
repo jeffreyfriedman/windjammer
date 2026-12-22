@@ -8,9 +8,81 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub fn generate_agent_index(output: &Path) -> Result<()> {
-    fs::create_dir_all(output).context("create agent_index output dir")?;
+/// Artifacts that `wj agent-index` renders from the compiler itself, with no repository input beyond `std/`.
+/// None of them is committed: the release and package steps run `wj agent-index -o agent_index` (they are gitignored),
+/// and tests and the MCP server render them in memory with [`render_artifact`].
+pub const ARTIFACTS: [&str; 6] = [
+    "errors.json",
+    "effects_taint.json",
+    "stdlib.json",
+    "spec.json",
+    "changelog.json",
+    "lint_policy.json",
+];
 
+/// Fresh render of one artifact in [`ARTIFACTS`].
+pub fn render_artifact(name: &str) -> Result<serde_json::Value> {
+    Ok(match name {
+        "errors.json" => errors_json(),
+        "effects_taint.json" => generate_effects_taint_surface(),
+        "stdlib.json" => generate_stdlib_index()?,
+        "spec.json" => generate_spec_index()?,
+        "changelog.json" => json!({
+            "source": "CHANGELOG.md",
+            "note": "Run wj agent-index after release to refresh"
+        }),
+        "lint_policy.json" => json!({
+            "rules": [
+                {"id": "no-rust-leakage", "forbidden": [".as_str()", ".unwrap()", "explicit &"]},
+            ]
+        }),
+        "index_meta.json" => index_meta(),
+        other => anyhow::bail!("unknown agent-index artifact `{other}`"),
+    })
+}
+
+/// The artifact `name` as MCP serves it: rendered now from this compiler, and only when the render fails, the built
+/// copy in `dir` from an earlier `wj agent-index`. The built files are gitignored build output that nothing keeps
+/// current (an old one survives branch switches and pulls), so a stale copy must never shadow a fresh render. A built
+/// copy that does not parse is an error naming it. Gate: mcp_guardrails_test::a_stale_built_artifact_never_shadows_the_render.
+pub fn load_artifact(dir: &Path, name: &str) -> std::result::Result<serde_json::Value, String> {
+    load_artifact_with(dir, name, render_artifact)
+}
+
+/// [`load_artifact`] with the renderer passed in, so the fallback is testable.
+pub fn load_artifact_with(
+    dir: &Path,
+    name: &str,
+    render: impl Fn(&str) -> Result<serde_json::Value>,
+) -> std::result::Result<serde_json::Value, String> {
+    let render_err = match render(name) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    let built = dir.join(name);
+    match fs::read_to_string(&built) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "{}: {e} (and the render failed: {render_err})",
+                built.display()
+            )
+        }),
+        Err(_) => Err(render_err.to_string()),
+    }
+}
+
+/// The index's provenance (the `index_meta.json` artifact): this compiler's version and when it was rendered.
+pub fn index_meta() -> serde_json::Value {
+    json!({
+        "generated_by": "wj agent-index",
+        "windjammer_version": env!("CARGO_PKG_VERSION"),
+        "generated_at": chrono::Utc::now().to_rfc3339(),
+        "artifact_count": 7
+    })
+}
+
+/// Every registry code, keyed by code (the `errors.json` artifact).
+pub fn errors_json() -> serde_json::Value {
     let registry = crate::error_codes::get_registry();
     let errors: serde_json::Map<String, serde_json::Value> = registry
         .all_codes()
@@ -31,49 +103,33 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
             )
         })
         .collect();
-    write_json(output.join("errors.json"), &json!(errors))?;
+    json!(errors)
+}
 
-    let effects_taint = generate_effects_taint_surface();
-    write_json(output.join("effects_taint.json"), &effects_taint)?;
+pub fn generate_agent_index(output: &Path) -> Result<()> {
+    fs::create_dir_all(output).context("create agent_index output dir")?;
 
-    let stdlib = generate_stdlib_index()?;
-    write_json(output.join("stdlib.json"), &stdlib)?;
+    write_json(output.join("errors.json"), &errors_json())?;
 
-    let spec = generate_spec_index()?;
-    write_json(output.join("spec.json"), &spec)?;
-
-    let changelog = json!({
-        "source": "CHANGELOG.md",
-        "note": "Run wj agent-index after release to refresh"
-    });
-    write_json(output.join("changelog.json"), &changelog)?;
-
-    let lint_policy = json!({
-        "rules": [
-            {"id": "no-rust-leakage", "forbidden": [".as_str()", ".unwrap()", "explicit &"]},
-        ]
-    });
-    write_json(output.join("lint_policy.json"), &lint_policy)?;
-
-    // Offline docs index (`wj docs <query>`) and the verified-example manifest. Both are derived
-    // from files in the repository, so they are only (re)generated when run from a checkout.
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if root.join("examples/verified").exists() {
-        write_json(
-            root.join("examples/verified/manifest.json"),
-            &verified::build_manifest(&root.join("examples/verified"))?,
-        )?;
+    for name in ARTIFACTS {
+        write_json(output.join(name), &render_artifact(name)?)?;
     }
-    let docs = docs_search::build_index(&root)?;
-    write_json(output.join("docs_index.json"), &serde_json::to_value(&docs)?)?;
 
-    let meta = json!({
-        "generated_by": "wj agent-index",
-        "windjammer_version": env!("CARGO_PKG_VERSION"),
-        "generated_at": chrono::Utc::now().to_rfc3339(),
-        "artifact_count": 7
-    });
-    write_json(output.join("index_meta.json"), &meta)?;
+    // The offline docs index (`wj docs <query>`) and the verified-example manifest, both from the sources compiled
+    // into this binary: the command reads nothing from a checkout and writes nothing outside `output` (a write under
+    // a path build.rs watches would recompile the library on the next build; gate:
+    // build_rerun_stability_test::agent_index_writes_only_under_its_output).
+    let sources = docs_search::IndexSources::embedded();
+    write_json(
+        output.join("verified_manifest.json"),
+        &verified::manifest_from_sources(&sources.examples),
+    )?;
+    write_json(
+        output.join("docs_index.json"),
+        &serde_json::to_value(docs_search::index_of(sources))?,
+    )?;
+
+    write_json(output.join("index_meta.json"), &index_meta())?;
 
     crate::nprintln!("Agent index written to {}", output.display());
     Ok(())
@@ -230,13 +286,25 @@ mod tests {
         assert_eq!(forward, stdlib_modules(rotated));
     }
 
-    /// The committed `agent_index/stdlib.json` lists every `std/*.wj` in module order, on every OS.
+    /// A fresh render of `stdlib.json` lists every `std/*.wj` in module order, on every OS (the file is not committed).
     #[test]
-    fn committed_stdlib_index_is_in_module_order() {
+    fn fresh_stdlib_index_is_in_module_order() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let text = fs::read_to_string(root.join("agent_index/stdlib.json")).unwrap();
-        let committed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let fresh = render_artifact("stdlib.json").unwrap();
         let listed: Vec<PathBuf> = fs::read_dir(root.join("std")).unwrap().map(|e| e.unwrap().path()).collect();
-        assert_eq!(committed["modules"], json!(stdlib_modules(listed)), "run `wj agent-index` to refresh agent_index/stdlib.json");
+        assert_eq!(fresh["modules"], json!(stdlib_modules(listed)));
+        assert_eq!(
+            fresh,
+            render_artifact("stdlib.json").unwrap(),
+            "stdlib.json must render identically twice"
+        );
+    }
+
+    #[test]
+    fn every_artifact_renders() {
+        for name in ARTIFACTS {
+            assert!(render_artifact(name).unwrap().is_object(), "{name}");
+        }
+        assert!(render_artifact("nope.json").is_err());
     }
 }

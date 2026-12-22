@@ -3,7 +3,7 @@
 `std/*.wj` declares the standard library surface; behavior lives in the Rust runtime (`windjammer_runtime`), which each
 `std` module wraps (for example `json` wraps `serde_json`). Users write `use std::json`, never the wrapped crate.
 
-The list of modules and their signatures is generated, not typed here: [docs/reference/stdlib.md](../docs/reference/stdlib.md)
+The list of modules and their signatures is generated, not typed here: [docs/reference/stdlib.md](https://jeffreyfriedman.github.io/windjammer/reference/stdlib.md)
 (from a scan of `std/**/*.wj`; regenerate with `scripts/docs_gen.sh`). The per-module `API.md` files that used to live here described
 signatures that were not in the code and were removed; the generated reference replaces them.
 
