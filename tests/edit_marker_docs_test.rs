@@ -28,40 +28,33 @@ fn spec_own_004_describes_edit_not_the_old_mut_model() {
     }
 }
 
+/// What `wj` itself says about each code: `wj explain` and the explanation in the agent index. Two lists feed them, so a
+/// text updated in one alone shows up here.
 #[test]
 fn error_code_text_for_the_edit_rules_is_current() {
-    let src = read("src/error_codes.rs");
-    // each code's block runs to the next `code:` line
-    let block = |code: &str| -> String {
-        let start = src
-            .find(&format!("code: \"{code}\""))
-            .unwrap_or_else(|| panic!("{code} missing"));
-        let rest = &src[start..];
-        rest[..rest[10..].find("code: \"").map_or(rest.len(), |i| i + 10)].to_string()
+    let wj = |args: &[&std::ffi::OsStr]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj")).args(args).env_remove("WJ_AGENT").output().unwrap();
+        assert!(o.status.success(), "wj {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
     };
-    let wj0211 = block("WJ0211");
-    assert!(
-        !wj0211.contains("Changing a parameter changes the caller's variable"),
-        "WJ0211 keeps the old model"
-    );
-    assert!(
-        wj0211.contains("`edit`"),
-        "WJ0211 does not say it is about `edit` parameters"
-    );
-    let wj0212 = block("WJ0212");
-    assert!(
-        !wj0212.contains("iter_mut"),
-        "WJ0212 still advises iter_mut"
-    );
-    assert!(
-        wj0212.contains("fn(edit"),
-        "WJ0212 does not describe `fn(edit T)` function types"
-    );
-    let wj0219 = block("WJ0219");
-    assert!(
-        wj0219.contains("receiver"),
-        "WJ0219 does not cover a receiver that reaches an `edit` argument's place"
-    );
+    let dir = tempfile::TempDir::new().unwrap();
+    wj(&["agent-index".as_ref(), "-o".as_ref(), dir.path().as_ref()]);
+    let index: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("errors.json")).unwrap()).unwrap();
+    let mut stale = Vec::new();
+    for (code, gone, needed) in [
+        ("WJ0211", Some("Changing a parameter changes the caller's variable"), "`edit`"),
+        ("WJ0212", Some("iter_mut"), "fn(edit"),
+        ("WJ0219", None, "receiver"),
+    ] {
+        let explained = wj(&["explain".as_ref(), code.as_ref()]);
+        let indexed = index[code]["explanation"].as_str().unwrap_or_else(|| panic!("{code} missing from the agent index"));
+        for (place, text) in [("wj explain", explained.as_str()), ("agent index", indexed)] {
+            if gone.is_some_and(|g| text.contains(g)) || !text.contains(needed) {
+                stale.push(format!("{place} {code} keeps the old model: it needs {needed:?}, without {gone:?}"));
+            }
+        }
+    }
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
 }
 
 #[test]
