@@ -5,14 +5,6 @@ use crate::codegen::rust::generator::CodeGenerator;
 use crate::parser::{Expression, Type};
 
 impl<'ast> CodeGenerator<'ast> {
-    /// Is `name` (leaf of a path, generics ignored) a type this unit declares itself? A unit's own `struct Map` is
-    /// not the std `Map` (whose `get` is lowered to `HashMap::get`), so its methods get no map handling.
-    pub(crate) fn is_unit_declared_type(&self, name: &str) -> bool {
-        let base = name.split('<').next().unwrap_or(name);
-        self.user_declared_struct_names
-            .contains(crate::type_classification::type_name_leaf(base))
-    }
-
     /// `stdlib_method_traits::is_map_shared_get_call` for a receiver in this unit: a type the unit declares is never
     /// the std map, whatever its name.
     pub(crate) fn is_std_map_shared_get_call(
@@ -91,7 +83,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         if let Some(rt) = receiver_type {
             let base = rt.split('<').next().unwrap_or(rt);
-            if !crate::type_classification::is_map_type_name(base)
+            if !self.is_std_map_receiver(base)
                 && !crate::type_classification::is_set_type_name(base)
             {
                 if let Some(sn) = self.current_struct_name.as_deref() {
@@ -161,21 +153,11 @@ impl<'ast> CodeGenerator<'ast> {
         // P3.649–651: `parts.get(0)` / `logs.remove(0)` / `store.get(99)`.
         if !is_ck && crate::codegen::rust::stdlib_method_traits::is_map_key_method(method) {
             let receiver_base = receiver_rt.map(|rt| rt.split('<').next().unwrap_or(rt));
-            let receiver_is_non_map = receiver_base.is_some_and(|base| {
-                !crate::type_classification::is_map_type_name(base)
-                    && !crate::type_classification::is_set_type_name(base)
-                    && !crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
-                        base,
-                    )
-            });
+            let receiver_is_non_map =
+                receiver_base.is_some_and(|base| !self.is_std_map_like_receiver(base));
             let owned_copy_or_custom_get = receiver_rt.is_some_and(|rt| {
                 let base = rt.split('<').next().unwrap_or(rt);
-                if crate::type_classification::is_map_type_name(base)
-                    || crate::type_classification::is_set_type_name(base)
-                    || crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
-                        base,
-                    )
-                {
+                if self.is_std_map_like_receiver(base) {
                     return false;
                 }
                 let key = format!("{base}::{method}");
