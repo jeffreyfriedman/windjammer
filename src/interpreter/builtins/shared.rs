@@ -116,6 +116,7 @@ pub fn register(r: &mut Registry) {
     });
     r.pure(Kind::Rc, "clone", |_, v, _| Ok(v.clone()));
     register_cells(r);
+    register_sync_fns(r);
 }
 
 fn new_cell(k: CellKind, v: Value) -> Value {
@@ -154,14 +155,97 @@ fn borrow(v: &Value, exclusive: bool) -> Result<Value, &'static str> {
 
 /// `Mutex::lock` / `RwLock::read|write`: wait (running other threads) until the lock is free.
 fn lock(it: &mut Interpreter, v: &Value, exclusive: bool) -> R {
+    let (g, poisoned) = lock_guard(it, v, exclusive)?;
+    // a lock whose holder panicked still hands out the guard, wrapped in `PoisonError`
+    Ok(if poisoned {
+        Value::err(poison_error(g))
+    } else {
+        Value::ok(g)
+    })
+}
+
+/// The guard and whether the lock is poisoned.
+fn lock_guard(it: &mut Interpreter, v: &Value, exclusive: bool) -> R<(Value, bool)> {
     let (_, slot, st) = cell_parts(v)?;
     it.preempt()?;
     it.block_on(Wait::Lock(st.clone(), exclusive))?;
     let tok = st.acquire(exclusive);
     tok.poisons.set(exclusive);
-    let g = guard(slot, tok);
-    // a lock whose holder panicked still hands out the guard, wrapped in `PoisonError`
-    Ok(if st.poisoned.get() { Value::err(poison_error(g)) } else { Value::ok(g) })
+    Ok((guard(slot, tok), st.poisoned.get()))
+}
+
+/// The lock a `windjammer_runtime::sync` free function names: the cell itself, or the cell inside an `Arc`.
+fn lock_arg(a: &[Value], what: &str) -> R<Value> {
+    let v = raw(a, 0, what)?;
+    match &v {
+        Value::Rc(s) => Ok(s.borrow().clone()),
+        _ => Ok(v),
+    }
+}
+
+/// `sync::lock`/`read`/`write`: the guard, or a panic with the runtime's message on poison.
+fn lock_or_panic(it: &mut Interpreter, a: &[Value], exclusive: bool, what: &str, msg: &str) -> R {
+    let cell = lock_arg(a, what)?;
+    let (g, poisoned) = lock_guard(it, &cell, exclusive)?;
+    if poisoned {
+        return Err(panic_ctl(msg));
+    }
+    Ok(g)
+}
+
+/// `sync::try_lock`/`try_read`/`try_write`: `Some(guard)`, or `None` when the lock is held or poisoned (the runtime's `.ok()`).
+fn try_guard(a: &[Value], exclusive: bool, what: &str) -> R {
+    let cell = lock_arg(a, what)?;
+    let (_, slot, st) = cell_parts(&cell)?;
+    if st.poisoned.get() || !st.can_acquire(exclusive) {
+        return Ok(Value::option(None));
+    }
+    let tok = st.acquire(exclusive);
+    tok.poisons.set(exclusive);
+    Ok(Value::option(Some(guard(slot, tok))))
+}
+
+/// The free functions of `windjammer_runtime::sync` that build and take locks.
+fn register_sync_fns(r: &mut Registry) {
+    r.func("sync::arc", |_, a| {
+        Ok(Value::Rc(new_slot(raw(&a, 0, "sync::arc")?)))
+    });
+    r.func("sync::mutex", |_, a| {
+        Ok(new_cell(CellKind::Mutex, raw(&a, 0, "sync::mutex")?))
+    });
+    r.func("sync::rwlock", |_, a| {
+        Ok(new_cell(CellKind::RwLock, raw(&a, 0, "sync::rwlock")?))
+    });
+    r.func("sync::arc_mutex", |_, a| {
+        Ok(Value::Rc(new_slot(new_cell(
+            CellKind::Mutex,
+            raw(&a, 0, "sync::arc_mutex")?,
+        ))))
+    });
+    r.func("sync::arc_rwlock", |_, a| {
+        Ok(Value::Rc(new_slot(new_cell(
+            CellKind::RwLock,
+            raw(&a, 0, "sync::arc_rwlock")?,
+        ))))
+    });
+    r.func("sync::lock", |it, a| {
+        lock_or_panic(it, &a, true, "sync::lock", "Mutex poisoned")
+    });
+    r.func("sync::read", |it, a| {
+        lock_or_panic(it, &a, false, "sync::read", "RwLock poisoned")
+    });
+    r.func("sync::write", |it, a| {
+        lock_or_panic(it, &a, true, "sync::write", "RwLock poisoned")
+    });
+    r.func("sync::try_lock", |_, a| {
+        try_guard(&a, true, "sync::try_lock")
+    });
+    r.func("sync::try_read", |_, a| {
+        try_guard(&a, false, "sync::try_read")
+    });
+    r.func("sync::try_write", |_, a| {
+        try_guard(&a, true, "sync::try_write")
+    });
 }
 
 /// `PoisonError<Guard>`: Debug `PoisonError { .. }`; `into_inner`/`get_ref`/`get_mut` give the guard.
