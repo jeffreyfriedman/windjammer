@@ -49,6 +49,107 @@ fn agent_index_generator_that_drops_a_code_is_caught() {
     assert_eq!(codes_missing_from(&fresh), vec![dropped]);
 }
 
+/// Every way a workflow (its `text`) would publish the core crate without the agent index. The index is build output, so in
+/// each job a `cargo publish` of the core needs an earlier step that builds it, checks that the package lists it and checks
+/// that the rest of the checkout is clean; and once it is built, cargo refuses the files git ignores without
+/// `--allow-dirty`. A `--dry-run` uploads nothing, so it may run before the index is built.
+fn core_publish_problems(name: &str, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut built, mut listed, mut clean) = (false, false, false);
+    for (i, line) in text.lines().enumerate() {
+        let code = line.trim();
+        if code.starts_with('#') {
+            continue;
+        }
+        // a job header: `  name:` under `jobs:`; each job starts from a fresh checkout
+        if line.starts_with("  ") && !line.starts_with("   ") && code.ends_with(':') {
+            (built, listed, clean) = (false, false, false);
+        }
+        built |= code.contains("agent-index -o agent_index");
+        listed |= built && code.contains("\"agent_index/$f\"") && code.contains("exit 1");
+        clean |= built && code.contains("git status --porcelain") && code.contains("exit 1");
+        let other_crate = ["-p ", "--package", "--manifest-path"]
+            .iter()
+            .any(|f| code.contains(f));
+        if !code.contains("cargo publish") || other_crate {
+            continue;
+        }
+        let at = format!("{name}:{}", i + 1);
+        if built && !code.contains("--allow-dirty") {
+            out.push(format!(
+                "{at}: cargo refuses the gitignored agent index without --allow-dirty"
+            ));
+        }
+        if code.contains("--dry-run") {
+            continue;
+        }
+        for (ok, what) in [
+            (built, "builds the agent index"),
+            (listed, "checks that the package lists the agent index"),
+            (clean, "checks that nothing else changed in the checkout"),
+        ] {
+            if !ok {
+                out.push(format!("{at}: no earlier step of this job {what}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_core_publish_job_builds_the_agent_index_first() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut publishing = 0;
+    let mut problems = Vec::new();
+    for e in fs::read_dir(&dir).expect("read .github/workflows") {
+        let path = e.unwrap().path();
+        let text = fs::read_to_string(&path).unwrap();
+        publishing += usize::from(text.contains("cargo publish --allow-dirty"));
+        problems.extend(core_publish_problems(
+            &path.file_name().unwrap().to_string_lossy(),
+            &text,
+        ));
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+    assert!(publishing > 0, "no workflow publishes the core crate");
+}
+
+/// Must-fail: each step taken out of a good job turns the gate red, and a step in another job does not count.
+#[test]
+fn a_core_publish_without_the_agent_index_is_caught() {
+    const BUILD: &str = "          wj agent-index -o agent_index\n";
+    const LIST: &str = "            grep -qx \"agent_index/$f\" list.txt || { echo no; exit 1; }\n";
+    const CLEAN: &str =
+        "          [ -z \"$(git status --porcelain)\" ] || { echo dirty; exit 1; }\n";
+    const PUBLISH: &str = "        run: cargo publish --allow-dirty --token x\n";
+    let job = |steps: &[&str]| format!("jobs:\n  crates:\n    steps:\n{}", steps.concat());
+    let good = job(&[BUILD, LIST, CLEAN, PUBLISH]);
+    assert_eq!(core_publish_problems("w.yml", &good), Vec::<String>::new());
+    for bad in [
+        job(&["        run: cargo publish --token x\n"]),
+        job(&[LIST, CLEAN, PUBLISH]),
+        job(&[BUILD, CLEAN, PUBLISH]),
+        job(&[BUILD, LIST, PUBLISH]),
+        job(&[PUBLISH, BUILD, LIST, CLEAN]),
+        good.replace(" --allow-dirty", ""),
+        job(&[BUILD, LIST, CLEAN, "  other:\n    steps:\n", PUBLISH]),
+        job(&[BUILD, "          cargo publish --dry-run\n"]),
+    ] {
+        assert!(
+            !core_publish_problems("w.yml", &bad).is_empty(),
+            "must be refused:\n{bad}"
+        );
+    }
+    let others = job(&[
+        "          cargo publish --dry-run\n",
+        "          cargo publish -p wj-gpu-worker\n",
+    ]);
+    assert_eq!(
+        core_publish_problems("w.yml", &others),
+        Vec::<String>::new()
+    );
+}
+
 /// MCP serves the index rendered now; a built `agent_index/*.json` (gitignored, kept current by nothing) is read only when
 /// the render fails. Must-fail: a planted stale built `errors.json` is not served while the render succeeds.
 #[test]
