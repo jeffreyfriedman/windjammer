@@ -10,12 +10,12 @@ Windjammer is a high-level language that compiles to Rust with inferred ownershi
 - [README quickstart](../README.md#quickstart): build, run a file, see the generated Rust.
 - [Why Windjammer](WHY.md): honest comparisons and non-goals.
 - [Coming from Rust, Go, Python or TypeScript](agent/cheatsheet_from_rust.md) (the other cheatsheets sit next to it).
-- [Keywords](reference/keywords.md), [standard library](reference/stdlib.md), [error codes](reference/errors.md), [CLI](reference/cli.md).
+- [Keywords](https://jeffreyfriedman.github.io/windjammer/reference/keywords.md), [standard library](https://jeffreyfriedman.github.io/windjammer/reference/stdlib.md), [error codes](https://jeffreyfriedman.github.io/windjammer/reference/errors.md), [CLI](https://jeffreyfriedman.github.io/windjammer/reference/cli.md).
 
 ## I am an AI agent (or I configure one)
 - [Windjammer for agents](agent/WINDJAMMER_FOR_AGENTS.md): the 2 KB sheet; every example is executed in CI.
 - [Windjammer reference for agents](agent/WINDJAMMER_REFERENCE.md): the full guide (loop, idioms, pitfalls), searchable with `wj docs <terms>`.
-- [llms.txt](../llms.txt) (index) and [llms-full.txt](../llms-full.txt) (everything inline), generated.
+- [llms.txt](https://jeffreyfriedman.github.io/windjammer/llms.txt) (index) and [llms-full.txt](https://jeffreyfriedman.github.io/windjammer/llms-full.txt) (everything inline), generated.
 - MCP server: [crates/windjammer-mcp](../crates/windjammer-mcp/README.md). JSON diagnostics: `wj check --json`.
 - Benchmark: [bench/agent-dx](../bench/agent-dx/README.md).
 

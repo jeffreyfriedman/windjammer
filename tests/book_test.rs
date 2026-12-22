@@ -16,7 +16,16 @@ use docs_truth::{book, config, failures, Ctx, Finding};
 use std::path::{Path, PathBuf};
 
 fn real() -> Ctx {
-    Ctx { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")), cli: wj_cli_args::Cli::command() }
+    let ctx = Ctx {
+        root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        cli: wj_cli_args::Cli::command(),
+    };
+    // The book's reference chapter is gitignored build output: build it once per run, as `book.yml` does before mdbook.
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    BUILT.call_once(|| {
+        docs_truth::genfiles::build_in_place(&ctx).expect("build the published pages");
+    });
+    ctx
 }
 
 /// Compiled runs build real Cargo crates. They get a target directory and a `wj` cache of their own (never the shared
