@@ -79,6 +79,8 @@ fn unsandboxed_interpreted_temp_dir_is_the_system_one_like_compiled() {
     assert!(o.status.success(), "{out}");
     // the system temp directory (where `tempfile` puts this test's own dir), not a `wj-scratch-` sandbox dir
     let got = String::from_utf8_lossy(&o.stdout).trim().to_string();
-    assert_eq!(got.trim_end_matches('/'), d.path().parent().unwrap().to_string_lossy().trim_end_matches('/'), "{out}");
+    // compared as paths (component-wise): `std::env::temp_dir()` keeps a trailing separator on Windows (`...\Temp\`)
+    // and on macOS (`$TMPDIR` ends in `/`), while the tempdir's parent does not; both name the same directory
+    assert_eq!(std::path::Path::new(&got), d.path().parent().unwrap(), "{out}");
     assert!(!got.contains("wj-scratch-"), "{got}");
 }
