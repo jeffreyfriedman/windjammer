@@ -258,12 +258,18 @@ pub fn program_name(cmd: &str) -> String {
 mod tests {
     use super::*;
 
-    /// No Unicode lowering anywhere in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or
-    /// `to_ascii_lowercase`.
+    /// No Unicode case mapping in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or `to_ascii_lowercase`;
+    /// the protected names have their own table (`protected_fold.txt`, t-8aec52).
     #[test]
     fn caps_core_has_no_unicode_lowercasing() {
-        let needle = concat!("to_low", "ercase(");
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/caps_core");
+        let needles = [concat!("to_low", "ercase"), concat!("to_upp", "ercase")];
+        // this file is compiled into two crates: the runtime, and the compiler at the repository root
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = ["src/caps_core", "crates/windjammer-runtime/src/caps_core"]
+            .map(|d| manifest_dir.join(d))
+            .into_iter()
+            .find(|d| d.is_dir())
+            .expect("the caps_core sources");
         let mut hits = Vec::new();
         let mut files = 0;
         for entry in std::fs::read_dir(&dir).unwrap() {
@@ -274,14 +280,23 @@ mod tests {
             files += 1;
             let text = std::fs::read_to_string(&path).unwrap();
             for (i, line) in text.lines().enumerate() {
-                let code = line.split("//").next().unwrap_or("");
-                if code.contains(needle) {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| line.contains(n)) {
                     hits.push(format!("{}:{}", path.display(), i + 1));
                 }
             }
         }
-        assert!(files > 0, "no caps_core sources found under {}", dir.display());
-        assert!(hits.is_empty(), "Unicode lowercasing in caps_core: {hits:?}");
+        assert!(
+            files > 0,
+            "no caps_core sources found under {}",
+            dir.display()
+        );
+        assert!(
+            hits.is_empty(),
+            "Unicode case mapping in caps_core: {hits:?}"
+        );
     }
 
     fn base() -> PathBuf {
