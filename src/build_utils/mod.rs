@@ -3,7 +3,7 @@
 //! Extracted from main.rs for use by cli/build.rs when the cli feature is enabled.
 
 mod file_operations;
-pub(crate) mod module_generation;
+mod module_generation;
 mod nested_module_structure;
 mod path_utilities;
 pub use crate::rust_integration_tests::{

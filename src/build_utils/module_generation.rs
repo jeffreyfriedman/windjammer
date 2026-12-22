@@ -393,7 +393,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
     }
     if existing_mod_rs.exists() {
         if let Ok(content) = fs::read_to_string(&existing_mod_rs) {
-            let is_auto_generated = is_generated_mod_rs(&content);
+            let is_auto_generated = crate::module_system::is_generated_mod_rs(&content);
             if !is_auto_generated {
                 // Clean up stale _mod_items references AND previously-merged
                 // mod.wj content from prior builds. Without this, incremental
@@ -740,7 +740,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
     }
     let has_user_reexports = !user_reexports.is_empty();
 
-    let mut content = String::from("// Auto-generated mod.rs by Windjammer CLI\n");
+    let mut content = format!("{} CLI\n", crate::module_system::GENERATED_MOD_RS_HEADER);
     content.push_str("// This file declares all generated Windjammer modules\n\n");
 
     for module in &modules {
@@ -1015,9 +1015,4 @@ mod cross_crate_pub_use_tests {
             "expected cross-crate PartTextStats re-export, got:\n{regenerated}"
         );
     }
-}
-
-/// Whether a `mod.rs` is output of the compiled build (the header it writes), not hand-written Rust.
-pub fn is_generated_mod_rs(content: &str) -> bool {
-    content.starts_with("// Auto-generated mod.rs") || content.starts_with("// Module declarations")
 }
