@@ -67,7 +67,8 @@ fn absorb(edit p: P, q: P) {
 }
 
 fn inner(edit a: i32) -> i32 {
-    add(edit a, a)
+    // `add` gives its `b` back, so `a` itself may not go there (WJ0211); a value computed from it may
+    add(edit a, a + 0)
 }
 
 fn innerp(edit p: P) {
@@ -115,7 +116,8 @@ impl P {
     fn lend(self, edit o: i32, n: i32) -> i32 {
         o += n
         o += n
-        o
+        let now = o
+        now
     }
     fn stat(edit o: i32, n: i32) {
         o += n

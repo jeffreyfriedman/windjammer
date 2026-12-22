@@ -1,0 +1,12 @@
+// expect: WJ0211
+fn exclaim(edit s: string) -> string {
+    s.push_str("!")
+//~@5+1 ERROR WJ0211 parameter `s` is changed and also returned
+    s
+}
+
+fn main() {
+    let mut a = "hi"
+    println(exclaim(edit a))
+    println(a)
+}

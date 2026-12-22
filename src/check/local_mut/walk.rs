@@ -276,10 +276,9 @@ impl<'f> Walker<'f> {
             match &p.pattern {
                 Some(pat) => self.bind_pattern(pat, None, Kind::Other, false, &None),
                 None => {
-                    // WJ0211 judges the unmarked parameters; an `edit` parameter is the caller's variable
-                    let judged = self.watch_parameters
-                        && !is_reference(&p.type_)
-                        && !crate::parser::edit_marker::is_edit_parameter(p);
+                    // WJ0211 judges every parameter a change of which would reach the caller, marked `edit` or not
+                    // (the unmarked one is WJ0218's as well)
+                    let judged = self.watch_parameters && !is_reference(&p.type_);
                     let unmarked = self.check_edit
                         && !is_reference(&p.type_)
                         && !p.is_mutable

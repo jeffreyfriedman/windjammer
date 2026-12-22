@@ -39,10 +39,10 @@ pub struct Facts {
     fns: HashMap<String, Option<Callable>>,
     /// Per function, `(owner, name)`: the value parameters the solver makes the callee's own.
     /// `None`: two declarations disagree.
-    pub(super) kept: HashMap<(Option<String>, String), Option<Vec<bool>>>,
-    /// The same for number and bool parameters, by what their bodies do (`param_moved.rs`): `true` when any
-    /// declaration of the name gives the parameter away.
-    kept_scalars: HashMap<(Option<String>, String), Vec<bool>>,
+    kept: HashMap<(Option<String>, String), Option<Vec<bool>>>,
+    /// The value parameters the function's body gives away (`param_moved.rs`): `true` when any declaration of the name
+    /// does.
+    given_away: HashMap<(Option<String>, String), Vec<bool>>,
     /// Every function with a body, as each file declares it (two files may declare one name): `fn_value.rs`.
     pub(super) declared: super::fn_value::Declarations,
     /// Declared value parameters of `owner::name`. `None`: two declarations disagree.
@@ -445,8 +445,11 @@ impl Facts {
         self.kept.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))?.as_ref()
     }
 
-    pub fn kept_scalars(&self, owner: Option<&str>, name: &str) -> Option<&Vec<bool>> {
-        self.kept_scalars.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))
+    pub fn given_away(&self, owner: Option<&str>, name: &str) -> Option<&Vec<bool>> {
+        self.given_away.get(&(
+            owner.map(|o| strip_generics(o).to_string()),
+            type_name_leaf(name).to_string(),
+        ))
     }
 
     /// The value parameter `index` of `owner::name` is not lent.
@@ -460,17 +463,15 @@ impl Facts {
         }
     }
 
-    /// The value parameters marked in `lent` are not `owner::name`'s own. Whether this changes one.
-    pub fn clear_kept(&mut self, owner: Option<&str>, name: &str, lent: &[bool]) -> bool {
-        let Some(Some(kept)) = self.kept.get_mut(&(owner.map(|o| strip_generics(o).to_string()), name.to_string())) else { return false };
-        let before = kept.clone();
-        kept.iter_mut().zip(lent).for_each(|(k, l)| *k &= !l);
-        *kept != before
-    }
-
     /// Whether this adds one.
-    pub fn add_kept_scalars(&mut self, owner: Option<&str>, name: &str, gives: &[bool]) -> bool {
-        let known = self.kept_scalars.entry((owner.map(|o| strip_generics(o).to_string()), name.to_string())).or_default();
+    pub fn add_given_away(&mut self, owner: Option<&str>, name: &str, gives: &[bool]) -> bool {
+        let known = self
+            .given_away
+            .entry((
+                owner.map(|o| strip_generics(o).to_string()),
+                name.to_string(),
+            ))
+            .or_default();
         known.resize(known.len().max(gives.len()), false);
         let before = known.clone();
         gives.iter().enumerate().for_each(|(i, g)| known[i] |= g);

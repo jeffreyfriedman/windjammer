@@ -19,7 +19,7 @@ use crate::diagnostics::{Diagnostic, SourceIndex, Span};
 use crate::parser::ast::core::{Expression, FunctionDecl, Item};
 use crate::parser::{SourceLocation, Type};
 use crate::type_classification::type_name_leaf;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The registry code.
 pub const CODE: &str = "WJ0212";
@@ -87,6 +87,8 @@ pub struct Values<'f> {
     contracts: HashMap<usize, Contract>,
     functions: Vec<(String, String, SourceLocation)>,
     closures: Vec<Found>,
+    /// Every function and method name read as a value, by its last path segment ([`used_as_values`]).
+    named: Option<HashSet<String>>,
 }
 
 fn key(e: &Expression<'_>) -> usize {
@@ -238,7 +240,13 @@ impl<'f> Walker<'f> {
         name: &str,
         location: &SourceLocation,
     ) {
-        if self.values.scope.is_none() || self.lookup(name).is_some() {
+        if self.lookup(name).is_some() {
+            return;
+        }
+        if let Some(named) = &mut self.values.named {
+            named.insert(type_name_leaf(name).to_string());
+        }
+        if self.values.scope.is_none() {
             return;
         }
         let (owner, f) = types::path_call(self.facts, name);
@@ -254,9 +262,22 @@ impl<'f> Walker<'f> {
     }
 
     /// `Type.method` written as a field of the type name.
-    pub(super) fn method_value(&mut self, object: &Expression<'_>, field: &str, location: &SourceLocation) -> bool {
-        let Expression::Identifier { name, .. } = object else { return false };
-        if self.values.scope.is_none() || self.lookup(name).is_some() {
+    pub(super) fn method_value(
+        &mut self,
+        object: &Expression<'_>,
+        field: &str,
+        location: &SourceLocation,
+    ) -> bool {
+        let Expression::Identifier { name, .. } = object else {
+            return false;
+        };
+        if self.lookup(name).is_some() {
+            return false;
+        }
+        if let Some(named) = &mut self.values.named {
+            named.insert(field.to_string());
+        }
+        if self.values.scope.is_none() {
             return false;
         }
         let owner = if name == "Self" {
@@ -356,6 +377,25 @@ fn walk(items: &[Item<'static>], w: &mut Walker<'_>) {
             _ => {}
         }
     }
+}
+
+/// The names of the functions and methods the program reads as values, by their last path segment (an import's alias
+/// counts as the name it stands for). A function of such a name may not lose its `edit`: the type it is given says it.
+pub(super) fn used_as_values(parsed: &[&Parsed], facts: &Facts) -> HashSet<String> {
+    let mut named = HashSet::new();
+    for p in parsed {
+        let mut w = Walker::new(facts);
+        w.values.named = Some(HashSet::new());
+        walk(&p.program.items, &mut w);
+        let imports = crate::parser::use_imports::imported_paths(&p.program.items);
+        for n in w.values.named.into_iter().flatten() {
+            if let Some(path) = imports.get(&n) {
+                named.insert(type_name_leaf(path).to_string());
+            }
+            named.insert(n);
+        }
+    }
+    named
 }
 
 /// `WJ0212` diagnostics of every file.

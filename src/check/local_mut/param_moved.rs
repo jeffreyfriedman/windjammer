@@ -1,13 +1,16 @@
-//! WJ0211 (SPEC-OWN-004): a parameter declared without `mut` is changed by the body and its value also leaves the body.
+//! WJ0211 (SPEC-OWN-004): a parameter, declared `edit` or not, is changed by the body and its value also leaves the body.
 //!
-//! Changing it changes the caller's variable; returning it, storing it or handing it to a callee that keeps it takes
-//! the value away. The two do not go together, so the author says which is meant: `let mut s = s` as the first statement works on a copy and leaves the caller's variable alone.
+//! An `edit` parameter is the caller's variable; returning it, storing it or handing it to a callee that keeps it takes
+//! the value away. The two do not go together, so the author says which is meant: `let mut s = s` as the first statement
+//! works on a copy and leaves the caller's variable alone, and the parameter then needs no `edit`. Handing it on as
+//! `edit` takes nothing away. A changed parameter without `edit` is WJ0218's too; where its value also leaves, this
+//! check speaks for both.
 //!
 //! "Changed" is ADR-0002's definition, decided by the walk WJ0051 uses (`walk.rs`). "Leaves" is decided by the place
-//! the value stands in and, for a call, by the mode the solver gives the callee's parameter or
-//! `std/rust_core.wji` declares; a callee that only reads or only changes its argument takes nothing away. A number
-//! or a bool has no such mode (it is copied): a callee takes it when its own body gives it away. An expression computed
-//! from it (`n * 2`) and a local copy (`let t = n`) are reads.
+//! the value stands in. A callee takes its argument when its own body gives the parameter away and, for a value that
+//! has a mode, the solver makes the parameter the callee's own; for a core method, `std/rust_core.wji` declares it. A
+//! callee that only reads or only changes its argument takes nothing away, whatever mode the solver settled on. An
+//! expression computed from a number (`n * 2`) and a local copy of it (`let t = n`) are reads.
 
 use super::facts::Facts;
 use super::types::{self, is_reference, strip_refs};
@@ -15,8 +18,10 @@ use super::walk::{Change, Found, Kind, Walker};
 use crate::check::front::Parsed;
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::parser::ast::core::{Expression, FunctionDecl, Item};
+use crate::parser::edit_marker::is_edit_parameter;
 use crate::parser::{SourceLocation, Type};
 use crate::type_classification::{is_option_result_payload_constructor, type_name_leaf};
+use std::collections::HashSet;
 
 /// The registry code.
 pub const CODE: &str = "WJ0211";
@@ -112,11 +117,26 @@ impl Walker<'_> {
         }
     }
 
-    /// A call of a function of the program: it keeps what the solver makes its own, and a number its body gives away.
-    pub(super) fn user_call_leaves(&mut self, owner: Option<&str>, name: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
-        let kept = self.facts.kept(owner, name).cloned().unwrap_or_default();
-        let scalars = self.facts.kept_scalars(owner, name).cloned().unwrap_or_default();
-        self.arguments_leave(&kept, &scalars, name, arguments);
+    /// A call of a function of the program: it keeps an argument its body gives away, when the argument is a number
+    /// (which has no mode) or the solver makes the parameter the callee's own.
+    pub(super) fn user_call_leaves(
+        &mut self,
+        owner: Option<&str>,
+        name: &str,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
+        let given = self
+            .facts
+            .given_away(owner, name)
+            .cloned()
+            .unwrap_or_default();
+        let own = self.facts.kept(owner, name).map_or(&[][..], Vec::as_slice);
+        let kept: Vec<bool> = own
+            .iter()
+            .zip(&given)
+            .map(|(own, given)| *own && *given)
+            .collect();
+        self.arguments_leave(&kept, &given, name, arguments);
     }
 
     /// Which numbers a core method keeps: those it declares as a type parameter of a receiver that holds values
@@ -172,9 +192,9 @@ fn keeps_generic(generics: &[String], params: &[Type]) -> Vec<bool> {
     params.iter().map(|t| !is_reference(t) && matches!(t, Type::Generic(n) | Type::Custom(n) if generics.contains(n))).collect()
 }
 
-/// Per function, the parameters that give a number or bool argument away. A parameter handed on to such a
-/// callee is given away too, so the walk repeats until nothing is added.
-pub fn kept_scalars(parsed: &[&Parsed], facts: &mut Facts) {
+/// Per function, the parameters whose value its body gives away. A parameter handed on to such a callee is given away
+/// too, so the walk repeats until nothing is added.
+pub fn given_away(parsed: &[&Parsed], facts: &mut Facts) {
     let mut decls = Vec::new();
     parsed.iter().for_each(|p| functions(&p.program.items, &mut decls));
     loop {
@@ -186,7 +206,7 @@ pub fn kept_scalars(parsed: &[&Parsed], facts: &mut Facts) {
             let gives: Vec<bool> = values
                 .map(|p| w.uses.iter().any(|(id, u)| u.leaves.is_some() && w.bindings[*id].name == p.name))
                 .collect();
-            added |= facts.add_kept_scalars(f.parent_type.as_deref(), &f.name, &gives);
+            added |= facts.add_given_away(f.parent_type.as_deref(), &f.name, &gives);
         }
         if !added {
             return;
@@ -194,35 +214,30 @@ pub fn kept_scalars(parsed: &[&Parsed], facts: &mut Facts) {
     }
 }
 
-/// A callee does not keep a parameter its body changes and shows no place for: the change is the caller's
-/// (SPEC-OWN-004), whatever mode the solver settled on. Repeats, because a caller's own parameter may then stay too.
-pub fn lent_parameters(parsed: &[&Parsed], facts: &mut Facts) {
-    let mut decls = Vec::new();
-    parsed.iter().for_each(|p| functions(&p.program.items, &mut decls));
-    loop {
-        let mut cleared = false;
-        for f in &decls {
-            let owner = f.parent_type.as_deref();
-            if !facts.kept(owner, &f.name).is_some_and(|k| k.contains(&true)) {
-                continue;
-            }
-            let mut w = Walker::new(facts).watching_parameters();
-            w.function(f);
-            let stays = |name: &str| w.uses.iter().any(|(id, u)| w.bindings[*id].name == name && u.changed.is_some() && u.leaves.is_none());
-            let values = f.parameters.iter().filter(|p| p.name != "self");
-            let lent: Vec<bool> = values.map(|p| stays(&p.name)).collect();
-            cleared |= facts.clear_kept(owner, &f.name, &lent);
-        }
-        if !cleared {
-            return;
-        }
-    }
+/// Why a refused parameter keeps its `edit` when the copy is made: something else declares it too.
+#[derive(Clone, Copy)]
+enum Keeps {
+    /// The function implements a trait's method.
+    Trait,
+    /// The function is used as a value, whose type says `edit`.
+    Value,
+}
+
+/// How a refused parameter is declared, for the words of its diagnostic.
+struct Marker {
+    edit: bool,
+    keeps: Option<Keeps>,
+    scalar: bool,
 }
 
 /// `WJ0211` diagnostics of every file. A refused parameter is not lent: its caller's variable needs no `mut`.
 pub fn run(parsed: &[&Parsed], facts: &mut Facts, out: &mut Vec<Diagnostic>) {
     let mut refused: Vec<(Option<String>, String, usize)> = Vec::new();
-    for p in parsed.iter().filter(|p| !facts.unanalyzed.contains(&p.file)) {
+    let mut values: Option<HashSet<String>> = None;
+    for p in parsed
+        .iter()
+        .filter(|p| !facts.unanalyzed.contains(&p.file))
+    {
         let mut decls = Vec::new();
         functions(&p.program.items, &mut decls);
         let ix = SourceIndex::new(p.file.clone(), &p.text);
@@ -233,19 +248,68 @@ pub fn run(parsed: &[&Parsed], facts: &mut Facts, out: &mut Vec<Diagnostic>) {
             if moved.is_empty() {
                 continue;
             }
-            let names: Vec<&str> = moved.iter().map(|(i, _)| f.parameters[*i].name.as_str()).collect();
+            let keeps = if f.impl_trait.is_some() {
+                Some(Keeps::Trait)
+            } else {
+                let values =
+                    values.get_or_insert_with(|| super::fn_value::used_as_values(parsed, facts));
+                values.contains(&f.name).then_some(Keeps::Value)
+            };
+            let names: Vec<&str> = moved
+                .iter()
+                .map(|(i, _)| f.parameters[*i].name.as_str())
+                .collect();
             let spans = p.parser.span_snapshot();
             let mut fix = spans.param(&f.parameters, f.parameters.len() - 1).and_then(|s| local_copies(&ix, s.byte_end, &names));
             let receiver = usize::from(f.parameters.first().is_some_and(|p| p.name == "self"));
-            for (i, u) in &moved {
+            for (i, _) in &moved {
+                let marked = is_edit_parameter(&f.parameters[*i]);
+                if marked && keeps.is_some() {
+                    continue; // the calls still lend their variable
+                }
                 refused.push((f.parent_type.clone(), f.name.clone(), i - receiver));
-                let declared = spans.param(&f.parameters, *i).map(|s| ix.span(s.byte_start, s.byte_end));
+                if let Some(fix) = fix.as_mut().filter(|_| marked) {
+                    fix.edits.extend(
+                        spans
+                            .param(&f.parameters, *i)
+                            .and_then(|s| drop_marker(&ix, s.byte_start)),
+                    );
+                }
+            }
+            for (i, u) in &moved {
+                let param = &f.parameters[*i];
+                let declared = spans
+                    .param(&f.parameters, *i)
+                    .map(|s| ix.span(s.byte_start, s.byte_end));
+                let marker = Marker {
+                    edit: is_edit_parameter(param),
+                    keeps,
+                    scalar: super::facts::is_copy_scalar(&param.type_),
+                };
                 // one fix makes every copy of the function
-                out.extend(diagnostic(&f.parameters[*i].name, &f.name, u, declared, fix.take(), &ix));
+                out.extend(diagnostic(
+                    &param.name,
+                    &f.name,
+                    u,
+                    declared,
+                    fix.take(),
+                    &ix,
+                    &marker,
+                ));
             }
         }
     }
     refused.iter().for_each(|(owner, name, i)| facts.not_lent(owner.as_deref(), name, *i));
+}
+
+/// The edit that drops the word `edit` (and the blanks after it) from the parameter that starts at `start`.
+fn drop_marker(ix: &SourceIndex<'_>, start: usize) -> Option<Edit> {
+    let rest = ix.text()[start..].strip_prefix("edit")?;
+    let blanks = rest.len() - rest.trim_start().len();
+    Some(Edit {
+        span: ix.span(start, start + "edit".len() + blanks),
+        replacement: String::new(),
+    })
 }
 
 /// Insert `let mut name = name` for each name as the first statements of the body that follows the parameter list.
@@ -286,7 +350,15 @@ fn change_label(name: &str, f: &Found) -> String {
     }
 }
 
-fn diagnostic(name: &str, function: &str, u: &Use, declared: Option<Span>, fix: Option<Fix>, ix: &SourceIndex<'_>) -> Option<Diagnostic> {
+fn diagnostic(
+    name: &str,
+    function: &str,
+    u: &Use,
+    declared: Option<Span>,
+    fix: Option<Fix>,
+    ix: &SourceIndex<'_>,
+    marker: &Marker,
+) -> Option<Diagnostic> {
     let loc = crate::check::locate::Locator::new(ix);
     let changed = u.changed.as_ref()?;
     let at = loc.word(&changed.at, name)?.with_label(change_label(name, changed));
@@ -299,35 +371,42 @@ fn diagnostic(name: &str, function: &str, u: &Use, declared: Option<Span>, fix: 
     };
     let mut d = Diagnostic::error(CODE, format!("parameter `{name}` is changed and {how}")).at(at);
     if let Some(s) = declared {
-        d = d.with_secondary(s.with_label("declared `edit`: a change is the caller's"));
+        d = d.with_secondary(s.with_label(if marker.edit {
+            "declared `edit`: a change is the caller's"
+        } else {
+            "a change of a parameter is the caller's"
+        }));
     }
     if let Some(span) = loc.word(left_at, name) {
         d = d.with_secondary(span.with_label("its value leaves the function here"));
     }
+    let drops = marker.edit && marker.keeps.is_none();
+    let mut help = format!(
+        "work on a local copy: {}make `let mut {name} = {name}` the first statement of `{function}`; the caller's variable then stays as it was",
+        if drops { "drop `edit` and " } else { "" }
+    );
+    if marker.edit {
+        // the author asked for the caller's variable to change: the other way to keep that
+        let copy = if marker.scalar {
+            format!("`let out = {name}`, then `out`")
+        } else {
+            format!("`{name}.clone()`")
+        };
+        help.push_str(&format!(
+            ". To change the caller's variable too, keep `edit` and give away a copy ({copy})"
+        ));
+    }
+    let fixed = match (marker.edit, marker.keeps) {
+        (false, _) => "`wj fix` adds the local copy, and the parameter then needs no `edit`",
+        (true, None) => "`wj fix` adds the local copy and drops `edit` from the parameter and its calls",
+        (true, Some(Keeps::Trait)) => "`wj fix` adds the local copy and keeps `edit`, which the trait's method declares too",
+        (true, Some(Keeps::Value)) => "`wj fix` adds the local copy and keeps `edit`, because the function is also used as a value and its type says `edit`",
+    };
     d = d
-        .with_help(format!("work on a local copy: make `let mut {name} = {name}` the first statement of `{function}`; the caller's variable then stays as it was"))
-        .with_note("an `edit` parameter is the caller's variable (SPEC-OWN-004), so its value cannot also be taken away; `wj fix` adds the local copy, and the parameter then needs no `edit`");
+        .with_help(help)
+        .with_note(format!("an `edit` parameter is the caller's variable (SPEC-OWN-004), so its value cannot also be taken away; {fixed}"));
     Some(match fix {
         Some(f) => d.with_fix(f),
         None => d,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `last` changes nothing in a pass; `first` still needs the pass after the one that cleared `second`.
-    #[test]
-    fn lending_is_settled_whatever_the_order() {
-        let text = "fn first(s: string) {\n    s = s + \"a\"\n    second(s)\n}\nfn second(s: string) {\n    s = s + \"b\"\n}\nfn last(s: string) -> string {\n    s\n}\n";
-        let parsed = crate::check::front::parse("t.wj", text, &mut Vec::new()).unwrap();
-        let mut facts = Facts::default();
-        for name in ["first", "second", "last"] {
-            facts.kept.insert((None, name.to_string()), Some(vec![true]));
-        }
-        lent_parameters(&[&parsed], &mut facts);
-        let kept = |name| facts.kept(None, name).unwrap()[0];
-        assert_eq!((kept("first"), kept("second"), kept("last")), (false, false, true));
-    }
 }

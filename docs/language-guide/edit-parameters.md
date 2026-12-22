@@ -74,6 +74,23 @@ fn main() {
 }
 ```
 
+An `edit` parameter is the caller's variable, so the body may not change it and also give its value away (return it,
+store it, or hand it to a function that keeps it). That is `WJ0211`, and `wj fix` rewrites it to the copy above. To do
+both, give away a copy:
+
+```wj,run
+fn exclaim(edit s: string) -> string {
+    s.push_str("!")
+    s.clone()
+}
+
+fn main() {
+    let mut a = "hi"
+    println(exclaim(edit a)) // expect: hi!
+    println(a) // expect: hi!
+}
+```
+
 ## Passing an `edit` parameter on
 
 An `edit` parameter is itself a place, so a function can hand it to another function that changes it:

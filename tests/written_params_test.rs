@@ -241,6 +241,157 @@ fn a_parameter_changed_and_moved_out_is_refused_and_fixed_by_a_local_copy() {
     assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// `text` with every parameter of `fn f(..)` and every argument of the call of `f` marked `edit`, but for the receiver
+/// and an option.
+fn marked(text: &str) -> String {
+    let Some(at) = text.find("f(") else {
+        return text.to_string();
+    };
+    let end = at + text[at..].find(')').unwrap();
+    let items = text[at + 2..end].split(", ").map(|p| {
+        if p == "self" || p == "None" || p.contains("Option") {
+            p.to_string()
+        } else {
+            format!("edit {p}")
+        }
+    });
+    format!(
+        "{}{}{}",
+        &text[..at + 2],
+        items.collect::<Vec<_>>().join(", "),
+        &text[end..]
+    )
+}
+
+/// The same programs with `edit` written on the parameter and at the call: refused with the same code, and `wj fix`
+/// drops the marker on both sides, so the program is the one the unmarked form becomes (which the test above runs on
+/// every engine).
+#[test]
+fn an_edit_parameter_changed_and_moved_out_is_refused_and_loses_its_marker() {
+    let mut bad = Vec::new();
+    for (name, function, call) in MOVED {
+        let scratch = Scratch::new("written_params_moved_edit");
+        let fixed = |form: &str, text: &str| {
+            let p = scratch.join(form);
+            std::fs::write(&p, text).unwrap();
+            let before = Command::new(WJ)
+                .arg("check")
+                .arg(&p)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let fix = Command::new(WJ)
+                .arg("fix")
+                .arg(&p)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(fix.status.success(), "{name}: {}", self::text(&fix));
+            (self::text(&before), std::fs::read_to_string(&p).unwrap())
+        };
+        let source = program(&marked(function), &marked(call));
+        assert!(
+            source.contains("f(edit ") || source.contains("f(self, edit "),
+            "{name}\n{source}"
+        );
+        let (before, edit) = fixed("edit.wj", &source);
+        let (_, plain) = fixed("plain.wj", &program(function, call));
+        if !before.contains("error[WJ0211]") || !before.contains("drop `edit` and make `let mut") {
+            bad.push(format!("{name} is not refused: {before}"));
+        }
+        if edit != plain {
+            bad.push(format!(
+                "{name}: the marked form becomes\n{edit}\nand the unmarked one\n{plain}"
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Where a trait or a function type declares the parameter `edit` too, the marker stays and only the copy is added: the
+/// fixed program checks, and prints the same on every engine.
+#[test]
+fn an_edit_parameter_something_else_declares_keeps_its_marker() {
+    let programs = [
+        ("trait", "trait Loud {\n    fn say(&self, edit s: string) -> string\n}\nstruct D { n: int }\nimpl Loud for D {\n    fn say(self, edit s: string) -> string {\n        s.push_str(\"!\")\n        s\n    }\n}\nfn main() {\n    let d = D { n: 1 }\n    let mut a = \"hi\"\n    println(d.say(edit a))\n    println(\"${a} ${d.n}\")\n}\n", "which the trait's method declares too", "hi!\nhi 1"),
+        ("value", "fn exclaim(edit s: string) -> string {\n    s.push_str(\"!\")\n    s\n}\nfn apply(f: fn(edit string) -> string, edit v: string) -> string {\n    f(edit v)\n}\nfn main() {\n    let mut a = \"hi\"\n    println(apply(exclaim, edit a))\n    println(exclaim(edit a))\n    println(a)\n}\n", "because the function is also used as a value", "hi!\nhi!\nhi"),
+    ];
+    for (name, source, note, want) in programs {
+        let scratch = Scratch::new("written_params_keeps_edit");
+        let p = scratch.join("m.wj");
+        std::fs::write(&p, source).unwrap();
+        let before = text(
+            &Command::new(WJ)
+                .arg("check")
+                .arg(&p)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap(),
+        );
+        assert!(
+            before.contains("error[WJ0211]") && before.contains(note),
+            "{name}: {before}"
+        );
+        assert!(
+            Command::new(WJ)
+                .arg("fix")
+                .arg(&p)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap()
+                .status
+                .success(),
+            "{name}"
+        );
+        let fixed = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(
+            fixed.matches("let mut s = s\n").count(),
+            1,
+            "{name}\n{fixed}"
+        );
+        assert_eq!(
+            fixed.matches("edit ").count(),
+            source.matches("edit ").count(),
+            "{name}\n{fixed}"
+        );
+        for (engine, got) in every_engine(&p, &scratch) {
+            assert_eq!(got.as_deref(), Ok(want), "{name} {engine}\n{fixed}");
+        }
+    }
+}
+
+/// The calls of a refused function lose their marker in every file of the program, also through a renamed import.
+#[test]
+fn the_calls_of_a_refused_function_lose_their_marker_in_every_file() {
+    let scratch = Scratch::new("written_params_two_files");
+    std::fs::write(
+        scratch.join("words.wj"),
+        "pub fn exclaim(edit s: string) -> string {\n    s.push_str(\"!\")\n    s\n}\n",
+    )
+    .unwrap();
+    std::fs::write(scratch.join("main.wj"), "mod words\nuse words::exclaim\nuse words::exclaim as shout\n\nfn main() {\n    let mut a = \"hi\"\n    println(exclaim(edit a))\n    println(shout(edit a))\n    println(a)\n}\n").unwrap();
+    let fix = Command::new(WJ)
+        .arg("fix")
+        .arg(scratch.join(""))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(fix.status.success(), "{}", text(&fix));
+    let read = |f: &str| std::fs::read_to_string(scratch.join(f)).unwrap();
+    assert!(
+        !read("words.wj").contains("edit") && !read("main.wj").contains("edit"),
+        "{}\n{}",
+        read("words.wj"),
+        read("main.wj")
+    );
+    assert_eq!(
+        printed(interpreted(&scratch.join("main.wj"), "resolved"))
+            .unwrap()
+            .trim_end(),
+        "hi!\nhi!\nhi"
+    );
+}
+
 /// Read, changed, passed to a reader or a changer, or copied first: allowed, and the same everywhere.
 #[test]
 fn a_changed_parameter_that_stays_is_allowed() {
@@ -269,6 +420,9 @@ fn a_changed_parameter_that_stays_is_allowed() {
         ("compared", "fn f(edit s: string) -> bool {\n    s.push_str(\"!\")\n    s == \"a!\"\n}", "let r = f(edit a)", "a! 1 1 t 2 1 true 1.5"),
         ("n_copied", "fn f(n: int) -> int {\n    let mut n = n\n    n += 1\n    n\n}", "let r = f(n)", "a 1 1 t 1 1 true 1.5"),
         ("n_computed", "fn f(edit n: int) -> int {\n    n += 1\n    n * 2\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
+        ("reader_of_a_field", "fn rd(q: C) -> int { q.n }\nfn f(edit c: C) -> int {\n    c.n += 1\n    rd(c)\n}", "let r = f(edit c)", "a 1 2 t 1 1 true 1.5"),
+        ("reader_of_a_text_field", "fn rd(q: C) -> string { q.t }\nfn f(edit c: C) -> string {\n    c.t.push_str(\"!\")\n    rd(c)\n}", "let r = f(edit c)", "a 1 1 t! 1 1 true 1.5"),
+        ("reader_and_changer", "fn put(edit p: C, q: C) { p.n += q.n }\nfn f(edit c: C) {\n    put(edit c, c)\n}", "f(edit c)", "a 1 2 t 1 1 true 1.5"),
         ("n_reader", "fn f(edit n: int) -> int {\n    n += 1\n    seen(n)\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
         ("n_local", "fn f(edit n: int) -> int {\n    n += 1\n    let t = n\n    t * 2\n}", "let r = f(edit n)", "a 1 1 t 1 2 true 1.5"),
         ("n_truncate", "fn f(edit n: int, edit o: Vec<int>) {\n    n += 1\n    o.truncate(n as usize)\n}", "let mut o = [1, 2, 3]\n    f(edit n, edit o)", "a 1 1 t 1 2 true 1.5"),

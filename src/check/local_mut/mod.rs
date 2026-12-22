@@ -39,8 +39,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
     let mut facts = facts::Facts::build(&files, tables, session);
     let mut out = Vec::new();
-    param_moved::kept_scalars(parsed, &mut facts);
-    param_moved::lent_parameters(parsed, &mut facts);
+    param_moved::given_away(parsed, &mut facts);
     param_moved::run(parsed, &mut facts, &mut out);
     let copied: std::collections::HashSet<(String, Option<usize>)> = out
         .iter()
