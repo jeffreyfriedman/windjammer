@@ -3,8 +3,9 @@
 //!
 //! Oracle for `post_json`: a plain `std::net::TcpListener` plays the server and keeps the bytes the client sent. The
 //! runtime's reqwest `.json(body)` sends the body's JSON text under `Content-Type: application/json`; the interpreter must
-//! send the same. Error paths: a refused network (the default), an unrecorded mock entry. `parse_query_string` is
-//! form-urlencoded (`+` and `%20` are spaces, a repeated key keeps its last value, `None` is empty).
+//! send the same. By default the capability gate stops the call before it is made, as it does for `http::get`; past the
+//! gate, a refused network and an unrecorded mock entry are the `Err` value. `parse_query_string` is form-urlencoded (`+`
+//! and `%20` are spaces, a repeated key keeps its last value, `None` is empty).
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -18,7 +19,7 @@ fn run(tag: &str, args: &[&str], body: &str) -> (i32, String, String) {
     let dir = Scratch::new(&format!("http-names-{tag}"));
     let f = dir.join("prog.wj");
     std::fs::write(&f, format!("use std::http\nuse std::json\n\nfn main() {{\n{body}\n}}\n")).unwrap();
-    let o = Command::new(WJ).arg("run").args(args).arg(&f).current_dir(dir.path()).output().unwrap();
+    let o = Command::new(WJ).arg("run").args(args).arg(&f).current_dir(dir.path()).env_remove("WJ_CAPS").output().unwrap();
     (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into(), String::from_utf8_lossy(&o.stderr).into())
 }
 
@@ -54,7 +55,13 @@ fn server() -> (u16, std::thread::JoinHandle<String>) {
     (port, h)
 }
 
-const POST: &str = "    let body = json::parse(\"{\\\"n\\\":1,\\\"s\\\":\\\"x\\\"}\").unwrap()\n    match http::post_json(\"URL\", body) {\n        Ok(r) => println(\"${r.status} ${r.text().unwrap_or(\"\")}\"),\n        Err(e) => println(\"error ${e}\"),\n    }";
+const POST: &str = r#"    match json::parse("{\"n\":1,\"s\":\"x\"}") {
+        Ok(body) => match http::post_json("URL", body) {
+            Ok(r) => println("${r.status_code()} ${r.text().unwrap_or("")}"),
+            Err(e) => println("error ${e}"),
+        },
+        Err(e) => println("bad json ${e}"),
+    }"#;
 
 #[test]
 fn post_json_sends_the_json_text_as_application_json() {
@@ -71,7 +78,11 @@ fn post_json_sends_the_json_text_as_application_json() {
 
 #[test]
 fn post_json_error_paths_are_the_err_value() {
-    let (code, out, err) = run("denied", &["--interpret"], &POST.replace("URL", "http://127.0.0.1:9/none"));
+    let denied = POST.replace("URL", "http://127.0.0.1:9/none");
+    let (code, out, err) = run("gate", &["--interpret"], &denied);
+    assert_eq!((code, out.as_str()), (126, ""), "{err}");
+    assert!(err.contains("capability denied: net.connect(127.0.0.1)"), "{err}");
+    let (code, out, err) = run("denied", &["--interpret", "--caps", "off"], &denied);
     assert_eq!(code, 0, "{err}");
     assert!(out.starts_with("error ") && out.contains("network access is disabled"), "{out}{err}");
     let dir = Scratch::new("http-names-mock");
