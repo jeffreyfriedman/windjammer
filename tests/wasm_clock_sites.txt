@@ -12,7 +12,7 @@ src/cli/tmp_janitor.rs 3
 src/cli/watch.rs 1
 src/codegen/rust/signature_promotion_tests.rs 1
 src/compiler/library_multipass.rs 19
-src/compiler/multipass_bare_pass_demotion.rs 3
+src/compiler/multipass_bare_pass_demotion/tests.rs 3
 src/error_statistics.rs 7
 src/interpreter/builtins/std_fns.rs 1
 src/interpreter/builtins/std_net.rs 1
