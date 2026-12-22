@@ -741,13 +741,33 @@ fn root_base(root: &Path) -> PathBuf {
     }
 }
 
+/// The program's standard input spelled as a file: `fs::read_to_string("/dev/stdin")` is the documented way to read it.
+/// The one place that decides it. The grant checks it as the console ([`device_effect`]), `wj verify` lets a program
+/// read it on both runs, and the fs reads of both backends read `std::io::stdin` for it on every OS, so it does not
+/// depend on a device file (Windows has none; t-1e0d2f).
+pub fn is_stdin(res: &str) -> bool {
+    res == "/dev/stdin"
+}
+
+/// All of standard input as bytes, for an fs read of [`is_stdin`].
+pub fn read_stdin() -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    std::io::stdin().lock().read_to_end(&mut b).map(|_| b)
+}
+
+/// All of standard input as text (UTF-8, the error of `read_to_string` otherwise), for an fs read of [`is_stdin`].
+pub fn read_stdin_string() -> std::io::Result<String> {
+    std::io::read_to_string(std::io::stdin().lock())
+}
+
 /// `/dev/stdin` (read) and `/dev/stdout`, `/dev/stderr` (write) are the console; `/dev/urandom`, `/dev/random` (read) are
 /// randomness; `/dev/null` is nothing. `Some(None)` = always allowed, `Some(Some(e))` = checked as effect `e`.
 fn device_effect(kind: &EffectKind, res: &str) -> Option<Option<EffectKind>> {
     let reading = *kind == EffectKind::FsRead;
     match res {
         "/dev/null" => Some(None),
-        "/dev/stdin" if reading => Some(Some(EffectKind::Console)),
+        r if reading && is_stdin(r) => Some(Some(EffectKind::Console)),
         "/dev/stdout" | "/dev/stderr" if !reading => Some(Some(EffectKind::Console)),
         "/dev/urandom" | "/dev/random" if reading => Some(Some(EffectKind::Random)),
         _ => None,
