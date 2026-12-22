@@ -5,7 +5,7 @@
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
