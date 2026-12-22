@@ -69,7 +69,7 @@ step "effect spelling gate (check, build, run refuse an ungranted effect in both
 step "disk janitor selftest (fixture tree; removing the in-use check must fail it)" wj run --allow process --allow env.read scripts/wj/disk_janitor.wj -- --selftest
 step "American English (no British spellings in tracked text; every exception in the allow-list has a reason)" wj run --allow process --allow 'fs.read=**' scripts/wj/us_english_gate.wj .
 step "American English gate selftest (planted British forms must be found)" wj run scripts/wj/us_english_gate.wj --selftest
-step "cargo-audit gate selftest (a vulnerability fails, warnings pass, an audit that did not scan never passes)" wj run scripts/cargo_audit_gate.wj --selftest
+step "cargo-audit gate selftest (a vulnerability fails, warnings pass, an audit that did not scan never passes)" wj run scripts/wj/cargo_audit_gate.wj --selftest
 step "cargo-audit gate tests (planted vulnerable lock is red; needs cargo-audit 0.23.0 and the advisory db)" cargo test --release --test cargo_audit_gate -q
 step "zero-test guard (no filtered cargo test run outside lib/test-count.sh)" sh scripts/lib/zero-test-gate.sh
 step "zero-test helper selftest" sh scripts/lib/test-count-selftest.sh

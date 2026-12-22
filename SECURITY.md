@@ -42,7 +42,8 @@ Please include the following information:
 
 - **CodeQL**: Automated security scanning on every push and pull request
 - **Dependabot**: Daily checks for vulnerable dependencies
-- **cargo-audit**: `scripts/cargo_audit_gate.wj` audits every tracked `Cargo.lock` (found with `git ls-files '*Cargo.lock'`, so a new lock cannot escape) and fails on any vulnerability. Warnings (unmaintained, unsound, yanked) are reported but do not fail it. It runs in `.github/workflows/audit.yml` (pull requests, pushes, weekly, since new advisories appear without a commit) with `cargo-audit` 0.23.0 pinned, and in `scripts/merge_gate.sh` (selftest and `tests/cargo_audit_gate.rs`). Run it locally: `wj run --allow process --allow 'fs.read=**' scripts/cargo_audit_gate.wj .`
+- **cargo-audit**: `scripts/wj/cargo_audit_gate.wj` audits every tracked `Cargo.lock` (found with `git ls-files -z '*Cargo.lock'`, so a new lock cannot escape) and fails on any vulnerability. Warnings (unmaintained, unsound, yanked) are reported but do not fail it. It runs in `.github/workflows/audit.yml` (pull requests, pushes, and weekly on `main` and `next/v0.50.0`, since new advisories appear without a commit) with `cargo-audit` 0.23.0 pinned, and in `scripts/merge_gate.sh` (selftest and `tests/cargo_audit_gate.rs`). Run it locally: `wj run scripts/wj/cargo_audit_gate.wj .` (needs `windjammer-ecosystem/` at the repository root or `WJ_ECOSYSTEM`, like the other scripts under `scripts/wj`).
+  - **Ignores need a tracker id.** An `ignore` entry in `audit.toml` or `.cargo/audit.toml` at the repository root fails the gate unless its line carries a task id: `"RUSTSEC-2026-0001", # t-abc123 why it is accepted` (`t-` and six lowercase hex digits at the start of the comment). `severity_threshold` is refused. There is no other opt-out: a missing `cargo-audit` or advisory database fails the gate.
 
 ### Dependency Management
 

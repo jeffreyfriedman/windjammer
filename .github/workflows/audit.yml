@@ -1,8 +1,9 @@
 name: Dependency audit
 
-# cargo-audit over every tracked Cargo.lock (scripts/cargo_audit_gate.wj; SECURITY.md). A vulnerability fails the job;
-# warnings (unmaintained, unsound, yanked) are reported and allowed. The weekly run catches advisories published
-# after the last commit.
+# cargo-audit over every tracked Cargo.lock (scripts/wj/cargo_audit_gate.wj; SECURITY.md). A vulnerability fails the
+# job; warnings (unmaintained, unsound, yanked) are reported and allowed; an audit.toml ignore needs a tracker id.
+# The weekly run audits main and next/v0.50.0 (the schedule only runs the default branch's workflow file, so the
+# refs are named explicitly) and catches advisories published after the last commit. PR and push runs audit their own ref.
 on:
   push:
     branches: [ main, 'next/**' ]
@@ -10,6 +11,9 @@ on:
     branches: [ main, 'next/**' ]
   schedule:
     - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
 
 concurrency:
   group: audit-${{ github.ref }}
@@ -22,11 +26,24 @@ env:
 
 jobs:
   cargo-audit:
-    name: cargo-audit (every tracked Cargo.lock)
+    name: cargo-audit (every tracked Cargo.lock) @ ${{ matrix.ref }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # a scheduled run has no PR or push ref of its own: audit both trunks; otherwise the event's own ref
+        ref: ${{ github.event_name == 'schedule' && fromJSON('["main", "next/v0.50.0"]') || fromJSON(format('["{0}"]', github.sha)) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Check out the ecosystem packages (the scripts under scripts/wj use them)
+        uses: actions/checkout@v6
+        with:
+          repository: jeffreyfriedman/windjammer-ecosystem
+          path: windjammer-ecosystem
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -40,11 +57,11 @@ jobs:
       - name: Build wj
         run: cargo build --release --bin wj
 
-      - name: Gate selftest (vulnerability fails, warning passes, no scan never passes)
-        run: ./target/release/wj run scripts/cargo_audit_gate.wj --selftest
+      - name: Gate selftest (vulnerability fails, warning passes, no scan never passes, unlabelled ignore fails)
+        run: ./target/release/wj run scripts/wj/cargo_audit_gate.wj --selftest
 
       - name: Audit every tracked Cargo.lock
-        run: ./target/release/wj run --allow process --allow 'fs.read=**' scripts/cargo_audit_gate.wj .
+        run: ./target/release/wj run scripts/wj/cargo_audit_gate.wj .
 
-      - name: Planted vulnerable lock turns the gate red (tests/cargo_audit_gate.rs)
+      - name: Planted vulnerable lock and unlabelled ignore turn the gate red (tests/cargo_audit_gate.rs)
         run: cargo test --release --test cargo_audit_gate
