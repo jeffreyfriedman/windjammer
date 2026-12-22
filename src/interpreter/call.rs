@@ -1132,7 +1132,11 @@ impl Interpreter {
     }
 
     pub(crate) fn find_user_method(&self, recv: &Value, method: &str) -> Option<Rc<FuncDef>> {
-        self.methods.get(&(Self::user_type_key(recv)?, method.to_string())).cloned()
+        let key = (Self::user_type_key(recv)?, method.to_string());
+        if !self.extensions.keys.is_empty() && self.extensions.keys.contains(&key) {
+            return self.visible_extension(&key).ok().flatten();
+        }
+        self.methods.get(&key).cloned()
     }
 
     /// The method `recv.method(..)` calls: inside a trait's default method, `self.m()` for an `m` that trait or one of its
@@ -1163,6 +1167,17 @@ impl Interpreter {
             if let Some(traits) = self.open_trait_calls.get(&(whole as *const Expression<'static> as usize)) {
                 self.check_open_trait_call(&ty, traits, method)?;
             }
+        }
+        let key = (ty, method.to_string());
+        if !self.extensions.keys.is_empty() && self.extensions.keys.contains(&key) {
+            // the load refuses every such call whose receiver's type the declarations fix; this is the rest (WJ0223)
+            let ty = super::type_keys::display_type_name(&key.0);
+            return self.visible_extension(&key).map_err(|packages| {
+                semantic(format!(
+                    "{} (WJ0223)",
+                    crate::resolve::ambiguous_extension_message(ty, method, &packages)
+                ))
+            });
         }
         Ok(self.find_user_method(recv, method))
     }

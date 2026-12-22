@@ -284,7 +284,7 @@ pub fn build_project_with_config(
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        codegen.set_source_file(file);
+        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
