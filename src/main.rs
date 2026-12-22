@@ -28,6 +28,7 @@ pub mod compiler_database;
 pub mod compiler_config;
 pub mod config;
 pub mod debug_env;
+pub mod narration;
 pub mod doctest; // ADR-0018 fenced examples and doctests
 pub mod ejector;
 pub mod error_catalog; // Error catalog generation and documentation

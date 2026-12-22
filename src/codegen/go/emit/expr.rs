@@ -182,6 +182,7 @@ impl<'m> Go<'m> {
                 let eq = format!("wjEq({x}, {y})");
                 Ok(if op == BinKind::Eq { eq } else { format!("(!{eq})") })
             }
+            (Ty::Adt(n, _), BinKind::Lt | BinKind::Le | BinKind::Gt | BinKind::Ge) if self.is_fieldless_enum(n) => Ok(format!("(wjOrd({x}) {} wjOrd({y}))", sym(op))),
             (_, BinKind::Lt | BinKind::Le | BinKind::Gt | BinKind::Ge) if aggregate => self.unsupported("ordering comparison of aggregate values"),
             (Ty::Int(_), _) => Ok(num::int_binary(op, &x, &y)),
             (Ty::F64 | Ty::F32, BinKind::Rem) => Ok(format!("wjFmod({x}, {y})")),

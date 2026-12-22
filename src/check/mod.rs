@@ -213,7 +213,13 @@ fn iterator_as_list(program: &Program) -> Checked {
 /// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
 fn resolver_errors(program: &Program) -> Checked {
     let mut found = resolver_findings(program);
-    found.retain(|d| matches!(d.code.as_str(), "WJ0013" | "WJ0019" | "WJ0194"));
+    // WJ0223 and the extension rule's WJ0015 (`project::extension_call_diagnostics`): one rule for both engines
+    found.retain(|d| {
+        matches!(
+            d.code.as_str(),
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
+        )
+    });
     program.checked(finish(found))
 }
 

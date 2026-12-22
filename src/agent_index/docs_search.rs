@@ -302,22 +302,28 @@ pub fn run_cli(query: &str, limit: usize, json: bool) {
     let entries = embedded_index();
     let hits = search(&entries, query, limit);
     if json {
-        println!("{}", serde_json::to_string_pretty(&hits).unwrap_or_else(|_| "[]".into()));
+        crate::nprintln!(
+            "{}",
+            serde_json::to_string_pretty(&hits).unwrap_or_else(|_| "[]".into())
+        );
     } else if hits.is_empty() {
-        println!("no matches for `{query}`");
+        crate::nprintln!("no matches for `{query}`");
         let terms: Vec<&str> = query.split_whitespace().collect();
         if terms.len() > 1 {
-            println!("all terms must match; results per term:");
+            crate::nprintln!("all terms must match; results per term:");
             for t in &terms {
-                println!("  `{t}`: {} entr(ies)", search(&entries, t, usize::MAX).len());
+                crate::nprintln!(
+                    "  `{t}`: {} entr(ies)",
+                    search(&entries, t, usize::MAX).len()
+                );
             }
-            println!("drop the term with 0 entries, or search one term at a time.");
+            crate::nprintln!("drop the term with 0 entries, or search one term at a time.");
         } else {
-            println!("try a shorter or different term (names, module paths and error codes are searched), or `wj docs --json <term>`.");
+            crate::nprintln!("try a shorter or different term (names, module paths and error codes are searched), or `wj docs --json <term>`.");
         }
     } else {
         for h in hits {
-            println!("{}", format_entry(h));
+            crate::nprintln!("{}", format_entry(h));
         }
     }
 }

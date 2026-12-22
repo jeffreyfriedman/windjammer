@@ -3056,6 +3056,15 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0223",
+    "signature": "Method two imported packages both add to a type",
+    "source": "",
+    "summary": "A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's typ",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",
@@ -7437,6 +7446,17 @@
     "signature": "fn url_encode_component(data: string) -> string",
     "source": "std/encoding/mod.wj",
     "summary": "/ URL encode a component (more aggressive than url_encode)",
+    "tags": [
+      "fn"
+    ]
+  },
+  {
+    "kind": "stdlib",
+    "module": "std::encoding::mod",
+    "name": "utf8_decode",
+    "signature": "fn utf8_decode(data: Vec<u8>) -> Result<string, string>",
+    "source": "std/encoding/mod.wj",
+    "summary": "UTF-8 DECODING / Decode UTF-8 bytes to a string; invalid UTF-8 is an error naming the first bad byte, nothing is replaced. / The other direction is `s.bytes()`.",
     "tags": [
       "fn"
     ]

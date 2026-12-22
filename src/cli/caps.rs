@@ -30,12 +30,19 @@ pub fn show(path: &Path, json: bool) -> Result<()> {
     }
     if json {
         let v: Vec<_> = rows.iter().map(|(p, e, s)| serde_json::json!({"package": p, "effects": e, "status": s})).collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"packages": v}))?);
+        crate::nprintln!("{}", serde_json::to_string_pretty(&serde_json::json!({"packages": v}))?);
     } else if rows.is_empty() {
-        println!("no Windjammer dependencies");
+        crate::nprintln!("no Windjammer dependencies");
     } else {
         for (p, e, s) in rows {
-            println!("{p}: {}  [{s}]", if e.is_empty() { "pure".to_string() } else { e.join(", ") });
+            crate::nprintln!(
+                "{p}: {}  [{s}]",
+                if e.is_empty() {
+                    "pure".to_string()
+                } else {
+                    e.join(", ")
+                }
+            );
         }
     }
     Ok(())
@@ -49,7 +56,11 @@ pub fn approve(path: &Path) -> Result<()> {
         lock.packages.insert(pkg, PackageLock { rev, effects: refs });
     }
     lock.save(&dir).map_err(|e| anyhow::anyhow!(e))?;
-    println!("wrote {} ({} package(s))", dir.join(crate::ir::effect_facts::lock::LOCK_FILE).display(), lock.packages.len());
+    crate::nprintln!(
+        "wrote {} ({} package(s))",
+        dir.join(crate::ir::effect_facts::lock::LOCK_FILE).display(),
+        lock.packages.len()
+    );
     Ok(())
 }
 

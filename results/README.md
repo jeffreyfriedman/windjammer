@@ -11,7 +11,8 @@ files they write. A file that is absent shows **MISSING** on the scorecard; one 
 `--max-age`) shows **STALE**. Neither counts as green.
 
 **Provenance is checked on read.** The scorecard reads a file only when its `producer` is the registered producer of its
-stem (the `results_produce.wj <stem>` or `interp_results.wj <subcommand>` named in the Producer column below), its `commit`
+stem (the `results_produce.wj <stem>` or `interp_results.wj <subcommand>` named in the Producer column below, or, for
+`interp-vs-rust.json` only, its harness `scripts/wj/interp_vs_rust.wj`), its `commit`
 is a full 40-hex sha of a commit in the checkout, and its `generated_epoch` is not more than 10 minutes after the reader's
 clock. Anything else (a file typed by hand, one written by the bare writer, whose default producer is
 `scripts/results/results_write.wj`, a short or unknown sha, a date in the future) shows **MISSING** with the reason, and
@@ -54,7 +55,7 @@ All files are written by the PC verification flow. Key names are the contract.
 | `interp-heuristics.json` | `sites` | the heuristic-surface scan (`tests/heuristic_surface_test.rs` patterns) run over `src/interpreter` |
 | `interp-dogfood.json` | `ecosystem_failing`, `game_failing`, `tool_failing` | the ecosystem, flagship game and dogfood tool (editor) test suites, each run with `wj test --interpret` |
 | `interp-switch-qual.json` | `parity_ecosystem`, `parity_game`, `parity_tool` (kernels where the walker and the engine with both switches on disagree), `timing_regressions` | the switch-qualification run over the ecosystem, game and tool kernels |
-| `interp-vs-rust.json` | `interp_total_s`, `rust_total_s` | the benchmark suite run interpreted and as compiled Rust; the row has no threshold until the owner sets one |
+| `interp-vs-rust.json` | `interp_total_s`, `rust_total_s` (sums over both classes); also `library_pct_of_rust`, `compute_pct_of_rust` (geometric mean of the per-workload interpreter speed as a percent of compiled Rust), `compute_slower_than_node`, `workloads_measured`; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`; an invalid run is written to `interp-vs-rust.invalid.json`, never here), `machine`, `os`, `date`, `commit`, per-class and per-workload detail | `wj run --interpret scripts/wj/interp_vs_rust.wj` (library/IO class and pure-compute class, each run interpreted, as a release build and under Node; the owner ladder of 2026-12-14 is 80% for library/IO, 10% and never slower than Node for compute; the row has no threshold until the owner sets one) |
 
 ## Produce with
 
@@ -102,7 +103,7 @@ changes this table).
 | `interp-heuristics.json` | `wj run --interpret scripts/results/interp_results.wj -- heuristics`; writes `sites` through `scripts/results/results_write.wj`. Env: none | any OS; not timed | producer: this PR |
 | `interp-dogfood.json` | `wj run --interpret scripts/results/interp_results.wj -- dogfood`; runs `wj test --interpret` in each of the three suites and writes `ecosystem_failing`, `game_failing`, `tool_failing` through `scripts/results/results_write.wj`. Env: `WJ_ECOSYSTEM`, `WJ_GAME`, `WJ_TOOL` (checkouts of the ecosystem, the flagship game and the editor tool; set the variable or pass the flag, nothing is searched for; `--resolve-only` prints the three directories and writes nothing), `WJ_BIN`. A suite whose checkout is not found makes the run exit non-zero and write nothing | any OS; not timed | producer: this PR |
 | `interp-switch-qual.json` | `wj run --interpret scripts/results/interp_results.wj -- switch-qual`; runs each kernel with the walker and with the switched-on engine, compares output (parity) and CPU time (regressions), and writes `parity_ecosystem`, `parity_game`, `parity_tool`, `timing_regressions` through `scripts/results/results_write.wj`. Env: `WJ_GAME`, `WJ_TOOL`, `WJ_BIN` | **quiet machine** (it is timed); any OS | producer: this PR |
-| `interp-vs-rust.json` | `wj run --interpret scripts/results/interp_results.wj -- vs-rust --interp-s N --rust-s M` (records the two totals the benchmark harness measured; it never times anything itself); writes `interp_total_s`, `rust_total_s` through `scripts/results/results_write.wj`. Env: none | **quiet machine** for the harness runs that produce N and M, with compiled Rust available | producer: this PR (writer); the harness is t-c2be93 |
+| `interp-vs-rust.json` | `wj run --interpret scripts/results/interp_results.wj -- vs-rust --interp-s N --rust-s M` (records the two totals the benchmark harness measured; it never times anything itself); writes `interp_total_s`, `rust_total_s` through `scripts/results/results_write.wj`. Env: none | **quiet machine** for the harness runs that produce N and M, with compiled Rust available | producers: the harness `scripts/wj/interp_vs_rust.wj`, which writes the whole file, or `interp_results.wj vs-rust` for two totals |
 
 Names that mention the flagship engine stay generic in this public repository; the flow knows which private project they
 map to. The scorecard row for the web stage ends with `plan: <web_plan>`, so a reader finds the plan document without this

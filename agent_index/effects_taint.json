@@ -191,6 +191,14 @@
     },
     {
       "source_kind": "EnvironmentVariable",
+      "var": "env::temp_dir"
+    },
+    {
+      "source_kind": "EnvironmentVariable",
+      "var": "std::env::temp_dir"
+    },
+    {
+      "source_kind": "EnvironmentVariable",
       "var": "env::var"
     },
     {

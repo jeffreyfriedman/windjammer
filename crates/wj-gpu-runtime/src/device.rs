@@ -36,6 +36,20 @@ pub struct Device {
     slot_limit: usize,
 }
 
+/// Debug builds only: what the real backend has done to the driver's device lifecycle in this process.
+#[cfg(all(feature = "wgpu-backend", debug_assertions))]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecycleCounters {
+    /// GPU-library instances created. The instance is process-wide, so this is 0 or 1.
+    pub instances_created: u64,
+    /// Devices created and devices destroyed. Equal once every `Device` is dropped.
+    pub devices_created: u64,
+    pub devices_destroyed: u64,
+    /// Device creations and destructions (and adapter enumerations) that ran without the lifecycle lock. Always 0.
+    pub outside_lock: u64,
+}
+
 /// One render pass in plain terms. `colors` is (texture, clear rgba); `depth` is (texture, clear).
 pub struct RenderPassSpec<'a> {
     pub pipeline: Handle,
@@ -50,8 +64,19 @@ impl Device {
     /// Open a device on a backend. A software adapter is refused here (gate G2).
     pub fn new(backend: Box<dyn Backend>) -> Result<Device, String> {
         check_adapter(&backend.info())?;
+        Ok(Device::with_backend(backend))
+    }
+
+    /// A device on `backend` with no adapter check: only `new` (after the check) and the test switch call it.
+    fn with_backend(backend: Box<dyn Backend>) -> Device {
         let limits = backend.limits();
-        Ok(Device { backend, limits, slots: Vec::new(), free: Vec::new(), slot_limit: u32::MAX as usize })
+        Device {
+            backend,
+            limits,
+            slots: Vec::new(),
+            free: Vec::new(),
+            slot_limit: u32::MAX as usize,
+        }
     }
 
     /// Open the best hardware GPU on this machine (gate G2: a software adapter is an `Err`).
@@ -60,9 +85,50 @@ impl Device {
         Device::new(Box::new(crate::wgpu_backend::WgpuBackend::open()?))
     }
 
+    /// Test switch, feature `software-adapter-for-tests` (debug builds only: a release build with the feature does not
+    /// compile). Like `open`, but a machine with no hardware adapter gets its software one (lavapipe, WARP), so CI runs
+    /// the real wgpu path on a GPU-less lane. Hardware is still preferred, and `open` never admits software.
+    #[cfg(feature = "software-adapter-for-tests")]
+    #[doc(hidden)]
+    pub fn open_allowing_software() -> Result<Device, String> {
+        Ok(Device::with_backend(Box::new(
+            crate::wgpu_backend::WgpuBackend::open_allowing_software()?,
+        )))
+    }
+
+    /// Debug builds only: process-wide counts kept by the real backend's device lifecycle (see `LifecycleCounters`).
+    /// Read by `tests/real_lifecycle.rs`; plain integers, so no GPU-library type crosses the API (gate G6).
+    #[cfg(all(feature = "wgpu-backend", debug_assertions))]
+    #[doc(hidden)]
+    pub fn lifecycle_counters() -> LifecycleCounters {
+        crate::wgpu_backend::lifecycle_counters()
+    }
+
     /// True where shaders can use native 64-bit floats.
     pub fn supports_native_f64(&self) -> bool {
         self.backend.supports_native_f64()
+    }
+
+    /// Optional features and extra limits of the adapter (shader-f16, f64, timestamps, compute limits).
+    pub fn caps(&self) -> AdapterCaps {
+        self.backend.caps()
+    }
+
+    /// True where shaders can use half-precision floats (`shader-f16`).
+    pub fn supports_shader_f16(&self) -> bool {
+        self.backend.caps().shader_f16
+    }
+
+    /// `shader-f16` is required by axiom v0.1: an `Err` naming the adapter when it is missing.
+    pub fn require_shader_f16(&self) -> Result<(), String> {
+        if self.supports_shader_f16() {
+            Ok(())
+        } else {
+            Err(format!(
+                "adapter \"{}\" does not support the required shader-f16 feature",
+                self.backend.info().name
+            ))
+        }
     }
 
     pub fn adapter_name(&self) -> String {

@@ -50,11 +50,11 @@ pub fn prepare(program: &Program, path: &Path, library: bool) -> Result<Option<G
     let source_of = |f: &str| checked.sources.get(f).cloned();
     let mut errors = 0;
     for d in checked.report.diagnostics.iter().filter(|d| d.is_error() && EFFECT_CODES.contains(&d.code.as_str())) {
-        eprintln!("{}", render::render(d, &source_of));
+        crate::neprintln!("{}", render::render(d, &source_of));
         errors += 1;
     }
     for (pkg, kind) in compiled_dependency_gaps(&a.resolved, &a.facts, &a.grants, &a.dep_names) {
-        eprintln!(
+        crate::neprintln!(
             "error[WJ0041]: dependency `{pkg}` uses a computed `{kind}` resource, and a compiled program enforces one grant at run time\n  = help: give [capabilities.dependencies.{pkg}] the same `{kind}` entries as [capabilities], or pass the dependency a capability value (`std::cap`)"
         );
         errors += 1;

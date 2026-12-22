@@ -46,7 +46,14 @@
 
 "src/codegen/rust/defer_lowering.rs" = 1
 
-"src/codegen/rust/generator.rs" = 7
+# ratchet-raise 5: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/configuration.rs" = 5
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/method_signature_lookup.rs" = 1
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/param_ownership.rs" = 1
 
 "src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 1
 

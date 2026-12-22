@@ -685,7 +685,7 @@ mod tests {
                 f();
                 best = best.min(t.elapsed());
             }
-            eprintln!("{label}: {:?}", best);
+            crate::neprintln!("{label}: {:?}", best);
         };
         time("CoreSurface::parse", &mut || {
             std::hint::black_box(CoreSurface::parse());
@@ -710,7 +710,7 @@ mod tests {
             std::hint::black_box(s.clone());
         });
         let json = serde_json::to_string(&s).unwrap();
-        eprintln!("stored form: {} bytes", json.len());
+        crate::neprintln!("stored form: {} bytes", json.len());
         time("to_string", &mut || {
             std::hint::black_box(serde_json::to_string(&s).unwrap());
         });

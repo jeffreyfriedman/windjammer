@@ -38,7 +38,7 @@ fn follow_lock(path: &Path, strict: bool) -> Result<()> {
     match crate::package::lock::enforce(&root, strict) {
         Ok(warnings) => {
             for w in warnings {
-                eprintln!("warning: {w}");
+                crate::neprintln!("warning: {w}");
             }
             Ok(())
         }
@@ -145,7 +145,7 @@ pub fn execute(
         if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
             for note in crate::package::rust_surface_gen::cache::ensure(&root, Some(output_dir), crate::toolchain::install::cargo_home().as_deref()) {
                 if !quiet {
-                    eprintln!("note: {note}");
+                    crate::neprintln!("note: {note}");
                 }
             }
         }
@@ -153,7 +153,7 @@ pub fn execute(
         let facts = {
             let program = Program::at(path)?;
             // the error checks of every file of the program, the list `wj test` stops on too
-            crate::check::build_gates::stop(&program, &mut |text| eprintln!("{text}"))?;
+            crate::check::build_gates::stop(&program, &mut |text| crate::neprintln!("{text}"))?;
             follow_lock(path, options.locked)?;
             ProjectFacts::of(&program, path, library)?
         };
@@ -180,13 +180,13 @@ pub fn execute(
             });
         }
 
-        println!(
+        crate::nprintln!(
             "{} Windjammer project from {:?} (target: {})",
             "Building".green().bold(),
             path,
             target_str
         );
-        println!("Output: {:?}", output_dir);
+        crate::nprintln!("Output: {:?}", output_dir);
 
         // Parse target string
         let target = match target_str.to_lowercase().as_str() {
@@ -242,7 +242,7 @@ pub fn execute(
 
         crate::build_utils::apply_library_build_post_steps(path, output_dir, library, module_file)?;
 
-        println!("\n{} Transpilation complete!", "Success!".green().bold());
+        crate::nprintln!("\n{} Transpilation complete!", "Success!".green().bold());
 
         // Run cargo check if requested
         if check {
@@ -260,7 +260,7 @@ pub fn execute(
         // Run cargo build automatically for Rust target (unless disabled)
         if (target_str == "rust") && run_cargo && !check {
             let profile = if release { "release" } else { "dev" };
-            println!("\n{} Running cargo build ({})...", "⚙️".bold(), profile);
+            crate::nprintln!("\n{} Running cargo build ({})...", "⚙️".bold(), profile);
 
             // Shared target tree + fast dev profile (docs/design/build-speed.md); the binary is still
             // published at <output>/target/<profile>/ so the documented location holds.
@@ -292,43 +292,45 @@ pub fn execute(
             drop(published);
             match cargo_status {
                 Ok(status) if status.success() => {
-                    println!("{} Cargo build complete!", "✅".green().bold());
-                    println!(
+                    crate::nprintln!("{} Cargo build complete!", "✅".green().bold());
+                    crate::nprintln!(
                         "\n{} Your Windjammer project is ready!",
                         "Success!".green().bold()
                     );
-                    println!("Run your project with:");
+                    crate::nprintln!("Run your project with:");
                     if release {
-                        println!("  cd {:?} && cargo run --release", output_dir);
+                        crate::nprintln!("  cd {:?} && cargo run --release", output_dir);
                     } else {
-                        println!("  cd {:?} && cargo run", output_dir);
+                        crate::nprintln!("  cd {:?} && cargo run", output_dir);
                     }
                 }
                 Ok(status) => {
-                    println!(
+                    crate::nprintln!(
                         "{} Cargo build failed with exit code: {:?}",
                         "❌".red().bold(),
                         status.code()
                     );
-                    println!("\nYou can:");
-                    println!("  • Fix the errors and run: cargo build");
-                    println!("  • Or use: wj build --no-run-cargo to skip cargo build");
+                    crate::nprintln!("\nYou can:");
+                    crate::nprintln!("  • Fix the errors and run: cargo build");
+                    crate::nprintln!("  • Or use: wj build --no-run-cargo to skip cargo build");
                     return Err(anyhow::anyhow!("Cargo build failed"));
                 }
                 Err(e) => {
-                    println!("{} Failed to run cargo: {}", "❌".red().bold(), e);
-                    println!("\nMake sure cargo is installed:");
-                    println!("  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh");
+                    crate::nprintln!("{} Failed to run cargo: {}", "❌".red().bold(), e);
+                    crate::nprintln!("\nMake sure cargo is installed:");
+                    crate::nprintln!(
+                        "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+                    );
                     return Err(anyhow::anyhow!("Failed to execute cargo: {}", e));
                 }
             }
         } else if !run_cargo && target_str == "rust" {
-            println!(
+            crate::nprintln!(
                 "\n{} Transpilation complete (cargo build skipped)!",
                 "Success!".green().bold()
             );
-            println!("Run cargo build manually:");
-            println!("  cd {:?} && cargo build", output_dir);
+            crate::nprintln!("Run cargo build manually:");
+            crate::nprintln!("  cd {:?} && cargo build", output_dir);
         }
 
         Ok(())
@@ -372,17 +374,21 @@ fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, 
     };
     let entry_path = config.output_dir.join(entry);
     fs::write(&entry_path, &output.source)?;
-    println!("  {} {:?}", "Generated".green(), entry_path);
+    crate::nprintln!("  {} {:?}", "Generated".green(), entry_path);
     for (filename, content) in &output.additional_files {
         let file_path = config.output_dir.join(filename);
         fs::write(&file_path, content)?;
-        println!("  {} {:?}", "Generated".green(), file_path);
+        crate::nprintln!("  {} {:?}", "Generated".green(), file_path);
     }
-    println!("\n{} {} project is ready!", "Success!".green().bold(), config.target.as_str());
+    crate::nprintln!(
+        "\n{} {} project is ready!",
+        "Success!".green().bold(),
+        config.target.as_str()
+    );
     let dir = &config.output_dir;
     match config.target {
-        Target::Go => println!("Run with:\n  cd {:?} && go run .", dir),
-        _ => println!("Run with:\n  cd {:?} && node {entry}", dir),
+        Target::Go => crate::nprintln!("Run with:\n  cd {:?} && go run .", dir),
+        _ => crate::nprintln!("Run with:\n  cd {:?} && node {entry}", dir),
     }
     Ok(())
 }
@@ -429,16 +435,16 @@ fn build_wgsl(path: &Path, config: &crate::codegen::backend::CodegenConfig) -> R
 
     // Write WGSL output
     fs::write(&output_path, &wgsl_source)?;
-    println!("  {} {:?}", "Generated".green(), output_path);
+    crate::nprintln!("  {} {:?}", "Generated".green(), output_path);
 
     // Write additional files if any
     for (filename, content) in &additional_files {
         let file_path = config.output_dir.join(filename);
         fs::write(&file_path, content)?;
-        println!("  {} {:?}", "Generated".green(), file_path);
+        crate::nprintln!("  {} {:?}", "Generated".green(), file_path);
     }
 
-    println!(
+    crate::nprintln!(
         "\n{} WGSL shader compilation complete!",
         "Success!".green().bold()
     );
@@ -464,14 +470,14 @@ fn check_with_cargo(
 
     for attempt in 1..=max_attempts {
         if attempt > 1 {
-            println!(
+            crate::nprintln!(
                 "\n{} Retry {} of {}...",
                 "Retrying".yellow().bold(),
                 attempt,
                 max_attempts
             );
         } else {
-            println!("\n{} Rust compilation...", "Checking".cyan().bold());
+            crate::nprintln!("\n{} Rust compilation...", "Checking".cyan().bold());
         }
 
         let output = Command::new("cargo")
@@ -482,13 +488,13 @@ fn check_with_cargo(
 
         if output.status.success() {
             if attempt > 1 {
-                println!(
+                crate::nprintln!(
                     "{} All errors fixed after {} attempt(s)!",
                     "Success!".green().bold(),
                     attempt
                 );
             } else {
-                println!("{} No Rust compilation errors!", "Success!".green().bold());
+                crate::nprintln!("{} No Rust compilation errors!", "Success!".green().bold());
             }
             return Ok(());
         }
@@ -500,8 +506,8 @@ fn check_with_cargo(
 
         // If raw errors requested, show them and exit
         if show_raw_errors {
-            println!("{} Rust compilation errors (raw):", "Error:".red().bold());
-            println!("{}", combined_output);
+            crate::nprintln!("{} Rust compilation errors (raw):", "Error:".red().bold());
+            crate::nprintln!("{}", combined_output);
             return Err(anyhow::anyhow!("Rust compilation failed"));
         }
 
@@ -516,11 +522,11 @@ fn check_with_cargo(
 
         if wj_diagnostics.is_empty() {
             // Fallback: show raw output if we couldn't parse any diagnostics
-            println!(
+            crate::nprintln!(
                 "{} Could not parse Rust compilation errors. Showing raw output:",
                 "Warning:".yellow().bold()
             );
-            println!("{}", combined_output);
+            crate::nprintln!("{}", combined_output);
             return Err(anyhow::anyhow!("Rust compilation failed"));
         }
 
@@ -565,14 +571,14 @@ fn check_with_cargo(
         if quiet {
             // Quiet mode: only show counts
             if last_error_count > 0 {
-                println!(
+                crate::nprintln!(
                     "\n{} {} error(s), {} warning(s)",
                     "Compilation failed:".red().bold(),
                     last_error_count,
                     warning_count
                 );
             } else {
-                println!(
+                crate::nprintln!(
                     "\n{} {} warning(s)",
                     "Compilation succeeded with warnings:".yellow().bold(),
                     warning_count
@@ -580,7 +586,7 @@ fn check_with_cargo(
             }
         } else {
             // Normal or verbose mode: show detailed output
-            println!(
+            crate::nprintln!(
                 "\n{} {} error(s), {} warning(s) found:\n",
                 "Compilation failed:".red().bold(),
                 last_error_count,
@@ -589,8 +595,8 @@ fn check_with_cargo(
 
             // Display diagnostics grouped by file
             for (file, file_diagnostics) in &diagnostics_by_file {
-                println!("{} {}:", "In file".cyan().bold(), file.display());
-                println!();
+                crate::nprintln!("{} {}:", "In file".cyan().bold(), file.display());
+                crate::nprintln!();
 
                 for diagnostic in file_diagnostics {
                     let formatted = if verbose {
@@ -601,29 +607,29 @@ fn check_with_cargo(
                         diagnostic.format()
                     };
                     let colorized = colorize_diagnostic(&formatted, &diagnostic.level);
-                    println!("{}", colorized);
-                    println!(); // Blank line between errors
+                    crate::nprintln!("{}", colorized);
+                    crate::nprintln!(); // Blank line between errors
                 }
             }
         }
 
         // Apply fixes if requested and not on last attempt
         if apply_fixes && attempt < max_attempts {
-            println!("\n{} Applying automatic fixes...", "Fixing".green().bold());
+            crate::nprintln!("\n{} Applying automatic fixes...", "Fixing".green().bold());
 
             let fixes: Vec<_> = wj_diagnostics.iter().filter_map(|d| d.get_fix()).collect();
 
             if fixes.is_empty() {
-                println!("{} No automatic fixes available", "Info:".cyan());
+                crate::nprintln!("{} No automatic fixes available", "Info:".cyan());
                 // No fixes available, no point in retrying
                 break;
             } else {
-                println!("{} Found {} fixable error(s)", "Info:".cyan(), fixes.len());
+                crate::nprintln!("{} Found {} fixable error(s)", "Info:".cyan(), fixes.len());
 
                 let applicator = crate::auto_fix::FixApplicator::new();
                 match applicator.apply_fixes(&fixes) {
                     Ok(_) => {
-                        println!(
+                        crate::nprintln!(
                             "\n{} Applied {} fix(es)!",
                             "Success!".green().bold(),
                             fixes.len()
@@ -632,7 +638,7 @@ fn check_with_cargo(
                         continue;
                     }
                     Err(e) => {
-                        println!(
+                        crate::nprintln!(
                             "{} Failed to apply some fixes: {}",
                             "Warning:".yellow().bold(),
                             e
@@ -712,12 +718,12 @@ fn load_source_maps_with(output_dir: &Path, verbose: bool) -> Result<crate::sour
 
     if !verbose {
     } else if map_count == 0 {
-        eprintln!(
+        crate::neprintln!(
             "{} No source maps found. Error locations may be inaccurate.",
             "Warning:".yellow().bold()
         );
     } else {
-        eprintln!(
+        crate::neprintln!(
             "{} Loaded {} source map(s) with {} mapping(s)",
             "Info:".cyan(),
             map_count,
