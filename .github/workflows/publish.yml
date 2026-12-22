@@ -125,13 +125,16 @@ jobs:
           for d in docs/agent/ examples/verified/; do
             grep -q "^$d" "$RUNNER_TEMP/package-list.txt" || { echo "ERROR: $d is not in the package (wj docs embeds it)"; exit 1; }
           done
+          # `cargo publish` refuses packaged files that are not in git, so the core is published with --allow-dirty. Nothing but
+          # the gitignored index may differ from the tagged commit.
+          [ -z "$(git status --porcelain)" ] || { git status --short; echo "ERROR: the checkout has changes besides the built agent index"; exit 1; }
 
       - name: Dry run publish (windjammer core only)
         run: |
           echo "Dry run: wj-gpu-worker (the core's jit feature depends on it)"
           cargo publish --dry-run -p wj-gpu-worker
           echo "Dry run: windjammer (core)"
-          cargo publish --dry-run
+          cargo publish --dry-run --allow-dirty
           echo "Dry run: windjammer-runtime"
           cargo publish --dry-run -p windjammer-runtime
           # Skip dry-run for windjammer-lsp and windjammer-mcp
@@ -153,7 +156,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           echo "Publishing windjammer (core library)..."
-          cargo publish
+          cargo publish --allow-dirty
           echo "Waiting 30 seconds for crates.io to propagate..."
           sleep 30
 
