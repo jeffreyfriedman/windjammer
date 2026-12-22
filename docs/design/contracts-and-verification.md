@@ -1612,11 +1612,11 @@ verifier's code is vendored or copied. The design draws only on published ideas:
 
 ## 8. First customers
 
-- **DownstreamApp (downstream-app-platform).** Money is integer cents, which is linear arithmetic and in the proven
+- **A financial ledger application.** Money is integer cents, which is linear arithmetic and in the proven
   subset. Invariants: each transaction's postings sum to zero (`@invariant` on the transaction type), an account's
   balance equals the sum of its postings, and `deposit`/`withdraw` have `old`-based postconditions. A refuted
   postcondition here is a bug in money handling found before any run.
-- **db-project.** Storage invariants such as used space never exceeding page capacity, slot offsets inside the page,
+- **A database engine.** Storage invariants such as used space never exceeding page capacity, slot offsets inside the page,
   keys ordered within a node, and log sequence numbers only growing. These are bounds and ordering facts, which are in
   the proven subset, and they guard against corruption that tests rarely reach. The exact invariants are confirmed
   against the code in stage 1.
