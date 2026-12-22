@@ -224,6 +224,40 @@ fn a_new_real_duplicate_is_new_even_next_to_recorded_ones() {
 }
 
 #[test]
+fn string_text_counts_so_a_grown_string_fails_but_a_reflowed_one_does_not() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    let with_sql = |sql: &str, wrap: bool| {
+        let call = if wrap {
+            format!("run(\n            &x,\n            \"{sql}\",\n        )?")
+        } else {
+            format!("run(&x, \"{sql}\")?")
+        };
+        format!(
+            "pub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |_, a| {{\n        let x = int(&a, 0)?;\n        let b = {call};\n        Ok(Value::int(b - 2))\n    }});\n}}\n"
+        )
+    };
+    set_native(t.path(), &with_sql("SELECT id, name FROM t WHERE id = ?", false));
+    let size = planted_size(&eco, t.path());
+    let p = ledger(t.path(), "prims.txt", "");
+    let b = ledger(t.path(), "baseline.txt", &format!("m::dup | {size}\n"));
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(ok, "{out}");
+    // the same string and call, rewrapped: same size
+    set_native(t.path(), &with_sql("SELECT id, name FROM t WHERE id = ?", true));
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(ok, "a reflowed body with a string is the same size: {out}");
+    // a multi-line string that grew by real text
+    set_native(
+        t.path(),
+        &with_sql("SELECT id, name FROM t WHERE id = ?\n        AND deleted = 0\n        ORDER BY name", false),
+    );
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("GREW: m::dup"), "{out}");
+}
+
+#[test]
 fn a_grown_duplicate_fails() {
     let Some(eco) = ecosystem() else { return };
     let t = planted();
