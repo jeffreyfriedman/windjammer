@@ -6,7 +6,7 @@
 //! error pointing at the mock port or `wj run`). Servers: `std_http_server.rs`, same port.
 
 use super::*;
-use crate::interpreter::http_core::{self, HttpError};
+use crate::interpreter::http_core::HttpError;
 use crate::interpreter::native::{downcast, Native};
 use std::any::Any;
 use std::io::{Read, Write};
@@ -390,7 +390,9 @@ pub fn register(r: &mut Registry) {
         )))
     });
     r.native("HttpError", "is_retryable", |_, v, _| {
-        Ok(Value::Bool(http_core::is_retryable(&http_error(v)?)))
+        Ok(Value::Bool(crate::interpreter::http_core::is_retryable(
+            &http_error(v)?,
+        )))
     });
     // `request` is a sink (net.connect on the url, argument 1); `send` asks the gate again, as the compiled runtime does
     r.func("http::request", |_, a| {
@@ -481,13 +483,17 @@ pub fn register(r: &mut Registry) {
         r.native("Response", n, |_, v, _| Ok(Value::Int(resp(v)?.status as i128, IntTy::U16)));
     }
     r.native("Response", "error_for_status", |_, v, _| {
-        Ok(match http_core::error_for_status(resp(v)?.status) {
-            Ok(()) => Value::ok(v.clone()),
-            Err(e) => Value::err(error_value(&e)),
-        })
+        Ok(
+            match crate::interpreter::http_core::error_for_status(resp(v)?.status) {
+                Ok(()) => Value::ok(v.clone()),
+                Err(e) => Value::err(error_value(&e)),
+            },
+        )
     });
     r.native("Response", "is_success", |_, v, _| {
-        Ok(Value::Bool(http_core::is_success(resp(v)?.status)))
+        Ok(Value::Bool(crate::interpreter::http_core::is_success(
+            resp(v)?.status,
+        )))
     });
     r.native("Response", "headers", |_, v, _| Ok(Value::Native(Rc::new(HeadersObj(resp(v)?.headers.clone())))));
     r.native("Headers", "get", |_, v, a| {

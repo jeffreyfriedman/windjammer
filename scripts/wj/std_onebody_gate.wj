@@ -10,13 +10,17 @@
 //       tests/ledgers/std_onebody_primitives.txt as `key | one-line reason`;
 //   (b) one shared body: both engines compile ONE source file and both bodies are adapters over one function of it.
 //       Not counted. Both halves are decided from declarations and syntax, never from a module's name or a size:
-//       - the file: crates/windjammer-runtime/src/lib.rs declares the module, and EVERY `mod` declaration of the name
-//         the interpreter calls it by (anywhere under src/) is `#[path = "..."]` resolving to that same file. Any
-//         other declaration of that name (an interpreter-local copy) means the module is not shared. A `mod <x>_core`
-//         (the shared-module convention) that is not such an include is an error, even before a pair calls it, and
-//         so is a `use ... as <name>` alias of a shared module;
+//       - the file: crates/windjammer-runtime/src/lib.rs declares the module, and EVERY `mod` declaration of its name
+//         under src/ is a top-level `#[path = "..."]` include resolving to that same file, in a file the crate roots
+//         (src/lib.rs, src/main.rs) reach through top-level `mod` declarations. That chain gives the include its full
+//         module path (`crate::interpreter::mime_core`). Any other declaration of the name (an interpreter-local copy)
+//         means the module is not shared. A `mod <x>_core` (the shared-module convention) that is not such an include
+//         is an error, even before a pair calls it; so is a `use ... as <name>` alias of a shared module, and any other
+//         item that binds a shared module's name (`struct`, `fn`, `const`, ..., or a single-line `use` of another path);
 //       - the adapters: each body is ONE expression that converts arguments, makes exactly one call into the shared
-//         file (the runtime writes it `crate::<module>::<fn>(`) and converts the result. Allowed: calls of listed
+//         file BY ITS FULL PATH (`crate::mime_core::f(` in the runtime, `crate::interpreter::mime_core::f(` in the
+//         interpreter; a short `mime_core::f(` is a finding, as any import or local item could rebind it) and converts
+//         the result. Allowed: calls of listed
 //         conversions (tests/ledgers/std_onebody_conversions.txt, `callee | reason`; a method is `.name`), field
 //         reads, `?`, `&`/`*` references, literals, closures whose body follows the same rules and uses every
 //         parameter, and one `match` whose scrutinee is the core call and whose arms bind (no `_`, no literal or
@@ -27,15 +31,18 @@
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
 //       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
 //
-//   wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE] [--primitives FILE]
-//                                                      [--conversions FILE] [--write] [--top N] [--list]
-//   wj run --interpret scripts/wj/std_onebody_gate.wj --selftest
+//   WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE]
+//                    [--primitives FILE] [--conversions FILE] [--write] [--top N] [--list]
+//   WJ_ECOSYSTEM=DIR wj run --interpret --allow fs.read=TMP/** --allow fs.write=TMP/** scripts/wj/std_onebody_gate.wj --selftest
 //
+// WJ_ECOSYSTEM names a windjammer-ecosystem checkout (the script's packages resolve from it; a checkout at the
+// repository root is found without it). TMP is the system temp directory, where --selftest builds its trees.
 // Run from the repository root (or pass --root). --write stores the current counted pairs as the baseline.
 // --conversions defaults to ROOT/tests/ledgers/std_onebody_conversions.txt.
 // --selftest builds small trees in the temp directory (one clean shared body, then plants: logic in only one engine,
 // a branch in either adapter, an interpreter-local copy of the core, ...) and checks each goes green or red as stated.
 // Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count non-blank, non-comment lines.
+use std::collections::HashMap
 use std::env
 use std::fs
 use std::process
@@ -266,16 +273,21 @@ fn size_of(raw: Vec<string>, from: usize, to: usize) -> usize {
 
 // ---- Which modules both engines compile from one source file (decided from declarations only)
 
-/// A module one engine calls by `name` whose source is `file` (a normalized path).
+/// A shared module as one engine reaches it: the `name` it is declared as, its source `file` (a normalized path), and
+/// its full module `path` from the crate root (`crate::interpreter::mime_core`, `crate::mime_core`). Adapters must
+/// call the core by that full path, so no import, local item or alias can stand in for it.
 struct CoreMod {
     name: string,
     file: string,
+    path: string,
 }
 
 /// A `mod name;` / `mod name { ... }` declaration, with the `#[path = "..."]` above it ("" when there is none).
+/// `nested` is a declaration inside a block (an inline module, a function): its module path is not the file's.
 struct ModDecl {
     name: string,
     inline: bool,
+    nested: bool,
     path: string,
     file: string,
     line: usize,
@@ -288,12 +300,23 @@ struct Alias {
     line: usize,
 }
 
+/// An item other than a `mod` that binds `name`: `kind` is `struct`, `enum`, `fn`, ..., or `use` (then `target` is
+/// the imported path, written `a::b::name`).
+struct NamedItem {
+    name: string,
+    kind: string,
+    target: string,
+    file: string,
+    line: usize,
+}
+
 /// The shared modules seen from each engine, and the declarations that break the sharing.
 struct Cores {
     interp: Vec<CoreMod>,
     runtime: Vec<CoreMod>,
     errors: Vec<string>,
 }
+
 
 // `path` with `\` as `/`, and `.` and `name/..` segments resolved lexically.
 fn normalize(path: string) -> string {
@@ -351,9 +374,123 @@ fn path_attr(raw: Vec<string>, l: usize) -> string {
 struct SrcFacts {
     decls: Vec<ModDecl>,
     aliases: Vec<Alias>,
+    items: Vec<NamedItem>,
 }
 
-// Module declarations and `as` aliases of one source file (raw lines; comment lines skipped).
+// `t` without a leading visibility (`pub`, `pub(crate)`, ...).
+fn without_vis(t: string) -> string {
+    if t.starts_with("pub(") {
+        return match t.find(")") {
+            Some(e) => t[e + 1..].trim_start().to_string(),
+            None => t,
+        }
+    }
+    if t.starts_with("pub ") {
+        return t[4..].trim_start().to_string()
+    }
+    t
+}
+
+// The definition a source line starts (`struct name`, `fn name`, ...); an empty name when it starts none.
+fn item_head(t0: string) -> NamedItem {
+    let mut t = without_vis(t0)
+    let mut more = true
+    while more {
+        more = false
+        for q in ["unsafe ", "async ", "default ", "extern \"C\" "] {
+            if t.starts_with(q) {
+                t = t[q.len()..].trim_start().to_string()
+                more = true
+            }
+        }
+    }
+    if t.starts_with("const fn ") {
+        t = t[6..].to_string()
+    }
+    if t.starts_with("static mut ") {
+        t = "static " + t[11..].to_string()
+    }
+    for k in ["struct", "enum", "union", "trait", "type", "fn", "const", "static", "macro_rules!"] {
+        let name = ident_after(t, k + " ")
+        if name != "" {
+            return NamedItem { name: name, kind: k, target: "", file: "", line: 0 }
+        }
+    }
+    NamedItem { name: "", kind: "", target: "", file: "", line: 0 }
+}
+
+// The names a single-line `use` binds, each with the path it imports (`a::b::name`): `use a::b::name;`,
+// `use a::b::name::{self, ...};` and `use a::{name, other};` (an `x as y` element is an alias, checked separately).
+fn use_bindings(t0: string) -> Vec<NamedItem> {
+    let mut out: Vec<NamedItem> = Vec::new()
+    let t = without_vis(t0)
+    if !t.starts_with("use ") {
+        return out
+    }
+    let mut p = t[4..].trim().to_string()
+    if p.ends_with(";") {
+        p = p[..p.len() - 1].trim().to_string()
+    }
+    match p.find("::{") {
+        Some(i) => {
+            let prefix = p[..i].to_string()
+            let inner = p[i + 3..].replace("}", "")
+            for e0 in inner.split(",") {
+                let e = e0.trim()
+                if e == "self" {
+                    let name = match prefix.rfind("::") {
+                        Some(k) => prefix[k + 2..].to_string(),
+                        None => prefix,
+                    }
+                    out.push(NamedItem { name: name, kind: "use", target: prefix, file: "", line: 0 })
+                } else if e != "" && !e.contains(" ") && !e.contains("::") && !e.contains("{") && e != "*" {
+                    out.push(NamedItem { name: e, kind: "use", target: "${prefix}::${e}", file: "", line: 0 })
+                }
+            }
+        },
+        None => {
+            if !p.contains(" as ") && !p.contains("{") {
+                let name = match p.rfind("::") {
+                    Some(k) => p[k + 2..].to_string(),
+                    None => p,
+                }
+                if name != "" && name != "*" {
+                    out.push(NamedItem { name: name, kind: "use", target: p, file: "", line: 0 })
+                }
+            }
+        },
+    }
+    out
+}
+
+// `target` of a `use` in the module at `here` as a path from the crate root, "" when it starts elsewhere
+// (another crate). `self::` and `super::` resolve against `here`.
+fn from_crate_root(target: string, here: string) -> string {
+    if target.starts_with("crate::") {
+        return target
+    }
+    if here == "" {
+        return ""
+    }
+    let mut segs: Vec<string> = here.split("::").collect()
+    let mut rest = target
+    if rest.starts_with("self::") {
+        rest = rest[6..].to_string()
+    } else if !rest.starts_with("super::") {
+        return ""
+    }
+    while rest.starts_with("super::") {
+        if segs.len() <= 1 {
+            return ""
+        }
+        segs.pop()
+        rest = rest[7..].to_string()
+    }
+    segs.join("::") + "::" + rest
+}
+
+// Module declarations, `as` aliases and named items of one source file (raw lines; comment lines skipped). A
+// declaration's nesting is decided on the comment- and literal-stripped text, only for files with a `mod x;`.
 fn src_facts(f: string) -> SrcFacts {
     let text = match fs.read_to_string(f) {
         Ok(t) => t,
@@ -362,14 +499,15 @@ fn src_facts(f: string) -> SrcFacts {
     let raw: Vec<string> = text.split("\n").collect()
     let mut decls: Vec<ModDecl> = Vec::new()
     let mut aliases: Vec<Alias> = Vec::new()
+    let mut items: Vec<NamedItem> = Vec::new()
     let mut l = 0
     while l < raw.len() {
-        let mut t = raw[l].trim_start()
-        if t.starts_with("//") {
+        let t0 = raw[l].trim_start()
+        if t0.starts_with("//") {
             l = l + 1
             continue
         }
-        let mut rest = t
+        let mut rest = t0
         while rest.contains(" as ") {
             let at = match rest.find(" as ") {
                 Some(i) => i,
@@ -381,33 +519,60 @@ fn src_facts(f: string) -> SrcFacts {
                 aliases.push(Alias { name: name, file: f, line: l + 1 })
             }
         }
-        if t.starts_with("pub(") {
-            match t.find(")") {
-                Some(e) => {
-                    t = t[e + 1..].trim_start()
-                },
-                None => {},
-            }
-        } else if t.starts_with("pub ") {
-            t = t[4..].trim_start()
-        }
+        let t = without_vis(t0)
         if t.starts_with("mod ") {
             let name = ident_after(t, "mod ")
             let after = t[4 + name.len()..].trim_start()
             if name != "" && (after.starts_with(";") || after.starts_with("{")) {
-                decls.push(ModDecl { name: name, inline: after.starts_with("{"), path: path_attr(raw, l), file: f, line: l + 1 })
+                decls.push(ModDecl { name: name, inline: after.starts_with("{"), nested: false, path: path_attr(raw, l), file: f, line: l + 1 })
+            }
+        } else {
+            let it = item_head(t0)
+            if it.name != "" {
+                items.push(NamedItem { name: it.name, kind: it.kind, target: "", file: f, line: l + 1 })
+            }
+            for u in use_bindings(t0) {
+                items.push(NamedItem { name: u.name, kind: "use", target: u.target, file: f, line: l + 1 })
             }
         }
         l = l + 1
     }
-    SrcFacts { decls: decls, aliases: aliases }
+    let mut file_decls = false
+    for d in decls {
+        if !d.inline {
+            file_decls = true
+        }
+    }
+    if file_decls {
+        // brace depth at the start of each declaration's line (only `mod x;` needs it: an inline module's own path
+        // is never followed)
+        let code: Vec<string> = strip(text).split("\n").collect()
+        let mut depth = 0
+        let mut at = 0
+        let mut out: Vec<ModDecl> = Vec::new()
+        for d in decls {
+            while at < d.line - 1 && at < code.len() {
+                for c in code[at].chars() {
+                    if c == '{' {
+                        depth = depth + 1
+                    } else if c == '}' {
+                        depth = depth - 1
+                    }
+                }
+                at = at + 1
+            }
+            out.push(ModDecl { name: d.name, inline: d.inline, nested: depth != 0, path: d.path, file: d.file, line: d.line })
+        }
+        decls = out
+    }
+    SrcFacts { decls: decls, aliases: aliases, items: items }
 }
 
-// The modules windjammer-runtime's lib.rs declares, with the file each one is.
+// The modules windjammer-runtime's lib.rs declares at its top level, with the file each one is.
 fn runtime_mods(rt_root: string) -> Vec<CoreMod> {
     let mut out: Vec<CoreMod> = Vec::new()
     for d in src_facts("${rt_root}/lib.rs").decls {
-        if d.inline {
+        if d.inline || d.nested {
             continue
         }
         let file = if d.path != "" {
@@ -418,7 +583,7 @@ fn runtime_mods(rt_root: string) -> Vec<CoreMod> {
             normalize("${rt_root}/${d.name}.rs")
         }
         if fs.exists(file) {
-            out.push(CoreMod { name: d.name, file: file })
+            out.push(CoreMod { name: d.name, file: file, path: "crate::${d.name}" })
         }
     }
     out
@@ -433,26 +598,91 @@ fn file_of(mods: Vec<CoreMod>, name: string) -> string {
     ""
 }
 
+// The file a top-level `mod name;` (no #[path]) in `parent` loads: next to a crate root or `mod.rs`, else in the
+// directory named after `parent`'s stem; `name.rs` or `name/mod.rs`. "" when neither exists.
+fn child_file(parent: string, name: string, roots: Vec<string>) -> string {
+    let base = if roots.contains(parent) || parent.ends_with("/mod.rs") {
+        dir_of(parent)
+    } else {
+        parent[..parent.len() - 3].to_string()
+    }
+    if fs.exists("${base}/${name}.rs") {
+        return normalize("${base}/${name}.rs")
+    }
+    if fs.exists("${base}/${name}/mod.rs") {
+        return normalize("${base}/${name}/mod.rs")
+    }
+    ""
+}
+
+// The module path of every file the crate roots reach through top-level `mod` declarations (`crate`, then
+// `crate::a`, `crate::a::b`, ...): the only paths an adapter's full core path is checked against.
+fn module_paths(roots: Vec<string>, facts: HashMap<string, SrcFacts>) -> HashMap<string, string> {
+    let mut paths: HashMap<string, string> = HashMap::new()
+    let mut queue: Vec<string> = Vec::new()
+    for r in roots {
+        if facts.contains_key(r) && !paths.contains_key(r) {
+            paths.insert(r, "crate")
+            queue.push(r)
+        }
+    }
+    let mut q = 0
+    while q < queue.len() {
+        let f = queue[q]
+        q = q + 1
+        let here = match paths.get(f) {
+            Some(p) => p.clone(),
+            None => "",
+        }
+        let decls = match facts.get(f) {
+            Some(x) => x.decls.clone(),
+            None => Vec::new(),
+        }
+        for d in decls {
+            if d.inline || d.nested {
+                continue
+            }
+            let child = if d.path != "" { normalize("${dir_of(f)}/${d.path}") } else { child_file(f, d.name, roots) }
+            if child != "" && facts.contains_key(child) && !paths.contains_key(child) {
+                paths.insert(child, "${here}::${d.name}")
+                queue.push(child)
+            }
+        }
+    }
+    paths
+}
+
 // The modules the interpreter crate (`src_root`) compiles from a runtime source file: a name all of whose `mod`
-// declarations are `#[path]` includes of one file that windjammer-runtime's lib.rs declares. A declaration of such a
-// name, or of a `<x>_core` name, with any other source is an error; so is a `use ... as` alias of a shared name.
+// declarations are top-level `#[path]` includes, in files the crate roots reach, of one file that windjammer-runtime's
+// lib.rs declares. A declaration of such a name, or of a `<x>_core` name, with any other source is an error; so is a
+// `use ... as` alias of a shared name, and any other item (struct, fn, const, `use` of another path, ...) that
+// binds a shared name.
 fn shared_cores(src_root: string, rt_root: string) -> Cores {
     let rt = runtime_mods(rt_root)
     let mut rt_files: Vec<string> = Vec::new()
     for m in rt {
         rt_files.push(m.file)
     }
+    let mut facts: HashMap<string, SrcFacts> = HashMap::new()
     let mut decls: Vec<ModDecl> = Vec::new()
     let mut aliases: Vec<Alias> = Vec::new()
-    for f in walk(src_root, ".rs", Vec::new()) {
-        let facts = src_facts(f)
-        for d in facts.decls {
+    let mut items: Vec<NamedItem> = Vec::new()
+    for f0 in walk(src_root, ".rs", Vec::new()) {
+        let f = normalize(f0)
+        let x = src_facts(f)
+        for d in x.decls {
             decls.push(d)
         }
-        for a in facts.aliases {
+        for a in x.aliases {
             aliases.push(a)
         }
+        for it in x.items {
+            items.push(it)
+        }
+        facts.insert(f, x)
     }
+    let roots = [normalize("${src_root}/lib.rs"), normalize("${src_root}/main.rs")]
+    let paths = module_paths(roots, facts)
     let mut names: Vec<string> = Vec::new()
     for d in decls {
         if !names.contains(d.name) {
@@ -464,43 +694,61 @@ fn shared_cores(src_root: string, rt_root: string) -> Cores {
     for n in names {
         let mut file = ""
         let mut one_file = true
+        let mut found: Vec<CoreMod> = Vec::new()
+        let mut bad: Vec<string> = Vec::new()
         for d in decls {
             if d.name != n {
                 continue
             }
             let target = if d.inline || d.path == "" { "" } else { normalize("${dir_of(d.file)}/${d.path}") }
-            if target != "" && rt_files.contains(target) {
-                if file == "" {
-                    file = target
-                } else if file != target {
-                    one_file = false
-                }
+            let parent = match paths.get(normalize(d.file)) {
+                Some(p) => p.clone(),
+                None => "",
+            }
+            let what = if d.inline {
+                "an inline body"
+            } else if d.path == "" {
+                "its own source file"
+            } else if !rt_files.contains(target) {
+                "#[path = \"${d.path}\"], which is not a module windjammer-runtime's lib.rs declares"
+            } else if d.nested {
+                "#[path] inside a block, where its module path is not the file's"
+            } else if parent == "" {
+                "#[path] in a file no top-level `mod` chain from src/lib.rs or src/main.rs reaches"
             } else {
+                ""
+            }
+            if what != "" {
+                one_file = false
+                bad.push("LOCAL core module: ${d.file}:${d.line} declares `mod ${n}` with ${what}; the interpreter must include the runtime's own file with #[path], so both engines compile one source")
+                continue
+            }
+            if file == "" {
+                file = target
+            } else if file != target {
                 one_file = false
             }
+            found.push(CoreMod { name: n, file: target, path: "${parent}::${n}" })
         }
         if one_file && file != "" {
-            interp.push(CoreMod { name: n, file: file })
+            for m in found {
+                interp.push(m)
+            }
         } else if n.ends_with("_core") {
             // A `<x>_core` is the shared-module convention, so a copy of one is reported even before a pair calls it.
             // Any other name declared both as an include and with its own source (two `model`s in different parents)
             // is simply not shared: a pair calling it stays counted.
-            for d in decls {
-                if d.name != n {
-                    continue
-                }
-                let target = if d.inline || d.path == "" { "" } else { normalize("${dir_of(d.file)}/${d.path}") }
-                if target == "" || !rt_files.contains(target) {
-                    let what = if d.inline { "an inline body" } else if d.path == "" { "its own source file" } else { "#[path = \"${d.path}\"], which is not a module windjammer-runtime's lib.rs declares" }
-                    errors.push("LOCAL core module: ${d.file}:${d.line} declares `mod ${n}` with ${what}; the interpreter must include the runtime's own file with #[path], so both engines compile one source")
-                }
+            for e in bad {
+                errors.push(e)
             }
         }
     }
     let mut runtime: Vec<CoreMod> = Vec::new()
     let mut shared_files: Vec<string> = Vec::new()
+    let mut core_paths: Vec<string> = Vec::new()
     for m in interp {
         shared_files.push(m.file)
+        core_paths.push(m.path)
     }
     for m in rt {
         if shared_files.contains(m.file) {
@@ -512,8 +760,26 @@ fn shared_cores(src_root: string, rt_root: string) -> Cores {
             errors.push("ALIAS of a shared core module: ${a.file}:${a.line} names something `${a.name}`; call the shared module by its own declaration")
         }
     }
+    for it in items {
+        if file_of(interp, it.name) == "" {
+            continue
+        }
+        if it.kind == "use" {
+            // an import of the include itself (`use crate::interpreter::mime_core;`) binds the same module
+            let here = match paths.get(it.file) {
+                Some(p) => p.clone(),
+                None => "",
+            }
+            if !core_paths.contains(from_crate_root(it.target, here)) {
+                errors.push("ITEM named after a shared core module: ${it.file}:${it.line} imports `${it.target}` as `${it.name}`; only the #[path] include itself may bind that name")
+            }
+            continue
+        }
+        errors.push("ITEM named after a shared core module: ${it.file}:${it.line} declares `${it.kind} ${it.name}`; a shared module's name binds only its #[path] include")
+    }
     Cores { interp: interp, runtime: runtime, errors: errors }
 }
+
 
 // ---- Adapter shape (tokens of comment- and literal-stripped source)
 
@@ -882,9 +1148,10 @@ struct Adapter {
     used: Vec<string>,
 }
 
-// Judge one engine's body. The runtime must write the call `crate::<module>::<fn>(` (a path that resolves through
-// lib.rs); the interpreter calls a module by the name its `#[path]` declaration gives.
-fn judge(b: Body, mods: Vec<CoreMod>, runtime_side: bool, conv: Vec<string>) -> Adapter {
+// Judge one engine's body. Both engines call the core by its full module path from the crate root
+// (`crate::mime_core::f(` in the runtime, `crate::interpreter::mime_core::f(` in the interpreter), resolved from the
+// module declarations; a short name (`mime_core::f(`) could mean any item in scope, so it is a finding.
+fn judge(b: Body, mods: Vec<CoreMod>, conv: Vec<string>) -> Adapter {
     if b.why != "" {
         return Adapter { core: "", why: b.why, used: Vec::new() }
     }
@@ -893,25 +1160,45 @@ fn judge(b: Body, mods: Vec<CoreMod>, runtime_side: bool, conv: Vec<string>) -> 
     let mut key = ""
     let mut at = 0
     let mut matches = 0
+    let mut short = ""
     let mut i = b.from
     while i < b.to {
         if toks[i].kind == "id" && toks[i].text == "match" {
             matches = matches + 1
         }
-        if toks[i].kind == "id" && i + 3 < b.to && is_op(toks[i + 1], "::") && toks[i + 2].kind == "id" && is_op(toks[i + 3], "(") {
-            let file = file_of(mods, toks[i].text)
-            let placed = if runtime_side {
-                i >= b.from + 2 && is_op(toks[i - 1], "::") && toks[i - 2].text == "crate" && (i == b.from + 2 || !is_op(toks[i - 3], "::"))
-            } else {
-                i == b.from || !is_op(toks[i - 1], ".")
+        let starts = i == b.from || !(is_op(toks[i - 1], "::") || is_op(toks[i - 1], "."))
+        if starts && toks[i].kind == "id" && toks[i].text == "crate" {
+            // `crate::a::b::...::f(`: the segments before `f` are the module path
+            let mut segs: Vec<string> = ["crate"]
+            let mut j = i + 1
+            while j + 1 < b.to && is_op(toks[j], "::") && toks[j + 1].kind == "id" {
+                segs.push(toks[j + 1].text)
+                j = j + 2
             }
-            if file != "" && placed {
-                calls = calls + 1
-                key = "${file}::${toks[i + 2].text}"
-                at = i + 3
+            if segs.len() >= 3 && j < b.to && is_op(toks[j], "(") {
+                let f = segs.pop().unwrap()
+                let module = segs.join("::")
+                for m in mods {
+                    if m.path == module {
+                        calls = calls + 1
+                        key = "${m.file}::${f}"
+                        at = j
+                    }
+                }
             }
+        } else if starts && toks[i].kind == "id" && file_of(mods, toks[i].text) != "" && i + 3 < b.to && is_op(toks[i + 1], "::") && toks[i + 2].kind == "id" && is_op(toks[i + 3], "(") && short == "" {
+            short = "${toks[i].text}::${toks[i + 2].text}"
         }
         i = i + 1
+    }
+    if calls == 0 && short != "" {
+        let mut full = ""
+        for m in mods {
+            if short.starts_with("${m.name}::") && full == "" {
+                full = "${m.path}::${short[m.name.len() + 2..]}"
+            }
+        }
+        return Adapter { core: "", why: "a call `${short}(` by a short name, which any import or local item could rebind; write the full path `${full}(`", used: Vec::new() }
     }
     if calls == 0 {
         return Adapter { core: "", why: "", used: Vec::new() }
@@ -1336,11 +1623,11 @@ fn run_gate(root: string, baseline: string, prims: string, conversions: string, 
                 size = size + it.size
                 let mut why = ""
                 if calls_core {
-                    let rt = judge(runtime_body(r.text), cores.runtime, true, conv)
+                    let rt = judge(runtime_body(r.text), cores.runtime, conv)
                     let mut judged: Vec<Adapter> = Vec::new()
                     let mut at: Vec<string> = Vec::new()
                     for n in natives {
-                        judged.push(judge(interp_body(n.text), cores.interp, false, conv))
+                        judged.push(judge(interp_body(n.text), cores.interp, conv))
                         at.push("${n.file}:${n.line}")
                     }
                     why = why_counted(rt, "${r.file}:${r.line}", judged, at)
@@ -1406,7 +1693,7 @@ fn run_gate(root: string, baseline: string, prims: string, conversions: string, 
     now.sort_by(|a, b| a.key.cmp(b.key))
     if write {
         let mut body = "# std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.\n"
-        body += "# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write\n"
+        body += "# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj --write\n"
         for c in now {
             body += "${c.key} | ${c.size}\n"
         }
@@ -1504,11 +1791,11 @@ fn runtime_dup(body: string) -> string {
 }
 
 fn native_dup(body: string) -> string {
-    "use crate::interpreter::m_core;\npub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n" + body + "    });\n}\n"
+    "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n" + body + "    });\n}\n"
 }
 
 // One declared std function `m::dup` whose logic lives in m_core/mod.rs, which the interpreter includes by #[path];
-// both engines' bodies are thin adapters over `m_core::dup`.
+// both engines' bodies are thin adapters over `m_core::dup`, each calling it by its full path.
 fn clean_tree() -> Vec<FileSpec> {
     let rt_fn = "crates/windjammer-runtime/src/m.rs"
     let native = "src/interpreter/builtins/m.rs"
@@ -1519,8 +1806,10 @@ fn clean_tree() -> Vec<FileSpec> {
     f = with_file(f, "crates/windjammer-runtime/src/lib.rs", "pub mod m;\npub mod m_core;\n")
     f = with_file(f, "crates/windjammer-runtime/src/m_core/mod.rs", "pub fn dup(x: i64) -> i64 {\n    (x + 1) * 2 - 2\n}\n")
     f = with_file(f, rt_fn, runtime_dup("    crate::m_core::dup(x)\n"))
+    f = with_file(f, "src/lib.rs", "pub mod interpreter;\n")
+    f = with_file(f, "src/interpreter/builtins/mod.rs", "pub mod m;\n")
     f = with_file(f, interp_mod, "pub mod builtins;\n// the core is one source shared with windjammer-runtime\n#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n")
-    f = with_file(f, native, native_dup("        Ok(Value::int(m_core::dup(int(&a, 0)?)))\n"))
+    f = with_file(f, native, native_dup("        Ok(Value::int(crate::interpreter::m_core::dup(int(&a, 0)?)))\n"))
     f = with_file(f, "tests/ledgers/std_onebody_conversions.txt", "Ok | wraps the native's result\nValue::int | an int as an interpreter value\nint | argument 0 as an int\n")
     f
 }
@@ -1545,16 +1834,26 @@ fn selftest_cases() -> Vec<Case> {
     let local = with_file(with_file(clean, interp_mod, "pub mod builtins;\npub(crate) mod m_core;\n"), "src/interpreter/m_core.rs", "pub fn dup(x: i64) -> i64 {\n    (x + 1) * 2 - 3\n}\n")
     cases.push(plant("P3 interpreter-local copy of the core", local, ["LOCAL core module", "declares `mod m_core` with its own source file", dup]))
     // P4: a special case before the core call in the interpreter adapter
-    cases.push(plant("P4 branch in the interpreter adapter", with_file(clean, native, native_dup("        let x = int(&a, 0)?;\n        if x == 7 {\n            return Ok(Value::int(0));\n        }\n        Ok(Value::int(m_core::dup(x)))\n")), [dup, "interpreter adapter", "`let`"]))
+    cases.push(plant("P4 branch in the interpreter adapter", with_file(clean, native, native_dup("        let x = int(&a, 0)?;\n        if x == 7 {\n            return Ok(Value::int(0));\n        }\n        Ok(Value::int(crate::interpreter::m_core::dup(x)))\n")), [dup, "interpreter adapter", "`let`"]))
     // more ways to diverge while keeping the core call
     cases.push(plant("P5 #[path] to an interpreter copy", with_file(with_file(clean, interp_mod, "pub mod builtins;\n#[path = \"copy/m_core.rs\"]\npub(crate) mod m_core;\n"), "src/interpreter/copy/m_core.rs", "pub fn dup(x: i64) -> i64 {\n    x\n}\n"), ["LOCAL core module", dup]))
     cases.push(plant("P6 logic without control flow (an unlisted call)", with_file(clean, rt_fn, runtime_dup("    crate::m_core::dup(x.abs())\n")), [dup, "not a listed conversion"]))
-    cases.push(plant("P7 an operator around the core call", with_file(clean, native, native_dup("        Ok(Value::int(m_core::dup(int(&a, 0)?) + 1))\n")), [dup, "the operator `+`"]))
-    cases.push(plant("P8 a match arm that tests the core's result", with_file(clean, native, native_dup("        Ok(match m_core::dup(int(&a, 0)?) {\n            0 => Value::int(0),\n            n => Value::int(n),\n        })\n")), [dup, "tests a value"]))
+    cases.push(plant("P7 an operator around the core call", with_file(clean, native, native_dup("        Ok(Value::int(crate::interpreter::m_core::dup(int(&a, 0)?) + 1))\n")), [dup, "the operator `+`"]))
+    cases.push(plant("P8 a match arm that tests the core's result", with_file(clean, native, native_dup("        Ok(match crate::interpreter::m_core::dup(int(&a, 0)?) {\n            0 => Value::int(0),\n            n => Value::int(n),\n        })\n")), [dup, "tests a value"]))
     cases.push(plant("P9 the runtime does not declare the core", with_file(clean, "crates/windjammer-runtime/src/lib.rs", "pub mod m;\n"), ["LOCAL core module", dup]))
     cases.push(plant("P10 a use-alias names another module after the core", with_file(clean, "src/interpreter/builtins/other.rs", "use crate::interpreter::elsewhere as m_core;\n"), ["ALIAS of a shared core module"]))
     cases.push(plant("P11 the core file does not exist", with_file(clean, "crates/windjammer-runtime/src/m_core/mod.rs", "<none>"), ["LOCAL core module", dup]))
-    cases.push(plant("P12 the engines call different core functions", with_file(clean, native, native_dup("        Ok(Value::int(m_core::other(int(&a, 0)?)))\n")), [dup, "different shared functions"]))
+    cases.push(plant("P12 the engines call different core functions", with_file(clean, native, native_dup("        Ok(Value::int(crate::interpreter::m_core::other(int(&a, 0)?)))\n")), [dup, "different shared functions"]))
+    // E: the interpreter's core call must be the full path; a local item or import under the core's name is an error
+    let shadow = "pub struct m_core;\nimpl m_core {\n    pub fn dup(x: i64) -> i64 {\n        x\n    }\n}\n" + native_dup("        Ok(Value::int(m_core::dup(int(&a, 0)?)))\n")
+    cases.push(plant("P13 a local struct named after the core, called by its short name", with_file(clean, native, shadow), ["ITEM named after a shared core module", "declares `struct m_core`", dup, "by a short name"]))
+    cases.push(plant("P14 the right import, but a short-name call", with_file(clean, native, "use crate::interpreter::m_core;\n" + native_dup("        Ok(Value::int(m_core::dup(int(&a, 0)?)))\n")), [dup, "by a short name", "crate::interpreter::m_core::dup("]))
+    cases.push(plant("P15 an import of another module under the core's name", with_file(clean, "src/interpreter/builtins/other.rs", "use crate::interpreter::elsewhere::m_core;\n"), ["ITEM named after a shared core module", "imports `crate::interpreter::elsewhere::m_core`"]))
+    cases.push(plant("P16 the include sits in a file no crate root reaches", with_file(clean, "src/lib.rs", "pub mod other;\n"), ["LOCAL core module", "no top-level `mod` chain", dup]))
+    cases.push(plant("P17 a full path into a module that is not the include", with_file(clean, native, native_dup("        Ok(Value::int(crate::interpreter::builtins::m_core::dup(int(&a, 0)?)))\n")), [dup]))
+    // imports of the include itself are fine, from the crate root or relative to the importing module
+    let imports = with_file(with_file(clean, native, "use crate::interpreter::m_core;\nuse super::super::m_core::{self};\n" + native_dup("        Ok(Value::int(crate::interpreter::m_core::dup(int(&a, 0)?)))\n")), "src/interpreter/builtins/mod.rs", "pub mod m;\nuse super::m_core;\nuse crate::interpreter::{m_core, other};\n")
+    cases.push(Case { name: "clean: imports of the include itself", files: imports, green: true, needles: ["0 counted; 1 more share one core body"] })
     cases
 }
 

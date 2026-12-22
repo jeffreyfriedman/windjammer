@@ -1,5 +1,5 @@
 # std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.
-# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write
+# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj --write
 CliMatches.get | 11
 CliMatches.get_many | 17
 CliMatches.is_present | 11

@@ -364,13 +364,17 @@ fn register_csv_url_mime(r: &mut Registry) {
     });
 
     r.func("url::parse", |_, a| {
-        Ok(match url_core::parse(arg_str(&a, 0, "parse")?.as_str()) {
-            Ok(u) => Value::ok(url_value(&u)),
-            Err(e) => Value::err(s(&e)),
-        })
+        Ok(
+            match crate::interpreter::url_core::parse(arg_str(&a, 0, "parse")?.as_str()) {
+                Ok(u) => Value::ok(url_value(&u)),
+                Err(e) => Value::err(s(&e)),
+            },
+        )
     });
     r.func("url::format", |_, a| {
-        Ok(s(&url_core::format(&url_of(&arg(&a, 0, "format")?))))
+        Ok(s(&crate::interpreter::url_core::format(&url_of(&arg(
+            &a, 0, "format",
+        )?))))
     });
     r.func("url::join", |_, a| {
         let rel = arg_str(&a, 1, "join")?;
@@ -384,16 +388,16 @@ fn register_csv_url_mime(r: &mut Registry) {
         r.add_const(format!("mime::{}", n), s(v));
     }
     r.func("mime::from_extension", |_, a| {
-        Ok(s(mime_core::from_extension(&arg_str(
+        Ok(s(crate::interpreter::mime_core::from_extension(&arg_str(
             &a,
             0,
             "from_extension",
         )?)))
     });
     r.func("mime::from_path", |_, a| {
-        Ok(s(mime_core::from_path(std::path::Path::new(
-            arg_str(&a, 0, "from_path")?.as_str(),
-        ))))
+        Ok(s(crate::interpreter::mime_core::from_path(
+            std::path::Path::new(arg_str(&a, 0, "from_path")?.as_str()),
+        )))
     });
     r.func("mime::is_text", |_, a| {
         let m = arg_str(&a, 0, "is_text")?;

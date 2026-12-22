@@ -7,7 +7,7 @@
 //! `the_gate_selftest_plants_go_red` runs the script's own `--selftest`: the shared-core plants (logic in either
 //! adapter, an interpreter-local copy of a `_core` module, and the rest) must each fail, and the clean shape must pass.
 //! The script resolves packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or a checkout at the repository root);
-//! without it the tests skip and say so.
+//! without it the ledger fixtures skip and say so, and `the_gate_selftest_plants_go_red` fails (set WJ_ECOSYSTEM).
 #![cfg(unix)]
 
 use std::fs;
@@ -22,8 +22,14 @@ fn repo() -> PathBuf {
 
 fn ecosystem() -> Option<PathBuf> {
     let at_root = repo().join("windjammer-ecosystem");
-    let candidates = [std::env::var_os("WJ_ECOSYSTEM").map(PathBuf::from), Some(at_root)];
-    let found = candidates.into_iter().flatten().find(|p| p.join("packages").is_dir());
+    let candidates = [
+        std::env::var_os("WJ_ECOSYSTEM").map(PathBuf::from),
+        Some(at_root),
+    ];
+    let found = candidates
+        .into_iter()
+        .flatten()
+        .find(|p| p.join("packages").is_dir());
     if found.is_none() {
         eprintln!("SKIPPED: windjammer-ecosystem is not available (set WJ_ECOSYSTEM)");
     }
@@ -37,7 +43,10 @@ fn gate(eco: &Path, root: &Path, baseline: &Path, prims: &Path) -> (bool, String
     let out = Command::new(WJ)
         .args(["run", "--interpret"])
         .args(["--allow", &format!("fs.read={}", grant(root))])
-        .args(["--allow", &format!("fs.read={}", grant(baseline.parent().unwrap()))])
+        .args([
+            "--allow",
+            &format!("fs.read={}", grant(baseline.parent().unwrap())),
+        ])
         .args(["--allow", &format!("fs.read={}", grant(&repo()))])
         .arg(&script)
         .arg("--")
@@ -51,7 +60,11 @@ fn gate(eco: &Path, root: &Path, baseline: &Path, prims: &Path) -> (bool, String
         .current_dir(repo())
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     (out.status.success(), text)
 }
 
@@ -63,7 +76,10 @@ fn planted() -> tempfile::TempDir {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, body).unwrap();
     };
-    w("std/m.wj", "fn dup(x: int) -> int {\n    // wraps the runtime\n}\n");
+    w(
+        "std/m.wj",
+        "fn dup(x: int) -> int {\n    // wraps the runtime\n}\n",
+    );
     w(
         "crates/windjammer-runtime/src/m.rs",
         "pub fn dup(x: i64) -> i64 {\n    let a = x + 1;\n    let b = a * 2;\n    b - 2\n}\n",
@@ -190,8 +206,10 @@ fn shared(runtime: &str, native: &str) -> tempfile::TempDir {
         format!("pub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |_, a| {{\n{native}    }});\n}}\n"),
     )
     .unwrap();
-    // both engines compile the one core file: the runtime declares it, the interpreter includes it by #[path]
+    // both engines compile the one core file: the runtime declares it, the interpreter includes it by #[path] in a
+    // module the crate root reaches, which gives the include its full path `crate::interpreter::m_core`
     fs::write(rt.join("lib.rs"), "pub mod m;\npub mod m_core;\n").unwrap();
+    fs::write(t.path().join("src/lib.rs"), "pub mod interpreter;\n").unwrap();
     fs::write(
         t.path().join("src/interpreter/mod.rs"),
         "#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n",
@@ -207,7 +225,8 @@ fn shared(runtime: &str, native: &str) -> tempfile::TempDir {
 }
 
 const RUNTIME_CALLS_CORE: &str = "    crate::m_core::dup(x)\n";
-const NATIVE_CALLS_CORE: &str = "        Ok(Value::int(m_core::dup(int(&a, 0)?)))\n";
+const NATIVE_CALLS_CORE: &str =
+    "        Ok(Value::int(crate::interpreter::m_core::dup(int(&a, 0)?)))\n";
 
 fn gate_with_empty_ledgers(t: &tempfile::TempDir) -> Option<(bool, String)> {
     let eco = ecosystem()?;
@@ -234,9 +253,11 @@ fn two_thin_adapters_over_one_core_function_are_one_body() {
 fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
     let own_logic = "        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
     let only_a_comment = "        // m_core::dup(x)\n        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
-    let another_function = "        Ok(Value::int(m_core::other(int(&a, 0)?)))\n";
+    let another_function =
+        "        Ok(Value::int(crate::interpreter::m_core::other(int(&a, 0)?)))\n";
     // two lines, far under any size limit: logic is judged by shape, not by size
-    let branch = format!("        if int(&a, 0)? == 7 {{ return Ok(Value::int(0)); }}\n{NATIVE_CALLS_CORE}");
+    let branch =
+        format!("        if int(&a, 0)? == 7 {{ return Ok(Value::int(0)); }}\n{NATIVE_CALLS_CORE}");
     for (what, native) in [
         ("own logic", own_logic),
         ("a comment", only_a_comment),
@@ -267,7 +288,9 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
 /// The gate's built-in fixtures: every plant must go red and the clean shared-core tree green.
 #[test]
 fn the_gate_selftest_plants_go_red() {
-    let Some(eco) = ecosystem() else { return };
+    let eco = ecosystem().expect(
+        "the selftest needs windjammer-ecosystem: set WJ_ECOSYSTEM to a checkout (or clone it at the repository root)",
+    );
     let tmp = std::env::temp_dir().canonicalize().unwrap();
     let out = Command::new(WJ)
         .args(["run", "--interpret"])
@@ -279,7 +302,14 @@ fn the_gate_selftest_plants_go_red() {
         .current_dir(repo())
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(out.status.success(), "{text}");
-    assert!(text.contains("cases as expected") && !text.contains("NOT as expected"), "{text}");
+    assert!(
+        text.contains("cases as expected") && !text.contains("NOT as expected"),
+        "{text}"
+    );
 }
