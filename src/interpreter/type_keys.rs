@@ -187,25 +187,34 @@ impl Interpreter {
                             rest.iter().fold(p.clone(), |path, r| join(&path, r)),
                         );
                     }
-                    _ => match (self.modules[m].fallback, self.modules[0].children.get(s)) {
-                        (Some(fb), _) => return self.type_home_in(fb, &segs[i..], depth + 1),
-                        (None, Some(&c)) if is_prefix => c,
-                        _ if is_prefix => return TypeHome::Unknown,
-                        _ => {
-                            return self
-                                .std_glob_type(m, s)
-                                .map_or(TypeHome::Program, TypeHome::Std)
+                    _ => {
+                        if let Some(path) = self.std_glob_type(m, s).filter(|_| !is_prefix) {
+                            return TypeHome::Std(path);
                         }
-                    },
+                        match (self.modules[m].fallback, self.modules[0].children.get(s)) {
+                            // a function-body `use`: what it does not bind is the enclosing module's
+                            (Some(fb), _) => return self.type_home_in(fb, &segs[i..], depth + 1),
+                            (None, Some(&c)) if is_prefix => c,
+                            _ if is_prefix => return TypeHome::Unknown,
+                            _ => return TypeHome::Program,
+                        }
+                    }
                 },
             };
         }
         TypeHome::Program
     }
 
-    /// The std type a `use std::json::*` in module `m` brings in as `name`, unless `m` declares a `name` itself.
+    /// The std type a `use std::json::*` in module `m` brings in as `name`, unless `m` declares a `name` itself. The module
+    /// of a function-body `use` starts with a copy of the enclosing module's globs, which that module answers for.
     fn std_glob_type(&self, m: usize, name: &str) -> Option<String> {
-        let globs = &self.modules[m].std_globs;
+        let inherited = self.modules[m]
+            .fallback
+            .map_or(0, |fb| self.modules[fb].std_globs.len());
+        let globs = self.modules[m]
+            .std_globs
+            .get(inherited..)
+            .unwrap_or_default();
         if globs.is_empty() {
             return None;
         }
