@@ -54,6 +54,7 @@ fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
         "process=git".to_string(),
         "process=uname".to_string(),
         "process=hostname".to_string(),
+        "process=powershell".to_string(),
         format!("process={w}/bin/ivr_exe"),
         format!("process={w}/bin/ivr_exe.exe"),
         format!("fs.write={w}/**"),

@@ -55,6 +55,9 @@ pub fn register(r: &mut Registry) {
 
 // ======================================================================= json
 
+/// The std type a `json::Value` is, as [`Registry::std_type`] names it.
+pub(super) const JSON_VALUE: &str = "json::Value";
+
 /// A document. Test builds also keep the count of nodes copied out of it (`json_copy`): the op count the ratchet reads, kept on
 /// the object so it needs no `static` or `thread_local`.
 struct JsonObj(
@@ -63,7 +66,8 @@ struct JsonObj(
 );
 native!(JsonObj, "JsonValue");
 
-fn jv(v: serde_json::Value) -> Value {
+/// A host `json::Value` holding `v`.
+pub(super) fn jv(v: serde_json::Value) -> Value {
     Value::Native(Rc::new(JsonObj(
         RefCell::new(v),
         #[cfg(test)]
@@ -123,6 +127,7 @@ fn encoded(it: &Interpreter, v: &Value, pretty: bool) -> Value {
 }
 
 fn register_json(r: &mut Registry) {
+    r.type_name(JSON_VALUE);
     r.func("json::parse", |_, a| {
         Ok(match serde_json::from_str::<serde_json::Value>(arg_str(&a, 0, "parse")?.as_str()) {
             Ok(v) => Value::ok(jv(v)),
