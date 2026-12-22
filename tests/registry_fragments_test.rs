@@ -54,7 +54,7 @@ fn one_table(f: &fragments::Fragment, key: &str, field: &str, problems: &mut Vec
 /// Every problem with the registries under `root` (empty: all well formed).
 fn registry_problems(root: &Path) -> Vec<String> {
     let mut problems = Vec::new();
-    let mut take = |r: Result<Vec<fragments::Fragment>, Vec<String>>, problems: &mut Vec<String>| r.unwrap_or_else(|p| {
+    let take = |r: Result<Vec<fragments::Fragment>, Vec<String>>, problems: &mut Vec<String>| r.unwrap_or_else(|p| {
         problems.extend(p);
         Vec::new()
     });
