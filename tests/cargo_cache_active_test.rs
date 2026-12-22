@@ -177,3 +177,114 @@ fn a_second_build_waits_for_the_first_to_finish_with_the_tree() {
         "the build lock counts as recent build output"
     );
 }
+
+/// A locked `.wj-build.lock` alone makes a tree held, so a prune never removes a tree (and the lock inside it) while
+/// a `wj test` run owns it.
+#[test]
+fn a_locked_build_lock_alone_marks_the_tree_held() {
+    let scr = Scratch::new("cache-build-held");
+    let tree = scr.join("verify");
+    assert!(!active::held(&tree));
+    let build = active::serialize_builds(&tree).expect("build lock");
+    assert!(
+        active::held(&tree),
+        "a prune would treat a tree under a held build lock as free"
+    );
+    drop(build);
+    assert!(!active::held(&tree));
+}
+
+/// Fail closed: a lock that cannot be opened is an error naming the lock path, never a run without the lock.
+#[test]
+fn a_build_lock_that_cannot_be_opened_is_an_error_naming_the_path() {
+    let scr = Scratch::new("cache-build-fail");
+    let tree = scr.join("verify");
+    // a directory where the lock file belongs: opening it for append fails on every OS
+    fs::create_dir_all(tree.join(".wj-build.lock")).unwrap();
+    let err = active::serialize_builds(&tree)
+        .err()
+        .expect("must not hand out a lock");
+    assert!(
+        err.contains(".wj-build.lock"),
+        "the error does not name the lock path: {err}"
+    );
+    assert!(active::own_tree(&tree).is_err());
+}
+
+/// The ordering gate. A run owns its verify tree (`own_tree`: hold, then build lock) before its own `reclaim`; an
+/// aggressive prune during the held build must leave the tree and the very same lock file in place, so the next run
+/// contends on the same lock instead of creating a fresh one. With the old order (build lock only, no hold, and a
+/// `held` that ignores the build lock) the prune deletes the tree and this goes red.
+#[test]
+fn a_prune_during_a_held_build_keeps_the_tree_and_its_lock_file() {
+    let scr = Scratch::new("cache-build-order");
+    let root = scr.join("root");
+    scratch::run_ignored_test_in_child(
+        module_path!(),
+        "prune_during_build_body",
+        &[("WJ_CARGO_TARGET_ROOT", root.as_os_str())],
+    );
+}
+
+#[test]
+#[ignore = "child body of a_prune_during_a_held_build_keeps_the_tree_and_its_lock_file"]
+fn prune_during_build_body() {
+    if !scratch::in_test_child() {
+        return;
+    }
+    let root = std::path::PathBuf::from(
+        std::env::var_os("WJ_CARGO_TARGET_ROOT").expect("root from the parent"),
+    );
+    let _ = fs::remove_dir_all(&root);
+    populate(&root);
+    let verify = cargo_cache::target_dir(TargetKind::Verify);
+    let owned = active::own_tree(&verify).expect("own the verify tree");
+    let lock_path = verify.join(".wj-build.lock");
+    let ident = |p: &Path| {
+        let m = fs::metadata(p).expect("lock file exists");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            (m.dev(), m.ino())
+        }
+        #[cfg(not(unix))]
+        {
+            (m.len(), 0u64)
+        }
+    };
+    let before = ident(&lock_path);
+    cargo_cache::prune(aggressive(false));
+    // the old tree is hours old: only the hold keeps it
+    assert!(
+        verify.join("debug/deps/libx.rlib").exists(),
+        "a prune deleted the verify tree under a held build"
+    );
+    assert!(lock_path.exists(), "a prune removed the held build lock");
+    assert_eq!(
+        ident(&lock_path),
+        before,
+        "the build lock file was replaced"
+    );
+    drop(owned);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// `wj test` must take the tree before its own `reclaim` (the order that lets a prune delete the held lock).
+#[test]
+fn wj_test_owns_the_verify_tree_before_it_reclaims() {
+    let src = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/test_runner/mod.rs"
+    ))
+    .unwrap();
+    let own = src
+        .find("active::own_tree(")
+        .expect("test runner owns the verify tree");
+    let reclaim = src
+        .find("cargo_cache::reclaim()")
+        .expect("test runner reclaims");
+    assert!(
+        own < reclaim,
+        "reclaim runs before the verify tree is owned"
+    );
+}

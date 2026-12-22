@@ -144,10 +144,17 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         println!();
     }
 
-    // Own the verify tree for the whole cargo run (compile, unit tests, doc tests): see `active::serialize_builds`.
-    let build_lock = crate::cargo_cache::active::serialize_builds(&crate::cargo_cache::target_dir(
-        crate::cargo_cache::TargetKind::Verify,
-    ));
+    // Own the verify tree for the whole cargo run (compile, unit tests, doc tests) before anything can prune it,
+    // this run's own `reclaim` included: see `active::own_tree`. No lock, no cargo: an unserialized run is the
+    // race the lock exists to prevent.
+    let verify_tree = crate::cargo_cache::target_dir(crate::cargo_cache::TargetKind::Verify);
+    let build_lock = match crate::cargo_cache::active::own_tree(&verify_tree) {
+        Ok(lock) => lock,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&temp_dir);
+            anyhow::bail!("{e}; not running cargo test unserialized");
+        }
+    };
     let _ = crate::cargo_cache::reclaim();
     let mut cmd = Command::new("cargo");
     cmd.arg("test").current_dir(&temp_dir);
