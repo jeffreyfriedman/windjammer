@@ -23,7 +23,7 @@ use tempfile::TempDir;
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
-/// `text` without ANSI colour escape sequences (`ESC [ ... letter`).
+/// `text` without ANSI color escape sequences (`ESC [ ... letter`).
 fn strip_ansi(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
