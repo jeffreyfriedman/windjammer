@@ -1,0 +1,50 @@
+name: Dependency audit
+
+# cargo-audit over every tracked Cargo.lock (scripts/cargo_audit_gate.wj; SECURITY.md). A vulnerability fails the job;
+# warnings (unmaintained, unsound, yanked) are reported and allowed. The weekly run catches advisories published
+# after the last commit.
+on:
+  push:
+    branches: [ main, 'next/**' ]
+  pull_request:
+    branches: [ main, 'next/**' ]
+  schedule:
+    - cron: '17 5 * * 1'
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: "sccache"
+
+jobs:
+  cargo-audit:
+    name: cargo-audit (every tracked Cargo.lock)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Install cargo-audit (pinned)
+        run: cargo install cargo-audit --locked --version 0.23.0
+
+      - name: Build wj
+        run: cargo build --release --bin wj
+
+      - name: Gate selftest (vulnerability fails, warning passes, no scan never passes)
+        run: ./target/release/wj run scripts/cargo_audit_gate.wj --selftest
+
+      - name: Audit every tracked Cargo.lock
+        run: ./target/release/wj run --allow process --allow 'fs.read=**' scripts/cargo_audit_gate.wj .
+
+      - name: Planted vulnerable lock turns the gate red (tests/cargo_audit_gate.rs)
+        run: cargo test --release --test cargo_audit_gate
