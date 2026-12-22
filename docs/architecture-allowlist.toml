@@ -427,13 +427,11 @@
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
 # ratchet-raise 3781: split out of ir_call_site.rs, whose 10377-line row is gone; no code added
-"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 3781
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 3775
 
-"src/codegen/rust/method_call_expression_generation/finalize.rs" = 2125
+"src/codegen/rust/method_call_expression_generation/finalize.rs" = 2122
 
-"src/codegen/rust/self_analysis.rs" = 2025
-
-"src/codegen/rust/statement_generation.rs" = 2410
+"src/codegen/rust/statement_generation.rs" = 2409
 
 "src/codegen/rust/stdlib_method_traits.rs" = 2423
 
@@ -473,7 +471,7 @@
 
 "src/codegen/rust/call_expression_generation/function_call_generation.rs::generate_plain_function_call" = 670
 
-"src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 667
+"src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 642
 
 "src/codegen/rust/call_signature_resolution.rs::effective_param_ownership" = 311
 
@@ -501,13 +499,13 @@
 "src/codegen/rust/ir_call_site/auto_clone.rs::maybe_auto_clone_call_arg" = 307
 
 # ratchet-raise 3763: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-"src/codegen/rust/ir_call_site/call_site_coercion.rs::apply_ir_call_site_coercion" = 3763
+"src/codegen/rust/ir_call_site/call_site_coercion.rs::apply_ir_call_site_coercion" = 3757
 
 # ratchet-raise 353: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/forwarder_and_copy_aggregate.rs::apply_post_ir_forwarder_owned_outer_and_reuse" = 353
 
 # ratchet-raise 1232: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs::reconcile_post_ir_mut_borrow_and_owned_peel" = 1232
+"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs::reconcile_post_ir_mut_borrow_and_owned_peel" = 1229
 
 # ratchet-raise 383: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/ownership_contract.rs::enforce_call_site_ownership_contract" = 383
@@ -521,13 +519,13 @@
 
 "src/codegen/rust/match_statement_generation.rs::generate_match_statement" = 1200
 
-"src/codegen/rust/method_call_expression_generation/arguments.rs::mc_build_method_call_arg_strings" = 947
+"src/codegen/rust/method_call_expression_generation/arguments.rs::mc_build_method_call_arg_strings" = 936
 
-"src/codegen/rust/method_call_expression_generation/finalize.rs::mc_finalize_method_call_expression" = 2109
+"src/codegen/rust/method_call_expression_generation/finalize.rs::mc_finalize_method_call_expression" = 2106
 
 "src/codegen/rust/method_call_expression_generation/receiver.rs::mc_build_method_receiver_string" = 317
 
-"src/codegen/rust/program_generation.rs::generate_program" = 989
+"src/codegen/rust/program_generation.rs::generate_program" = 979
 
 "src/codegen/rust/stdlib_method_signatures.rs::init_stdlib_method_signatures" = 345
 

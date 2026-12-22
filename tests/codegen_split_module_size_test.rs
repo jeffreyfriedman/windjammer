@@ -19,7 +19,7 @@ const CEILING: usize = 1_500;
 
 /// Files above `CEILING` because one function alone exceeds it; the number is the file's size and may only fall.
 const EXCEPTIONS: &[(&str, usize)] =
-    &[("src/codegen/rust/ir_call_site/call_site_coercion.rs", 3_781)];
+    &[("src/codegen/rust/ir_call_site/call_site_coercion.rs", 3_775)];
 
 /// The monoliths the split replaced.
 const RETIRED: &[&str] = &[
