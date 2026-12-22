@@ -6,6 +6,9 @@
 //! function declared `pub`) must pass all three. The pairs are the gate's own mutation check: removing the `pub`
 //! from a passing program must fail, adding it to a failing one must pass.
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +26,7 @@ fn run(dir: &Path, args: &[&str]) -> (bool, String) {
 
 fn three_ways(name: &str) -> Vec<(&'static str, bool, String)> {
     let dir = fixture(name);
-    let out = std::env::temp_dir().join(format!("wj-vis-{name}-{}", std::process::id()));
+    let out = Scratch::new(&format!("vis-{name}"));
     let out_s = out.to_string_lossy().to_string();
     let mut v = Vec::new();
     for (label, args) in [
@@ -34,7 +37,6 @@ fn three_ways(name: &str) -> Vec<(&'static str, bool, String)> {
         let (ok, text) = run(&dir, &args);
         v.push((label, ok, text));
     }
-    let _ = std::fs::remove_dir_all(&out);
     v
 }
 

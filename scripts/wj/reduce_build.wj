@@ -1005,7 +1005,9 @@ fn make_toy(dir: string) {
 }
 
 fn selftest(mutant: bool) -> bool {
-    let tmp = strings.trim(out_of("mktemp -d /tmp/wj-reduce-selftest.XXXXXX"))
+    // one shell makes the directory and leaves a watcher that removes it (`trap ... EXIT`) once this process is gone,
+    // however it ends; the explicit `rm -rf` at the end of a normal run stays
+    let tmp = strings.trim(out_of("d=$(mktemp -d) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\""))
     make_toy(tmp)
     let check = "sh ${tmp}/check.sh"
     let needles: Vec<string> = ["ERROR-REPRO-HERE"]
