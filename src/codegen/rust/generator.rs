@@ -103,7 +103,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_impl_generic_type_params: Vec<String>,
     pub(crate) in_impl_block: bool, // true if currently generating code for an impl block
     // USIZE DETECTION: Track which struct fields have type usize (for auto-casting)
-    pub(crate) usize_struct_fields: std::collections::HashMap<String, std::collections::HashSet<String>>, // Struct name -> usize field names
+    pub(crate) usize_struct_fields:
+        std::collections::HashMap<String, std::collections::HashSet<String>>, // Struct name -> usize field names
     // METHOD RETURN TYPES: method name -> return type (usize auto-casts; infer_expression_type for MethodCall).
     pub(crate) method_return_types: std::collections::HashMap<String, Type>,
     // FUNCTION CONTEXT: Track current function parameters for compound assignment optimization
@@ -418,7 +419,8 @@ impl<'ast> CodeGenerator<'ast> {
         if self.recursion_depth > MAX_RECURSION_DEPTH {
             crate::neprintln!(
                 "🚨 RECURSION DEPTH EXCEEDED in {}: {} levels",
-                context, self.recursion_depth
+                context,
+                self.recursion_depth
             );
             return Err(format!(
                 "Maximum recursion depth ({}) exceeded in {}. Possible infinite recursion.",
@@ -431,7 +433,8 @@ impl<'ast> CodeGenerator<'ast> {
         if self.recursion_depth % 100 == 0 {
             crate::neprintln!(
                 "⚠️  High recursion depth in {}: {} levels",
-                context, self.recursion_depth
+                context,
+                self.recursion_depth
             );
         }
         Ok(())
@@ -821,10 +824,16 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> Option<crate::analyzer::FunctionSignature> {
         // A module-path receiver (`let r = store::Repo { .. }`) is its leaf type: methods register as `Repo::m`.
         let leaf = receiver_type.rsplit_once("::").map(|(_, l)| l);
-        self.method_sig_exact(receiver_type, method, arg_count).or_else(|| self.method_sig_exact(leaf?, method, arg_count))
+        self.method_sig_exact(receiver_type, method, arg_count)
+            .or_else(|| self.method_sig_exact(leaf?, method, arg_count))
     }
 
-    fn method_sig_exact(&self, receiver_type: &str, method: &str, arg_count: usize) -> Option<crate::analyzer::FunctionSignature> {
+    fn method_sig_exact(
+        &self,
+        receiver_type: &str,
+        method: &str,
+        arg_count: usize,
+    ) -> Option<crate::analyzer::FunctionSignature> {
         let qualified = format!("{receiver_type}::{method}");
         let finalize =
             crate::codegen::rust::call_signature_resolution::finalize_call_site_signature;
@@ -835,10 +844,12 @@ impl<'ast> CodeGenerator<'ast> {
             self.lookup_method_signature_on_receiver_type(receiver_type, method, arg_count)
         {
             let mut resolved = finalize(affinity_sig);
-            if let Some(recv_ty) = crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
-                Some(receiver_type),
-                None,
-            ) {
+            if let Some(recv_ty) =
+                crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
+                    Some(receiver_type),
+                    None,
+                )
+            {
                 crate::codegen::rust::stdlib_signature_specialization::specialize_signature_for_receiver(
                     &mut resolved,
                     &recv_ty,
@@ -968,7 +979,10 @@ impl<'ast> CodeGenerator<'ast> {
             self.find_method_on_receiver_with_global(receiver_type, method, arg_count)
         {
             Some(finalize(sig.clone()))
-        } else { self.lookup_method_signature(receiver_type, method).map(|ms| finalize(ms.to_function_signature())) }?;
+        } else {
+            self.lookup_method_signature(receiver_type, method)
+                .map(|ms| finalize(ms.to_function_signature()))
+        }?;
 
         if let Some(recv_ty) =
             crate::codegen::rust::stdlib_signature_specialization::receiver_type_from_name(
@@ -1218,7 +1232,12 @@ impl<'ast> CodeGenerator<'ast> {
         // Identity first: `Type::method` before a bare name (a same-named trait declaration is another function),
         // and the same module path (C3), so `b::take` never reads `a::take`'s IR.
         let fns = &self.ir_module_functions;
-        let pick = |name: &str| fns.iter().filter(|f| f.name == name).find(|f| f.module_path == self.current_module_path).or_else(|| fns.iter().find(|f| f.name == name));
+        let pick = |name: &str| {
+            fns.iter()
+                .filter(|f| f.name == name)
+                .find(|f| f.module_path == self.current_module_path)
+                .or_else(|| fns.iter().find(|f| f.name == name))
+        };
         self.current_ir_function = pick(&qualified).or_else(|| pick(func_name)).cloned();
     }
 
@@ -1274,12 +1293,19 @@ impl<'ast> CodeGenerator<'ast> {
     /// looking parameter can still flow into an owned position through an alias or a branch value).
     /// Pub free-fn text formals are registry-seeded Owned before codegen (multipass ABI lock); that seed
     /// is not a solver decision unless the param flows as a value into a `let`.
-    pub(crate) fn str_ref_optimizable_param(&self, analyzed: &AnalyzedFunction<'_>, name: &str) -> bool {
+    pub(crate) fn str_ref_optimizable_param(
+        &self,
+        analyzed: &AnalyzedFunction<'_>,
+        name: &str,
+    ) -> bool {
         analyzed.str_ref_optimizable_params.contains(name)
             && (!self.ir_param_owned_by_solver(name)
                 || (analyzed.decl.is_pub
                     && analyzed.decl.parent_type.is_none()
-                    && !crate::analyzer::Analyzer::param_is_branch_value_of_let(name, &analyzed.decl.body)))
+                    && !crate::analyzer::Analyzer::param_is_branch_value_of_let(
+                        name,
+                        &analyzed.decl.body,
+                    )))
     }
 
     /// Ownership for formal demotion / str_ref.
@@ -1325,7 +1351,8 @@ impl<'ast> CodeGenerator<'ast> {
         let last = qualifier.rsplit("::").next().unwrap_or(qualifier);
         last.chars()
             .next()
-            .is_some_and(|c| c.is_ascii_lowercase() || c == '_') && !crate::type_classification::is_primitive_type_name(last)
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && !crate::type_classification::is_primitive_type_name(last)
     }
 
     pub fn ir_cutover_call_sites_enabled(&self) -> bool {
@@ -1450,7 +1477,10 @@ impl<'ast> CodeGenerator<'ast> {
                 crate::analyzer::type_collector::wj_file_to_module_path(root, &self.current_wj_file)
             {
                 let path = module.join("::");
-                if let Some(sig) = global.get_signature(&format!("{path}::{name}")).filter(|s| sig_ok(s)) {
+                if let Some(sig) = global
+                    .get_signature(&format!("{path}::{name}"))
+                    .filter(|s| sig_ok(s))
+                {
                     return Some(sig);
                 }
             }
@@ -1458,7 +1488,10 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(stem) = self.current_wj_file.file_stem() {
             let stem = stem.to_string_lossy();
             if !stem.is_empty() {
-                if let Some(sig) = global.get_signature(&format!("{stem}::{name}")).filter(|s| sig_ok(s)) {
+                if let Some(sig) = global
+                    .get_signature(&format!("{stem}::{name}"))
+                    .filter(|s| sig_ok(s))
+                {
                     return Some(sig);
                 }
             }
@@ -2067,10 +2100,12 @@ impl<'ast> CodeGenerator<'ast> {
                 } => {
                     let stem = rust_stem.as_str();
                     let under_module = registry
-                        .runtime_exported_types_for_module(module).contains(&type_name);
+                        .runtime_exported_types_for_module(module)
+                        .contains(&type_name);
                     let under_stem = stem != module.as_str()
                         && registry
-                            .runtime_exported_types_for_module(stem).contains(&type_name);
+                            .runtime_exported_types_for_module(stem)
+                            .contains(&type_name);
                     if !(under_module || under_stem) {
                         continue;
                     }
@@ -2528,7 +2563,10 @@ impl<'ast> CodeGenerator<'ast> {
                 self.signature_registry
                     .get_signature(callee_name)
                     .or_else(|| self.signature_registry.lookup_method(callee_name))
-                    .or_else(|| self.signature_registry.find_unique_signature_ending_with(simple))
+                    .or_else(|| {
+                        self.signature_registry
+                            .find_unique_signature_ending_with(simple)
+                    })
             })
         else {
             return false;
@@ -2828,7 +2866,10 @@ impl<'ast> CodeGenerator<'ast> {
         let base = name.rsplit("::").next().unwrap_or(name.as_str());
         !self.type_is_declared_in_crate(base)
             && (self.signature_registry.runtime_type_is_non_clone(base)
-                || self.global_signature_registry.as_ref().is_some_and(|g| g.runtime_type_is_non_clone(base)))
+                || self
+                    .global_signature_registry
+                    .as_ref()
+                    .is_some_and(|g| g.runtime_type_is_non_clone(base)))
     }
 
     /// Binding whose resolved type is a scanned runtime non-`Clone` struct.
@@ -2877,7 +2918,8 @@ impl<'ast> CodeGenerator<'ast> {
         name: &str,
     ) -> bool {
         // `map = f(map)` / tuple writeback moves then rebinds — not multi-use.
-        !self.current_stmt_restores_binding_after_move(name) && self.read_after_current_statement(name)
+        !self.current_stmt_restores_binding_after_move(name)
+            && self.read_after_current_statement(name)
     }
 
     /// Auto-clone / signature-driven reuse must survive post-IR borrow reapply and peel passes.
@@ -3636,7 +3678,10 @@ impl<'ast> CodeGenerator<'ast> {
             || self.inferred_borrowed_params.contains(name.as_str())
             || self.inferred_mut_borrowed_params.contains(name.as_str())
             || self.current_function_params.iter().any(|p| p.name == *name)
-            || self.local_variable_scopes.iter().any(|scope| scope.contains(name.as_str()));
+            || self
+                .local_variable_scopes
+                .iter()
+                .any(|scope| scope.contains(name.as_str()));
         if is_local_variable {
             return arg_str.to_string();
         }
@@ -4002,7 +4047,9 @@ impl<'ast> CodeGenerator<'ast> {
             return true;
         }
         // Key form is `Enum::Variant` — all payloads empty ⇒ unit-only Copy enum.
-        self.enum_variant_types.unit_only(name, enum_name, base).unwrap_or(false)
+        self.enum_variant_types
+            .unit_only(name, enum_name, base)
+            .unwrap_or(false)
     }
 
     /// True when `name` is a scalar Copy pass-by-value binding (`i64`, `bool`, …),
@@ -4065,7 +4112,10 @@ impl<'ast> CodeGenerator<'ast> {
         expr_str: &mut String,
         expr: &crate::parser::Expression,
     ) {
-        if expr_str.starts_with('*') || expr_str.ends_with(".clone()") || Self::receiver_already_owned(expr_str) {
+        if expr_str.starts_with('*')
+            || expr_str.ends_with(".clone()")
+            || Self::receiver_already_owned(expr_str)
+        {
             return;
         }
         let expects_owned = !matches!(
@@ -4082,7 +4132,9 @@ impl<'ast> CodeGenerator<'ast> {
                     .current_function_return_type
                     .as_ref()
                     .is_some_and(|t| self.is_type_copy(t))
-                && !expr_str.starts_with('*') && !self.str_ref_optimized_params.contains(name) // `&str` is the text itself
+                && !expr_str.starts_with('*')
+                && !self.str_ref_optimized_params.contains(name)
+            // `&str` is the text itself
             {
                 *expr_str = format!("*{}", expr_str);
                 return;
@@ -4091,7 +4143,9 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(Type::Reference(inner) | Type::MutableReference(inner)) =
             self.infer_expression_type(expr)
         {
-            if self.is_type_copy(inner.as_ref()) && !matches!(inner.as_ref(), Type::Custom(n) if n == "str") {
+            if self.is_type_copy(inner.as_ref())
+                && !matches!(inner.as_ref(), Type::Custom(n) if n == "str")
+            {
                 *expr_str = format!("*{}", expr_str);
             }
         }
@@ -4221,7 +4275,9 @@ impl<'ast> CodeGenerator<'ast> {
                         .as_ref()
                         .is_some_and(|t| self.is_copy_move_out_type(t));
                     if !is_copy {
-                        *arg_str = self.writeback_take_arg(arg).unwrap_or_else(|| format!("{}.clone()", arg_str));
+                        *arg_str = self
+                            .writeback_take_arg(arg)
+                            .unwrap_or_else(|| format!("{}.clone()", arg_str));
                         return true;
                     }
                 }
